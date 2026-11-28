@@ -16,6 +16,11 @@ export function slugify(title: unknown, { hashEmpty = true }: { hashEmpty?: bool
 
 export function makeId(date: string, title: string): string { return `${date}-${slugify(title)}`; }
 
+// The owner's rule (BF1): a nonempty string with no leading dot, slash, backslash or Unicode Cc character.
+export function isEntryId(id: unknown): boolean {
+  return typeof id === 'string' && id !== '' && !id.startsWith('.') && !/[/\\\p{Cc}]/u.test(id);
+}
+
 export function normalizeUrl(url: ConstructorParameters<typeof URL>[0]): string {
   const u = new URL(url);
   u.protocol = u.protocol.toLowerCase();
