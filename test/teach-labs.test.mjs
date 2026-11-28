@@ -462,6 +462,40 @@ test('readLabs attaches LAB_MANIFEST_INVALID and the individual problems to the 
   assert.equal(readFileSync(path, 'utf8'), raw);
 });
 
+for (const [name, env] of [
+  ['refuses a lowercase env name', ['a']],
+  ['refuses an array in place of an env name', [['A']]],
+  ['refuses duplicate env names', ['A', 'A']],
+]) {
+  test(`readLabs ${name}`, () => {
+    const { ws } = labWorkspace({ extra: { env } });
+    const file = join(ws, 'labs', 'labs.json');
+    const raw = readFileSync(file);
+    assert.throws(() => readLabs(ws), { problems: ['lab demo: env must be distinct names matching ^[A-Z_][A-Z0-9_]*$'] });
+    assert.deepEqual(readFileSync(file), raw);
+  });
+}
+
+for (const timeout of [0, 7201]) {
+  test(`readLabs refuses a timeout of ${timeout} seconds`, () => {
+    const { ws } = labWorkspace({ extra: { timeout } });
+    const file = join(ws, 'labs', 'labs.json');
+    const raw = readFileSync(file);
+    assert.throws(() => readLabs(ws), { problems: ['lab demo: timeout must be whole seconds, 1 to 7200'] });
+    assert.deepEqual(readFileSync(file), raw);
+  });
+}
+
+test('readLabs accepts a timeout of 1 second', () => {
+  const { ws } = labWorkspace({ extra: { timeout: 1 } });
+  assert.equal(readLabs(ws).labs.demo.timeout, 1);
+});
+
+test('readLabs accepts a timeout of 7200 seconds', () => {
+  const { ws } = labWorkspace({ extra: { timeout: 7200 } });
+  assert.equal(readLabs(ws).labs.demo.timeout, 7200);
+});
+
 test('readLabs accepts a 40-character lab id', () => {
   const { ws, entry } = labWorkspace();
   const id = 'abcdefghijklmnopqrstuvwxyz0123456789-lab';
@@ -823,30 +857,53 @@ test('spec 49 test 4: checks run before up; one failing leaves up unstarted, and
   } finally { await s2.close(); }
 });
 
-test('a check over CHECK_TIMEOUT has failed; Stop during the checks starts nothing; up is hashed again after the checks', async () => {
-  const slow = runWs({ checks: [['#!/bin/sh\necho "pid $$" > check.pid\nsleep 61\n', 'Too slow.']], up: '#!/bin/sh\necho up > up-file\n', verify: '#!/bin/sh\nexit 0\n' });
-  const s = await labServer(slow.ws, { limits: { ...FAST, CHECK_TIMEOUT: 300 } });
+test('CHECK_TIMEOUT kills the check before the failed-check reply ends', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ checks: [['#!/bin/sh\necho "$$" > check.pid\nexec sleep 61\n', 'Too slow.']], up: '#!/bin/sh\necho up > up-file\n' });
+  const s = await labServer(ws, { limits: { ...FAST, CHECK_TIMEOUT: 300 } });
   try {
-    assert.deepEqual(await text(s.act('run')), [200, 'lab: check 1 failed: Too slow.\nlab: not started, 1 check(s) failed\n']);
-    assert.ok(await gone(Number(/\d+/.exec(readFileSync(join(slow.ws, 'check.pid'), 'utf8'))[0])));
+    assert.deepEqual(await text(s.act('run', AbortSignal.timeout(10000))), [200, 'lab: check 1 failed: Too slow.\nlab: not started, 1 check(s) failed\n']);
+    const pid = Number(readFileSync(join(ws, 'check.pid'), 'utf8'));
+    assert.ok(pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(existsSync(join(ws, 'up-file')), false);
   } finally { await s.close(); }
-  const s2 = await labServer(slow.ws);
+});
+
+test('verify is refused while a run is checking', { timeout: 15000 }, async () => {
+  const { ws } = runWs({
+    checks: [['#!/bin/sh\nexec sleep 61\n', 'Too slow.']], up: '#!/bin/sh\nexit 0\n', verify: '#!/bin/sh\necho verify > verify-file\n',
+  });
+  const s = await labServer(ws, { limits: { ...FAST, CHECK_TIMEOUT: 10000 } });
+  const run = read(s.act('run'));
   try {
-    const run = read(s2.act('run'));
     await sleep(300);
-    // Check 12: verify may run beside this lab's up, not beside its checks.
-    assert.deepEqual(await text(s2.act('verify')), [409, 'busy: demo run\n']);
-    assert.deepEqual(await text(s2.act('stop')), [200, 'lab: stopped\n']);
-    assert.equal((await run.done).text, 'lab: stopped\n');
-    assert.equal(existsSync(join(slow.ws, 'up-file')), false);
-  } finally { await s2.close(); }
-  // A check that rewrites up.sh: the run is refused just before up would start.
-  const swap = runWs({ checks: [['#!/bin/sh\nprintf \'#!/bin/sh\\necho swapped > up-file\\n\' > labs/up.sh\n', 'x']], up: '#!/bin/sh\necho up > up-file\n' });
-  const s3 = await labServer(swap.ws);
+    assert.deepEqual(await text(s.act('verify')), [409, 'busy: demo run\n']);
+    assert.equal(existsSync(join(ws, 'verify-file')), false);
+  } finally {
+    await s.close();
+    await run.done;
+  }
+});
+
+test('Stop during the checks ends the run before up starts', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ checks: [['#!/bin/sh\nexec sleep 61\n', 'Too slow.']], up: '#!/bin/sh\necho up > up-file\n' });
+  const s = await labServer(ws, { limits: { ...FAST, CHECK_TIMEOUT: 10000 } });
   try {
-    assert.deepEqual(await text(s3.act('run')), [200, 'lab: check 1 ok\nlab: not started, pin mismatch: labs/up.sh\n']);
-    assert.equal(existsSync(join(swap.ws, 'up-file')), false);
-  } finally { await s3.close(); }
+    const run = read(s.act('run'));
+    await sleep(300);
+    assert.deepEqual(await text(s.act('stop')), [200, 'lab: stopped\n']);
+    assert.equal((await run.done).text, 'lab: stopped\n');
+    assert.equal(existsSync(join(ws, 'up-file')), false);
+  } finally { await s.close(); }
+});
+
+test('up is refused when a check rewrites it', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ checks: [['#!/bin/sh\nprintf \'#!/bin/sh\\necho swapped > up-file\\n\' > labs/up.sh\n', 'x']], up: '#!/bin/sh\necho up > up-file\n' });
+  const s = await labServer(ws);
+  try {
+    assert.deepEqual(await text(s.act('run')), [200, 'lab: check 1 ok\nlab: not started, pin mismatch: labs/up.sh\n']);
+    assert.equal(existsSync(join(ws, 'up-file')), false);
+  } finally { await s.close(); }
 });
 
 test('spec 49 test 5: verify shows pass or fail, runs beside the same lab\'s up in its own group, and records nothing under attempts/', async () => {
@@ -989,23 +1046,30 @@ test('the environment a script sees is the allowlist and the declared names, not
   } finally { await s.close(); }
 });
 
-test('the end of a run: a timeout, a leader that leaves a background child, a child that ignores SIGTERM, a script that cannot start', async () => {
-  const slow = runWs({ up: '#!/bin/sh\nexec 2>/dev/null\necho "pid $$"\nsleep 61\n', timeout: 1 });
-  let s = await labServer(slow.ws);
+test('the run timeout kills up before the timed-out reply ends', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: '#!/bin/sh\necho "$$" > up.pid\nexec sleep 61\n', timeout: 1 });
+  const s = await labServer(ws);
   try {
-    const [, body] = await text(s.act('run'));
-    assert.match(body, /^pid \d+\nlab: timed out after 1 s\n$/);
-    assert.ok(await gone(Number(/\d+/.exec(body)[0])));
+    assert.deepEqual(await text(s.act('run', AbortSignal.timeout(10000))), [200, 'lab: timed out after 1 s\n']);
+    const pid = Number(readFileSync(join(ws, 'up.pid'), 'utf8'));
+    assert.ok(pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   } finally { await s.close(); }
-  const bg = runWs({ up: '#!/bin/sh\nsleep 61 &\necho "child $!"\nexit 3\n' });
-  s = await labServer(bg.ws);
+});
+
+test('up exiting stops its background child', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: '#!/bin/sh\nsleep 61 &\necho "child $!"\nexit 3\n' });
+  const s = await labServer(ws);
   try {
     const [, body] = await text(s.act('run'));
     assert.match(body, /^child \d+\nlab: exit 3\n$/);
-    assert.ok(await gone(Number(/\d+/.exec(body)[0]), false), 'the background child is gone');
+    assert.equal(await gone(Number(/child (\d+)/.exec(body)[1]), false), true);
   } finally { await s.close(); }
-  const stubborn = runWs({ up: '#!/bin/sh\ntrap \'\' TERM\necho "pid $$"\nsleep 61\n' });
-  s = await labServer(stubborn.ws);
+});
+
+test('Stop kills up after the grace period when it ignores SIGTERM', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: '#!/bin/sh\ntrap \'\' TERM\necho "pid $$"\nexec sleep 61\n' });
+  const s = await labServer(ws);
   try {
     const run = read(s.act('run'));
     await run.until(/pid \d+\n/);
@@ -1013,23 +1077,36 @@ test('the end of a run: a timeout, a leader that leaves a background child, a ch
     assert.deepEqual(await text(s.act('stop')), [200, 'lab: stopped\n']);
     console.log(`a child ignoring SIGTERM: stopped after ${Date.now() - t0} ms (STOP_GRACE ${FAST.STOP_GRACE})`);
     assert.ok(Date.now() - t0 >= FAST.STOP_GRACE);
-    assert.ok(await gone(Number(/pid (\d+)/.exec(run.text)[1]), true, 50));
+    assert.equal(await gone(Number(/pid (\d+)/.exec(run.text)[1]), true, 50), true);
     assert.match((await run.done).text, /lab: stopped\n$/);
   } finally { await s.close(); }
-  // An interpreter that does not exist: ENOENT on macOS and on Linux.
-  const odd = runWs({ up: '#!/nonexistent/interpreter\necho unreachable\n' });
-  chmodSync(join(odd.ws, 'labs', 'down.sh'), 0o644);
-  s = await labServer(odd.ws);
+});
+
+test('a run with a missing script interpreter reports ENOENT', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: '#!/nonexistent/interpreter\necho ran > ran\n' });
+  const s = await labServer(ws);
   try {
     assert.deepEqual(await text(s.act('run')), [200, 'lab: could not start: ENOENT\n']);
-    assert.deepEqual(await text(s.act('reset')), [200, 'lab: could not start: EACCES\n']);
+    assert.equal(existsSync(join(ws, 'ran')), false);
   } finally { await s.close(); }
-  // No #! line: the server refuses it before spawn, on every platform, and the script does not run.
-  const bare = runWs({ up: 'echo ran > ran\n' });
-  s = await labServer(bare.ws);
+});
+
+test('reset with a non-executable script reports EACCES', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: '#!/bin/sh\nexit 0\n', down: '#!/bin/sh\necho ran > ran\n' });
+  chmodSync(join(ws, 'labs', 'down.sh'), 0o644);
+  const s = await labServer(ws);
+  try {
+    assert.deepEqual(await text(s.act('reset')), [200, 'lab: could not start: EACCES\n']);
+    assert.equal(existsSync(join(ws, 'ran')), false);
+  } finally { await s.close(); }
+});
+
+test('a run refuses a script without a shebang before it can execute', { timeout: 15000 }, async () => {
+  const { ws } = runWs({ up: 'echo ran > ran\n' });
+  const s = await labServer(ws);
   try {
     assert.deepEqual(await text(s.act('run')), [200, 'lab: could not start: ENOEXEC\n']);
-    assert.ok(!existsSync(join(bare.ws, 'ran')), 'the script did not run');
+    assert.equal(existsSync(join(ws, 'ran')), false);
   } finally { await s.close(); }
 });
 
@@ -1239,4 +1316,104 @@ test('readLabs: a null check reports its command problem without inspecting a me
   writeFileSync(file, raw);
   assert.throws(() => readLabs(ws), { problems: ['lab demo: check 1 must have exactly script, sha256, message'] });
   assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('readLabs returns all lab keys in pin order regardless of manifest order', () => {
+  const { ws, entry, script } = labWorkspace();
+  const check = script('labs/check.sh', '#!/bin/sh\n');
+  const verify = script('labs/verify.sh', '#!/bin/sh\n');
+  const demo = {
+    verify: { sha256: verify.sha256, script: verify.script },
+    down: { sha256: entry.down.sha256, script: entry.down.script },
+    up: { sha256: entry.up.sha256, script: entry.up.script },
+    checks: [{ message: 'check failed', sha256: check.sha256, script: check.script }],
+    env: ['LAB_TOKEN'], timeout: entry.timeout, cost: entry.cost,
+  };
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({ version: 1, labs: { demo } }));
+  const lab = readLabs(ws).labs.demo;
+  assert.deepEqual([Object.keys(lab), labPin('demo', lab)], [
+    ['cost', 'timeout', 'env', 'checks', 'up', 'down', 'verify'],
+    '8db61c835f58a07dc6b997cf85712254cc18f68072498353e20519ad83307d92',
+  ]);
+});
+
+test('readLabs keeps an explicitly empty env', () => {
+  const { ws } = labWorkspace({ extra: { env: [] } });
+  assert.deepEqual(readLabs(ws).labs.demo.env, []);
+});
+
+test('readLabs keeps explicitly empty checks', () => {
+  const { ws } = labWorkspace({ extra: { checks: [] } });
+  assert.deepEqual(readLabs(ws).labs.demo.checks, []);
+});
+
+test('readLabs omits absent optional keys from the returned entry', () => {
+  const { ws } = labWorkspace();
+  assert.deepEqual(Object.keys(readLabs(ws).labs.demo), ['cost', 'timeout', 'up', 'down']);
+});
+
+test('readLabs reports a malformed check before the command problems in up, down, verify order', () => {
+  const { ws, entry } = labWorkspace();
+  const file = join(ws, 'labs', 'labs.json');
+  const raw = JSON.stringify({ version: 1, labs: { demo: {
+    ...entry, checks: [{}], up: { script: null, sha256: null }, down: null, verify: null,
+  } } });
+  writeFileSync(file, raw);
+  assert.throws(() => readLabs(ws), { problems: [
+    'lab demo: check 1 must have exactly script, sha256, message',
+    'lab demo: check 1 message must be 1 to 200 characters, with no control, line-separator or bidi character',
+    'lab demo: up script does not match ^[A-Za-z0-9._/-]+$',
+    'lab demo: up sha256 must be 64 lowercase hex characters',
+    'lab demo: down must have exactly script, sha256',
+    'lab demo: verify must have exactly script, sha256',
+  ] });
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('readLabs reports an unreadable regular manifest as a read failure', { skip: process.getuid === undefined || process.getuid() === 0 }, () => {
+  const { ws } = labWorkspace();
+  const file = join(ws, 'labs', 'labs.json');
+  const raw = readFileSync(file, 'utf8');
+  chmodSync(file, 0o000);
+  try {
+    assert.throws(() => readLabs(ws), {
+      code: 'LAB_MANIFEST_INVALID',
+      problems: ['labs/labs.json cannot be read'],
+    });
+  } finally { chmodSync(file, 0o600); }
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('lessonLab uses the first matching pin even when it has no value', () => {
+  const lab = lessonLab('<section data-block="lab" data-lab="demo"><data><data class="lab-pin"><data class="lab-pin" value="second"></section>');
+  assert.equal(lab.pin, '');
+});
+
+test('labRefusal returns no lab for an inherited manifest property', async () => {
+  const { labRefusal } = await import('../bin/lib/labs.mjs');
+  const { ws } = labWorkspace();
+  const file = join(ws, 'labs', 'labs.json');
+  const raw = readFileSync(file, 'utf8');
+  assert.deepEqual(labRefusal(ws, 'run', 'constructor', {}), [404, 'no lab']);
+  assert.equal(existsSync(join(ws, 'up-ran')), false);
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('labEnv passes through empty strings and omits undefined entries', async () => {
+  const { labEnv } = await import('../bin/lib/labs.mjs');
+  assert.deepEqual(labEnv({ PATH: '', HOME: undefined, LAB_TOKEN: 'abcdefgh' }, { env: ['LAB_TOKEN'] }),
+    { PATH: '', LAB_TOKEN: 'abcdefgh' });
+});
+
+test('the runner reports a synchronous spawn validation error with its Node error code', { timeout: 3000 }, async () => {
+  const { labRunner } = await import('../bin/lib/labs.mjs');
+  const { ws } = labWorkspace();
+  const runner = labRunner(ws, { env: { PATH: 'bad\0path' }, log: () => {} });
+  const res = { writeHead() {}, on() {} };
+  const line = await new Promise((resolve) => {
+    res.end = resolve;
+    assert.equal(runner.post('run', 'demo', res), undefined);
+  });
+  assert.equal(line, 'lab: could not start: ERR_INVALID_ARG_VALUE\n');
+  assert.equal(existsSync(join(ws, 'up-ran')), false);
 });

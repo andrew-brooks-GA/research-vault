@@ -9,7 +9,7 @@ import { isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
 import { LESSON_ID_RE, attrOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
-import { isRecord } from './unknowns.ts';
+import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 export const LAB_ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
 export const LAB_ROOTS = ['labs/', 'evidence/', 'lessons/files/'];
@@ -52,43 +52,66 @@ export function readLabs(ws) {
   if (!st.isFile() || !isInsideVault(ws, file)) outside();
   let raw, doc;
   try { raw = readFileSync(file, 'utf8'); } catch { problems.push(`${LAB_MANIFEST} cannot be read`); fail(); }
-  try { doc = JSON.parse(raw); } catch { problems.push(`${LAB_MANIFEST} is not JSON`); fail(); }
-  if (!isRecord(doc) || !keysOk(doc, ['version', 'labs'])) problems.push('the top level must have exactly version and labs');
-  if (doc?.version !== 1) problems.push('version must be 1');
-  if (!isRecord(doc?.labs)) { problems.push('labs must be an object'); fail(); }
+  try { doc = parseJson(raw); } catch { problems.push(`${LAB_MANIFEST} is not JSON`); fail(); }
+  const top = isRecord(doc) ? doc : undefined;
+  if (!top || !keysOk(top, ['version', 'labs'])) problems.push('the top level must have exactly version and labs');
+  if (top?.version !== 1) problems.push('version must be 1');
+  if (!isRecord(top?.labs)) { problems.push('labs must be an object'); fail(); }
   const labs = {};
-  for (const [id, e] of Object.entries(doc.labs)) {
+  for (const [id, e] of Object.entries(top.labs)) {
     const at = LAB_ID_RE.test(id) ? `lab ${id}` : `lab ${show(id)}`;
     const add = (p) => problems.push(`${at}: ${p}`);
     if (!LAB_ID_RE.test(id)) { add('the id does not match ^[a-z][a-z0-9-]{0,39}$'); continue; }
     if (!isRecord(e)) { add('must be an object'); continue; }
     if (!keysOk(e, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify'])) add('must have cost, timeout, up and down, and may have env, checks and verify, and nothing else');
-    if (!isLabText(e.cost, LAB_COST_MAX)) add(`cost must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
-    if (!(Number.isInteger(e.timeout) && e.timeout >= 1 && e.timeout <= LAB_TIMEOUT_MAX)) add(`timeout must be whole seconds, 1 to ${LAB_TIMEOUT_MAX}`);
-    if (e.env !== undefined && !(Array.isArray(e.env) && e.env.every((n) => typeof n === 'string' && ENV_RE.test(n)) && new Set(e.env).size === e.env.length)) {
-      add('env must be distinct names matching ^[A-Z_][A-Z0-9_]*$');
+    const { cost, timeout } = e;
+    const costOk = typeof cost === 'string' && isLabText(cost, LAB_COST_MAX);
+    if (!costOk) add(`cost must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
+    const timeoutOk = isIntegerInRange(timeout, 1, LAB_TIMEOUT_MAX);
+    if (!timeoutOk) add(`timeout must be whole seconds, 1 to ${LAB_TIMEOUT_MAX}`);
+    let env;
+    if (e.env !== undefined) {
+      const names = e.env;
+      if (Array.isArray(names) && names.every((n) => typeof n === 'string') && names.every((n) => ENV_RE.test(n)) && new Set(names).size === names.length) env = names;
+      else add('env must be distinct names matching ^[A-Z_][A-Z0-9_]*$');
     }
     const command = (c, name, extra = []) => {
-      if (!isRecord(c) || !keysOk(c, ['script', 'sha256', ...extra])) return add(`${name} must have exactly script, sha256${extra.map((k) => `, ${k}`).join('')}`);
-      const p = scriptProblem(ws, c.script);
-      if (p) add(`${name} ${typeof c.script === 'string' && PATH_RE.test(c.script) ? c.script : 'script'} ${p}`);
-      if (typeof c.sha256 !== 'string' || !HEX_RE.test(c.sha256)) add(`${name} sha256 must be 64 lowercase hex characters`);
+      if (!isRecord(c) || !keysOk(c, ['script', 'sha256', ...extra])) {
+        add(`${name} must have exactly script, sha256${extra.map((k) => `, ${k}`).join('')}`);
+        return undefined;
+      }
+      const { script, sha256 } = c;
+      const p = scriptProblem(ws, script);
+      if (p) add(`${name} ${typeof script === 'string' && PATH_RE.test(script) ? script : 'script'} ${p}`);
+      const hashOk = typeof sha256 === 'string' && HEX_RE.test(sha256);
+      if (!hashOk) add(`${name} sha256 must be 64 lowercase hex characters`);
+      return !p && typeof script === 'string' && hashOk ? { script, sha256 } : undefined;
     };
+    let checks;
     if (e.checks !== undefined) {
       if (!Array.isArray(e.checks) || e.checks.length > LAB_CHECKS_MAX) add(`checks must be a list of at most ${LAB_CHECKS_MAX}`);
-      else e.checks.forEach((c, i) => {
-        command(c, `check ${i + 1}`, ['message']);
-        if (isRecord(c) && !isLabText(c.message, LAB_COST_MAX)) add(`check ${i + 1} message must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
-      });
+      else {
+        const checked = [];
+        e.checks.forEach((c, i) => {
+          const cmd = command(c, `check ${i + 1}`, ['message']);
+          if (!isRecord(c)) return;
+          const { message } = c;
+          if (typeof message !== 'string' || !isLabText(message, LAB_COST_MAX)) add(`check ${i + 1} message must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
+          else if (cmd) checked.push({ ...cmd, message });
+        });
+        checks = checked;
+      }
     }
-    for (const k of ['up', 'down', 'verify']) if (k !== 'verify' || e.verify !== undefined) command(e[k], k);
-    const pick = (c, ks) => Object.fromEntries(ks.map((k) => [k, c[k]]));
+    const up = command(e.up, 'up');
+    const down = command(e.down, 'down');
+    const verify = e.verify === undefined ? undefined : command(e.verify, 'verify');
+    if (!costOk || !timeoutOk || !up || !down) continue;
     labs[id] = {
-      cost: e.cost, timeout: e.timeout,
-      ...(e.env !== undefined ? { env: e.env } : {}),
-      ...(Array.isArray(e.checks) ? { checks: e.checks.map((c) => pick(c ?? {}, ['script', 'sha256', 'message'])) } : {}),
-      up: pick(e.up ?? {}, ['script', 'sha256']), down: pick(e.down ?? {}, ['script', 'sha256']),
-      ...(e.verify !== undefined ? { verify: pick(e.verify ?? {}, ['script', 'sha256']) } : {}),
+      cost, timeout,
+      ...(env !== undefined ? { env } : {}),
+      ...(checks !== undefined ? { checks } : {}),
+      up, down,
+      ...(verify !== undefined ? { verify } : {}),
     };
   }
   if (problems.length) fail();
@@ -108,7 +131,11 @@ export function lessonLab(html) {
   const b = parseBlocks(html).get('lab');
   if (!b) return null;
   const id = attrOf(b.attrs, 'data-lab');
-  const tag = [...b.html.matchAll(/<data\b([^>]*)>/gi)].map((m) => m[1]).find((a) => attrOf(a, 'class') === 'lab-pin');
+  const tag = [...b.html.matchAll(/<data\b([^>]*)>/gi)].find((m) => {
+    const attrs = m[1];
+    if (attrs === undefined) throw new Error('lessonLab: expected data attributes');
+    return attrOf(attrs, 'class') === 'lab-pin';
+  })?.[1];
   const pin = tag === undefined ? null : attrOf(tag, 'value') ?? '';
   return { id, pin, start: b.start, html: b.html };
 }
@@ -143,12 +170,13 @@ const stoppedLine = (gone) => `lab: stopped${gone ? '' : ' (processes remain)'}`
 export function labRefusal(ws, action, id, env, jobs = []) {
   let labs;
   try { ({ labs } = readLabs(ws)); } catch { return [500, 'labs/labs.json is invalid; run teach lint']; }
-  if (!Object.hasOwn(labs, id)) return [404, 'no lab'];
-  const lab = labs[id];
+  const lab = Object.hasOwn(labs, id) ? labs[id] : undefined;
+  if (!lab) return [404, 'no lab'];
   if (action === 'verify' && !lab.verify) return [404, 'no verify'];
   if (action === 'stop') return jobs.some((j) => stoppable(j, id)) ? [200, lab] : [409, 'not running'];
   if (!lessonStoresPin(ws, id, labPin(id, lab))) return [409, "no lesson stores this lab's current pin"];
   for (const c of actionScripts(lab, action)) {
+    if (c === undefined) throw new Error('labRefusal: expected an action script');
     let actual = null;
     try { actual = sha256Hex(readFileSync(join(ws, c.script))); } catch { /* unreadable: a mismatch */ }
     if (actual !== c.sha256) return [409, `pin mismatch: ${c.script}`];
@@ -173,7 +201,10 @@ const POLL = 20;
 // D5: the names a script gets from the server's environment, when set, besides the lab's own `env` names.
 export const LAB_ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL'];
 export const labEnv = (env, lab) =>
-  Object.fromEntries([...new Set([...LAB_ENV_ALLOW, ...(lab.env ?? [])])].filter((k) => typeof env[k] === 'string').map((k) => [k, env[k]]));
+  Object.fromEntries([...new Set([...LAB_ENV_ALLOW, ...(lab.env ?? [])])].flatMap((k) => {
+    const value = env[k];
+    return typeof value === 'string' ? [[k, value]] : [];
+  }));
 
 // D6: one output stream's lines. write() decodes with a streaming UTF-8 decoder and passes on each complete line;
 // end() the final partial one. In a line every character inside any match of any value is marked, and each run of
@@ -214,7 +245,9 @@ export function lineRedactor(values, emit, lineMax = LAB_LINE_MAX) {
       text = text.slice(i + 1);
     }
     const parts = (buf + text).split('\n');
-    buf = parts.pop();
+    const last = parts.pop();
+    if (last === undefined) throw new Error('lineRedactor: expected a split part');
+    buf = last;
     for (const p of parts) (p.length > lineMax ? emit(LONG_LINE, true) : line(p));
     if (buf.length > lineMax) { emit(LONG_LINE, true); skip = true; buf = ''; }
   };
@@ -230,7 +263,7 @@ export function lineRedactor(values, emit, lineMax = LAB_LINE_MAX) {
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // A process group still has a member: signal 0 to it succeeds (EPERM: it exists, so it counts).
-const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return errorCode(e) === 'EPERM'; } };
 const signalGroup = (pgid, sig) => { try { process.kill(-pgid, sig); } catch { /* the group is gone */ } };
 // D5's Stop sequence on one group: SIGTERM; SIGKILL once STOP_GRACE has passed with the group still there; then at
 // most KILL_WAIT for it to go, polled every 20 ms. True when the group is gone. Every signal goes to the group.
@@ -255,7 +288,7 @@ function launch(ws, cmd, env) {
   try {
     return { child: spawn(join(ws, cmd.script), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }) };
   } catch (e) {
-    return { error: `could not start: ${e.code ?? 'error'}` };
+    return { error: `could not start: ${errorCode(e) ?? 'error'}` };
   }
 }
 
@@ -265,14 +298,15 @@ function launch(ws, cmd, env) {
 // { error } or { code, timedOut, stopped (the Stop sequence began before the leader exited), gone }.
 function runScript(job, ws, cmd, env, ms, put, values, L) {
   const { child, error } = launch(ws, cmd, env);
-  if (error) return Promise.resolve({ error });
+  if (error !== undefined) return Promise.resolve({ error });
   // A file that cannot be executed (EACCES, ENOENT) gives no pid and an error event.
-  if (child.pid === undefined) return new Promise((done) => child.once('error', (e) => done({ error: `could not start: ${e.code ?? 'error'}` })));
+  const pgid = child.pid;
+  if (pgid === undefined) return new Promise((done) => child.once('error', (e) => done({ error: `could not start: ${errorCode(e) ?? 'error'}` })));
   return new Promise((done) => {
-    const pgid = child.pid;
     job.pgid = pgid;
     let timedOut = false, exited = false, stopped = false, code = null, finished = false;
-    job.halt = () => { if (!exited) stopped = true; return (job.stopping ??= stopGroup(pgid, L)); };
+    const halt = () => { if (!exited) stopped = true; return (job.stopping ??= stopGroup(pgid, L)); };
+    job.halt = halt;
     const streams = [child.stdout, child.stderr];
     const lines = streams.map((s) => {
       if (!put) { s.resume(); return null; }
@@ -280,7 +314,7 @@ function runScript(job, ws, cmd, env, ms, put, values, L) {
       s.on('data', r.write);
       return r;
     });
-    const timer = setTimeout(() => { timedOut = true; job.halt(); }, ms);
+    const timer = setTimeout(() => { timedOut = true; halt(); }, ms);
     const finish = async (result) => {
       if (finished) return;
       finished = true;
@@ -297,7 +331,7 @@ function runScript(job, ws, cmd, env, ms, put, values, L) {
       exited = true; // from here halt() runs the sequence on the rest of the group, and does not count as a stop
       code = c ?? sig;
       // A process that left the group can hold a pipe open; once the group is gone, stop waiting for close.
-      job.halt().then(() => setTimeout(() => streams.forEach((s) => s.destroy()), 200).unref());
+      halt().then(() => setTimeout(() => streams.forEach((s) => s.destroy()), 200).unref());
     });
     child.on('close', () => finish({ code, timedOut, stopped }));
   });
@@ -333,7 +367,10 @@ export function labRunner(ws, { env, log, limits = {} }) {
       return r.timedOut ? `lab: timed out after ${lab.timeout} s` : r.stopped ? stoppedLine(r.gone) : `lab: exit ${r.code}`;
     };
     if (job.action === 'reset') return ending(await runScript(job, ws, lab.down, runEnv, ms, put, values, L));
-    if (job.action === 'verify') return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, L), true);
+    if (job.action === 'verify') {
+      if (!lab.verify) throw new Error('steps: expected a verify script');
+      return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, L), true);
+    }
     let failed = 0;
     for (const [i, c] of (lab.checks ?? []).entries()) {
       if (job.reason) return 'lab: stopped';
@@ -369,7 +406,11 @@ export function labRunner(ws, { env, log, limits = {} }) {
     jobs.push(job);
     // The page closing stops its action, except down, which runs to its end.
     if (action !== 'reset') res.on('close', () => { if (!res.writableFinished) stopJob(job, 'closed'); });
-    const values = (lab.env ?? []).map((n) => env[n]);
+    const values = (lab.env ?? []).map((n) => {
+      const value = env[n];
+      if (typeof value !== 'string') throw new Error('post: expected a checked environment value');
+      return value;
+    });
     steps(job, lab, res, capped(res), values, labEnv(env, lab)).then((line) => {
       jobs.splice(jobs.indexOf(job), 1);
       log(`lab ${id} ${action}: 200 ${line}`);
@@ -389,9 +430,12 @@ export function labRunner(ws, { env, log, limits = {} }) {
 // `files` ([path, text or bytes]): the start warning of teach serve --labs and the export's secret refusal.
 // A value under 8 characters is skipped: check 11 refuses it for a run, and it would match too much.
 export function secretHits(files, labs, env) {
-  const names = [...new Set(Object.values(labs).flatMap((l) => l.env ?? []))].filter((n) => typeof env[n] === 'string' && env[n].length >= 8);
+  const names = [...new Set(Object.values(labs).flatMap((l) => l.env ?? []))].flatMap((n) => {
+    const value = env[n];
+    return typeof value === 'string' && value.length >= 8 ? [[n, value]] : [];
+  });
   return files.flatMap(([p, body]) => {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-    return names.filter((n) => bytes.includes(env[n])).map((n) => [p, n]);
+    return names.filter(([, value]) => bytes.includes(value)).map(([n]) => [p, n]);
   });
 }
