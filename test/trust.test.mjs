@@ -465,6 +465,20 @@ test('invalid JSON diagnostics escape quoted hostile bytes', t => {
   assert.match(r.stderr, /invalid binding JSON/); assert.equal(/[^\x20-\x7e\n]/.test(r.stderr), false);
   assert.ok(r.stderr.trimEnd().split('\n').every((line, i) => line.startsWith(i ? '  + ' : 'trust: '))); assert.deepEqual(readdirSync(f.folder), []);
 });
+test('malformed JSON prints the trust diagnostic prefix and refuses without writing', async t => {
+  const f = fixture(t); writeFileSync(f.binding, '{'); writeFileSync(f.record, 'existing record');
+  let stdout = '', stderr = '';
+  const status = await run({ _: ['trust', f.repo], yes: true }, {
+    ...f.options, stdout: { write(value) { stdout += value; } }, stderr: { write(value) { stderr += value; } },
+  });
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.ok(stderr.startsWith('trust: invalid binding JSON: '), stderr);
+  assert.match(stderr, /^trust: invalid binding JSON: \S.*\n(?:  \+ .*\n)*$/);
+  assert.deepEqual(readdirSync(f.folder), ['trusted-bindings.json']);
+  assert.equal(readFileSync(f.record, 'utf8'), 'existing record');
+});
+
 for (const [name, bytes, message] of [
   ['invalid UTF-8', Buffer.from([0xff]), 'binding must be valid UTF-8'],
   ...['42', '[]', '"x"', 'null'].map(raw => [raw, raw, 'binding JSON must be an object']),
@@ -473,6 +487,46 @@ for (const [name, bytes, message] of [
   const r = f.cli('--yes'); assert.equal(r.status, 2); assert.equal(r.stdout, '');
   assert.equal(r.stderr, `trust: ${message}\n`); assert.deepEqual(readdirSync(f.folder), []);
 });
+for (const [name, vault] of [
+  ['vault path with a file as its parent', '../blocked/research'],
+]) test(`${name} prints the missing-location notice`, async t => {
+  const f = fixture(t), blocked = join(f.root, 'blocked');
+  writeFileSync(blocked, 'outside bytes');
+  writeFileSync(f.binding, JSON.stringify({ vault }));
+  const names = readdirSync(f.root);
+  let stdout = '', stderr = '';
+  const status = await run({ _: ['trust', f.repo], show: true }, {
+    ...f.options, stdout: { write(value) { stdout += value; } }, stderr: { write(value) { stderr += value; } },
+  });
+  assert.equal(status, 0);
+  assert.ok(stdout.split('\n').includes('Vault location does not exist.'), stdout);
+  assert.equal(stderr, '');
+  assert.deepEqual(readdirSync(f.root), names);
+  assert.equal(readFileSync(blocked, 'utf8'), 'outside bytes');
+  assert.deepEqual(readdirSync(f.folder), []);
+});
+
+test('a vault symlink loop reports a trust error without acknowledging', async t => {
+  const f = fixture(t), outside = join(f.root, 'outside'), loop = join(outside, 'loop');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'keep'), 'outside bytes');
+  if (!link(t, 'loop', loop, 'file')) return;
+  writeFileSync(f.binding, '{"vault":"../outside/loop"}');
+  writeFileSync(f.record, 'existing record');
+  let stdout = '', stderr = '';
+  const status = await run({ _: ['trust', f.repo], yes: true }, {
+    ...f.options, stdout: { write(value) { stdout += value; } }, stderr: { write(value) { stderr += value; } },
+  });
+  assert.equal(status, 2);
+  assert.ok(stderr.startsWith('trust: '), stderr);
+  assert.equal(stdout.includes('Vault location does not exist.'), false);
+  assert.deepEqual(readdirSync(outside).sort(), ['keep', 'loop']);
+  assert.equal(fs.readlinkSync(loop), 'loop');
+  assert.equal(readFileSync(join(outside, 'keep'), 'utf8'), 'outside bytes');
+  assert.deepEqual(readdirSync(f.folder), ['trusted-bindings.json']);
+  assert.equal(readFileSync(f.record, 'utf8'), 'existing record');
+});
+
 test('linked vault displays lexical and real locations', t => {
   const f = fixture(t), outside = join(f.root, 'outside'); mkdirSync(outside);
   if (!link(t, outside, join(f.repo, 'research'), 'dir')) return;

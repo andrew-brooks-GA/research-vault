@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/trust.mjs` rewritten in four places so that it can be typed: the binding's JSON is read through `parseJson`, and a caught error's message and code are read only after a check of what was caught. Nothing changes what the command prints or writes.
 - **Changed (spec 56, stage 6):** `scripts/check-agentsmd-drift.mjs` becomes `scripts/check-agentsmd-drift.ts`, with no change to its text, and a launcher stays at the `.mjs` path: it runs the Node floor check, refuses a path under `node_modules`, then loads the `.ts` file.
 - **Added:** `isEntryId` in `bin/lib/ids.ts` says whether a value is an acceptable entry id: a non-empty string with no slash, backslash or control character that does not start with a dot. Nothing calls it yet.
 - **Changed (spec 56, stage 6):** `bin/lib/labs.mjs` becomes `bin/lib/labs.ts`: types and import specifiers only. Its importers, its tests (the source scans of process imports read the `.ts` file), the rows that name the path and the path in one sentence of `SECURITY.md` follow. With it the three files of the plan's level 2 are converted.

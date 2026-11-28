@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { findProjectConfig, parseProjectConfig } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { bindingIdentity, bindingSnapshot, acknowledgeBinding, isBindingAcknowledged, revokeBinding } from '../lib/trust.ts';
+import { errorCode, parseJson } from '../lib/unknowns.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const WIDTH = 76;
@@ -38,7 +39,10 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(snapshot.bytes); }
     catch { throw new Error('binding must be valid UTF-8'); }
     let data;
-    try { data = JSON.parse(raw); } catch (error) { throw new Error(`invalid binding JSON: ${error.message}`); }
+    try { data = parseJson(raw); } catch (error) {
+      if (!(error instanceof Error)) throw new Error('run: expected JSON parsing to throw an Error');
+      throw new Error(`invalid binding JSON: ${error.message}`);
+    }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('binding JSON must be an object');
     const config = parseProjectConfig(raw, loadSchema(REPO_ROOT));
     valueLine('Binding: ', snapshot.path);
@@ -47,15 +51,17 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     for (let i = 0; i < lines.length; i++) valueLine('  | ', lines[i] + (i < lines.length - 1 ? '\n' : ''));
     valueLine('Vault: ', config.vault ?? '(none)');
     if (config.vault !== undefined) {
+      const vault = config.vault;
       const displayVault = (prefix, realPrefix, lexical) => {
         valueLine(prefix, lexical);
-        if (/^[\\/]{2}/.test(config.vault)) {
+        if (/^[\\/]{2}/.test(vault)) {
           line('Vault location was not looked up.');
         } else try {
           const real = realpathSync.native(lexical);
           if (real !== lexical) valueLine(realPrefix, real);
         } catch (error) {
-          if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+          const code = errorCode(error);
+          if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
           line('Vault location does not exist.');
         }
       };
@@ -87,7 +93,7 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     line('Binding acknowledged.');
     return 0;
   } catch (error) {
-    valueLine('trust: ', error.message, stderr);
+    valueLine('trust: ', error instanceof Error ? error.message : String(error), stderr);
     return 2;
   }
 }
