@@ -4,7 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { extractCites } from './lesson-format.ts';
-import { lessonLab, readLabs } from './labs.mjs';
+import { lessonLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 
 // The navigation bar of a page that does not load quiz.js; renderNav in quiz.js builds the same links

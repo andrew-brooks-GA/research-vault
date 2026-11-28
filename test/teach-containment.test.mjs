@@ -12,7 +12,7 @@ import { testEnv } from './helpers.mjs';
 import { readBrand } from '../bin/lib/brand.ts';
 import { isInsideVault } from '../bin/lib/containment.ts';
 import { hasVerdict, ledgerRoot, referencedImages, taskFile } from '../bin/lib/gate.mjs';
-import { labPin, labRefusal, readLabs } from '../bin/lib/labs.mjs';
+import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';
 import { imageTarget } from '../bin/lib/lesson.mjs';
 import { resolveVault } from '../bin/lib/resolve.mjs';

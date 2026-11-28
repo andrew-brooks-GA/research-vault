@@ -13,7 +13,7 @@ import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { createServer, labStepsHtml, readmeDraft } from '../bin/lib/teach.mjs';
-import { readLabs, labPin, lessonLab, lineRedactor, secretHits, isLabText } from '../bin/lib/labs.mjs';
+import { readLabs, labPin, lessonLab, lineRedactor, secretHits, isLabText } from '../bin/lib/labs.ts';
 import { lintWorkspace } from '../bin/lib/lesson.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
@@ -616,16 +616,16 @@ function functionBody(source, name) {
 // Guard the serve-path process boundary and checked launch sites: exercising a finite set of
 // requests cannot establish that no other branch imports or starts a process, or bypasses a check.
 test('source scan: serve-path process imports, call sites and launch options stay confined', () => {
-  const serve = ['bin/lib/labs.mjs', 'bin/lib/task.mjs', 'bin/lib/terminal.mjs', 'bin/lib/git.ts', 'bin/lib/gate.mjs', 'bin/lib/teach.mjs', 'bin/lib/serve-file.mjs', 'bin/lib/lesson.mjs', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.mjs', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
+  const serve = ['bin/lib/labs.ts', 'bin/lib/task.mjs', 'bin/lib/terminal.mjs', 'bin/lib/git.ts', 'bin/lib/gate.mjs', 'bin/lib/teach.mjs', 'bin/lib/serve-file.mjs', 'bin/lib/lesson.mjs', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.mjs', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));
-  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.mjs', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.mjs', 'bin/lib/task.mjs', 'bin/lib/terminal.mjs']);
+  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.mjs', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/task.mjs', 'bin/lib/terminal.mjs']);
   for (const file of serve) {
     const src = read(file);
     assert.doesNotMatch(src, /from\s*['"][^'"]*(?:codex-review\.mjs|host-install\.ts)['"]/, file);
     assert.doesNotMatch(src, /\bshell\s*:\s*true\b|(?<![.\w])(?:exec|execSync|execFile|eval)\s*\(|\bnew\s+Function\b/, file);
-    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : file === 'bin/lib/terminal.mjs' ? [1, 1, 0] : /\/(?:labs|task)\.mjs$/.test(file) ? [1, 0, 0] : [0, 0, 0];
+    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : file === 'bin/lib/terminal.mjs' ? [1, 1, 0] : /\/(?:labs\.ts|task\.mjs)$/.test(file) ? [1, 0, 0] : [0, 0, 0];
     assert.deepEqual(['spawn', 'spawnSync', 'execFileSync'].map((name) => count(src, name)), expected, file);
     if (expected.some((n) => n !== 0)) {
       const imports = [...src.matchAll(/\bimport\s*(?:([^;'"]*?)\s*from\s*)?(['"])(?:node:)?child_process\2/g)];
@@ -641,7 +641,7 @@ test('source scan: serve-path process imports, call sites and launch options sta
   assert.match(gate, /\brunGit\s*\(/);
   assert.match(read('bin/lib/git.ts'), /\bexecFileSync\s*\(\s*['"]git['"]\s*,/);
   for (const [file, name] of [['task', 'runGroup'], ['labs', 'launch'], ['terminal', 'startShell']]) {
-    const body = functionBody(read('bin/lib/' + file + '.mjs'), name);
+    const body = functionBody(read('bin/lib/' + file + (file === 'labs' ? '.ts' : '.mjs')), name);
     assert.equal(count(body, 'spawn'), 1, name);
     assert.match(body, /\bdetached\s*:\s*true\b/);
     if (file !== 'terminal') {
@@ -668,7 +668,7 @@ test('source scan: serve-path process imports, call sites and launch options sta
   assert.match(functionBody(terminal, 'ptyAvailable'), /\bstdio\s*:\s*['"]ignore['"]/);
   const shell = functionBody(terminal, 'startShell');
   for (const token of [/\bHELPER\b/, /\bworkspace\b/, /\.\.\.\s*launcherArgs\b/, /['"]--['"]/, /\.\.\.\s*shell\b/, /\bstdio\s*:\s*\[\s*['"]pipe['"]\s*,\s*['"]pipe['"]\s*,\s*['"]ignore['"]\s*,\s*['"]pipe['"]\s*,?\s*\]/]) assert.match(shell, token);
-  const launch = functionBody(read('bin/lib/labs.mjs'), 'launch');
+  const launch = functionBody(read('bin/lib/labs.ts'), 'launch');
   assert.match(launch, /\bscriptProblem\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)/);
   assert.match(launch, /\bsha256Hex\s*\(\s*bytes\s*,?\s*\)\s*!==\s*cmd\s*\.\s*sha256/);
   assert.match(launch, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
@@ -782,7 +782,7 @@ test('spec 49 test 1: two unrelated labs on the same code', async () => {
 test('source scan: no topic-specific word in the runner or the lab widget', () => {
   const quiz = readFileSync(join(ROOT, 'skills/research-teach/assets/quiz.js'), 'utf8');
   const widget = quiz.slice(quiz.search(/export\s+const\s+LAB_ENDED_EARLY\b/), quiz.search(/if\s*\(\s*typeof\s+document\s*!==/));
-  for (const [f, src] of [['bin/lib/labs.mjs', readFileSync(join(ROOT, 'bin/lib/labs.mjs'), 'utf8')], ['quiz.js renderLab and labStatus', widget]]) {
+  for (const [f, src] of [['bin/lib/labs.ts', readFileSync(join(ROOT, 'bin/lib/labs.ts'), 'utf8')], ['quiz.js renderLab and labStatus', widget]]) {
     assert.ok(src.length > 1000, f);
     assert.doesNotMatch(src, /\b(docker|podman|kubectl|helm|kubernetes|vcluster|python|pip|venv)\b/i, f);
   }
@@ -1390,7 +1390,7 @@ test('lessonLab uses the first matching pin even when it has no value', () => {
 });
 
 test('labRefusal returns no lab for an inherited manifest property', async () => {
-  const { labRefusal } = await import('../bin/lib/labs.mjs');
+  const { labRefusal } = await import('../bin/lib/labs.ts');
   const { ws } = labWorkspace();
   const file = join(ws, 'labs', 'labs.json');
   const raw = readFileSync(file, 'utf8');
@@ -1400,13 +1400,13 @@ test('labRefusal returns no lab for an inherited manifest property', async () =>
 });
 
 test('labEnv passes through empty strings and omits undefined entries', async () => {
-  const { labEnv } = await import('../bin/lib/labs.mjs');
+  const { labEnv } = await import('../bin/lib/labs.ts');
   assert.deepEqual(labEnv({ PATH: '', HOME: undefined, LAB_TOKEN: 'abcdefgh' }, { env: ['LAB_TOKEN'] }),
     { PATH: '', LAB_TOKEN: 'abcdefgh' });
 });
 
 test('the runner reports a synchronous spawn validation error with its Node error code', { timeout: 3000 }, async () => {
-  const { labRunner } = await import('../bin/lib/labs.mjs');
+  const { labRunner } = await import('../bin/lib/labs.ts');
   const { ws } = labWorkspace();
   const runner = labRunner(ws, { env: { PATH: 'bad\0path' }, log: () => {} });
   const res = { writeHead() {}, on() {} };

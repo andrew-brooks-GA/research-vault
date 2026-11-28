@@ -11,7 +11,7 @@ import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lesso
 import { imageTarget } from './serve-file.mjs';
 import { validateEntry, missionPrefs } from './teach.mjs';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
-import { readLabs, labPin, lessonLab, LAB_MANIFEST } from './labs.mjs';
+import { readLabs, labPin, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';

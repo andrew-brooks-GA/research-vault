@@ -15,7 +15,7 @@ import { escapeHtml } from '../lib/escape.ts';
 import { readRequirements, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.mjs';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { hasVerdict } from '../lib/gate.mjs';
-import { readLabs, secretHits } from '../lib/labs.mjs';
+import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.mjs';
 import { assertInsideWorkspaceFolder, isInsideVault, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
