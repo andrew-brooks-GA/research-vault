@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `scripts/check-agentsmd-drift.mjs` becomes `scripts/check-agentsmd-drift.ts`, with no change to its text, and a launcher stays at the `.mjs` path: it runs the Node floor check, refuses a path under `node_modules`, then loads the `.ts` file.
 - **Added:** `isEntryId` in `bin/lib/ids.ts` says whether a value is an acceptable entry id: a non-empty string with no slash, backslash or control character that does not start with a dot. Nothing calls it yet.
 - **Changed (spec 56, stage 6):** `bin/lib/labs.mjs` becomes `bin/lib/labs.ts`: types and import specifiers only. Its importers, its tests (the source scans of process imports read the `.ts` file), the rows that name the path and the path in one sentence of `SECURITY.md` follow. With it the three files of the plan's level 2 are converted.
 - **Changed (spec 56, stage 6):** `bin/lib/labs.mjs` is rewritten in places so that it can be typed, with no change in what it does: `readLabs` builds each lab from the values as it checks them, the lab manifest is read through `parseJson`, the three reads of an error's code go through `errorCode`, and five states no input reaches are guarded by named errors. Its tests now fail when a timed-out script is not stopped (they waited the script out before), and pin each rule of a lab's `env` names and both ends of its timeout range on their own.

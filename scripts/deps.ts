@@ -154,7 +154,7 @@ export const COUPLINGS: Coupling[] = [
   ['scripts/deps.ts', 'test/deps.test.mjs', 'the order command reports tab-separated levels and sorted import cycle groups'],
   ['scripts/deps.ts', 'test/deps.test.mjs', 'the hook protocol ignores a non-string file_path', '--hook'],
   ['.gitattributes', 'test/coverage.test.mjs', 'the fixture checks the default text and line-ending attributes for TypeScript'],
-  ['scripts/check-agentsmd-drift.mjs', 'test/coverage.test.mjs', 'command fixture checks the drift diagnostic and leaves the golden unchanged', 'AGENTS.md drift: generator output differs'],
+  ['scripts/check-agentsmd-drift.ts', 'test/coverage.test.mjs', 'command fixture checks the drift diagnostic and leaves the golden unchanged', 'AGENTS.md drift: generator output differs'],
   ['scripts/check-encoding.ts', 'test/coverage.test.mjs', 'command fixture checks the BOM diagnostic and leaves the file unchanged', 'BOM: '],
   ['scripts/coverage.mjs', 'test/coverage.test.mjs', 'lcov table and missing-file and partial-run diagnostics'],
   ['.github/workflows/ci.yml', 'docs/REFERENCE.md', 'Linux coverage step', 'npm run coverage'],
