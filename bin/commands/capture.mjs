@@ -11,7 +11,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { prepareEntry } from '../lib/capture-entry.ts';
-import { captureOperation } from '../lib/capture-operation.mjs';
+import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { fillSource } from '../lib/fill.mjs';
 import { screenText } from '../lib/screen.ts';

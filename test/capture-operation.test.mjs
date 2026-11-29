@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
-import { captureOperation } from '../bin/lib/capture-operation.mjs';
+import { captureOperation } from '../bin/lib/capture-operation.ts';
 import { readEntry, walkEntries } from '../bin/lib/fsutil.ts';
 import { defaultVaultPath } from '../bin/lib/resolve.ts';
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -263,7 +263,7 @@ test('capture operation reports an unsuitable source at the same URL and version
   assert.deepEqual(bytes(f.vault), before);
 });
 test('process interruption after publication retains lock; explicit recovery reconciles prepared fingerprint', () => {
-  const f = fixture(); const module = new URL('../bin/lib/capture-operation.mjs', import.meta.url).href;
+  const f = fixture(); const module = new URL('../bin/lib/capture-operation.ts', import.meta.url).href;
   const code = `import { captureOperation } from ${JSON.stringify(module)}; captureOperation(${JSON.stringify(f.vault)},${JSON.stringify(f.path)},'stable_key',{now:${JSON.stringify(now)},event:e=>{if(e==='published')process.kill(process.pid,'SIGKILL')}})`;
   const killed = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: testEnv() }); assert.equal(killed.signal, 'SIGKILL'); assert.equal(bytes(f.vault).length, 1);
   const lock = join(f.vault, '.capture-operations/writer.lock'); const owner = JSON.parse(fs.readFileSync(join(lock, 'owner.json'))); assert.equal(owner.operationId, 'stable_key');
@@ -299,7 +299,7 @@ test('adversarial: normalized empty references rejected and intra-plan source re
 });
 test('adversarial: reload receipt under lock; competing completed key cannot be replaced', () => {
   const f = fixture([{ type: 'question', title: 'A' }]); const other = join(f.root, 'other.json'); fs.writeFileSync(other, '[{"type":"question","title":"B"}]');
-  const module = new URL('../bin/lib/capture-operation.mjs', import.meta.url).href;
+  const module = new URL('../bin/lib/capture-operation.ts', import.meta.url).href;
   const r = f.run({ event: event => {
     if (event !== 'before-lock') return;
     const code = `import {captureOperation} from ${JSON.stringify(module)};const r=captureOperation(${JSON.stringify(f.vault)},${JSON.stringify(other)},'stable_key',{now:${JSON.stringify(now)}});process.exit(r.errors.length?1:0)`;
@@ -309,7 +309,7 @@ test('adversarial: reload receipt under lock; competing completed key cannot be 
   assert.equal(captureOperation(f.vault, other, 'stable_key', { now }).historical, true);
 });
 test('two live opt-in writers cannot share the vault lock', () => {
-  const f = fixture(); const module = new URL('../bin/lib/capture-operation.mjs', import.meta.url).href;
+  const f = fixture(); const module = new URL('../bin/lib/capture-operation.ts', import.meta.url).href;
   f.run({ event: event => {
     if (event !== 'locked') return;
     const code = `import {captureOperation} from ${JSON.stringify(module)};console.log(JSON.stringify(captureOperation(${JSON.stringify(f.vault)},${JSON.stringify(f.path)},'competitor',{now:${JSON.stringify(now)}})))`;
@@ -424,7 +424,7 @@ test('a lock whose owner file could not be written is removed, not left to block
 
 // Issue 72 items 1, 2, 3, 5 and 6. Item 4 (Windows paths) has no test: the suite does not run on Windows.
 test('issue 72 item 1: the next lock holder removes the temporary link a killed writer left, and no other file', () => {
-  const f = fixture(); const module = new URL('../bin/lib/capture-operation.mjs', import.meta.url).href;
+  const f = fixture(); const module = new URL('../bin/lib/capture-operation.ts', import.meta.url).href;
   const code = `import { captureOperation } from ${JSON.stringify(module)}; captureOperation(${JSON.stringify(f.vault)},${JSON.stringify(f.path)},'stable_key',{now:${JSON.stringify(now)},event:e=>{if(e==='published')process.kill(process.pid,'SIGKILL')}})`;
   assert.equal(spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: testEnv() }).signal, 'SIGKILL');
   const dir = join(f.vault, 'questions'), litter = () => fs.readdirSync(dir).filter(n => n.endsWith('.tmp'));
