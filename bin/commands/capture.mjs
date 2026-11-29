@@ -7,7 +7,7 @@ import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { writeEntry } from '../lib/fsutil.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.mjs';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
-import { fetchSource } from '../lib/fetchsource.ts';
+import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { prepareEntry } from '../lib/capture-entry.mjs';
@@ -191,7 +191,7 @@ export async function run(args) {
   const vaultPath = resolved.path;
   reportFallback(resolved);
   if (args.batch) {
-    const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: process.env.RESEARCH_VAULT_ALLOW_NETWORK === '1', fetch: typeof args.fetch === 'function' ? args.fetch : undefined };
+    const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined };
     const r = (existsSync(args.batch) && statSync(args.batch).isDirectory()) || !args.batch.endsWith('.json') ? await ingest(vaultPath, args.batch, o) : runBatch(vaultPath, args.batch, o);
     process.stdout.write(JSON.stringify(r, null, 2) + '\n');
     return r.errors.length ? 1 : 0;
@@ -199,7 +199,7 @@ export async function run(args) {
   if (args.fill) {
     const r = await fillSource(vaultPath, args.fill, {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: args['content-file'],
-      byId: args['by-id'], allowNetwork: process.env.RESEARCH_VAULT_ALLOW_NETWORK === '1', fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
+      byId: args['by-id'], allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
     // The text line's reason can quote a blocklist row; it passes screenText (S-11). --json is data.
     process.stdout.write(args.json ? JSON.stringify(r) + '\n' : `${r.result}  ${r.id}${r.reason ? `  (${screenText(r.reason)})` : ''}${r.fetchedFrom ? `  (read from ${r.fetchedFrom})` : ''}\n`);

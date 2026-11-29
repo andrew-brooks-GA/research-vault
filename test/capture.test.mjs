@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import https from 'node:https';
+import net from 'node:net';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -601,6 +603,50 @@ test('capture refusal: a blocklist reason is shown on one line with no hidden ch
   assert.throws(() => captureEntry(dir, { type: 'source', title: 'Spam', url: 'https://spam.example.com/a' }),
     { message: 'blocked source: spam.example.com (domain): farm research-vault: forged; --force captures anyway' });
   assert.deepEqual(readdirSync(join(dir, 'sources')).sort(), before);
+});
+
+test('capture --batch processes a URL list when the network is opted in', async (t) => {
+  const dir = freshVault();
+  const batch = join(dir, 'urls.txt');
+  writeFileSync(batch, '# No URLs to fetch\n');
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (saved === undefined) delete process.env.RESEARCH_VAULT_ALLOW_NETWORK; else process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved; });
+  process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
+
+  assert.equal(await run({ vault: dir, batch }), 0);
+});
+
+test('capture --fill refuses without the network opt-in and leaves the source unchanged', async (t) => {
+  const dir = freshVault();
+  const id = '2026-01-01-fill';
+  handWrite(dir, 'sources', 'source', id, { source_type: 'article', source_url: 'https://8.8.8.8/article' });
+  const path = join(dir, 'sources', `${id}.md`);
+  const before = readFileSync(path);
+  const files = readdirSync(dir, { recursive: true }).sort();
+  const request = t.mock.method(https, 'request', () => { throw new Error('test request'); });
+  t.mock.method(net.Socket.prototype, 'connect', () => { throw new Error('test: no network'); });
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (saved !== undefined) process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved; });
+  delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+
+  await assert.rejects(run({ vault: dir, fill: id, 'ack-data-egress': true }), /network access is off/);
+  assert.equal(request.mock.callCount(), 0);
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files);
+  assert.deepEqual(readFileSync(path), before);
+});
+
+test('capture --fill attempts the page request with the network opt-in', async (t) => {
+  const dir = freshVault();
+  const id = '2026-01-01-fill';
+  handWrite(dir, 'sources', 'source', id, { source_type: 'article', source_url: 'https://8.8.8.8/article' });
+  const request = t.mock.method(https, 'request', () => { throw new Error('test request'); });
+  t.mock.method(net.Socket.prototype, 'connect', () => { throw new Error('test: no network'); });
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (saved === undefined) delete process.env.RESEARCH_VAULT_ALLOW_NETWORK; else process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved; });
+  process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
+
+  await run({ vault: dir, fill: id, 'ack-data-egress': true });
+  assert.equal(request.mock.callCount(), 1);
 });
 
 test('capture --fill text line: a blocklist reason is shown on one line with no hidden characters', () => {

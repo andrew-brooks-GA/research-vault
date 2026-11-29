@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { fetchSource } from '../bin/lib/fetchsource.ts';
+import { fetchSource, networkAllowed } from '../bin/lib/fetchsource.ts';
 import { BLOCKLIST, sourceBlockCheck } from '../bin/lib/blocklist.ts';
 import { fillSource } from '../bin/lib/fill.mjs';
 import { checkQuotes } from '../bin/lib/quotes.mjs';
@@ -14,6 +14,33 @@ import { ingest } from '../bin/commands/capture.mjs';
 import { refreshVault } from '../bin/commands/refresh.mjs';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { put, testEnv, tmpVault } from './helpers.mjs';
+
+test('networkAllowed allows the exact opt-in "1"', () => {
+  assert.equal(networkAllowed({ RESEARCH_VAULT_ALLOW_NETWORK: '1' }), true);
+});
+
+test('networkAllowed refuses an absent opt-in', () => {
+  assert.equal(networkAllowed({}), false);
+});
+
+for (const value of ['0', 'true', '', ' 1']) {
+  test(`networkAllowed refuses the opt-in ${JSON.stringify(value)}`, () => {
+    assert.equal(networkAllowed({ RESEARCH_VAULT_ALLOW_NETWORK: value }), false);
+  });
+}
+
+test('networkAllowed reads process.env at call time by default', () => {
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  try {
+    process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
+    assert.equal(networkAllowed(), true);
+    delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+    assert.equal(networkAllowed(), false);
+  } finally {
+    if (saved === undefined) delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+    else process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved;
+  }
+});
 
 // A fake `res` that plays a scripted status/headers, then optionally emits data.
 function fakeRes({ status, headers = {}, data = [] }) {

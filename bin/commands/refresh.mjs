@@ -1,7 +1,7 @@
 import { resolveVault } from '../lib/resolve.mjs';
 import { buildManifest } from '../lib/manifest.ts';
 import { listStale } from '../lib/stale.mjs';
-import { fetchSource } from '../lib/fetchsource.ts';
+import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { join } from 'node:path';
 import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
@@ -62,7 +62,7 @@ export async function refreshVault(vaultPath, opts = {}) {
 }
 
 export async function run(args) {
-  if (process.env.RESEARCH_VAULT_ALLOW_NETWORK !== '1') {
+  if (!networkAllowed()) {
     process.stderr.write('refresh: refused. Network access is off by default.\n');
     process.stderr.write('Set RESEARCH_VAULT_ALLOW_NETWORK=1 to enable the double-gated web refresh.\n');
     return 1;

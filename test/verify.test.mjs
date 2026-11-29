@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import https from 'node:https';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.mjs';
@@ -19,6 +21,41 @@ function freshVault() {
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
   return dir;
 }
+
+test('verify --quotes refuses a source without stored text when the network is off', async (t) => {
+  const dir = tmpVault();
+  const id = put(dir, 'source', '2026-01-01-page', { source_type: 'article', source_url: 'https://8.8.8.8/article' });
+  const quotes = join(dir, 'quotes.json');
+  writeFileSync(quotes, '["The page says this whole sentence."]');
+  const entry = join(dir, 'sources', `${id}.md`);
+  const before = readFileSync(entry);
+  const files = readdirSync(dir, { recursive: true }).sort();
+  const request = t.mock.method(https, 'request', () => { throw new Error('test request'); });
+  t.mock.method(net.Socket.prototype, 'connect', () => { throw new Error('test: no network'); });
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (saved !== undefined) process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved; });
+  delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+
+  await assert.rejects(verifyRun({ vault: dir, id, quotes }), /network access is off/);
+  assert.equal(request.mock.callCount(), 0);
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files);
+  assert.deepEqual(readFileSync(entry), before);
+});
+
+test('verify --quotes attempts the page request with the network opt-in', async (t) => {
+  const dir = tmpVault();
+  const id = put(dir, 'source', '2026-01-01-page', { source_type: 'article', source_url: 'https://8.8.8.8/article' });
+  const quotes = join(dir, 'quotes.json');
+  writeFileSync(quotes, '["The page says this whole sentence."]');
+  const request = t.mock.method(https, 'request', () => { throw new Error('test request'); });
+  t.mock.method(net.Socket.prototype, 'connect', () => { throw new Error('test: no network'); });
+  const saved = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (saved === undefined) delete process.env.RESEARCH_VAULT_ALLOW_NETWORK; else process.env.RESEARCH_VAULT_ALLOW_NETWORK = saved; });
+  process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
+
+  await verifyRun({ vault: dir, id, quotes });
+  assert.equal(request.mock.callCount(), 1);
+});
 
 // Hand-write a source with an arbitrary verification log (and volatility) so the freshness
 // boundary cases can be pinned without going through capture/verify.

@@ -41,6 +41,10 @@ const MAX_BODY = 5 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
 const TOTAL_TIMEOUT_MS = 60000;
 
+export function networkAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.RESEARCH_VAULT_ALLOW_NETWORK === '1';
+}
+
 function pinnedLookup(address: string, family: number): PinnedLookup {
   return (hostname: string, options: PinnedLookupOptions, cb?: LookupCallback) => {
     const callback = typeof options === 'function' ? options : cb;

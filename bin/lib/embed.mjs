@@ -4,6 +4,7 @@ import { isIPv4 } from 'node:net';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapePathControls } from './containment.ts';
+import { networkAllowed } from './fetchsource.ts';
 import { loadProjectConfig } from './projectconfig.ts';
 import { loadSchema } from './schema.ts';
 
@@ -91,7 +92,7 @@ export function embeddingGate(name, args) {
   const cfg = loadProjectConfig(args.cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.embedding;
   if (!cfg) { process.stderr.write(`${name} refused: no embedding endpoint in .research-vault.json\n`); return null; }
   const { display, refusal } = embeddingDestination(cfg.url);
-  if (process.env.RESEARCH_VAULT_ALLOW_NETWORK !== '1') { process.stderr.write(`${name} refused: set RESEARCH_VAULT_ALLOW_NETWORK=1 to send text to ${display}\n`); return null; }
+  if (!networkAllowed()) { process.stderr.write(`${name} refused: set RESEARCH_VAULT_ALLOW_NETWORK=1 to send text to ${display}\n`); return null; }
   if (!args['ack-data-egress']) { process.stderr.write(`${name} refused: --ack-data-egress is required (the text leaves this process for ${display})\n`); return null; }
   if (refusal) { process.stderr.write(`${name} refused: ${refusal}\n`); return null; }
   return { cfg, display };

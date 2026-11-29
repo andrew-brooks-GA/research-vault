@@ -8,6 +8,7 @@ import { assertControlledValues } from '../lib/validate.ts';
 import { listStale } from '../lib/stale.mjs';
 import { readFileSync } from 'node:fs';
 import { checkQuotes } from '../lib/quotes.mjs';
+import { networkAllowed } from '../lib/fetchsource.ts';
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -97,7 +98,7 @@ export async function run(args) {
   reportFallback(resolved);
   if (args.quotes) {
     const out = await checkQuotes(vaultPath, args.id, JSON.parse(readFileSync(args.quotes, 'utf8')), {
-      byId: args['by-id'], runKey: args.run, allowNetwork: process.env.RESEARCH_VAULT_ALLOW_NETWORK === '1', fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
+      byId: args['by-id'], runKey: args.run, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
     process.stdout.write(JSON.stringify(out, null, 1) + '\n');
     return 0;
