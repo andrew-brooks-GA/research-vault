@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runInit, refreshDocs, profileHint } from '../bin/commands/init.mjs';
-import { configPath } from '../bin/lib/resolve.mjs';
+import { configPath } from '../bin/lib/resolve.ts';
 
 const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
 

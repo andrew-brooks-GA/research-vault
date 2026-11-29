@@ -1,7 +1,7 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lintAndReport, fixVault } from '../lib/lintrules.mjs';
-import { resolveVault, reportFallback } from '../lib/resolve.mjs';
+import { resolveVault, reportFallback } from '../lib/resolve.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync, unlinkSync, realp
 import { randomBytes } from 'node:crypto';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OUTSIDE_PROJECT_VAULT, resolveVault } from '../lib/resolve.mjs';
+import { OUTSIDE_PROJECT_VAULT, resolveVault } from '../lib/resolve.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../lib/schema.ts';
 import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';

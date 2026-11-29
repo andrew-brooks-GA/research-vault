@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, matchRows } from '../lib/manifest.ts';
 import { walkEntries, readEntry } from '../lib/fsutil.ts';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { staleness } from '../lib/stale.mjs';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';

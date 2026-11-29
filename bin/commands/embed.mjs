@@ -1,6 +1,6 @@
 import { join, dirname } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { buildExport } from '../lib/exportjsonl.mjs';
 import { buildManifest } from '../lib/manifest.ts';
 import { TYPE_FOLDER } from '../lib/fsutil.ts';

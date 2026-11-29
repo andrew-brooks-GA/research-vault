@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
 import { captureOperation } from '../bin/lib/capture-operation.mjs';
 import { walkEntries } from '../bin/lib/fsutil.ts';
-import { defaultVaultPath } from '../bin/lib/resolve.mjs';
+import { defaultVaultPath } from '../bin/lib/resolve.ts';
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const now = '2026-11-13';
 function fixture(plan = [{ type: 'question', title: 'First' }, { type: 'question', title: 'Second' }]) {

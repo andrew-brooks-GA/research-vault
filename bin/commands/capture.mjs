@@ -5,7 +5,7 @@ import { assertInsideVault } from '../lib/containment.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { writeEntry } from '../lib/fsutil.ts';
-import { resolveVault, reportFallback } from '../lib/resolve.mjs';
+import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';

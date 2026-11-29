@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { buildExport, toJsonl } from '../lib/exportjsonl.mjs';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { csvList } from '../lib/args.ts';
 

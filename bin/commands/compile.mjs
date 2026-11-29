@@ -1,6 +1,6 @@
 import { buildManifest } from '../lib/manifest.ts';
 import { compileVault, rootIndex } from '../lib/indexview.mjs';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 
 export { compileVault };
 

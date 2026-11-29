@@ -1,5 +1,5 @@
 import { manageCodex, PACKAGE_ROOT } from '../lib/host-install.ts';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { join } from 'node:path';
 import { runCodexReview } from '../lib/codex-review.mjs';
 import { csvList } from '../lib/args.ts';

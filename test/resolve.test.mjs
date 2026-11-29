@@ -7,7 +7,7 @@ import { acknowledgeBinding } from '../bin/lib/trust.ts';
 import { testEnv, put } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, sep, win32 } from 'node:path';
-import { defaultVaultPath, configPath, OUTSIDE_PROJECT_VAULT, resolveVault } from '../bin/lib/resolve.mjs';
+import { defaultVaultPath, configPath, OUTSIDE_PROJECT_VAULT, resolveVault } from '../bin/lib/resolve.ts';
 
 test('linux default uses XDG_DATA_HOME then ~/.local/share', () => {
   assert.equal(defaultVaultPath({ platform: 'linux', home: '/home/u', env: { XDG_DATA_HOME: '/x' } }), '/x/research-vault');

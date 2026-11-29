@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
-import { configPath, resolveVault } from '../bin/lib/resolve.mjs';
+import { configPath, resolveVault } from '../bin/lib/resolve.ts';
 import { trustedBindingsPath, isBindingAcknowledged, acknowledgeBinding, revokeBinding } from '../bin/lib/trust.ts';
 import { run } from '../bin/commands/trust.mjs';
 

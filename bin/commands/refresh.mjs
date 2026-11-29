@@ -1,4 +1,4 @@
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { listStale } from '../lib/stale.mjs';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';

@@ -9,14 +9,39 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
 import { compareContainment, compareVaultLocations, mayBeInside } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
+type ConfigLocation = Parameters<typeof configPath>[0];
+type FileSystem = Parameters<typeof compareContainment>[3];
+type ProjectVaultOptions = {
+  env?: ConfigLocation['env'] | undefined;
+  platform?: ConfigLocation['platform'] | undefined;
+  home?: string | undefined;
+  fs?: FileSystem;
+  readConfig?: (() => unknown) | undefined;
+};
+type ProjectVaultVerdict = { path: string; reason?: undefined; alreadyChosen?: undefined }
+  | { path?: undefined; reason: string; alreadyChosen?: boolean };
+type ProjectBinding = { vault?: string | undefined; path?: string | null | undefined; [key: string]: unknown };
+type ResolveOptions = {
+  flag?: unknown;
+  env?: ConfigLocation['env'] | null | undefined;
+  platform?: ConfigLocation['platform'] | null | undefined;
+  home?: string | null | undefined;
+  cwd?: string | null | undefined;
+  workspaceDir?: string | null | undefined;
+  fs?: FileSystem;
+  readConfig?: (() => unknown) | null | undefined;
+  readProjectConfig?: (() => ProjectBinding | null | undefined) | null | undefined;
+};
+type VaultResolution = { path: string; source: 'flag' | 'project' | 'env' | 'config' | 'default' };
+
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const OUTSIDE_PROJECT_VAULT = 'ERR_OUTSIDE_PROJECT_VAULT';
+export const OUTSIDE_PROJECT_VAULT: 'ERR_OUTSIDE_PROJECT_VAULT' = 'ERR_OUTSIDE_PROJECT_VAULT';
 
-function pj(platform) { return platform === 'win32' ? path.win32 : path.posix; }
+function pj(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
 
-function isVaultPath(value) { return typeof value === 'string' && value !== ''; }
+function isVaultPath(value: unknown): value is string { return typeof value === 'string' && value !== ''; }
 
-export function defaultVaultPath({ platform, home, env }) {
+export function defaultVaultPath({ platform, home, env }: ConfigLocation): string {
   const p = pj(platform);
   if (platform === 'win32') return p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'research-vault');
   if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'research-vault');
@@ -25,7 +50,7 @@ export function defaultVaultPath({ platform, home, env }) {
 
 export { configPath } from './trust.ts';
 
-function readConfigPath(ctx) {
+function readConfigPath(ctx: ConfigLocation): string | null {
   const p = configPath(ctx);
   if (!existsSync(p)) return null;
   try {
@@ -36,17 +61,17 @@ function readConfigPath(ctx) {
   } catch { return null; }
 }
 
-export function checkProjectVault(vault, binding, {
+export function checkProjectVault(vault: string, binding: string, {
   env = process.env, platform = process.platform, home = homedir(), fs = nodeFs,
   readConfig = () => readConfigPath({ env, platform, home }),
-} = {}) {
+}: ProjectVaultOptions = {}): ProjectVaultVerdict {
   const choices = [() => env.RESEARCH_VAULT_PATH, readConfig, () => defaultVaultPath({ env, platform, home })];
   const p = pj(platform);
   const outside = 'a vault outside its repository that is not one of your own';
   if (p.isAbsolute(vault) && /^[\\/]{2}/.test(vault)) {
     // Comparing these spellings must not open a network share or a device.
     const bound = p.normalize(vault);
-    const comparable = value => platform === 'win32' ? value.toLowerCase() : value;
+    const comparable = (value: string) => platform === 'win32' ? value.toLowerCase() : value;
     for (const readChoice of choices) {
       const value = readChoice();
       if (typeof value !== 'string' || !value) continue;
@@ -75,7 +100,7 @@ export function checkProjectVault(vault, binding, {
   return { reason: unresolved ? 'a vault that could not be resolved' : outside, alreadyChosen };
 }
 
-export function resolveVault(opts = {}) {
+export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
   const ctx = {
     flag: opts.flag ?? null,
     env: opts.env ?? process.env,
@@ -107,7 +132,7 @@ export function resolveVault(opts = {}) {
       return { path: vaultPath, source: 'project' };
     }
 
-    const location = binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, ch => {
+    const location = binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, (ch: string) => {
       const codePoint = ch.codePointAt(0);
       if (codePoint === undefined) throw new Error('resolveVault: expected a character in the binding path');
       const hex = codePoint.toString(16);
@@ -129,13 +154,13 @@ export function resolveVault(opts = {}) {
 // A write that resolved through the user config or the OS default did not come from the
 // project the caller is standing in. Say where it went, so a capture run from the wrong
 // directory does not land silently in another vault.
-export function reportFallback({ path: vaultPath, source }, stream = process.stderr) {
+export function reportFallback({ path: vaultPath, source }: VaultResolution, stream: { write: (text: string) => void } = process.stderr): void {
   if (source !== 'config' && source !== 'default') return;
   const from = source === 'config' ? 'the user config' : 'the OS default';
   stream.write(`research-vault: no .research-vault.json found from the working directory; writing to ${vaultPath} (from ${from})\n`);
 }
 
 const VAULT_MARKERS = ['AGENTS.md', 'taxonomy.json', 'README.md', 'CLAUDE.md', 'GEMINI.md', 'meta'];
-export function hasVaultContent(dir) {
-  return VAULT_MARKERS.some(m => existsSync(path.join(dir, m))) || walkEntries(dir).length > 0;
+export function hasVaultContent(dir: string): boolean {
+  return VAULT_MARKERS.some((m: string) => existsSync(path.join(dir, m))) || walkEntries(dir).length > 0;
 }

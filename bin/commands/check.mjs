@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, isUnverifiedSource } from '../lib/manifest.ts';
 import { walkEntries, readEntry } from '../lib/fsutil.ts';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.mjs';
 import { expandFiles } from '../lib/files.ts';
@@ -82,7 +82,7 @@ export async function run(args) {
   // Positional globs are relative to the working directory, where they were typed.
   let base = cwd;
   // No positional globs: fall back to the bound repo's `.research-vault.json` references.globs
-  // plus code.globs (same discovery resolve.mjs uses), resolved against the binding's folder as
+  // plus code.globs (same discovery resolve.ts uses), resolved against the binding's folder as
   // codeFiles does. Only error with usage when neither is available.
   if (!globs.length) { globs = [...(cfg?.references?.globs ?? []), ...(cfg?.code?.globs ?? [])]; base = repoRoot; }
   if (!globs.length) {

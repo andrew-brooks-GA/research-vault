@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, existsSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { defaultVaultPath, configPath } from '../bin/lib/resolve.mjs';
+import { defaultVaultPath, configPath } from '../bin/lib/resolve.ts';
 import { testEnv } from './helpers.mjs';
 import { isBindingAcknowledged } from '../bin/lib/trust.ts';
 

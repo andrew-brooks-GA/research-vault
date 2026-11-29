@@ -1,5 +1,5 @@
 import { buildManifest, writeManifest, danglingEdges } from '../lib/manifest.ts';
-import { resolveVault } from '../lib/resolve.mjs';
+import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 
 export async function run(args) {

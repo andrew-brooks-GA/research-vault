@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema, fieldOrder } from '../lib/schema.ts';
 import { walkEntries, readEntry, writeEntry } from '../lib/fsutil.ts';
 import { buildManifest, writeManifest, CONFIRMING_RESULTS } from '../lib/manifest.ts';
-import { resolveVault, reportFallback } from '../lib/resolve.mjs';
+import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { assertControlledValues } from '../lib/validate.ts';
 import { listStale } from '../lib/stale.mjs';
 import { readFileSync } from 'node:fs';
