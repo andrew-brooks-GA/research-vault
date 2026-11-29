@@ -11,6 +11,7 @@ import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
 import { textValue } from './escape.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 
 export type Finding = { file: string; code: string; msg: string };
@@ -251,7 +252,7 @@ export function lintVault(vaultPath: string, repoRoot: string): { violations: Fi
   return { violations, warnings, ids: [...ids] };
 }
 
-export function fixVault(vaultPath: string, repoRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
+export function fixVault(vaultPath: VaultRoot, repoRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
   const schema = loadSchema(repoRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   let fixed = 0;
@@ -281,7 +282,7 @@ export function fixVault(vaultPath: string, repoRoot: string, { topics = false }
   return { fixed };
 }
 
-export function lintAndReport(vaultPath: string, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
+export function lintAndReport(vaultPath: VaultRoot, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
   const { violations, warnings } = lintVault(vaultPath, REPO_ROOT);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
   if (violations.some((v: Finding) => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };

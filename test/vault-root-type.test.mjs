@@ -88,6 +88,22 @@ test('source scan: the resolver keeps its VaultRoot predicate private', { timeou
   assert.doesNotMatch(source, /\bexport\s+(?:default\s+)?function\s+isVaultPath\b|\bexport\s*(?:\{[^}]*\bisVaultPath\b|default\s+isVaultPath\b)/);
 });
 
+// Source-scan guard: fails when a code file under bin/, hooks/ or scripts/ other than manifest.ts and packet.ts writes the name writeFolderManifest; a string or computed key is not seen.
+test('source scan: only manifest.ts and packet.ts name writeFolderManifest', { timeout: 10000 }, () => {
+  const folderWriter = /(?<![\w$])writeFolderManifest(?![\w$])/;
+  assert.match(readCode('import { writeFolderManifest } from "manifest";'), folderWriter);
+  assert.match(readCode('manifest.writeFolderManifest(folder, contents);'), folderWriter);
+  assert.doesNotMatch(readCode('// writeFolderManifest(folder, contents);'), folderWriter);
+  assert.doesNotMatch(readCode('const name = "writeFolderManifest";'), folderWriter);
+
+  const allowed = new Set(['bin/lib/manifest.ts', 'bin/lib/packet.ts']);
+  const findings = runGit(['ls-files', '-z', '--', 'bin/', 'hooks/', 'scripts/'], { processCwd: root })
+    .split('\0')
+    .filter((file) => (/\.[cm]?[jt]s$/.test(file) || file === 'bin/research-vault')
+      && !allowed.has(file) && folderWriter.test(readCode(readSource(file))));
+  assert.deepEqual(findings, [], 'writeFolderManifest named outside the manifest and packet modules');
+});
+
 const fixtures = [
   ['rejects a direct predicate', 'function isRoot(x: unknown): x is VaultRoot { return true; }', 'predicate'],
   ['rejects a predicate with an inline import', 'function isRoot(x: unknown): x is import("resolver").VaultRoot { return true; }', 'predicate'],

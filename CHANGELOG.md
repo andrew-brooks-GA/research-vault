@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, D8):** `writeManifest`, `fixVault` and `lintAndReport` take the vault root's type, `VaultRoot`, which only the vault resolver grants, so a converted caller cannot hand them a path that did not come from the resolver. Types only: nothing that runs changes. A source-scan test keeps the name of `writeFolderManifest`, the writer for a folder that is not a vault, to `manifest.ts` and `packet.ts`.
 - **Changed (spec 56, D8):** an entry id that capture builds a path from has a type of its own, `EntryId`, which one unexported predicate of `bin/lib/ids.ts` grants (the validator's check) and `entryIdOrNull` returns; the function of `bin/lib/capture-entry.ts` that builds an entry's path takes only it. `isEntryId` and `entryIdOrNull` return what they returned. A source-scan test keeps a second maker of the type out.
 - **Changed (spec 56, stage 6):** `bin/lib/packet.mjs` becomes `bin/lib/packet.ts`: types and import specifiers only. Its importers, its test and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/lintrules.mjs` becomes `bin/lib/lintrules.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow. The type of a lint finding is exported with its keys as they are.

@@ -6,6 +6,7 @@ import { textValue } from './escape.ts';
 import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 
 type MatchRow = {
@@ -166,7 +167,7 @@ function refuseShrink(vaultPath: string, path: string, manifest: ManifestEntries
   if (kept.length) throw new Error(`manifest not written: it would drop ${kept.length} listed ${kept.length === 1 ? 'entry that is' : 'entries that are'} not gone (${kept[0]}); remove ${path} to accept the shrink`);
 }
 
-export function writeManifest(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): void {
+export function writeManifest(vaultPath: VaultRoot, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): void {
   writeManifestFile(vaultPath, manifest);
 }
 
