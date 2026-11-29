@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import https from 'node:https';
 import net from 'node:net';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import nodePath, { dirname, join } from 'node:path';
 import { captureEntry, run, runBatch } from '../bin/commands/capture.mjs';
-import { entryReferences } from '../bin/lib/capture-entry.mjs';
+import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.mjs';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { readEntry, writeEntry } from '../bin/lib/fsutil.ts';
@@ -42,6 +43,64 @@ function freshVault() {
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
   return dir;
 }
+
+function snapshotTree(dir) {
+  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
+    const path = join(dir, entry.name);
+    return [entry.name, entry.isDirectory() ? snapshotTree(path) : readFileSync(path)];
+  });
+}
+
+const invalidIdReason = 'now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)';
+
+for (const [description, now, displayedId] of [
+  ['a slash that escapes the vault', '../../x', '../../x-probe-title'],
+  ['a slash within the type folder', 'a/b', 'a/b-probe-title'],
+  ['a leading dot', '.hidden', '.hidden-probe-title'],
+  ['a backslash', 'a\\b', 'a\\b-probe-title'],
+  ['a line break', 'a\nb', 'a b-probe-title'],
+]) {
+  test(`prepareEntry refuses an id with ${description} before building an entry path`, t => {
+    const dir = freshVault();
+    const parent = dirname(dir);
+    t.after(() => rmSync(parent, { recursive: true, force: true }));
+    writeFileSync(join(parent, 'outside.txt'), 'outside the vault\n');
+    const before = snapshotTree(parent);
+    const joined = t.mock.method(nodePath, 'join');
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => prepareEntry(dir, { type: 'snippet', title: 'Probe title', now }), {
+        message: `invalid entry id: ${displayedId}: ${invalidIdReason}`,
+      });
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(snapshotTree(parent), before);
+    const entryJoins = joined.mock.calls.filter(({ arguments: [root, , name] }) =>
+      root === dir && typeof name === 'string' && name.endsWith('.md'));
+    assert.deepEqual(entryJoins, [], 'no entry path should be built');
+  });
+}
+
+test('captureEntry refuses an invalid id from programmatic now without changing the vault or its parent', t => {
+  const dir = freshVault();
+  const parent = dirname(dir);
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const before = snapshotTree(parent);
+  assert.throws(() => captureEntry(dir, { type: 'snippet', title: 'Probe title', now: '../../x' }), {
+    message: `invalid entry id: ../../x-probe-title: ${invalidIdReason}`,
+  });
+  assert.deepEqual(snapshotTree(parent), before);
+});
+
+test('prepareEntry keeps the dated slug and type-folder path for an ordinary now and title', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const { id, path } = prepareEntry(dir, { type: 'snippet', title: 'Probe title', now: '2026-05-27' });
+  assert.equal(id, '2026-05-27-probe-title');
+  assert.equal(path, join(dir, 'snippets', '2026-05-27-probe-title.md'));
+});
 
 test('entryReferences returns sources, contributing_ids and related in that order', () => {
   assert.deepEqual(entryReferences({ sources: ['source-a', 'source-b'], contributing_ids: ['contributor'], related: ['related'] }),

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers.mjs';
 import { runBatch, run, ingest } from '../bin/commands/capture.mjs';
 import { makeId } from '../bin/lib/ids.ts';
@@ -25,6 +25,32 @@ function writePlan(entries) {
 }
 
 const NOW = { now: '2026-06-12', repoRoot: REPO_ROOT };
+
+test('batch: reports an invalid programmatic entry id and still skips a duplicate sibling without writes', t => {
+  function snapshotTree(dir) {
+    return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
+      const path = join(dir, entry.name);
+      return [entry.name, entry.isDirectory() ? snapshotTree(path) : readFileSync(path)];
+    });
+  }
+
+  const dir = freshVault();
+  const parent = dirname(dir);
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const plan = join(parent, 'plan.json');
+  writeFileSync(plan, JSON.stringify([
+    { type: 'snippet', title: 'Probe title' },
+    // The batch shares now, and this source deduplicates before making an id.
+    { type: 'source', title: 'Existing source', url: 'https://example.com/a' },
+  ]));
+  const before = snapshotTree(parent);
+  assert.deepEqual(runBatch(dir, plan, { now: '../../x' }), {
+    errors: [{ index: 0, error: 'invalid entry id: ../../x-probe-title: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)' }],
+    created: [],
+    skipped: [{ index: 1, id: '2026-01-01-a', reason: 'existing entry with same url' }],
+  });
+  assert.deepEqual(snapshotTree(parent), before);
+});
 
 test('batch: any invalid entry → nothing written, per-entry error report', () => {
   const dir = freshVault();

@@ -21,6 +21,10 @@ export function isEntryId(id: unknown): boolean {
   return typeof id === 'string' && id !== '' && !id.startsWith('.') && !/[/\\\p{Cc}]/u.test(id);
 }
 
+export function entryIdOrNull(id: unknown): string | null {
+  return typeof id === 'string' && isEntryId(id) ? id : null;
+}
+
 export function normalizeUrl(url: ConstructorParameters<typeof URL>[0]): string {
   const u = new URL(url);
   u.protocol = u.protocol.toLowerCase();

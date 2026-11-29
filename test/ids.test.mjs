@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slugify, makeId, isEntryId, normalizeUrl } from '../bin/lib/ids.ts';
+import { slugify, makeId, isEntryId, entryIdOrNull, normalizeUrl } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 
 test('slugify lowercases, kebab-cases, drops stopwords, caps 6 words', () => {
@@ -113,6 +113,13 @@ test('isEntryId refuses an array containing a valid id without throwing', () => 
 
 test('isEntryId refuses a String object without throwing', () => {
   assert.equal(isEntryId(new String('2026-11-28-some-title')), false);
+});
+
+test('entryIdOrNull returns an accepted id verbatim and null for refused values', () => {
+  assert.equal(entryIdOrNull('a b'), 'a b');
+  assert.equal(entryIdOrNull(' 2026-01-01 a '), ' 2026-01-01 a ');
+  assert.equal(entryIdOrNull('a/b'), null);
+  assert.equal(entryIdOrNull(42), null);
 });
 
 test('normalizeUrl strips tracking params, trailing slash, lowercases scheme/host', () => {

@@ -3,7 +3,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
-import { makeId, normalizeUrl, normalizeUrlSafe, verKey } from './ids.ts';
+import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, verKey } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest } from './manifest.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
@@ -21,6 +21,10 @@ function loadSkeleton(repoRoot, type) {
 
 export function entryReferences(data) {
   return [...(data.sources || []), ...(data.contributing_ids || []), ...(data.related || [])];
+}
+
+function entryPath(vaultPath, folder, id) {
+  return join(vaultPath, folder, `${id}.md`);
 }
 
 export function prepareEntry(vaultPath, opts, ctx = {}) {
@@ -69,10 +73,12 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
     }
   }
 
-  const id = makeId(now, opts.title);
-  const path = join(vaultPath, folder, `${id}.md`);
+  const madeId = makeId(now, opts.title);
+  const id = entryIdOrNull(madeId);
+  if (id === null) throw new Error(`invalid entry id: ${screenText(madeId)}: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)`);
+  const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
-  const taken = Object.values(TYPE_FOLDER).find(f => existsSync(join(vaultPath, f, `${id}.md`)));
+  const taken = Object.values(TYPE_FOLDER).find(f => existsSync(entryPath(vaultPath, f, id)));
   if (!ctx.ignoreExisting && (taken || pending.some(p => p.id === id))) {
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
     // is of another type, so the id belongs to another entry: an error, not a duplicate to skip.
