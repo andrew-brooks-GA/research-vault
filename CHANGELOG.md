@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed:** `capture --batch --operation-id`: the manifest step writes through the vault path as it was given (a refusal or file-system error of that step names that path; the file and its bytes are the same), a receipt is read by one loader as unknown JSON (a receipt that is no object, or holds a result row that is none, is refused with the receipt check's own message), the clock is read once for the lock's `started`, the default day and the manifest's `generated` day, and a plan item's `contentFile` that is not a string is refused as `contentFile must be a string`. `bin/lib/capture-operation.mjs` is rewritten so that it can be typed.
 - **Fixed:** a source entry whose `source_url` is missing, empty or no URL no longer makes every `capture --batch --operation-id` of a source fail with `Invalid URL` (public issue #118): such an entry is the same source as no planned one. A planned source whose own URL is no URL is now refused in every vault, as that item's error, where an operation capture wrote it when the vault held no usable source.
 - **Changed (spec 56, stage 6):** `bin/lib/exportjsonl.mjs` becomes `bin/lib/exportjsonl.ts`: types and import specifiers only. Its importers, its tests and the row that names the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/advise.mjs` becomes `bin/lib/advise.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow.

@@ -43,6 +43,25 @@ test('capture operation reports a destination with different bytes as DESTINATIO
   assert.deepEqual(errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'destination conflict: 2026-11-13-first' }]);
   assert.deepEqual(bytes(f.vault), before);
 });
+test('resuming a pending row refuses changed destination bytes before publishing anything else', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  f.run({ event: (name, receipt) => { if (name === 'receipt' && receipt.phase === 'writing') fail('EIO'); } });
+  const receiptPath = join(f.vault, '.capture-operations/stable_key.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath));
+  assert.equal(receipt.phase, 'prepared');
+  assert.deepEqual(receipt.results.map(row => row.state), ['pending', 'pending']);
+  put(f.vault, 'question', '2026-11-13-first');
+  const before = vaultFiles(f.vault);
+  before.delete(receiptPath);
+
+  const resumed = f.run();
+  assert.deepEqual(resumed.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'destination fingerprint changed' }]);
+  assert.deepEqual(resumed.created, []);
+  const after = vaultFiles(f.vault);
+  after.delete(receiptPath);
+  assert.deepEqual(after, before);
+});
 test('first/middle failures: pending stays pending, deterministic permission failures never retry', () => {
   for (const index of [0, 1]) for (const code of ['EACCES', 'ENOSPC', 'EAGAIN']) {
     const f = fixture(); const r = f.run({ event: (event, row) => { if (event === 'artifact' && row.index === index) fail(code); } });
@@ -161,6 +180,20 @@ test('issue 118: capture reuses a matching source at the same version with a URL
   assert.equal(result.operation.phase, 'complete');
   assert.deepEqual(bytes(f.vault), before);
 });
+test('a matching source is reused when an existing question has the planned source id', t => {
+  const url = 'https://example.test/page';
+  const f = fixture([{ type: 'source', title: 'Planned', url, subjectName: 'Page', subjectVersion: '1.0' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'source', '2026-01-02-original', { source_type: 'article', source_url: url, subject: { name: 'Page', version: '1.0' } });
+  put(f.vault, 'question', '2026-11-13-planned');
+  const before = bytes(f.vault);
+
+  const result = f.run();
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.created, []);
+  assert.deepEqual(result.skipped, [{ index: 0, id: '2026-01-02-original', reason: 'existing suitable entry' }]);
+  assert.deepEqual(bytes(f.vault), before);
+});
 function vaultFiles(vault) {
   return new Map(fs.readdirSync(vault, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
     const path = join(entry.parentPath, entry.name);
@@ -169,6 +202,14 @@ function vaultFiles(vault) {
 }
 test('planned invalid URL: a lone source is refused in an empty vault', t => {
   const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const before = vaultFiles(f.vault);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+test('a planned source with an invalid URL and a missing reference reports Invalid URL first', t => {
+  const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url', related: ['missing'] }]);
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
   const before = vaultFiles(f.vault);
   const { errors } = f.run();
@@ -497,4 +538,215 @@ test('S-13: capture --batch --operation-id captures a reference to an existing e
     assert.match(fs.readFileSync(out.created[0].path, 'utf8'), new RegExp(`^sources: \\[${name}\\]$`, 'm'), name);
     fs.rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+function linkedVault(t, f) {
+  const link = join(f.root, 'vault link');
+  try { fs.symlinkSync(f.vault, link, 'dir'); }
+  catch (e) {
+    if (!['EACCES', 'EPERM', 'ENOSYS', 'ENOTSUP'].includes(e.code)) throw e;
+    t.skip(`directory symlinks unavailable: ${e.code}`);
+    return;
+  }
+  return link;
+}
+
+test('capture through a vault symlink writes the real manifest and keeps the real receipt identity', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const link = linkedVault(t, f);
+  if (!link) return;
+  const result = captureOperation(link, f.path, 'stable_key', { now });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.operation.phase, 'complete');
+  const manifest = join(f.vault, '.vault-manifest.json');
+  assert.ok(fs.lstatSync(manifest).isFile());
+  assert.deepEqual(JSON.parse(fs.readFileSync(manifest)).entries.map(row => row.id), ['2026-11-13-first', '2026-11-13-second']);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.equal(JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'))).vault, fs.realpathSync(f.vault));
+});
+
+test('a manifest shrink refusal through a vault symlink names the given path', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const link = linkedVault(t, f);
+  if (!link) return;
+  const manifest = join(f.vault, '.vault-manifest.json');
+  const original = '{"entries":[{"id":"old-source","type":"source"}]}';
+  fs.writeFileSync(manifest, original);
+  const result = captureOperation(link, f.path, 'stable_key', { now });
+  assert.deepEqual(result.errors, [{ code: 'MANIFEST_IO', phase: 'manifest', retryable: false, error: `manifest not written: it would drop 1 listed entry that is not gone (old-source: sources/ is missing); remove ${join(link, '.vault-manifest.json')} to accept the shrink` }]);
+  assert.equal(fs.readFileSync(manifest, 'utf8'), original);
+  assert.equal(fs.existsSync(join(f.vault, 'sources')), false);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+});
+
+for (const [name, corrupt, message, late] of [
+  ['null', () => null, 'invalid receipt identity or structure'],
+  ['a list', () => [], 'invalid receipt identity or structure'],
+  ['a null row', receipt => ({ ...receipt, results: [null, receipt.results[1]] }), 'invalid receipt result'],
+  ['null appearing before lock acquisition', () => null, 'invalid receipt identity or structure', true],
+]) {
+  test(`a receipt containing ${name} is refused without changing vault files`, t => {
+    const f = fixture();
+    t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+    assert.deepEqual(f.run().errors, []);
+    const receipt = join(f.vault, '.capture-operations/stable_key.json');
+    fs.writeFileSync(receipt, JSON.stringify(corrupt(JSON.parse(fs.readFileSync(receipt)))));
+    const snapshot = () => fs.readdirSync(f.vault, { recursive: true }).sort().map(name => {
+      const path = join(f.vault, name);
+      return [name, fs.lstatSync(path).isFile() ? fs.readFileSync(path) : null];
+    });
+    const before = snapshot();
+    const original = fs.readFileSync(receipt);
+    if (late) fs.unlinkSync(receipt);
+    const result = f.run({ event: name => { if (late && name === 'before-lock') fs.writeFileSync(receipt, original); } });
+    assert.deepEqual(result.errors, [{ code: 'RECEIPT_IO', phase: 'receipt', retryable: false, error: message }]);
+    assert.equal(result.recoveryStateCreated, false);
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
+test('a complete receipt appearing before lock acquisition is returned as a historical replay', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  assert.deepEqual(f.run().errors, []);
+  const receipt = join(f.vault, '.capture-operations/stable_key.json');
+  const original = fs.readFileSync(receipt);
+  const artifacts = bytes(f.vault);
+  fs.unlinkSync(receipt);
+  const replay = f.run({ event: name => { if (name === 'before-lock') fs.writeFileSync(receipt, original); } });
+  assert.equal(replay.historical, true);
+  assert.equal(replay.replay, true);
+  assert.equal(replay.recoveryStateCreated, true);
+  assert.deepEqual(replay.errors, []);
+  assert.deepEqual(fs.readFileSync(receipt), original);
+  assert.deepEqual(bytes(f.vault), artifacts);
+});
+
+for (const [name, corrupt] of [
+  ['has a different path', row => { row.path = 'questions/2026-11-13-one.md'; }],
+  ['has a different fingerprint', row => { row.fingerprint = `sha256:${'0'.repeat(64)}`; }],
+  ['points to itself', row => { row.reuseOf = 1; }],
+]) {
+  test(`a receipt whose reused row ${name} is refused without changing vault files`, t => {
+    const f = fixture([{ type: 'source', title: 'One', url: 'https://example.test' }, { type: 'source', title: 'Alias', url: 'https://example.test' }]);
+    t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+    assert.deepEqual(f.run().errors, []);
+    const path = join(f.vault, '.capture-operations/stable_key.json');
+    const receipt = JSON.parse(fs.readFileSync(path));
+    assert.equal(receipt.results[1].reuseOf, 0);
+    corrupt(receipt.results[1]);
+    fs.writeFileSync(path, JSON.stringify(receipt));
+    const before = vaultFiles(f.vault);
+
+    const result = f.run();
+    assert.deepEqual(result.errors, [{ code: 'RECEIPT_IO', phase: 'receipt', retryable: false, error: 'invalid receipt reuse' }]);
+    assert.deepEqual(vaultFiles(f.vault), before);
+  });
+}
+
+test('the lock owner started time was sampled before the before-lock event', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  let beforeLock, owner;
+  const before = Date.now();
+  const result = f.run({ event: (name, detail) => {
+    if (name === 'before-lock') {
+      beforeLock = Date.now();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+    if (name === 'locked') owner = JSON.parse(fs.readFileSync(join(detail.lock, 'owner.json')));
+  } });
+  assert.deepEqual(result.errors, []);
+  const started = new Date(owner.started);
+  assert.equal(started.toISOString(), owner.started);
+  assert.ok(started.getTime() >= before && started.getTime() <= beforeLock);
+});
+
+test('the manifest uses the run day while the explicit day is frozen in the receipt and entries', t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const before = new Date().toISOString().slice(0, 10);
+  const result = f.run({ now: '2001-02-03' });
+  const after = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(result.errors, []);
+  assert.ok([before, after].includes(JSON.parse(fs.readFileSync(join(f.vault, '.vault-manifest.json'))).generated));
+  assert.equal(JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'))).created, '2001-02-03');
+  assert.deepEqual(result.created.map(row => readEntry(row.path).data.created), ['2001-02-03', '2001-02-03']);
+});
+
+test('one clock read supplies the lock, receipt, entry id and manifest across midnight', t => {
+  const f = fixture([{ type: 'question', title: 'First' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const RealDate = globalThis.Date;
+  let reads = 0, owner, result;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [reads++ === 0 ? '2026-01-31T23:59:59.999Z' : '2026-02-01T00:00:00.000Z']));
+    }
+  };
+  try {
+    result = captureOperation(f.vault, f.path, 'stable_key', { event: (name, detail) => {
+      if (name === 'locked') owner = JSON.parse(fs.readFileSync(join(detail.lock, 'owner.json')));
+    } });
+  } finally {
+    globalThis.Date = RealDate;
+  }
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(owner.started, '2026-01-31T23:59:59.999Z');
+  assert.equal(JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'))).created, '2026-01-31');
+  assert.equal(result.created[0].id.slice(0, 10), '2026-01-31');
+  assert.equal(JSON.parse(fs.readFileSync(join(f.vault, '.vault-manifest.json'))).generated, '2026-01-31');
+  assert.equal(reads, 1);
+});
+
+test('a plan object reports the default fault index without writing to the vault', t => {
+  const f = fixture({});
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  assert.deepEqual(f.run().errors, [{ code: 'INPUT_INVALID', index: -1, retryable: false, error: 'plan must be a non-empty JSON array' }]);
+  assert.deepEqual(fs.readdirSync(f.vault), []);
+});
+
+test('a truthy non-string contentFile is reported at its plan index with the contentFile type error', t => {
+  const f = fixture([{ type: 'question', title: 'Good' }, { type: 'question', title: 'Bad', contentFile: 42 }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  assert.deepEqual(f.run().errors, [{ code: 'INPUT_INVALID', index: 1, retryable: false, error: 'contentFile must be a string' }]);
+  assert.deepEqual(fs.readdirSync(f.vault), []);
+});
+
+test('a falsy contentFile reads no file', t => {
+  const f = fixture([
+    { type: 'question', title: 'First', content: 'First question', contentFile: '' },
+    { type: 'question', title: 'Second', content: 'Second question', contentFile: 0 },
+    { type: 'question', title: 'Third', content: 'Third question', contentFile: false },
+  ]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  assert.deepEqual(f.run().errors, []);
+  assert.equal(walkEntries(f.vault).length, 3);
+  assert.equal(JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'))).phase, 'complete');
+});
+
+test('a reused source resumes with a receipt whose date and fingerprint are single-item arrays', t => {
+  const f = fixture([{ type: 'source', title: 'Source', url: 'https://example.test/a' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  assert.deepEqual(captureOperation(f.vault, f.path, 'seed', { now }).errors, []);
+  assert.deepEqual(f.run().errors, []);
+  const path = join(f.vault, '.capture-operations/stable_key.json');
+  const receipt = JSON.parse(fs.readFileSync(path));
+  receipt.phase = 'prepared';
+  receipt.manifest = 'pending';
+  receipt.created = ['2026-11-13'];
+  receipt.results[0].fingerprint = [receipt.results[0].fingerprint];
+  receipt.results[0].reason = { custom: true };
+  receipt.errors = [null];
+  fs.writeFileSync(path, JSON.stringify(receipt));
+  const artifacts = bytes(f.vault);
+  const resumed = f.run({ now: '2001-02-03' });
+  assert.deepEqual(resumed.errors, []);
+  assert.equal(resumed.operation.phase, 'complete');
+  assert.deepEqual(resumed.operation.created, ['2026-11-13']);
+  assert.deepEqual(resumed.skipped, [{ index: 0, id: '2026-11-13-source', reason: { custom: true } }]);
+  assert.deepEqual(bytes(f.vault), artifacts);
 });
