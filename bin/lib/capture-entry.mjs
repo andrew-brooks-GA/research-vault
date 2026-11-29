@@ -19,6 +19,10 @@ function loadSkeleton(repoRoot, type) {
   catch { return ''; }
 }
 
+export function entryReferences(data) {
+  return [...(data.sources || []), ...(data.contributing_ids || []), ...(data.related || [])];
+}
+
 export function prepareEntry(vaultPath, opts, ctx = {}) {
   // JSON plans share the CLI's scalar semantics, including numeric versions and identities.
   opts = { ...opts };
@@ -133,7 +137,7 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
   }
   // Each edge must name a vault entry or an earlier item of the batch; with ignoreExisting the caller checks its own.
   if (!ctx.ignoreExisting) {
-    const unresolved = [...(data.sources || []), ...(data.contributing_ids || []), ...data.related]
+    const unresolved = entryReferences(data)
       .filter(ref => !entries().some(e => e.id === ref) && !pending.some(p => p.id === ref));
     if (unresolved.length) throw Object.assign(new Error(`unresolved reference: ${unresolved[0]}`), { unresolved });
   }

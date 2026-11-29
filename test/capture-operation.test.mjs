@@ -71,6 +71,46 @@ test('incomplete reconciliation refuses changed, missing, malformed or unreadabl
     assert.equal(fs.existsSync(join(f.vault, 'questions', `${now}-second.md`)), false);
   }
 });
+test('resuming a capture operation refuses a related entry that disappeared', t => {
+  const f = fixture([{ type: 'question', title: 'Dependent', related: ['2026-11-12-related'] }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'question', '2026-11-12-related');
+  f.run({ event: e => { if (e === 'artifact') fail('EACCES'); } });
+  fs.unlinkSync(join(f.vault, 'questions', '2026-11-12-related.md'));
+  const receipt = join(f.vault, '.capture-operations', 'stable_key.json');
+  const before = fs.readFileSync(receipt);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'reference disappeared or became ambiguous: 2026-11-12-related' }]);
+  assert.deepEqual(bytes(f.vault), []);
+  assert.deepEqual(fs.readFileSync(receipt), before);
+});
+test('resuming a capture operation refuses a source that disappeared', t => {
+  const f = fixture([{ type: 'note', title: 'Dependent', sources: ['2026-11-12-source'] }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'source', '2026-11-12-source', { source_type: 'article', source_url: 'https://example.test/a' });
+  f.run({ event: e => { if (e === 'artifact') fail('EACCES'); } });
+  fs.unlinkSync(join(f.vault, 'sources', '2026-11-12-source.md'));
+  const receipt = join(f.vault, '.capture-operations', 'stable_key.json');
+  const before = fs.readFileSync(receipt);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'reference disappeared or became ambiguous: 2026-11-12-source' }]);
+  assert.deepEqual(bytes(f.vault), []);
+  assert.deepEqual(fs.readFileSync(receipt), before);
+});
+test('resuming a capture operation refuses a contributing entry that disappeared', t => {
+  const f = fixture([{ type: 'synthesis', title: 'Dependent', contributingIds: ['2026-11-12-contributor'] }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'question', '2026-11-12-contributor');
+  const first = f.run({ event: e => { if (e === 'artifact') fail('EACCES'); } });
+  assert.equal(first.errors[0]?.code, 'ARTIFACT_IO');
+  fs.unlinkSync(join(f.vault, 'questions', '2026-11-12-contributor.md'));
+  const receipt = join(f.vault, '.capture-operations', 'stable_key.json');
+  const before = fs.readFileSync(receipt);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'reference disappeared or became ambiguous: 2026-11-12-contributor' }]);
+  assert.deepEqual(bytes(f.vault), []);
+  assert.deepEqual(fs.readFileSync(receipt), before);
+});
 test('relative content inputs, missing/changed inputs and schema drift block replay', () => {
   const f = fixture([{ type: 'source', title: 'Source', url: 'https://example.test/a', contentFile: 'body.txt' }]);
   fs.writeFileSync(join(f.root, 'body.txt'), 'original'); assert.equal(f.run().errors.length, 0);
@@ -221,6 +261,26 @@ test('every failing entry is reported, an unresolved reference is INPUT_INVALID,
   assert.equal(r.recoveryStateCreated, false); assert.deepEqual(bytes(f.vault), []); assert.equal(r.results.length, 1);
   const g = fixture([{ type: 'question', title: 'Bad', state: 'nonsense' }, { type: 'question', title: 'Same' }, { type: 'question', title: 'Same' }]);
   assert.deepEqual(g.run().results.map(x => [x.index, x.reuseOf]), [[1, undefined], [2, 1]]);
+});
+test('capture operation preparation refuses an unresolved related reference', t => {
+  const f = fixture([{ type: 'question', title: 'Dependent', related: ['2026-11-12-missing'] }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'question', '2026-11-12-existing');
+  const before = bytes(f.vault);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'unresolved reference: 2026-11-12-missing; use actual reused IDs when replanning' }]);
+  assert.deepEqual(bytes(f.vault), before);
+  assert.deepEqual(fs.readdirSync(join(f.vault, '.capture-operations')), []);
+});
+test('capture operation preparation refuses an unresolved contributing id', t => {
+  const f = fixture([{ type: 'synthesis', title: 'Dependent', contributingIds: ['2026-11-12-missing'] }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'question', '2026-11-12-existing');
+  const before = bytes(f.vault);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'unresolved reference: 2026-11-12-missing; use actual reused IDs when replanning' }]);
+  assert.deepEqual(bytes(f.vault), before);
+  assert.deepEqual(fs.readdirSync(join(f.vault, '.capture-operations')), []);
 });
 test('capture operation reports a reference matching two entries as DESTINATION_CONFLICT', () => {
   const f = fixture([{ type: 'note', title: 'Dependent', sources: ['2026-11-12-shared'] }]);

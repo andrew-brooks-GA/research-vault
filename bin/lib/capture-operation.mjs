@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { prepareEntry } from './capture-entry.mjs';
+import { entryReferences, prepareEntry } from './capture-entry.mjs';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
@@ -85,7 +85,7 @@ function prepare(vault, inputs, date, opts) {
         reused = collision[0];
       }
       const chosen = reused || p;
-      const refs = [...(p.data.sources || []), ...(p.data.contributing_ids || []), ...(p.data.related || [])];
+      const refs = entryReferences(p.data);
       for (const ref of refs) {
         const found = available.filter(e => e.id === ref).length;
         if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
@@ -207,7 +207,7 @@ export function captureOperation(vaultPath, planPath, key, opts = {}) {
     catch (e) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', e)); receipt.phase = 'needs-repair'; return output(); }
     for (const row of receipt.results) {
       const p = rendered[row.index];
-      for (const ref of [...(p.data.sources || []), ...(p.data.contributing_ids || []), ...(p.data.related || [])]) {
+      for (const ref of entryReferences(p.data)) {
         if (availableIds.filter(id => id === ref).length !== 1) {
           errors.push(fault('DESTINATION_CONFLICT', row.index, new Error(`reference disappeared or became ambiguous: ${ref}`)));
           return output();

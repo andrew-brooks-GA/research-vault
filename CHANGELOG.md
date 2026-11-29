@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (R-65):** the list of ids an entry refers to (`sources`, `contributing_ids`, `related`) is built by one function, `entryReferences` of `bin/lib/capture-entry.mjs`, in place of three written-out copies in capture and in capture operations. No behaviour changes.
 - **Tests (R-35):** a test named for it runs the `quiz.js` that `teach export` delivers as a classic script and checks that every name the module exports is defined there, so the file cannot gain an `import` or an export form that the export's rewrite does not handle without a failing test. `quiz.js` stays one JavaScript file.
 - **Fixed:** `buildManifest` turns an entry's `summary` into text with the shared coercion `textValue`, so a `summary` that cannot be turned into text (a map with an own `toString` that is not a function) gives the row `(unreadable value)` and no longer stops every command that builds the manifest (public issue #129, item 1). `lint` and `export` still have a coercion of their own for such a value.
 - **Changed (spec 56, stage 6):** `bin/lib/stale.mjs` becomes `bin/lib/stale.ts`: types and import specifiers only. Its importers, its tests, the rows that name the path and the path in one sentence of `docs/FINETUNING.md` follow. With it the first half of the plan's level 3 is converted.

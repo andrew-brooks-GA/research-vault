@@ -9,6 +9,7 @@ import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureEntry, run, runBatch } from '../bin/commands/capture.mjs';
+import { entryReferences } from '../bin/lib/capture-entry.mjs';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { readEntry, writeEntry } from '../bin/lib/fsutil.ts';
@@ -41,6 +42,20 @@ function freshVault() {
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
   return dir;
 }
+
+test('entryReferences returns sources, contributing_ids and related in that order', () => {
+  assert.deepEqual(entryReferences({ sources: ['source-a', 'source-b'], contributing_ids: ['contributor'], related: ['related'] }),
+    ['source-a', 'source-b', 'contributor', 'related']);
+});
+
+test('entryReferences returns an empty list when all reference fields are absent', () => {
+  assert.deepEqual(entryReferences({}), []);
+});
+
+test('entryReferences returns a new array each call', () => {
+  const data = {};
+  assert.notStrictEqual(entryReferences(data), entryReferences(data));
+});
 
 test('capture produces lint-clean entries for ALL six types', () => {
   const dir = freshVault();
