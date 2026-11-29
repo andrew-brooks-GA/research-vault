@@ -6,7 +6,7 @@ import { generateAgentsMd } from '../lib/agentsmd.ts';
 import { checkProjectVault, resolveVault, configPath, hasVaultContent } from '../lib/resolve.ts';
 import { writeManifest } from '../lib/manifest.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
-import { compileVault } from '../lib/indexview.mjs';
+import { compileVault } from '../lib/indexview.ts';
 import { scaffoldProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { acknowledgeBinding } from '../lib/trust.ts';
 import { csvList } from '../lib/args.ts';

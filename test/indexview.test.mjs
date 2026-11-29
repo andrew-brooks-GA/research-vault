@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compileVault, folderIndex, rootIndex } from '../bin/lib/indexview.mjs';
+import { compileVault, folderIndex, rootIndex } from '../bin/lib/indexview.ts';
 import { tmpVault } from './helpers.mjs';
 
 const rootText = row => `# Vault Index

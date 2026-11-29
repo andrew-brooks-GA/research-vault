@@ -1,4 +1,4 @@
-import { FOLDER } from './indexview.mjs';
+import { FOLDER } from './indexview.ts';
 import { staleness } from './stale.mjs';
 import { markdownListText, markdownText, textValue, tryTextValue } from './escape.ts';
 import { isEntryId } from './ids.ts';
