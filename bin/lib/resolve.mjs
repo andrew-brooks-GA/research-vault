@@ -7,11 +7,14 @@ import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
 import { compareContainment, compareVaultLocations, mayBeInside } from './containment.ts';
+import { isRecord, parseJson } from './unknowns.ts';
 
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUTSIDE_PROJECT_VAULT = 'ERR_OUTSIDE_PROJECT_VAULT';
 
 function pj(platform) { return platform === 'win32' ? path.win32 : path.posix; }
+
+function isVaultPath(value) { return typeof value === 'string' && value !== ''; }
 
 export function defaultVaultPath({ platform, home, env }) {
   const p = pj(platform);
@@ -25,7 +28,12 @@ export { configPath } from './trust.ts';
 function readConfigPath(ctx) {
   const p = configPath(ctx);
   if (!existsSync(p)) return null;
-  try { return JSON.parse(readFileSync(p, 'utf8')).vaultPath || null; } catch { return null; }
+  try {
+    const config = parseJson(readFileSync(p, 'utf8'));
+    if (!isRecord(config)) return null;
+    const { vaultPath } = config;
+    return isVaultPath(vaultPath) ? vaultPath : null;
+  } catch { return null; }
 }
 
 export function checkProjectVault(vault, binding, {
@@ -80,33 +88,42 @@ export function resolveVault(opts = {}) {
     const hit = loadProjectConfig(ctx.cwd, { schema: loadSchema(REPO_ROOT), workspaceDir: opts.workspaceDir });
     return hit ? { ...hit.config, path: hit.path } : null;
   });
-  if (ctx.flag) return { path: ctx.flag, source: 'flag' };
+  const flag = ctx.flag;
+  if (isVaultPath(flag)) return { path: flag, source: 'flag' };
   const project = readProjectConfig();
   // A relative vault (what `init --project --vault research` writes) is relative to the
   // config file's directory, never to wherever the process happens to run.
   if (project?.vault) {
     const binding = path.resolve(project.path || path.join(ctx.cwd, PROJECT_CONFIG_FILENAME));
     const verdict = checkProjectVault(project.vault, binding, { ...ctx, readConfig, fs: opts.fs ?? nodeFs });
-    if (verdict.path) return { path: verdict.path, source: 'project' };
+    if (verdict.path) {
+      if (!isVaultPath(verdict.path)) throw new Error('resolveVault: expected a path');
+      return { path: verdict.path, source: 'project' };
+    }
 
     if (isBindingAcknowledged(binding, ctx)) {
-      return { path: path.resolve(path.dirname(binding), project.vault), source: 'project' };
+      const vaultPath = path.resolve(path.dirname(binding), project.vault);
+      if (!isVaultPath(vaultPath)) throw new Error('resolveVault: expected a path');
+      return { path: vaultPath, source: 'project' };
     }
 
     const location = binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, ch => {
-      const hex = ch.codePointAt(0).toString(16);
+      const codePoint = ch.codePointAt(0);
+      if (codePoint === undefined) throw new Error('resolveVault: expected a character in the binding path');
+      const hex = codePoint.toString(16);
       return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
     });
     const remedy = verdict.alreadyChosen ? 'Pass --vault to the command.'
       : 'Set RESEARCH_VAULT_PATH to that folder or pass --vault to the command.';
-    const error = new Error(`The binding at ${location} names ${verdict.reason}. Run research-vault trust in that project to approve the binding. ${remedy}`);
-    error.code = OUTSIDE_PROJECT_VAULT;
-    throw error;
+    throw Object.assign(new Error(`The binding at ${location} names ${verdict.reason}. Run research-vault trust in that project to approve the binding. ${remedy}`), { code: OUTSIDE_PROJECT_VAULT });
   }
-  if (ctx.env.RESEARCH_VAULT_PATH) return { path: ctx.env.RESEARCH_VAULT_PATH, source: 'env' };
+  const envPath = ctx.env.RESEARCH_VAULT_PATH;
+  if (isVaultPath(envPath)) return { path: envPath, source: 'env' };
   const cfg = readConfig();
-  if (cfg) return { path: cfg, source: 'config' };
-  return { path: defaultVaultPath(ctx), source: 'default' };
+  if (isVaultPath(cfg)) return { path: cfg, source: 'config' };
+  const vaultPath = defaultVaultPath(ctx);
+  if (!isVaultPath(vaultPath)) throw new Error('resolveVault: expected a path');
+  return { path: vaultPath, source: 'default' };
 }
 
 // A write that resolved through the user config or the OS default did not come from the

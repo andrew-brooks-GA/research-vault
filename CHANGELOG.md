@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/resolve.mjs` rewritten in places so that it can be typed, with one check for every route of `resolveVault`: a path is returned only when it is a non-empty string. A user config whose `vaultPath` is not a non-empty string is treated as no config, as a config file that is not JSON already was; before, a number or a list there was returned as the vault's path.
 - **Changed (R-65):** the comparison of `RESEARCH_VAULT_ALLOW_NETWORK` with `1`, written out in `embed.mjs` and the commands `refresh`, `verify` and `capture`, is one function, `networkAllowed` in `bin/lib/fetchsource.ts`. Nothing changes when a command sends a request.
 - **Changed (spec 56, stage 6):** `bin/commands/trust.mjs` rewritten in four places so that it can be typed: the binding's JSON is read through `parseJson`, and a caught error's message and code are read only after a check of what was caught. Nothing changes what the command prints or writes.
 - **Changed (spec 56, stage 6):** `scripts/check-agentsmd-drift.mjs` becomes `scripts/check-agentsmd-drift.ts`, with no change to its text, and a launcher stays at the `.mjs` path: it runs the Node floor check, refuses a path under `node_modules`, then loads the `.ts` file.

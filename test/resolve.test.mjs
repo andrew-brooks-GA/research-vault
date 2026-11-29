@@ -430,3 +430,79 @@ test('outside binding refusal offers trust in that project', t => {
   assert.throws(() => resolveVault(f.ctx), /Run research-vault trust in that project to approve the binding\./);
   assert.deepEqual(treeBytes(f.root), before);
 });
+
+function userConfig(t, text) {
+  const cwd = mkdtempSync(join(tmpdir(), 'rv-user-config-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const configDir = join(cwd, '.config', 'research-vault');
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, 'config.json'), text);
+  return { cwd, home: cwd.split(sep).join('/'), env: {}, platform: 'linux' };
+}
+
+for (const [description, text] of [
+  ['a numeric vaultPath', '{"vaultPath":7}'],
+  ['a list-valued vaultPath', '{"vaultPath":["vault"]}'],
+  ['an object-valued vaultPath', '{"vaultPath":{}}'],
+  ['a true vaultPath', '{"vaultPath":true}'],
+  ['an empty string vaultPath', '{"vaultPath":""}'],
+  ['a null config document', 'null'],
+  ['a list config document', '[]'],
+]) {
+  test(`the resolver uses the OS default for ${description}`, t => {
+    const ctx = userConfig(t, text);
+    assert.deepEqual(resolveVault(ctx), { path: `${ctx.home}/.local/share/research-vault`, source: 'default' });
+  });
+}
+
+test('a non-empty string vaultPath is returned with source config', t => {
+  const ctx = userConfig(t, '{"vaultPath":"chosen-vault"}');
+  assert.deepEqual(resolveVault(ctx), { path: 'chosen-vault', source: 'config' });
+});
+
+test('a non-empty string flag wins over the project, environment, user config and OS default', t => {
+  const ctx = userConfig(t, '{"vaultPath":"from-config"}');
+  mkdirSync(join(ctx.cwd, 'research'));
+  writeFileSync(join(ctx.cwd, '.research-vault.json'), '{"vault":"research"}');
+  const env = { RESEARCH_VAULT_PATH: 'from-env' };
+  assert.deepEqual(resolveVault({ ...ctx, env, flag: 'from-flag' }), { path: 'from-flag', source: 'flag' });
+});
+
+test('a true flag falls through to the environment path', t => {
+  const ctx = userConfig(t, '{}');
+  const env = { RESEARCH_VAULT_PATH: 'from-env' };
+  assert.deepEqual(resolveVault({ ...ctx, env, flag: true }), { path: 'from-env', source: 'env' });
+});
+
+test('an empty RESEARCH_VAULT_PATH falls through to the user config', t => {
+  const ctx = userConfig(t, '{"vaultPath":"chosen-vault"}');
+  const env = { RESEARCH_VAULT_PATH: '' };
+  assert.deepEqual(resolveVault({ ...ctx, env }), { path: 'chosen-vault', source: 'config' });
+});
+
+test('an unapproved outside vault refusal carries the exact message and an enumerable own code', t => {
+  const { root, cwd, vault, binding } = projectVaults(t);
+  writeFileSync(binding, '{"vault":"../OutsideVault"}');
+  writeFileSync(join(vault, 'sentinel'), 'outside bytes');
+  const before = treeBytes(root);
+  assert.throws(() => resolveVault({ cwd, env: {}, home: root, platform: 'linux' }), err => {
+    assert.equal(Object.getPrototypeOf(err), Error.prototype);
+    assert.equal(err.name, 'Error');
+    assert.equal(err.message, `The binding at ${binding} names a vault outside its repository that is not one of your own. Run research-vault trust in that project to approve the binding. Set RESEARCH_VAULT_PATH to that folder or pass --vault to the command.`);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(err, 'code'), {
+      value: 'ERR_OUTSIDE_PROJECT_VAULT', enumerable: true, writable: true, configurable: true,
+    });
+    return true;
+  });
+  assert.deepEqual(treeBytes(root), before);
+});
+
+test('the resolver uses the OS default when the injected config reader returns a number', () => {
+  assert.deepEqual(resolveVault({
+    readConfig: () => 7,
+    readProjectConfig: () => null,
+    env: {},
+    home: '/home/u',
+    platform: 'linux',
+  }), { path: '/home/u/.local/share/research-vault', source: 'default' });
+});
