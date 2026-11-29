@@ -81,6 +81,27 @@ function assertExportedQuiz(out) {
 }
 const lines = (r, prefix) => r.stdout.split('\n').filter((l) => l.startsWith(prefix));
 
+test('the exported quiz.js runs as a classic script and defines every name the module exports', async () => {
+  const { ws, vault } = exportRepo();
+  const result = exportWorkspace(ws, { vaultPath: vault, entries: buildManifest(vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const script = result.files.get('assets/quiz.js');
+  assert.equal(typeof script, 'string', 'assets/quiz.js');
+  const context = vm.createContext({});
+  new vm.Script(script, { filename: 'assets/quiz.js' }).runInContext(context, { timeout: 1000 });
+  assert.doesNotMatch(script, /^(?:export|import) /m);
+
+  // The module supplies the expected names independently of teach export.
+  const quizModule = await import('../skills/research-teach/assets/quiz.js');
+  const names = Object.keys(quizModule);
+  assert.ok(names.length > 0);
+  assert.ok(names.includes('grade'));
+  assert.ok(names.includes('resultsFile'));
+  for (const name of names) {
+    assert.equal(vm.runInContext(`typeof ${name}`, context, { timeout: 1000 }), typeof quizModule[name], name);
+  }
+});
+
 test('teach export writes a copy that opens from file://: the served file set, deferred classic quiz tags, built-in navs, relative links only (spec 48 test 1)', () => {
   const { ws } = exportRepo();
   const out = outDir();
