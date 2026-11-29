@@ -102,6 +102,90 @@ test('prepareEntry keeps the dated slug and type-folder path for an ordinary now
   assert.equal(path, join(dir, 'snippets', '2026-05-27-probe-title.md'));
 });
 
+for (const [kind, content] of [['numeric', 5], ['object', { a: 1 }]]) {
+  test(`prepareEntry refuses ${kind} content without changing the vault`, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    const before = snapshotTree(dir);
+    assert.throws(() => prepareEntry(dir, { type: 'source', title: 'Invalid content', url: 'https://example.org/content', content }),
+      { message: 'content must be a string' });
+    assert.deepEqual(snapshotTree(dir), before);
+  });
+
+  test(`capture --batch reports ${kind} content as the item's error and leaves the vault unchanged`, { timeout: 30000 }, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    const plan = join(dirname(dir), 'plan.json');
+    writeFileSync(plan, JSON.stringify([{ type: 'source', title: 'Invalid content', url: 'https://example.org/content', content }]));
+    const before = snapshotTree(dir);
+    const r = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--batch', plan],
+      { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(r.error);
+    assert.equal(r.status, 1, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { errors: [{ index: 0, error: 'content must be a string' }], created: [], skipped: [] });
+    assert.deepEqual(snapshotTree(dir), before);
+  });
+}
+
+test('prepareEntry refuses array contentBytes without changing the vault', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const before = snapshotTree(dir);
+  assert.throws(() => prepareEntry(dir, { type: 'source', title: 'Invalid bytes', url: 'https://example.org/content', contentBytes: [97] }),
+    { message: 'contentBytes must be a string or bytes' });
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
+const abcHash = 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+const hashSource = { type: 'source', title: 'Hash content', url: 'https://example.org/content' };
+
+test('prepareEntry hashes string content as UTF-8', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const prep = prepareEntry(dir, { ...hashSource, content: 'abc' });
+  assert.equal(prep.data.content_hash, abcHash);
+});
+
+test('prepareEntry hashes Buffer contentBytes as the same bytes supplied by a string', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const prep = prepareEntry(dir, { ...hashSource, content: 'ignored', contentBytes: Buffer.from('abc') });
+  assert.equal(prep.data.content_hash, abcHash);
+});
+
+test('prepareEntry hashes only the bytes in a Uint8Array view', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const contentBytes = new Uint8Array([0, 97, 98, 99, 0]).subarray(1, 4);
+  const prep = prepareEntry(dir, { ...hashSource, contentBytes });
+  assert.equal(prep.data.content_hash, abcHash);
+});
+
+test('prepareEntry derives the id and created day from ctx.now', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const prep = prepareEntry(dir, { type: 'snippet', title: 'Clock probe' }, { now: new Date('2020-01-02T00:00:00Z') });
+  assert.equal(prep.id, '2020-01-02-clock-probe');
+  assert.equal(prep.data.created, '2020-01-02');
+});
+
+test('prepareEntry uses opts.now as the entry day when ctx.now is also supplied', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const prep = prepareEntry(dir, { type: 'snippet', title: 'Clock probe', now: '2021-03-04' }, { now: new Date('2020-01-02T00:00:00Z') });
+  assert.equal(prep.id, '2021-03-04-clock-probe');
+  assert.equal(prep.data.created, '2021-03-04');
+});
+
+test('prepareEntry passes ctx.now to the manifest when opts.now supplies the entry day', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const before = snapshotTree(dir);
+  assert.throws(() => prepareEntry(dir, { ...hashSource, now: '2021-03-04' }, { now: new Date(NaN) }),
+    { message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
 test('entryReferences returns sources, contributing_ids and related in that order', () => {
   assert.deepEqual(entryReferences({ sources: ['source-a', 'source-b'], contributing_ids: ['contributor'], related: ['related'] }),
     ['source-a', 'source-b', 'contributor', 'related']);

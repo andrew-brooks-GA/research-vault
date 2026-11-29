@@ -194,6 +194,101 @@ test('batch: content-changed tripwire is an error, not a silent skip', () => {
   assert.match(r.errors[0].error, /content changed at same url\+version/);
 });
 
+test('batch: hashes string content as UTF-8', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([
+    { type: 'source', title: 'String content', url: 'https://example.org/content', content: 'abc' },
+  ]));
+  const result = runBatch(dir, plan, NOW);
+  assert.deepEqual(result.errors, []);
+  const entry = readFileSync(join(dir, 'sources', '2026-06-12-string-content.md'), 'utf8');
+  assert.ok(entry.includes('\ncontent_hash: "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"\n'));
+});
+
+for (const [kind, content] of [['zero', 0], ['false', false], ['an empty string', '']]) {
+  test(`batch: content of ${kind} uses the fallback hash and adds no body text`, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    const plan = join(dirname(dir), 'plan.json');
+    const hash = 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    writeFileSync(plan, JSON.stringify([
+      { type: 'source', title: 'Fallback', url: 'https://example.org/content', content, contentHash: hash, storeBody: true },
+    ]));
+    const result = runBatch(dir, plan, { ...NOW, ackDataEgress: true });
+    assert.deepEqual(result.errors, []);
+    const entry = readFileSync(join(dir, 'sources', '2026-06-12-fallback.md'), 'utf8');
+    assert.ok(entry.includes(`\ncontent_hash: "${hash}"\n`));
+    assert.ok(entry.endsWith('\n---\n# Fallback\n'));
+  });
+}
+
+test('batch: string contentBytes take precedence over object content for hashing', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([
+    { type: 'source', title: 'Explicit bytes', url: 'https://example.org/content', contentBytes: 'abc', content: { a: 1 }, storeBody: true },
+  ]));
+  const result = runBatch(dir, plan, { ...NOW, ackDataEgress: true });
+  assert.deepEqual(result.errors, []);
+  const entry = readFileSync(join(dir, 'sources', '2026-06-12-explicit-bytes.md'), 'utf8');
+  assert.ok(entry.includes('\ncontent_hash: "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"\n'));
+  assert.ok(entry.endsWith('\n---\n# Explicit bytes\n\n[object Object]\n'));
+});
+
+test('batch: a numeric subject version is stored as a string', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([
+    { type: 'source', title: 'Numeric version', url: 'https://example.org/version', subjectName: 'Example', subjectVersion: 123 },
+  ]));
+  const result = runBatch(dir, plan, NOW);
+  assert.deepEqual(result.errors, []);
+  const entry = readFileSync(join(dir, 'sources', '2026-06-12-numeric-version.md'), 'utf8');
+  assert.ok(entry.includes('\nsubject:\n  name: Example\n  version: "123"\n'));
+});
+
+test('batch: null summary and series are omitted from a captured source', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([
+    { type: 'source', title: 'Null scalars', url: 'https://example.org/source', summary: null, series: null },
+  ]));
+  const path = join(dir, 'sources', '2026-06-12-null-scalars.md');
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [], created: [{ id: '2026-06-12-null-scalars', path }], skipped: [],
+  });
+  const entry = readFileSync(path, 'utf8');
+  assert.doesNotMatch(entry, /^summary:/m);
+  assert.doesNotMatch(entry, /^series:/m);
+  assert.equal(entry, `---
+title: Null scalars
+type: source
+created: 2026-06-12
+domain: [software-engineering]
+stage: raw
+topics: []
+status: active
+related: []
+volatility: slow
+verifications:
+  - date: 2026-06-12
+    by_type: agent
+    by_id: ""
+    method: captured
+    result: confirmed
+    notes: ""
+source_type: article
+source_url: "https://example.org/source"
+---
+# Null scalars
+`);
+});
+
 test('batch: specs carry inline body prose; source body in a spec is a per-entry error', () => {
   const dir = freshVault();
   const ok = runBatch(dir, writePlan([

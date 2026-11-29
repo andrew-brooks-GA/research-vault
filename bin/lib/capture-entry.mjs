@@ -27,19 +27,29 @@ function entryPath(vaultPath, folder, id) {
   return join(vaultPath, folder, `${id}.md`);
 }
 
-export function prepareEntry(vaultPath, opts, ctx = {}) {
+function hasTypeFolder(type) {
+  return typeof type === 'string' && Object.hasOwn(TYPE_FOLDER, type);
+}
+
+export function prepareEntry(vaultPath, options, ctx = {}) {
   // JSON plans share the CLI's scalar semantics, including numeric versions and identities.
-  opts = { ...opts };
-  for (const key of ['title', 'type', 'now', 'url', 'volatility', 'byId', 'sourceType', 'subjectName', 'subjectVersion',
+  const raw = { ...options };
+  const scalars = {};
+  const scalarKeys = ['title', 'type', 'now', 'url', 'volatility', 'byId', 'sourceType', 'subjectName', 'subjectVersion',
     'series', 'authorityTier', 'authorityBasis', 'capturedVia', 'sourceAuthor', 'summary', 'confidence',
-    'question', 'synthesisBasis', 'language', 'provider', 'modelId', 'dateRun', 'task', 'outcome', 'state', 'answerSummary']) {
-    if (opts[key] != null) opts[key] = String(opts[key]);
+    'question', 'synthesisBasis', 'language', 'provider', 'modelId', 'dateRun', 'task', 'outcome', 'state', 'answerSummary'];
+  for (const key of scalarKeys) {
+    const value = raw[key];
+    if (value != null) scalars[key] = String(value);
   }
+  const opts = Object.assign(raw, scalars);
   const repoRoot = opts.repoRoot || REPO_ROOT;
   const schema = loadSchema(repoRoot, { vaultPath });
-  const now = opts.now || new Date().toISOString().slice(0, 10);
-  const folder = Object.hasOwn(TYPE_FOLDER, opts.type) ? TYPE_FOLDER[opts.type] : null;
-  if (!folder) throw new Error(`invalid type: ${opts.type}`);
+  const clock = ctx.now === undefined ? new Date() : ctx.now;
+  const now = opts.now || clock.toISOString().slice(0, 10);
+  const type = opts.type;
+  if (!hasTypeFolder(type)) throw new Error(`invalid type: ${type}`);
+  const folder = TYPE_FOLDER[type];
   if (opts.storeBody && !opts.ackDataEgress)
     throw new Error('--store-body requires --ack-data-egress (storing source text is a data-egress / copyright surface)');
   if (!opts.title) throw new Error('title required');
@@ -50,12 +60,19 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
   if (hit && !opts.force) throw new Error(`blocked source: ${screenText(hit.pattern)} (${screenText(hit.scope)}): ${screenText(hit.reason)}; --force captures anyway`);
   if (opts.type === 'note' && !(opts.sources && String(opts.sources).length)) throw new Error('note requires sources');
   if (opts.type === 'synthesis' && !(opts.contributingIds && String(opts.contributingIds).length)) throw new Error('synthesis requires contributingIds');
+  const { content, contentBytes } = opts;
+  // Falsy content uses the fallback hash, and explicit bytes take precedence over content.
+  if (contentBytes == null && content && typeof content !== 'string') throw new Error('content must be a string');
+  if (contentBytes != null && typeof contentBytes !== 'string' && !(contentBytes instanceof Uint8Array))
+    throw new Error('contentBytes must be a string or bytes');
 
   const pending = ctx.pending || [];
   let manifestEntries = ctx.manifestEntries;
-  const entries = () => (manifestEntries ??= buildManifest(vaultPath).entries);
-  const hashInput = opts.contentBytes ?? (opts.content || null);
-  const newHash = hashInput != null ? sha256Tagged(hashInput) : (opts.contentHash || null);
+  const entries = () => (manifestEntries ??= buildManifest(vaultPath, clock).entries);
+  const hashInput = contentBytes ?? (typeof content === 'string' && content || null);
+  const newHash = hashInput != null
+    ? sha256Tagged(typeof hashInput === 'string' || Buffer.isBuffer(hashInput) ? hashInput : Buffer.from(hashInput))
+    : (opts.contentHash || null);
   if (!ctx.ignoreExisting && opts.type === 'source' && opts.url) {
     const normUrl = normalizeUrl(opts.url);
     // Issue 72 item 7: the version this capture stores; with no subject name it stores none (line 80).
@@ -63,7 +80,8 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
     const existing = entries();
     const candidates = [...existing, ...pending.map(p => ({ id: p.id, source_url: normalizeUrlSafe(p.data.source_url), subject: p.data.subject, content_hash: p.data.content_hash }))];
     for (const e of candidates) {
-      if (e.source_url === normUrl && verKey(e.subject?.version) === version) {
+      const subject = e.subject;
+      if (e.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version) {
         if (newHash && e.content_hash && newHash !== e.content_hash) {
           // §4.2 tripwire: same url+version but content changed → ambiguous (edit / new version / supersede)
           return { dedup: { id: e.id, ambiguous: true, reason: 'content changed at same url+version — verify (edit / new version / supersede)' } };
@@ -79,17 +97,20 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
   const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
   const taken = Object.values(TYPE_FOLDER).find(f => existsSync(entryPath(vaultPath, f, id)));
-  if (!ctx.ignoreExisting && (taken || pending.some(p => p.id === id))) {
+  const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find(p => p.id === id) : undefined;
+  const where = taken || pendingMatch?.folder;
+  if (!ctx.ignoreExisting && where) {
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
     // is of another type, so the id belongs to another entry: an error, not a duplicate to skip.
-    const where = taken || pending.find(p => p.id === id).folder;
     if (opts.type === 'source' || where !== folder) throw new Error(`id taken: entry id ${id} already exists in ${where}/ and is another entry; give this entry a more specific title`);
     return { dedup: { id, ambiguous: false, reason: `entry id ${id} already exists${taken ? ` in ${taken}/` : ''} (supersede via verify, do not overwrite)` } };
   }
+  const stage = schema.taxonomy.stage_by_folder[folder];
+  if (!stage) throw new Error('prepareEntry: expected a stage for the entry folder');
   const data = {
-    title: opts.title, type: opts.type, created: now,
+    title: opts.title, type, created: now,
     domain: opts.domain ? csvList(opts.domain) : ['software-engineering'],
-    stage: schema.taxonomy.stage_by_folder[folder].default,
+    stage: stage.default,
     topics: csvList(opts.topics).map(t => Object.hasOwn(schema.taxonomy.topic_aliases, t) ? schema.taxonomy.topic_aliases[t] : t),
     status: 'active', related: csvList(opts.related),
     volatility: opts.volatility || 'slow',
@@ -137,7 +158,7 @@ export function prepareEntry(vaultPath, opts, ctx = {}) {
     if (opts.type === 'source') throw new Error('source bodies are gated: use --store-body with --ack-data-egress');
     body = `# ${opts.title}\n\n${String(opts.body).trim()}\n`;
   } else {
-    const skel = opts.scaffold ? loadSkeleton(repoRoot, opts.type) : '';
+    const skel = opts.scaffold ? loadSkeleton(repoRoot, type) : '';
     body = skel ? `# ${opts.title}\n\n${skel}\n` : `# ${opts.title}\n`;
     if (opts.storeBody && opts.content) body += `\n${opts.content}\n`;
   }
