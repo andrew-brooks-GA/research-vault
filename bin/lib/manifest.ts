@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { textValue } from './escape.ts';
 import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -92,7 +93,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,
-      summary: data.summary != null ? String(data.summary) : null,
+      summary: data.summary != null ? textValue(data.summary) : null,
       domain: data.domain || [], topics: data.topics || [],
       source_url: normalizeUrlSafe(data.source_url),
       content_hash: data.content_hash || null,

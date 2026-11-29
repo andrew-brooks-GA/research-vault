@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** `buildManifest` turns an entry's `summary` into text with the shared coercion `textValue`, so a `summary` that cannot be turned into text (a map with an own `toString` that is not a function) gives the row `(unreadable value)` and no longer stops every command that builds the manifest (public issue #129, item 1). `lint` and `export` still have a coercion of their own for such a value.
 - **Changed (spec 56, stage 6):** `bin/lib/stale.mjs` becomes `bin/lib/stale.ts`: types and import specifiers only. Its importers, its tests, the rows that name the path and the path in one sentence of `docs/FINETUNING.md` follow. With it the first half of the plan's level 3 is converted.
 - **Changed (spec 56, stage 6):** `bin/lib/indexview.mjs` becomes `bin/lib/indexview.ts`: types and import specifiers only. Its importers, its test and the rows that name the path follow.
 - **Changed (R-40):** `listStale` passes its day on to `buildManifest`, and `compileVault` takes an optional `now` and passes it on, so neither reads the clock a second time. `bin/lib/stale.mjs` is rewritten in two places so that it can be typed. A `now` that is no date, given to `listStale` without a manifest, is refused where it used to mark every entry fresh.

@@ -139,6 +139,38 @@ confidence: medium
   assert.equal(typeof row.summary, 'string');
 });
 
+test('buildManifest keeps both entries when one summary cannot be converted to text', t => {
+  const dir = tmpVault('rv-msum-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'notes'));
+  writeFileSync(join(dir, 'notes', '2026-01-01-odd.md'), `---
+title: Odd
+type: note
+summary:
+  toString: 1
+---
+# Odd
+`, 'utf8');
+  put(dir, 'note', '2026-01-02-ordinary', { summary: 'An ordinary summary.' });
+
+  let manifest;
+  assert.doesNotThrow(() => { manifest = buildManifest(dir); });
+  assert.deepEqual(manifest.entries.map(e => e.id), ['2026-01-01-odd', '2026-01-02-ordinary']);
+  assert.equal(manifest.entries.find(e => e.id === '2026-01-01-odd').summary, '(unreadable value)');
+  assert.equal(manifest.entries.find(e => e.id === '2026-01-02-ordinary').summary, 'An ordinary summary.');
+});
+
+test('buildManifest converts number and list summaries to their literal text', t => {
+  const dir = tmpVault('rv-msum-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const number = put(dir, 'note', '2026-01-01-number', { summary: 42 });
+  const list = put(dir, 'note', '2026-01-02-list', { summary: ['one', 'two'] });
+
+  const { entries } = buildManifest(dir);
+  assert.equal(entries.find(e => e.id === number).summary, '42');
+  assert.equal(entries.find(e => e.id === list).summary, 'one,two');
+});
+
 // Spec 01: scalar edge fields (source_id, prompt_id) must not be iterated character by character.
 test('backlinks from scalar source_id/prompt_id are exact (no char keys, no duplicates)', () => {
   const dir = tmpVault();
