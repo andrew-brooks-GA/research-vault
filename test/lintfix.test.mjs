@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { fixVault } from '../bin/lib/lintrules.ts';
 import { run } from '../bin/commands/lint.mjs';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
@@ -19,6 +19,23 @@ test('--fix strips BOM and CRLF and re-serializes canonically', () => {
   assert.notEqual(after.charCodeAt(0), 0xFEFF);
   assert.ok(!/\r/.test(after));
   assert.ok(fixed > 0);
+});
+
+test('fixVault leaves an unreadable type intact and fixes the next entry', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-a', {
+    type: { toString: 1 }, source_type: 'article', source_url: 'https://example.org/a',
+  });
+  const odd = join(vault, 'sources', `${id}.md`);
+  const before = readFileSync(odd);
+  const ordinary = join(vault, 'sources', '2026-01-01-b.md');
+  const expected = '---\ntitle: Ordinary\ntype: source\nsource_type: article\nsource_url: "https://example.org/b"\n---\n# Ordinary\n';
+  writeFileSync(ordinary, '\uFEFF' + expected.replaceAll('\n', '\r\n'));
+
+  assert.deepEqual(fixVault(vault, REPO_ROOT), { fixed: 1 });
+  assert.deepEqual(readFileSync(ordinary), Buffer.from(expected));
+  assert.deepEqual(readFileSync(odd), before);
 });
 
 test('lint --fix via run() strips BOM/CRLF on a temp vault', async () => {

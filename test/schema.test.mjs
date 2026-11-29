@@ -303,6 +303,13 @@ test('fieldOrder uses the source field order for a one-element source list', () 
   ]);
 });
 
+test('fieldOrder returns only common fields for an unreadable type', () => {
+  assert.deepEqual(fieldOrder(loadSchema(REPO_ROOT), { toString: 1 }), [
+    'title', 'type', 'created', 'updated', 'domain', 'stage', 'topics', 'status', 'related',
+    'volatility', 'verifications', 'superseded_by',
+  ]);
+});
+
 test('verification_method includes the capture-time seed method', () => {
   const s = loadSchema(REPO_ROOT);
   assert.ok(s.taxonomy.verification_method.includes('captured'));

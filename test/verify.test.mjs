@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.mjs';
 import { advise } from '../bin/lib/advise.mjs';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
-import { listStale } from '../bin/lib/stale.ts';
+import { listStale, staleness } from '../bin/lib/stale.ts';
+import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
@@ -334,6 +335,25 @@ test('listStale looks up an array volatility by its coerced property key', t => 
 
   assert.deepEqual(listStale(dir, { now: '2027-01-02' }),
     [{ id: '2026-01-01-a', volatility: ['slow'], ageDays: 366 }]);
+});
+
+test('staleness returns null for an unreadable volatility', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'source', '2026-01-01-a', { volatility: { toString: 1 } });
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+
+  assert.equal(staleness(data, loadSchema(REPO_ROOT), new Date('2027-01-02')), null);
+});
+
+test('listStale omits an unreadable volatility and keeps the ordinary stale entry', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-a', { volatility: { toString: 1 } });
+  put(dir, 'source', '2026-01-01-b');
+
+  assert.deepEqual(listStale(dir, { now: '2027-01-02' }),
+    [{ id: '2026-01-01-b', volatility: 'slow', ageDays: 366 }]);
 });
 
 test('listStale treats a true verification date as one millisecond after the epoch', t => {

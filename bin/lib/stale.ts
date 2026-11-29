@@ -2,6 +2,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from './schema.ts';
 import { buildManifest } from './manifest.ts';
+import { tryTextValue } from './escape.ts';
 
 type StalenessEntry = { volatility?: unknown; last_verified?: unknown };
 type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refresh_after_days: number }>> } };
@@ -18,7 +19,11 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
 // (with `reason` for always-re-check volatility or no confirming verification, `ageDays` otherwise).
 export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: Date): StaleResult | false | null {
-  const win = schema.taxonomy.volatility[String(entry.volatility)]?.refresh_after_days;
+  const windows = schema.taxonomy.volatility;
+  const { volatility } = entry;
+  const key = typeof volatility === 'symbol' ? String(volatility) : tryTextValue(volatility);
+  if (key === undefined) return null;
+  const win = windows[key]?.refresh_after_days;
   if (win === undefined) return null;
   if (win === 0) return { reason: 'always re-check' };
   if (!entry.last_verified) return { reason: 'never verified' };

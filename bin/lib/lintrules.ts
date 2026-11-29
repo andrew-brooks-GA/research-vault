@@ -9,7 +9,7 @@ import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
 import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
-import { textValue } from './escape.ts';
+import { textValue, tryTextValue } from './escape.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
@@ -60,8 +60,8 @@ function checkShapes(data: Record<string, unknown>, report: (msg: string) => voi
 }
 
 function ownValue<T>(map: Readonly<Record<string, T>>, value: unknown) {
-  const key = String(value);
-  if (!Object.hasOwn(map, key)) return undefined;
+  const key = typeof value === 'symbol' ? String(value) : tryTextValue(value);
+  if (key === undefined || !Object.hasOwn(map, key)) return undefined;
   const found = map[key];
   if (found === undefined) throw new Error('ownValue: expected a value for an own key');
   return found;

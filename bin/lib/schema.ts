@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { ENTRY_FOLDERS } from './fsutil.ts';
 import { EXTENSIBLE_TAXONOMY_FIELDS, PROJECT_CONFIG_FILENAME, readTaxonomyExtensions } from './projectconfig.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import { tryTextValue } from './escape.ts';
 
 type Taxonomy = {
   domain: string[];
@@ -206,8 +207,8 @@ export function stageAllowedInFolder(schema: { taxonomy: { stage_by_folder: Reco
 
 export function fieldOrder(schema: { fields: Pick<FrontmatterFields, 'common' | 'by_type'> }, type: unknown): string[] {
   // A type is a string from an entry: `constructor` is a type with no field list (S-13).
-  const key = String(type);
-  const fields = Object.hasOwn(schema.fields.by_type, key) ? schema.fields.by_type[key] : [];
+  const key = typeof type === 'symbol' ? String(type) : tryTextValue(type);
+  const fields = key !== undefined && Object.hasOwn(schema.fields.by_type, key) ? schema.fields.by_type[key] : [];
   if (fields === undefined) throw new Error('fieldOrder: expected a field list for an own type');
   return [...schema.fields.common, ...fields];
 }

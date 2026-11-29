@@ -155,6 +155,22 @@ test('lintVault reports an unreadable domain item and leaves the ordinary entry 
   assert.deepEqual(warnings, []);
 });
 
+test('lintVault reports only the folder mismatch for an unreadable type', t => {
+  const { vault, path } = damagedVault(t, { type: { toString: 1 }, source_type: undefined });
+  const { violations, warnings } = lintVault(vault, REPO_ROOT);
+  assert.deepEqual(violations, [{ file: path, code: 'TYPE_FOLDER', msg: 'type (unreadable value) in folder sources' }]);
+  assert.deepEqual(warnings, []);
+});
+
+test('lintVault ignores an unreadable topic item when checking aliases', t => {
+  const { vault, path } = damagedVault(t, { topics: [{ toString: 1 }, 'tdd'] });
+  const { violations, warnings } = lintVault(vault, REPO_ROOT);
+  assert.deepEqual(violations, []);
+  assert.deepEqual(warnings, [
+    { file: path, code: 'WARN_TOPIC_ALIAS', msg: "topic 'tdd' should be normalized to 'test-driven-development'" },
+  ]);
+});
+
 test('detects stored derived field, bad stage, dangling ref', () => {
   const { violations } = lintVault(BAD, REPO_ROOT);
   const codes = violations.map(v => v.code);
