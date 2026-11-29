@@ -1,5 +1,5 @@
-import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { walkEntries, readEntry, writeEntry, TYPE_FOLDER } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { writeManifest } from './manifest.ts';
@@ -13,6 +13,22 @@ export const PACKET_SMALL_BYTES = 8000;
 const AROUND = 3;
 // A `quote-matched` row for a quote found in a stored body: `<quote hash 8> L<line>@<body hash 8>[ <run key>]: <quote>`.
 const LINE_ROW = /^[0-9a-f]{8} L(\d+)@([0-9a-f]{8})(?: (run-[A-Za-z0-9]+))?: /;
+
+// Recursive mkdir can create some parents before failing.
+function makePacketFolder(folder, remember) {
+  const missing = [];
+  for (let path = folder; !existsSync(path); path = dirname(path)) {
+    missing.push(path);
+    if (dirname(path) === path) break;
+  }
+  try { mkdirSync(folder, { recursive: true }); }
+  finally {
+    for (const path of missing.reverse()) {
+      if (!existsSync(path)) break;
+      remember(path, rmdirSync);
+    }
+  }
+}
 
 // An evidence packet (spec 54 item 5): a copy of the listed entries in which a source's stored text
 // is cut to the lines within three of a quote its run checked. Three rules. It is built only when
@@ -45,29 +61,50 @@ export function buildPacket(vaultPath, entries, dir, runKey, repoRoot) {
   if (!plan.some(p => p.lines)) throw new Error(`no packet: no listed source holds a quote row of ${runKey} on a text over ${PACKET_SMALL_BYTES} bytes, so there is nothing to cut`);
   const schema = loadSchema(repoRoot, { vaultPath });
   let excerpted = 0;
-  for (const { abs, e, lines } of plan) {
-    const folder = join(out, TYPE_FOLDER[e.data.type]);
-    assertInsideVault(out, folder);
-    mkdirSync(folder, { recursive: true });
-    const to = join(folder, `${e.id}.md`);
-    if (!lines) {
-      assertInsideVault(out, to);
-      copyFileSync(abs, to);
-      continue;
+  const created = [];
+  const remember = (path, remove) => {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (stat) created.push({ path, remove, stat });
+  };
+  try {
+    for (const { abs, e, lines } of plan) {
+      const folder = join(out, TYPE_FOLDER[e.data.type]);
+      assertInsideVault(out, folder);
+      makePacketFolder(folder, remember);
+      const to = join(folder, `${e.id}.md`);
+      if (!lines) {
+        assertInsideVault(out, to);
+        copyFileSync(abs, to, constants.COPYFILE_EXCL);
+        remember(to, unlinkSync);
+        continue;
+      }
+      const body = e.body.split('\n');
+      const keep = new Set();
+      for (const at of lines) for (let k = Math.max(1, at - AROUND); k <= Math.min(body.length, at + AROUND); k++) keep.add(k);
+      const cut = [`# ${e.data.title}`, '', `Excerpt of the stored page text: the lines within ${AROUND} of a quote this run checked, each with its line number in the stored body. The rest is left out, so this excerpt cannot show that the page lacks something.`, ''];
+      let last = 0;
+      for (const k of [...keep].sort((a, b) => a - b)) {
+        if (last && k > last + 1) cut.push('[...]');
+        cut.push(`L${k}: ${body[k - 1]}`);
+        last = k;
+      }
+      writeEntry(to, e.data, cut.join('\n') + '\n', fieldOrder(schema, 'source'), out, { exclusive: true });
+      remember(to, unlinkSync);
+      excerpted++;
     }
-    const body = e.body.split('\n');
-    const keep = new Set();
-    for (const at of lines) for (let k = Math.max(1, at - AROUND); k <= Math.min(body.length, at + AROUND); k++) keep.add(k);
-    const cut = [`# ${e.data.title}`, '', `Excerpt of the stored page text: the lines within ${AROUND} of a quote this run checked, each with its line number in the stored body. The rest is left out, so this excerpt cannot show that the page lacks something.`, ''];
-    let last = 0;
-    for (const k of [...keep].sort((a, b) => a - b)) {
-      if (last && k > last + 1) cut.push('[...]');
-      cut.push(`L${k}: ${body[k - 1]}`);
-      last = k;
+    // The atomic writer owns its temporary files. Manifest publication is the final write.
+    writeManifest(out);
+  } catch (err) {
+    // Remove only tracked files and empty directories, even if another writer added to the packet.
+    // The cleanup guards need a concurrent path change or a failed removal to refuse an operation.
+    for (const { path, remove, stat } of created.reverse()) {
+      try {
+        if (remove === unlinkSync) assertInsideVault(out, path);
+        const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (current?.dev === stat.dev && current.ino === stat.ino) remove(path);
+      } catch { /* keep the original publication error */ }
     }
-    writeEntry(to, e.data, cut.join('\n') + '\n', fieldOrder(schema, 'source'));
-    excerpted++;
+    throw err;
   }
-  writeManifest(out);
   return { dir: out, entries: plan.length, excerpted };
 }

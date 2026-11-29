@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { REPO_ROOT, tmpVault, put, testEnv, noNetworkArgs } from './helpers.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -133,4 +133,86 @@ test('S-13: gate evidence --packet refuses a listed entry whose type names no en
     assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), { message: `no packet: 2026-01-01-n has type ${type}, which is no entry type` }, type);
     assert.equal(existsSync(p), false, type);
   }
+});
+
+async function packetFailureFixture(t) {
+  const dir = vault();
+  const p = out();
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(dirname(p), { recursive: true, force: true });
+  });
+  await checkQuotes(dir, `2026-01-01-${BIG}`, ['The quoted sentence sits on line forty of the page.'], { ...NOW, runKey: RUN });
+  return { dir, p };
+}
+
+function duplicateNote(dir) {
+  const name = '2026-01-01-n.md';
+  const note = readFileSync(join(dir, 'notes', name), 'utf8');
+  writeFileSync(join(dir, 'sources', name), note.replace('A note that is copied whole.', 'Another note with the same id.'));
+}
+
+function snapshotTree(dir) {
+  return Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).map(entry => {
+    const path = join(entry.parentPath, entry.name);
+    return [relative(dir, path), entry.isDirectory() ? null : readFileSync(path)];
+  }));
+}
+
+test('gate evidence --packet: a write-phase failure removes the packet directory it created', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  duplicateNote(dir);
+  const before = snapshotTree(dir);
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), { code: 'EEXIST' });
+  assert.deepEqual(readdirSync(dirname(p)), []);
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
+test('gate evidence --packet: a write-phase failure leaves a pre-existing empty packet directory and its sibling intact', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  duplicateNote(dir);
+  const before = snapshotTree(dir);
+  mkdirSync(p);
+  const sibling = join(dirname(p), 'sibling');
+  const bytes = Buffer.from('sibling\r\n');
+  writeFileSync(sibling, bytes);
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), { code: 'EEXIST' });
+  assert.deepEqual(readdirSync(dirname(p)).sort(), ['p', 'sibling']);
+  assert.deepEqual(readdirSync(p), []);
+  assert.deepEqual(readFileSync(sibling), bytes);
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
+for (const [kind, folder, id] of [['a copy', 'notes', '2026-01-01-n'], ['an excerpt', 'sources', `2026-01-01-${BIG}`]]) {
+  test(`gate evidence --packet: ${kind} refuses a target created after the emptiness check`, async t => {
+    const { dir, p } = await packetFailureFixture(t);
+    mkdirSync(p);
+    const target = join(p, folder, `${id}.md`);
+    const bytes = Buffer.from('a competing write\r\n');
+    // The function first reads the listed ids after checking that the packet directory is empty.
+    const entries = [{ get id() {
+      mkdirSync(dirname(target));
+      writeFileSync(target, bytes, { flag: 'wx' });
+      return id;
+    } }, ...listed];
+    assert.throws(() => buildPacket(dir, entries, p, RUN, REPO_ROOT), { code: 'EEXIST' });
+    assert.deepEqual(readdirSync(p), [folder]);
+    assert.deepEqual(readdirSync(dirname(target)), [`${id}.md`]);
+    assert.deepEqual(readFileSync(target), bytes);
+  });
+}
+
+test('gate evidence --packet: a copy refuses a duplicate id in another vault folder', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  duplicateNote(dir);
+  assert.throws(() => buildPacket(dir, listed, join(p, 'nested', 'packet'), RUN, REPO_ROOT), { code: 'EEXIST' });
+  assert.deepEqual(readdirSync(dirname(p)), []);
+});
+
+test('gate evidence --packet: an excerpt refuses a duplicate id in another vault folder', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const name = `2026-01-01-${BIG}.md`;
+  copyFileSync(join(dir, 'sources', name), join(dir, 'notes', name));
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), { code: 'EEXIST' });
+  assert.deepEqual(readdirSync(dirname(p)), []);
 });
