@@ -9,7 +9,7 @@ import { loadSchema } from '../lib/schema.ts';
 import { csvList } from '../lib/args.ts';
 import { VERDICTS, draftState, recordVerdict, gateStatus, evidenceFor, renderEvidence, changedUnits, codeLang, ledgerKey, ledgerRoot, stagedGates, missingEvidence } from '../lib/gate.mjs';
 import { readVersions } from '../lib/codelinks.mjs';
-import { buildPacket } from '../lib/packet.mjs';
+import { buildPacket } from '../lib/packet.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.

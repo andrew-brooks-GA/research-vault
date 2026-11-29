@@ -8,7 +8,7 @@ import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './b
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.mjs';
-import { RUN_KEY } from './packet.mjs';
+import { RUN_KEY } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 

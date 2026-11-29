@@ -7,7 +7,7 @@ import { REPO_ROOT, tmpVault, put, testEnv, noNetworkArgs } from './helpers.mjs'
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkQuotes } from '../bin/lib/quotes.mjs';
-import { buildPacket } from '../bin/lib/packet.mjs';
+import { buildPacket } from '../bin/lib/packet.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 
 const NOW = { now: '2026-06-12', repoRoot: REPO_ROOT };
