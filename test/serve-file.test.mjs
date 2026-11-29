@@ -38,6 +38,18 @@ test('serveFile footnotes citations on a reference page', (t) => {
     '<section data-block="sources"><a data-cite="x" href="#src-x" id="src-x">[1] Example source</a></section>');
 });
 
+test('serveFile numbers footnotes in sources-block order', (t) => {
+  const ws = workspace(t);
+  mkdirSync(join(ws, 'reference'));
+  writeFileSync(join(ws, 'reference', 'guide.html'),
+    '<p><a data-cite="second">Source</a></p>' +
+    '<section data-block="sources"><a data-cite="first">First</a><a data-cite="second">Second</a></section>');
+  assert.equal(serveFile(ws, '/reference/guide.html').body,
+    '<p><a data-cite="second" class="cite" href="#src-second" title="second">[2]</a></p>' +
+    '<section data-block="sources"><a data-cite="first" href="#src-first" id="src-first">[1] first</a>' +
+    '<a data-cite="second" href="#src-second" id="src-second">[2] second</a></section>');
+});
+
 test('serveFile leaves lab steps out of a reference page that names a manifest lab', (t) => {
   const ws = workspace(t);
   mkdirSync(join(ws, 'reference'));
@@ -76,6 +88,56 @@ test('serveFile serves a lesson naming the inherited lab id constructor unchange
   assert.deepEqual({ status, body }, { status: 200, body: html });
 });
 
+function labLesson(t, id) {
+  const ws = workspace(t);
+  mkdirSync(join(ws, 'lessons'));
+  mkdirSync(join(ws, 'labs'));
+  const contents = '#!/bin/sh\nexit 0\n';
+  const sha256 = createHash('sha256').update(contents).digest('hex');
+  const step = (name) => {
+    const script = `labs/${name}.sh`;
+    writeFileSync(join(ws, script), contents);
+    return { script, sha256 };
+  };
+  const up = step('up');
+  const down = step('down');
+  const verify = step('verify');
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({
+    version: 1, labs: {
+      plain: { cost: 'No downloads', timeout: 60, up, down },
+      checked: { cost: 'One download', timeout: 60, up, down, verify },
+    },
+  }));
+  writeFileSync(join(ws, 'lessons', '0001-lab.html'), `<section data-block="lab" data-lab="${id}"></section>`);
+  return ws;
+}
+
+test('serveFile renders the steps for the lab named in the lesson', (t) => {
+  const ws = labLesson(t, 'checked');
+  assert.equal(serveFile(ws, '/lessons/0001-lab.html').body,
+    '<section data-block="lab" data-lab="checked"><p class="lab-cost">One download</p><p>The author ran:</p>' +
+    '<pre>labs/up.sh</pre><pre>labs/verify.sh</pre><pre>labs/down.sh</pre></section>');
+});
+
+test('serveFile omits the verify step for a lab without one', (t) => {
+  const ws = labLesson(t, 'plain');
+  assert.equal(serveFile(ws, '/lessons/0001-lab.html').body,
+    '<section data-block="lab" data-lab="plain"><p class="lab-cost">No downloads</p><p>The author ran:</p>' +
+    '<pre>labs/up.sh</pre><pre>labs/down.sh</pre></section>');
+});
+
+test('serveFile marks a live lab with a verify step as verifiable', (t) => {
+  const ws = labLesson(t, 'checked');
+  const { body } = serveFile(ws, '/lessons/0001-lab.html', { lab: 'live' });
+  assert.equal(body?.split('>', 1)[0], '<section data-block="lab" data-lab="checked" data-lab-live data-lab-verify');
+});
+
+test('serveFile marks a lab without a verify step as live without a verify attribute', (t) => {
+  const ws = labLesson(t, 'plain');
+  const { body } = serveFile(ws, '/lessons/0001-lab.html', { lab: 'live' });
+  assert.equal(body?.split('>', 1)[0], '<section data-block="lab" data-lab="plain" data-lab-live');
+});
+
 test('serveFile refuses a request for an allowlisted folder path occupied by a regular file', (t) => {
   const ws = workspace(t);
   writeFileSync(join(ws, 'lessons'), 'Regular file named lessons');
@@ -106,6 +168,48 @@ test('imageTarget refuses an image in brand with the default options', (t) => {
   writeFileSync(join(ws, 'brand', 'logo.png'), 'Image bytes');
   assert.equal(serveFile(ws, '/brand/logo.png').status, 200);
   assert.deepEqual(imageTarget(ws, lessons, '../brand/logo.png'), { path: 'brand/logo.png', ok: false, body: null });
+});
+
+test('imageTarget refuses an image when an allowed folder follows a disallowed first folder', (t) => {
+  const ws = workspace(t);
+  const lessons = join(ws, 'lessons');
+  mkdirSync(lessons);
+  mkdirSync(join(ws, 'brand', 'lessons'), { recursive: true });
+  writeFileSync(join(ws, 'brand', 'lessons', 'a.png'), 'Image bytes');
+  assert.equal(serveFile(ws, '/brand/lessons/a.png').status, 200);
+  assert.deepEqual(imageTarget(ws, lessons, '/brand/lessons/a.png'),
+    { path: 'brand/lessons/a.png', ok: false, body: null });
+});
+
+test('imageTarget drops a query containing a line break', (t) => {
+  const ws = workspace(t);
+  const lessons = join(ws, 'lessons');
+  mkdirSync(lessons);
+  writeFileSync(join(lessons, 'a.png'), 'Image bytes');
+  const { path, ok } = imageTarget(ws, lessons, 'a.png?x\ny', { bytes: false });
+  assert.deepEqual({ path, ok }, { path: 'lessons/a.png', ok: true });
+});
+
+test('imageTarget uses the first folder when the filename starts with a line break', {
+  skip: process.platform === 'win32' && 'Windows does not allow line breaks in filenames',
+}, (t) => {
+  const ws = workspace(t);
+  const lessons = join(ws, 'lessons');
+  mkdirSync(lessons);
+  writeFileSync(join(lessons, '\nb.png'), 'Image bytes');
+  const { path, ok } = imageTarget(ws, lessons, '%0Ab.png', { bytes: false });
+  assert.deepEqual({ path, ok }, { path: 'lessons/\nb.png', ok: true });
+});
+
+test('imageTarget drops a fragment even when it contains a question mark', (t) => {
+  const ws = workspace(t);
+  const lessons = join(ws, 'lessons');
+  mkdirSync(lessons);
+  writeFileSync(join(lessons, 'a.png'), 'Image bytes');
+  const fragment = imageTarget(ws, lessons, 'a.png#frag', { bytes: false });
+  assert.deepEqual({ path: fragment.path, ok: fragment.ok }, { path: 'lessons/a.png', ok: true });
+  const withQuery = imageTarget(ws, lessons, 'a.png#frag?x', { bytes: false });
+  assert.deepEqual({ path: withQuery.path, ok: withQuery.ok }, { path: 'lessons/a.png', ok: true });
 });
 
 test('imageTarget refuses a backslash and preserves the src path as written', (t) => {

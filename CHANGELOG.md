@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed:** `bin/lib/serve-file.mjs` is rewritten in six places so that it can be typed, with no change in what it does: capture groups read once, the lab of a lesson found among the manifest's own entries, the first field of two splits taken by a replace. Tests pin each rewritten line.
 - **Changed (spec 56, D8):** `writeManifest`, `fixVault` and `lintAndReport` take the vault root's type, `VaultRoot`, which only the vault resolver grants, so a converted caller cannot hand them a path that did not come from the resolver. Types only: nothing that runs changes. A source-scan test keeps the name of `writeFolderManifest`, the writer for a folder that is not a vault, to `manifest.ts` and `packet.ts`.
 - **Changed (spec 56, D8):** an entry id that capture builds a path from has a type of its own, `EntryId`, which one unexported predicate of `bin/lib/ids.ts` grants (the validator's check) and `entryIdOrNull` returns; the function of `bin/lib/capture-entry.ts` that builds an entry's path takes only it. `isEntryId` and `entryIdOrNull` return what they returned. A source-scan test keeps a second maker of the type out.
 - **Changed (spec 56, stage 6):** `bin/lib/packet.mjs` becomes `bin/lib/packet.ts`: types and import specifiers only. Its importers, its test and the rows that name the path follow.

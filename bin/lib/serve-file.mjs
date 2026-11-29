@@ -40,10 +40,11 @@ export const CONTENT_TYPES = {
 export function footnoteCitations(html, titles = {}, sourceHref = (id) => `#src-${id}`) {
   const srcRe = /(<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>)([\s\S]*?)(<\/section>|<\/div>)/i;
   const m = srcRe.exec(html);
-  const order = m ? extractCites(m[3]) : [];
+  const sources = m ? m[3] : '';
+  if (sources === undefined) throw new Error('footnoteCitations: expected sources contents');
+  const order = m ? extractCites(sources) : [];
   const num = (id) => { let i = order.indexOf(id); if (i === -1) { order.push(id); i = order.length - 1; } return i + 1; };
   const before = m ? html.slice(0, m.index) : html;
-  const sources = m ? m[3] : '';
   const after = m ? html.slice(m.index + m[0].length) : '';
   const anchor = /<a\b([^>]*)\bdata-cite\s*=\s*(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/a>/gi;
   const title = (id) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
@@ -57,12 +58,14 @@ export function footnoteCitations(html, titles = {}, sourceHref = (id) => `#src-
     const hrefOnly = /\bhref\s*=/.test(pre + post) ? '' : ` href="${escapeHtml(String(sourceHref(id)))}"`;
     return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${n}] ${escapeHtml(String(title(id)))}</a>`;
   });
-  return body + m[1] + srcBody + m[4] + after;
+  const [, opening, , , closing] = m;
+  if (opening === undefined || closing === undefined) throw new Error('footnoteCitations: expected sources block tags');
+  return body + opening + srcBody + closing + after;
 }
 
 // Spec 49 D3: what the server shows of a lab: its cost line and the paths of the steps the author ran, escaped.
 export const labStepsHtml = (lab) => `<p class="lab-cost">${escapeHtml(lab.cost)}</p><p>The author ran:</p>` +
-  [lab.up, lab.verify, lab.down].filter(Boolean).map((c) => `<pre>${escapeHtml(c.script)}</pre>`).join('');
+  [lab.up, lab.verify, lab.down].filter((c) => !!c).map((c) => `<pre>${escapeHtml(c.script)}</pre>`).join('');
 export const LAB_OPEN_LINE = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
 // After the opening tag of the lab block parseBlocks returns, when labs/labs.json is valid and names its data-lab:
 // the steps, then under --labs on a request without the lab cookie (`lab: 'open'`) the lab-open line. With the
@@ -73,9 +76,11 @@ function withLabSteps(ws, html, mode) {
   if (!l?.id) return html;
   let labs;
   try { ({ labs } = readLabs(ws)); } catch { return html; }
-  if (!Object.hasOwn(labs, l.id)) return html;
-  const live = mode === 'live' ? ` data-lab-live${labs[l.id].verify ? ' data-lab-verify' : ''}` : '';
-  return html.slice(0, l.start - 1) + live + '>' + labStepsHtml(labs[l.id]) + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(l.start);
+  const entry = Object.entries(labs).find(([id]) => id === l.id);
+  if (!entry) return html;
+  const [, lab] = entry;
+  const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
+  return html.slice(0, l.start - 1) + live + '>' + labStepsHtml(lab) + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(l.start);
 }
 
 // The resolved file to serve for a URL path, or a status: 400 undecodable, 404 anything not allowlisted.
@@ -99,7 +104,7 @@ export function serveFile(workspaceDir, urlPath, { titles, sourceHref, bytes = t
     const body = readFileSync(target);
     const isPage = /\.html$/i.test(target) && (decoded.startsWith('/lessons/') || decoded.startsWith('/reference/'));
     const text = isPage && decoded.startsWith('/lessons/') ? withLabSteps(workspaceDir, body.toString('utf8'), lab) : isPage ? body.toString('utf8') : null;
-    let out = isPage ? footnoteCitations(text, titles ?? {}, sourceHref) : body;
+    let out = text !== null ? footnoteCitations(text, titles ?? {}, sourceHref) : body;
     if (/\.html$/i.test(target)) {
       out = withNav(out.toString('utf8'));
     }
@@ -113,11 +118,11 @@ export function serveFile(workspaceDir, urlPath, { titles, sourceHref, bytes = t
 // (serveFile decodes, refuses a dot segment and a non-file): its workspace-relative path, ok, and the bytes (body null when
 // there is no such file; with bytes false the file is only stat-ed and body is undefined).
 export function imageTarget(ws, fromDir, src, { bytes = true, dirs = ['lessons', 'reference', 'assets'] } = {}) {
-  const path = src.split(/[?#]/)[0];
+  const path = src.replace(/[?#].*/s, '');
   if (path.includes('\\')) return { path, ok: false, body: null };
   const raw = relative(ws, src.startsWith('/') ? join(ws, path) : resolve(fromDir, path)).split(sep).join('/');
   let decoded;
   try { decoded = decodeURIComponent(raw); } catch { return { path: '', ok: false, body: null }; }
-  const served = !decoded.startsWith('..') && dirs.includes(decoded.split('/')[0]) ? serveFile(ws, `/${raw}`, { bytes }) : { status: 404 };
+  const served = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: 404 };
   return served.status === 200 ? { path: decoded, ok: true, body: served.body } : { path: decoded, ok: false, body: null };
 }
