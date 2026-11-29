@@ -12,7 +12,7 @@ import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
 import { SKIP_DIRS, expandFiles } from './files.ts';
 import { runGit } from './git.ts';
-import { imageTarget, STATIC_DIRS } from './serve-file.mjs';
+import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInsideVault } from './containment.ts';

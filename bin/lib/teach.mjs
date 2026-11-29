@@ -13,7 +13,7 @@ import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, escapePathControls, isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
-import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.mjs';
+import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.mjs';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
@@ -25,7 +25,7 @@ import { errorCode } from './unknowns.ts';
 import { isIntegerInRange } from './unknowns.ts';
 
 export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
-export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.mjs';
+export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.ts';
 
 export const ATTEMPT_BODY_MAX = 4096;
 export const ATTEMPT_ID_RE = /^a-\d{8}-\d{6}-\d{4}(?:-\d+)?$/;

@@ -6,26 +6,42 @@ import { escapeHtml } from './escape.ts';
 import { extractCites } from './lesson-format.ts';
 import { lessonLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
+import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
+
+type NavRow = LessonRow & { path: string; title: string };
+type NavIndex = LessonIndex<NavRow> & { pages?: readonly NavRow[] | null | undefined };
+type Titles = Readonly<Record<string, unknown>>;
+type SourceHref = (id: string) => unknown;
+type LabMode = 'open' | 'live';
+type LabStep = { script: string };
+type LabSteps = { cost: string; up: LabStep; down: LabStep; verify?: LabStep | undefined };
+type Labs = ReturnType<typeof readLabs>['labs'];
+type ServeOptions = { titles?: Titles | undefined; sourceHref?: SourceHref | undefined; bytes?: boolean | undefined; lab?: LabMode | undefined };
+type ServeResult = { status: 400 | 404; body?: never; type?: never } |
+  { status: 200; body?: never; type?: never } |
+  { status: 200; body: string | Buffer; type: string };
+type ImageOptions = { bytes?: boolean | undefined; dirs?: readonly string[] | undefined };
+type ImageResult = { path: string; ok: false; body: null } | { path: string; ok: true; body: string | Buffer | undefined };
 
 // The navigation bar of a page that does not load quiz.js; renderNav in quiz.js builds the same links
 // (plus previous, next and the path position) on a lesson page. Spec 48 D3: given lessonIndex's index and a
 // lesson id, it adds those three as renderNav does, for an exported lesson that fetches nothing. Spec 51 D4: previous
 // and next follow index.pages, the reading order with the divider pages, when withDividers set it.
-export function navHtml(index = null, id = null) {
+export function navHtml(index: NavIndex | null = null, id: string | null = null): string {
   const links = '<nav class="lesson-nav"><a class="lesson-nav-index" href="/">All lessons</a><a class="lesson-nav-progress" href="/progress">Progress</a><a class="lesson-nav-reading" href="/assets/reading.html">How to read</a>';
   if (!index) return links + '</nav>';
   const { prev, next } = neighbours(index.pages ?? index.lessons ?? [], id);
   const pos = pathPosition(index, id);
-  const a = (e, text, cls) => `<a class="${cls}" href="${escapeHtml(e.path)}">${text}</a>`;
+  const a = (e: NavRow, text: string, cls: string): string => `<a class="${cls}" href="${escapeHtml(e.path)}">${text}</a>`;
   return links + (prev ? a(prev, `&#8592; ${escapeHtml(prev.title)}`, 'lesson-nav-prev') : '') +
     (pos ? `<span class="lesson-nav-line">${pos}</span>` : '') + (next ? a(next, `${escapeHtml(next.title)} &#8594;`, 'lesson-nav-next') : '') + '</nav>';
 }
 
 // The server-inserted bar: after <body> on an HTML page that does not load quiz.js.
-export const withNav = (html) => (/<script[^>]*quiz\.js/i.test(html) ? html : html.replace(/<body\b[^>]*>/i, (m) => m + navHtml()));
+export const withNav = (html: string): string => (/<script[^>]*quiz\.js/i.test(html) ? html : html.replace(/<body\b[^>]*>/i, (m: string) => m + navHtml()));
 
-export const STATIC_DIRS = ['lessons', 'reference', 'assets', 'brand'];
-export const CONTENT_TYPES = {
+export const STATIC_DIRS: string[] = ['lessons', 'reference', 'assets', 'brand'];
+export const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8', '.json': 'application/json',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -37,23 +53,23 @@ export const CONTENT_TYPES = {
 // anchors get `id="src-ID"`, their title as text, and their number. The file on disk is untouched, so
 // the claims-gate hash is unaffected. `titles` maps vault id to title; an unknown id keeps the id as its title.
 // `sourceHref(id)` is the href given a sources-block anchor that has none (`teach export` points it at sources.html).
-export function footnoteCitations(html, titles = {}, sourceHref = (id) => `#src-${id}`) {
+export function footnoteCitations(html: string, titles: Titles = {}, sourceHref: SourceHref = (id: string) => `#src-${id}`): string {
   const srcRe = /(<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>)([\s\S]*?)(<\/section>|<\/div>)/i;
   const m = srcRe.exec(html);
   const sources = m ? m[3] : '';
   if (sources === undefined) throw new Error('footnoteCitations: expected sources contents');
   const order = m ? extractCites(sources) : [];
-  const num = (id) => { let i = order.indexOf(id); if (i === -1) { order.push(id); i = order.length - 1; } return i + 1; };
+  const num = (id: string) => { let i = order.indexOf(id); if (i === -1) { order.push(id); i = order.length - 1; } return i + 1; };
   const before = m ? html.slice(0, m.index) : html;
   const after = m ? html.slice(m.index + m[0].length) : '';
   const anchor = /<a\b([^>]*)\bdata-cite\s*=\s*(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/a>/gi;
-  const title = (id) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
-  const body = before.replace(anchor, (_, pre, q, id, post) => {
+  const title = (id: string) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
+  const body = before.replace(anchor, (_: string, pre: string, q: string, id: string, post: string) => {
     const n = num(id);
     return `<a${pre}data-cite="${id}"${post} class="cite" href="#src-${escapeHtml(String(id))}" title="${escapeHtml(String(title(id)))}">[${n}]</a>`;
   });
   if (!m) return body;
-  const srcBody = sources.replace(anchor, (_, pre, q, id, post) => {
+  const srcBody = sources.replace(anchor, (_: string, pre: string, q: string, id: string, post: string) => {
     const n = num(id);
     const hrefOnly = /\bhref\s*=/.test(pre + post) ? '' : ` href="${escapeHtml(String(sourceHref(id)))}"`;
     return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${n}] ${escapeHtml(String(title(id)))}</a>`;
@@ -64,19 +80,19 @@ export function footnoteCitations(html, titles = {}, sourceHref = (id) => `#src-
 }
 
 // Spec 49 D3: what the server shows of a lab: its cost line and the paths of the steps the author ran, escaped.
-export const labStepsHtml = (lab) => `<p class="lab-cost">${escapeHtml(lab.cost)}</p><p>The author ran:</p>` +
-  [lab.up, lab.verify, lab.down].filter((c) => !!c).map((c) => `<pre>${escapeHtml(c.script)}</pre>`).join('');
-export const LAB_OPEN_LINE = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
+export const labStepsHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml(lab.cost)}</p><p>The author ran:</p>` +
+  [lab.up, lab.verify, lab.down].filter((c: LabStep | undefined) => !!c).map((c: LabStep) => `<pre>${escapeHtml(c.script)}</pre>`).join('');
+export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
 // After the opening tag of the lab block parseBlocks returns, when labs/labs.json is valid and names its data-lab:
 // the steps, then under --labs on a request without the lab cookie (`lab: 'open'`) the lab-open line. With the
 // cookie (`lab: 'live'`) the opening tag gains data-lab-live, and data-lab-verify when the lab has one, which the
 // widget's buttons need. Else nothing.
-function withLabSteps(ws, html, mode) {
+function withLabSteps(ws: string, html: string, mode: LabMode | undefined): string {
   const l = lessonLab(html);
   if (!l?.id) return html;
-  let labs;
+  let labs: Labs;
   try { ({ labs } = readLabs(ws)); } catch { return html; }
-  const entry = Object.entries(labs).find(([id]) => id === l.id);
+  const entry = Object.entries(labs).find(([id]: [string, Labs[string]]) => id === l.id);
   if (!entry) return html;
   const [, lab] = entry;
   const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
@@ -85,14 +101,14 @@ function withLabSteps(ws, html, mode) {
 
 // The resolved file to serve for a URL path, or a status: 400 undecodable, 404 anything not allowlisted.
 // `lab` is 'open' or 'live' under teach serve --labs (withLabSteps), else undefined.
-export function serveFile(workspaceDir, urlPath, { titles, sourceHref, bytes = true, lab } = {}) {
-  let decoded;
+export function serveFile(workspaceDir: string, urlPath: string, { titles, sourceHref, bytes = true, lab }: ServeOptions = {}): ServeResult {
+  let decoded: string;
   try { decoded = decodeURIComponent(urlPath); } catch { return { status: 400 }; }
-  if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((seg) => seg.startsWith('.'))) return { status: 404 };
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((seg: string) => seg.startsWith('.'))) return { status: 404 };
   const target = join(workspaceDir, decoded);
   const glossary = target === join(workspaceDir, 'GLOSSARY.md');
   // Check the URL's own folder before following its links.
-  const allowed = glossary || STATIC_DIRS.some((d) => {
+  const allowed = glossary || STATIC_DIRS.some((d: string) => {
     const folder = join(workspaceDir, d);
     return relative(folder, target) !== '' && isInsideVault(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
   });
@@ -117,12 +133,12 @@ export function serveFile(workspaceDir, urlPath, { titles, sourceHref, bytes = t
 // The file `teach serve` returns for the URL of an <img> src on a page in fromDir, and under lessons/, reference/ or assets/
 // (serveFile decodes, refuses a dot segment and a non-file): its workspace-relative path, ok, and the bytes (body null when
 // there is no such file; with bytes false the file is only stat-ed and body is undefined).
-export function imageTarget(ws, fromDir, src, { bytes = true, dirs = ['lessons', 'reference', 'assets'] } = {}) {
+export function imageTarget(ws: string, fromDir: string, src: string, { bytes = true, dirs = ['lessons', 'reference', 'assets'] }: ImageOptions = {}): ImageResult {
   const path = src.replace(/[?#].*/s, '');
   if (path.includes('\\')) return { path, ok: false, body: null };
   const raw = relative(ws, src.startsWith('/') ? join(ws, path) : resolve(fromDir, path)).split(sep).join('/');
-  let decoded;
+  let decoded: string;
   try { decoded = decodeURIComponent(raw); } catch { return { path: '', ok: false, body: null }; }
-  const served = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: 404 };
+  const served: ServeResult = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: 404 };
   return served.status === 200 ? { path: decoded, ok: true, body: served.body } : { path: decoded, ok: false, body: null };
 }

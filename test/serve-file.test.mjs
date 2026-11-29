@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageTarget, navHtml, serveFile } from '../bin/lib/serve-file.mjs';
+import { imageTarget, navHtml, serveFile } from '../bin/lib/serve-file.ts';
 
 function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rv-serve-file-'));
