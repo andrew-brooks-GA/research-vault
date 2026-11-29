@@ -593,6 +593,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/quotes.mjs', 'docs/REFERENCE.md', 'the verify row states the rule of a found quote: one line, or adjacent lines with no blank line between them', 'quote-matched'],
   ['bin/lib/quotes.mjs', 'docs/RELIABILITY.md', 'research task recovery states the rule of a found quote: one line, or adjacent lines with no blank line between them', 'quote-matched'],
   ['bin/lib/packet.mjs', 'bin/lib/quotes.mjs', 'the note form of a quote-matched body row: quotes writes it, packet parses it; the run key pattern is shared', 'RUN_KEY'],
+  ['bin/lib/packet.mjs', 'SECURITY.md', 'the packet bullet states the size over which a source with quote rows is cut (PACKET_SMALL_BYTES, 8,000 bytes) and that every other entry is copied whole', '8,000'],
   ['bin/lib/packet.mjs', 'skills/research-claims-gate/SKILL.md', 'step 1b states the packet rules: lines within three of a quote, refused for another run\'s rows, cannot pass a draft', 'cannot pass'],
   ['bin/commands/gate.mjs', 'skills/research-claims-gate/SKILL.md', 'step 1b names --packet and --run and the packet: line', '--packet'],
   ['bin/lib/fill.mjs', 'skills/research-orchestrate/workflow', 'the Write prompt lists the fill results and the flags it must not pass', 'version-floating'],

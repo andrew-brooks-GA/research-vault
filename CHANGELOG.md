@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Docs (S-32):** `SECURITY.md` says what `gate evidence --packet` copies: the stored text of each source over 8,000 bytes that holds quote rows of the run is cut to excerpts, and every other listed entry is copied whole. The sentence said only that stored page text is cut to excerpts. No code changes.
 - **Changed (R-33, R-40):** `lint --check` reports a stored manifest that is not a JSON object as `MANIFEST_STALE` where it used to stop with a parse error; `lintAndReport` takes an optional `now` and hands it to `buildManifest`; and `lint` no longer stops on a `summary` or `answer_summary` that cannot be turned into text. `bin/lib/lintrules.mjs` is rewritten in places so that it can be typed, with no other change in what it does.
 - **Fixed:** `prepareEntry` refuses an entry id that the validator `isEntryId` refuses (a slash, a backslash, a leading dot or a control character, which only a `now` given by a program can put there) before it builds a path from it, with one line that names the id. Such an id used to be written as a file name, or to be refused later by the writer. `bin/lib/ids.ts` gains `entryIdOrNull`, the one function through which capture takes an id it builds a path from.
 - **Changed (R-65):** the list of ids an entry refers to (`sources`, `contributing_ids`, `related`) is built by one function, `entryReferences` of `bin/lib/capture-entry.mjs`, in place of three written-out copies in capture and in capture operations. No behaviour changes.
