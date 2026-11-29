@@ -19,7 +19,7 @@ import { lintAndReport } from '../bin/commands/lint.mjs';
 import { refreshVault } from '../bin/commands/refresh.mjs';
 import { writeBlocklist } from './blocklist.test.mjs';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
-import { buildExport } from '../bin/lib/exportjsonl.mjs';
+import { buildExport } from '../bin/lib/exportjsonl.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 

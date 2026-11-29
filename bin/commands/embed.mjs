@@ -1,7 +1,7 @@
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { resolveVault } from '../lib/resolve.ts';
-import { buildExport } from '../lib/exportjsonl.mjs';
+import { buildExport } from '../lib/exportjsonl.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
 import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';

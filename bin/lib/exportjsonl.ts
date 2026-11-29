@@ -6,12 +6,37 @@ import { lastVerified } from './manifest.ts';
 import { loadSchema } from './schema.ts';
 import { staleness } from './stale.ts';
 
+type ExportOptions = {
+  scope?: readonly string[] | null | undefined;
+  includeBodies?: boolean;
+  ackDataEgress?: boolean;
+  chunk?: string | number | null | undefined;
+  overlap?: string | number | null | undefined;
+  freshOnly?: boolean;
+  minAuthority?: string | undefined;
+  now?: string | undefined;
+  repoRoot?: string;
+};
+
+type TextWindow = { start: number; end: number; text: string };
+type ExportMeta = {
+  id: string;
+  type: unknown;
+  last_verified: unknown;
+  topics: readonly unknown[];
+  authority_tier: unknown;
+  volatility: unknown;
+  source_url: string | null;
+  chunk?: { index: number; start: number; end: number; total: number };
+};
+type ExportRecord = { input: unknown; output: string; meta: ExportMeta };
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const int = (v, name) => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`); return n; };
+const int = (v: unknown, name: string): number => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`); return n; };
 
 // Spec 33: one window per `chunk` characters stepping by `chunk - overlap`; a reader reassembles the
 // text by appending each later window from offset `overlap`. An empty text is one empty window.
-function windows(text, chunk, overlap) {
+function windows(text: string, chunk: number, overlap: number): TextWindow[] {
   const out = [];
   for (let start = 0; start === 0 || start < text.length; start += chunk - overlap) {
     const piece = text.slice(start, start + chunk);
@@ -20,8 +45,8 @@ function windows(text, chunk, overlap) {
   return out;
 }
 
-export function buildExport(vaultPath, opts = {}) {
-  const scope = opts.scope && opts.scope.length ? opts.scope : ['question'];
+export function buildExport(vaultPath: string, opts: ExportOptions = {}): ExportRecord[] {
+  const scope: readonly unknown[] = opts.scope && opts.scope.length ? opts.scope : ['question'];
   const includeBodies = !!opts.includeBodies;
   if (includeBodies && !opts.ackDataEgress)
     throw new Error('--include-bodies requires --ack-data-egress (exporting entry bodies is a data-egress / copyright surface)');
@@ -29,10 +54,10 @@ export function buildExport(vaultPath, opts = {}) {
   const overlap = opts.overlap == null ? 0 : int(opts.overlap, 'overlap');
   if (chunk !== null && (chunk < 1 || overlap < 0 || overlap >= chunk)) throw new Error('--chunk must be at least 1 and --overlap at least 0 and below --chunk');
   const schema = opts.freshOnly || opts.minAuthority ? loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }) : null;
-  const tiers = schema?.taxonomy.authority_tier ?? [];
+  const tiers: readonly unknown[] = schema?.taxonomy.authority_tier ?? [];
   if (opts.minAuthority && !tiers.includes(opts.minAuthority)) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
   const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
-  const records = [];
+  const records: ExportRecord[] = [];
   for (const abs of walkEntries(vaultPath)) {
     const { id, data, body } = readEntry(abs);
     if (!scope.includes(data.type)) continue;
@@ -51,12 +76,12 @@ export function buildExport(vaultPath, opts = {}) {
     }
     records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? textValue(data.summary) : ''), meta });
   }
-  records.sort((a, b) => a.meta.id.localeCompare(b.meta.id));
+  records.sort((a: ExportRecord, b: ExportRecord) => a.meta.id.localeCompare(b.meta.id));
   if (chunk === null) return records;
-  return records.flatMap(r => {
+  return records.flatMap((r: ExportRecord) => {
     const ws = windows(r.output, chunk, overlap);
-    return ws.map((w, index) => ({ input: r.input, output: w.text, meta: { ...r.meta, chunk: { index, start: w.start, end: w.end, total: ws.length } } }));
+    return ws.map((w: TextWindow, index: number) => ({ input: r.input, output: w.text, meta: { ...r.meta, chunk: { index, start: w.start, end: w.end, total: ws.length } } }));
   });
 }
 
-export function toJsonl(records) { return records.map(r => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''); }
+export function toJsonl(records: readonly unknown[]): string { return records.map((r: unknown) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''); }
