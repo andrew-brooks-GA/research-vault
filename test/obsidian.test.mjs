@@ -464,6 +464,11 @@ test('moc escapes an image and wikilink in the title after the entry link', () =
   assert.equal(map.split('\n').find(l => l.startsWith('- ')), String.raw`- [[source-id]] \!\[x\]\(https://h/p.png\) \[\[other\]\]`);
 });
 
+test('moc lists entries under the folder heading for their type text', () => {
+  const map = moc({ entries: [{ ...viewEntry, type: ['source'] }] });
+  assert.ok(map.includes('## sources (1)\n\n- [[source-id]] Plain title\n'));
+});
+
 test('entryNote keeps a title containing a line break on one heading line below the same front matter', () => {
   const note = noteFor({ title: 'First\nSecond' });
   assert.equal(note.split('\n\n', 1)[0], `${validFrontMatter}# First Second`);
@@ -602,9 +607,83 @@ for (const [name, file, fields, prefix, expected] of [
   });
 }
 
+test('codeNote places a later unattached group after a named symbol', () => {
+  const note = codeNote('src/a.lua', [
+    { ...viewCodeLink, symbol: 'f' },
+    { id: 'loose-id', symbol: null, line: 2 },
+  ]);
+  assert.equal(note, `---
+tags:
+  - type/code
+---
+# src/a.lua
+
+_Derived Obsidian view — do not edit. Canonical: src/a.lua._
+
+## f
+
+- [[source-id]] @dep=1.2.3 (line 7)
+
+## (unattached)
+
+- [[loose-id]] (line 2)
+`);
+});
+
+test('codeNote places an index-like symbol before an earlier named symbol', () => {
+  const note = codeNote('src/a.lua', [
+    { ...viewCodeLink, symbol: 'f' },
+    { id: 'index-id', symbol: '42', line: 2 },
+  ]);
+  assert.equal(note, `---
+tags:
+  - type/code
+---
+# src/a.lua
+
+_Derived Obsidian view — do not edit. Canonical: src/a.lua._
+
+## 42
+
+- [[index-id]] (line 2)
+
+## f
+
+- [[source-id]] @dep=1.2.3 (line 7)
+`);
+});
+
 test('codeNote preserves the unattached heading for a missing symbol', () => {
   const note = codeNote('src/a.lua', [{ ...viewCodeLink, symbol: null }]);
   assert.equal(lineStarting(note, '## '), '## (unattached)');
+});
+
+test('codeNote gives a missing symbol and a real (unattached) symbol their own sections', () => {
+  const note = codeNote('src/a.lua', [
+    { id: 'loose-id', symbol: null, line: 2 },
+    { ...viewCodeLink, symbol: '(unattached)' },
+  ]);
+  assert.equal(note, String.raw`---
+tags:
+  - type/code
+---
+# src/a.lua
+
+_Derived Obsidian view — do not edit. Canonical: src/a.lua._
+
+## (unattached)
+
+- [[loose-id]] (line 2)
+
+## \(unattached\)
+
+- [[source-id]] @dep=1.2.3 (line 7)
+`);
+});
+
+test('codeNote escapes the heading for a real (unattached) symbol on its own', () => {
+  const note = codeNote('src/a.lua', [{ ...viewCodeLink, symbol: '(unattached)' }]);
+  assert.deepEqual(note.split('\n').filter(line => line.startsWith('## ')), [String.raw`## \(unattached\)`]);
 });
 
 test('moc displays a code path with an unsafe nested segment as text', () => {

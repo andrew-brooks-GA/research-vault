@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** in a code note of the Obsidian view, links with no symbol have a section of their own, `## (unattached)`, and no longer share one with a real symbol whose text is `(unattached)` (public issue #129, item 11). `bin/lib/obsidianview.mjs` is rewritten in eight places so that it can be typed, with no other change in the notes it writes.
 - **Fixed:** `screenText` turns its value into text with the shared coercion `textValue` (a `Symbol` keeps its text), so a value that cannot be turned into text (a map with an own `toString` that is not a function) is screened as `(unreadable value)` and no longer stops `lint` on such a `stage`, enum value or `domain` item, `search` on such a `type`, or `advise` on such a question `state` (public issue #130, item 1). The comment that lists the callers of `screenText` names the evidence packet's excerpt heading (item 10).
 - **Changed (spec 56, stage 6):** `bin/lib/serve-file.mjs` becomes `bin/lib/serve-file.ts`: types and import specifiers only. Its importers, its test and the rows that name the path follow. With it the ten files of the plan's level 3 are converted.
 - **Changed:** `bin/lib/serve-file.mjs` is rewritten in six places so that it can be typed, with no change in what it does: capture groups read once, the lab of a lesson found among the manifest's own entries, the first field of two splits taken by a replace. Tests pin each rewritten line.

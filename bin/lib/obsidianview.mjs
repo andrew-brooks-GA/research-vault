@@ -7,7 +7,7 @@ import { CONTROLLED_FIELDS, isAllowedValue } from './validate.ts';
 function wikilink(value, prefix = '') {
   const target = prefix + textValue(value);
   const segments = prefix && typeof value === 'string' ? value.split('/') : [value];
-  return segments.every(id => isEntryId(id) && !/[[\]|#^`]|%%/.test(id) && markdownText(id) === id)
+  return segments.every(id => typeof id === 'string' && isEntryId(id) && !/[[\]|#^`]|%%/.test(id) && markdownText(id) === id)
     ? `[[${target}]]` : markdownListText(target);
 }
 
@@ -34,12 +34,11 @@ function tags(e, schema, now) {
 
 // `now` must be a Date: staleness subtracts dates numerically and a string would mark everything fresh.
 export function entryNote(manifest, e, { schema, now }) {
-  const byRel = Object.create(null);
-  for (const x of manifest.edges) if (x.from === e.id) (byRel[textValue(x.rel)] ||= []).push(x.to);
+  const byRel = Object.groupBy(manifest.edges.filter(x => x.from === e.id), x => textValue(x.rel));
   // Ids, types and code symbols are strings from the vault or the code: own keys only (S-13).
   const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : [];
   const type = textValue(e.type);
-  const folder = Object.hasOwn(FOLDER, type) ? FOLDER[type] : undefined;
+  const folder = Object.entries(FOLDER).find(([t]) => t === type)?.[1];
   const id = markdownText(textValue(e.id));
   const out = [
     '---', 'tags:', ...tags(e, schema, now).map(t => `  - ${t}`), '---',
@@ -49,21 +48,29 @@ export function entryNote(manifest, e, { schema, now }) {
   ];
   if (Object.keys(byRel).length) {
     out.push('## Links', '');
-    for (const [rel, ids] of Object.entries(byRel)) out.push(`### ${markdownText(rel)}`, '', ...wikilinks(ids), '');
+    for (const [rel, edges] of Object.entries(byRel)) {
+      if (!edges) throw new Error('entryNote: expected a group of edges for the relation');
+      out.push(`### ${markdownText(rel)}`, '', ...wikilinks(edges.map(x => x.to)), '');
+    }
   }
-  if (back.length) out.push('## Backlinks', '', ...wikilinks(back), '');
+  if (back?.length) out.push('## Backlinks', '', ...wikilinks(back), '');
   return out.join('\n').trimEnd() + '\n';
 }
 
 // A linked code file of the repo the vault lives in (spec 15): one heading per declaration and pins
 // as text. Safe targets become wikilinks so Obsidian draws code → entry edges and backlinks.
 export function codeNote(file, links) {
-  const bySym = Object.create(null);
-  for (const l of links) (bySym[textValue(l.symbol ?? '(unattached)')] ||= []).push(l);
+  // Reserve '(' for missing symbols. Prefixing other '(' keys leaves array-index key order intact.
+  const bySym = Object.groupBy(links, ({ symbol }) => {
+    if (symbol == null) return '(';
+    const sym = textValue(symbol);
+    return sym.startsWith('(') ? `(${sym}` : sym;
+  });
   const path = markdownText(textValue(file));
   const out = ['---', 'tags:', '  - type/code', '---', `# ${path}`, '', `_Derived Obsidian view — do not edit. Canonical: ${path}._`, ''];
-  for (const [sym, ls] of Object.entries(bySym)) {
-    const heading = ls.every(l => l.symbol == null) ? '(unattached)' : markdownText(sym);
+  for (const [key, ls] of Object.entries(bySym)) {
+    if (!ls) throw new Error('codeNote: expected a group of links for the heading');
+    const heading = key === '(' ? '(unattached)' : markdownText(key.startsWith('(') ? key.slice(1) : key);
     const rows = ls.map(l => {
       const pin = l.key ? ` @${markdownText(textValue(l.key))}=${markdownText(textValue(l.version))}` : '';
       return `- ${wikilink(l.id)}${pin} (line ${markdownText(textValue(l.line))})`;
@@ -74,12 +81,11 @@ export function codeNote(file, links) {
 }
 
 export function moc(manifest, codeNotes = []) {
-  const byType = Object.create(null);
-  for (const e of manifest.entries) (byType[textValue(e.type)] ||= []).push(e);
+  const byType = Object.groupBy(manifest.entries, e => textValue(e.type));
   const out = ['# Map of Content', '', '_Derived Obsidian view — regenerated from the manifest; do not edit._', ''];
-  for (const t of Object.keys(FOLDER)) {
+  for (const [t, folder] of Object.entries(FOLDER)) {
     const rows = byType[t] || [];
-    out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(e => `- ${wikilink(e.id)} ${markdownText(textValue(e.title || ''))}`.trimEnd()), '');
+    out.push(`## ${folder} (${rows.length})`, '', ...rows.map(e => `- ${wikilink(e.id)} ${markdownText(textValue(e.title || ''))}`.trimEnd()), '');
   }
   if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map(c => `- ${wikilink(c.file, 'code/')}`), '');
   return out.join('\n').trimEnd() + '\n';
