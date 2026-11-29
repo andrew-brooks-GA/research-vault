@@ -10,7 +10,7 @@ import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import nodePath, { dirname, join } from 'node:path';
 import { captureEntry, run, runBatch } from '../bin/commands/capture.mjs';
-import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.mjs';
+import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { readEntry, writeEntry } from '../bin/lib/fsutil.ts';

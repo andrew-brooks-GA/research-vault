@@ -12,37 +12,98 @@ import { csvList } from './args.ts';
 import { loadBlocklist, matchBlock } from './blocklist.ts';
 import { screenText } from './screen.ts';
 
+type EntryType = keyof typeof TYPE_FOLDER;
+type CaptureOptions = Readonly<Record<string, unknown>> & { repoRoot?: string | undefined };
+type ScalarKey = 'title' | 'type' | 'now' | 'url' | 'volatility' | 'byId' | 'sourceType' | 'subjectName' | 'subjectVersion' |
+  'series' | 'authorityTier' | 'authorityBasis' | 'capturedVia' | 'sourceAuthor' | 'summary' | 'confidence' |
+  'question' | 'synthesisBasis' | 'language' | 'provider' | 'modelId' | 'dateRun' | 'task' | 'outcome' | 'state' | 'answerSummary';
+
+type EntryReferences = {
+  sources?: readonly string[] | undefined;
+  contributing_ids?: readonly string[] | undefined;
+  related?: readonly string[] | undefined;
+};
+
+type CaptureData = {
+  title: string;
+  type: EntryType;
+  created: string;
+  domain: string[];
+  stage: string;
+  topics: (string | undefined)[];
+  status: 'active';
+  related: string[];
+  volatility: string;
+  verifications: { date: string; by_type: 'agent'; by_id: string; method: 'captured'; result: 'confirmed'; notes: string }[];
+  source_type?: string;
+  source_url?: string;
+  content_hash?: unknown;
+  subject?: { name: string; version: string };
+  series?: string;
+  authority_tier?: string;
+  authority_basis?: string;
+  captured_via?: string;
+  source_author?: string;
+  summary?: string;
+  sources?: string[];
+  confidence?: string;
+  contributing_ids?: string[];
+  question?: string;
+  synthesis_basis?: string;
+  language?: string;
+  tested?: boolean;
+  provider?: string;
+  model_id?: string;
+  date_run?: string;
+  task?: string;
+  outcome?: string;
+  state?: string;
+  answer_summary?: string;
+};
+
+type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
+type PendingEntry = { id: string; folder: string; data: Pick<CaptureData, 'source_url' | 'subject' | 'content_hash'> };
+type CaptureContext = {
+  pending?: readonly PendingEntry[];
+  manifestEntries?: readonly ManifestEntry[];
+  ignoreExisting?: boolean;
+  now?: Date;
+};
+type PreparedEntry =
+  | { dedup: { id: string; ambiguous: boolean; reason: string } }
+  | { id: string; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function loadSkeleton(repoRoot, type) {
+function loadSkeleton(repoRoot: string, type: EntryType): string {
   try { return readFileSync(join(repoRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`), 'utf8').trimEnd(); }
   catch { return ''; }
 }
 
-export function entryReferences(data) {
+export function entryReferences(data: EntryReferences): string[] {
   return [...(data.sources || []), ...(data.contributing_ids || []), ...(data.related || [])];
 }
 
-function entryPath(vaultPath, folder, id) {
+function entryPath(vaultPath: string, folder: string, id: string): string {
   return join(vaultPath, folder, `${id}.md`);
 }
 
-function hasTypeFolder(type) {
+function hasTypeFolder(type: unknown): type is keyof typeof TYPE_FOLDER {
   return typeof type === 'string' && Object.hasOwn(TYPE_FOLDER, type);
 }
 
-export function prepareEntry(vaultPath, options, ctx = {}) {
+export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: CaptureContext = {}): PreparedEntry {
   // JSON plans share the CLI's scalar semantics, including numeric versions and identities.
   const raw = { ...options };
-  const scalars = {};
-  const scalarKeys = ['title', 'type', 'now', 'url', 'volatility', 'byId', 'sourceType', 'subjectName', 'subjectVersion',
+  const scalars: Partial<Record<ScalarKey, string>> = {};
+  const scalarKeys: readonly ScalarKey[] = ['title', 'type', 'now', 'url', 'volatility', 'byId', 'sourceType', 'subjectName', 'subjectVersion',
     'series', 'authorityTier', 'authorityBasis', 'capturedVia', 'sourceAuthor', 'summary', 'confidence',
     'question', 'synthesisBasis', 'language', 'provider', 'modelId', 'dateRun', 'task', 'outcome', 'state', 'answerSummary'];
   for (const key of scalarKeys) {
     const value = raw[key];
     if (value != null) scalars[key] = String(value);
   }
-  const opts = Object.assign(raw, scalars);
+  const opts: CaptureOptions & Partial<Record<ScalarKey, string | null | undefined>> = Object.assign(raw, scalars);
   const repoRoot = opts.repoRoot || REPO_ROOT;
   const schema = loadSchema(repoRoot, { vaultPath });
   const clock = ctx.now === undefined ? new Date() : ctx.now;
@@ -68,7 +129,7 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
 
   const pending = ctx.pending || [];
   let manifestEntries = ctx.manifestEntries;
-  const entries = () => (manifestEntries ??= buildManifest(vaultPath, clock).entries);
+  const entries = (): readonly ManifestEntry[] => (manifestEntries ??= buildManifest(vaultPath, clock).entries);
   const hashInput = contentBytes ?? (typeof content === 'string' && content || null);
   const newHash = hashInput != null
     ? sha256Tagged(typeof hashInput === 'string' || Buffer.isBuffer(hashInput) ? hashInput : Buffer.from(hashInput))
@@ -78,7 +139,7 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
     // Issue 72 item 7: the version this capture stores; with no subject name it stores none (line 80).
     const version = verKey(opts.subjectName ? opts.subjectVersion : null);
     const existing = entries();
-    const candidates = [...existing, ...pending.map(p => ({ id: p.id, source_url: normalizeUrlSafe(p.data.source_url), subject: p.data.subject, content_hash: p.data.content_hash }))];
+    const candidates = [...existing, ...pending.map((p: PendingEntry) => ({ id: p.id, source_url: normalizeUrlSafe(p.data.source_url), subject: p.data.subject, content_hash: p.data.content_hash }))];
     for (const e of candidates) {
       const subject = e.subject;
       if (e.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version) {
@@ -96,8 +157,8 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
   if (id === null) throw new Error(`invalid entry id: ${screenText(madeId)}: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)`);
   const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
-  const taken = Object.values(TYPE_FOLDER).find(f => existsSync(entryPath(vaultPath, f, id)));
-  const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find(p => p.id === id) : undefined;
+  const taken = Object.values(TYPE_FOLDER).find((f: string) => existsSync(entryPath(vaultPath, f, id)));
+  const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find((p: PendingEntry) => p.id === id) : undefined;
   const where = taken || pendingMatch?.folder;
   if (!ctx.ignoreExisting && where) {
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
@@ -107,11 +168,11 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
   }
   const stage = schema.taxonomy.stage_by_folder[folder];
   if (!stage) throw new Error('prepareEntry: expected a stage for the entry folder');
-  const data = {
+  const data: CaptureData = {
     title: opts.title, type, created: now,
     domain: opts.domain ? csvList(opts.domain) : ['software-engineering'],
     stage: stage.default,
-    topics: csvList(opts.topics).map(t => Object.hasOwn(schema.taxonomy.topic_aliases, t) ? schema.taxonomy.topic_aliases[t] : t),
+    topics: csvList(opts.topics).map((t: string) => Object.hasOwn(schema.taxonomy.topic_aliases, t) ? schema.taxonomy.topic_aliases[t] : t),
     status: 'active', related: csvList(opts.related),
     volatility: opts.volatility || 'slow',
     verifications: [{ date: now, by_type: 'agent', by_id: opts.byId || '', method: 'captured', result: 'confirmed', notes: hit ? `captured with --force past the blocklist: ${hit.pattern} (${hit.scope}): ${hit.reason}` : '' }],
@@ -153,7 +214,7 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
   }
   assertControlledValues(data, schema);
   const order = fieldOrder(schema, opts.type);
-  let body;
+  let body: string;
   if (opts.body) {
     if (opts.type === 'source') throw new Error('source bodies are gated: use --store-body with --ack-data-egress');
     body = `# ${opts.title}\n\n${String(opts.body).trim()}\n`;
@@ -165,7 +226,7 @@ export function prepareEntry(vaultPath, options, ctx = {}) {
   // Each edge must name a vault entry or an earlier item of the batch; with ignoreExisting the caller checks its own.
   if (!ctx.ignoreExisting) {
     const unresolved = entryReferences(data)
-      .filter(ref => !entries().some(e => e.id === ref) && !pending.some(p => p.id === ref));
+      .filter((ref: string) => !entries().some((e: ManifestEntry) => e.id === ref) && !pending.some((p: PendingEntry) => p.id === ref));
     if (unresolved.length) throw Object.assign(new Error(`unresolved reference: ${unresolved[0]}`), { unresolved });
   }
   return { id, path, folder, data, body, order, dedup: null };

@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { entryReferences, prepareEntry } from './capture-entry.mjs';
+import { entryReferences, prepareEntry } from './capture-entry.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
