@@ -8,27 +8,41 @@ import { spawnSync } from 'node:child_process';
 import { isInsideVault } from '../bin/lib/containment.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HANDLERS = { SessionStart: 'session-start.mjs', PreToolUse: 'pre-web.mjs', PostToolUse: 'post-tool-use.mjs', Stop: 'stop-gate.mjs' };
 
+function eventCwd(cwd) {
+  return resolve(typeof cwd === 'string' && cwd ? cwd : process.cwd());
+}
+
 export function editedPaths(evt) {
   const input = evt.tool_input;
+  const fields = isRecord(input) ? input : undefined;
   const candidates = [];
-  if (input?.file_path) candidates.push(input.file_path);
+  const filePath = fields?.file_path;
+  if (filePath) candidates.push(filePath);
   if (evt.tool_name === 'apply_patch') {
-    const patch = typeof input === 'string' ? input : input?.command ?? input?.input ?? input?.patch;
+    const patch = typeof input === 'string' ? input : fields?.command ?? fields?.input ?? fields?.patch;
     if (typeof patch !== 'string' || !patch.startsWith('*** Begin Patch')) throw new Error('unrecognized apply_patch payload; run lint/check explicitly');
-    for (const m of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)\r?$/gm)) candidates.push(m[1].replace(/\r$/, ''));
+    for (const [, path] of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)\r?$/gm)) {
+      if (path === undefined) throw new Error('editedPaths: expected a path capture');
+      candidates.push(path.replace(/\r$/, ''));
+    }
   }
-  if (candidates.some(p => typeof p !== 'string' || p.includes('\0'))) throw new Error('invalid edited path');
-  const cwd = resolve(evt.cwd || process.cwd());
+  if (!candidates.every(p => typeof p === 'string') || candidates.some(p => p.includes('\0'))) throw new Error('invalid edited path');
+  const cwd = eventCwd(evt.cwd);
   return [...new Set(candidates.map(p => resolve(cwd, p)))];
 }
 
 export function adaptCodex(event, evt, { invoke, now = Date.now } = {}) {
-  if (!Object.hasOwn(HANDLERS, event) && event !== 'Dependencies') throw new Error(`unknown hook event: ${event}`);
-  const cwd = resolve(evt.cwd || process.cwd());
+  // Keep the original event for comparisons and output, and preserve the property-key lookup.
+  const eventName = typeof event === 'string' ? event : String(event);
+  const handler = Object.entries(HANDLERS).find(([name]) => name === eventName)?.[1];
+  const file = event === 'Dependencies' ? join(ROOT, 'scripts/deps.mjs') : handler && join(ROOT, 'hooks', handler);
+  if (!file) throw new Error(`unknown hook event: ${event}`);
+  const cwd = eventCwd(evt.cwd);
   const messages = [], context = [];
   const start = now();
   const call = invoke ?? ((file, payload, timeout) => {
@@ -49,17 +63,23 @@ export function adaptCodex(event, evt, { invoke, now = Date.now } = {}) {
   for (const payload of payloads) {
     const remaining = 25000 - (now() - start);
     if (remaining <= 0) throw new Error('hook time budget exhausted; run lint/check explicitly');
-    const output = call(event === 'Dependencies' ? join(ROOT, 'scripts/deps.mjs') : join(ROOT, 'hooks', HANDLERS[event]), payload, remaining);
+    const output = call(file, payload, remaining);
     if (!output) continue;
     let data;
-    try { data = JSON.parse(output); } catch {
+    try { data = parseJson(output); } catch {
       if (event === 'SessionStart') context.push(output);
       else throw new Error('invalid hook output');
       continue;
     }
     if (event === 'Stop') return data;
-    if (data.systemMessage) messages.push(data.systemMessage);
-    if (data.hookSpecificOutput?.additionalContext) context.push(data.hookSpecificOutput.additionalContext);
+    if (!isRecord(data)) {
+      if (event === 'SessionStart' && data !== null) continue;
+      throw new Error('invalid hook output');
+    }
+    const { systemMessage, hookSpecificOutput } = data;
+    if (typeof systemMessage === 'string' && systemMessage) messages.push(systemMessage);
+    const additionalContext = isRecord(hookSpecificOutput) ? hookSpecificOutput.additionalContext : undefined;
+    if (typeof additionalContext === 'string' && additionalContext) context.push(additionalContext);
   }
   if (event === 'SessionStart') context.push('research-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.');
   return {
@@ -71,10 +91,12 @@ export function adaptCodex(event, evt, { invoke, now = Date.now } = {}) {
 // Entry point for this adapter, called by the guard below when started directly and by the launcher after conversion.
 export function main() {
   try {
-    const evt = JSON.parse(readFileSync(0, 'utf8') || '{}');
+    const evt = parseJson(readFileSync(0, 'utf8') || '{}');
+    if (!isRecord(evt)) throw new Error('hook input is not a JSON object');
     console.log(JSON.stringify(adaptCodex(process.argv[2] || evt.hook_event_name, evt)));
   } catch (err) {
-    console.log(JSON.stringify({ systemMessage: `research-vault Codex hook skipped: ${err.message}` }));
+    const message = err instanceof Error || isRecord(err) ? err.message : undefined;
+    console.log(JSON.stringify({ systemMessage: `research-vault Codex hook skipped: ${message}` }));
   }
 }
 

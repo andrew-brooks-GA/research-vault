@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editedPaths, adaptCodex } from '../hooks/codex.mjs';
@@ -77,4 +77,80 @@ test('Codex Dependencies calls the dependency script with --hook', t => {
     syncBuiltinESMExports();
     process.env = previousEnv;
   }
+});
+
+for (const input of ['null', '5', '[]']) {
+  test(`Codex skips non-object hook input ${input} with a plain reason`, t => {
+    const cwd = tmpVault('rv-codex-input-');
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const hook = fileURLToPath(new URL('../hooks/codex.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [hook], {
+      cwd, env: testEnv(), encoding: 'utf8', input, timeout: 30000, killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(cwd), []);
+    assert.deepEqual(JSON.parse(result.stdout), { systemMessage: 'research-vault Codex hook skipped: hook input is not a JSON object' });
+  });
+}
+
+for (const output of ['5', 'null', '[]']) {
+  test(`Codex PreToolUse rejects non-object hook output ${output}`, () => {
+    let calls = 0;
+    const invoke = () => { calls++; return output; };
+    assert.throws(() => adaptCodex('PreToolUse', {}, { invoke }), { message: 'invalid hook output' });
+    assert.equal(calls, 1);
+  });
+}
+
+test('Codex SessionStart returns only session guidance when the handler prints 5', () => {
+  const invoke = () => '5';
+  assert.deepEqual(adaptCodex('SessionStart', {}, { invoke }), {
+    hookSpecificOutput: {
+      hookEventName: 'SessionStart',
+      additionalContext: 'research-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.',
+    },
+  });
+});
+
+test('Codex SessionStart reports invalid hook output when the handler prints null', () => {
+  let calls = 0;
+  const invoke = () => { calls++; return 'null'; };
+  assert.throws(() => adaptCodex('SessionStart', {}, { invoke }), { message: 'invalid hook output' });
+  assert.equal(calls, 1);
+});
+
+test('Codex drops both a non-string systemMessage and a non-string additionalContext', () => {
+  const invoke = () => '{"systemMessage":7,"hookSpecificOutput":{"additionalContext":{"x":1}}}';
+  assert.deepEqual(adaptCodex('PreToolUse', {}, { invoke }), {});
+});
+
+test('Codex uses the current directory when cwd is a number', () => {
+  const invoke = (_file, payload) => {
+    assert.equal(payload.cwd, process.cwd());
+    return '{"systemMessage":"handler ran"}';
+  };
+  assert.deepEqual(adaptCodex('PreToolUse', { cwd: 5 }, { invoke }), { systemMessage: 'handler ran' });
+});
+
+test('Codex resolves the handler for an event name supplied as a one-element array', () => {
+  const files = [];
+  const invoke = file => { files.push(file); return '{}'; };
+  adaptCodex(['PreToolUse'], {}, { invoke });
+  assert.deepEqual(files, [fileURLToPath(new URL('../hooks/pre-web.mjs', import.meta.url))]);
+});
+
+test('Codex rejects toString as an unknown hook event without invoking a handler', () => {
+  let calls = 0;
+  const invoke = () => { calls++; return '{}'; };
+  assert.throws(() => adaptCodex('toString', {}, { invoke }), { message: 'unknown hook event: toString' });
+  assert.equal(calls, 0);
+});
+
+test('Codex rejects a truthy non-string file_path before resolving it', () => {
+  let calls = 0;
+  const invoke = () => { calls++; return ''; };
+  const evt = { tool_input: { file_path: 5 } };
+  assert.throws(() => adaptCodex('PostToolUse', evt, { invoke }), { message: 'invalid edited path' });
+  assert.equal(calls, 0);
 });
