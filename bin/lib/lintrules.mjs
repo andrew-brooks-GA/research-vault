@@ -9,6 +9,8 @@ import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
 import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
+import { textValue } from './escape.ts';
+import { isRecord, parseJson } from './unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MONOLITHIC_SYNTHESIS_WORDS = 1500;
@@ -37,6 +39,27 @@ const VERIFICATION_ENUM_META = {
 };
 
 const isParsableUrl = (u) => { try { new URL(u); return true; } catch { return false; } };
+const isArray = Array.isArray;
+
+function entryParseMessage(error) {
+  // If readEntry could not construct its wrapper, preserve the error that escaped it.
+  if (!(error instanceof Error) || !(error.cause instanceof Error)) throw error;
+  return escapePathControls(error.cause.message);
+}
+
+function checkShapes(data, report) {
+  const shapes = fieldShapeErrors(data);
+  for (const msg of shapes) report(msg);
+  return shapes.length === 0;
+}
+
+function ownValue(map, value) {
+  const key = String(value);
+  if (!Object.hasOwn(map, key)) return undefined;
+  const found = map[key];
+  if (found === undefined) throw new Error('ownValue: expected a value for an own key');
+  return found;
+}
 
 // Quote artifact: a string value that is itself a complete single-quoted scalar, e.g. a title
 // stored as `"'Tool: X'"`. The parser used to keep single quotes as literal text, and any
@@ -52,15 +75,15 @@ export function unwrapQuoteArtifact(v) {
 function* stringSlots(data) {
   for (const [k, v] of Object.entries(data)) {
     if (typeof v === 'string') yield { field: k, get: () => data[k], set: x => { data[k] = x; } };
-    else if (Array.isArray(v)) {
+    else if (isArray(v)) {
       for (let i = 0; i < v.length; i++) {
         const item = v[i];
         if (typeof item === 'string') yield { field: `${k}[${i}]`, get: () => v[i], set: x => { v[i] = x; } };
         else if (item && typeof item === 'object')
-          for (const ik of Object.keys(item)) if (typeof item[ik] === 'string')
-            yield { field: `${k}[${i}].${ik}`, get: () => item[ik], set: x => { item[ik] = x; } };
+          for (const ik of Object.keys(item)) if (typeof Reflect.get(item, ik) === 'string')
+            yield { field: `${k}[${i}].${ik}`, get: () => Reflect.get(item, ik), set: x => { Reflect.set(item, ik, x); } };
       }
-    } else if (v && typeof v === 'object') {
+    } else if (isRecord(v)) {
       for (const ik of Object.keys(v)) if (typeof v[ik] === 'string')
         yield { field: `${k}.${ik}`, get: () => v[ik], set: x => { v[ik] = x; } };
     }
@@ -82,7 +105,10 @@ export function lintVault(vaultPath, repoRoot) {
   const ids = new Set(files.map(f => basename(f, '.md')));
   // The source blocklist (spec 32): a list that does not parse is a violation; a match is a warning.
   let blocklist = [];
-  try { blocklist = loadBlocklist(vaultPath); } catch (e) { add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', e.message); }
+  try { blocklist = loadBlocklist(vaultPath); } catch (e) {
+    if (!(e instanceof Error)) throw e;
+    add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', e.message);
+  }
 
   // First pass: build id -> type map for cross-entry checks (e.g. synthesis note-coverage).
   const idType = new Map();
@@ -96,7 +122,7 @@ export function lintVault(vaultPath, repoRoot) {
   for (const abs of files) {
     let raw;
     try { raw = readFileSync(abs, 'utf8'); } catch {
-      try { readEntry(abs, { vaultPath }); } catch (e) { add(abs, 'PARSE', escapePathControls(e.cause.message)); }
+      try { readEntry(abs, { vaultPath }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); }
       continue;
     }
     if (raw.charCodeAt(0) === 0xFEFF) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
@@ -104,11 +130,10 @@ export function lintVault(vaultPath, repoRoot) {
     if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw)) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
 
     let entry;
-    try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (e) { add(abs, 'PARSE', escapePathControls(e.cause.message)); continue; }
+    try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); continue; }
     const { folder, data } = entry;
-    const shapes = fieldShapeErrors(data);
-    for (const msg of shapes) add(abs, 'FIELD_SHAPE', msg);
-    if (shapes.length) continue;
+    if (!checkShapes(data, msg => add(abs, 'FIELD_SHAPE', msg))) continue;
+    if (folder === undefined) throw new Error('lintVault: expected an entry folder');
 
     for (const f of schema.fields.derived_forbidden) if (f in data) add(abs, 'STORED_DERIVED', `stored derived field: ${f}`);
     // An entry value a message quotes (type, stage, enum value, source_url, ref, topic, title, summary,
@@ -121,7 +146,9 @@ export function lintVault(vaultPath, repoRoot) {
     for (const [field, key] of Object.entries(CONTROLLED_FIELDS)) {
       const val = data[field]; if (!val) continue;
       const meta = ENUM_META[field];
+      if (meta === undefined) throw new Error('lintVault: expected metadata for a controlled field');
       if (field === 'domain') {
+        if (!isArray(val)) throw new Error('lintVault: expected a domain list');
         for (const d of val) if (!isAllowedValue(schema, key, d)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(d)}`);
       } else if (!isAllowedValue(schema, key, val)) {
         add(abs, meta.code, `unknown ${meta.label}: ${screenText(val)}`);
@@ -130,6 +157,7 @@ export function lintVault(vaultPath, repoRoot) {
     for (const v of (data.verifications || [])) {
       for (const [field, key] of Object.entries(VERIFICATION_CONTROLLED_FIELDS)) {
         const meta = VERIFICATION_ENUM_META[field];
+        if (meta === undefined) throw new Error('lintVault: expected metadata for a controlled verification field');
         const val = v[field];
         if (!meta.required && (val === undefined || val === null || val === '')) continue;
         if (!isAllowedValue(schema, key, val)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(val)}`);
@@ -141,14 +169,15 @@ export function lintVault(vaultPath, repoRoot) {
     // without subject.version it cannot participate in version-pinned reconciliation
     // (tool-probe verification, version succession). Hard violation, unlike the advisory
     // WARN_MISSING_VERSION for docs. See meta/prompt-templates/probe-tool.md.
-    if (data.authority_basis === 'tool-output' && !(data.subject && data.subject.version))
+    const subject = isRecord(data.subject) ? data.subject : null;
+    if (data.authority_basis === 'tool-output' && !subject?.version)
       add(abs, 'TOOL_OUTPUT_VERSION', 'authority_basis tool-output requires subject.version (the probed tool version)');
     for (const f of edgeFields) {
       const val = data[f]; if (!val) continue;
-      for (const ref of Array.isArray(val) ? val : [val]) if (ref && !ids.has(ref)) add(abs, 'DANGLING_REF', `${f} -> missing id ${screenText(ref)}`);
+      for (const ref of isArray(val) ? val : [val]) if (ref && (typeof ref !== 'string' || !ids.has(ref))) add(abs, 'DANGLING_REF', `${f} -> missing id ${screenText(ref)}`);
     }
     // Types, topics and aliases are strings from the vault: own keys only, so `constructor` is a name like any other (S-13).
-    const required = Object.hasOwn(schema.fields.required_by_type, data.type) ? schema.fields.required_by_type[data.type] : [];
+    const required = ownValue(schema.fields.required_by_type, data.type) ?? [];
     // Presence-only is not enough: a required field present but empty ('' or []) is as broken
     // as an absent one. Capture refuses to emit these; hand-authored entries still can.
     for (const f of required) {
@@ -157,9 +186,9 @@ export function lintVault(vaultPath, repoRoot) {
         add(abs, 'MISSING_REQUIRED', `missing required field: ${f}`);
     }
     if (data.status === 'superseded' && !data.superseded_by) add(abs, 'SUPERSEDE', 'superseded without superseded_by');
-    if (data.subject && !(data.subject.name)) add(abs, 'SUBJECT_SHAPE', 'subject requires name');
+    if (subject && !subject.name) add(abs, 'SUBJECT_SHAPE', 'subject requires name');
 
-    if (data.type === 'source' && data.volatility === 'fast' && data.source_type === 'docs' && !(data.subject && data.subject.version))
+    if (data.type === 'source' && data.volatility === 'fast' && data.source_type === 'docs' && !subject?.version)
       warn(abs, 'WARN_MISSING_VERSION', 'fast docs source without subject.version');
 
     // Verification tenet: a source whose every verification is `captured` (capture-time
@@ -172,12 +201,12 @@ export function lintVault(vaultPath, repoRoot) {
     // A note/synthesis without a one-line summary is opaque to the manifest: retrieval,
     // advise, and export must open the body to know what it claims. Advisory only —
     // the field is optional and the detective floor is unaffected. See AGENTS.md §9.
-    if ((data.type === 'note' || data.type === 'synthesis') && !(data.summary && String(data.summary).trim()))
+    if ((data.type === 'note' || data.type === 'synthesis') && !(data.summary && textValue(data.summary).trim()))
       warn(abs, 'WARN_MISSING_SUMMARY', 'no summary: one-line claim; add it so search/advise/export can use the entry without a body read');
 
     // An answered question with no answer_summary exports nothing — the default export emits
     // only answered questions carrying a non-empty answer_summary. Advisory; exit code unaffected.
-    if (data.type === 'question' && data.state === 'answered' && !(data.answer_summary && String(data.answer_summary).trim()))
+    if (data.type === 'question' && data.state === 'answered' && !(data.answer_summary && textValue(data.answer_summary).trim()))
       warn(abs, 'WARN_ANSWERED_NO_SUMMARY', 'answered question has no answer_summary; it exports nothing — add one (capture --answer-summary) so the answer is emitted');
 
     for (const slot of stringSlots(data))
@@ -188,7 +217,10 @@ export function lintVault(vaultPath, repoRoot) {
     // The blocklist row's fields pass screenText (S-11): the message is a line of lint's text output.
     if (blocked) warn(abs, 'WARN_SOURCE_BLOCKED', `source_url matches the blocklist: ${screenText(blocked.pattern)} (${screenText(blocked.scope)}): ${screenText(blocked.reason)}`);
 
-    for (const t of (data.topics || [])) if (Object.hasOwn(schema.taxonomy.topic_aliases, t)) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(t)}' should be normalized to '${screenText(schema.taxonomy.topic_aliases[t])}'`);
+    for (const t of (data.topics || [])) {
+      const alias = ownValue(schema.taxonomy.topic_aliases, t);
+      if (alias !== undefined) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(t)}' should be normalized to '${screenText(alias)}'`);
+    }
 
     // Synthesis note-coverage: a synthesis whose contributing_ids contain only sources
     // (no notes) is non-conforming unless it declares synthesis_basis: primary-rollup.
@@ -231,7 +263,7 @@ export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
         if (u !== null) slot.set(u);
       }
       // Opt-in: a topic rewrite changes meaning where the quote unwrap changes form (spec 24 D3).
-      if (topics && Array.isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map(t => Object.hasOwn(aliases, t) ? aliases[t] : t))];
+      if (topics && isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map(t => ownValue(aliases, t) ?? t))];
       const order = fieldOrder(schema, entry.data.type);
       out = serializeFrontmatter(entry.data, entry.body, order, { preserve: false });
     }
@@ -244,19 +276,24 @@ export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
   return { fixed };
 }
 
-export function lintAndReport(vaultPath, { check = false } = {}) {
+export function lintAndReport(vaultPath, { check = false, now } = {}) {
   const { violations, warnings } = lintVault(vaultPath, REPO_ROOT);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
   if (violations.some(v => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {
     const norm = m => { const { generated, ...rest } = m; return JSON.stringify(rest); };
-    const fresh = norm(buildManifest(vaultPath));
+    const fresh = norm(buildManifest(vaultPath, now));
     const mfPath = join(vaultPath, '.vault-manifest.json');
     assertInsideVault(vaultPath, mfPath);
-    const cur = existsSync(mfPath) ? norm(JSON.parse(readFileSync(mfPath, 'utf8'))) : null;
+    let stored;
+    if (existsSync(mfPath)) {
+      const text = readFileSync(mfPath, 'utf8');
+      try { stored = parseJson(text); } catch { /* invalid JSON is stale */ }
+    }
+    const cur = isRecord(stored) ? norm(stored) : null;
     if (cur !== fresh) violations.push({ file: mfPath, code: 'MANIFEST_STALE', msg: 'manifest out of date (run lint)' });
   } else {
-    writeManifest(vaultPath);
+    writeManifest(vaultPath, buildManifest(vaultPath, now));
   }
   return { violations, warnings };
 }

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT } from './helpers.mjs';
+import { REPO_ROOT, put, tmpVault } from './helpers.mjs';
 import { lintVault } from '../bin/lib/lintrules.mjs';
 import { advise } from '../bin/lib/advise.mjs';
 
@@ -16,6 +16,20 @@ test('warns on fast docs missing subject.version and un-aliased topics', () => {
   const codes = warnings.map(w => w.code);
   assert.ok(codes.includes('WARN_MISSING_VERSION'));
   assert.ok(codes.includes('WARN_TOPIC_ALIAS'));
+});
+
+test('lint warns WARN_MISSING_VERSION for fast docs with a named subject missing its version', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'source', '2026-01-01-docs-named-subject', {
+    volatility: 'fast', source_type: 'docs', source_url: 'https://example.org/docs',
+    subject: { name: 'vcluster' },
+  });
+  const file = join(dir, 'sources', `${id}.md`);
+  const { warnings } = lintVault(dir, REPO_ROOT);
+  assert.deepEqual(warnings.filter(w => w.file === file && w.code === 'WARN_MISSING_VERSION'), [
+    { file, code: 'WARN_MISSING_VERSION', msg: 'fast docs source without subject.version' },
+  ]);
 });
 
 test('warns on synthesis citing only sources with no contributing note', () => {
@@ -68,12 +82,47 @@ test('warns on note/synthesis without a one-line summary', () => {
   assert.ok(codes.includes('WARN_MISSING_SUMMARY'), 'expected WARN_MISSING_SUMMARY: ' + codes.join(','));
 });
 
+test('lint counts a note summary with an uncoercible map as present', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'note', '2026-03-01-unreadable-summary', { summary: { toString: 1 } });
+  const file = join(dir, 'notes', `${id}.md`);
+  const { violations, warnings } = lintVault(dir, REPO_ROOT);
+  assert.deepEqual(violations.filter(v => v.file === file && (v.code === 'PARSE' || v.code === 'FIELD_SHAPE')), []);
+  assert.deepEqual(warnings.filter(w => w.file === file && w.code === 'WARN_MISSING_SUMMARY'), []);
+});
+
+for (const [description, summary] of [['an empty', ''], ['a whitespace-only', '   '], ['no', undefined]]) {
+  test(`lint warns on a note with ${description} summary`, t => {
+    const dir = tmpVault();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const id = put(dir, 'note', '2026-03-01-blank-summary', { summary });
+    const file = join(dir, 'notes', `${id}.md`);
+    const { warnings } = lintVault(dir, REPO_ROOT);
+    assert.deepEqual(warnings.filter(w => w.file === file && w.code === 'WARN_MISSING_SUMMARY'), [
+      { file, code: 'WARN_MISSING_SUMMARY', msg: 'no summary: one-line claim; add it so search/advise/export can use the entry without a body read' },
+    ]);
+  });
+}
+
 test('warns on an answered question with no answer_summary (silently exports nothing)', () => {
   const { warnings, violations } = lintVault(WARN, REPO_ROOT);
   assert.equal(violations.length, 0, 'fixture should be lint-clean: ' + JSON.stringify(violations));
   const flagged = warnings.filter(w => w.code === 'WARN_ANSWERED_NO_SUMMARY').map(w => w.file);
   assert.equal(flagged.length, 1, 'exactly one answered-no-summary warning: ' + JSON.stringify(warnings));
   assert.ok(flagged[0].includes('2026-03-01-answered-no-summary'), 'warning is on the answered question');
+});
+
+test('lint counts an answered question answer_summary with an uncoercible map as present', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'question', '2026-03-01-unreadable-answer', {
+    question: 'What changed?', state: 'answered', answer_summary: { toString: 1 },
+  });
+  const file = join(dir, 'questions', `${id}.md`);
+  const { violations, warnings } = lintVault(dir, REPO_ROOT);
+  assert.deepEqual(violations.filter(v => v.file === file && (v.code === 'PARSE' || v.code === 'FIELD_SHAPE')), []);
+  assert.deepEqual(warnings.filter(w => w.file === file && w.code === 'WARN_ANSWERED_NO_SUMMARY'), []);
 });
 
 test('lint flags mojibake (runtime fixture, never committed)', () => {

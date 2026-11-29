@@ -380,6 +380,21 @@ test('tool-output source without subject.version is a violation; with version pa
   assert.match(hits[0].file, /probe-noversion/);
 });
 
+test('lint reports TOOL_OUTPUT_VERSION for a tool-output source with a named subject missing its version', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'source', '2026-07-16-probe-named-subject', {
+    source_type: 'tool-output', source_url: 'cli://vcluster/create-help',
+    authority_tier: 'primary', authority_basis: 'tool-output',
+    subject: { name: 'vcluster' },
+  });
+  const file = join(dir, 'sources', `${id}.md`);
+  const { violations } = lintVault(dir, REPO_ROOT);
+  assert.deepEqual(violations.filter(v => v.file === file && v.code === 'TOOL_OUTPUT_VERSION'), [
+    { file, code: 'TOOL_OUTPUT_VERSION', msg: 'authority_basis tool-output requires subject.version (the probed tool version)' },
+  ]);
+});
+
 test('intended_targets is documentation only: a note whose sources names a question lints clean', () => {
   const dir = freshVault();
   handWrite(dir, 'questions', 'question', '2026-01-02-q', { question: 'q?', state: 'open' });
@@ -600,4 +615,149 @@ test('S-13: lint --fix --topics takes a type or topic named after an Object.prot
   const plain = run('plainname');
   assert.match(plain, /^\{"fixed":\{"fixed":0\},"files":\["---\\ntitle: 2026-01-01-s\\n.*topics: \[NAME\]/);
   for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) assert.equal(run(name), plain, name);
+});
+
+function manifestVault(t) {
+  const dir = tmpVault('rv-lint-manifest-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(GOOD, dir, { recursive: true });
+  return { dir, file: join(dir, '.vault-manifest.json') };
+}
+
+for (const [description, text] of [['invalid JSON', '{\n'], ['JSON null', 'null\n']]) {
+  test(`lint --check reports a stored manifest of ${description} as stale without writing it`, t => {
+    const { dir, file } = manifestVault(t);
+    const bytes = Buffer.from(text);
+    writeFileSync(file, bytes);
+    assert.deepEqual(lintAndReport(dir, { check: true }).violations, [
+      { file, code: 'MANIFEST_STALE', msg: 'manifest out of date (run lint)' },
+    ]);
+    assert.deepEqual(readFileSync(file), bytes);
+  });
+}
+
+test('lint --check ignores a difference in the stored generated date', t => {
+  const { dir, file } = manifestVault(t);
+  lintAndReport(dir);
+  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  stored.generated = '1900-01-01';
+  writeFileSync(file, JSON.stringify(stored));
+  assert.deepEqual(lintAndReport(dir, { check: true }).violations, []);
+});
+
+test('lint writes the supplied manifest date', t => {
+  const { dir, file } = manifestVault(t);
+  lintAndReport(dir, { now: new Date('2020-01-02T00:00:00Z') });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).generated, '2020-01-02');
+});
+
+test('lint writes the unreadable value placeholder for an uncoercible note summary', t => {
+  const dir = tmpVault('rv-lint-manifest-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'note', '2026-03-01-unreadable-summary', { summary: { toString: 1 } });
+  lintAndReport(dir);
+  const { entries } = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.equal(entries.find(entry => entry.id === id)?.summary, '(unreadable value)');
+});
+
+test('lint --check refuses an invalid now without changing the stored manifest', t => {
+  const { dir, file } = manifestVault(t);
+  const bytes = Buffer.from('{"sentinel":true}\n');
+  writeFileSync(file, bytes);
+  assert.throws(() => lintAndReport(dir, { check: true, now: 'x' }), { message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readFileSync(file), bytes);
+});
+
+test('lint uses the current UTC date when now is omitted', t => {
+  const { dir, file } = manifestVault(t);
+  const before = new Date().toISOString().slice(0, 10);
+  lintAndReport(dir);
+  const after = new Date().toISOString().slice(0, 10);
+  const { generated } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok([before, after].includes(generated), `unexpected manifest date: ${generated}`);
+});
+
+for (const [text, message] of [
+  ['', 'invalid meta/source-blocklist.json: Unexpected end of JSON input'],
+  ['{}', 'invalid meta/source-blocklist.json: must be a JSON array'],
+  ['[{}]', 'invalid meta/source-blocklist.json: row 0 needs a pattern, a scope of url or domain and a reason'],
+]) {
+  const input = text === '' ? 'missing JSON text' : text;
+  test(`lint preserves the BLOCKLIST_INVALID message for ${input}`, t => {
+    const dir = tmpVault('rv-lint-blocklist-');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, BLOCKLIST);
+    mkdirSync(join(dir, 'meta'));
+    writeFileSync(file, text);
+    assert.deepEqual(lintVault(dir, REPO_ROOT).violations, [{ file, code: 'BLOCKLIST_INVALID', msg: message }]);
+  });
+}
+
+test('lint preserves the wrapped filesystem message when the blocklist is a directory', t => {
+  const dir = tmpVault('rv-lint-blocklist-dir-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, BLOCKLIST);
+  mkdirSync(file, { recursive: true });
+  const [finding] = lintVault(dir, REPO_ROOT).violations;
+  assert.equal(finding.file, file);
+  assert.equal(finding.code, 'BLOCKLIST_INVALID');
+  assert.match(finding.msg, /^invalid meta\/source-blocklist\.json: EISDIR: .*read$/);
+});
+
+test('lint reports the original parser message with control characters escaped', t => {
+  const dir = rawVault();
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  const file = join(dir, 'sources', '2026-01-01-bad.md');
+  writeFileSync(file, '---\ntitle: R\nbad\u0001line\n---\n');
+  assert.deepEqual(lintVault(dir, REPO_ROOT).violations, [
+    { file, code: 'PARSE', msg: 'unparseable frontmatter line: bad\\u0001line' },
+  ]);
+});
+
+test('lint reports the original filesystem message for an entry directory', t => {
+  const dir = rawVault();
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  const file = join(dir, 'sources', '2026-01-01-dir.md');
+  mkdirSync(file);
+  const [finding] = lintVault(dir, REPO_ROOT).violations;
+  assert.equal(finding.file, file);
+  assert.equal(finding.code, 'PARSE');
+  assert.match(finding.msg, /^EISDIR: .*read$/);
+});
+
+test('lint applies the required field list to a type that coerces to its key', t => {
+  const dir = rawVault();
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  const file = join(dir, 'sources', '2026-01-01-type-list.md');
+  writeFileSync(file, VALID_SOURCE.replace('type: source', 'type: [source]').replace('source_type: article\n', ''));
+  assert.deepEqual(lintVault(dir, REPO_ROOT).violations.filter(v => v.code === 'MISSING_REQUIRED'), [
+    { file, code: 'MISSING_REQUIRED', msg: 'missing required field: source_type' },
+  ]);
+});
+
+test('lint warns about a non-string topic that coerces to an alias key', t => {
+  const dir = rawVault();
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  const file = join(dir, 'sources', '2026-01-01-topic-list.md');
+  writeFileSync(file, VALID_SOURCE.replace('topics: []', 'topics:\n  - [tdd]'));
+  assert.deepEqual(lintVault(dir, REPO_ROOT).warnings.filter(v => v.code === 'WARN_TOPIC_ALIAS'), [
+    { file, code: 'WARN_TOPIC_ALIAS', msg: "topic 'tdd' should be normalized to 'test-driven-development'" },
+  ]);
+});
+
+test('lint reports a non-string reference from a schema-declared edge field', t => {
+  const root = tmpVault('rv-lint-edge-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'vault');
+  cpSync(join(REPO_ROOT, 'schema'), join(root, 'schema'), { recursive: true });
+  const schemaFile = join(root, 'schema', 'frontmatter.schema.json');
+  const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
+  schema.edge_fields.reference_only.push('extra_refs');
+  writeFileSync(schemaFile, JSON.stringify(schema));
+  mkdirSync(join(dir, 'sources'), { recursive: true });
+  const file = join(dir, 'sources', '2026-01-01-ref.md');
+  writeFileSync(file, VALID_SOURCE.replace('related: []', 'extra_refs: [42]'));
+  assert.deepEqual(lintVault(dir, root).violations.filter(v => v.code === 'DANGLING_REF'), [
+    { file, code: 'DANGLING_REF', msg: 'extra_refs -> missing id 42' },
+  ]);
 });

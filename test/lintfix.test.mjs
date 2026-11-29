@@ -99,3 +99,29 @@ test('R08 round2 lint --fix preserves private entry permissions', async t => {
   assert.equal(statSync(path).mode & 0o777, 0o600);
   assert.equal(readFileSync(path, 'utf8').startsWith('\uFEFF'), false);
 });
+
+test('lint --fix --topics rewrites a non-string topic that coerces to an alias key', t => {
+  const { dir, f } = aliasVault();
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  writeFileSync(f, readFileSync(f, 'utf8').replace(/^topics:.*$/m, 'topics:\n  - [tdd]'));
+  fixVault(dir, REPO_ROOT, { topics: true });
+  assert.equal(topicsOf(f), 'topics: [test-driven-development]');
+});
+
+for (const [description, frontmatter, expected] of [
+  ['a top-level map', 'extra:\n  name: "\'Wrapped\'"', { name: 'Wrapped' }],
+  ['a list of scalars', 'extra: ["\'Wrapped\'"]', ['Wrapped']],
+  ['a list row', 'extra:\n  - name: "\'Wrapped\'"', [{ name: 'Wrapped' }]],
+  ['a nested list', 'extra:\n  - ["\'Wrapped\'"]', [['Wrapped']]],
+]) {
+  test(`lint --fix unwraps a quote artifact in ${description}`, t => {
+    const root = mkdtempSync(join(tmpdir(), 'rv-lint-slot-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const dir = join(root, 'v');
+    cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
+    const f = join(dir, 'sources', '2026-01-01-a.md');
+    writeFileSync(f, readFileSync(f, 'utf8').replace(/^title:/m, frontmatter + '\ntitle:'));
+    fixVault(dir, REPO_ROOT);
+    assert.deepEqual(parseFrontmatter(readFileSync(f, 'utf8')).data.extra, expected);
+  });
+}
