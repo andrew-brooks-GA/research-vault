@@ -14,7 +14,7 @@ import { buildManifest } from '../bin/lib/manifest.ts';
 import { listStale } from '../bin/lib/stale.ts';
 import { findWorkspaces, reviewerHash, contentHash } from '../bin/lib/gate.mjs';
 import { runGit } from '../bin/lib/git.ts';
-import { checkCitations, extractCitations } from '../bin/lib/citations.mjs';
+import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.mjs';
 

@@ -4,7 +4,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync 
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
-import { checkCitations, extractCitations, SPAN_RE } from './citations.mjs';
+import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { mayBeInside } from './containment.ts';
 import { traverse } from './graph.ts';
 import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, parseBlocks, blockSpans, parseQuiz, readPath, imgAttr, isProject, README_SECTIONS, uniq } from './lesson-format.ts';

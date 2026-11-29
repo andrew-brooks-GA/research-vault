@@ -5,7 +5,7 @@
 import { readFileSync, appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, relative, dirname, extname, basename, isAbsolute, matchesGlob, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCitations, extractCitations } from './citations.mjs';
+import { checkCitations, extractCitations } from './citations.ts';
 import { buildManifest } from './manifest.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { listStale } from './stale.ts';

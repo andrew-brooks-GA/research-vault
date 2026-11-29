@@ -14,7 +14,7 @@ import {
 } from '../bin/lib/teach.mjs';
 import { footnoteCitations } from '../bin/lib/teach.mjs';
 
-// Copied from bin/lib/citations.mjs (not exported there): the vault citation id pattern.
+// Copied from bin/lib/citations.ts (not exported there): the vault citation id pattern.
 const CITATION_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/;
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');

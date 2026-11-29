@@ -12,7 +12,7 @@
 // the first unit. Pin values are stripped before hashing, so moving a pin reopens nothing.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ID_RE } from './citations.mjs';
+import { ID_RE } from './citations.ts';
 import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
 import { isInsideVault } from './containment.ts';

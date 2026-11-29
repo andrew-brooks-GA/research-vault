@@ -11,7 +11,7 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { isInsideVault } from '../bin/lib/containment.ts';
 import { fixVault, lintAndReport } from '../bin/lib/lintrules.ts';
 import { expandFiles } from '../bin/lib/files.ts';
-import { checkCitations, extractCitations } from '../bin/lib/citations.mjs';
+import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';

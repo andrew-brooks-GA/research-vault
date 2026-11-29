@@ -8,15 +8,29 @@
 import { normalizeUrl } from './ids.ts';
 import { staleness } from './stale.ts';
 
+type Citation = { type: 'url' | 'id'; value: string };
+type CitationEntry = Parameters<typeof staleness>[0] & {
+  id: string;
+  source_url?: unknown;
+  status?: unknown;
+  superseded_by?: unknown;
+};
+type CoveredRow = Citation & { id: string; volatility: unknown } & (
+  { status: 'ok'; unverified?: true } | { status: 'stale'; reason?: string }
+);
+type CoveredRowWithCandidates = CoveredRow & { candidates: string[] };
+type UncoveredRow = Citation & { status: 'uncovered' };
+type CitationRow = CoveredRow | CoveredRowWithCandidates | UncoveredRow;
+
 // URLs stop at whitespace, closing paren/bracket/angle, and quotes — so the URL
 // inside [label](url) is captured cleanly. Trailing sentence punctuation and a stray
 // closing backtick are trimmed.
 const URL_RE = /https?:\/\/[^\s)<>\]"']+/g;
 // A vault id is `<YYYY-MM-DD>-<slug>` with a lowercase-alnum, hyphen-separated slug.
-export const ID_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/g;
+export const ID_RE: RegExp = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/g;
 
 // An inline code span: a run of backticks, content, and the same run again, on one line.
-export const SPAN_RE = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
+export const SPAN_RE: RegExp = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 // HTML code: a lesson's commands and output live in <pre> and <code> elements.
@@ -24,16 +38,16 @@ const HTML_CODE_RE = /<(pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 // A markdown image is a picture (a badge, a figure), not a citation of its URL; it is dropped, not skipped.
 const IMAGE_RE = /!\[[^\]\n]*\]\([^)\s]+(?:\s+"[^"]*")?\)/g;
 
-function trimTrailing(url) {
+function trimTrailing(url: string) {
   return url.replace(/[.,;:`]+$/, '');
 }
 
 // Split text into prose and code (fenced blocks, then inline spans). An unclosed fence runs to the end.
-function splitCode(text) {
-  const prose = [];
-  const code = [];
-  let fence = null;
-  text = text.replace(HTML_CODE_RE, (el) => { code.push(el); return ' '; }).replace(IMAGE_RE, ' ');
+function splitCode(text: string) {
+  const prose: string[] = [];
+  const code: string[] = [];
+  let fence: string | null = null;
+  text = text.replace(HTML_CODE_RE, (el: string) => { code.push(el); return ' '; }).replace(IMAGE_RE, ' ');
   for (const line of text.split('\n')) {
     if (fence) {
       code.push(line);
@@ -55,14 +69,14 @@ function splitCode(text) {
     }
     prose.push(line);
   }
-  const rest = prose.join('\n').replace(SPAN_RE, (span) => { code.push(span); return ' '; });
+  const rest = prose.join('\n').replace(SPAN_RE, (span: string) => { code.push(span); return ' '; });
   return { prose: rest, code: code.join('\n') };
 }
 
-function extractAll(text) {
-  const seen = new Set();
-  const out = [];
-  const push = (type, value) => {
+function extractAll(text: string) {
+  const seen = new Set<string>();
+  const out: Citation[] = [];
+  const push = (type: Citation['type'], value: string) => {
     const key = `${type} ${value}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -74,15 +88,15 @@ function extractAll(text) {
 }
 
 // citations: found in prose. skipped: found only inside code, so a caller can surface them.
-export function extractCitationsDetailed(text) {
+export function extractCitationsDetailed(text: string): { citations: Citation[]; skipped: Citation[] } {
   const { prose, code } = splitCode(text);
   const citations = extractAll(prose);
-  const cited = new Set(citations.map((c) => `${c.type} ${c.value}`));
-  const skipped = extractAll(code).filter((c) => !cited.has(`${c.type} ${c.value}`));
+  const cited = new Set(citations.map((c: Citation) => `${c.type} ${c.value}`));
+  const skipped = extractAll(code).filter((c: Citation) => !cited.has(`${c.type} ${c.value}`));
   return { citations, skipped };
 }
 
-export function extractCitations(text) {
+export function extractCitations(text: string): Citation[] {
   return extractCitationsDetailed(text).citations;
 }
 
@@ -94,20 +108,20 @@ export function extractCitations(text) {
 // candidates are its entries that are not superseded, or all of them when every one is; the row is the
 // best candidate's (ok before stale, then the latest id), and two or more active candidates are listed
 // in `candidates`: reported, never failed.
-export function checkCitations(citations, entries, schema, now, unverified = new Set()) {
-  const byUrl = new Map();
-  const byId = new Map();
+export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>()): CitationRow[] {
+  const byUrl = new Map<unknown, CitationEntry[]>();
+  const byId = new Map<string, CitationEntry>();
   for (const e of entries) {
     if (e.source_url) byUrl.set(e.source_url, [...(byUrl.get(e.source_url) ?? []), e]);
     byId.set(e.id, e);
   }
-  const rowFor = (c, entry) => {
-    const row = { type: c.type, value: c.value, status: 'ok', id: entry.id, volatility: entry.volatility };
+  const rowFor = (c: Citation, entry: CitationEntry): CoveredRow => {
+    const row: CoveredRow = { type: c.type, value: c.value, status: 'ok', id: entry.id, volatility: entry.volatility };
     if (entry.status === 'superseded') return { ...row, status: 'stale', reason: `superseded by ${entry.superseded_by}` };
     if (staleness(entry, schema, new Date(now))) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;
   };
-  return citations.map((c) => {
+  return citations.map((c: Citation): CitationRow => {
     if (c.type !== 'url') {
       const entry = byId.get(c.value);
       return entry ? rowFor(c, entry) : { type: c.type, value: c.value, status: 'uncovered' };
@@ -116,9 +130,9 @@ export function checkCitations(citations, entries, schema, now, unverified = new
     try { norm = normalizeUrl(c.value); } catch { norm = null; }
     const all = (norm && byUrl.get(norm)) || [];
     if (!all.length) return { type: c.type, value: c.value, status: 'uncovered' };
-    const active = all.filter((e) => e.status !== 'superseded');
-    const rows = (active.length ? active : all).sort((a, b) => a.id.localeCompare(b.id)).map((e) => rowFor(c, e));
-    const best = rows.reduceRight((best, row) => best.status !== 'ok' && row.status === 'ok' ? row : best);
-    return active.length > 1 ? { ...best, candidates: rows.map((r) => r.id) } : best;
+    const active = all.filter((e: CitationEntry) => e.status !== 'superseded');
+    const rows = (active.length ? active : all).sort((a: CitationEntry, b: CitationEntry) => a.id.localeCompare(b.id)).map((e: CitationEntry) => rowFor(c, e));
+    const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
+    return active.length > 1 ? { ...best, candidates: rows.map((r: CoveredRow) => r.id) } : best;
   });
 }

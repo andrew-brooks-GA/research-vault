@@ -6,7 +6,7 @@ import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
-import { ID_RE } from '../bin/lib/citations.mjs';
+import { ID_RE } from '../bin/lib/citations.ts';
 import {
   LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus,
 } from '../bin/lib/codelinks.mjs';

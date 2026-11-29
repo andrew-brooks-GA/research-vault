@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkCitations } from '../bin/lib/citations.mjs';
-import { extractCitations } from '../bin/lib/citations.mjs';
+import { checkCitations } from '../bin/lib/citations.ts';
+import { extractCitations } from '../bin/lib/citations.ts';
 
 test('extracts the URL from a markdown link', () => {
   const c = extractCitations('see [Vulkan tutorial](https://docs.vulkan.org/tutorial/latest/x.html) here');
@@ -34,7 +34,7 @@ test('returns empty for prose with no citations', () => {
   assert.deepEqual(extractCitations('just some ordinary prose, no links.'), []);
 });
 
-import { extractCitationsDetailed } from '../bin/lib/citations.mjs';
+import { extractCitationsDetailed } from '../bin/lib/citations.ts';
 
 test('a URL in a fenced block is skipped and a URL in prose on the next line is kept', () => {
   const text = '```bash\ncurl https://in.code/fence\n```\nsee https://in.prose/next\n~~~\nhttps://in.code/tilde\n~~~\n';

@@ -13,7 +13,7 @@ import { buildManifest, isUnverifiedSource } from '../lib/manifest.ts';
 import { walkEntries, readEntry } from '../lib/fsutil.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
-import { checkCitations, extractCitationsDetailed } from '../lib/citations.mjs';
+import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles } from '../lib/files.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.mjs';
 import { screenText } from '../lib/screen.ts';
