@@ -11,12 +11,21 @@ import { readUsage } from './usagelog.ts';
 import { tryTextValue } from './escape.ts';
 import { isRecord } from './unknowns.ts';
 
-export const isStubBody = body => !(body || '').split('\n').some(l => {
+type Manifest = ReturnType<typeof buildManifest>;
+type ManifestEntry = Manifest['entries'][number];
+type Schema = ReturnType<typeof loadSchema>;
+type StaleEvidenceReason = 'superseded' | 'stale';
+type SupersedeRow = Pick<ManifestEntry, 'id' | 'type' | 'status' | 'source_url'> & {
+  subject: { version?: unknown; name?: unknown } | null;
+};
+type TopicUsage = { queried: number; noMatch: number };
+
+export const isStubBody = (body: string | null | undefined): boolean => !(body || '').split('\n').some(l => {
   const t = l.trim();
   return t && t !== '-' && !t.startsWith('#') && t !== '```';
 });
 
-function listStubBodies(vaultPath) {
+function listStubBodies(vaultPath: string) {
   const out = [];
   for (const abs of walkEntries(vaultPath)) {
     const e = readEntry(abs);
@@ -28,7 +37,7 @@ function listStubBodies(vaultPath) {
 // Sources whose verification log is only `captured` (capture-time provenance) and never an
 // independent check. The manifest doesn't carry methods, so read entries directly (cheap,
 // off the hot path) — mirrors how listStale operates independently of the manifest row shape.
-function listUnverifiedSources(vaultPath) {
+function listUnverifiedSources(vaultPath: string) {
   const out = [];
   for (const abs of walkEntries(vaultPath)) {
     try {
@@ -43,7 +52,7 @@ function listUnverifiedSources(vaultPath) {
 // (`\"`) is almost certainly the baked-in remnant of the pre-0.3.0 emit-only escaping (see
 // CHANGELOG "Upgrading an existing vault"). Read-only surfacing so residue stays visible for
 // human review; the lossless 0.3.0 serializer will otherwise preserve it as genuine content.
-function listQuoteResidue(vaultPath) {
+function listQuoteResidue(vaultPath: string) {
   const out = [];
   for (const abs of walkEntries(vaultPath)) {
     const raw = readFileSync(abs, 'utf8');
@@ -58,10 +67,10 @@ function listQuoteResidue(vaultPath) {
 
 // Notes/syntheses whose evidence chain (sources/contributing_ids, transitively) reaches a stale
 // or superseded entry. The dependent's own staleness is reported under `stale`, not here.
-function listStaleEvidence(m, schema, now) {
+function listStaleEvidence(m: Manifest, schema: Schema, now: Date) {
   const rows = new Map(m.entries.map(e => [e.id, e]));
-  const assessed = new Map();
-  const reasonFor = id => {
+  const assessed = new Map<string, StaleEvidenceReason | null>();
+  const reasonFor = (id: string) => {
     if (!assessed.has(id)) {
       const r = rows.get(id);
       if (r === undefined) throw new Error('listStaleEvidence: expected a manifest row');
@@ -92,11 +101,11 @@ function listStaleEvidence(m, schema, now) {
   return out;
 }
 
-export const OPEN_QUESTION_DAYS = 60;
+export const OPEN_QUESTION_DAYS: 60 = 60;
 
 // Active questions not yet answered, older than the threshold by their id's date prefix (a
 // manifest row carries no creation date).
-function listOpenQuestions(m, now) {
+function listOpenQuestions(m: Manifest, now: Date) {
   return m.entries
     .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
     .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / 86400000) }))
@@ -107,9 +116,9 @@ function listOpenQuestions(m, now) {
 // claim the same thing twice: the same source_url (capture's own dedup key) or the same subject
 // name. Siblings at different versions are the succession the verify skill prescribes.
 // ponytail: O(n²) pair scan; index rows by url and subject name if a vault grows past tens of thousands.
-function listSupersedeSuspects(m) {
+function listSupersedeSuspects(m: { entries: readonly SupersedeRow[] }) {
   const live = m.entries.filter(e => e.status !== 'superseded');
-  const out = [];
+  const out: { older: string; newer: string; by: 'source_url-unversioned' | 'source_url' | 'subject' }[] = [];
   for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.type !== b.type) continue;
     // Issue 72 item 8: capture keeps one URL with a version and without one as two sources; pair them too.
@@ -125,14 +134,14 @@ function listSupersedeSuspects(m) {
 // Pairs of live sources at different normalised URLs that look like one page captured twice: the
 // same host with more than half of the longer path's segments shared, or titles sharing at least
 // two terms and more than half of the longer title's terms. Equal URLs belong to supersedeSuspects.
-function listNearDuplicates(m) {
+function listNearDuplicates(m: Manifest) {
   const live = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded').map(e => {
-    let url = null;
+    let url: URL | null = null;
     try { url = new URL(String(e.source_url)); } catch { /* unparsable: no url signal */ }
     return { id: e.id, source_url: e.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(e.title) };
   });
-  const most = (shared, a, b) => shared * 2 > Math.max(a.length, b.length);
-  const out = [];
+  const most = (shared: number, a: readonly string[], b: readonly string[]) => shared * 2 > Math.max(a.length, b.length);
+  const out: { older: string; newer: string; by: 'url' | 'title' }[] = [];
   for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.source_url && a.source_url === b.source_url) continue;
     const segs = a.segs.filter(s => b.segs.includes(s)).length;
@@ -148,10 +157,10 @@ function listNearDuplicates(m) {
 // surfaced it and a `cited` event cited it; per logged `topic` the query and no-match counts; and
 // the live sources never cited, split by whether one of their topics was ever queried.
 // Ids and topics come from the log, so the counters are Maps: `__proto__` or `constructor` is a name like any other (S-13).
-function listUsage(vaultPath, m) {
-  const surfaced = new Map(), cited = new Map(), topics = new Map();
+function listUsage(vaultPath: string, m: Manifest) {
+  const surfaced = new Map<string, number>(), cited = new Map<string, number>(), topics = new Map<string, TopicUsage>();
   // Count by text key so a logged number still matches a text id.
-  const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
   for (const ev of readUsage(vaultPath)) {
     if (!isRecord(ev)) continue;
     const { kind } = ev;
@@ -173,12 +182,28 @@ function listUsage(vaultPath, m) {
   }
   const entries = m.entries.filter(e => surfaced.has(e.id) || cited.has(e.id)).map(e => ({ id: e.id, surfaced: surfaced.get(e.id) ?? 0, cited: cited.get(e.id) ?? 0 })).sort((a, b) => a.id.localeCompare(b.id));
   const cold = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded' && !cited.has(e.id));
-  const asked = e => e.topics.some(t => typeof t === 'string' && topics.has(t));
+  const asked = (e: ManifestEntry) => e.topics.some(t => typeof t === 'string' && topics.has(t));
   // fromEntries defines each topic as an own key, `__proto__` too.
   return { entries, topics: Object.fromEntries(topics), cold: { queried: cold.filter(asked).map(e => e.id), unqueried: cold.filter(e => !asked(e)).map(e => e.id) } };
 }
 
-export function advise(vaultPath, repoRoot, { now } = {}) {
+type AdviseReport = {
+  stale: ReturnType<typeof listStale>;
+  staleEvidence: ReturnType<typeof listStaleEvidence>;
+  orphans: string[];
+  sourcesWithoutNotes: string[];
+  unverifiedSources: string[];
+  missingSummaries: string[];
+  stubBodies: string[];
+  aliasable: string[];
+  quoteResidue: string[];
+  openQuestions: ReturnType<typeof listOpenQuestions>;
+  supersedeSuspects: ReturnType<typeof listSupersedeSuspects>;
+  nearDuplicates: ReturnType<typeof listNearDuplicates>;
+  usage: ReturnType<typeof listUsage>;
+};
+
+export function advise(vaultPath: string, repoRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
   const date = new Date(now || new Date().toISOString().slice(0, 10));
   const m = buildManifest(vaultPath, date);
   const schema = loadSchema(repoRoot, { vaultPath });

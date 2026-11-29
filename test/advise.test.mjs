@@ -5,7 +5,7 @@ import { mkdtempSync, cpSync, writeFileSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.mjs';
+import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { lintAndReport } from '../bin/commands/lint.mjs';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT, put, tmpVault } from './helpers.mjs';
 import { lintVault } from '../bin/lib/lintrules.ts';
-import { advise } from '../bin/lib/advise.mjs';
+import { advise } from '../bin/lib/advise.ts';
 
 const WARN = fileURLToPath(new URL('./fixtures/warn', import.meta.url));
 const GOOD = fileURLToPath(new URL('./fixtures/vault', import.meta.url));

@@ -1,6 +1,6 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { advise, OPEN_QUESTION_DAYS } from '../lib/advise.mjs';
+import { advise, OPEN_QUESTION_DAYS } from '../lib/advise.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 

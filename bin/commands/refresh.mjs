@@ -5,7 +5,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { join } from 'node:path';
 import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
-import { isStubBody } from '../lib/advise.mjs';
+import { isStubBody } from '../lib/advise.ts';
 import { screenText } from '../lib/screen.ts';
 
 // Only http(s) source_urls are fetchable. Probe sources (authority_basis: tool-output,
