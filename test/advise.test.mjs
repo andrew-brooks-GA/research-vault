@@ -207,7 +207,7 @@ test('a vault alias pair reaches advise: aliasable before lint --fix --topics, e
   const f = join(dir, 'sources', '2026-01-01-k.md');
   writeFileSync(f, readFileSync(f, 'utf8').replace(/^topics:.*$/m, 'topics: [k8s]'), 'utf8'); // capture already normalised it; put the alias back
   assert.deepEqual(advise(dir, REPO_ROOT).aliasable, ['2026-01-01-k']);
-  const { fixVault } = await import('../bin/lib/lintrules.mjs');
+  const { fixVault } = await import('../bin/lib/lintrules.ts');
   fixVault(dir, REPO_ROOT, { topics: true });
   assert.deepEqual(advise(dir, REPO_ROOT).aliasable, []);
 });

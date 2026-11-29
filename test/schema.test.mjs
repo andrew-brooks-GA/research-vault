@@ -6,7 +6,7 @@ import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
 import { assertControlledValues, fieldShapeErrors, isAllowedValue } from '../bin/lib/validate.ts';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { cpSync, readdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
-import { lintVault } from '../bin/lib/lintrules.mjs';
+import { lintVault } from '../bin/lib/lintrules.ts';
 import { searchVault } from '../bin/commands/search.mjs';
 
 test('verification scalar types remain searchable with existing enum findings', async t => {

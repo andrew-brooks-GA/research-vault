@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/lintrules.mjs` becomes `bin/lib/lintrules.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow. The type of a lint finding is exported with its keys as they are.
 - **Changed (spec 56, stage 6):** `bin/lib/capture-entry.mjs` becomes `bin/lib/capture-entry.ts`: types and import specifiers only. Its importers, its test and the rows that name the path follow.
 - **Changed (R-40):** `prepareEntry` refuses a plan item's `content` that is not text, and a `contentBytes` that is neither text nor bytes, with a line that names the field, where the hash's own error used to be the item's error; it reads the clock once and hands that time to `buildManifest`. `bin/lib/capture-entry.mjs` is rewritten in places so that it can be typed, with no other change in what it does.
 - **Changed:** an evidence packet's manifest is written by `writeFolderManifest`, a function of `bin/lib/manifest.ts` for a folder that is not a vault; the heading of an excerpt is the entry's title as one screened line (through `textValue` and `screenText`: no line break, at most 300 characters, runs of spaces made one), and a title that cannot be turned into text no longer stops the packet; `buildPacket` takes an optional `now` and hands it to `buildManifest` (R-40). `bin/lib/packet.mjs` is rewritten in places so that it can be typed.

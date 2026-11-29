@@ -14,7 +14,7 @@ import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { readEntry, writeEntry } from '../bin/lib/fsutil.ts';
-import { lintVault } from '../bin/lib/lintrules.mjs';
+import { lintVault } from '../bin/lib/lintrules.ts';
 import { lintAndReport } from '../bin/commands/lint.mjs';
 import { refreshVault } from '../bin/commands/refresh.mjs';
 import { writeBlocklist } from './blocklist.test.mjs';

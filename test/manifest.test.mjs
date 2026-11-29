@@ -391,7 +391,7 @@ test('R08 writeManifest leaves the old fixed temporary name untouched', () => {
 
 test('R08 round2 atomic leftovers do not affect lint or manifest entries', async t => {
   const { cpSync } = await import('node:fs');
-  const { lintVault } = await import('../bin/lib/lintrules.mjs');
+  const { lintVault } = await import('../bin/lib/lintrules.ts');
   const dir = tmpVault('rv-leftover-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(VAULT, dir, { recursive: true });

@@ -5,7 +5,7 @@ import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from './helpers.mjs';
-import { fixVault } from '../bin/lib/lintrules.mjs';
+import { fixVault } from '../bin/lib/lintrules.ts';
 import { run } from '../bin/commands/lint.mjs';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 

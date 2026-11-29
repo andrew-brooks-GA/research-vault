@@ -11,6 +11,11 @@ import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
 import { textValue } from './escape.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import type { ShapedFields } from './validate.ts';
+
+export type Finding = { file: string; code: string; msg: string };
+
+type StringSlot = { field: string; get: () => unknown; set: (x: string) => void };
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MONOLITHIC_SYNTHESIS_WORDS = 1500;
@@ -19,7 +24,7 @@ const MONOLITHIC_SYNTHESIS_WORDS = 1500;
 // maps the fail-fast validator (validate.ts) uses, so the two cannot silently diverge. These
 // tables only supply the emitted violation code + human label per field; the field list itself
 // (hence coverage) comes from validate.ts.
-const ENUM_META = {
+const ENUM_META: Record<string, { code: string; label: string }> = {
   domain:          { code: 'ENUM_DOMAIN',          label: 'domain' },
   volatility:      { code: 'ENUM_VOLATILITY',      label: 'volatility' },
   status:          { code: 'ENUM_STATUS',          label: 'status' },
@@ -32,28 +37,28 @@ const ENUM_META = {
 };
 // method/result are required-valid: an absent value lints as `unknown method: undefined`
 // (lint is detective, so it flags the hole); validate skips absent fields. by_type is optional.
-const VERIFICATION_ENUM_META = {
+const VERIFICATION_ENUM_META: Record<string, { code: string; label: string; required: boolean }> = {
   method:  { code: 'ENUM_METHOD',  label: 'method',             required: true },
   result:  { code: 'ENUM_RESULT',  label: 'result',             required: true },
   by_type: { code: 'ENUM_BY_TYPE', label: 'verification by_type', required: false },
 };
 
-const isParsableUrl = (u) => { try { new URL(u); return true; } catch { return false; } };
-const isArray = Array.isArray;
+const isParsableUrl = (u: string) => { try { new URL(u); return true; } catch { return false; } };
+const isArray: (value: unknown) => value is unknown[] = Array.isArray;
 
-function entryParseMessage(error) {
+function entryParseMessage(error: unknown) {
   // If readEntry could not construct its wrapper, preserve the error that escaped it.
   if (!(error instanceof Error) || !(error.cause instanceof Error)) throw error;
   return escapePathControls(error.cause.message);
 }
 
-function checkShapes(data, report) {
+function checkShapes(data: Record<string, unknown>, report: (msg: string) => void): data is ShapedFields {
   const shapes = fieldShapeErrors(data);
   for (const msg of shapes) report(msg);
   return shapes.length === 0;
 }
 
-function ownValue(map, value) {
+function ownValue<T>(map: Readonly<Record<string, T>>, value: unknown) {
   const key = String(value);
   if (!Object.hasOwn(map, key)) return undefined;
   const found = map[key];
@@ -65,53 +70,53 @@ function ownValue(map, value) {
 // stored as `"'Tool: X'"`. The parser used to keep single quotes as literal text, and any
 // rewrite then double-quoted the whole value. Returns the unwrapped value, or null. The inner
 // text must be a valid single-quoted body (every `'` doubled), so `'a' and 'b'` is left alone.
-export function unwrapQuoteArtifact(v) {
+export function unwrapQuoteArtifact(v: unknown): string | null {
   if (typeof v !== 'string' || v.length < 2 || v[0] !== "'" || v.at(-1) !== "'") return null;
   const inner = v.slice(1, -1);
   return /^(?:[^']|'')*$/.test(inner) ? inner.replace(/''/g, "'") : null;
 }
 
 // Every string scalar in an entry with a setter, so lint and fix walk the same set.
-function* stringSlots(data) {
+function* stringSlots(data: Record<string, unknown>): Generator<StringSlot, void, unknown> {
   for (const [k, v] of Object.entries(data)) {
-    if (typeof v === 'string') yield { field: k, get: () => data[k], set: x => { data[k] = x; } };
+    if (typeof v === 'string') yield { field: k, get: () => data[k], set: (x: string) => { data[k] = x; } };
     else if (isArray(v)) {
       for (let i = 0; i < v.length; i++) {
         const item = v[i];
-        if (typeof item === 'string') yield { field: `${k}[${i}]`, get: () => v[i], set: x => { v[i] = x; } };
+        if (typeof item === 'string') yield { field: `${k}[${i}]`, get: () => v[i], set: (x: string) => { v[i] = x; } };
         else if (item && typeof item === 'object')
           for (const ik of Object.keys(item)) if (typeof Reflect.get(item, ik) === 'string')
-            yield { field: `${k}[${i}].${ik}`, get: () => Reflect.get(item, ik), set: x => { Reflect.set(item, ik, x); } };
+            yield { field: `${k}[${i}].${ik}`, get: (): unknown => Reflect.get(item, ik), set: (x: string) => { Reflect.set(item, ik, x); } };
       }
     } else if (isRecord(v)) {
       for (const ik of Object.keys(v)) if (typeof v[ik] === 'string')
-        yield { field: `${k}.${ik}`, get: () => v[ik], set: x => { v[ik] = x; } };
+        yield { field: `${k}.${ik}`, get: () => v[ik], set: (x: string) => { v[ik] = x; } };
     }
   }
 }
 
-export function lintVault(vaultPath, repoRoot) {
+export function lintVault(vaultPath: string, repoRoot: string): { violations: Finding[]; warnings: Finding[]; ids: string[] } {
   const schema = loadSchema(repoRoot, { vaultPath });
   // Dangling-ref coverage = every declared edge field (backlink-forming + reference-only),
   // shared with the manifest's backlink builder via schema/frontmatter.schema.json.
   const edgeFields = [...schema.fields.edge_fields.backlink, ...schema.fields.edge_fields.reference_only];
-  const violations = [];
-  const add = (file, code, msg) => violations.push({ file, code, msg });
-  const warnings = [];
-  const warn = (file, code, msg) => warnings.push({ file, code, msg });
+  const violations: Finding[] = [];
+  const add = (file: string, code: string, msg: string) => violations.push({ file, code, msg });
+  const warnings: Finding[] = [];
+  const warn = (file: string, code: string, msg: string) => warnings.push({ file, code, msg });
   const files = walkEntries(vaultPath, {
-    onSkippedLink: file => warn(file, 'WARN_ENTRY_LINK_SKIPPED', 'skipped entry link: its target is outside the vault or cannot be resolved'),
+    onSkippedLink: (file: string) => warn(file, 'WARN_ENTRY_LINK_SKIPPED', 'skipped entry link: its target is outside the vault or cannot be resolved'),
   });
-  const ids = new Set(files.map(f => basename(f, '.md')));
+  const ids = new Set(files.map((f: string) => basename(f, '.md')));
   // The source blocklist (spec 32): a list that does not parse is a violation; a match is a warning.
-  let blocklist = [];
+  let blocklist: ReturnType<typeof loadBlocklist> = [];
   try { blocklist = loadBlocklist(vaultPath); } catch (e) {
     if (!(e instanceof Error)) throw e;
     add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', e.message);
   }
 
   // First pass: build id -> type map for cross-entry checks (e.g. synthesis note-coverage).
-  const idType = new Map();
+  const idType: Map<string, unknown> = new Map();
   for (const abs of files) {
     try {
       const e = readEntry(abs, { validateShapes: false });
@@ -131,8 +136,8 @@ export function lintVault(vaultPath, repoRoot) {
 
     let entry;
     try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); continue; }
-    const { folder, data } = entry;
-    if (!checkShapes(data, msg => add(abs, 'FIELD_SHAPE', msg))) continue;
+    const { folder, data }: { folder: string | undefined; data: Record<string, unknown> } = entry;
+    if (!checkShapes(data, (msg: string) => add(abs, 'FIELD_SHAPE', msg))) continue;
     if (folder === undefined) throw new Error('lintVault: expected an entry folder');
 
     for (const f of schema.fields.derived_forbidden) if (f in data) add(abs, 'STORED_DERIVED', `stored derived field: ${f}`);
@@ -226,7 +231,7 @@ export function lintVault(vaultPath, repoRoot) {
     // (no notes) is non-conforming unless it declares synthesis_basis: primary-rollup.
     // See AGENTS.md §2.5–2.6.
     if (data.type === 'synthesis' && Array.isArray(data.contributing_ids) && data.contributing_ids.length > 0 && data.synthesis_basis !== 'primary-rollup') {
-      const types = data.contributing_ids.map(r => idType.get(r)).filter(Boolean);
+      const types = data.contributing_ids.map((r: string) => idType.get(r)).filter(Boolean);
       const hasNote = types.includes('note');
       const hasSource = types.includes('source');
       if (hasSource && !hasNote)
@@ -236,7 +241,7 @@ export function lintVault(vaultPath, repoRoot) {
     // Monolithic-synthesis heuristic: large body + no note contributors + no primary-rollup
     // declaration is the empirical shape of a bypassed-distillation report. See AGENTS.md §2.6.
     if (data.type === 'synthesis' && data.synthesis_basis !== 'primary-rollup') {
-      const types = (Array.isArray(data.contributing_ids) ? data.contributing_ids : []).map(r => idType.get(r)).filter(Boolean);
+      const types = (Array.isArray(data.contributing_ids) ? data.contributing_ids : []).map((r: string) => idType.get(r)).filter(Boolean);
       const hasNote = types.includes('note');
       const words = (entry.body || '').split(/\s+/).filter(Boolean).length;
       if (!hasNote && words > MONOLITHIC_SYNTHESIS_WORDS)
@@ -246,7 +251,7 @@ export function lintVault(vaultPath, repoRoot) {
   return { violations, warnings, ids: [...ids] };
 }
 
-export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
+export function fixVault(vaultPath: string, repoRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
   const schema = loadSchema(repoRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   let fixed = 0;
@@ -255,7 +260,7 @@ export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
     try { raw = readFileSync(abs, 'utf8'); } catch { continue; } // lint reports the read failure
     const normalized = raw.replace(/^\uFEFF/, '').replace(/\r/g, '');
     let out = normalized;
-    let entry;
+    let entry: { data: Parameters<typeof serializeFrontmatter>[0]; body: string } | undefined;
     try { entry = readEntry(abs, { validateShapes: false }); } catch { }
     if (entry) {
       for (const slot of stringSlots(entry.data)) {
@@ -263,7 +268,7 @@ export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
         if (u !== null) slot.set(u);
       }
       // Opt-in: a topic rewrite changes meaning where the quote unwrap changes form (spec 24 D3).
-      if (topics && isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map(t => ownValue(aliases, t) ?? t))];
+      if (topics && isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map((t: unknown) => ownValue(aliases, t) ?? t))];
       const order = fieldOrder(schema, entry.data.type);
       out = serializeFrontmatter(entry.data, entry.body, order, { preserve: false });
     }
@@ -276,12 +281,12 @@ export function fixVault(vaultPath, repoRoot, { topics = false } = {}) {
   return { fixed };
 }
 
-export function lintAndReport(vaultPath, { check = false, now } = {}) {
+export function lintAndReport(vaultPath: string, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
   const { violations, warnings } = lintVault(vaultPath, REPO_ROOT);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
-  if (violations.some(v => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };
+  if (violations.some((v: Finding) => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {
-    const norm = m => { const { generated, ...rest } = m; return JSON.stringify(rest); };
+    const norm = (m: Readonly<Record<string, unknown>>) => { const { generated, ...rest } = m; return JSON.stringify(rest); };
     const fresh = norm(buildManifest(vaultPath, now));
     const mfPath = join(vaultPath, '.vault-manifest.json');
     assertInsideVault(vaultPath, mfPath);

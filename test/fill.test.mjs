@@ -12,7 +12,7 @@ import { readEntry } from '../bin/lib/fsutil.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { evidenceFor } from '../bin/lib/gate.mjs';
 import { sha256Tagged } from '../bin/lib/hash.ts';
-import { lintVault } from '../bin/lib/lintrules.mjs';
+import { lintVault } from '../bin/lib/lintrules.ts';
 
 const NOW = { now: '2026-06-12', ackDataEgress: true };
 const SENT = 'The fixture page says the flag reads <code>one</code> file &mdash; and it&rsquo;s stable. ';

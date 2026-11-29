@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT, put, tmpVault } from './helpers.mjs';
-import { lintVault } from '../bin/lib/lintrules.mjs';
+import { lintVault } from '../bin/lib/lintrules.ts';
 import { advise } from '../bin/lib/advise.mjs';
 
 const WARN = fileURLToPath(new URL('./fixtures/warn', import.meta.url));

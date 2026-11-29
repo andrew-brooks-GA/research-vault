@@ -13,7 +13,7 @@ import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { listStale } from '../bin/lib/stale.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { lintVault } from '../bin/lib/lintrules.mjs';
+import { lintVault } from '../bin/lib/lintrules.ts';
 import { lintAndReport } from '../bin/commands/lint.mjs';
 
 function freshVault() {
