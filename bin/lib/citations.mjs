@@ -6,7 +6,7 @@
 // Classify citations against the manifest's entries (checkCitations).
 // Stdlib-only, no parsing dependency.
 import { normalizeUrl } from './ids.ts';
-import { staleness } from './stale.mjs';
+import { staleness } from './stale.ts';
 
 // URLs stop at whitespace, closing paren/bracket/angle, and quotes — so the URL
 // inside [label](url) is captured cleanly. Trailing sentence punctuation and a stray

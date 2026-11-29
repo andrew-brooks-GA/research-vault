@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.mjs';
-import { staleness } from './stale.mjs';
+import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
 import { isInsideVault } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';

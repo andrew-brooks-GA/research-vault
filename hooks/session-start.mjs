@@ -11,7 +11,7 @@ import { escapePathControls } from '../bin/lib/containment.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { listStale } from '../bin/lib/stale.mjs';
+import { listStale } from '../bin/lib/stale.ts';
 import { findWorkspaces, reviewerHash, contentHash } from '../bin/lib/gate.mjs';
 import { runGit } from '../bin/lib/git.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.mjs';

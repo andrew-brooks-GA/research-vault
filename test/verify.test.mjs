@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.mjs';
 import { advise } from '../bin/lib/advise.mjs';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
-import { listStale } from '../bin/lib/stale.mjs';
+import { listStale } from '../bin/lib/stale.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { lintVault } from '../bin/lib/lintrules.mjs';

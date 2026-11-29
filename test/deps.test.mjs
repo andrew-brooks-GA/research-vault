@@ -37,7 +37,7 @@ test('source scan: every COUPLINGS literal is still in both files (spec 14)', ()
 // fails its row; there are no count floors, which would let one form die unseen.
 const SAMPLES = [
   ['.github/workflows/ci.yml', '      - run: npm run coverage', 'npm', 'npm:coverage'],
-  ['bin/commands/x.mjs', "import { listStale } from '../lib/stale.mjs';", 'import', 'bin/lib/stale.mjs'],
+  ['bin/commands/x.mjs', "import { listStale } from '../lib/stale.ts';", 'import', 'bin/lib/stale.ts'],
   ['bin/research-vault.mjs', "  init: () => import('./commands/init.mjs'),", 'import', 'bin/commands/init.mjs'],
   ['bin/lib/x.mjs', "import taxonomy from '../../schema/taxonomy.json' with { type: 'json' };", 'import', 'schema/taxonomy.json'],
   ['test/x.test.mjs', "import { build } from '../scripts/deps.ts';", 'tests', 'scripts/deps.ts'],
@@ -47,7 +47,7 @@ const SAMPLES = [
   ['bin/commands/x.mjs', "readFileSync(join(repoRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`))", 'reads', 'vault-template/meta/entry-skeletons/note.md'],
   ['hooks/hooks.json', '"${CLAUDE_PLUGIN_ROOT}/hooks/pre-web.mjs"', 'registers', 'hooks/pre-web.mjs'],
   ['.claude/settings.json', '"args": ["${CLAUDE_PROJECT_DIR}/scripts/deps.mjs", "--hook"]', 'documents', 'scripts/deps.mjs'],
-  ['docs/X.md', 'edit `bin/lib/stale.mjs` first', 'documents', 'bin/lib/stale.mjs'],
+  ['docs/X.md', 'edit `bin/lib/stale.ts` first', 'documents', 'bin/lib/stale.ts'],
   ['.github/workflows/ci.yml', '      - run: node scripts/check-encoding.mjs', 'documents', 'scripts/check-encoding.mjs'],
   ['docs/X.md', 'see [security](../SECURITY.md)', 'documents', 'SECURITY.md'],
   ['docs/X.md', 'the `LICENSE` file', 'documents', 'LICENSE'],

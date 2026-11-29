@@ -1,6 +1,6 @@
 import { resolveVault } from '../lib/resolve.ts';
 import { buildManifest } from '../lib/manifest.ts';
-import { listStale } from '../lib/stale.mjs';
+import { listStale } from '../lib/stale.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { join } from 'node:path';

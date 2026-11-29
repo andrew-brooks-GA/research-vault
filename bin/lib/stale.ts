@@ -3,26 +3,36 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from './schema.ts';
 import { buildManifest } from './manifest.ts';
 
+type StalenessEntry = { volatility?: unknown; last_verified?: unknown };
+type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refresh_after_days: number }>> } };
+type StaleResult = { reason: 'always re-check' | 'never verified' } | { ageDays: number };
+type StaleRow = { id: string; volatility: unknown } & StaleResult;
+type StaleOptions = {
+  repoRoot?: string | undefined;
+  now?: string | Date | undefined;
+  manifest?: { entries: readonly (StalenessEntry & { id: string })[] } | undefined;
+};
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
 // (with `reason` for always-re-check volatility or no confirming verification, `ageDays` otherwise).
-export function staleness(entry, schema, now) {
+export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: Date): StaleResult | false | null {
   const win = schema.taxonomy.volatility[String(entry.volatility)]?.refresh_after_days;
   if (win === undefined) return null;
   if (win === 0) return { reason: 'always re-check' };
   if (!entry.last_verified) return { reason: 'never verified' };
   // Verification dates are shape-checked only at the row level. Let Date coerce the value.
-  const verified = Reflect.construct(Date, [entry.last_verified]);
+  const verified: unknown = Reflect.construct(Date, [entry.last_verified]);
   if (!(verified instanceof Date)) throw new Error('staleness: expected a verification Date');
   const ageDays = (now.getTime() - verified.getTime()) / 86400000;
   return ageDays > win ? { ageDays: Math.round(ageDays) } : false;
 }
 
-export function listStale(vaultPath, opts = {}) {
+export function listStale(vaultPath: string, opts: StaleOptions = {}): StaleRow[] {
   const schema = loadSchema(opts.repoRoot || REPO_ROOT);
   const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
-  const out = [];
+  const out: StaleRow[] = [];
   for (const e of (opts.manifest || buildManifest(vaultPath, now)).entries) {
     const s = staleness(e, schema, now);
     if (s) out.push({ id: e.id, volatility: e.volatility, ...s });

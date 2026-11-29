@@ -4,7 +4,7 @@ import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, matchRows } from '../lib/manifest.ts';
 import { walkEntries, readEntry } from '../lib/fsutil.ts';
 import { resolveVault } from '../lib/resolve.ts';
-import { staleness } from '../lib/stale.mjs';
+import { staleness } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';

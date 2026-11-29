@@ -58,7 +58,7 @@ windows are over whatever `output` the gate allows, so a body still needs
 `--include-bodies --ack-data-egress`.
 
 `--fresh-only` drops entries with `status: superseded` and entries whose volatility window
-has passed (the `staleness` rule in `bin/lib/stale.mjs`; a volatility with no window in the
+has passed (the `staleness` rule in `bin/lib/stale.ts`; a volatility with no window in the
 taxonomy is not assessable and is kept). `--min-authority <tier>` drops sources whose `authority_tier` sits below the tier in
 the taxonomy's order (`primary`, `secondary`, `tertiary`); rows with no tier, and entries of other
 types such as questions and notes, pass.

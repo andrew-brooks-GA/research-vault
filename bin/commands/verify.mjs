@@ -5,7 +5,7 @@ import { walkEntries, readEntry, writeEntry } from '../lib/fsutil.ts';
 import { buildManifest, writeManifest, CONFIRMING_RESULTS } from '../lib/manifest.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { assertControlledValues } from '../lib/validate.ts';
-import { listStale } from '../lib/stale.mjs';
+import { listStale } from '../lib/stale.ts';
 import { readFileSync } from 'node:fs';
 import { checkQuotes } from '../lib/quotes.mjs';
 import { networkAllowed } from '../lib/fetchsource.ts';

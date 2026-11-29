@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { checkCitations, extractCitations } from './citations.mjs';
 import { buildManifest } from './manifest.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
-import { listStale } from './stale.mjs';
+import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
 import { SKIP_DIRS, expandFiles } from './files.ts';
 import { runGit } from './git.ts';

@@ -10,7 +10,7 @@ import { captureEntry } from '../bin/commands/capture.mjs';
 import { lintAndReport } from '../bin/commands/lint.mjs';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.mjs';
-import { listStale } from '../bin/lib/stale.mjs';
+import { listStale } from '../bin/lib/stale.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { appendUsage } from '../bin/lib/usagelog.ts';
 

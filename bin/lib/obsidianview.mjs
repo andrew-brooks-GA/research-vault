@@ -1,5 +1,5 @@
 import { FOLDER } from './indexview.ts';
-import { staleness } from './stale.mjs';
+import { staleness } from './stale.ts';
 import { markdownListText, markdownText, textValue, tryTextValue } from './escape.ts';
 import { isEntryId } from './ids.ts';
 import { CONTROLLED_FIELDS, isAllowedValue } from './validate.ts';

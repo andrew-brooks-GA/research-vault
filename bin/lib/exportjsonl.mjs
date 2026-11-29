@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { lastVerified } from './manifest.ts';
 import { loadSchema } from './schema.ts';
-import { staleness } from './stale.mjs';
+import { staleness } from './stale.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const int = (v, name) => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`); return n; };
