@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/obsidianview.mjs` becomes `bin/lib/obsidianview.ts`: types and import specifiers only. Its importer, its test and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/citations.mjs` becomes `bin/lib/citations.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow.
 - **Changed:** `bin/lib/citations.mjs` is rewritten in three places so that it can be typed, with no change in what it does: the two fence markers are read from the whole match, and the best candidate of a URL is chosen in one pass from the last row.
 - **Fixed:** in a code note of the Obsidian view, links with no symbol have a section of their own, `## (unattached)`, and no longer share one with a real symbol whose text is `(unattached)` (public issue #129, item 11). `bin/lib/obsidianview.mjs` is rewritten in eight places so that it can be typed, with no other change in the notes it writes.
