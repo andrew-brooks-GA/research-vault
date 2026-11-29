@@ -32,14 +32,18 @@ type ResolveOptions = {
   readConfig?: (() => unknown) | null | undefined;
   readProjectConfig?: (() => ProjectBinding | null | undefined) | null | undefined;
 };
-type VaultResolution = { path: string; source: 'flag' | 'project' | 'env' | 'config' | 'default' };
+// A project binding's path has passed the binding's checks.
+// For --vault, the environment, user config and OS default, the resolver checks only
+// for a non-empty string, so the brand records that the path came from the resolver.
+export type VaultRoot = string & { readonly vaultRootBrand: never };
+export type VaultResolution = { path: VaultRoot; source: 'flag' | 'project' | 'env' | 'config' | 'default' };
 
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUTSIDE_PROJECT_VAULT: 'ERR_OUTSIDE_PROJECT_VAULT' = 'ERR_OUTSIDE_PROJECT_VAULT';
 
 function pj(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
 
-function isVaultPath(value: unknown): value is string { return typeof value === 'string' && value !== ''; }
+function isVaultPath(value: unknown): value is VaultRoot { return typeof value === 'string' && value !== ''; }
 
 export function defaultVaultPath({ platform, home, env }: ConfigLocation): string {
   const p = pj(platform);
@@ -154,7 +158,7 @@ export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
 // A write that resolved through the user config or the OS default did not come from the
 // project the caller is standing in. Say where it went, so a capture run from the wrong
 // directory does not land silently in another vault.
-export function reportFallback({ path: vaultPath, source }: VaultResolution, stream: { write: (text: string) => void } = process.stderr): void {
+export function reportFallback({ path: vaultPath, source }: { path: string; source: VaultResolution['source'] }, stream: { write: (text: string) => void } = process.stderr): void {
   if (source !== 'config' && source !== 'default') return;
   const from = source === 'config' ? 'the user config' : 'the OS default';
   stream.write(`research-vault: no .research-vault.json found from the working directory; writing to ${vaultPath} (from ${from})\n`);
