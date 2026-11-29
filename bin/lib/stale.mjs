@@ -8,11 +8,14 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
 // (with `reason` for always-re-check volatility or no confirming verification, `ageDays` otherwise).
 export function staleness(entry, schema, now) {
-  const win = schema.taxonomy.volatility[entry.volatility]?.refresh_after_days;
+  const win = schema.taxonomy.volatility[String(entry.volatility)]?.refresh_after_days;
   if (win === undefined) return null;
   if (win === 0) return { reason: 'always re-check' };
   if (!entry.last_verified) return { reason: 'never verified' };
-  const ageDays = (now - new Date(entry.last_verified)) / 86400000;
+  // Verification dates are shape-checked only at the row level. Let Date coerce the value.
+  const verified = Reflect.construct(Date, [entry.last_verified]);
+  if (!(verified instanceof Date)) throw new Error('staleness: expected a verification Date');
+  const ageDays = (now.getTime() - verified.getTime()) / 86400000;
   return ageDays > win ? { ageDays: Math.round(ageDays) } : false;
 }
 
@@ -20,7 +23,7 @@ export function listStale(vaultPath, opts = {}) {
   const schema = loadSchema(opts.repoRoot || REPO_ROOT);
   const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
   const out = [];
-  for (const e of (opts.manifest || buildManifest(vaultPath)).entries) {
+  for (const e of (opts.manifest || buildManifest(vaultPath, now)).entries) {
     const s = staleness(e, schema, now);
     if (s) out.push({ id: e.id, volatility: e.volatility, ...s });
   }

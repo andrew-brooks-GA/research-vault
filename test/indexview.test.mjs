@@ -158,3 +158,36 @@ for (const [kind, id, row] of [
     assert.equal(folderIndex(manifest, 'source'), `# sources\n\n${row}\n`);
   });
 }
+
+test('compileVault accepts a Date, writes the index, and returns the entry count', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, 'sources'));
+  writeFileSync(join(vault, 'sources', 'source-id.md'), '---\ntitle: Plain title\ntype: source\n---\n');
+
+  assert.deepEqual(compileVault(vault, new Date('2026-01-02')), { entries: 1 });
+  assert.equal(readFileSync(join(vault, '_index', 'sources.md'), 'utf8'),
+    '# sources\n\n- source-id — Plain title [active] (verified never)\n');
+});
+
+test('compileVault refuses a string clock without changing any index file', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const indexDir = join(vault, '_index');
+  const index = join(indexDir, 'INDEX.md');
+  mkdirSync(indexDir);
+  writeFileSync(index, 'existing index\n');
+  const names = readdirSync(indexDir);
+
+  assert.throws(() => compileVault(vault, 'x'), { name: 'Error', message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(indexDir), names);
+  assert.equal(readFileSync(index, 'utf8'), 'existing index\n');
+});
+
+test('compileVault uses the manifest default when called without a Date', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+
+  assert.deepEqual(compileVault(vault), { entries: 0 });
+  assert.equal(readFileSync(join(vault, '_index', 'sources.md'), 'utf8'), '# sources\n');
+});

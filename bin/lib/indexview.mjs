@@ -25,8 +25,8 @@ export function folderIndex(manifest, type) {
 }
 export { FOLDER };
 
-export function compileVault(vaultPath) {
-  const m = buildManifest(vaultPath);
+export function compileVault(vaultPath, now) {
+  const m = buildManifest(vaultPath, now);
   const out = join(vaultPath, '_index');
   assertInsideVault(vaultPath, out);
   mkdirSync(out, { recursive: true });

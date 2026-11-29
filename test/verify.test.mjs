@@ -293,3 +293,55 @@ test('verify --stale text output: an entry id from a file name cannot add a line
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '2026-01-01-live 2026-01-09-fake slow 1d  volatile  always re-check\n');
 });
+
+test('listStale passes an unparseable day to manifest validation when it builds the manifest', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'source', '2026-01-01-a');
+  const entry = join(dir, 'sources', `${id}.md`);
+  const before = readFileSync(entry);
+
+  assert.throws(() => listStale(dir, { now: 'tomorrow' }),
+    { name: 'Error', message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), ['sources', join('sources', '2026-01-01-a.md')]);
+  assert.deepEqual(readFileSync(entry), before);
+});
+
+test('listStale uses a supplied manifest without building one for an unparseable day', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifest = { entries: [{ id: 'in-memory', volatility: 'volatile', last_verified: '2026-01-01' }] };
+
+  assert.deepEqual(listStale(dir, { now: 'tomorrow', manifest }),
+    [{ id: 'in-memory', volatility: 'volatile', reason: 'always re-check' }]);
+});
+
+test('listStale returns the same stale row for a day string and a Date', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-a');
+  const day = '2027-01-02';
+  const expected = [{ id: '2026-01-01-a', volatility: 'slow', ageDays: 366 }];
+
+  assert.deepEqual(listStale(dir, { now: day }), expected);
+  assert.deepEqual(listStale(dir, { now: new Date(day) }), expected);
+});
+
+test('listStale looks up an array volatility by its coerced property key', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-a', { volatility: ['slow'] });
+
+  assert.deepEqual(listStale(dir, { now: '2027-01-02' }),
+    [{ id: '2026-01-01-a', volatility: ['slow'], ageDays: 366 }]);
+});
+
+test('listStale treats a true verification date as one millisecond after the epoch', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '1970-01-01-a', { verifications: [{ date: true, result: 'confirmed' }] });
+
+  assert.deepEqual(listStale(dir, { now: new Date('1971-01-01T00:00:00.001Z') }), []);
+  assert.deepEqual(listStale(dir, { now: new Date('1971-01-01T00:00:00.002Z') }),
+    [{ id: '1970-01-01-a', volatility: 'slow', ageDays: 365 }]);
+});
