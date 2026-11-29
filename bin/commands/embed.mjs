@@ -4,7 +4,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { buildExport } from '../lib/exportjsonl.mjs';
 import { buildManifest } from '../lib/manifest.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
-import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.mjs';
+import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';
 import { assertInsideVault } from '../lib/containment.ts';
 
 const BATCH = 64;

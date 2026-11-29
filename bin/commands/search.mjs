@@ -8,7 +8,7 @@ import { staleness } from '../lib/stale.mjs';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
-import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.mjs';
+import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.ts';
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

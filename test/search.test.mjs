@@ -17,7 +17,7 @@ import { run as embedRun } from '../bin/commands/embed.mjs';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
-import { INDEX } from '../bin/lib/embed.mjs';
+import { INDEX } from '../bin/lib/embed.ts';
 import { fieldOrder } from '../bin/lib/schema.ts';
 import { readUsage } from '../bin/lib/usagelog.ts';
 import { mkdirSync } from 'node:fs';

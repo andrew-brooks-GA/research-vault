@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/embed.mjs` becomes `bin/lib/embed.ts`: types and import specifiers only. The `embed` and `search` commands, their tests and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `embeddingGate` of `bin/lib/embed.mjs` takes its refusal from one function and its yes from another, neither exported, in the same order with the same lines. Nothing changes when `embed` or `search --semantic` is refused or allowed.
 - **Changed (spec 56, stage 6):** `resolveVault` returns its path as `VaultRoot`, a type only `bin/lib/resolve.ts` grants, through the one check every route passes; types only. `test/vault-root-type.test.mjs` fails on a second way to grant the type written in another file.
 - **Fixed (R-38, S-35):** a request to the embedding endpoint is given up after 120 seconds and a response over 64 MiB is refused; vectors must be non-empty lists of finite numbers of one length, in a response and in a stored index. `search --semantic` checks the whole index before sending the query and refuses with `run embed again` when the index is not usable, was built for another endpoint or model, or has another dimension count; `--json` prints a chunk's `index`, `start`, `end` and `total` only. `embed` writes the index atomically, so a failed run leaves the previous index in place.

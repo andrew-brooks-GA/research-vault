@@ -10,21 +10,48 @@ import { loadProjectConfig } from './projectconfig.ts';
 import { loadSchema } from './schema.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
+type EmbeddingConfig = NonNullable<NonNullable<ReturnType<typeof loadProjectConfig>>['config']['embedding']>;
+type EmbeddingDestination =
+  | { display?: undefined; refusal: string; url?: undefined }
+  | { display: string; refusal: string; url?: undefined }
+  | { display: string; refusal?: undefined; url: string };
+type RequestError = Error & { code: typeof EMBEDDING_REQUEST_FAILED };
+type RequestHeaders = { 'Content-Type': string; Authorization?: string };
+type EmbeddingRequest = { method: 'POST'; headers: RequestHeaders; body: string; redirect: 'error'; signal: AbortSignal };
+type EmbeddingResponse = {
+  ok?: boolean;
+  status?: unknown;
+  body?: ReadableStream<unknown> | null;
+  bodyUsed?: boolean;
+  headers?: Pick<Headers, 'get'> | null;
+};
+type FetchResult = EmbeddingResponse | null | undefined;
+type EmbeddingFetch = (url: string, init: EmbeddingRequest) => FetchResult | PromiseLike<FetchResult>;
+type EmbedOptions = { fetch?: EmbeddingFetch | undefined; timeoutMs?: number | undefined; maxBytes?: number | undefined };
+type Cancelable = { cancel?: () => Promise<void> };
+type CheckDeadline = () => void;
+type IndexHeader = Record<string, unknown> & { url: string; model: string | null; dimensions: number };
+type IndexChunk = Record<string, unknown> & { index: number; start: number; end: number; total: number };
+type IndexRow = Record<string, unknown> & { id: string; chunk: IndexChunk; vector: number[] };
+type EmbeddingIndex = { header: IndexHeader; rows: IndexRow[] };
+type GateArgs = { cwd?: string | null | undefined; 'ack-data-egress'?: unknown };
+type GateResult = { cfg: EmbeddingConfig; display: string | undefined };
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export const INDEX = join('_index', 'embeddings.jsonl');
-export const EMBEDDING_REQUEST_FAILED = 'EMBEDDING_REQUEST_FAILED';
-export const EMBEDDING_INDEX_INVALID = 'EMBEDDING_INDEX_INVALID';
-export const EMBEDDING_TIMEOUT_MS = 120000;
+export const INDEX: string = join('_index', 'embeddings.jsonl');
+export const EMBEDDING_REQUEST_FAILED: 'EMBEDDING_REQUEST_FAILED' = 'EMBEDDING_REQUEST_FAILED';
+export const EMBEDDING_INDEX_INVALID: 'EMBEDDING_INDEX_INVALID' = 'EMBEDDING_INDEX_INVALID';
+export const EMBEDDING_TIMEOUT_MS: number = 120000;
 const MIB = 1024 * 1024;
-export const EMBEDDING_MAX_BYTES = 64 * MIB;
+export const EMBEDDING_MAX_BYTES: number = 64 * MIB;
 
-export function parseUrl(address) {
+export function parseUrl(address: string | undefined): URL | null {
   if (address === undefined) return null;
   try { return new URL(address); } catch { return null; }
 }
 
-export function embeddingDestination(address) {
+export function embeddingDestination(address: string): EmbeddingDestination {
   const url = parseUrl(address);
   if (!url || !['http:', 'https:'].includes(url.protocol)) return { refusal: 'embedding endpoint must be an http or https URL' };
 
@@ -46,24 +73,24 @@ export function embeddingDestination(address) {
   return { display, url: url.href };
 }
 
-function requestError(message) {
+function requestError(message: string): RequestError {
   return Object.assign(new Error(message), { code: EMBEDDING_REQUEST_FAILED });
 }
 
-export function invalidVectorError() {
+export function invalidVectorError(): RequestError {
   return requestError('embedding endpoint returned an invalid vector');
 }
 
-function isVector(value) {
+function isVector(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(Number.isFinite);
 }
 
-function cancelBody(body) {
+function cancelBody(body: Cancelable | null | undefined): void {
   void body?.cancel?.().catch(() => {});
 }
 
-async function fetchResponse(fetch, url, init, checkDeadline) {
-  let res;
+async function fetchResponse(fetch: EmbeddingFetch, url: string, init: EmbeddingRequest, checkDeadline: CheckDeadline): Promise<FetchResult> {
+  let res: FetchResult;
   try {
     res = await fetch(url, init);
   } catch {
@@ -74,7 +101,7 @@ async function fetchResponse(fetch, url, init, checkDeadline) {
   return res;
 }
 
-async function readBody(reader, maxBytes, checkDeadline) {
+async function readBody(reader: ReadableStreamDefaultReader<unknown>, maxBytes: number, checkDeadline: CheckDeadline): Promise<string> {
   let bytes = Buffer.alloc(0);
   let size = 0;
   let reads = 0;
@@ -104,11 +131,11 @@ async function readBody(reader, maxBytes, checkDeadline) {
   }
 }
 
-function sizeError(maxBytes) {
+function sizeError(maxBytes: number): RequestError {
   return requestError(`embedding endpoint response is larger than ${maxBytes / MIB} MiB`);
 }
 
-async function readResponse(res, maxBytes, deadline, checkDeadline) {
+async function readResponse(res: EmbeddingResponse, maxBytes: number, deadline: Promise<never>, checkDeadline: CheckDeadline): Promise<string> {
   const stream = res.body;
   if (!stream || typeof stream.getReader !== 'function' || stream.locked || res.bodyUsed) {
     throw requestError('embedding endpoint request failed');
@@ -128,10 +155,10 @@ async function readResponse(res, maxBytes, deadline, checkDeadline) {
   }
 }
 
-export async function embedTexts(cfg, texts, { fetch = globalThis.fetch, timeoutMs = EMBEDDING_TIMEOUT_MS, maxBytes = EMBEDDING_MAX_BYTES } = {}) {
+export async function embedTexts(cfg: { url: string; model?: string | undefined }, texts: readonly string[], { fetch = globalThis.fetch, timeoutMs = EMBEDDING_TIMEOUT_MS, maxBytes = EMBEDDING_MAX_BYTES }: EmbedOptions = {}): Promise<number[][]> {
   const { url, refusal } = embeddingDestination(cfg.url);
   if (refusal !== undefined) throw new Error(refusal);
-  const headers = { 'Content-Type': 'application/json' };
+  const headers: RequestHeaders = { 'Content-Type': 'application/json' };
   if (process.env.RESEARCH_VAULT_EMBED_KEY) headers.Authorization = `Bearer ${process.env.RESEARCH_VAULT_EMBED_KEY}`;
   const body = JSON.stringify({ input: texts, model: cfg.model });
   const controller = new AbortController();
@@ -143,8 +170,8 @@ export async function embedTexts(cfg, texts, { fetch = globalThis.fetch, timeout
       throw timeoutError();
     }
   };
-  let timer;
-  const deadline = new Promise((_resolve, reject) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(timeoutError());
       controller.abort();
@@ -170,7 +197,7 @@ export async function embedTexts(cfg, texts, { fetch = globalThis.fetch, timeout
   }
   const data = isRecord(json) ? json.data : undefined;
   let vectors = isRecord(json) ? json.embeddings : undefined;
-  if (data != null) vectors = Array.isArray(data) ? data.map(d => isRecord(d) ? d.embedding : undefined) : null;
+  if (data != null) vectors = Array.isArray(data) ? data.map((d: unknown) => isRecord(d) ? d.embedding : undefined) : null;
   if (!Array.isArray(vectors)) throw requestError(`embedding endpoint returned no vectors for ${texts.length} texts`);
   if (vectors.length !== texts.length) throw requestError(`embedding endpoint returned ${vectors.length} vectors for ${texts.length} texts`);
   if (!vectors.every(isVector)) throw invalidVectorError();
@@ -179,7 +206,7 @@ export async function embedTexts(cfg, texts, { fetch = globalThis.fetch, timeout
   return vectors;
 }
 
-export function cosine(a, b) {
+export function cosine(a: readonly number[], b: readonly number[]): number {
   if (a.length !== b.length) throw new Error('cosine: vectors differ in length');
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) {
@@ -190,45 +217,45 @@ export function cosine(a, b) {
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
-function isNonNegativeInteger(value) {
+function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isIndexHeader(value) {
+function isIndexHeader(value: unknown): value is IndexHeader {
   return isRecord(value) && typeof value.url === 'string' && (typeof value.model === 'string' || value.model === null)
     && isNonNegativeInteger(value.dimensions);
 }
 
-function isIndexRow(value, dimensions) {
+function isIndexRow(value: unknown, dimensions: number): value is IndexRow {
   return isRecord(value) && typeof value.id === 'string' && isRecord(value.chunk) && isNonNegativeInteger(value.chunk.index)
     && isNonNegativeInteger(value.chunk.start) && isNonNegativeInteger(value.chunk.end) && isNonNegativeInteger(value.chunk.total)
     && isVector(value.vector) && value.vector.length === dimensions;
 }
 
-export function readIndex(vaultPath) {
+export function readIndex(vaultPath: string): EmbeddingIndex | null {
   const path = join(vaultPath, INDEX);
   if (!existsSync(path)) return null;
   try {
     const [header, ...rows] = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean).map(parseJson);
-    if (isIndexHeader(header) && rows.every(row => isIndexRow(row, header.dimensions))) return { header, rows };
+    if (isIndexHeader(header) && rows.every((row: unknown): row is IndexRow => isIndexRow(row, header.dimensions))) return { header, rows };
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return null;
   }
   throw Object.assign(new Error('embedding index is not usable; run embed again'), { code: EMBEDDING_INDEX_INVALID });
 }
 
-function egressRefusal(args, display, refusal) {
+function egressRefusal(args: GateArgs, display: string | undefined, refusal: string | undefined): string | null {
   if (!networkAllowed()) return `set RESEARCH_VAULT_ALLOW_NETWORK=1 to send text to ${display}`;
   if (!args['ack-data-egress']) return `--ack-data-egress is required (the text leaves this process for ${display})`;
   return refusal || null;
 }
 
-function isAcknowledged(cfg, refusal) {
+function isAcknowledged(cfg: EmbeddingConfig, refusal: string | null): boolean {
   return refusal === null;
 }
 
 // Check before resolving the vault and collecting text. embedTexts checks again at the request.
-export function embeddingGate(name, args) {
+export function embeddingGate(name: string, args: GateArgs): GateResult | null {
   const cfg = loadProjectConfig(args.cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.embedding;
   if (!cfg) { process.stderr.write(`${name} refused: no embedding endpoint in .research-vault.json\n`); return null; }
   const { display, refusal: destinationRefusal } = embeddingDestination(cfg.url);
