@@ -1,97 +1,4 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { runGit } from '../bin/lib/git.ts';
-
-const root = fileURLToPath(new URL('../', import.meta.url));
-const embeddingModule = 'bin/lib/embed.ts';
-const commentsAndStrings = /\/\*[^]*?\*\/|\/\/[^\n]*|'(?:\\[^]|[^'\\\n])*'|"(?:\\[^]|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`/g;
-const declaration = /(?:export\b|import\b(?!\s*\()|(?:type|interface|(?:async\s+)?function|const|let|var|class|enum|namespace)\s+[\w$])/;
-const egressNames = /(?<![\w$])(?:AcknowledgedEgress|GateResult|embeddingGate)(?![\w$])/;
-const embedTextsType = /(?<![\w$])typeof\s+(?:(?:import\s*\(\s*\)|[\w$]+)\s*\.\s*)*embedTexts(?![\w$])/;
-const egressTypes = `(?:${egressNames.source}|${embedTextsType.source})`;
-const predicate = new RegExp(String.raw`(?::|=>)\s*(?:asserts\s+)?[\w$]+\s+is\b(?:(?!\n\s*${declaration.source})[^{};=])*?${egressTypes}`, 'g');
-const rename = new RegExp(String.raw`\b(?:import|export)\s*(?:type\b\s*)?(?:[\w$]+\s*,\s*)?\{[^{}]*(${egressNames.source}|(?<![\w$])embedTexts)\s+as\s+(?!\1(?![\w$]))[\w$]+`);
-let trackedFiles;
-
-function trackedTypeScriptFiles() {
-  trackedFiles ??= runGit(['ls-files', '-z', '--', '*.ts'], { processCwd: root })
-    .split('\0').filter((file) => file.endsWith('.ts'));
-  assert.ok(trackedFiles.includes(embeddingModule), 'The embedding module is missing from the tracked TypeScript files');
-  return trackedFiles;
-}
-
-function readSource(file) {
-  return readFileSync(join(root, file), 'utf8');
-}
-
-function readCode(source) {
-  return source.replace(commentsAndStrings, (text) => text.replace(/[^\n]/g, ' '));
-}
-
-function acknowledgedEgressPredicates(source) {
-  return [...readCode(source).matchAll(predicate)];
-}
-
-function aliasesAcknowledgedEgress(source) {
-  const aliases = /\btype\s+[\w$]+\s*([<=])/g;
-  // A blank key can be a quoted property name masked by readCode.
-  const property = /(?<=[{,;\n])[ \t]*(?:readonly\s+)?(?:[\w$]+|\[[\w$.]+\])?\s*\??\s*:/;
-  const method = /(?<=[{,;\n])[ \t]*(?!import\b)[\w$]+\s*\??\s*(?=(?:<[^;{}()]*>\s*)?\()/;
-  const tokens = new RegExp(String.raw`(${property.source})|(${method.source})|=>|[()[\]{}<>,;=]|(${egressTypes})|^[ \t]*${declaration.source}`, 'gm');
-  for (const alias of source.matchAll(aliases)) {
-    let inRightSide = alias[1] === '=';
-    let open = inRightSide ? '' : '<';
-    tokens.lastIndex = alias.index + alias[0].length;
-    // A colon on the stack marks an object brace whose current member is a property annotation.
-    for (const [token, propertyHeader, methodHeader, egressType] of source.matchAll(tokens)) {
-      if (egressType) {
-        if (!inRightSide || !open.includes(':')) return true;
-      } else if (propertyHeader && open.endsWith('{')) open = open.slice(0, -1) + ':';
-      else if ('([{<'.includes(token)) open += token;
-      else if (open && ')]}>'.includes(token)) open = open.slice(0, -1);
-      else if (open.endsWith(':') && (methodHeader || ',;'.includes(token))) open = open.slice(0, -1) + '{';
-      else if (!open && token === '=' && !inRightSide) inRightSide = true;
-      else if (!open && token !== '=>') break;
-    }
-  }
-  return false;
-}
-
-const scans = {
-  predicate: (source) => acknowledgedEgressPredicates(source).length > 0,
-  alias: (source) => aliasesAcknowledgedEgress(readCode(source)),
-  rename: (source) => rename.test(readCode(source)),
-  assertion: (source) => /\bas\s+AcknowledgedEgress\b/.test(readCode(source)),
-  brand: (source) => source.includes('acknowledgedEgressBrand'),
-};
-
-// Source-scan guard: confines written AcknowledgedEgress predicates, aliases, renames,
-// as assertions and brand text in tracked TypeScript. npm run lint rejects angle-bracket
-// assertions. The scan follows names. Generic predicates, overloads, array covariance, and
-// indexed access or `typeof` through any value, function or container carrying the type
-// escape it. Review covers the remaining forms, including spread copies that retain the
-// object brand after changing the url.
-for (const [name, scan] of Object.entries(scans)) {
-  const scope = name === 'assertion' ? 'in tracked TypeScript' : 'outside the embedding module';
-  test(`source scan: no AcknowledgedEgress ${name} ${scope}`, { timeout: 10000 }, () => {
-    const findings = trackedTypeScriptFiles().filter((file) =>
-      (name === 'assertion' || file !== embeddingModule) && scan(readSource(file)));
-    assert.deepEqual(findings, [], `AcknowledgedEgress ${name} found ${scope}`);
-  });
-}
-
-test('source scan: the embedding module has exactly one AcknowledgedEgress predicate', { timeout: 10000 }, () => {
-  assert.equal(acknowledgedEgressPredicates(readSource(embeddingModule)).length, 1);
-});
-
-test('source scan: the embedding module keeps its AcknowledgedEgress predicate private', { timeout: 10000 }, () => {
-  const source = readCode(readSource(embeddingModule));
-  assert.match(source, /\bfunction\s+isAcknowledged\s*\([^)]*\)\s*:\s*cfg\s+is\s+AcknowledgedEgress\b/);
-  assert.doesNotMatch(source, /\bexport\s+(?:default\s+)?(?:async\s+)?function\s+isAcknowledged\b|\bexport\s*(?:\{[^}]*\bisAcknowledged\b|default\s+isAcknowledged\b)/);
-});
+import { guardType, typeQualifier } from './guard-type-helper.mjs';
 
 // Split fixture imports so the dependency scan does not count them as test-file imports.
 const embedTextsImport = 'import { embedTexts } from ' + '"./embed.ts";';
@@ -133,9 +40,21 @@ const fixtures = [
   ['ignores predicates and assertions in strings', 'const text = ": x is AcknowledgedEgress; value as AcknowledgedEgress";', null],
 ];
 
-for (const [name, source, expected] of fixtures) {
-  test(`AcknowledgedEgress scan ${name}`, () => {
-    const findings = Object.entries(scans).filter(([, scan]) => scan(source)).map(([name]) => name);
-    assert.deepEqual(findings, expected === null ? [] : [expected]);
-  });
-}
+// Source-scan guard: confines written AcknowledgedEgress predicates, aliases, renames,
+// as assertions and brand text in tracked TypeScript. npm run lint rejects angle-bracket
+// assertions. The scan follows names. Generic predicates, overloads, array covariance, and
+// indexed access or `typeof` through any value, function or container carrying the type
+// escape it. Review covers the remaining forms, including spread copies that retain the
+// object brand after changing the url.
+const egressNames = /(?<![\w$])(?:AcknowledgedEgress|GateResult|embeddingGate)(?![\w$])/;
+const embedTextsType = new RegExp(String.raw`(?<![\w$])typeof\s+${typeQualifier.source}embedTexts(?![\w$])`);
+guardType({
+  ownerFile: 'bin/lib/embed.ts',
+  ownerName: 'embedding module',
+  typeName: 'AcknowledgedEgress',
+  watchedTypes: new RegExp(`(?:${egressNames.source}|${embedTextsType.source})`),
+  watchedRenames: new RegExp(String.raw`${egressNames.source}|(?<![\w$])embedTexts`),
+  brand: 'acknowledgedEgressBrand',
+  privatePredicate: 'isAcknowledged',
+  predicateSignature: /\bfunction\s+isAcknowledged\s*\([^)]*\)\s*:\s*cfg\s+is\s+AcknowledgedEgress\b/,
+}, fixtures);
