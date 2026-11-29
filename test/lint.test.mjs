@@ -146,6 +146,15 @@ test('clean fixture vault passes', () => {
   assert.equal(violations.length, 0);
 });
 
+test('lintVault reports an unreadable domain item and leaves the ordinary entry clean', t => {
+  const { vault, path } = damagedVault(t);
+  const raw = readFileSync(path, 'utf8').replace(/^domain:.*$/m, 'domain:\n  - toString: 1');
+  writeFileSync(path, raw);
+  const { violations, warnings } = lintVault(vault, REPO_ROOT);
+  assert.deepEqual(violations, [{ file: path, code: 'ENUM_DOMAIN', msg: 'unknown domain: (unreadable value)' }]);
+  assert.deepEqual(warnings, []);
+});
+
 test('detects stored derived field, bad stage, dangling ref', () => {
   const { violations } = lintVault(BAD, REPO_ROOT);
   const codes = violations.map(v => v.code);

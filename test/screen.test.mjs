@@ -40,3 +40,18 @@ test('screenText cuts a value longer than the limit by code points and ends it w
   ['x'.repeat(301), undefined, `${'x'.repeat(299)}\u2026`],
   ['\u{1F600}\u{1F600}\u{1F600}\u{1F600}', 3, '\u{1F600}\u{1F600}\u2026'],
 ]));
+
+for (const [description, value] of [
+  ['a map with a non-callable toString', { toString: 1 }],
+  ['a map with no prototype', Object.create(null)],
+  ['a map with a throwing toString', { toString() { throw new Error('cannot coerce'); } }],
+]) {
+  test(`screenText screens the unreadable value label for ${description}`, () => {
+    assert.equal(screenText(value), '(unreadable value)');
+    assert.equal(screenText(value, 5), '(unr\u2026');
+  });
+}
+
+test('screenText keeps the descriptive text of a Symbol', () => {
+  assert.equal(screenText(Symbol('s')), 'Symbol(s)');
+});
