@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildManifest, lastVerified, writeManifest, danglingEdges, matchRows } from '../bin/lib/manifest.ts';
+import { buildManifest, lastVerified, writeManifest, writeFolderManifest, danglingEdges, matchRows } from '../bin/lib/manifest.ts';
 import { traverse } from '../bin/lib/graph.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
@@ -18,6 +18,32 @@ test('builds one row per entry with last_verified derived', () => {
   assert.equal(a.type, 'source');
   assert.equal(a.last_verified, '2026-01-01');
   assert.equal(a.source_url, 'https://example.com/a');
+});
+
+test('writeFolderManifest writes the ids from two entries in a plain folder', t => {
+  const dir = tmpVault('rv-folder-manifest-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-a');
+  put(dir, 'note', '2026-01-02-b');
+  writeFolderManifest(dir, buildManifest(dir));
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.entries.map(e => e.id), ['2026-01-01-a', '2026-01-02-b']);
+});
+
+test('writeFolderManifest refuses a manifest symlink to a file outside the folder', t => {
+  const root = tmpVault('rv-folder-manifest-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'packet');
+  const outside = join(root, 'outside.json');
+  const manifest = join(dir, '.vault-manifest.json');
+  mkdirSync(dir);
+  writeFileSync(outside, 'outside bytes\r\n');
+  symlinkSync(outside, manifest);
+  const before = readFileSync(outside);
+  assert.throws(() => writeFolderManifest(dir, { entries: [] }), { code: 'VAULT_PATH_OUTSIDE' });
+  assert.deepEqual(readFileSync(outside), before);
+  assert.equal(readlinkSync(manifest), outside);
+  assert.deepEqual(readdirSync(dir), ['.vault-manifest.json']);
 });
 
 test('buildManifest uses the supplied UTC day for generated', t => {

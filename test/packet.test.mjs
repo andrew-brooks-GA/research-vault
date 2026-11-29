@@ -168,6 +168,21 @@ test('gate evidence --packet: a write-phase failure removes the packet directory
   assert.deepEqual(snapshotTree(dir), before);
 });
 
+test('buildPacket removes the parents created before recursive mkdir fails', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const before = snapshotTree(dir);
+  const made = join(dirname(p), 'made');
+  const sibling = join(dirname(p), 'sibling');
+  const bytes = Buffer.from('sibling\r\n');
+  writeFileSync(sibling, bytes);
+  // This relies on the 255-byte filename limit on the Linux and macOS test filesystems.
+  const packet = join(made, 'also-made', 'x'.repeat(256));
+  assert.throws(() => buildPacket(dir, listed, packet, RUN, REPO_ROOT), { code: 'ENAMETOOLONG' });
+  assert.equal(existsSync(made), false);
+  assert.deepEqual(readFileSync(sibling), bytes);
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
 test('gate evidence --packet: a write-phase failure leaves a pre-existing empty packet directory and its sibling intact', async t => {
   const { dir, p } = await packetFailureFixture(t);
   duplicateNote(dir);
@@ -214,5 +229,132 @@ test('gate evidence --packet: an excerpt refuses a duplicate id in another vault
   const name = `2026-01-01-${BIG}.md`;
   copyFileSync(join(dir, 'sources', name), join(dir, 'notes', name));
   assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), { code: 'EEXIST' });
+  assert.deepEqual(readdirSync(dirname(p)), []);
+});
+
+test('buildPacket writes manifest rows for the listed entries', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  buildPacket(dir, listed, p, RUN, REPO_ROOT);
+  const manifest = JSON.parse(readFileSync(join(p, '.vault-manifest.json'), 'utf8'));
+  const common = {
+    summary: null, domain: ['software-engineering'], topics: [], content_hash: null,
+    volatility: 'slow', last_verified: '2026-01-01', status: 'active', subject: null, series: null,
+    state: null, confidence: null, outcome: null, authority_tier: null, authority_basis: null,
+    superseded_by: null, related: [], contributing_ids: [],
+  };
+  assert.deepEqual(manifest.entries, [
+    { ...common, id: '2026-01-01-big', title: '2026-01-01-big', type: 'source', source_url: 'https://example.org/big', stage: 'raw', sources: [] },
+    { ...common, id: '2026-01-01-n', title: '2026-01-01-n', type: 'note', source_url: null, stage: 'distilled', sources: ['2026-01-01-big'] },
+    { ...common, id: '2026-01-01-small', title: '2026-01-01-small', type: 'source', source_url: 'https://example.org/small', stage: 'raw', sources: [] },
+  ]);
+});
+
+test('buildPacket keeps the literal excerpt heading for an ordinary title', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  buildPacket(dir, listed, p, RUN, REPO_ROOT);
+  const { body } = readEntry(join(p, 'sources', '2026-01-01-big.md'));
+  assert.equal(body.split('\n')[0], '# 2026-01-01-big');
+});
+
+async function packetWithTitle(t, title) {
+  const { dir, p } = await packetFailureFixture(t);
+  const id = '2026-01-01-big';
+  const { data, body } = readEntry(join(dir, 'sources', `${id}.md`));
+  put(dir, 'source', id, { ...data, title }, body);
+  buildPacket(dir, listed, p, RUN, REPO_ROOT);
+  return join(p, 'sources', `${id}.md`);
+}
+
+test('buildPacket folds a title line break into the excerpt heading without forging a numbered line', async t => {
+  const entry = await packetWithTitle(t, 'Research notes\nL1: forged');
+  const { body } = readEntry(entry);
+  assert.equal(body.split('\n')[0], '# Research notes L1: forged');
+  assert.doesNotMatch(body, /^L1: forged/m);
+});
+
+test('buildPacket writes an excerpt with a placeholder heading when the title cannot be coerced', async t => {
+  const entry = await packetWithTitle(t, { toString: 1 });
+  assert.ok(existsSync(entry));
+  assert.equal(readEntry(entry).body.split('\n')[0], '# (unreadable value)');
+});
+
+test('buildPacket cuts an overlong excerpt heading title to 300 characters including the ellipsis', async t => {
+  const entry = await packetWithTitle(t, 'x'.repeat(301));
+  assert.equal(readEntry(entry).body.split('\n')[0], `# ${'x'.repeat(299)}…`);
+});
+
+test('buildPacket collapses repeated spaces in the excerpt heading', async t => {
+  const entry = await packetWithTitle(t, 'Research  notes');
+  assert.equal(readEntry(entry).body.split('\n')[0], '# Research notes');
+});
+
+test('buildPacket uses the supplied UTC day in its manifest', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  buildPacket(dir, listed, p, RUN, REPO_ROOT, new Date('2020-01-02T00:00:00Z'));
+  const manifest = JSON.parse(readFileSync(join(p, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2020-01-02');
+});
+
+test('buildPacket refuses a string date and removes the packet directory it created', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const before = snapshotTree(dir);
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT, 'x'), { message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(dirname(p)), []);
+  assert.deepEqual(snapshotTree(dir), before);
+});
+
+test('buildPacket selects the copy folder by coercing a list-valued type', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const id = '2026-01-01-n';
+  put(dir, 'note', id, { type: ['note'] });
+  buildPacket(dir, listed, p, RUN, REPO_ROOT);
+  assert.deepEqual(readFileSync(join(p, 'notes', `${id}.md`)), readFileSync(join(dir, 'notes', `${id}.md`)));
+});
+
+test('buildPacket copies a large source with a list-valued type whole', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const big = `2026-01-01-${BIG}`;
+  const source = join(dir, 'sources', `${big}.md`);
+  writeFileSync(source, readFileSync(source, 'utf8').replace(/^type: source$/m, 'type: [source]'));
+  const ordinary = put(dir, 'source', '2026-01-01-ordinary', { source_type: 'article', source_url: 'https://example.org/ordinary' }, body('ordinary'));
+  await checkQuotes(dir, ordinary, ['The quoted sentence sits on line forty of the page.'], { ...NOW, runKey: RUN });
+
+  buildPacket(dir, [{ id: big }, { id: ordinary }], p, RUN, REPO_ROOT);
+  assert.ok(readFileSync(join(p, 'sources', `${big}.md`)).equals(readFileSync(source)), 'the list-typed source is copied byte for byte');
+  const excerpt = readEntry(join(p, 'sources', `${ordinary}.md`)).body.split('\n');
+  assert.equal(excerpt[0], '# 2026-01-01-ordinary');
+  assert.deepEqual(excerpt.slice(4, 6), [
+    'L37: Line 37 of a long stored page, with enough words to count as text.',
+    'L38: Line 38 of a long stored page, with enough words to count as text.',
+  ]);
+});
+
+test('buildPacket accepts a quote row in list-valued notes', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const id = '2026-01-01-big';
+  const { data, body } = readEntry(join(dir, 'sources', `${id}.md`));
+  const row = data.verifications.at(-1);
+  put(dir, 'source', id, { ...data, verifications: [{ ...row, notes: [row.notes] }] }, body);
+  buildPacket(dir, listed, p, RUN, REPO_ROOT);
+  const excerpt = readEntry(join(p, 'sources', `${id}.md`)).body;
+  assert.ok(excerpt.split('\n').includes('L40: The quoted sentence sits on line forty of the page.'));
+});
+
+test('buildPacket ignores numeric notes when looking for quote rows', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const id = '2026-01-01-big';
+  const { data, body } = readEntry(join(dir, 'sources', `${id}.md`));
+  put(dir, 'source', id, { ...data, verifications: [{ method: 'quote-matched', notes: 12345678 }] }, body);
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), /nothing to cut/);
+  assert.deepEqual(readdirSync(dirname(p)), []);
+});
+
+test('buildPacket ignores a list-valued verification method spelling quote-matched', async t => {
+  const { dir, p } = await packetFailureFixture(t);
+  const id = '2026-01-01-big';
+  const { data, body } = readEntry(join(dir, 'sources', `${id}.md`));
+  const row = data.verifications.at(-1);
+  put(dir, 'source', id, { ...data, verifications: [{ ...row, method: ['quote-matched'] }] }, body);
+  assert.throws(() => buildPacket(dir, listed, p, RUN, REPO_ROOT), /nothing to cut/);
   assert.deepEqual(readdirSync(dirname(p)), []);
 });

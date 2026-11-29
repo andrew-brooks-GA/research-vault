@@ -167,6 +167,15 @@ function refuseShrink(vaultPath: string, path: string, manifest: ManifestEntries
 }
 
 export function writeManifest(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): void {
+  writeManifestFile(vaultPath, manifest);
+}
+
+// Write a manifest for a folder such as an evidence packet. For a vault, use writeManifest.
+export function writeFolderManifest(dir: string, manifest: ManifestEntries & Readonly<Record<string, unknown>>): void {
+  writeManifestFile(dir, manifest);
+}
+
+function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>>): void {
   const path = join(vaultPath, '.vault-manifest.json');
   assertInsideVault(vaultPath, path);
   refuseShrink(vaultPath, path, manifest);
