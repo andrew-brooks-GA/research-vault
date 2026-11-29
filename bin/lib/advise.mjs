@@ -8,6 +8,8 @@ import { walkEntries, readEntry } from './fsutil.ts';
 import { verKey } from './ids.ts';
 import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
+import { tryTextValue } from './escape.ts';
+import { isRecord } from './unknowns.ts';
 
 export const isStubBody = body => !(body || '').split('\n').some(l => {
   const t = l.trim();
@@ -46,7 +48,10 @@ function listQuoteResidue(vaultPath) {
   for (const abs of walkEntries(vaultPath)) {
     const raw = readFileSync(abs, 'utf8');
     const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (m && m[1].includes('\\"')) out.push(basename(abs, '.md'));
+    if (!m) continue;
+    const [, frontmatter] = m;
+    if (frontmatter === undefined) throw new Error('listQuoteResidue: expected a frontmatter capture');
+    if (frontmatter.includes('\\"')) out.push(basename(abs, '.md'));
   }
   return out;
 }
@@ -59,6 +64,7 @@ function listStaleEvidence(m, schema, now) {
   const reasonFor = id => {
     if (!assessed.has(id)) {
       const r = rows.get(id);
+      if (r === undefined) throw new Error('listStaleEvidence: expected a manifest row');
       assessed.set(id, r.status === 'superseded' ? 'superseded' : staleness(r, schema, now) ? 'stale' : null);
     }
     return assessed.get(id);
@@ -73,7 +79,12 @@ function listStaleEvidence(m, schema, now) {
       const reason = reasonFor(n.id);
       if (!reason) continue;
       const path = [n.id];
-      while (path[0] !== e.id) path.unshift(t.parents[path[0]]);
+      for (let child = n.id; child !== e.id;) {
+        const parent = t.parents[child];
+        if (parent === undefined) throw new Error('listStaleEvidence: expected a traversal parent');
+        path.unshift(parent);
+        child = parent;
+      }
       via.push({ id: n.id, reason, path });
     }
     if (via.length) out.push({ id: e.id, via: via.sort((a, b) => a.id.localeCompare(b.id)) });
@@ -88,7 +99,7 @@ export const OPEN_QUESTION_DAYS = 60;
 function listOpenQuestions(m, now) {
   return m.entries
     .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
-    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now - new Date(e.id.slice(0, 10))) / 86400000) }))
+    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / 86400000) }))
     .filter(q => q.ageDays > OPEN_QUESTION_DAYS);
 }
 
@@ -99,8 +110,7 @@ function listOpenQuestions(m, now) {
 function listSupersedeSuspects(m) {
   const live = m.entries.filter(e => e.status !== 'superseded');
   const out = [];
-  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
-    const a = live[i], b = live[j];
+  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.type !== b.type) continue;
     // Issue 72 item 8: capture keeps one URL with a version and without one as two sources; pair them too.
     const bare = a.source_url && a.source_url === b.source_url && (verKey(a.subject?.version) === null) !== (verKey(b.subject?.version) === null);
@@ -118,13 +128,12 @@ function listSupersedeSuspects(m) {
 function listNearDuplicates(m) {
   const live = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded').map(e => {
     let url = null;
-    try { url = new URL(e.source_url); } catch { /* unparsable: no url signal */ }
+    try { url = new URL(String(e.source_url)); } catch { /* unparsable: no url signal */ }
     return { id: e.id, source_url: e.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(e.title) };
   });
   const most = (shared, a, b) => shared * 2 > Math.max(a.length, b.length);
   const out = [];
-  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
-    const a = live[i], b = live[j];
+  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.source_url && a.source_url === b.source_url) continue;
     const segs = a.segs.filter(s => b.segs.includes(s)).length;
     const terms = a.terms.filter(t => b.terms.includes(t)).length;
@@ -141,25 +150,38 @@ function listNearDuplicates(m) {
 // Ids and topics come from the log, so the counters are Maps: `__proto__` or `constructor` is a name like any other (S-13).
 function listUsage(vaultPath, m) {
   const surfaced = new Map(), cited = new Map(), topics = new Map();
-  // String keys, as the object keys these replaced were: a logged number still matches an id or topic.
-  const count = (map, k) => map.set(String(k), (map.get(String(k)) ?? 0) + 1);
+  // Count by text key so a logged number still matches a text id.
+  const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
   for (const ev of readUsage(vaultPath)) {
-    if (ev.kind === 'queried') {
-      for (const id of ev.ids || []) count(surfaced, id);
-      if (ev.topic) { const k = String(ev.topic), t = topics.get(k) ?? topics.set(k, { queried: 0, noMatch: 0 }).get(k); t.queried++; if (ev.outcome === 'no-match') t.noMatch++; }
-    } else if (ev.kind === 'cited' && ev.id) count(cited, ev.id);
+    if (!isRecord(ev)) continue;
+    const { kind } = ev;
+    if (kind === 'queried') {
+      if (Array.isArray(ev.ids)) {
+        for (const id of ev.ids) {
+          const key = tryTextValue(id);
+          if (key !== undefined) count(surfaced, key);
+        }
+      }
+      if (ev.topic) {
+        const k = String(ev.topic);
+        let t = topics.get(k);
+        if (t === undefined) topics.set(k, t = { queried: 0, noMatch: 0 });
+        t.queried++;
+        if (ev.outcome === 'no-match') t.noMatch++;
+      }
+    } else if (kind === 'cited' && ev.id) count(cited, String(ev.id));
   }
   const entries = m.entries.filter(e => surfaced.has(e.id) || cited.has(e.id)).map(e => ({ id: e.id, surfaced: surfaced.get(e.id) ?? 0, cited: cited.get(e.id) ?? 0 })).sort((a, b) => a.id.localeCompare(b.id));
   const cold = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded' && !cited.has(e.id));
-  const asked = e => e.topics.some(t => topics.has(t));
+  const asked = e => e.topics.some(t => typeof t === 'string' && topics.has(t));
   // fromEntries defines each topic as an own key, `__proto__` too.
   return { entries, topics: Object.fromEntries(topics), cold: { queried: cold.filter(asked).map(e => e.id), unqueried: cold.filter(e => !asked(e)).map(e => e.id) } };
 }
 
 export function advise(vaultPath, repoRoot, { now } = {}) {
-  const m = buildManifest(vaultPath);
-  const schema = loadSchema(repoRoot, { vaultPath });
   const date = new Date(now || new Date().toISOString().slice(0, 10));
+  const m = buildManifest(vaultPath, date);
+  const schema = loadSchema(repoRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   const noteSources = new Set(m.entries.filter(e => e.type === 'note').flatMap(e => e.sources));
   // Orphan = no backlinks and no outgoing edge of any rel (incl. superseded_by).
@@ -167,12 +189,18 @@ export function advise(vaultPath, repoRoot, { now } = {}) {
   return {
     stale: listStale(vaultPath, { repoRoot, now: date, manifest: m }),
     staleEvidence: listStaleEvidence(m, schema, date),
-    orphans: m.entries.filter(e => !(Object.hasOwn(m.backlinks, e.id) && m.backlinks[e.id].length) && !outgoing.has(e.id)).map(e => e.id),
+    orphans: m.entries.filter(e => {
+      const back = Object.hasOwn(m.backlinks, e.id) ? m.backlinks[e.id] : undefined;
+      return !(back !== undefined && back.length) && !outgoing.has(e.id);
+    }).map(e => e.id),
     sourcesWithoutNotes: m.entries.filter(e => e.type === 'source' && !noteSources.has(e.id)).map(e => e.id),
     unverifiedSources: listUnverifiedSources(vaultPath),
     missingSummaries: m.entries.filter(e => (e.type === 'note' || e.type === 'synthesis') && !(e.summary && e.summary.trim())).map(e => e.id),
     stubBodies: listStubBodies(vaultPath),
-    aliasable: m.entries.filter(e => e.topics.some(t => Object.hasOwn(aliases, t))).map(e => e.id),
+    aliasable: m.entries.filter(e => e.topics.some(t => {
+      const key = tryTextValue(t);
+      return key !== undefined && Object.hasOwn(aliases, key);
+    })).map(e => e.id),
     quoteResidue: listQuoteResidue(vaultPath),
     openQuestions: listOpenQuestions(m, date),
     supersedeSuspects: listSupersedeSuspects(m),

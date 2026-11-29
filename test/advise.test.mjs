@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, writeFileSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.mjs';
 import { captureEntry } from '../bin/commands/capture.mjs';
@@ -12,7 +12,7 @@ import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.mjs';
 import { listStale } from '../bin/lib/stale.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';
-import { appendUsage } from '../bin/lib/usagelog.ts';
+import { appendUsage, USAGE_LOG } from '../bin/lib/usagelog.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 
@@ -28,6 +28,20 @@ test('advise returns the signal arrays', () => {
   for (const k of ['stale', 'orphans', 'sourcesWithoutNotes', 'aliasable', 'unverifiedSources']) {
     assert.ok(Array.isArray(r[k]), `${k} must be an array`);
   }
+});
+
+test('advise rejects an invalid now with the manifest error and leaves the vault untouched', t => {
+  const dir = tmpVault('rv-advise-invalid-now-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'question', '2026-01-01-q', { question: 'Q?', state: 'open' });
+  const path = join(dir, 'questions', '2026-01-01-q.md');
+  const bytes = readFileSync(path);
+  const names = readdirSync(dir, { recursive: true }).sort();
+
+  assert.throws(() => advise(dir, REPO_ROOT, { now: 'x' }),
+    { message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(path), bytes);
 });
 
 test('a source whose only verification is capture appears in unverifiedSources', () => {
@@ -107,6 +121,18 @@ const ver = date => [{ date, by_type: 'human', by_id: '', method: 'human-spot-ch
 const STALE = { volatility: 'fast', verifications: ver('2026-01-01') };
 const FRESH = { volatility: 'fast', verifications: ver('2026-07-10') };
 const evidence = dir => advise(dir, REPO_ROOT, { now: NOW }).staleEvidence;
+
+test('advise uses the pinned day for open question ages and stale ids', t => {
+  const dir = tmpVault('rv-advise-pinned-now-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'question', '2026-01-01-q', { question: 'Q?', state: 'open' });
+  src(dir, '2026-01-01-s', STALE);
+  src(dir, '2026-07-10-f', FRESH);
+
+  const { openQuestions, stale } = advise(dir, REPO_ROOT, { now: NOW });
+  assert.deepEqual(openQuestions, [{ id: '2026-01-01-q', state: 'open', ageDays: 200 }]);
+  assert.deepEqual(stale.map(row => row.id), ['2026-01-01-s']);
+});
 
 test('staleEvidence reports each dependent with the path to the stale source', () => {
   const dir = tmpVault('rv-se-');
@@ -212,6 +238,21 @@ test('a vault alias pair reaches advise: aliasable before lint --fix --topics, e
   assert.deepEqual(advise(dir, REPO_ROOT).aliasable, []);
 });
 
+test('a topic that cannot be converted to text does not stop alias reporting', t => {
+  const dir = tmpVault('rv-advise-alias-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '2026-01-01-alias', { topics: ['ci'] });
+  src(dir, '2026-01-02-unreadable', { topics: [{ toString: 1 }] });
+  assert.deepEqual(advise(dir, REPO_ROOT).aliasable, ['2026-01-01-alias']);
+});
+
+test('a coercible list topic still matches an alias key', t => {
+  const dir = tmpVault('rv-advise-alias-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '2026-01-01-alias', { topics: [['ci']] });
+  assert.deepEqual(advise(dir, REPO_ROOT).aliasable, ['2026-01-01-alias']);
+});
+
 test('advise lists active questions not yet answered and older than 60 days by their id date (spec 25 D1)', () => {
   const dir = tmpVault();
   put(dir, 'question', '2026-01-01-q', { question: 'Q?', state: 'open' });
@@ -273,6 +314,29 @@ test('advise pairs near duplicates by host and path or by title terms, older fir
   assert.match(out, /^near duplicates \(2\): 2026-02-01-b -> 2026-05-01-e \(url\), 2026-03-01-c -> 2026-05-01-e \(title\)$/m);
 });
 
+test('three sources at one URL produce supersede pairs in older then newer order', t => {
+  const dir = tmpVault('rv-advise-pairs-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const id of ['2026-01-03-c', '2026-01-01-a', '2026-01-02-b']) {
+    src(dir, id, { source_url: 'https://example.com/shared' });
+  }
+  assert.deepEqual(advise(dir, REPO_ROOT).supersedeSuspects, [
+    { older: '2026-01-01-a', newer: '2026-01-02-b', by: 'source_url' },
+    { older: '2026-01-01-a', newer: '2026-01-03-c', by: 'source_url' },
+    { older: '2026-01-02-b', newer: '2026-01-03-c', by: 'source_url' },
+  ]);
+});
+
+test('unparseable and missing source URLs leave title matching available', t => {
+  const dir = tmpVault('rv-advise-url-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '2026-01-01-a', { title: 'Compiler reference', source_url: 'not a URL' });
+  src(dir, '2026-01-02-b', { title: 'Compiler reference', source_url: undefined });
+  assert.deepEqual(advise(dir, REPO_ROOT).nearDuplicates, [
+    { older: '2026-01-01-a', newer: '2026-01-02-b', by: 'title' },
+  ]);
+});
+
 test('advise reports usage from the log: surfaced and cited counts, topic counts, and cold sources split by a queried topic (spec 30 D1)', () => {
   const dir = tmpVault();
   const src = (id, extra) => put(dir, 'source', id, { source_type: 'article', source_url: `https://example.com/${id}`, ...extra });
@@ -300,6 +364,71 @@ test('advise reports usage from the log: surfaced and cited counts, topic counts
   assert.match(out, /^topics queried \(1\): kubernetes \(2 queried, 1 no-match\)$/m);
   assert.match(out, /^cold sources under a queried topic \(1\): 2026-01-01-a$/m);
   assert.match(out, /^cold sources never queried \(1\): 2026-03-01-c$/m);
+});
+
+function writeUsageLines(dir, ...lines) {
+  const path = join(dir, USAGE_LOG);
+  mkdirSync(dirname(path));
+  writeFileSync(path, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+}
+
+test('advise skips non-record usage rows and counts queried ids only from lists', t => {
+  const dir = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, 'a', { topics: ['zig'] });
+  src(dir, '2026-01-01-b');
+  writeUsageLines(dir,
+    null,
+    7,
+    { kind: 'queried', ids: 'aba', topic: 'zig', outcome: 'no-match' },
+    { kind: 'queried', ids: 5 },
+    { kind: 'queried', ids: { 0: 'a', length: 1 } },
+    { kind: 'queried', ids: ['a'], topic: 'zig', outcome: 'hits' },
+    { kind: 'cited', id: '2026-01-01-b' },
+  );
+  assert.deepEqual(advise(dir, REPO_ROOT).usage, {
+    entries: [{ id: '2026-01-01-b', surfaced: 0, cited: 1 }, { id: 'a', surfaced: 1, cited: 0 }],
+    topics: { zig: { queried: 2, noMatch: 1 } },
+    cold: { queried: ['a'], unqueried: [] },
+  });
+});
+
+test('a number as a whole usage event adds no usage', t => {
+  const dir = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '2026-01-01-a');
+  writeUsageLines(dir, 7);
+  assert.deepEqual(advise(dir, REPO_ROOT).usage, {
+    entries: [], topics: {}, cold: { queried: [], unqueried: ['2026-01-01-a'] },
+  });
+});
+
+test('an unreadable queried id leaves the other ids in the list countable', t => {
+  const dir = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '7');
+  src(dir, 'null');
+  writeUsageLines(dir, { kind: 'queried', ids: [7, { toString: 1 }, null] });
+  assert.deepEqual(advise(dir, REPO_ROOT).usage.entries, [
+    { id: '7', surfaced: 1, cited: 0 },
+    { id: 'null', surfaced: 1, cited: 0 },
+  ]);
+});
+
+test('numeric queried and cited ids count against the corresponding text id', t => {
+  const dir = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '7');
+  writeUsageLines(dir, { kind: 'queried', ids: [7] }, { kind: 'cited', id: 7 });
+  assert.deepEqual(advise(dir, REPO_ROOT).usage.entries, [{ id: '7', surfaced: 1, cited: 1 }]);
+});
+
+test('a numeric entry topic does not match a logged text topic', t => {
+  const dir = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '2026-01-01-a', { topics: [1] });
+  writeUsageLines(dir, { kind: 'queried', topic: '1' });
+  assert.deepEqual(advise(dir, REPO_ROOT).usage.cold, { queried: [], unqueried: ['2026-01-01-a'] });
 });
 
 // Issue 72 item 8: one URL captured with a subject version and without one is paired; two versions of one URL are not,
