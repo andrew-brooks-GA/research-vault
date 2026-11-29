@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/trust.mjs` becomes `bin/commands/trust.ts`: types and import specifiers only. The CLI's import, the tests' imports and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/resolve.mjs` becomes `bin/lib/resolve.ts`: types and import specifiers only. Its importers (commands, hooks, `codex-review.mjs`), its tests and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/resolve.mjs` rewritten in places so that it can be typed, with one check for every route of `resolveVault`: a path is returned only when it is a non-empty string. A user config whose `vaultPath` is not a non-empty string is treated as no config, as a config file that is not JSON already was; before, a number or a list there was returned as the vault's path.
 - **Changed (R-65):** the comparison of `RESEARCH_VAULT_ALLOW_NETWORK` with `1`, written out in `embed.mjs` and the commands `refresh`, `verify` and `capture`, is one function, `networkAllowed` in `bin/lib/fetchsource.ts`. Nothing changes when a command sends a request.

@@ -6,15 +6,23 @@ import { findProjectConfig, parseProjectConfig } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { bindingIdentity, bindingSnapshot, acknowledgeBinding, isBindingAcknowledged, revokeBinding } from '../lib/trust.ts';
 import { errorCode, parseJson } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
+  stdin?: (NodeJS.ReadableStream & { isTTY?: boolean }) | undefined;
+  stdout?: NodeJS.WritableStream | undefined;
+  stderr?: NodeJS.WritableStream | undefined;
+  ask?: ((prompt: string) => string | undefined | PromiseLike<string | undefined>) | undefined;
+};
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const WIDTH = 76;
-const safe = value => String(value).replace(/\\|[^\x20-\x7e]/g, c => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (c: string) => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-export async function run(args, { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, ask, ...options } = {}) {
+export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, ask, ...options }: TrustOptions = {}): Promise<number> {
   const now = new Date();
-  const line = value => stdout.write(value + '\n');
-  const valueLine = (prefix, value, output = stdout) => {
+  const line = (value: string) => stdout.write(value + '\n');
+  const valueLine = (prefix: string, value: unknown, output: NodeJS.WritableStream = stdout) => {
     const escaped = safe(value);
     for (let i = 0; i < escaped.length || i === 0;) {
       const label = i ? '  + ' : prefix;
@@ -26,7 +34,7 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
   try {
     // Locate without reading: the snapshot below is the only initial byte read.
     const hit = findProjectConfig(resolve(args._[1] ?? process.cwd()), {
-      existsSync: name => !!lstatSync(name, { throwIfNoEntry: false }), readFileSync: () => '',
+      existsSync: (name: string) => !!lstatSync(name, { throwIfNoEntry: false }), readFileSync: () => '',
     });
     if (!hit) { line('No binding found.'); return 1; }
     if (args.revoke && !args.show) {
@@ -38,7 +46,7 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     let raw;
     try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(snapshot.bytes); }
     catch { throw new Error('binding must be valid UTF-8'); }
-    let data;
+    let data: unknown;
     try { data = parseJson(raw); } catch (error) {
       if (!(error instanceof Error)) throw new Error('run: expected JSON parsing to throw an Error');
       throw new Error(`invalid binding JSON: ${error.message}`);
@@ -52,7 +60,7 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     valueLine('Vault: ', config.vault ?? '(none)');
     if (config.vault !== undefined) {
       const vault = config.vault;
-      const displayVault = (prefix, realPrefix, lexical) => {
+      const displayVault = (prefix: string, realPrefix: string, lexical: string) => {
         valueLine(prefix, lexical);
         if (/^[\\/]{2}/.test(vault)) {
           line('Vault location was not looked up.');
@@ -80,11 +88,11 @@ export async function run(args, { stdin = process.stdin, stdout = process.stdout
     }
     if (!args.yes) {
       if (!stdin.isTTY) { line('Use research-vault trust --yes to acknowledge without a terminal.'); return 2; }
-      let answer;
+      let answer: string | undefined;
       if (ask) answer = await ask('Acknowledge this binding? [y/N] ');
       else {
         const rl = createInterface({ input: stdin, output: stdout, terminal: false });
-        try { answer = await Promise.race([rl.question('Acknowledge this binding? [y/N] '), new Promise(r => rl.once('close', () => r(undefined)))]); }
+        try { answer = await Promise.race([rl.question('Acknowledge this binding? [y/N] '), new Promise<undefined>((r: (value: undefined) => void) => rl.once('close', () => r(undefined)))]); }
         finally { rl.close(); }
       }
       if (!/^(y|yes)$/i.test(answer ?? '')) return 1;

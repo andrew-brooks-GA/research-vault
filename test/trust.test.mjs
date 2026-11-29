@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
 import { configPath, resolveVault } from '../bin/lib/resolve.ts';
 import { trustedBindingsPath, isBindingAcknowledged, acknowledgeBinding, revokeBinding } from '../bin/lib/trust.ts';
-import { run } from '../bin/commands/trust.mjs';
+import { run } from '../bin/commands/trust.ts';
 
 const DISPLAY_WIDTH = 76;
 const NOW = new Date('2026-01-02T03:04:05.006Z');
@@ -780,7 +780,7 @@ test('binding swapped to a pipe before open refuses promptly without writing', {
   assert.equal(made.status, 0, made.stderr);
   const script = `import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
-    import { run } from ${JSON.stringify(new URL('../bin/commands/trust.mjs', import.meta.url).href)};
+    import { run } from ${JSON.stringify(new URL('../bin/commands/trust.ts', import.meta.url).href)};
     const open = fs.openSync;
     fs.openSync = (name, ...args) => {
       if (name === process.argv[1]) { fs.renameSync(process.argv[2], name); }
