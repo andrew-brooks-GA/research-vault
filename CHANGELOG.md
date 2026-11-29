@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (S-30):** an entry's title is written as literal Markdown text in `_index/` and in the Obsidian view (one line, with link, image, HTML, heading and table characters escaped), and the Obsidian view writes a `type/`, `status/`, `domain/` or `volatility/` tag only for a value the schema lists that is made of tag characters. A project-added domain with other characters, such as a space or a dot, no longer gets a tag.
 - **Changed (spec 56, stage 6):** `embedTexts` takes `AcknowledgedEgress`, a type only `embeddingGate` of `bin/lib/embed.ts` returns, granted by the one function its yes comes from; types only. `test/acknowledged-egress-type.test.mjs` fails on a second way to grant the type written in another file.
 - **Changed (spec 56, stage 6):** `bin/lib/embed.mjs` becomes `bin/lib/embed.ts`: types and import specifiers only. The `embed` and `search` commands, their tests and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `embeddingGate` of `bin/lib/embed.mjs` takes its refusal from one function and its yes from another, neither exported, in the same order with the same lines. Nothing changes when `embed` or `search --semantic` is refused or allowed.

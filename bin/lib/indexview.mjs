@@ -3,17 +3,26 @@ import { join } from 'node:path';
 import { TYPE_FOLDER as FOLDER } from './fsutil.ts';
 import { buildManifest } from './manifest.ts';
 import { assertInsideVault } from './containment.ts';
-function row(e) { return `- ${e.id} — ${e.title || '(untitled)'} [${e.status}] (verified ${e.last_verified || 'never'})`; }
+import { markdownText } from './escape.ts';
+
+function row(e) {
+  const title = e.title ? markdownText(`${e.title}`) : '(untitled)';
+  return `- ${e.id} — ${title} [${e.status}] (verified ${e.last_verified || 'never'})`;
+}
 export function rootIndex(manifest) {
-  const byType = Object.create(null); // keyed by entry types, `constructor` too (S-13)
-  for (const e of manifest.entries) (byType[e.type] ||= []).push(e);
+  const byType = Object.groupBy(manifest.entries, e => {
+    if (typeof e.type === 'string') return e.type;
+    // Keep property-key coercion for other values. Symbol keys have no output section.
+    return String(e.type);
+  });
   const out = ['# Vault Index', '', '_Generated, derived view — do not edit. Source of truth: entry files + .vault-manifest.json._', ''];
-  for (const t of Object.keys(FOLDER)) { const rows = byType[t] || []; out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(row), ''); }
+  for (const [type, folder] of Object.entries(FOLDER)) { const rows = byType[type] || []; out.push(`## ${folder} (${rows.length})`, '', ...rows.map(row), ''); }
   return out.join('\n').trimEnd() + '\n';
 }
 export function folderIndex(manifest, type) {
   const rows = manifest.entries.filter(e => e.type === type);
-  return [`# ${FOLDER[type]}`, '', ...rows.map(row), ''].join('\n').trimEnd() + '\n';
+  const folder = Reflect.get(FOLDER, type);
+  return [`# ${folder}`, '', ...rows.map(row), ''].join('\n').trimEnd() + '\n';
 }
 export { FOLDER };
 
@@ -28,6 +37,6 @@ export function compileVault(vaultPath) {
     writeFileSync(path, text, 'utf8');
   };
   write('INDEX.md', rootIndex(m));
-  for (const type of Object.keys(FOLDER)) write(`${FOLDER[type]}.md`, folderIndex(m, type));
+  for (const [type, folder] of Object.entries(FOLDER)) write(`${folder}.md`, folderIndex(m, type));
   return { entries: m.entries.length };
 }

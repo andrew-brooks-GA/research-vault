@@ -1,16 +1,25 @@
 import { FOLDER } from './indexview.mjs';
 import { staleness } from './stale.mjs';
+import { markdownText } from './escape.ts';
+import { CONTROLLED_FIELDS, isAllowedValue } from './validate.ts';
 
 function wikilinks(ids) { return [...new Set(ids)].map(id => `- [[${id}]]`); }
 
-// Obsidian tags allow [A-Za-z0-9_/-] only. Controlled facets are already safe; topics are
-// free text, so: lowercase, collapse every run of anything else to '-', trim, skip empties.
+// Obsidian tags allow [A-Za-z0-9_/-] only. For free-text topics, lowercase, collapse
+// every run of anything else to '-', trim, and skip empties.
 const topicTag = t => String(t).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+
+function isAllowedTagValue(schema, field, value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) && isAllowedValue(schema, field, value);
+}
 
 function tags(e, schema, now) {
   const s = staleness(e, schema, now);
-  const out = [`type/${e.type}`, `status/${e.status}`, ...e.domain.map(d => `domain/${d}`)];
-  if (e.volatility) out.push(`volatility/${e.volatility}`);
+  const out = [];
+  if (isAllowedTagValue(schema, 'artifact_type', e.type)) out.push(`type/${e.type}`);
+  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.status, e.status)) out.push(`status/${e.status}`);
+  for (const d of e.domain) if (isAllowedTagValue(schema, CONTROLLED_FIELDS.domain, d)) out.push(`domain/${d}`);
+  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.volatility, e.volatility)) out.push(`volatility/${e.volatility}`);
   out.push(`freshness/${s === null ? 'unassessed' : s ? 'stale' : 'fresh'}`);
   out.push(...[...new Set(e.topics.map(topicTag).filter(Boolean))].sort().map(t => `topic/${t}`));
   return out;
@@ -24,7 +33,7 @@ export function entryNote(manifest, e, { schema, now }) {
   const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : [];
   const out = [
     '---', 'tags:', ...tags(e, schema, now).map(t => `  - ${t}`), '---',
-    `# ${e.title || e.id}`, '',
+    `# ${markdownText(`${e.title || e.id}`)}`, '',
     `_Derived Obsidian view — do not edit. Canonical: ${Object.hasOwn(FOLDER, e.type) ? FOLDER[e.type] : undefined}/${e.id}.md. Freshness as of ${now.toISOString().slice(0, 10)}; regenerate to refresh._`, '',
     `- type: ${e.type}`, `- status: ${e.status}`, `- verified: ${e.last_verified || 'never'}`, '',
   ];
@@ -54,7 +63,7 @@ export function moc(manifest, codeNotes = []) {
   const out = ['# Map of Content', '', '_Derived Obsidian view — regenerated from the manifest; do not edit._', ''];
   for (const t of Object.keys(FOLDER)) {
     const rows = byType[t] || [];
-    out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(e => `- [[${e.id}]] ${e.title || ''}`.trimEnd()), '');
+    out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(e => `- [[${e.id}]] ${markdownText(`${e.title || ''}`)}`.trimEnd()), '');
   }
   if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map(c => `- [[code/${c.file}]]`), '');
   return out.join('\n').trimEnd() + '\n';

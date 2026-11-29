@@ -9,7 +9,9 @@ import { obsidianView } from '../bin/commands/obsidian.mjs';
 import { compileVault } from '../bin/commands/compile.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { escapePathControls, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
-import { tmpVault, put, codeRepo, testEnv } from './helpers.mjs';
+import { entryNote, moc } from '../bin/lib/obsidianview.mjs';
+import { loadSchema } from '../bin/lib/schema.ts';
+import { REPO_ROOT, tmpVault, put, codeRepo, testEnv } from './helpers.mjs';
 
 const NOW = new Date('2026-06-01');
 
@@ -441,4 +443,77 @@ test('S-13: export counts records of a type named after an Object.prototype memb
   const plain = run('plainname');
   assert.match(plain, /wrote 1 records \(N bytes\) to ROOT\/out.jsonl — \{\\"NAME\\":1\}/);
   for (const name of S13_NAMES) assert.equal(run(name), plain, name);
+});
+
+const viewEntry = {
+  id: 'source-id', type: 'source', title: 'Plain title', status: 'active',
+  domain: ['security'], volatility: 'slow', last_verified: '2026-01-01', topics: ['Build Tools'],
+};
+const viewOptions = { schema: loadSchema(REPO_ROOT), now: NOW };
+const noteFor = fields => entryNote({ edges: [], backlinks: {} }, { ...viewEntry, ...fields }, viewOptions);
+const frontMatter = note => note.slice(0, note.indexOf('\n# ') + 1);
+const validFrontMatter = '---\ntags:\n  - type/source\n  - status/active\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n';
+
+test('entryNote escapes an image and wikilink in the heading title', () => {
+  const note = noteFor({ title: '![x](https://h/p.png) [[other]]' });
+  assert.equal(note.split('\n').find(l => l.startsWith('# ')), String.raw`# \!\[x\]\(https://h/p.png\) \[\[other\]\]`);
+});
+
+test('moc escapes an image and wikilink in the title after the entry link', () => {
+  const map = moc({ entries: [{ ...viewEntry, title: '![x](https://h/p.png) [[other]]' }] });
+  assert.equal(map.split('\n').find(l => l.startsWith('- ')), String.raw`- [[source-id]] \!\[x\]\(https://h/p.png\) \[\[other\]\]`);
+});
+
+test('entryNote keeps a title containing a line break on one heading line below the same front matter', () => {
+  const note = noteFor({ title: 'First\nSecond' });
+  assert.equal(note.split('\n\n', 1)[0], `${validFrontMatter}# First Second`);
+});
+
+test('entryNote escapes the id used as a missing-title fallback in the heading', () => {
+  const note = noteFor({ id: 'source-[id]', title: '' });
+  assert.equal(note.split('\n').find(l => l.startsWith('# ')), String.raw`# source-\[id\]`);
+});
+
+for (const [field, fields, expected] of [
+  ['status', { status: 'active\n  - inserted' }, '---\ntags:\n  - type/source\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n'],
+  ['type', { type: 'source\n  - inserted' }, '---\ntags:\n  - status/active\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n'],
+  ['domain', { domain: ['security', 'learning\n  - inserted'] }, '---\ntags:\n  - type/source\n  - status/active\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n'],
+  ['volatility', { volatility: 'slow\n  - inserted' }, '---\ntags:\n  - type/source\n  - status/active\n  - domain/security\n  - freshness/unassessed\n  - topic/build-tools\n---\n'],
+]) {
+  test(`entryNote omits a non-schema ${field} tag and its injected YAML list item`, () => {
+    assert.equal(frontMatter(noteFor(fields)), expected);
+  });
+}
+
+test('entryNote omits a tag-safe status absent from the schema', () => {
+  assert.equal(frontMatter(noteFor({ status: 'draft' })), '---\ntags:\n  - type/source\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n');
+});
+
+test('entryNote preserves the tags for schema values', () => {
+  assert.equal(frontMatter(noteFor({})), validFrontMatter);
+});
+
+function boundDomainFrontMatter(t, domain) {
+  const project = tmpVault('rv-obsidian-domain-');
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const vault = join(project, 'vault');
+  writeFileSync(join(project, '.research-vault.json'), JSON.stringify({ vault: 'vault', taxonomy_extensions: { domain: [domain] } }));
+  const id = put(vault, 'source', '2026-01-01-domain', { domain: [domain] });
+  obsidianView(vault, '_obsidian', { now: NOW });
+  return frontMatter(stub(vault, id));
+}
+
+test('obsidian omits an extended domain that would inject YAML lines into a stub', t => {
+  const actual = boundDomainFrontMatter(t, 'evil\n  - injected\nfoo: bar');
+  assert.equal(actual, '---\ntags:\n  - type/source\n  - status/active\n  - volatility/slow\n  - freshness/fresh\n---\n');
+});
+
+test('obsidian emits the tag for a tag-safe extended domain', t => {
+  const actual = boundDomainFrontMatter(t, 'robotics-lab');
+  assert.equal(actual, '---\ntags:\n  - type/source\n  - status/active\n  - domain/robotics-lab\n  - volatility/slow\n  - freshness/fresh\n---\n');
+});
+
+test('obsidian omits the tag for an extended domain containing a space', t => {
+  const actual = boundDomainFrontMatter(t, 'robotics lab');
+  assert.equal(actual, '---\ntags:\n  - type/source\n  - status/active\n  - volatility/slow\n  - freshness/fresh\n---\n');
 });

@@ -1,4 +1,4 @@
-// Escaping helpers for HTML and file values in printed lines.
+// Escaping helpers for Markdown, HTML and file values in printed lines.
 
 // A file value in a printed line: an array or object is named, never walked, so a deeply nested value cannot
 // overflow the stack; JSON.stringify escapes a quote, a backslash and U+0000 to U+001F, ESC_RE what it leaves raw.
@@ -8,3 +8,9 @@ export const show = (v: unknown): string => (v !== null && typeof v === 'object'
 
 export const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c: string) =>
   (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
+
+// Keep a title on one Markdown line and escape link and markup delimiters.
+// This does not escape emphasis or prevent viewers from linking bare https:// addresses.
+export function markdownText(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/[\\`[\]()!<>|#]/g, (c: string) => `\\${c}`);
+}
