@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (R-38, S-35):** a request to the embedding endpoint is given up after 120 seconds and a response over 64 MiB is refused; vectors must be non-empty lists of finite numbers of one length, in a response and in a stored index. `search --semantic` checks the whole index before sending the query and refuses with `run embed again` when the index is not usable, was built for another endpoint or model, or has another dimension count; `--json` prints a chunk's `index`, `start`, `end` and `total` only. `embed` writes the index atomically, so a failed run leaves the previous index in place.
 - **Changed (spec 56, stage 6):** `bin/commands/trust.mjs` becomes `bin/commands/trust.ts`: types and import specifiers only. The CLI's import, the tests' imports and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/resolve.mjs` becomes `bin/lib/resolve.ts`: types and import specifiers only. Its importers (commands, hooks, `codex-review.mjs`), its tests and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/resolve.mjs` rewritten in places so that it can be typed, with one check for every route of `resolveVault`: a path is returned only when it is a non-empty string. A user config whose `vaultPath` is not a non-empty string is treated as no config, as a config file that is not JSON already was; before, a number or a list there was returned as the vault's path.

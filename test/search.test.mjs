@@ -21,6 +21,7 @@ import { INDEX } from '../bin/lib/embed.mjs';
 import { fieldOrder } from '../bin/lib/schema.ts';
 import { readUsage } from '../bin/lib/usagelog.ts';
 import { mkdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import {
   assertEmbeddingRefusal, assertEmbeddingReplyRefusal, boundRepo, embeddingEnv, fakeFetch, HTTPS_ENDPOINT,
   LOOPBACK_ENDPOINT, normalisedEndpoints, recordEmbeddingRun, refusedEmbeddingReplies, refusedEndpoints, unapprovedUrls,
@@ -294,16 +295,18 @@ test('search --semantic refuses an unset, empty, invalid or different approved U
   });
 });
 
-function writeEmptyIndex(vault) {
+function writeEmptyIndex(vault, url) {
   mkdirSync(join(vault, '_index'), { recursive: true });
-  writeFileSync(join(vault, INDEX), '{}\n');
+  const bytes = JSON.stringify({ url, model: null, dimensions: 0 }) + '\n';
+  writeFileSync(join(vault, INDEX), bytes);
+  return bytes;
 }
 
 test('search --semantic sends the query to approved HTTPS or loopback HTTP and shows the destination before fetching', async (t) => {
   embeddingEnv(t, LOOPBACK_ENDPOINT, 'test-key');
   const vault = freshVault();
-  writeEmptyIndex(vault);
   for (const address of ['HTTPS://EMBED.EXAMPLE.TEST:443', 'http://127.0.0.1:1/', 'http://localhost:1/', 'http://[::1]:1/']) {
+    writeEmptyIndex(vault, address);
     const url = new URL(address).href;
     process.env.RESEARCH_VAULT_EMBED_URL = url;
     const result = await recordEmbeddingRun(searchRun, { vault, cwd: boundRepo(vault, { url: address }), semantic: 'zig', json: true });
@@ -345,8 +348,8 @@ test('semanticSearch refuses an unapproved address before reading the index', as
 
 test('search --semantic prints the normalised address in the refusal and before fetching', async (t) => {
   const vault = freshVault();
-  writeEmptyIndex(vault);
   for (const [label, address, url] of normalisedEndpoints) await t.test(label, async (t) => {
+    writeEmptyIndex(vault, address);
     embeddingEnv(t, '');
     const args = { vault, cwd: boundRepo(vault, { url: address }), semantic: 'zig' };
     const refused = await recordEmbeddingRun(searchRun, args);
@@ -364,19 +367,19 @@ test('search --semantic prints the normalised address in the refusal and before 
 test('search --semantic refuses unusable replies with one fixed error line and leaves the index intact', async (t) => {
   embeddingEnv(t, HTTPS_ENDPOINT);
   const vault = freshVault();
-  writeEmptyIndex(vault);
+  const bytes = writeEmptyIndex(vault, HTTPS_ENDPOINT);
   const cwd = boundRepo(vault, { url: HTTPS_ENDPOINT });
   for (const [label, reply, reason] of refusedEmbeddingReplies) await t.test(label, async () => {
     const result = await recordEmbeddingRun(searchRun, { vault, cwd, semantic: 'zig', fetch: async () => reply(1) });
     assertEmbeddingReplyRefusal(result, 'search', reason);
-    assert.equal(readFileSync(join(vault, INDEX), 'utf8'), '{}\n');
+    assert.equal(readFileSync(join(vault, INDEX), 'utf8'), bytes);
   });
 });
 
 test('search --semantic refuses a rejected redirect without printing its location or writing the index', async (t) => {
   embeddingEnv(t, HTTPS_ENDPOINT);
   const vault = freshVault();
-  writeEmptyIndex(vault);
+  const bytes = writeEmptyIndex(vault, HTTPS_ENDPOINT);
   const result = await recordEmbeddingRun(searchRun, { vault, cwd: boundRepo(vault, { url: HTTPS_ENDPOINT }), semantic: 'zig', fetch: async () => {
     throw new Error('redirect to https://redirect.example.test/');
   } });
@@ -385,7 +388,7 @@ test('search --semantic refuses a rejected redirect without printing its locatio
   assert.equal(result.calls.length, 1);
   assert.equal(result.calls[0].init.redirect, 'error');
   assert.equal(result.stderr, `${result.calls[0].stderr}search refused: embedding endpoint request failed\n`);
-  assert.equal(readFileSync(join(vault, INDEX), 'utf8'), '{}\n');
+  assert.equal(readFileSync(join(vault, INDEX), 'utf8'), bytes);
 });
 
 test('CLI search --semantic refuses an endpoint without URL approval', () => {
@@ -519,4 +522,118 @@ test('S-13: related on an entry whose id names an Object.prototype member and ha
     put(dir, 'source', name, { created: '2026-01-01', source_type: 'article', source_url: 'https://example.com/s' });
     assert.deepEqual(relatedTo(dir, name).backlinks, [], name);
   }
+});
+
+function matchingIndexFixture(t, headerFields = {}, vector = [1, 0], chunkFields = {}) {
+  embeddingEnv(t, HTTPS_ENDPOINT);
+  const vault = tmpVault('rv-semantic-index-');
+  const cfg = { url: HTTPS_ENDPOINT, model: 'fake' };
+  const cwd = boundRepo(vault, cfg);
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const id of ['2026-01-01-a', '2026-01-01-b']) {
+    put(vault, 'source', id, { title: id, volatility: 'stable', source_type: 'article', source_url: `https://example.org/${id}` });
+  }
+  const header = { ...cfg, dimensions: 2, ...headerFields };
+  const chunk = { index: 0, start: 0, end: 1, total: 1, ...chunkFields };
+  const rows = [
+    { id: '2026-01-01-a', chunk, text: 'a', vector },
+    { id: '2026-01-01-b', chunk, text: 'b', vector: [0, 1] },
+  ];
+  const bytes = Buffer.from([header, ...rows].map(row => JSON.stringify(row)).join('\n') + '\n');
+  mkdirSync(join(vault, '_index'));
+  writeFileSync(join(vault, INDEX), bytes);
+  return { vault, cfg, cwd, bytes };
+}
+
+for (const [label, headerFields] of [
+  ['another endpoint', { url: 'https://other.example.test/' }],
+  ['an unparseable endpoint', { url: 'invalid URL' }],
+  ['another model', { model: 'other' }],
+  ['a malformed header', { dimensions: 'hostile-marker' }],
+]) {
+  test(`R-38: search --semantic refuses ${label} before sending a query`, { timeout: 5000 }, async t => {
+    const { vault, cwd, bytes } = matchingIndexFixture(t, headerFields);
+    const stderr = [], calls = [];
+    t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+    const fetch = async (url) => { calls.push(url); return Response.json({ embeddings: [[1, 0]] }); };
+    const expected = label === 'a malformed header' ? 'search refused: embedding index is not usable; run embed again\n'
+      : 'search refused: embedding index was built for another endpoint or model; run embed again\n';
+    try {
+      assert.equal(await searchRun({ vault, cwd, 'ack-data-egress': true, semantic: 'zig', fetch }), 1);
+      assert.deepEqual(calls, []);
+      assert.equal(stderr.some(line => line.includes('search: sending the query to ')), false);
+      assert.deepEqual(stderr, [expected]);
+    } finally {
+      assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+      assert.deepEqual(readdirSync(join(vault, '_index')), ['embeddings.jsonl']);
+    }
+  });
+}
+
+test('R-38: semantic search matches endpoints across host case and the default port', async t => {
+  const { vault, cfg } = matchingIndexFixture(t, { url: 'https://EMBED.EXAMPLE.TEST:443' });
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return Response.json({ embeddings: [[1, 0]] }); };
+  await semanticSearch(vault, cfg, 'zig', { now: '2026-01-02' }, { fetch });
+  assert.deepEqual(calls, ['https://embed.example.test/']);
+});
+
+test('R-38: search --semantic refuses a query dimension mismatch without updating the vault index', { timeout: 5000 }, async t => {
+  const { vault, cwd, bytes } = matchingIndexFixture(t);
+  const stderr = [], calls = [];
+  t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+  const fetch = async (url) => { calls.push(url); return Response.json({ embeddings: [[1, 0, 0]] }); };
+  try {
+    assert.equal(await searchRun({ vault, cwd, 'ack-data-egress': true, semantic: 'zig', fetch }), 1);
+    assert.deepEqual(calls, ['https://embed.example.test/']);
+    assert.deepEqual(stderr, [
+      'search: sending the query to https://embed.example.test/\n',
+      'search refused: embedding index has 2 dimensions and the endpoint returned 3; run embed again\n',
+    ]);
+  } finally {
+    assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+    assert.deepEqual(readdirSync(join(vault, '_index')), ['embeddings.jsonl']);
+  }
+});
+
+test('R-38: semantic search keeps the scores and order of a matching index', async t => {
+  const { vault, cfg } = matchingIndexFixture(t, {}, [3, 4]);
+  const fetch = async () => Response.json({ embeddings: [[1, 0]] });
+  const rows = await semanticSearch(vault, cfg, 'zig', { now: '2026-01-02' }, { fetch });
+  assert.deepEqual(rows.map(row => [row.id, row.score]), [['2026-01-01-a', 0.6], ['2026-01-01-b', 0]]);
+});
+
+test('search --semantic refuses a string chunk start before sending a query', { timeout: 5000 }, async t => {
+  const { vault, cwd, bytes } = matchingIndexFixture(t, {}, undefined, { start: 'x' });
+  const stderr = [], calls = [];
+  t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+  const before = readdirSync(vault);
+  const fetch = async (url) => { calls.push(url); return Response.json({ embeddings: [[1, 0]] }); };
+  try {
+    assert.equal(await searchRun({ vault, cwd, 'ack-data-egress': true, semantic: 'zig', fetch }), 1);
+    assert.deepEqual(stderr, ['search refused: embedding index is not usable; run embed again\n']);
+  } finally {
+    assert.deepEqual(calls, []);
+    assert.deepEqual(readdirSync(vault), before);
+    assert.deepEqual(readdirSync(join(vault, '_index')), ['embeddings.jsonl']);
+    assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+  }
+});
+
+test('search --semantic --json prints only the four chunk fields the writer emits', { timeout: 10000 }, t => {
+  const { vault, cwd } = matchingIndexFixture(t, {}, undefined, { extra: 'stored-marker' });
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const endpoint = 'globalThis.fetch = async () => Response.json({ embeddings: [[1, 0]] });';
+  const result = spawnSync(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(endpoint)}`, cli,
+    'search', '--semantic', 'zig', '--json', '--vault', vault, '--ack-data-egress', '--limit', '1',
+  ], {
+    cwd, encoding: 'utf8', timeout: 5000,
+    env: testEnv({ RESEARCH_VAULT_ALLOW_NETWORK: '1', RESEARCH_VAULT_EMBED_URL: HTTPS_ENDPOINT }),
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const [row] = JSON.parse(result.stdout);
+  assert.deepEqual(row.chunk, { index: 0, start: 0, end: 1, total: 1 });
 });

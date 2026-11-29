@@ -8,7 +8,7 @@ import { staleness } from '../lib/stale.mjs';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
-import { cosine, embeddingDestination, embeddingGate, embedTexts, readIndex } from '../lib/embed.mjs';
+import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.mjs';
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -58,14 +58,20 @@ export const STALE_WEIGHT = 0.8;
 
 // Spec 34: rank the facet-filtered, non-superseded rows by the best cosine over their windows.
 export async function semanticSearch(vaultPath, cfg, query, q, { fetch, repoRoot = REPO_ROOT } = {}) {
-  const { display, refusal } = embeddingDestination(cfg.url);
+  const { display, refusal, url } = embeddingDestination(cfg.url);
   if (refusal) throw new Error(refusal);
   const index = readIndex(vaultPath);
   if (!index) throw new Error('no embedding index; run embed first');
+  if (parseUrl(index.header.url)?.href !== url || index.header.model !== (cfg.model ?? null)) {
+    throw new Error('embedding index was built for another endpoint or model; run embed again');
+  }
   const schema = loadSchema(repoRoot, { vaultPath });
   const rows = matchRows(buildManifest(vaultPath).entries.filter(e => e.status !== 'superseded'), q, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
+  if (index.rows.length && qv.length !== index.header.dimensions) {
+    throw new Error(`embedding index has ${index.header.dimensions} dimensions and the endpoint returned ${qv.length}; run embed again`);
+  }
   const best = new Map();
   for (const r of index.rows) {
     const s = cosine(qv, r.vector);
@@ -73,8 +79,8 @@ export async function semanticSearch(vaultPath, cfg, query, q, { fetch, repoRoot
   }
   const now = new Date(q.now || new Date().toISOString().slice(0, 10));
   return rows.filter(e => best.has(e.id)).map(e => {
-    const { score, chunk } = best.get(e.id);
-    return { ...e, score: staleness(e, schema, now) ? score * STALE_WEIGHT : score, chunk };
+    const { score, chunk: { index, start, end, total } } = best.get(e.id);
+    return { ...e, score: staleness(e, schema, now) ? score * STALE_WEIGHT : score, chunk: { index, start, end, total } };
   }).sort((a, b) => b.score - a.score).slice(0, Number(q.limit) || 10);
 }
 

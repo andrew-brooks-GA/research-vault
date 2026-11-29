@@ -2,18 +2,25 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { join, dirname } from 'node:path';
+import { setImmediate as yieldToTimers } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { escapePathControls } from './containment.ts';
 import { networkAllowed } from './fetchsource.ts';
 import { loadProjectConfig } from './projectconfig.ts';
 import { loadSchema } from './schema.ts';
+import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const INDEX = join('_index', 'embeddings.jsonl');
 export const EMBEDDING_REQUEST_FAILED = 'EMBEDDING_REQUEST_FAILED';
+export const EMBEDDING_INDEX_INVALID = 'EMBEDDING_INDEX_INVALID';
+export const EMBEDDING_TIMEOUT_MS = 120000;
+const MIB = 1024 * 1024;
+export const EMBEDDING_MAX_BYTES = 64 * MIB;
 
-function parseUrl(address) {
+export function parseUrl(address) {
+  if (address === undefined) return null;
   try { return new URL(address); } catch { return null; }
 }
 
@@ -43,48 +50,171 @@ function requestError(message) {
   return Object.assign(new Error(message), { code: EMBEDDING_REQUEST_FAILED });
 }
 
-export async function embedTexts(cfg, texts, { fetch = globalThis.fetch } = {}) {
+export function invalidVectorError() {
+  return requestError('embedding endpoint returned an invalid vector');
+}
+
+function isVector(value) {
+  return Array.isArray(value) && value.every(Number.isFinite);
+}
+
+function cancelBody(body) {
+  void body?.cancel?.().catch(() => {});
+}
+
+async function fetchResponse(fetch, url, init, checkDeadline) {
+  let res;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw requestError('embedding endpoint request failed');
+  } finally {
+    try { checkDeadline(); } finally { if (init.signal.aborted) cancelBody(res?.body); }
+  }
+  return res;
+}
+
+async function readBody(reader, maxBytes, checkDeadline) {
+  let bytes = Buffer.alloc(0);
+  let size = 0;
+  let reads = 0;
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => {
+      checkDeadline();
+      throw requestError('embedding endpoint request failed');
+    });
+    checkDeadline();
+    if (done) {
+      const text = new TextDecoder().decode(bytes.subarray(0, size));
+      checkDeadline();
+      return text;
+    }
+    if (!(value instanceof Uint8Array)) throw requestError('embedding endpoint request failed');
+    const end = size + value.byteLength;
+    if (end > maxBytes) throw sizeError(maxBytes);
+    if (end > bytes.length) {
+      const grown = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(end, bytes.length * 2)));
+      bytes.copy(grown, 0, 0, size);
+      bytes = grown;
+    }
+    bytes.set(value, size);
+    size = end;
+    // Keep a stream of immediately available chunks from starving the deadline timer.
+    if (++reads % 1024 === 0) await yieldToTimers();
+  }
+}
+
+function sizeError(maxBytes) {
+  return requestError(`embedding endpoint response is larger than ${maxBytes / MIB} MiB`);
+}
+
+async function readResponse(res, maxBytes, deadline, checkDeadline) {
+  const stream = res.body;
+  if (!stream || typeof stream.getReader !== 'function' || stream.locked || res.bodyUsed) {
+    throw requestError('embedding endpoint request failed');
+  }
+  if (Number(res.headers?.get('content-length')) > maxBytes) {
+    cancelBody(stream);
+    throw sizeError(maxBytes);
+  }
+  const reader = stream.getReader();
+  try {
+    return await Promise.race([readBody(reader, maxBytes, checkDeadline), deadline]);
+  } catch (error) {
+    cancelBody(reader);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function embedTexts(cfg, texts, { fetch = globalThis.fetch, timeoutMs = EMBEDDING_TIMEOUT_MS, maxBytes = EMBEDDING_MAX_BYTES } = {}) {
   const { url, refusal } = embeddingDestination(cfg.url);
-  if (refusal) throw new Error(refusal);
+  if (refusal !== undefined) throw new Error(refusal);
   const headers = { 'Content-Type': 'application/json' };
   if (process.env.RESEARCH_VAULT_EMBED_KEY) headers.Authorization = `Bearer ${process.env.RESEARCH_VAULT_EMBED_KEY}`;
   const body = JSON.stringify({ input: texts, model: cfg.model });
-  let res;
+  const controller = new AbortController();
+  const expiresAt = performance.now() + timeoutMs;
+  const timeoutError = () => requestError(`embedding endpoint timed out after ${timeoutMs / 1000} s`);
+  const checkDeadline = () => {
+    if (performance.now() >= expiresAt) {
+      controller.abort();
+      throw timeoutError();
+    }
+  };
+  let timer;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(timeoutError());
+      controller.abort();
+    }, timeoutMs);
+  });
+  let responseText;
   try {
-    res = await fetch(url, { method: 'POST', headers, body, redirect: 'error' });
-  } catch {
-    throw requestError('embedding endpoint request failed');
-  }
-  if (!res?.ok) {
-    const status = res?.status;
-    throw requestError(Number.isInteger(status) ? `embedding endpoint ${status}` : 'embedding endpoint request failed');
+    const res = await Promise.race([fetchResponse(fetch, url, { method: 'POST', headers, body, redirect: 'error', signal: controller.signal }, checkDeadline), deadline]);
+    if (!res?.ok) {
+      cancelBody(res?.body);
+      const status = res?.status;
+      throw requestError(Number.isInteger(status) ? `embedding endpoint ${status}` : 'embedding endpoint request failed');
+    }
+    responseText = await readResponse(res, maxBytes, deadline, checkDeadline);
+  } finally {
+    clearTimeout(timer);
   }
   let json;
   try {
-    json = await res.json();
+    json = parseJson(responseText);
   } catch {
     throw requestError('embedding endpoint returned invalid JSON');
   }
-  const data = json?.data;
-  let vectors = json?.embeddings;
-  if (data != null) vectors = Array.isArray(data) ? data.map(d => d?.embedding) : null;
+  const data = isRecord(json) ? json.data : undefined;
+  let vectors = isRecord(json) ? json.embeddings : undefined;
+  if (data != null) vectors = Array.isArray(data) ? data.map(d => isRecord(d) ? d.embedding : undefined) : null;
   if (!Array.isArray(vectors)) throw requestError(`embedding endpoint returned no vectors for ${texts.length} texts`);
   if (vectors.length !== texts.length) throw requestError(`embedding endpoint returned ${vectors.length} vectors for ${texts.length} texts`);
-  if (!vectors.every(v => Array.isArray(v) && v.every(Number.isFinite))) throw requestError('embedding endpoint returned an invalid vector');
+  if (!vectors.every(isVector)) throw invalidVectorError();
+  const [first] = vectors;
+  if (first && !vectors.every(v => v.length > 0 && v.length === first.length)) throw invalidVectorError();
   return vectors;
 }
 
 export function cosine(a, b) {
+  if (a.length !== b.length) throw new Error('cosine: vectors differ in length');
   let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  for (let i = 0; i < a.length; i++) {
+    const av = a[i], bv = b[i];
+    if (av === undefined || bv === undefined) throw new Error('cosine: expected a number at every index');
+    dot += av * bv; na += av * av; nb += bv * bv;
+  }
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
+function isNonNegativeInteger(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isIndexHeader(value) {
+  return isRecord(value) && typeof value.url === 'string' && (typeof value.model === 'string' || value.model === null)
+    && isNonNegativeInteger(value.dimensions);
+}
+
+function isIndexRow(value, dimensions) {
+  return isRecord(value) && typeof value.id === 'string' && isRecord(value.chunk) && isNonNegativeInteger(value.chunk.index)
+    && isNonNegativeInteger(value.chunk.start) && isNonNegativeInteger(value.chunk.end) && isNonNegativeInteger(value.chunk.total)
+    && isVector(value.vector) && value.vector.length === dimensions;
+}
+
 export function readIndex(vaultPath) {
-  const p = join(vaultPath, INDEX);
-  if (!existsSync(p)) return null;
-  const [head, ...rest] = readFileSync(p, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
-  return { header: head, rows: rest };
+  const path = join(vaultPath, INDEX);
+  if (!existsSync(path)) return null;
+  try {
+    const [header, ...rows] = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean).map(parseJson);
+    if (isIndexHeader(header) && rows.every(row => isIndexRow(row, header.dimensions))) return { header, rows };
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return null;
+  }
+  throw Object.assign(new Error('embedding index is not usable; run embed again'), { code: EMBEDDING_INDEX_INVALID });
 }
 
 // Check before resolving the vault and collecting text. embedTexts checks again at the request.

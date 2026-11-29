@@ -2,12 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, writeFileSync, existsSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, chmodSync, cpSync, writeFileSync, existsSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { embedTexts, cosine, readIndex, INDEX } from '../bin/lib/embed.mjs';
+import { EMBEDDING_INDEX_INVALID, EMBEDDING_MAX_BYTES, EMBEDDING_TIMEOUT_MS } from '../bin/lib/embed.mjs';
 import { run as embedRun } from '../bin/commands/embed.mjs';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { applyVerification } from '../bin/commands/verify.mjs';
@@ -38,7 +40,7 @@ export function fakeFetch(calls = [], shape = 'data') {
     const body = JSON.parse(init.body);
     calls.push({ url, method: init.method, headers: init.headers, body });
     const vectors = body.input.map(vec);
-    return { ok: true, status: 200, json: async () => shape === 'data' ? { data: vectors.map(embedding => ({ embedding })) } : { embeddings: vectors } };
+    return new Response(JSON.stringify(shape === 'data' ? { data: vectors.map(embedding => ({ embedding })) } : { embeddings: vectors }), { status: 200 });
   };
 }
 
@@ -116,7 +118,7 @@ test('embedTexts posts { input, model } as JSON, adds the bearer key only when s
   assert.equal(calls[1].headers.Authorization, 'Bearer k');
   assert.deepEqual(await embedTexts(cfg, ['scheduler'], { fetch: fakeFetch([], 'embeddings') }), [[0, 0, 1]]);
   await assert.rejects(embedTexts(cfg, ['x'], { fetch: async () => ({ ok: false, status: 500 }) }), /embedding endpoint 500/);
-  await assert.rejects(embedTexts(cfg, ['x', 'y'], { fetch: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ embedding: [1] }] }) }) }), /1 vectors for 2 texts/);
+  await assert.rejects(embedTexts(cfg, ['x', 'y'], { fetch: async () => new Response(JSON.stringify({ data: [{ embedding: [1] }] }), { status: 200 }) }), /1 vectors for 2 texts/);
   assert.equal(cosine([1, 0], [1, 0]), 1);
   assert.equal(cosine([1, 0], [0, 1]), 0);
 });
@@ -406,4 +408,393 @@ test('embed POSTs 130 windows as batches of 64, 64 and 2 to the endpoint path, {
   const after = new Map(files());
   const changed = [...new Set([...before.map(([f]) => f), ...after.keys()])].filter((f) => new Map(before).get(f) !== after.get(f)).sort();
   assert.deepEqual(changed, ['_index', INDEX], 'only the index is written');
+});
+
+test('S-35: the default embedding deadline is 120000 ms', () => {
+  assert.equal(EMBEDDING_TIMEOUT_MS, 120000);
+});
+
+test('S-35: the default embedding byte limit is 67108864', () => {
+  assert.equal(EMBEDDING_MAX_BYTES, 67108864);
+});
+
+test('S-35: the deadline aborts even a fetch that never answers or observes the signal', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let signal;
+  const fetch = (_url, init) => {
+    signal = init.signal;
+    return new Promise(() => {});
+  };
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, timeoutMs: 35 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint timed out after 0.035 s',
+  });
+  assert.equal(signal.aborted, true);
+});
+
+test('S-35: an HTTP 500 response that settles after the deadline is refused as a timeout', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let now = 0, read = false, cancelled = false, signal;
+  t.mock.method(performance, 'now', () => now);
+  const stream = new ReadableStream({
+    pull(controller) { read = true; controller.close(); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const response = new Response(stream, { status: 500 });
+  const fetch = async (_url, init) => {
+    signal = init.signal;
+    now = 5001;
+    return response;
+  };
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, timeoutMs: 5000 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint timed out after 5 s',
+  });
+  assert.equal(signal.aborted, true);
+  assert.equal(read, false);
+  assert.equal(cancelled, true);
+});
+
+test('S-35: a body decoded after the deadline is refused as a timeout', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let now = 0, signal;
+  t.mock.method(performance, 'now', () => now);
+  const response = new Response('{"embeddings":[[1]]}');
+  const decode = TextDecoder.prototype.decode;
+  t.mock.method(TextDecoder.prototype, 'decode', function (bytes) {
+    const text = decode.call(this, bytes);
+    now = 5001;
+    return text;
+  });
+  const fetch = async (_url, init) => {
+    signal = init.signal;
+    return response;
+  };
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, timeoutMs: 5000 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint timed out after 5 s',
+  });
+  assert.equal(signal.aborted, true);
+  assert.equal(response.body.locked, false);
+});
+
+test('S-35: the deadline cancels a response body that never ends', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from('{')); },
+    cancel() { cancelled = true; },
+  });
+  const fetch = async () => new Response(stream);
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, timeoutMs: 35 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint timed out after 0.035 s',
+  });
+  assert.equal(cancelled, true);
+  assert.equal(stream.locked, false);
+});
+
+test('S-35: the deadline cancels immediately available chunks before the timer runs', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let now = 0, reads = 0, cancelled = false, signal;
+  t.mock.method(performance, 'now', () => now);
+  const chunks = ['{"embeddings":', '[[1]]}'].map(chunk => Buffer.from(chunk));
+  const stream = new ReadableStream({
+    pull(controller) {
+      // Both reads are ready in the same turn. Advance only the monotonic clock.
+      const chunk = chunks[reads++];
+      if (chunk) {
+        now += 13;
+        controller.enqueue(chunk);
+      } else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const fetch = async (_url, init) => {
+    signal = init.signal;
+    return new Response(stream);
+  };
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, timeoutMs: 25 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint timed out after 0.025 s',
+  });
+  assert.equal(reads, 2);
+  assert.equal(cancelled, true);
+  assert.equal(signal.aborted, true);
+  assert.equal(stream.locked, false);
+});
+
+test('S-35: a connection reset partway through the body is a request failure', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let reads = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (++reads === 1) controller.enqueue(Buffer.from('{"embeddings":'));
+      else controller.error(new Error('fixture connection reset'));
+    },
+  }, { highWaterMark: 0 });
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch: async () => new Response(stream) }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint request failed',
+  });
+  assert.equal(reads, 2);
+  assert.equal(stream.locked, false);
+});
+
+test('S-35: a body one byte over the limit is refused and cancelled without another read', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  const chunks = [Buffer.from('{"embeddings":[[1]]}'.padEnd(32)), Buffer.from(' ')];
+  let reads = 0, cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      const chunk = chunks[reads++];
+      if (chunk) controller.enqueue(chunk); else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const fetch = async () => new Response(stream);
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, maxBytes: 32 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint response is larger than 0.000030517578125 MiB',
+  });
+  assert.equal(reads, 2);
+  assert.equal(cancelled, true);
+});
+
+test('S-35: a body of exactly the byte limit is read', async t => {
+  embeddingEnv(t);
+  const body = '\uFEFF{"embeddings":[[1]]}'.padEnd(30);
+  const fetch = async () => new Response(body);
+  assert.deepEqual(await embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, maxBytes: 32 }), [[1]]);
+});
+
+test('S-35: a Content-Length above the byte limit cancels the body before reading it', { timeout: 1000 }, async t => {
+  embeddingEnv(t);
+  let read = false, cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { read = true; controller.close(); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const fetch = async () => new Response(stream, { headers: { 'content-length': '33' } });
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch, maxBytes: 32 }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint response is larger than 0.000030517578125 MiB',
+  });
+  assert.equal(read, false);
+  assert.equal(cancelled, true);
+});
+
+test('S-35: a successful status without a readable body is a request failure', async t => {
+  embeddingEnv(t);
+  const fetch = async () => new Response(null);
+  await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, ['zig'], { fetch }), {
+    code: 'EMBEDDING_REQUEST_FAILED', message: 'embedding endpoint request failed',
+  });
+});
+
+for (const [label, texts, body, message = 'embedding endpoint returned an invalid vector'] of [
+  ['an empty vector', ['zig'], '{"embeddings":[[]]}'],
+  ['vectors with mixed lengths in one response', ['zig', 'zag'], '{"embeddings":[[1],[1,2]]}'],
+  ['a NaN token in a vector', ['zig'], '{"embeddings":[[NaN]]}', 'embedding endpoint returned invalid JSON'],
+  ['an exponent that decodes to Infinity in a vector', ['zig'], '{"embeddings":[[1e999]]}'],
+  ['a numeric string in a vector', ['zig'], '{"embeddings":[["1"]]}'],
+  ['null in a vector', ['zig'], '{"embeddings":[[null]]}'],
+]) {
+  test(`S-35: embedTexts refuses ${label}`, async t => {
+    embeddingEnv(t);
+    const fetch = async () => new Response(body);
+    await assert.rejects(embedTexts({ url: LOOPBACK_ENDPOINT }, texts, { fetch }), {
+      code: 'EMBEDDING_REQUEST_FAILED', message,
+    });
+  });
+}
+
+test('R-38: cosine keeps the score of equal-length nonzero vectors', () => {
+  assert.equal(cosine([3, 4], [0, 2]), 0.8);
+});
+
+test('R-38: cosine keeps the zero score for an equal-length zero vector', () => {
+  assert.equal(cosine([0, 0], [1, 2]), 0);
+});
+
+test('R-38: cosine throws for unequal lengths', () => {
+  assert.throws(() => cosine([1], [1, 2]), { name: 'Error', message: 'cosine: vectors differ in length' });
+});
+
+const storedHeader = { url: LOOPBACK_ENDPOINT, model: 'fake', dimensions: 2 };
+const storedRow = { id: 'hostile-marker', chunk: { index: 0, start: 0, end: 1, total: 1 }, vector: [1, 2] };
+
+for (const [label, lines] of [
+  ['a non-object header', ['hostile-marker']],
+  ['an array in the header URL', [{ ...storedHeader, url: [LOOPBACK_ENDPOINT] }]],
+  ['a number in the header model', [{ ...storedHeader, model: 1 }]],
+  ['a negative dimension count', [{ ...storedHeader, url: 'https://hostile-marker.test/', dimensions: -1 }]],
+  ['a fractional dimension count', [{ ...storedHeader, url: 'https://hostile-marker.test/', dimensions: 1.5 }]],
+  ['a numeric string in the header dimensions', [{ ...storedHeader, dimensions: '2' }]],
+  ['a null row', [storedHeader, storedRow, null]],
+  ['a numeric row id', [storedHeader, storedRow, { ...storedRow, id: 1 }]],
+  ['a row with a nonnumeric chunk index', [storedHeader, { ...storedRow, chunk: { ...storedRow.chunk, index: 'hostile-marker' } }]],
+  ['a row with chunk end "x"', [storedHeader, { ...storedRow, chunk: { ...storedRow.chunk, end: 'x' } }]],
+  ['a row with chunk total -1', [storedHeader, { ...storedRow, chunk: { ...storedRow.chunk, total: -1 } }]],
+  ['a row with a vector object instead of an array', [storedHeader, { ...storedRow, vector: { 0: 1, 1: 2, length: 2 } }]],
+  ['a row with a mismatched vector length', [storedHeader, { ...storedRow, vector: [1] }]],
+  ['a row with a string in a vector', [storedHeader, { ...storedRow, vector: [1, 'hostile-marker'] }]],
+  ['a line of invalid JSON', [storedHeader, storedRow, undefined]],
+]) {
+  test(`S-35: readIndex refuses ${label} without printing or changing index content`, t => {
+    const vault = mkdtempSync(join(tmpdir(), 'rv-invalid-embedding-index-'));
+    t.after(() => rmSync(vault, { recursive: true, force: true }));
+    const path = join(vault, INDEX);
+    mkdirSync(join(vault, '_index'));
+    const bytes = Buffer.from(lines.map(line => line === undefined ? 'hostile-marker' : JSON.stringify(line)).join('\n') + '\n');
+    writeFileSync(path, bytes);
+    try {
+      assert.throws(() => readIndex(vault), error => {
+        assert.equal(error.code, 'EMBEDDING_INDEX_INVALID');
+        assert.equal(error.code, EMBEDDING_INDEX_INVALID);
+        assert.equal(error.message, 'embedding index is not usable; run embed again');
+        assert.equal(error.message.includes('hostile-marker'), false);
+        return true;
+      });
+    } finally {
+      assert.deepEqual(readFileSync(path), bytes);
+    }
+  });
+}
+
+test('S-35: readIndex returns a valid header-only index', t => {
+  const vault = mkdtempSync(join(tmpdir(), 'rv-empty-embedding-index-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, '_index'));
+  writeFileSync(join(vault, INDEX), '{"url":"https://embed.example.test/","model":null,"dimensions":0}\n');
+  assert.deepEqual(readIndex(vault), { header: { url: 'https://embed.example.test/', model: null, dimensions: 0 }, rows: [] });
+});
+
+test('readIndex accepts CRLF separators and skips a blank line', t => {
+  const vault = mkdtempSync(join(tmpdir(), 'rv-crlf-embedding-index-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, '_index'));
+  writeFileSync(join(vault, INDEX), `${JSON.stringify(storedHeader)}\r\n\r\n${JSON.stringify(storedRow)}\r\n`);
+  assert.deepEqual(readIndex(vault), { header: storedHeader, rows: [storedRow] });
+});
+
+function batchFixture(t) {
+  embeddingEnv(t);
+  const vault = tmpVault('rv-embed-batch-fixture-');
+  const cwd = boundRepo(vault);
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (let i = 0; i < 65; i++) put(vault, 'source', `2026-01-01-e${i}`, { source_type: 'article', source_url: `https://example.org/${i}` });
+  const bytes = Buffer.from(JSON.stringify(storedHeader) + '\n' + JSON.stringify(storedRow) + '\n');
+  mkdirSync(join(vault, '_index'));
+  writeFileSync(join(vault, INDEX), bytes);
+  return { vault, cwd, bytes };
+}
+
+test('R-38: embed refuses mixed dimensions across batches and preserves the previous index', { timeout: 5000 }, async t => {
+  const { vault, cwd, bytes } = batchFixture(t);
+  const sizes = [], stderr = [];
+  t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+  const fetch = async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    sizes.push(input.length);
+    return Response.json({ embeddings: input.map(() => sizes.length === 1 ? [1, 2] : [1]) });
+  };
+  try {
+    assert.equal(await embedRun({ vault, cwd, 'ack-data-egress': true, fetch }), 1);
+    assert.deepEqual(sizes, [64, 1]);
+    assert.equal(stderr.at(-1), 'embed refused: embedding endpoint returned an invalid vector\n');
+  } finally {
+    assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+    assert.deepEqual(readdirSync(join(vault, '_index')), ['embeddings.jsonl']);
+  }
+});
+
+test('S-35: a second-batch request failure preserves the previous index with no temporary file', { timeout: 5000 }, async t => {
+  const { vault, cwd, bytes } = batchFixture(t);
+  const sizes = [], stderr = [];
+  t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+  const fetch = async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    sizes.push(input.length);
+    if (sizes.length === 2) throw new Error('fixture request failure');
+    return Response.json({ embeddings: input.map(() => [1, 2]) });
+  };
+  try {
+    assert.equal(await embedRun({ vault, cwd, 'ack-data-egress': true, fetch }), 1);
+    assert.deepEqual(sizes, [64, 1]);
+    assert.equal(stderr.at(-1), 'embed refused: embedding endpoint request failed\n');
+  } finally {
+    assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+    assert.deepEqual(readdirSync(join(vault, '_index')), ['embeddings.jsonl']);
+  }
+});
+
+test('R-38: a successful embed records the vectors’ dimension count in the index', { timeout: 5000 }, async t => {
+  const { vault, cwd } = batchFixture(t);
+  const fetch = async (_url, init) => Response.json({ embeddings: JSON.parse(init.body).input.map(() => [1, 2, 3, 4]) });
+  assert.equal(await embedRun({ vault, cwd, 'ack-data-egress': true, fetch }), 0);
+  const { header, rows } = readIndex(vault);
+  assert.equal(header.dimensions, 4);
+  assert.deepEqual([...new Set(rows.map(row => row.vector.length))], [4]);
+});
+
+test('embed preserves the previous index when the index directory cannot accept the write', { timeout: 5000 }, async t => {
+  if (process.geteuid === undefined || process.geteuid() === 0) {
+    t.skip('requires POSIX directory permissions enforced for a non-root user');
+    return;
+  }
+  const { vault, cwd, bytes } = batchFixture(t);
+  const dir = join(vault, '_index');
+  const mode = statSync(dir).mode & 0o7777;
+  const calls = [];
+  let failure;
+  chmodSync(dir, mode & ~0o222);
+  try {
+    await embedRun({ vault, cwd, 'ack-data-egress': true, fetch: fakeFetch(calls) });
+  } catch (error) {
+    failure = error;
+  } finally {
+    chmodSync(dir, mode);
+  }
+  assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+  assert.deepEqual(readdirSync(dir), ['embeddings.jsonl']);
+  assert.equal(calls.length, 2);
+  assert.equal(failure?.code, 'EACCES');
+});
+
+test('embed preserves a symlink to an index inside the vault and writes the new index bytes to its target', { timeout: 5000 }, async t => {
+  embeddingEnv(t);
+  const vault = tmpVault('rv-embed-inside-link-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const path = join(vault, INDEX);
+  const target = join(vault, 'linked-index.jsonl');
+  mkdirSync(join(vault, '_index'));
+  writeFileSync(target, 'old index bytes\n');
+  try {
+    symlinkSync(target, path, 'file');
+  } catch (err) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(err.code)) throw err;
+    t.skip('File symlink unavailable (' + err.code + ')');
+    return;
+  }
+  const cwd = boundRepo(vault);
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-linked', { source_type: 'article', source_url: 'https://example.org/linked' }, 'zig\n');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00.000Z') });
+  const fetch = async () => new Response('{"data":[{"embedding":[1]}]}');
+  assert.equal(await embedRun({ vault, cwd, 'ack-data-egress': true, fetch }), 0);
+  assert.deepEqual({ symlink: lstatSync(path).isSymbolicLink(), bytes: readFileSync(target, 'utf8') }, {
+    symlink: true,
+    bytes: '{"url":"http://127.0.0.1:1/v1/embeddings","model":"fake","dimensions":1,"chunk":800,"overlap":100,"built":"2026-01-01T00:00:00.000Z"}\n'
+      + '{"id":"2026-01-01-linked","chunk":{"index":0,"start":0,"end":4,"total":1},"text":"zig\\n","vector":[1]}\n',
+  });
+});
+
+test('embed refuses an array-like response vector with the invalid-vector line and writes no index', { timeout: 5000 }, async t => {
+  embeddingEnv(t);
+  const vault = tmpVault('rv-embed-array-like-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const cwd = boundRepo(vault);
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-array-like', { source_type: 'article', source_url: 'https://example.org/array-like' });
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+  const fetch = async () => new Response('{"data":[{"embedding":{"0":1,"length":1}}]}');
+  const status = await embedRun({ vault, cwd, 'ack-data-egress': true, fetch });
+  assert.deepEqual({ status, refusal: stderr.at(-1), indexWritten: existsSync(join(vault, '_index')) }, {
+    status: 1, refusal: 'embed refused: embedding endpoint returned an invalid vector\n', indexWritten: false,
+  });
 });
