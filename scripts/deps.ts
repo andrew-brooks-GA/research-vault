@@ -108,6 +108,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/validate.ts', 'test/schema.test.mjs', 'the source_url string diagnostic is asserted verbatim', 'source_url'],
   ['bin/lib/validate.ts', 'test/fill.test.mjs', 'the fill refusal includes the source_url string diagnostic verbatim', 'source_url'],
   ['bin/lib/resolve.ts', 'test/vault-root-type.test.mjs', 'the source scan confines the VaultRoot predicate to the resolver', 'VaultRoot'],
+  ['bin/lib/embed.ts', 'test/acknowledged-egress-type.test.mjs', 'the source scan confines the AcknowledgedEgress predicate to the embedding module', 'AcknowledgedEgress'],
   ['bin/lib/resolve.ts', 'README.md', 'acknowledgement permits the bound vault anywhere', /research-vault(?:\.mjs"?)? trust/],
   ['bin/lib/resolve.ts', 'SECURITY.md', 'acknowledgement permits the bound vault anywhere', 'research-vault trust'],
   ['bin/lib/resolve.ts', 'docs/REFERENCE.md', 'acknowledgement permits the bound vault anywhere', 'research-vault trust'],

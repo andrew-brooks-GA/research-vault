@@ -11,6 +11,10 @@ import { loadSchema } from './schema.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
 type EmbeddingConfig = NonNullable<NonNullable<ReturnType<typeof loadProjectConfig>>['config']['embedding']>;
+// The gate checks the network opt-in, --ack-data-egress and destination approval.
+// The brand is on the settings object, so spreading it with a different url keeps the type.
+// embedTexts checks the destination again before sending the request.
+export type AcknowledgedEgress = EmbeddingConfig & { readonly acknowledgedEgressBrand: never };
 type EmbeddingDestination =
   | { display?: undefined; refusal: string; url?: undefined }
   | { display: string; refusal: string; url?: undefined }
@@ -35,7 +39,7 @@ type IndexChunk = Record<string, unknown> & { index: number; start: number; end:
 type IndexRow = Record<string, unknown> & { id: string; chunk: IndexChunk; vector: number[] };
 type EmbeddingIndex = { header: IndexHeader; rows: IndexRow[] };
 type GateArgs = { cwd?: string | null | undefined; 'ack-data-egress'?: unknown };
-type GateResult = { cfg: EmbeddingConfig; display: string | undefined };
+type GateResult = { cfg: AcknowledgedEgress; display: string | undefined };
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -155,7 +159,7 @@ async function readResponse(res: EmbeddingResponse, maxBytes: number, deadline: 
   }
 }
 
-export async function embedTexts(cfg: { url: string; model?: string | undefined }, texts: readonly string[], { fetch = globalThis.fetch, timeoutMs = EMBEDDING_TIMEOUT_MS, maxBytes = EMBEDDING_MAX_BYTES }: EmbedOptions = {}): Promise<number[][]> {
+export async function embedTexts(cfg: AcknowledgedEgress, texts: readonly string[], { fetch = globalThis.fetch, timeoutMs = EMBEDDING_TIMEOUT_MS, maxBytes = EMBEDDING_MAX_BYTES }: EmbedOptions = {}): Promise<number[][]> {
   const { url, refusal } = embeddingDestination(cfg.url);
   if (refusal !== undefined) throw new Error(refusal);
   const headers: RequestHeaders = { 'Content-Type': 'application/json' };
@@ -250,7 +254,7 @@ function egressRefusal(args: GateArgs, display: string | undefined, refusal: str
   return refusal || null;
 }
 
-function isAcknowledged(cfg: EmbeddingConfig, refusal: string | null): boolean {
+function isAcknowledged(cfg: EmbeddingConfig, refusal: string | null): cfg is AcknowledgedEgress {
   return refusal === null;
 }
 
