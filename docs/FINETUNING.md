@@ -25,8 +25,8 @@ Without `--ack-data-egress`, `--include-bodies` refuses (exit 1, nothing written
   `{ input: question, output: answer_summary }`. Set `answer_summary` with
   `capture --answer-summary` (or by editing frontmatter) to produce these pairs.
 - With a broader `--scope`, other types export as `{ input: title, output: summary }`,
-  where `output` is the entry's `summary` frontmatter field when present, else an
-  empty string. This carries no body and
+  where `output` is the entry's `summary` converted to text, a placeholder if conversion
+  fails, or an empty string if the field is absent. This carries no body and
   passes no egress gate.
 - Entry **bodies** — for any type, including `source` bodies — appear only under
   `--include-bodies --ack-data-egress`, and are never emitted by default.

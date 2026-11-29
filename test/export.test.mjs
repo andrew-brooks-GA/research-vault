@@ -64,6 +64,49 @@ test('default export emits only answered questions with a non-empty answer_summa
   assert.ok(!out.includes('q-empty') && !out.includes('q-open'), 'skipped questions absent');
 });
 
+test('answered questions export numeric and unreadable answers as text alongside text answers', () => {
+  const dir = freshVault();
+  handWrite(dir, 'questions', 'question', '2026-01-01-numeric', { question: 'How many?', state: 'answered', answer_summary: 42 });
+  handWrite(dir, 'questions', 'question', '2026-01-01-unreadable', { question: 'What value?', state: 'answered', answer_summary: { toString: 1 } });
+  handWrite(dir, 'questions', 'question', '2026-01-01-ordinary', { question: 'Does X hold?', state: 'answered', answer_summary: '  Yes, under condition Y.  ' });
+  let records;
+  assert.doesNotThrow(() => { records = buildExport(dir, { scope: ['question'] }); });
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-numeric')?.output, '42');
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-unreadable')?.output, '(unreadable value)');
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-ordinary')?.output, '  Yes, under condition Y.  ');
+});
+
+test('chunked export windows a numeric answer as text', () => {
+  const dir = freshVault();
+  handWrite(dir, 'questions', 'question', '2026-01-01-numeric', { question: 'How many?', state: 'answered', answer_summary: 42 });
+  const records = buildExport(dir, { scope: ['question'], chunk: 1 });
+  assert.deepEqual(records.map(r => r.output), ['4', '2']);
+});
+
+test('answered questions with missing, empty or whitespace-only answers produce no records', () => {
+  const dir = freshVault();
+  const question = { question: 'Does X hold?', state: 'answered' };
+  handWrite(dir, 'questions', 'question', '2026-01-01-missing', question);
+  handWrite(dir, 'questions', 'question', '2026-01-01-empty', { ...question, answer_summary: '' });
+  handWrite(dir, 'questions', 'question', '2026-01-01-spaces', { ...question, answer_summary: '   ' });
+  const records = buildExport(dir, { scope: ['question'] });
+  for (const id of ['2026-01-01-missing', '2026-01-01-empty', '2026-01-01-spaces']) {
+    assert.ok(!records.some(r => r.meta.id === id), id);
+  }
+});
+
+test('answered questions with falsy non-text answer summaries produce no records', () => {
+  const dir = freshVault();
+  const question = { question: 'Does X hold?', state: 'answered' };
+  handWrite(dir, 'questions', 'question', '2026-01-01-zero', { ...question, answer_summary: 0 });
+  handWrite(dir, 'questions', 'question', '2026-01-01-false', { ...question, answer_summary: false });
+  handWrite(dir, 'questions', 'question', '2026-01-01-ordinary', { ...question, answer_summary: 'Yes.' });
+  assert.equal(readEntry(join(dir, 'questions', '2026-01-01-zero.md')).data.answer_summary, 0);
+  assert.equal(readEntry(join(dir, 'questions', '2026-01-01-false.md')).data.answer_summary, false);
+  const records = buildExport(dir, { scope: ['question'] });
+  assert.deepEqual(records.map(r => r.meta.id), ['2026-01-01-ordinary']);
+});
+
 test('export is deterministic (byte-identical across runs, stable id sort)', () => {
   const dir = freshVault();
   seedQuestions(dir);
@@ -147,6 +190,25 @@ test('note summary exports as output without the body gate', () => {
   const recs = buildExport(dir, { scope: ['note'] });   // no includeBodies, no ack
   assert.equal(recs.find(r => r.input === 'Crisp').output, 'A claim.');
   assert.equal(recs.find(r => r.input === 'Bare').output, '');   // unchanged: metadata-only
+});
+
+test('a note with an unreadable summary exports a placeholder alongside an ordinary note', () => {
+  const dir = freshVault();
+  handWrite(dir, 'notes', 'note', '2026-01-01-ordinary', { summary: 'A claim.' });
+  handWrite(dir, 'notes', 'note', '2026-01-01-odd', { summary: { toString: 1 } });
+  let records;
+  assert.doesNotThrow(() => { records = buildExport(dir, { scope: ['note'] }); });
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-odd')?.output, '(unreadable value)');
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-ordinary')?.output, 'A claim.');
+});
+
+test('numeric and list note summaries export as their literal text', () => {
+  const dir = freshVault();
+  handWrite(dir, 'notes', 'note', '2026-01-01-numeric', { summary: 42 });
+  handWrite(dir, 'notes', 'note', '2026-01-01-list', { summary: ['alpha', 'beta'] });
+  const records = buildExport(dir, { scope: ['note'] });
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-numeric')?.output, '42');
+  assert.equal(records.find(r => r.meta.id === '2026-01-01-list')?.output, 'alpha,beta');
 });
 
 test('export --scope "question, note" trims the list and exports both types (spec 13)', async () => {

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** `export` turns an entry's `summary`, and an answered question's `answer_summary`, into text with the shared coercion `textValue`: a `summary` that cannot be turned into text gives `(unreadable value)` and no longer stops `export --scope note` (public issue #130, item 2), and an `answer_summary` that is a number, a list or a map is exported as its text where `export --scope question` stopped with an engine error. `docs/FINETUNING.md` says what `output` holds for a `summary`.
 - **Changed (spec 56, stage 6):** `bin/lib/obsidianview.mjs` becomes `bin/lib/obsidianview.ts`: types and import specifiers only. Its importer, its test and the rows that name the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/citations.mjs` becomes `bin/lib/citations.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow.
 - **Changed:** `bin/lib/citations.mjs` is rewritten in three places so that it can be typed, with no change in what it does: the two fence markers are read from the whole match, and the best candidate of a URL is chosen in one pass from the last row.

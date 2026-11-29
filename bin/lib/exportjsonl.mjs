@@ -1,5 +1,6 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { textValue } from './escape.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { lastVerified } from './manifest.ts';
 import { loadSchema } from './schema.ts';
@@ -36,15 +37,19 @@ export function buildExport(vaultPath, opts = {}) {
     const { id, data, body } = readEntry(abs);
     if (!scope.includes(data.type)) continue;
     const last = lastVerified(data.verifications);
-    if (opts.freshOnly && (data.status === 'superseded' || staleness({ volatility: data.volatility, last_verified: last }, schema, now))) continue;
+    if (opts.freshOnly) {
+      if (schema === null) throw new Error('buildExport: expected a schema for --fresh-only');
+      if (data.status === 'superseded' || staleness({ volatility: data.volatility, last_verified: last }, schema, now)) continue;
+    }
     if (opts.minAuthority && data.type === 'source' && data.authority_tier && tiers.indexOf(data.authority_tier) > tiers.indexOf(opts.minAuthority)) continue;
     const meta = { id, type: data.type, last_verified: last, topics: data.topics || [], authority_tier: data.authority_tier ?? null, volatility: data.volatility ?? null, source_url: data.source_url ?? null };
     if (data.type === 'question') {
-      if (data.state === 'answered' && data.answer_summary && data.answer_summary.trim())
-        records.push({ input: data.question, output: data.answer_summary, meta });
+      if (data.state !== 'answered' || !data.answer_summary) continue;
+      const output = textValue(data.answer_summary);
+      if (output.trim()) records.push({ input: data.question, output, meta });
       continue;
     }
-    records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? String(data.summary) : ''), meta });
+    records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? textValue(data.summary) : ''), meta });
   }
   records.sort((a, b) => a.meta.id.localeCompare(b.meta.id));
   if (chunk === null) return records;
