@@ -1,4 +1,4 @@
-// Entry preparation and skeleton loading shared by legacy capture and capture-operation.mjs.
+// Entry preparation and skeleton loading shared by legacy capture and capture-operation.ts.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync } from 'node:fs';

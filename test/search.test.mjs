@@ -111,6 +111,36 @@ test('--text matches a note summary without a body read', () => {
   assert.equal(rows[0].type, 'note');
 });
 
+test('search --text finds the ordinary entry when another title cannot be converted to text', t => {
+  const dir = tmpVault('rv-search-title-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-odd', { title: { toString: 1 } });
+  put(dir, 'note', '2026-01-02-ordinary', { title: 'Ordinary compass' });
+  assert.deepEqual(searchVault(dir, { text: 'compass' }).map(e => e.id), ['2026-01-02-ordinary']);
+});
+
+test('search --text finds the ordinary entry when another topic cannot be converted to text', t => {
+  const dir = tmpVault('rv-search-topics-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-odd', { title: 'Odd', topics: [{ toString: 1 }] });
+  put(dir, 'note', '2026-01-02-ordinary', { title: 'Ordinary compass' });
+  assert.deepEqual(searchVault(dir, { text: 'compass' }).map(e => e.id), ['2026-01-02-ordinary']);
+});
+
+test('search prints an unreadable authority tier in the text suffix', async t => {
+  const dir = tmpVault('rv-search-tier-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-odd', { title: 'Odd', authority_tier: { toString: 1 } });
+  put(dir, 'source', '2026-01-02-ordinary', { title: 'Ordinary compass' });
+  const out = [];
+  const write = t.mock.method(process.stdout, 'write', chunk => { out.push(chunk); return true; });
+  let result;
+  try { result = searchRun({ vault: dir, cwd: dir, text: 'odd', now: '2026-01-03' }); }
+  finally { write.mock.restore(); }
+  assert.equal(await result, 0);
+  assert.equal(out.join(''), '2026-01-01-odd  [source]  Odd  ((unreadable value), fresh)\n');
+});
+
 test('search hides superseded entries unless --include-superseded (spec 09)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-gate-'));
   captureEntry(dir, { type: 'source', title: 'A first', url: 'https://example.com/a', now: '2026-01-01' });

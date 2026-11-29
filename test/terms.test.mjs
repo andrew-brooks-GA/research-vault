@@ -37,6 +37,14 @@ test('termsOf stringifies a number', () => {
   assert.deepEqual(termsOf(123.45), ['123.45']);
 });
 
+test('termsOf tokenizes a Symbol as text', () => {
+  assert.deepEqual(termsOf(Symbol('abc def')), ['symbol', 'abc', 'def']);
+});
+
+test('termsOf tokenizes the placeholder for a value that cannot be converted to text', () => {
+  assert.deepEqual(termsOf({ toString: 1 }), ['unreadable', 'value']);
+});
+
 test('STOP is a Set containing the 35 stop words in order', () => {
   assert.ok(STOP instanceof Set);
   assert.deepEqual([...STOP], [

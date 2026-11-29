@@ -121,6 +121,54 @@ test('matchRows retains only rows in the requested domain', () => {
   assert.deepEqual(matchRows(rows, { domain: 'security' }).map(row => row.id), ['kept']);
 });
 
+test('matchRows matches the literal placeholder for an unreadable title', t => {
+  const dir = tmpVault('rv-match-title-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-odd', { title: { toString: 1 } });
+  const { entries } = buildManifest(dir);
+  assert.deepEqual(matchRows(entries, { text: '(unreadable value)' }).map(row => row.id), ['2026-01-01-odd']);
+});
+
+test('matchRows matches the literal placeholder alongside a readable topic', t => {
+  const dir = tmpVault('rv-match-topic-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-odd', { topics: [{ toString: 1 }, 'compass'] });
+  const { entries } = buildManifest(dir);
+  assert.deepEqual(matchRows(entries, { text: '(unreadable value) compass' }).map(row => row.id), ['2026-01-01-odd']);
+});
+
+test('matchRows matches a numeric title as text', t => {
+  const dir = tmpVault('rv-match-title-number-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-number', { title: 12345 });
+  const { entries } = buildManifest(dir);
+  assert.deepEqual(matchRows(entries, { text: '12345' }).map(row => row.id), ['2026-01-01-number']);
+});
+
+test('matchRows joins a numeric topic and leaves the null topic empty', () => {
+  const rows = [{ id: 'topics', topics: [12, null, 'compass'] }];
+  assert.deepEqual(matchRows(rows, { text: '12  compass' }).map(row => row.id), ['topics']);
+});
+
+test('matchRows leaves null topics empty in the unreadable-topic fallback', () => {
+  const rows = [{ id: 'topics', domain: [], topics: [null, , { toString: 1 }, 'compass'] }];
+  assert.deepEqual(matchRows(rows, { text: ' (unreadable value) compass' }).map(row => row.id), ['topics']);
+  assert.deepEqual(matchRows(rows, { text: 'null' }), []);
+});
+
+test('matchRows skips topic coercion when the title matches', () => {
+  let calls = 0;
+  const topics = [{ toString: () => { calls++; return 'compass'; } }];
+  const rows = [{ id: 'title', title: 'Needle', domain: [], topics }];
+  assert.deepEqual(matchRows(rows, { text: 'needle' }).map(row => row.id), ['title']);
+  assert.equal(calls, 0);
+});
+
+test('matchRows matches a Symbol title as text', () => {
+  const rows = [{ id: 'symbol-title', title: Symbol('needle'), domain: [], topics: [] }];
+  assert.deepEqual(matchRows(rows, { text: 'symbol(needle)' }).map(row => row.id), ['symbol-title']);
+});
+
 test('two buildManifest runs are byte-identical except generated', () => {
   const norm = m => { const { generated, ...rest } = m; return JSON.stringify(rest); };
   assert.equal(norm(buildManifest(VAULT)), norm(buildManifest(VAULT)));

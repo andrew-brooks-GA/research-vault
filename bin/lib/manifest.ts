@@ -184,6 +184,12 @@ function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readon
   writeAtomic(path, text, { vaultPath });
 }
 
+// Use the list's own join for readable lists and convert items individually if one cannot be turned into text.
+const joinText = (list: readonly unknown[]): string => {
+  try { return list.join(' '); }
+  catch { return list.map(item => textValue(item ?? '')).join(' '); }
+};
+
 // The in-memory filters (type, domain, series, topic through the aliases, text over title, topics and
 // summary) over manifest rows; shared with `teach path candidates`, which runs them over one manifest.
 export function matchRows<Row extends MatchRow>(rows: Row[], q: Query, aliases: Readonly<Record<string, unknown>> = {}): Row[] {
@@ -195,6 +201,15 @@ export function matchRows<Row extends MatchRow>(rows: Row[], q: Query, aliases: 
   if (q.domain) rows = rows.filter((e: Row) => e.domain.includes(q.domain));
   if (q.series) rows = rows.filter((e: Row) => e.series === q.series);
   if (q.topic) { const want = expand(q.topic); rows = rows.filter((e: Row) => e.topics.map(expand).includes(want)); }
-  if (q.text) { const t = q.text.toLowerCase(); rows = rows.filter((e: Row) => String(e.title ?? '').toLowerCase().includes(t) || e.topics.join(' ').toLowerCase().includes(t) || String(e.summary ?? '').toLowerCase().includes(t)); }
+  if (q.text) {
+    const t = q.text.toLowerCase();
+    rows = rows.filter((e: Row) => {
+      const title = e.title ?? '';
+      const titleText = typeof title === 'symbol' ? String(title) : textValue(title);
+      if (titleText.toLowerCase().includes(t)) return true;
+      const topics = joinText(e.topics);
+      return topics.toLowerCase().includes(t) || String(e.summary ?? '').toLowerCase().includes(t);
+    });
+  }
   return rows;
 }

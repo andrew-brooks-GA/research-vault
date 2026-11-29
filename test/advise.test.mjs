@@ -30,6 +30,16 @@ test('advise returns the signal arrays', () => {
   }
 });
 
+test('advise uses the unreadable-value terms in near-duplicate title matching', t => {
+  const dir = tmpVault('rv-advise-title-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-odd', { title: { toString: 1 }, source_url: 'https://example.org/odd' });
+  put(dir, 'source', '2026-01-02-ordinary', { title: 'Unreadable value', source_url: 'https://example.com/ordinary' });
+  assert.deepEqual(advise(dir, REPO_ROOT).nearDuplicates, [
+    { older: '2026-01-01-odd', newer: '2026-01-02-ordinary', by: 'title' },
+  ]);
+});
+
 test('advise rejects an invalid now with the manifest error and leaves the vault untouched', t => {
   const dir = tmpVault('rv-advise-invalid-now-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));

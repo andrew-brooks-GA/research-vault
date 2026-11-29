@@ -7,6 +7,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { staleness } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { textValue } from '../lib/escape.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.ts';
 import { screenText } from '../lib/screen.ts';
@@ -31,7 +32,7 @@ export function sortRows(rows, by, schema, now) {
 // The text line's suffix: the tier or `no tier`, then `fresh` or `stale` when the volatility window is known.
 export function annotate(e, schema, now) {
   const s = staleness(e, schema, now);
-  return `(${e.authority_tier || 'no tier'}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
+  return `(${textValue(e.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
 }
 
 export function searchVault(vaultPath, q, repoRoot = REPO_ROOT) {
