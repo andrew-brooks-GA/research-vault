@@ -16,13 +16,20 @@ export function slugify(title: unknown, { hashEmpty = true }: { hashEmpty?: bool
 
 export function makeId(date: string, title: string): string { return `${date}-${slugify(title)}`; }
 
-// The owner's rule (BF1): a nonempty string with no leading dot, slash, backslash or Unicode Cc character.
-export function isEntryId(id: unknown): boolean {
+// An EntryId has passed the validator, which checks for a nonempty string
+// without a leading dot or any slash, backslash or Unicode Cc character.
+export type EntryId = string & { readonly entryIdBrand: never };
+
+function isValidatedEntryId(id: unknown): id is EntryId {
   return typeof id === 'string' && id !== '' && !id.startsWith('.') && !/[/\\\p{Cc}]/u.test(id);
 }
 
-export function entryIdOrNull(id: unknown): string | null {
-  return typeof id === 'string' && isEntryId(id) ? id : null;
+export function isEntryId(id: unknown): boolean {
+  return isValidatedEntryId(id);
+}
+
+export function entryIdOrNull(id: unknown): EntryId | null {
+  return isValidatedEntryId(id) ? id : null;
 }
 
 export function normalizeUrl(url: ConstructorParameters<typeof URL>[0]): string {

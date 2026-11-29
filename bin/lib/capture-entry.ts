@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, verKey } from './ids.ts';
+import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest } from './manifest.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
@@ -71,7 +72,7 @@ type CaptureContext = {
 };
 type PreparedEntry =
   | { dedup: { id: string; ambiguous: boolean; reason: string } }
-  | { id: string; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
+  | { id: EntryId; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -84,7 +85,7 @@ export function entryReferences(data: EntryReferences): string[] {
   return [...(data.sources || []), ...(data.contributing_ids || []), ...(data.related || [])];
 }
 
-function entryPath(vaultPath: string, folder: string, id: string): string {
+function entryPath(vaultPath: string, folder: string, id: EntryId): string {
   return join(vaultPath, folder, `${id}.md`);
 }
 

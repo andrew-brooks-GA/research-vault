@@ -109,6 +109,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/validate.ts', 'test/fill.test.mjs', 'the fill refusal includes the source_url string diagnostic verbatim', 'source_url'],
   ['bin/lib/resolve.ts', 'test/vault-root-type.test.mjs', 'the source scan confines the VaultRoot predicate to the resolver', 'VaultRoot'],
   ['bin/lib/embed.ts', 'test/acknowledged-egress-type.test.mjs', 'the source scan confines the AcknowledgedEgress predicate to the embedding module', 'AcknowledgedEgress'],
+  ['bin/lib/ids.ts', 'test/entry-id-type.test.mjs', 'the source scan confines the EntryId predicate to the ids module', 'EntryId'],
   ['bin/lib/indexview.ts', 'test/indexview.test.mjs', 'the direct index tests pin the generated header and row format', 'Generated, derived view'],
   ['bin/lib/obsidianview.mjs', 'test/obsidian.test.mjs', 'the entry note tests pin the YAML tag format and the note and map title lines', 'tags:'],
   ['bin/lib/obsidianview.mjs', 'schema/taxonomy.json', 'entry type tags use the artifact type vocabulary', 'artifact_type'],
