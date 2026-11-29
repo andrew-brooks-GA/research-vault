@@ -1,10 +1,12 @@
 import { buildManifest, writeManifest, danglingEdges } from '../lib/manifest.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
+import { textValue } from '../lib/escape.ts';
 
 export async function run(args) {
+  const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const m = buildManifest(vaultPath);
+  const m = buildManifest(vaultPath, now);
   if (args.rebuild) {
     const dangling = danglingEdges(m);
     // Ids from file names and entry fields pass screenText (S-11): one line per edge. The JSON is data.
@@ -16,7 +18,10 @@ export async function run(args) {
   // The vocabulary search sees by default: no superseded. Each topic passes screenText (S-11).
   if (args.topics === true) {
     const counts = new Map();
-    for (const e of m.entries) if (e.status !== 'superseded') for (const t of e.topics) counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const e of m.entries) if (e.status !== 'superseded') for (const t of e.topics) {
+      const topic = textValue(t);
+      counts.set(topic, (counts.get(topic) ?? 0) + 1);
+    }
     process.stdout.write([...counts].sort(([a], [b]) => a.localeCompare(b)).map(([t, n]) => `${screenText(t)} ${n}\n`).join(''));
   } else if (!args.rebuild) process.stdout.write(JSON.stringify(m, null, 2) + '\n');
   return 0;

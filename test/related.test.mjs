@@ -66,6 +66,48 @@ test('depth 1 both from S: neighbours N and P, compatibility arrays unchanged', 
   assert.equal(r.nodes[0].type, 'source');
 });
 
+test('a valid now leaves the related result and its keys unchanged', t => {
+  const dir = tmpVault('rv-related-now-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', N, { sources: [], confidence: 'medium' });
+  const expected = {
+    id: N, depth: 1, direction: 'both', forward: [], backlinks: [],
+    nodes: [{
+      id: N, distance: 0, type: 'note', title: N, status: 'active', volatility: 'slow',
+      last_verified: '2026-01-02', summary: null, stage: 'distilled', state: null,
+      confidence: 'medium', outcome: null, authority_tier: null, authority_basis: null,
+      subject: null, series: null, superseded_by: null,
+    }],
+    edges: [],
+  };
+  assert.deepEqual(relatedTo(dir, N, { now: new Date('2026-02-01T00:00:00.000Z') }), expected);
+  assert.deepEqual(relatedTo(dir, N), expected);
+});
+
+test('relatedTo refuses a non-Date now without changing vault files', t => {
+  const dir = tmpVault('rv-related-now-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'note', N, { sources: [], confidence: 'medium' });
+  const file = join(dir, 'notes', `${id}.md`);
+  const names = readdirSync(dir, { recursive: true }).sort();
+  const bytes = readFileSync(file);
+  assert.throws(() => relatedTo(dir, id, { now: 'x' }), { name: 'Error', message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(file), bytes);
+});
+
+test('related reports an omitted id even when the vault contains an entry named undefined', async t => {
+  const dir = tmpVault('rv-related-id-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'note', 'undefined', { created: '2026-01-02', verifications: [], sources: [] });
+  const file = join(dir, 'notes', `${id}.md`);
+  const names = readdirSync(dir, { recursive: true }).sort();
+  const bytes = readFileSync(file);
+  await assert.rejects(run({ _: ['related'], vault: dir }), { message: 'not found: undefined' });
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(file), bytes);
+});
+
 test('depth 2 in from S reaches Y at distance 2 with parent N', () => {
   const t = traverse(buildManifest(chain()), S, { depth: 2, direction: 'in' });
   assert.equal(t.nodes.find(n => n.id === Y).distance, 2);

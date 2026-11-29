@@ -11,10 +11,10 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIRECTIONS = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
-export function relatedTo(vaultPath, id, { depth = 1, direction = 'both', rels = null } = {}) {
-  const m = buildManifest(vaultPath);
+export function relatedTo(vaultPath, id, { depth = 1, direction = 'both', rels = null, now } = {}) {
+  const m = buildManifest(vaultPath, now);
   const rows = new Map(m.entries.map(r => [r.id, r]));
-  if (!rows.has(id)) throw new Error(`not found: ${id}`);
+  if (id === undefined || !rows.has(id)) throw new Error(`not found: ${id}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
   const forward = [...new Set(m.edges.filter(x => x.from === id).map(x => x.to))].sort();
   const t = traverse(m, id, { depth, direction, rels });
@@ -24,19 +24,24 @@ export function relatedTo(vaultPath, id, { depth = 1, direction = 'both', rels =
     const { id: _id, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by } = r;
     return { id: n.id, distance: n.distance, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by };
   });
-  return { id, depth, direction, forward, backlinks: Object.hasOwn(m.backlinks, id) ? m.backlinks[id] : [], nodes, edges: t.edges };
+  const backlinks = Object.hasOwn(m.backlinks, id) ? m.backlinks[id] : [];
+  if (backlinks === undefined) throw new Error('relatedTo: expected an own backlink value');
+  return { id, depth, direction, forward, backlinks, nodes, edges: t.edges };
 }
 
 export async function run(args) {
+  const now = new Date();
   const fail = msg => { process.stderr.write(`${msg}\n${USAGE}\n`); return 2; };
-  const opts = {};
+  const opts = { now };
   if ('depth' in args) {
     opts.depth = Number(args.depth);
     if (!Number.isInteger(opts.depth) || opts.depth < 1) return fail('--depth must be an integer >= 1');
   }
   if ('direction' in args) {
-    opts.direction = args.direction;
-    if (!DIRECTIONS.includes(opts.direction)) return fail(`--direction must be one of ${DIRECTIONS.join('|')}`);
+    const raw = args.direction;
+    const direction = DIRECTIONS.find(d => d === raw);
+    if (direction === undefined) return fail(`--direction must be one of ${DIRECTIONS.join('|')}`);
+    opts.direction = direction;
   }
   if ('rel' in args) {
     const { backlink, reference_only } = loadSchema(REPO_ROOT).fields.edge_fields;

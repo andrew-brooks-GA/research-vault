@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** `manifest --topics` no longer stops when a `topics` list holds a number, a boolean, a map or a value that cannot be turned into text: each topic is counted and sorted by its text (`42 1`, `(unreadable value) 1`), so a number and the same digits as text are one line. `compile`, `manifest` and `related` each read the clock once, and `relatedTo` takes an optional `now` (finding R-40).
 - **Tests:** the three source-scan tests that guard the branded types `VaultRoot`, `AcknowledgedEgress` and `EntryId` share one helper, `test/guard-type-helper.mjs`; each keeps its test names, its fixtures and its own watched names. No code changes (public issues #129, item 7, and #130, item 8).
 - **Docs:** `docs/FINETUNING.md` says which answered questions `export` emits since `answer_summary` is converted to text: one whose `answer_summary` text is not blank, with `output` that text, and none for an `answer_summary` of `0` or `false`. The sentence said "a non-empty `answer_summary`". No code changes (public issue #131, item 7).
 - **Fixed:** `search --text`, `advise` and the text output of `search` no longer stop on an entry whose `title`, `topics` item or `authority_tier` cannot be turned into text (a map with an own `toString` that is not a function): the text match, `termsOf` and the tier suffix use the fixed text `(unreadable value)` for such a value, as `summary` already did (public issue #131, items 1 to 3).

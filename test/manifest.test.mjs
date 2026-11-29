@@ -427,6 +427,33 @@ test('manifest --topics lists the topic vocabulary with counts, superseded entri
   assert.equal(r.stdout, 'manifest: 3 entries\nvulkan 1\nzig 2\n', 'with --rebuild: written, then the list instead of the JSON');
 });
 
+test('manifest --topics prints a numeric topic alongside string topics', t => {
+  const dir = tmpVault('rv-topics-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-mixed', { source_type: 'article', source_url: 'https://example.com/x', topics: ['x', 42] });
+  put(dir, 'source', '2026-01-02-ordinary', { source_type: 'article', source_url: 'https://example.com/y', topics: ['y'] });
+  const r = spawnSync(process.execPath, [CLI, 'manifest', '--topics', '--vault', dir], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '42 1\nx 1\ny 1\n');
+});
+
+test('manifest --topics prints the unreadable value fallback for a topic that cannot be converted to text', t => {
+  const dir = tmpVault('rv-topics-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-unreadable', { topics: ['x', { toString: 1 }] });
+  const r = spawnSync(process.execPath, [CLI, 'manifest', '--topics', '--vault', dir], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.stdout, '(unreadable value) 1\nx 1\n', r.stderr);
+});
+
+test('manifest --topics counts the number 42 and the string "42" as one topic', t => {
+  const dir = tmpVault('rv-topics-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-numeric', { topics: [42] });
+  put(dir, 'note', '2026-01-02-string', { topics: ['42'] });
+  const r = spawnSync(process.execPath, [CLI, 'manifest', '--topics', '--vault', dir], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.stdout, '42 2\n', r.stderr);
+});
+
 test('R08 writeManifest leaves the old fixed temporary name untouched', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-manifest-atomic-'));
   try {
