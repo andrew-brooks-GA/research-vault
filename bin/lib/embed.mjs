@@ -217,13 +217,25 @@ export function readIndex(vaultPath) {
   throw Object.assign(new Error('embedding index is not usable; run embed again'), { code: EMBEDDING_INDEX_INVALID });
 }
 
+function egressRefusal(args, display, refusal) {
+  if (!networkAllowed()) return `set RESEARCH_VAULT_ALLOW_NETWORK=1 to send text to ${display}`;
+  if (!args['ack-data-egress']) return `--ack-data-egress is required (the text leaves this process for ${display})`;
+  return refusal || null;
+}
+
+function isAcknowledged(cfg, refusal) {
+  return refusal === null;
+}
+
 // Check before resolving the vault and collecting text. embedTexts checks again at the request.
 export function embeddingGate(name, args) {
   const cfg = loadProjectConfig(args.cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.embedding;
   if (!cfg) { process.stderr.write(`${name} refused: no embedding endpoint in .research-vault.json\n`); return null; }
-  const { display, refusal } = embeddingDestination(cfg.url);
-  if (!networkAllowed()) { process.stderr.write(`${name} refused: set RESEARCH_VAULT_ALLOW_NETWORK=1 to send text to ${display}\n`); return null; }
-  if (!args['ack-data-egress']) { process.stderr.write(`${name} refused: --ack-data-egress is required (the text leaves this process for ${display})\n`); return null; }
-  if (refusal) { process.stderr.write(`${name} refused: ${refusal}\n`); return null; }
+  const { display, refusal: destinationRefusal } = embeddingDestination(cfg.url);
+  const refusal = egressRefusal(args, display, destinationRefusal);
+  if (!isAcknowledged(cfg, refusal)) {
+    process.stderr.write(`${name} refused: ${refusal}\n`);
+    return null;
+  }
   return { cfg, display };
 }

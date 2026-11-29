@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { embedTexts, cosine, readIndex, INDEX } from '../bin/lib/embed.mjs';
 import { EMBEDDING_INDEX_INVALID, EMBEDDING_MAX_BYTES, EMBEDDING_TIMEOUT_MS } from '../bin/lib/embed.mjs';
+import { embeddingGate } from '../bin/lib/embed.mjs';
 import { run as embedRun } from '../bin/commands/embed.mjs';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { applyVerification } from '../bin/commands/verify.mjs';
@@ -245,6 +246,24 @@ test('embed keeps its first two opt-in refusals in order and omits URL credentia
   process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
   assertEmbeddingRefusal(await recordEmbeddingRun(embedRun, args), 'embed', `--ack-data-egress is required (the text leaves this process for ${HTTPS_ENDPOINT})`);
   assert.equal(existsSync(join(vault, INDEX)), false);
+});
+
+test('embeddingGate returns the binding settings and normalized display when every check passes', (t) => {
+  embeddingEnv(t, 'https://embed.example.test/');
+  const cwd = boundRepo('unused', { url: 'https://EMBED.EXAMPLE.TEST:443', model: 'fixture', chunk: 32, overlap: 4 });
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  let gate;
+  try {
+    gate = embeddingGate('embed', { cwd, 'ack-data-egress': true });
+  } finally {
+    stderr.mock.restore();
+  }
+  assert.deepEqual(gate, {
+    cfg: { url: 'https://EMBED.EXAMPLE.TEST:443', model: 'fixture', chunk: 32, overlap: 4 },
+    display: 'https://embed.example.test/',
+  });
+  assert.deepEqual(stderr.mock.calls, []);
 });
 
 export const normalisedEndpoints = [
