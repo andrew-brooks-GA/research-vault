@@ -21,8 +21,9 @@ Without `--ack-data-egress`, `--include-bodies` refuses (exit 1, nothing written
 ## What gets exported
 
 - **Default scope = `questions` only.** Only `question` entries with `state: answered`
-  AND a non-empty `answer_summary` are exported, as
-  `{ input: question, output: answer_summary }`. Set `answer_summary` with
+  AND an `answer_summary` whose text is not blank are exported, as
+  `{ input: question, output: answer_summary }`, with `answer_summary` converted to
+  text; an `answer_summary` of `0` or `false` gives no record. Set `answer_summary` with
   `capture --answer-summary` (or by editing frontmatter) to produce these pairs.
 - With a broader `--scope`, other types export as `{ input: title, output: summary }`,
   where `output` is the entry's `summary` converted to text, a placeholder if conversion
