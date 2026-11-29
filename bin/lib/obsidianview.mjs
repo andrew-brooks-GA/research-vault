@@ -1,20 +1,27 @@
 import { FOLDER } from './indexview.mjs';
 import { staleness } from './stale.mjs';
-import { markdownText } from './escape.ts';
+import { markdownListText, markdownText, textValue, tryTextValue } from './escape.ts';
+import { isEntryId } from './ids.ts';
 import { CONTROLLED_FIELDS, isAllowedValue } from './validate.ts';
 
-function wikilinks(ids) { return [...new Set(ids)].map(id => `- [[${id}]]`); }
+function wikilink(value, prefix = '') {
+  const target = prefix + textValue(value);
+  const segments = prefix && typeof value === 'string' ? value.split('/') : [value];
+  return segments.every(id => isEntryId(id) && !/[[\]|#^`]|%%/.test(id) && markdownText(id) === id)
+    ? `[[${target}]]` : markdownListText(target);
+}
 
-// Obsidian tags allow [A-Za-z0-9_/-] only. For free-text topics, lowercase, collapse
-// every run of anything else to '-', trim, and skip empties.
-const topicTag = t => String(t).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+function wikilinks(ids) { return [...new Set(ids)].map(id => `- ${wikilink(id)}`); }
+
+// Keep ASCII topic slugs: lowercase, collapse other characters to '-', trim and skip empties.
+const topicTag = t => (typeof t === 'symbol' ? String(t) : tryTextValue(t))?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
 
 function isAllowedTagValue(schema, field, value) {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) && isAllowedValue(schema, field, value);
+  return typeof value === 'string' && /^[\p{L}\p{N}_-]+$/u.test(value) && isAllowedValue(schema, field, value);
 }
 
 function tags(e, schema, now) {
-  const s = staleness(e, schema, now);
+  const s = tryTextValue(e.volatility) === undefined ? null : staleness(e, schema, now);
   const out = [];
   if (isAllowedTagValue(schema, 'artifact_type', e.type)) out.push(`type/${e.type}`);
   if (isAllowedTagValue(schema, CONTROLLED_FIELDS.status, e.status)) out.push(`status/${e.status}`);
@@ -27,49 +34,58 @@ function tags(e, schema, now) {
 
 // `now` must be a Date: staleness subtracts dates numerically and a string would mark everything fresh.
 export function entryNote(manifest, e, { schema, now }) {
-  const byRel = {};
-  for (const x of manifest.edges) if (x.from === e.id) (byRel[x.rel] ||= []).push(x.to);
+  const byRel = Object.create(null);
+  for (const x of manifest.edges) if (x.from === e.id) (byRel[textValue(x.rel)] ||= []).push(x.to);
   // Ids, types and code symbols are strings from the vault or the code: own keys only (S-13).
   const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : [];
+  const type = textValue(e.type);
+  const folder = Object.hasOwn(FOLDER, type) ? FOLDER[type] : undefined;
+  const id = markdownText(textValue(e.id));
   const out = [
     '---', 'tags:', ...tags(e, schema, now).map(t => `  - ${t}`), '---',
-    `# ${markdownText(`${e.title || e.id}`)}`, '',
-    `_Derived Obsidian view — do not edit. Canonical: ${Object.hasOwn(FOLDER, e.type) ? FOLDER[e.type] : undefined}/${e.id}.md. Freshness as of ${now.toISOString().slice(0, 10)}; regenerate to refresh._`, '',
-    `- type: ${e.type}`, `- status: ${e.status}`, `- verified: ${e.last_verified || 'never'}`, '',
+    `# ${markdownText(textValue(e.title || e.id))}`, '',
+    `_Derived Obsidian view — do not edit. Canonical: ${folder}/${id}.md. Freshness as of ${now.toISOString().slice(0, 10)}; regenerate to refresh._`, '',
+    `- type: ${markdownText(type)}`, `- status: ${markdownText(textValue(e.status))}`, `- verified: ${markdownText(textValue(e.last_verified || 'never'))}`, '',
   ];
   if (Object.keys(byRel).length) {
     out.push('## Links', '');
-    for (const [rel, ids] of Object.entries(byRel)) out.push(`### ${rel}`, '', ...wikilinks(ids), '');
+    for (const [rel, ids] of Object.entries(byRel)) out.push(`### ${markdownText(rel)}`, '', ...wikilinks(ids), '');
   }
   if (back.length) out.push('## Backlinks', '', ...wikilinks(back), '');
   return out.join('\n').trimEnd() + '\n';
 }
 
-// A linked code file of the repo the vault lives in (spec 15): one heading per declaration, a wikilink
-// per link under it with its pin as text, so Obsidian draws code → entry edges and the entries' backlinks.
+// A linked code file of the repo the vault lives in (spec 15): one heading per declaration and pins
+// as text. Safe targets become wikilinks so Obsidian draws code → entry edges and backlinks.
 export function codeNote(file, links) {
   const bySym = Object.create(null);
-  for (const l of links) (bySym[l.symbol ?? '(unattached)'] ||= []).push(l);
-  const out = ['---', 'tags:', '  - type/code', '---', `# ${file}`, '', `_Derived Obsidian view — do not edit. Canonical: ${file}._`, ''];
+  for (const l of links) (bySym[textValue(l.symbol ?? '(unattached)')] ||= []).push(l);
+  const path = markdownText(textValue(file));
+  const out = ['---', 'tags:', '  - type/code', '---', `# ${path}`, '', `_Derived Obsidian view — do not edit. Canonical: ${path}._`, ''];
   for (const [sym, ls] of Object.entries(bySym)) {
-    out.push(`## ${sym}`, '', ...ls.map(l => `- [[${l.id}]]${l.key ? ` @${l.key}=${l.version}` : ''} (line ${l.line})`), '');
+    const heading = ls.every(l => l.symbol == null) ? '(unattached)' : markdownText(sym);
+    const rows = ls.map(l => {
+      const pin = l.key ? ` @${markdownText(textValue(l.key))}=${markdownText(textValue(l.version))}` : '';
+      return `- ${wikilink(l.id)}${pin} (line ${markdownText(textValue(l.line))})`;
+    });
+    out.push(`## ${heading}`, '', ...rows, '');
   }
   return out.join('\n').trimEnd() + '\n';
 }
 
 export function moc(manifest, codeNotes = []) {
   const byType = Object.create(null);
-  for (const e of manifest.entries) (byType[e.type] ||= []).push(e);
+  for (const e of manifest.entries) (byType[textValue(e.type)] ||= []).push(e);
   const out = ['# Map of Content', '', '_Derived Obsidian view — regenerated from the manifest; do not edit._', ''];
   for (const t of Object.keys(FOLDER)) {
     const rows = byType[t] || [];
-    out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(e => `- [[${e.id}]] ${markdownText(`${e.title || ''}`)}`.trimEnd()), '');
+    out.push(`## ${FOLDER[t]} (${rows.length})`, '', ...rows.map(e => `- ${wikilink(e.id)} ${markdownText(textValue(e.title || ''))}`.trimEnd()), '');
   }
-  if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map(c => `- [[code/${c.file}]]`), '');
+  if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map(c => `- ${wikilink(c.file, 'code/')}`), '');
   return out.join('\n').trimEnd() + '\n';
 }
 
-// Obsidian's graph settings for a fresh view: the MOC hidden (it links every note, so it would pull
+// Obsidian's graph settings for a fresh view: the MOC hidden (its links would pull
 // the graph into one star), one colour per type tag with stale on top, labels at a lower zoom, wider
 // spacing. Written once; Obsidian owns the file after that.
 const group = (query, rgb) => ({ query, color: { a: 1, rgb } });

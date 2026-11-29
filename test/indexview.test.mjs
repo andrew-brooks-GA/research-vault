@@ -67,3 +67,94 @@ test('compileVault writes the root and per-type indexes and returns the entry co
   assert.equal(read('experiments.md'), '# experiments\n');
   assert.equal(read('questions.md'), '# questions\n');
 });
+
+for (const [name, fields, row] of [
+  ['escapes a filename id in a row', { id: 'source]]\n# injected' }, String.raw`- source\]\] \# injected — Plain title [active] (verified never)`],
+  ['escapes a status that would define a reference in a row', { status: 'active\n[active]: <https://example.org>' }, String.raw`- source-id — Plain title [active \[active\]: \<https://example.org\>] (verified never)`],
+  ['escapes a verification date containing Markdown in a row', { last_verified: '2026-01-01\n![x](image.png)' }, String.raw`- source-id — Plain title [active] (verified 2026-01-01 \!\[x\]\(image.png\))`],
+  ['preserves a plain verification date in a row', { last_verified: '2026-01-01' }, '- source-id — Plain title [active] (verified 2026-01-01)'],
+]) {
+  const manifest = { entries: [{ id: 'source-id', type: 'source', status: 'active', title: 'Plain title', ...fields }] };
+  test(`rootIndex ${name}`, () => {
+    assert.equal(rootIndex(manifest), rootText(row));
+  });
+  test(`folderIndex ${name}`, () => {
+    assert.equal(folderIndex(manifest, 'source'), `# sources\n\n${row}\n`);
+  });
+}
+
+test('compileVault keeps a filename with a line break and closing brackets on one index row', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, 'sources'));
+  try {
+    writeFileSync(join(vault, 'sources', 'source]]\n# injected.md'), '---\ntitle: Plain title\ntype: source\n---\n');
+  } catch (err) {
+    if (!['EINVAL', 'ENOENT', 'ENOTSUP'].includes(err.code)) throw err;
+    t.skip(`Filesystem rejected an entry filename containing LF and closing brackets (${err.code})`);
+    return;
+  }
+  compileVault(vault);
+
+  assert.equal(readFileSync(join(vault, '_index', 'INDEX.md'), 'utf8'),
+    rootText(String.raw`- source\]\] \# injected — Plain title [active] (verified never)`));
+});
+
+for (const [name, title] of [
+  ['a map', 'title:\n  toString: x'],
+  ['a map inside a list', 'title:\n  - toString: x'],
+]) {
+  for (const [file, expected] of [
+    ['INDEX.md', rootText(String.raw`- source-id — \(unreadable value\) [active] (verified never)`)],
+    ['sources.md', '# sources\n\n- source-id — \\(unreadable value\\) [active] (verified never)\n'],
+  ]) {
+    test(`compileVault writes a fallback title in ${file} for ${name} with a non-callable toString`, t => {
+      const vault = tmpVault('rv-indexview-');
+      t.after(() => rmSync(vault, { recursive: true, force: true }));
+      mkdirSync(join(vault, 'sources'));
+      writeFileSync(join(vault, 'sources', 'source-id.md'), `---\n${title}\ntype: source\n---\n`);
+
+      compileVault(vault);
+      assert.equal(readFileSync(join(vault, '_index', file), 'utf8'), expected);
+    });
+  }
+}
+
+test('compileVault writes a fallback status for a front matter map with a non-callable toString', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, 'sources'));
+  writeFileSync(join(vault, 'sources', 'source-id.md'), '---\ntitle: Plain title\ntype: source\nstatus:\n  toString: x\n---\n');
+
+  compileVault(vault);
+  assert.equal(readFileSync(join(vault, '_index', 'INDEX.md'), 'utf8'),
+    rootText(String.raw`- source-id — Plain title [\(unreadable value\)] (verified never)`));
+});
+
+test('compileVault skips the section for a type with a non-callable toString', t => {
+  const vault = tmpVault('rv-indexview-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, 'sources'));
+  writeFileSync(join(vault, 'sources', 'bad-type.md'), '---\ntitle: Grouping must survive\ntype:\n  toString: x\n---\n');
+  writeFileSync(join(vault, 'sources', 'source-id.md'), '---\ntitle: Plain title\ntype: source\n---\n');
+
+  compileVault(vault);
+  assert.equal(readFileSync(join(vault, '_index', 'INDEX.md'), 'utf8'), rootText('- source-id — Plain title [active] (verified never)'));
+});
+
+for (const [kind, id, row] of [
+  ['a bullet marker', '- nested', String.raw`- \- nested — Plain title [active] (verified never)`],
+  ['a plus bullet marker', '+ x', String.raw`- \+ x — Plain title [active] (verified never)`],
+  ['an asterisk bullet marker', '* x', String.raw`- \* x — Plain title [active] (verified never)`],
+  ['an ordered marker', '1. x', String.raw`- 1\. x — Plain title [active] (verified never)`],
+  ['a two-digit ordered marker', '12. x', String.raw`- 12\. x — Plain title [active] (verified never)`],
+  ['five leading spaces', '     padded', '- padded — Plain title [active] (verified never)'],
+]) {
+  const manifest = { entries: [{ id, type: 'source', title: 'Plain title', status: 'active' }] };
+  test(`rootIndex renders an id starting with ${kind} as list item text`, () => {
+    assert.equal(rootIndex(manifest), rootText(row));
+  });
+  test(`folderIndex renders an id starting with ${kind} as list item text`, () => {
+    assert.equal(folderIndex(manifest, 'source'), `# sources\n\n${row}\n`);
+  });
+}

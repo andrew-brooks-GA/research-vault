@@ -9,7 +9,7 @@ import { obsidianView } from '../bin/commands/obsidian.mjs';
 import { compileVault } from '../bin/commands/compile.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { escapePathControls, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
-import { entryNote, moc } from '../bin/lib/obsidianview.mjs';
+import { codeNote, entryNote, moc } from '../bin/lib/obsidianview.mjs';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { REPO_ROOT, tmpVault, put, codeRepo, testEnv } from './helpers.mjs';
 
@@ -516,4 +516,310 @@ test('obsidian emits the tag for a tag-safe extended domain', t => {
 test('obsidian omits the tag for an extended domain containing a space', t => {
   const actual = boundDomainFrontMatter(t, 'robotics lab');
   assert.equal(actual, '---\ntags:\n  - type/source\n  - status/active\n  - volatility/slow\n  - freshness/fresh\n---\n');
+});
+
+const lineStarting = (text, prefix) => text.split('\n').find(line => line.startsWith(prefix));
+
+for (const [name, fields, prefix, expected] of [
+  ['escapes an id in the Canonical line', { id: 'source]]\n# injected' }, '_Derived', String.raw`_Derived Obsidian view — do not edit. Canonical: sources/source\]\] \# injected.md. Freshness as of 2026-06-01; regenerate to refresh._`],
+  ['preserves a plain id in the Canonical line', {}, '_Derived', '_Derived Obsidian view — do not edit. Canonical: sources/source-id.md. Freshness as of 2026-06-01; regenerate to refresh._'],
+  ['escapes a status that would define a reference', { status: 'active\n[active]: <https://example.org>' }, '- status:', String.raw`- status: active \[active\]: \<https://example.org\>`],
+  ['preserves a plain status line', {}, '- status:', '- status: active'],
+  ['escapes a verification date containing Markdown', { last_verified: '2026-01-01\n![x](image.png)' }, '- verified:', String.raw`- verified: 2026-01-01 \!\[x\]\(image.png\)`],
+  ['preserves a plain verification date line', {}, '- verified:', '- verified: 2026-01-01'],
+  ['escapes a type containing a heading', { type: 'source\n# injected' }, '- type:', String.raw`- type: source \# injected`],
+  ['preserves a plain type line', {}, '- type:', '- type: source'],
+  ['escapes Obsidian comment delimiters in the title heading', { title: '%%hidden%%' }, '# ', String.raw`# \%\%hidden\%\%`],
+  ['prints a fallback for a status with a non-callable toString', { status: { toString: 'x' } }, '- status:', String.raw`- status: \(unreadable value\)`],
+]) {
+  test(`entryNote ${name}`, () => {
+    assert.equal(lineStarting(noteFor(fields), prefix), expected);
+  });
+}
+
+test('entryNote escapes Markdown in a relation heading', () => {
+  const manifest = { edges: [{ from: 'source-id', rel: 'related\n## injected', to: 'target' }], backlinks: {} };
+  assert.equal(lineStarting(entryNote(manifest, viewEntry, viewOptions), '### '), String.raw`### related \#\# injected`);
+});
+
+test('entryNote writes a relation heading named toString', () => {
+  const manifest = { edges: [{ from: 'source-id', rel: 'toString', to: 'target' }], backlinks: {} };
+  assert.equal(lineStarting(entryNote(manifest, viewEntry, viewOptions), '### '), '### toString');
+});
+
+test('entryNote displays an unsafe forward target as text under Links', () => {
+  const manifest = { edges: [{ from: 'source-id', rel: 'related', to: 'target]]\n# injected' }], backlinks: {} };
+  const note = entryNote(manifest, viewEntry, viewOptions);
+  const links = note.slice(note.indexOf('## Links'));
+  assert.equal(links, '## Links\n\n### related\n\n- target\\]\\] \\# injected\n');
+});
+
+test('entryNote displays an unsafe backlink id as text under Backlinks', () => {
+  const manifest = { edges: [], backlinks: { 'source-id': ['target]]\n# injected'] } };
+  const note = entryNote(manifest, viewEntry, viewOptions);
+  const backlinks = note.slice(note.indexOf('## Backlinks'));
+  assert.equal(backlinks, '## Backlinks\n\n- target\\]\\] \\# injected\n');
+});
+
+for (const [name, id, expected] of [
+  ['an opening bracket', 'source[id', String.raw`- source\[id Plain title`],
+  ['a closing bracket', 'source]id', String.raw`- source\]id Plain title`],
+  ['a pipe', 'source|id', String.raw`- source\|id Plain title`],
+  ['a hash', 'source#id', String.raw`- source\#id Plain title`],
+  ['a caret', 'source^id', '- source^id Plain title'],
+  ['a backtick', 'source`id', '- source\\`id Plain title'],
+  ['a comment delimiter', 'source%%id', String.raw`- source\%\%id Plain title`],
+  ['a backslash', 'source\\id', String.raw`- source\\id Plain title`],
+  ['a slash', 'source/id', '- source/id Plain title'],
+  ['a leading dot', '.source-id', '- .source-id Plain title'],
+  ['a line break', 'source\nid', '- source id Plain title'],
+  ['an empty id', '', '-  Plain title'],
+]) {
+  test(`moc displays an entry id with ${name} as text`, () => {
+    assert.equal(lineStarting(moc({ entries: [{ ...viewEntry, id }] }), '- '), expected);
+  });
+}
+
+test('moc escapes Obsidian comment delimiters in a title after a safe wikilink', () => {
+  const map = moc({ entries: [{ ...viewEntry, title: '%%hidden%%' }] });
+  assert.equal(lineStarting(map, '- '), String.raw`- [[source-id]] \%\%hidden\%\%`);
+});
+
+const viewCodeLink = { id: 'source-id', symbol: 'ns.g', key: 'dep', version: '1.2.3', line: 7 };
+for (const [name, file, fields, prefix, expected] of [
+  ['escapes the code path in the heading', 'src/a]]\n# injected.lua', {}, '# ', String.raw`# src/a\]\] \# injected.lua`],
+  ['preserves a plain code path in the heading', 'src/a.lua', {}, '# ', '# src/a.lua'],
+  ['escapes the code path in the Canonical line', 'src/a]]\n# injected.lua', {}, '_Derived', String.raw`_Derived Obsidian view — do not edit. Canonical: src/a\]\] \# injected.lua._`],
+  ['preserves a plain code path in the Canonical line', 'src/a.lua', {}, '_Derived', '_Derived Obsidian view — do not edit. Canonical: src/a.lua._'],
+  ['escapes Markdown in the symbol heading', 'src/a.lua', { symbol: 'fn`\n# injected' }, '## ', '## fn\\` \\# injected'],
+  ['displays an unsafe code link id as text before its pin', 'src/a.lua', { id: 'source]]\n# injected' }, '- ', String.raw`- source\]\] \# injected @dep=1.2.3 (line 7)`],
+  ['escapes Markdown in a key', 'src/a.lua', { key: 'dep\n# injected' }, '- ', String.raw`- [[source-id]] @dep \# injected=1.2.3 (line 7)`],
+  ['escapes Markdown in a version pin', 'src/a.lua', { version: '1.2.3![x](<image.png>)' }, '- ', String.raw`- [[source-id]] @dep=1.2.3\!\[x\]\(\<image.png\>\) (line 7)`],
+  ['escapes Markdown in the line field', 'src/a.lua', { line: '7\n# injected' }, '- ', String.raw`- [[source-id]] @dep=1.2.3 (line 7 \# injected)`],
+]) {
+  test(`codeNote ${name}`, () => {
+    assert.equal(lineStarting(codeNote(file, [{ ...viewCodeLink, ...fields }]), prefix), expected);
+  });
+}
+
+test('codeNote preserves the unattached heading for a missing symbol', () => {
+  const note = codeNote('src/a.lua', [{ ...viewCodeLink, symbol: null }]);
+  assert.equal(lineStarting(note, '## '), '## (unattached)');
+});
+
+test('moc displays a code path with an unsafe nested segment as text', () => {
+  const map = moc({ entries: [] }, [{ file: 'src/internal#part/a.lua' }]);
+  assert.equal(lineStarting(map, '- '), String.raw`- code/src/internal\#part/a.lua`);
+});
+
+test('moc displays a code path with a dot segment as text', () => {
+  const map = moc({ entries: [] }, [{ file: 'src/../a.lua' }]);
+  assert.equal(lineStarting(map, '- '), '- code/src/../a.lua');
+});
+
+function vaultWithViewEntry(t, id, frontmatter) {
+  const vault = tmpVault('rv-obsidian-markdown-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  mkdirSync(join(vault, 'sources'));
+  try { writeFileSync(join(vault, 'sources', `${id}.md`), `---\n${frontmatter}\n---\n`); }
+  catch (err) {
+    if (!id.includes('\n') || !['EINVAL', 'ENOENT', 'ENOTSUP'].includes(err.code)) throw err;
+    t.skip(`Filesystem rejected an entry filename containing LF and closing brackets (${err.code})`);
+    return null;
+  }
+  return vault;
+}
+
+for (const [file, expected] of [
+  ['MOC.md', String.raw`- source\]\] \# injected Plain title`],
+  ['source]]\n# injected.md', String.raw`_Derived Obsidian view — do not edit. Canonical: sources/source\]\] \# injected.md. Freshness as of 2026-06-01; regenerate to refresh._`],
+]) {
+  test(`obsidianView keeps a filename with a line break and closing brackets on one line in ${file === 'MOC.md' ? 'MOC.md' : 'the entry note'}`, t => {
+    const vault = vaultWithViewEntry(t, 'source]]\n# injected', 'title: Plain title\ntype: source');
+    if (!vault) return;
+    obsidianView(vault, '_obsidian', { now: NOW });
+
+    const lines = readFileSync(join(vault, '_obsidian', file), 'utf8').split('\n');
+    assert.deepEqual(lines.filter(line => line.includes('injected')), [expected]);
+  });
+}
+
+for (const [name, title] of [
+  ['a map', 'title:\n  toString: x'],
+  ['a map inside a list', 'title:\n  - toString: x'],
+]) {
+  for (const [file, prefix, expected] of [
+    ['source-id.md', '# ', String.raw`# \(unreadable value\)`],
+    ['MOC.md', '- ', String.raw`- [[source-id]] \(unreadable value\)`],
+  ]) {
+    test(`obsidianView writes a fallback title in ${file} for ${name} with a non-callable toString`, t => {
+      const vault = vaultWithViewEntry(t, 'source-id', `${title}\ntype: source`);
+      obsidianView(vault, '_obsidian', { now: NOW });
+
+      assert.equal(lineStarting(readFileSync(join(vault, '_obsidian', file), 'utf8'), prefix), expected);
+    });
+  }
+}
+
+test('obsidianView writes a fallback type for a map with a non-callable toString', t => {
+  const vault = vaultWithViewEntry(t, 'source-id', 'title: Plain title\ntype:\n  toString: x');
+  obsidianView(vault, '_obsidian', { now: NOW });
+
+  assert.equal(lineStarting(stub(vault, 'source-id'), '- type:'), String.raw`- type: \(unreadable value\)`);
+});
+
+test('entryNote leaves freshness unassessed for volatility with a non-callable toString', () => {
+  assert.equal(lineStarting(noteFor({ volatility: { toString: 'x' } }), '  - freshness/'), '  - freshness/unassessed');
+});
+
+test('entryNote omits the tag for a topic with a non-callable toString', () => {
+  assert.equal(lineStarting(noteFor({ topics: [{ toString: 'x' }] }), '  - topic/'), undefined);
+});
+
+for (const [field, fields, expected] of [
+  ['type', { type: 'memo' }, '---\ntags:\n  - status/active\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n'],
+  ['domain', { domain: ['security', 'robotics'] }, validFrontMatter],
+  ['volatility', { volatility: 'steady' }, '---\ntags:\n  - type/source\n  - status/active\n  - domain/security\n  - freshness/unassessed\n  - topic/build-tools\n---\n'],
+]) {
+  test(`entryNote omits a tag-safe ${field} absent from the schema`, () => {
+    assert.equal(frontMatter(noteFor(fields)), expected);
+  });
+}
+
+test('obsidian emits a tag for a bound domain with a Unicode letter', t => {
+  assert.equal(boundDomainFrontMatter(t, 'énergie'),
+    '---\ntags:\n  - type/source\n  - status/active\n  - domain/énergie\n  - volatility/slow\n  - freshness/fresh\n---\n');
+});
+
+test('obsidian emits a tag for a bound domain with a Unicode digit', t => {
+  assert.equal(boundDomainFrontMatter(t, 'capteur٢'),
+    '---\ntags:\n  - type/source\n  - status/active\n  - domain/capteur٢\n  - volatility/slow\n  - freshness/fresh\n---\n');
+});
+
+test('obsidian omits a tag for a bound domain containing a colon', t => {
+  assert.equal(lineStarting(boundDomainFrontMatter(t, 'robotics:lab'), '  - domain/'), undefined);
+});
+
+test('obsidian omits a tag for a bound domain containing a combining mark', t => {
+  assert.equal(lineStarting(boundDomainFrontMatter(t, 'e\u0301'), '  - domain/'), undefined);
+});
+
+test('obsidian emits a tag for a bound domain containing an underscore', t => {
+  assert.equal(lineStarting(boundDomainFrontMatter(t, 'lab_notes'), '  - domain/'), '  - domain/lab_notes');
+});
+
+for (const [name, domain] of [['a slash', 'robotics/lab'], ['a dot', 'robotics.lab']]) {
+  test(`obsidian omits a tag for a bound domain containing ${name}`, t => {
+    assert.equal(boundDomainFrontMatter(t, domain),
+      '---\ntags:\n  - type/source\n  - status/active\n  - volatility/slow\n  - freshness/fresh\n---\n');
+  });
+}
+
+for (const [kind, id, expected] of [
+  ['inline HTML', 'proof<img src=rv-inline.png>', String.raw`- proof\<img src\=rv-inline.png\> Plain title`],
+  ['an autolink', '<https:example.invalid>', String.raw`- \<https:example.invalid\> Plain title`],
+  ['strikethrough', '~~s~~', String.raw`- \~\~s\~\~ Plain title`],
+  ['math', '$x$', String.raw`- \$x\$ Plain title`],
+  ['highlighting', '==h==', String.raw`- \=\=h\=\= Plain title`],
+]) {
+  test(`moc displays an entry id containing ${kind} as escaped text`, () => {
+    assert.equal(lineStarting(moc({ entries: [{ ...viewEntry, id }] }), '- '), expected);
+  });
+}
+
+test('entryNote displays an id containing inline HTML as escaped text under Links', () => {
+  const manifest = { edges: [{ from: 'source-id', rel: 'related', to: 'proof<img src=rv-inline.png>' }], backlinks: {} };
+  const note = entryNote(manifest, viewEntry, viewOptions);
+  assert.equal(lineStarting(note.slice(note.indexOf('## Links')), '- '), String.raw`- proof\<img src\=rv-inline.png\>`);
+});
+
+test('moc displays a nested code path containing inline HTML as escaped text', () => {
+  const map = moc({ entries: [] }, [{ file: 'src/path<img src=x>.lua' }]);
+  assert.equal(lineStarting(map, '- '), String.raw`- code/src/path\<img src\=x\>.lua`);
+});
+
+function repoWithBackslashFile(t) {
+  if (process.platform === 'win32') {
+    t.skip('Windows treats backslash as a path separator');
+    return null;
+  }
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src', 'nest'));
+  writeFileSync(join(root, 'src', 'nest', 'piece.lua'), '-- per 2026-01-01-fx-doc\nlocal function nested()\nend\n');
+  try {
+    writeFileSync(join(root, 'src', 'nest\\piece.lua'), '-- per 2026-01-01-fx-doc\nlocal function literal()\nend\n');
+  } catch (err) {
+    if (!['EINVAL', 'ENOENT', 'ENOTSUP'].includes(err.code)) throw err;
+    t.skip(`Filesystem rejected a literal backslash in a filename (${err.code})`);
+    return null;
+  }
+  obsidianView(vault, '_obsidian', { now: NOW });
+  return join(vault, '_obsidian');
+}
+
+test('obsidian lists literal-backslash and nested code paths as distinct MOC rows', t => {
+  const out = repoWithBackslashFile(t);
+  if (!out) return;
+  const rows = readFileSync(join(out, 'MOC.md'), 'utf8').split('\n').filter(line => line.startsWith('- ') && line.includes('piece.lua'));
+  assert.deepEqual(rows, ['- [[code/src/nest/piece.lua]]', String.raw`- code/src/nest\\piece.lua`]);
+});
+
+test('obsidian writes each literal-backslash or nested code note with only its own symbol', t => {
+  const out = repoWithBackslashFile(t);
+  if (!out) return;
+  const src = join(out, 'code', 'src');
+  const headings = file => readFileSync(join(src, file), 'utf8').split('\n').filter(line => line.startsWith('## '));
+  assert.deepEqual(headings('nest/piece.lua.md'), ['## nested']);
+  assert.deepEqual(headings('nest\\piece.lua.md'), ['## literal']);
+});
+
+// A hash forces a text fallback at every wikilink site.
+for (const [kind, id, text] of [
+  ['a bullet marker', '- nested#', String.raw`\- nested\#`],
+  ['an ordered marker', '1. x#', String.raw`1\. x\#`],
+  ['five leading spaces', '     padded#', String.raw`padded\#`],
+]) {
+  test(`moc renders an unsafe id starting with ${kind} as list item text`, () => {
+    const map = moc({ entries: [{ ...viewEntry, id }] });
+    assert.equal(lineStarting(map, '- '), `- ${text} Plain title`);
+  });
+  test(`entryNote renders a Links target starting with ${kind} as list item text`, () => {
+    const manifest = { edges: [{ from: 'source-id', rel: 'related', to: id }], backlinks: {} };
+    const note = entryNote(manifest, viewEntry, viewOptions);
+    assert.equal(lineStarting(note.slice(note.indexOf('## Links')), '- '), `- ${text}`);
+  });
+  test(`entryNote renders a Backlinks target starting with ${kind} as list item text`, () => {
+    const note = entryNote({ edges: [], backlinks: { 'source-id': [id] } }, viewEntry, viewOptions);
+    assert.equal(lineStarting(note.slice(note.indexOf('## Backlinks')), '- '), `- ${text}`);
+  });
+  test(`codeNote renders a target starting with ${kind} as list item text`, () => {
+    const note = codeNote('src/a.lua', [{ ...viewCodeLink, id }]);
+    assert.equal(lineStarting(note, '- '), `- ${text} @dep=1.2.3 (line 7)`);
+  });
+}
+
+test('moc escapes an entry id made of three asterisks followed by a line break', () => {
+  const map = moc({ entries: [{ ...viewEntry, id: '***\n', title: '' }] });
+  assert.equal(lineStarting(map, '- '), String.raw`- \***`);
+});
+
+test('entryNote propagates a TypeError from the freshness clock', () => {
+  const failure = new TypeError('clock conversion failed');
+  const now = new Date(NOW);
+  now.valueOf = now.getTime = () => { throw failure; };
+  assert.throws(() => entryNote({ edges: [], backlinks: {} }, viewEntry, { ...viewOptions, now }), err => err === failure);
+});
+
+test('entryNote skips an unreadable topic alongside a readable one in an in-memory entry', () => {
+  assert.equal(frontMatter(noteFor({ topics: [{ toString: 'x' }, 'Build Tools'] })),
+    '---\ntags:\n  - type/source\n  - status/active\n  - domain/security\n  - volatility/slow\n  - freshness/fresh\n  - topic/build-tools\n---\n');
+});
+
+test('obsidianView writes only the readable topic tag from mixed literal front matter', t => {
+  const vault = vaultWithViewEntry(t, 'source-id', 'title: Plain title\ntype: source\ntopics:\n  - toString: x\n  - Build Tools');
+  obsidianView(vault, '_obsidian', { now: NOW });
+
+  const topicTags = frontMatter(stub(vault, 'source-id')).split('\n').filter(line => line.startsWith('  - topic/'));
+  assert.deepEqual(topicTags, ['  - topic/build-tools']);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, markdownText } from '../bin/lib/escape.ts';
+import { escapeHtml, markdownListText, markdownText } from '../bin/lib/escape.ts';
 
 test('escapes an ampersand', () => {
   assert.equal(escapeHtml('&'), '&amp;');
@@ -80,3 +80,33 @@ for (const [name, input] of [
 test('markdownText preserves emphasis characters', () => {
   assert.equal(markdownText('a_b*c'), 'a_b*c');
 });
+
+for (const [name, input, expected] of [
+  ['percent sign', '%%hidden%%', '\\%\\%hidden\\%\\%'],
+  ['tilde', '~~struck~~', '\\~\\~struck\\~\\~'],
+  ['equals sign', '==highlight==', '\\=\\=highlight\\=\\='],
+  ['dollar sign', '$math$', '\\$math\\$'],
+]) {
+  test(`markdownText escapes the ${name} in an Obsidian delimiter`, () => {
+    assert.equal(markdownText(input), expected);
+  });
+}
+
+for (const [input, expected] of [
+  ['***', String.raw`\***`],
+  ['___', String.raw`\___`],
+  ['____', String.raw`\____`],
+  ['* * *', String.raw`\* * *`],
+  ['_ _ _', String.raw`\_ _ _`],
+  ['- - -', String.raw`\- - -`],
+]) {
+  test(`markdownListText escapes a thematic break written as ${JSON.stringify(input)}`, () => {
+    assert.equal(markdownListText(input), expected);
+  });
+}
+
+for (const input of ['*proof*', '__init__.py', '--flag', '__']) {
+  test(`markdownListText preserves ${JSON.stringify(input)} as written`, () => {
+    assert.equal(markdownListText(input), input);
+  });
+}

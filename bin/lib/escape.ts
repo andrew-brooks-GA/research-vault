@@ -9,8 +9,27 @@ export const show = (v: unknown): string => (v !== null && typeof v === 'object'
 export const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c: string) =>
   (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
 
-// Keep a title on one Markdown line and escape link and markup delimiters.
+// Use the same coercion as a template substitution, even for malformed frontmatter.
+export function tryTextValue(value: unknown): string | undefined {
+  try { return `${value}`; }
+  catch { return undefined; }
+}
+
+export function textValue(value: unknown): string {
+  return tryTextValue(value) ?? '(unreadable value)';
+}
+
+// Keep a value on one Markdown line and escape link and markup delimiters.
 // This does not escape emphasis or prevent viewers from linking bare https:// addresses.
 export function markdownText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/[\\`[\]()!<>|#]/g, (c: string) => `\\${c}`);
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/[\\`[\]()!<>|#%~=$]/g, (c: string) => `\\${c}`);
+}
+
+// Text directly after a list bullet must not open another list or an indented block.
+// markdownText already escapes the closing parenthesis of an ordered list marker.
+export function markdownListText(text: string): string {
+  return markdownText(text).trimStart()
+    .replace(/^([*_-])(?=(?:[ \t]*\1){2,}\s*$)/, '\\$&')
+    .replace(/^[-+*](?=\s|$)/, '\\$&')
+    .replace(/^(\d+)\.(?=\s|$)/, '$1\\.');
 }

@@ -42,7 +42,7 @@ function codeNotes(vaultPath, schema) {
   if (resolve(root, hit.config.vault) !== resolve(vaultPath)) return [];
   return codeFiles(hit.config, root).flatMap((abs) => {
     const links = extractCodeLinks(readFileSync(abs, 'utf8'), langFor(extname(abs), hit.config));
-    return links.length ? [{ file: relative(root, abs).replace(/\\/g, '/'), links }] : [];
+    return links.length ? [{ file: relative(root, abs).split(sep).join('/'), links }] : [];
   });
 }
 
