@@ -38,17 +38,20 @@ function splitCode(text) {
     if (fence) {
       code.push(line);
       prose.push('');
-      const c = FENCE_CLOSE.exec(line);
-      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      const closing = FENCE_CLOSE.exec(line)?.[0].trim();
+      if (closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length) fence = null;
       continue;
     }
-    const m = FENCE_OPEN.exec(line);
+    const m = FENCE_OPEN.exec(line)?.[0];
     // A backtick fence's info string cannot contain a backtick; that line is an inline span.
-    if (m && !(m[1][0] === '`' && line.slice(m[0].length).includes('`'))) {
-      fence = m[1];
-      code.push(line);
-      prose.push('');
-      continue;
+    if (m !== undefined) {
+      const opening = m.trimStart();
+      if (!(opening[0] === '`' && line.slice(m.length).includes('`'))) {
+        fence = opening;
+        code.push(line);
+        prose.push('');
+        continue;
+      }
     }
     prose.push(line);
   }
@@ -115,7 +118,7 @@ export function checkCitations(citations, entries, schema, now, unverified = new
     if (!all.length) return { type: c.type, value: c.value, status: 'uncovered' };
     const active = all.filter((e) => e.status !== 'superseded');
     const rows = (active.length ? active : all).sort((a, b) => a.id.localeCompare(b.id)).map((e) => rowFor(c, e));
-    const best = rows.findLast((r) => r.status === 'ok') ?? rows.at(-1);
+    const best = rows.reduceRight((best, row) => best.status !== 'ok' && row.status === 'ok' ? row : best);
     return active.length > 1 ? { ...best, candidates: rows.map((r) => r.id) } : best;
   });
 }

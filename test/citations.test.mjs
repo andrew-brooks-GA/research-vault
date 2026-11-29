@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { checkCitations } from '../bin/lib/citations.mjs';
 import { extractCitations } from '../bin/lib/citations.mjs';
 
 test('extracts the URL from a markdown link', () => {
@@ -99,4 +100,36 @@ test('a markdown image URL is a picture, not a citation, and is not reported as 
   const { citations, skipped } = extractCitationsDetailed(text);
   assert.deepEqual(citations, [{ type: 'url', value: 'https://example.org/docs' }, { type: 'id', value: '2026-01-01-some-entry' }]);
   assert.deepEqual(skipped, []);
+});
+
+test('an unindented closing fence ends a block opened with three spaces of indentation', () => {
+  const text = '   ```bash\nhttps://in.code/fence\n```\nsee https://in.prose/next';
+  assert.deepEqual(extractCitations(text), [{ type: 'url', value: 'https://in.prose/next' }]);
+});
+
+test('a closing fence permits indentation and trailing whitespace', () => {
+  const text = '~~~\nhttps://in.code/fence\n   ~~~ \t\r\nsee https://in.prose/next';
+  assert.deepEqual(extractCitations(text), [{ type: 'url', value: 'https://in.prose/next' }]);
+});
+
+test('a URL falls back to the latest id when all active candidates are stale', () => {
+  const url = 'https://example.org/page';
+  const entries = [
+    { id: '2026-02-01-page', source_url: url, volatility: 'volatile' },
+    { id: '2026-01-01-page', source_url: url, volatility: 'volatile' },
+  ];
+  const schema = { taxonomy: { volatility: { volatile: { refresh_after_days: 0 } } } };
+  const [row] = checkCitations([{ type: 'url', value: url }], entries, schema, '2026-03-01');
+  assert.equal(row.id, '2026-02-01-page');
+});
+
+test('a URL with two ok active candidates takes the latest id', () => {
+  const url = 'https://example.org/page';
+  const entries = [
+    { id: '2026-02-01-page', source_url: url, status: 'active', volatility: 'volatile', last_verified: '2026-02-25' },
+    { id: '2026-01-01-page', source_url: url, status: 'active', volatility: 'volatile', last_verified: '2026-02-25' },
+  ];
+  const schema = { taxonomy: { volatility: { volatile: { refresh_after_days: 30 } } } };
+  const [row] = checkCitations([{ type: 'url', value: url }], entries, schema, '2026-03-01');
+  assert.equal(row.id, '2026-02-01-page');
 });
