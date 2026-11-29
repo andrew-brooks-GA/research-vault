@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
 import { captureOperation } from '../bin/lib/capture-operation.mjs';
-import { walkEntries } from '../bin/lib/fsutil.ts';
+import { readEntry, walkEntries } from '../bin/lib/fsutil.ts';
 import { defaultVaultPath } from '../bin/lib/resolve.ts';
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const now = '2026-11-13';
@@ -126,6 +126,81 @@ test('source dedup resolves actual ID and alias references reject whole plan', (
   const bad = captureOperation(f.vault, f.path, 'alias', { now }); assert.ok(bad.errors.length); assert.equal(bad.results[0].id, `${now}-original`); assert.deepEqual(bytes(f.vault), before);
   const plan = JSON.parse(fs.readFileSync(f.path)); plan[1].sources = [`${now}-original`]; fs.writeFileSync(f.path, JSON.stringify(plan));
   const good = captureOperation(f.vault, f.path, 'actual', { now }); assert.equal(good.skipped[0].id, `${now}-original`); assert.equal(good.created.length, 1);
+});
+for (const [label, field] of [['no', ''], ['an empty', 'source_url: ""\n'], ['an invalid', 'source_url: "not a url"\n']]) {
+  test(`issue 118: capture creates an unrelated source when an existing source has ${label} source_url`, t => {
+    const url = 'https://example.org/unrelated-probe';
+    const f = fixture([{ type: 'source', title: 'Unrelated probe', url, domain: 'meta', topics: 'probe', volatility: 'stable', content: 'x' }]);
+    t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+    const id = put(f.vault, 'source', '2026-01-01-old', { source_type: 'article', source_url: 'https://example.org/old' });
+    const oldPath = join(f.vault, 'sources', `${id}.md`);
+    fs.writeFileSync(oldPath, fs.readFileSync(oldPath, 'utf8').replace(/^source_url: .*\n/m, field));
+    const before = fs.readFileSync(oldPath);
+
+    const result = f.run();
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.created.map(({ index, id }) => [index, id]), [[0, `${now}-unrelated-probe`]]);
+    assert.equal(readEntry(result.created[0].path).data.source_url, url);
+    assert.deepEqual(fs.readFileSync(oldPath), before);
+    const receipt = JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'), 'utf8'));
+    assert.equal(receipt.phase, 'complete');
+  });
+}
+test('issue 118: capture reuses a matching source at the same version with a URL-less source in the vault', t => {
+  const url = 'https://example.org/page';
+  const f = fixture([{ type: 'source', title: 'Planned', url, subjectName: 'Page', subjectVersion: '1.0' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'source', '2026-01-01-url-less', { source_type: 'article' });
+  const id = put(f.vault, 'source', '2026-01-02-original', { source_type: 'article', source_url: url, subject: { name: 'Page', version: '1.0' } });
+  const before = bytes(f.vault);
+
+  const result = f.run();
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.created, []);
+  assert.deepEqual(result.operation.results.map(row => [row.id, row.state]), [[id, 'reused']]);
+  assert.equal(result.operation.phase, 'complete');
+  assert.deepEqual(bytes(f.vault), before);
+});
+function vaultFiles(vault) {
+  return new Map(fs.readdirSync(vault, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
+    const path = join(entry.parentPath, entry.name);
+    return [path, fs.readFileSync(path)];
+  }));
+}
+test('planned invalid URL: a lone source is refused in an empty vault', t => {
+  const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const before = vaultFiles(f.vault);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+test('planned invalid URL: a lone source is refused when the only disk source has no URL', t => {
+  const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'source', '2026-01-01-url-less', { source_type: 'article' });
+  const before = vaultFiles(f.vault);
+  const { errors } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+test('planned invalid URL: a bad first source gets the error and the next source is checked', t => {
+  const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url' }, { type: 'source', title: 'Good', url: 'https://example.org/g' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const before = vaultFiles(f.vault);
+  const { errors, results } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(results.map(row => row.index), [1]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+test('planned invalid URL: a bad second item gets the error after the first item is checked', t => {
+  const f = fixture([{ type: 'question', title: 'Good' }, { type: 'source', title: 'Bad', url: 'not a url' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const before = vaultFiles(f.vault);
+  const { errors, results } = f.run();
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 1, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(results.map(row => row.index), [0]);
+  assert.deepEqual(vaultFiles(f.vault), before);
 });
 test('capture operation reports two sources at one URL and version as DESTINATION_CONFLICT', () => {
   const url = 'https://example.test/a';
@@ -369,6 +444,28 @@ test('issue 72 item 5: a replay checks a reused source by the rules it was reuse
     assert.deepEqual(replay.errors, [], name); assert.equal(replay.operation.phase, 'complete', name);
     assert.equal(fs.readFileSync(path, 'utf8'), edited, name);
   }
+});
+test('issue 118: replay reports a reused source that lost its URL as unsuitable and publishes nothing', t => {
+  const url = 'https://example.org/page';
+  const f = fixture([{ type: 'source', title: 'Planned', url }, { type: 'question', title: 'After' }]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const id = put(f.vault, 'source', '2026-01-01-original', { source_type: 'article', source_url: url });
+  const first = f.run({ event: (e, receipt) => { if (e === 'receipt' && receipt.phase === 'writing') fail('EIO'); } });
+  assert.equal(first.errors[0]?.code, 'RECEIPT_IO');
+  const receipt = JSON.parse(fs.readFileSync(join(f.vault, '.capture-operations/stable_key.json'), 'utf8'));
+  assert.equal(receipt.phase, 'prepared');
+  assert.deepEqual(receipt.results.map(row => row.state), ['reused', 'pending']);
+  const path = join(f.vault, 'sources', `${id}.md`);
+  fs.writeFileSync(path, fs.readFileSync(path, 'utf8').replace(/^source_url: .*\n/m, ''));
+  const before = bytes(f.vault);
+  const names = fs.readdirSync(f.vault, { recursive: true }).sort();
+
+  const replay = f.run();
+  assert.deepEqual(replay.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'reused source no longer suitable' }]);
+  assert.equal(replay.operation.phase, 'needs-repair');
+  assert.deepEqual(replay.created, []);
+  assert.deepEqual(bytes(f.vault), before);
+  assert.deepEqual(fs.readdirSync(f.vault, { recursive: true }).sort(), names);
 });
 test('issue 72 item 6: every plan entry that cannot be read is reported, and nothing is written', () => {
   const f = fixture(['not an object', { type: 'question', title: 'Good' }, 42, { type: 'note', title: 'One', contentFile: 'missing-1.txt' }, { type: 'note', title: 'Two', contentFile: 'missing-2.txt' }]);

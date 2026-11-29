@@ -63,7 +63,12 @@ function render(vault, item, date, opts) {
 }
 // A source entry at the planned source's URL and version, and whether it may stand for the planned one. prepare() reuses
 // a source by these rules, and a replay checks a reused source again by them (issue 72 item 5).
-const sameSource = (e, p) => e.data.type === 'source' && normalizeUrl(e.data.source_url) === normalizeUrl(p.data.source_url) && verKey(e.data.subject?.version) === verKey(p.data.subject?.version);
+function sameSource(e, p, plannedUrl) {
+  if (e.data.type !== 'source') return false;
+  let existingUrl;
+  try { existingUrl = normalizeUrl(e.data.source_url); } catch { return false; }
+  return existingUrl === (plannedUrl ?? normalizeUrl(p.data.source_url)) && verKey(e.data.subject?.version) === verKey(p.data.subject?.version);
+}
 const suitable = (e, p, spec) => e.data.status === 'active' && !(p.data.content_hash && p.data.content_hash !== e.data.content_hash) && !(spec.storeBody && p.body !== e.body);
 function entries(vault) {
   return walkEntries(vault).map(path => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path, 'utf8') }));
@@ -73,7 +78,8 @@ function prepare(vault, inputs, date, opts) {
   for (const [index, item] of inputs.entries()) {
     try {
       const p = render(vault, item, date, opts);
-      const matches = p.data.type === 'source' ? available.filter(e => sameSource(e, p)) : [];
+      const plannedUrl = p.data.type === 'source' ? normalizeUrl(p.data.source_url) : null;
+      const matches = plannedUrl === null ? [] : available.filter(e => sameSource(e, p, plannedUrl));
       if (matches.length > 1) throw Object.assign(new Error('ambiguous source URL/version'), { code: 'DESTINATION_CONFLICT' });
       let reused = matches[0];
       if (reused && !suitable(reused, p, item.spec)) throw Object.assign(new Error(`unsuitable existing source: ${reused.id}`), { code: 'DESTINATION_CONFLICT' });

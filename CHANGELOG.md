@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** a source entry whose `source_url` is missing, empty or no URL no longer makes every `capture --batch --operation-id` of a source fail with `Invalid URL` (public issue #118): such an entry is the same source as no planned one. A planned source whose own URL is no URL is now refused in every vault, as that item's error, where an operation capture wrote it when the vault held no usable source.
 - **Changed (spec 56, stage 6):** `bin/lib/exportjsonl.mjs` becomes `bin/lib/exportjsonl.ts`: types and import specifiers only. Its importers, its tests and the row that names the path follow.
 - **Changed (spec 56, stage 6):** `bin/lib/advise.mjs` becomes `bin/lib/advise.ts`: types and import specifiers only. Its importers, its tests and the rows that name the path follow.
 - **Fixed:** three more lookups treat a front-matter value that cannot be turned into text as a key that matches nothing, where the coercion's error stopped a command: `lint` on such a `type` or `topics` item, `lint --fix` on such a `type` (it could stop after rewriting other files), and `search`, `advise`, `check`, `verify --stale` and `export --fresh-only` on such a `volatility`, which now counts as not assessable (public issue #130, item 1).
