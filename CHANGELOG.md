@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Docs:** step 1 of the claims-gate skill and the `gate` row of `docs/REFERENCE.md` say that `gate evidence` prints no `image:` line for a file whose path holds a hidden character, a run of spaces or a space at its start or end (public issue #133, item 1).
 - **Tests:** one test of `stagedGates` in `test/gate.test.mjs` uses the real path of its temporary folder, so that it passes where the temporary folder is reached through a link (macOS).
 - **Changed (spec 56, stage 6):** `bin/lib/gate.mjs` becomes `bin/lib/gate.ts`, with types only; its nine importers, the dependency rows, the tests and one line of `docs/RELIABILITY.md` name the new path.
 - **Fixed (finding R-33):** a line of the claims ledger (`.research-vault-ledger.jsonl`) whose value is not a JSON object is skipped, as a line that is not JSON is. A line `null` stopped `gate status`, `gate changed` and `gate staged` with an engine error for every file of the repository. **Changed (finding R-40):** `recordVerdict`, `evidenceFor`, `missingEvidence` and `stagedGates` of `bin/lib/gate.mjs` take an optional `now` and read the clock once when none is given. Lines are rewritten so that the file converts to TypeScript with types only; which rows count as a passing verdict does not change.
