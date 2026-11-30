@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/export.mjs` becomes `bin/commands/export.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/embed.mjs` becomes `bin/commands/embed.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/advise.mjs` becomes `bin/commands/advise.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/lib/codelinks.mjs` becomes `bin/lib/codelinks.ts`, with types only; its seven importers, the dependency rows and two tests name the new path.

@@ -3,8 +3,9 @@ import { buildExport, toJsonl } from '../lib/exportjsonl.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
+import type { parseArgs } from '../lib/args.ts';
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const format = textFlag(args, 'format');
   if (format && format !== 'jsonl') { process.stderr.write(`unsupported --format: ${format} (only jsonl)\n`); return 1; }
@@ -26,9 +27,9 @@ export async function run(args) {
   const out = toJsonl(records);
   const bytes = Buffer.byteLength(out, 'utf8');
   // Keyed by entry types, so a Map: `__proto__` or `constructor` is counted as any other type (S-13).
-  const counts = new Map();
+  const counts = new Map<unknown, number>();
   for (const r of records) counts.set(r.meta.type, (counts.get(r.meta.type) ?? 0) + 1);
-  const typeCounts = Object.fromEntries(counts);
+  const typeCounts: unknown = Object.fromEntries(counts);
   const outPath = textFlag(args, 'out');
   if (outPath) {
     if (mayBeInside(vaultPath, outPath)) { process.stderr.write(`export refused: --out must be outside the vault (got ${outPath})\n`); return 1; }
