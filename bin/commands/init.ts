@@ -9,7 +9,7 @@ import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
 import { scaffoldProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { acknowledgeBinding, configPathIfAvailable } from '../lib/trust.ts';
-import { csvList } from '../lib/args.ts';
+import { csvList, textFlag } from '../lib/args.ts';
 import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -90,12 +90,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (quoted) { process.stderr.write(`init: ${quoted}\n`); return 2; }
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
     const topics = csvList(args.topics);
-    const domain = args.domain;
-    const volatility = args.volatility;
-    if ((domain !== undefined && typeof domain !== 'string') ||
-        (volatility !== undefined && typeof volatility !== 'string')) {
-      throw new Error('init: expected --domain and --volatility to be text');
-    }
+    const domain = textFlag(args, 'domain');
+    const volatility = textFlag(args, 'volatility');
     try {
       let writtenBytes: Buffer | undefined;
       const target = scaffoldProjectConfig(process.cwd(), {

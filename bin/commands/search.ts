@@ -11,6 +11,7 @@ import { textValue } from '../lib/escape.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.ts';
 import { screenText } from '../lib/screen.ts';
+import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { AcknowledgedEgress } from '../lib/embed.ts';
 
@@ -111,22 +112,16 @@ function warnUsageRefusal(error: unknown): void {
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const usageNow = new Date();
-  const now = args.now || usageNow.toISOString().slice(0, 10);
-  if (typeof now !== 'string') throw new Error('run: expected a string for --now');
-  const semantic = args.semantic;
-  if (semantic !== undefined) return runSemantic(args, semantic, now, usageNow);
+  const now = textFlag(args, 'now') || usageNow.toISOString().slice(0, 10);
+  if (args.semantic !== undefined) return runSemantic(args, now, usageNow);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const text = args.text;
-  const body = args.body;
-  const sort = args.sort;
-  if (text !== undefined && typeof text !== 'string') throw new Error('run: expected a string for --text');
-  if (body !== undefined && typeof body !== 'string') throw new Error('run: expected a string for --body');
-  if (sort !== undefined && typeof sort !== 'string') throw new Error('run: expected a string for --sort');
+  const text = textFlag(args, 'text');
+  const body = textFlag(args, 'body');
+  const sort = textFlag(args, 'sort');
   const rows = searchVault(vaultPath, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, text, body, includeSuperseded: !!args['include-superseded'], sort, now, usageNow });
   // The usage log (spec 29): the facets and the ids returned; --text only behind usage.text.
   try {
-    const cwd = args.cwd ?? process.cwd();
-    if (typeof cwd !== 'string') throw new Error('run: expected a string for --cwd');
+    const cwd = textFlag(args, 'cwd') ?? process.cwd();
     const cfg = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) })?.config;
     appendUsage(vaultPath, { kind: 'queried', via: 'search', type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: ManifestRow) => e.id), text: cfg?.usage?.text === true && text ? text : undefined }, usageNow);
   } catch (e) { warnUsageRefusal(e); }
@@ -139,12 +134,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   return 0;
 }
 
-async function runSemantic(args: ReturnType<typeof parseArgs>, semantic: unknown, now: string, usageNow: Date): Promise<number> {
+async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usageNow: Date): Promise<number> {
   for (const f of ['sort', 'text', 'body']) if (args[f] !== undefined) { process.stderr.write(`search refused: --semantic cannot be combined with --${f}\n`); return 1; }
+  const semantic = textFlag(args, 'semantic');
   if (!semantic) { process.stderr.write('search refused: --semantic needs a query\n'); return 1; }
-  if (typeof semantic !== 'string') throw new Error('runSemantic: expected a string for --semantic');
-  const cwd = args.cwd;
-  if (cwd != null && typeof cwd !== 'string') throw new Error('runSemantic: expected a string for --cwd');
+  const cwd = textFlag(args, 'cwd');
   const gate = embeddingGate('search', { cwd, 'ack-data-egress': !!args['ack-data-egress'] });
   if (!gate) return 1;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });

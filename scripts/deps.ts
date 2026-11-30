@@ -93,6 +93,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'unknown option --'],
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'needs a value'],
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'takes no value'],
+  ['bin/lib/args.ts', 'test/args.test.mjs', 'the text reader error names the flag', 'textFlag: expected text for --'],
   ['bin/lib/cast.ts', 'test/teach-cast.test.mjs', 'the parseCast refusal lines are checked verbatim', '(expected 2 or 3)'],
   ['bin/lib/cast.ts', 'test/teach-cast.test.mjs', 'the parseCast refusal lines are checked verbatim', ' is not [time, code, data]'],
   ['bin/lib/args.ts', 'test/gate.test.mjs', 'the strict-option error lines', 'needs a value'],
@@ -723,17 +724,19 @@ const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const imports = (file: string, text: string) => [...text.matchAll(IMPORT_RE)].map(([, path]: RegExpMatchArray) =>
   posix.normalize(posix.join(posix.dirname(file), required(path, 'imports: expected an import path'))));
 
-// The flags a command accepts: every args.<flag> and args['<flag>'] read in its module and in the
-// bin/lib modules it imports directly.
+// The flags a command accepts: args.<flag>, args['<flag>'] and
+// the reader `textFlag` called with args and a literal flag name, in its module and in the bin/lib
+// modules it imports directly.
 // ponytail: a flag read by a shared lib module is accepted for every command importing it, and a
 // boolean flag missing from BOOL in bin/lib/args.ts is not detected.
+const FLAG_READ_RE = /\bargs(?:\.([\w$]+)|\['([^']+)'\])|(?<![\w$.])textFlag\s*\(\s*args\s*,\s*'([^']+)'\s*\)/g;
 function flagsOf(file: string): Set<string> {
   if (!isCodeFile(file) || !existsSync(join(REPO_ROOT, file))) return new Set();
   const text = read(file);
   const libs = imports(file, text).filter((t: string) => t.startsWith('bin/lib/') && isCodeFile(t) && existsSync(join(REPO_ROOT, t)));
   // A mention of args.mjs or args.ts in a comment is not an option read.
-  return new Set([text, ...libs.map(read)].flatMap((t: string) => [...t.matchAll(/\bargs(?:\.([\w$]+)|\['([^']+)'\])/g)]
-    .map(([, dot, bracket]: RegExpMatchArray) => dot ?? required(bracket, 'flagsOf: expected an option name')).filter((f: string) => f !== 'mjs' && f !== 'ts')));
+  return new Set([text, ...libs.map(read)].flatMap((t: string) => [...t.matchAll(FLAG_READ_RE)]
+    .map(([, dot, bracket, reader]: RegExpMatchArray) => dot ?? bracket ?? required(reader, 'flagsOf: expected an option name')).filter((f: string) => f !== 'mjs' && f !== 'ts')));
 }
 
 // The universe: tracked and untracked files that are not ignored and still exist (a tracked file

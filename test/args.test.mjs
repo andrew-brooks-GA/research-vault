@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from '../bin/lib/args.ts';
+import { parseArgs, textFlag } from '../bin/lib/args.ts';
 import { fixtureVault, put, testEnv, tmpVault } from './helpers.mjs';
 
 test('a value-taking command flag skips its value before the command', () => {
@@ -32,6 +32,21 @@ test('parses flags, --key value, --bool, and positionals', () => {
   assert.equal(a.type, 'source');
   assert.equal(a.json, true);
   assert.deepEqual(a._.slice(1), ['pos1']);
+});
+
+test('textFlag returns text as given, including empty text, and undefined for an absent flag', () => {
+  const args = parseArgs(['search', '--text', '  phrase  ', '--body=']);
+  assert.equal(textFlag(args, 'text'), '  phrase  ');
+  assert.equal(textFlag(args, 'body'), '');
+  assert.equal(textFlag(args, 'sort'), undefined);
+});
+
+test('textFlag throws a plain Error naming the flag for boolean and list values', () => {
+  // No command line gives these text flags a boolean or list value.
+  const args = { text: true, body: ['first', 'second'] };
+  assert.throws(() => textFlag(args, 'text'), { constructor: Error, message: 'textFlag: expected text for --text' });
+  assert.throws(() => textFlag(args, 'body'), { constructor: Error, message: 'textFlag: expected text for --body' });
+  assert.deepEqual(args, { text: true, body: ['first', 'second'] });
 });
 
 test('boolean flags do not swallow the following --option', () => {

@@ -258,6 +258,30 @@ test('a documented option read by a TypeScript command is accepted', { timeout: 
   ]);
 });
 
+test('a documented option read only through textFlag is accepted', { timeout: 30000 }, async (t) => {
+  const { build } = await cliFixture(t, {
+    'bin/research-vault.mjs': "  related: () => import('./commands/related.ts'),",
+    'bin/commands/related.ts': "const query = textFlag(args, 'query');",
+    'docs/commands.md': '`research-vault related --query example`',
+  });
+  const { edges } = build();
+  assert.deepEqual(edges.filter(({ kind }) => kind === 'invokes-cli'), [
+    { from: 'docs/commands.md', kind: 'invokes-cli', to: 'cli:related' },
+  ]);
+});
+
+test('a documented option passed only to join is reported as broken', { timeout: 30000 }, async (t) => {
+  const { build } = await cliFixture(t, {
+    'bin/research-vault.mjs': "  related: () => import('./commands/related.ts'),",
+    'bin/commands/related.ts': "const out = join(args, 'out');",
+    'docs/commands.md': '`research-vault related --out example`',
+  });
+  const { broken } = build();
+  assert.deepEqual(broken.filter(({ kind }) => kind === 'invokes-cli'), [
+    { from: 'docs/commands.md', kind: 'invokes-cli', to: 'cli:related --out' },
+  ]);
+});
+
 test('an args.ts comment does not make --ts a known option', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
     'bin/research-vault.mjs': "  related: () => import('./commands/related.mjs'),",

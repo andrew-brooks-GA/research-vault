@@ -43,6 +43,12 @@ const options = ([strings, booleans]: OptionNames): Record<string, Option> => Ob
 const VALUED = new Set(Object.values(TABLES).flatMap(([strings]: OptionNames) => words(strings)).concat('vault'));
 export const csvList = (s: unknown): string[] => String(s ?? '').split(',').map((t: string) => t.trim()).filter(Boolean);
 
+export function textFlag(args: Record<string, unknown>, name: string): string | undefined {
+  const value = args[name];
+  if (value === undefined || typeof value === 'string') return value;
+  throw new Error(`textFlag: expected text for --${name}`);
+}
+
 // The index of the command in argv (flags may come first), or -1.
 export function commandAt(argv: readonly string[]): number {
   const entries = argv.entries();
