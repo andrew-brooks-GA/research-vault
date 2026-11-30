@@ -109,6 +109,133 @@ for (const command of ['init', 'host']) {
   });
 }
 
+function hostCli(root, ...args) {
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'host', ...args], {
+    cwd: root, env: testEnv({ PATH: root }), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+function assertHostRefusal(root, args, stderr) {
+  const before = readdirSync(root).sort();
+  const bytes = before.map(name => readFileSync(join(root, name)));
+  const result = hostCli(root, ...args);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, stderr);
+  assert.deepEqual(readdirSync(root).sort(), before);
+  assert.deepEqual(before.map(name => readFileSync(join(root, name))), bytes);
+}
+
+const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids]\n';
+
+test('host nosuch codex prints usage and exits 2', t => {
+  assertHostRefusal(project(t), ['nosuch', 'codex'], hostUsage);
+});
+
+test('host install other prints usage and exits 2', t => {
+  assertHostRefusal(project(t), ['install', 'other'], hostUsage);
+});
+
+function reviewProject(t) {
+  const root = realpathSync(project(t));
+  writeFileSync(join(root, 'draft.md'), '# Draft\n');
+  writeFileSync(join(root, 'report.json'), 'existing report\n');
+  writeFileSync(join(root, 'codex'), '#!/bin/sh\nprintf started > "${0%/*}/codex-called"\nexit 99\n', { mode: 0o700 });
+  return root;
+}
+
+test('host review codex without --out requires a new report path and exits 2', t => {
+  const root = reviewProject(t);
+  assertHostRefusal(root, ['review', 'codex', '--draft', 'draft.md'],
+    'error: host review codex requires --draft and a new --out report path\n');
+});
+
+for (const [flag, value, message] of [
+  ['--role', 'unknown', 'role must be claims-reviewer or lesson-reader'],
+  ['--model', 'bad model', 'invalid Codex model or effort'],
+  ['--effort', 'unknown', 'invalid Codex model or effort'],
+]) {
+  test(`host review codex forwards ${flag} for validation`, t => {
+    const root = reviewProject(t);
+    assertHostRefusal(root, ['review', 'codex', '--draft', 'draft.md', '--out', 'report.json',
+      '--role', 'lesson-reader', flag, value], `error: ${message}\n`);
+  });
+}
+
+test('host paths --cwd prints package, cli, assets and vault keys', t => {
+  const root = realpathSync(project(t));
+  const cwd = join(root, 'project');
+  mkdirSync(cwd);
+  const result = hostCli(root, 'paths', '--cwd', cwd);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(result.stdout)), ['package', 'cli', 'assets', 'vault']);
+});
+
+test('host paths --cwd resolves the vault bound in the requested directory', t => {
+  const root = realpathSync(project(t));
+  const cwd = join(root, 'project');
+  const vault = join(cwd, 'research');
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(join(cwd, '.research-vault.json'), '{"vault":"research"}\n');
+  const result = hostCli(root, 'paths', '--cwd', cwd);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).vault, vault);
+});
+
+test('host install codex --dry-run reports the plan without writing files', t => {
+  const root = realpathSync(project(t));
+  const result = hostCli(root, 'install', 'codex', '--dry-run');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).dryRun, true);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('host install codex --without-hooks excludes hook registration from the plan', t => {
+  const result = hostCli(realpathSync(project(t)), 'install', 'codex', '--dry-run', '--without-hooks');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!JSON.parse(result.stdout).files.includes('.codex/hooks.json'));
+});
+
+for (const [flag, value] of [['--model', 'bad model'], ['--effort', 'unknown']]) {
+  test(`host install codex forwards ${flag} for validation`, t => {
+    assertHostRefusal(project(t), ['install', 'codex', flag, value], 'error: invalid Codex model or effort\n');
+  });
+}
+
+for (const [flag, before] of [['--at', ['--cwd', '.']], ['--cwd', []]]) {
+  test(`host status codex selects the project given by ${flag}`, t => {
+    const root = realpathSync(project(t));
+    const target = join(root, 'target');
+    mkdirSync(target);
+    manageCodex(target, 'install');
+    const result = hostCli(root, 'status', 'codex', ...before, flag, target);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).installed, true);
+  });
+}
+
+test('host status codex reports changed files and exits 1', t => {
+  const root = realpathSync(project(t));
+  manageCodex(root, 'install');
+  writeFileSync(join(root, '.codex/hooks.json'), '{}\n');
+  const result = hostCli(root, 'status', 'codex');
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).changed, ['.codex/hooks.json']);
+});
+
+test('host uninstall codex removes the installation manifest', t => {
+  const root = realpathSync(project(t));
+  manageCodex(root, 'install');
+  const manifest = join(root, '.research-vault-host/codex-install.json');
+  assert.ok(existsSync(manifest));
+  const result = hostCli(root, 'uninstall', 'codex');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(manifest), false);
+});
+
 test('generated CLI definitions give the absolute launcher without Claude path resolution', t => {
   const launcher = /^- CLI: `node '(?:[A-Za-z]:)?[\\/][^\n]*[\\/]\.research-vault-host[\\/]codex[\\/]run\.mjs'`\.(?: |$)/;
   let definitions = 0;

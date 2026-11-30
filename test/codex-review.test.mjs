@@ -87,6 +87,21 @@ test('S-23: host review codex starts the codex CLI with RESEARCH_VAULT_ALLOW_NET
   assert.ok(existsSync(out));
 });
 
+test('host review codex reports the --out path and ledger status on stderr', t => {
+  const { root, draft, vault, out } = setup(t);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\n/bin/cat > /dev/null\n' +
+    `printf '%s\\n' '${response('VERDICT: PASS').stdout}'\n`, { mode: 0o700 });
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault], {
+    cwd: root, env: testEnv({ PATH: bin }), encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.equal(result.stderr.split('\n').find(line => line.startsWith('Codex review report: ')),
+    `Codex review report: ${out}; ledger unchanged`);
+});
+
 test("S-23: SECURITY.md's inventory says what host review codex hands to codex and that RESEARCH_VAULT_ALLOW_NETWORK does not gate it", () => {
   const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
   const inventory = security.split('\n').find(line => line.startsWith('- **Programs it runs**'));
