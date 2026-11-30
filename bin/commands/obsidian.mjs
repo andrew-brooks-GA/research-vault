@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync, readFileSync, existsSync, lstatSync } from 'n
 import { buildManifest } from '../lib/manifest.ts';
 import { entryNote, codeNote, moc, graphSettings } from '../lib/obsidianview.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
-import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.mjs';
+import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { assertInsideVault, escapePathControls, isInsideVault, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';

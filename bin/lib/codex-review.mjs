@@ -10,7 +10,7 @@ import { resolveVault } from './resolve.ts';
 import { ledgerRoot, evidenceFor, renderEvidence, changedUnits, referencedImages, codeLang, ledgerKey } from './gate.mjs';
 import { checkCitations, extractCitations } from './citations.ts';
 import { buildManifest } from './manifest.ts';
-import { readVersions, extractCodeLinks, checkCodeLinks } from './codelinks.mjs';
+import { readVersions, extractCodeLinks, checkCodeLinks } from './codelinks.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 

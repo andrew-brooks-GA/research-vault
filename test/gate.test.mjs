@@ -543,7 +543,7 @@ test('a Markdown draft is cut into its own sections whatever data-block HTML it 
 // ---- code links (spec 15 D4) ----
 import { codeRepo, LUA_A } from './helpers.mjs';
 import { codeLang } from '../bin/lib/gate.mjs';
-import { LANGS } from '../bin/lib/codelinks.mjs';
+import { LANGS } from '../bin/lib/codelinks.ts';
 import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 

@@ -16,7 +16,7 @@ import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInsideVault } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.mjs';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 

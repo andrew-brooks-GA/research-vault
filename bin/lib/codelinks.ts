@@ -17,7 +17,25 @@ import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
 import { isInsideVault } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
+import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
+
+type CodeConfig = NonNullable<ReturnType<typeof parseProjectConfig>['code']>;
+type CodeLanguage = { comment: RegExp; decl: RegExp };
+type CodeLink = { line: number; id: string; key: string | null; version: string | null; symbol: string | null };
+type AttachedCodeLink = CodeLink & { symbol: string; declLine: number };
+type ExtractedCodeLink = AttachedCodeLink | (CodeLink & { symbol: null; declLine: null });
+type UnitRange = { start: number; end: number };
+type CodeUnit = UnitRange & { unit: string; declLine: number; links: AttachedCodeLink[] };
+type Versions = Record<string, string | undefined>;
+type CodeLinkEntry = Parameters<typeof staleness>[0] & { id: string; status?: unknown; superseded_by?: unknown };
+type VolatilityWindows = Parameters<typeof staleness>[1]['taxonomy']['volatility'];
+type CodeLinkSchema = { taxonomy: { volatility: Readonly<Record<PropertyKey, VolatilityWindows[string]>> } };
+type CodeLinkStatus =
+  | { status: 'ok' | 'uncovered' | 'unattached'; reason?: never }
+  | { status: 'stale'; reason: string };
+type CodeLinkRowFields = Omit<CodeLink, 'id'> & { type: 'id'; value: string; id?: string; volatility?: unknown };
+type CodeLinkRow = CodeLinkRowFields & CodeLinkStatus;
 
 // ---- shipped language rows ----
 // Each row is two regexes and nothing else (spec 15 D0): `comment` matches one whole comment line and
@@ -36,7 +54,7 @@ const jsLike = { comment: slashComment, decl: jsDecl };
 // A function definition with a return type (`static int f(`), `#define X`, and struct/enum/union/class/typedef.
 const cDecl = /^#define\s+([A-Za-z_]\w*)|^(?:typedef\s+)?(?:struct|enum|union|class)\s+([A-Za-z_]\w*)|^(?!(?:if|for|while|switch|return|else)\b)(?:(?:static|inline|extern|const|unsigned|signed|virtual|constexpr|struct|enum)\s+)*[A-Za-z_][\w:<>]*[\s*&]+(?!(?:if|for|while|switch|return)\b)([A-Za-z_][\w:~]*)\s*\(/;
 const cLike = { comment: slashComment, decl: cDecl };
-export const LANGS = {
+export const LANGS: Record<string, CodeLanguage> = {
   '.lua': {
     // A whole-line short comment; the lookahead excludes a line that opens a long comment `--[[`.
     // Not seen: an end-of-line comment after code, an id inside a long comment or on an inner line
@@ -66,11 +84,11 @@ export const LANGS = {
 };
 
 // Group 1 the id, group 2 a key of code.versions, group 3 the pinned version.
-export const LINK_RE = new RegExp(`(${ID_RE.source})(?:@([a-z][a-z0-9-]*)=(\\S+))?`, 'g');
+export const LINK_RE: RegExp = new RegExp(`(${ID_RE.source})(?:@([a-z][a-z0-9-]*)=(\\S+))?`, 'g');
 const PIN_RE = new RegExp(`(${ID_RE.source}@[a-z][a-z0-9-]*)=\\S+`, 'g');
 
 // Project row over shipped row; a file with neither is a configuration error, not a file of rows.
-export function langFor(ext, cfg) {
+export function langFor(ext: string, cfg?: { code?: { languages?: CodeConfig['languages'] | null } | null } | null): CodeLanguage {
   const lang = cfg?.code?.languages?.[ext] ?? LANGS[ext];
   if (!lang) throw new Error(`no language for ${ext} in code.globs; add code.languages["${ext}"] = { comment, decl }`);
   return lang;
@@ -78,7 +96,7 @@ export function langFor(ext, cfg) {
 
 // The files code.globs name, sorted absolute; none without a code block. A relative vault that is a
 // symlink out of the repo passes the parse-time rule, so the bound vault is checked here.
-export function codeFiles(cfg, repoRoot) {
+export function codeFiles(cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined, repoRoot: string): string[] {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
@@ -87,16 +105,16 @@ export function codeFiles(cfg, repoRoot) {
   return expandFiles(cfg.code.globs, root);
 }
 
-const isComment = (lang, line) => lang.comment.test(line);
-const isBlank = (line) => line.trim() === '';
-const symbolOf = (lang, line) => lang.decl.exec(line)?.slice(1).find(Boolean) ?? null;
+const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);
+const isBlank = (line: string): boolean => line.trim() === '';
+const symbolOf = (lang: CodeLanguage, line: string): string | null => lang.decl.exec(line)?.slice(1).find(Boolean) ?? null;
 
 // Every link in a file: { line, id, key, version, symbol, declLine }; symbol and declLine are null
 // for an unattached link (only blank and comment lines may sit between the comment and its declaration).
-export function extractCodeLinks(text, lang) {
+export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCodeLink[] {
   const lines = text.split('\n');
-  const out = [];
-  lines.forEach((line, i) => {
+  const out: ExtractedCodeLink[] = [];
+  lines.forEach((line: string, i: number) => {
     const comment = lang.comment.exec(line)?.[1];
     const links = comment === undefined ? [] : [...comment.matchAll(LINK_RE)];
     if (!links.length) return;
@@ -116,7 +134,7 @@ export function extractCodeLinks(text, lang) {
 
 // First line of the comment block above a declaration (1-based): up over comment and blank lines,
 // then past any leading blanks.
-function blockStart(lines, lang, declLine) {
+function blockStart(lines: readonly string[], lang: CodeLanguage, declLine: number): number {
   let s = declLine;
   while (s > 1) {
     const line = lines[s - 2];
@@ -134,10 +152,10 @@ function blockStart(lines, lang, declLine) {
 }
 
 // The unit's line range, trailing blank lines trimmed.
-export function unitRange(text, lang, declLine) {
+export function unitRange(text: string, lang: CodeLanguage, declLine: number): UnitRange {
   const lines = text.split('\n');
   const start = blockStart(lines, lang, declLine);
-  const next = lines.findIndex((l, i) => i + 1 > declLine && symbolOf(lang, l) !== null) + 1;
+  const next = lines.findIndex((l: string, i: number) => i + 1 > declLine && symbolOf(lang, l) !== null) + 1;
   let end = next ? blockStart(lines, lang, next) - 1 : lines.length;
   while (end > declLine) {
     const line = lines[end - 1];
@@ -149,19 +167,19 @@ export function unitRange(text, lang, declLine) {
 }
 
 // The unit's text as hashed: its lines joined with \n, with the `=<version>` of every pin removed.
-export function unitText(text, lang, declLine) {
+export function unitText(text: string, lang: CodeLanguage, declLine: number): string {
   const { start, end } = unitRange(text, lang, declLine);
   return text.split('\n').slice(start - 1, end).join('\n').replace(PIN_RE, '$1');
 }
 
 // One unit per distinct declaration with an attached link, `sym:<name>` (a repeated name gets `#`
 // appended until the key is free), with its range and links, in file order.
-export function codeUnits(text, lang) {
-  const units = [];
-  const taken = new Set();
+export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
+  const units: CodeUnit[] = [];
+  const taken = new Set<string>();
   for (const link of extractCodeLinks(text, lang)) {
     if (!link.symbol) continue;
-    const hit = units.find((u) => u.declLine === link.declLine);
+    const hit = units.find((u: CodeUnit) => u.declLine === link.declLine);
     if (hit) { hit.links.push(link); continue; }
     let unit = `sym:${link.symbol}`;
     while (taken.has(unit)) unit += '#';
@@ -171,14 +189,14 @@ export function codeUnits(text, lang) {
   return units;
 }
 
-export function codeUnitHashes(text, lang) {
-  return Object.fromEntries(codeUnits(text, lang).map((u) => [u.unit, sha256Hex(unitText(text, lang, u.declLine))]));
+export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string, string> {
+  return Object.fromEntries(codeUnits(text, lang).map((u: CodeUnit): [string, string] => [u.unit, sha256Hex(unitText(text, lang, u.declLine))]));
 }
 
 // The declared version per key of code.versions: the first capture group of the first match of
 // `pattern` (compiled with the m flag by parseProjectConfig) over the whole file.
-export function readVersions(cfg, repoRoot) {
-  const out = {};
+export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined, repoRoot: string): Versions {
+  const out: Versions = {};
   for (const [key, { file, pattern }] of Object.entries(cfg?.code?.versions ?? {})) {
     if (!isRelativeInside(file)) throw new Error(`versions.${key}: ${file} must be relative and contain no .. segment`);
     const path = resolve(repoRoot, file);
@@ -196,16 +214,16 @@ export function readVersions(cfg, repoRoot) {
 // stale with its reason: `time`, `superseded by <id>`, `<key> <pinned> -> <declared>` or
 // `no key <key> in code.versions`. A pin selects the version rule over the time rule, except for
 // a volatile entry, which is always stale.
-export function checkCodeLinks(links, entries, schema, versions, now) {
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  return links.map((l) => {
-    const row = { type: 'id', value: l.id, symbol: l.symbol, line: l.line, key: l.key, version: l.version };
+export function checkCodeLinks(links: readonly CodeLink[], entries: readonly CodeLinkEntry[], schema: CodeLinkSchema, versions: Readonly<Versions>, now: string | number | Date): CodeLinkRow[] {
+  const byId = new Map(entries.map((e: CodeLinkEntry): [string, CodeLinkEntry] => [e.id, e]));
+  return links.map((l: CodeLink): CodeLinkRow => {
+    const row: CodeLinkRowFields = { type: 'id', value: l.id, symbol: l.symbol, line: l.line, key: l.key, version: l.version };
     const entry = byId.get(l.id);
     if (!entry) return { ...row, status: 'uncovered' };
     row.id = entry.id;
     row.volatility = entry.volatility;
     if (!l.symbol) return { ...row, status: 'unattached' };
-    const stale = (reason) => ({ ...row, status: 'stale', reason });
+    const stale = (reason: string): CodeLinkRow => ({ ...row, status: 'stale', reason });
     if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
     if (l.key !== null) {
       if (!Object.hasOwn(versions, l.key)) return stale(`no key ${l.key} in code.versions`); // a pin key may be `constructor` (S-13)
@@ -219,9 +237,9 @@ export function checkCodeLinks(links, entries, schema, versions, now) {
 }
 
 // The worst status among rows, as printed on a unit line: `stale (<reason>)`, `uncovered` or `ok`.
-export function worstStatus(rows) {
+export function worstStatus(rows: readonly CodeLinkStatus[]): string {
   const rank = { stale: 2, uncovered: 1, unattached: 1, ok: 0 };
-  const w = rows.reduce((a, r) => (rank[r.status] > rank[a.status] ? r : a), rows[0] ?? { status: 'ok' });
+  const w = rows.reduce((a: CodeLinkStatus, r: CodeLinkStatus) => (rank[r.status] > rank[a.status] ? r : a), rows[0] ?? { status: 'ok' });
   return w.reason ? `${w.status} (${w.reason})` : w.status;
 }
 

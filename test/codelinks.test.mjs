@@ -9,7 +9,7 @@ import { testEnv } from './helpers.mjs';
 import { ID_RE } from '../bin/lib/citations.ts';
 import {
   LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus,
-} from '../bin/lib/codelinks.mjs';
+} from '../bin/lib/codelinks.ts';
 import { parseProjectConfig, compilePattern } from '../bin/lib/projectconfig.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -327,9 +327,9 @@ test('every shipped language row attaches a link to each of its declaration form
 
 // Guard language independence outside the shipped rows; executions cannot exclude unused language special cases.
 test('source scan: codelinks names no language outside the shipped rows', () => {
-  const src = readFileSync(join(ROOT, 'bin', 'lib', 'codelinks.mjs'), 'utf8');
+  const src = readFileSync(join(ROOT, 'bin', 'lib', 'codelinks.ts'), 'utf8');
   const start = src.search(/const\s+hashComment\s*=/);
-  const rows = /\bexport\s+const\s+LANGS\s*=\s*\{[\s\S]*?\}\s*;/.exec(src);
+  const rows = /\bexport\s+const\s+LANGS\s*(?::[^=\r\n]+)?\s*=\s*\{[\s\S]*?\}\s*;/.exec(src);
   assert.ok(rows, 'shipped language rows');
   const end = rows.index + rows[0].length;
   assert.ok(start > 0 && end > start);
