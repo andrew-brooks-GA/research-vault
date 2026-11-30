@@ -369,6 +369,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/search.mjs', 'SECURITY.md', 'the dimension mismatch refusal is quoted with placeholders', ' dimensions and the endpoint returned '],
   ['bin/commands/search.mjs', 'docs/REFERENCE.md', 'the dimension mismatch refusal is quoted with placeholders', ' dimensions and the endpoint returned '],
   ['bin/commands/search.mjs', 'test/search.test.mjs', 'the destination line before sending a query', 'search: sending the query to '],
+  ['bin/lib/manifest.ts', 'test/search.test.mjs', 'the manifest clock refusal reaches a direct search caller verbatim', 'buildManifest: now must be a Date'],
   ['bin/lib/usagelog.ts', 'docs/REFERENCE.md', 'the usage log path and the event kinds and fields', 'usage.jsonl'],
   ['bin/lib/usagelog.ts', 'SECURITY.md', 'the usage log path and the usage.text flag', 'usage.jsonl'],
   ['bin/lib/usagelog.ts', 'vault-template/.gitignore', 'the log lives under _index/, which the template ignores', '_index'],

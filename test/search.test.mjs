@@ -64,6 +64,19 @@ test('search filters by type and topic', () => {
   assert.ok(!r.some(e => e.type === 'synthesis'));
 });
 
+test('searchVault forwards an invalid manifest clock to buildManifest for refusal', t => {
+  const vault = tmpVault('rv-search-manifest-clock-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'note', '2026-01-01-clock');
+  const entry = join(vault, 'notes', `${id}.md`);
+  const bytes = readFileSync(entry);
+  const names = readdirSync(vault, { recursive: true }).sort();
+  assert.deepEqual(searchVault(vault, {}).map(row => row.id), [id]);
+  assert.throws(() => searchVault(vault, { usageNow: 'x' }), { message: 'buildManifest: now must be a Date' });
+  assert.deepEqual(readdirSync(vault, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(entry), bytes);
+});
+
 test('related returns forward edges and backlinks', () => {
   const r = relatedTo(VAULT, '2026-01-01-a');
   assert.ok(r.backlinks.includes('2026-01-02-b'));
@@ -249,6 +262,30 @@ test('search timestamps usage with wall-clock time even with --now', async t => 
   assert.equal(status, 0);
   const time = Date.parse(JSON.parse(readFileSync(join(vault, '_index', 'usage.jsonl'), 'utf8')).ts);
   assert.ok(before <= time && time <= after);
+});
+
+test('search uses one clock read for the usage timestamp and default freshness day', async t => {
+  const vault = tmpVault('rv-search-clock-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-edge', { title: 'Freshness boundary', volatility: 'fast' });
+  const RealDate = globalThis.Date;
+  const out = [];
+  const write = t.mock.method(process.stdout, 'write', chunk => { out.push(chunk); return true; });
+  let reads = 0, result;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [RealDate.UTC(2026, 3, 1 + reads++, 12)]));
+    }
+  };
+  try { result = searchRun({ vault, cwd: vault }); }
+  finally {
+    globalThis.Date = RealDate;
+    write.mock.restore();
+  }
+  assert.equal(await result, 0);
+  assert.equal(readUsage(vault).at(-1).ts, '2026-04-01T12:00:00.000Z');
+  assert.equal(out.join(''), '2026-01-01-edge  [source]  Freshness boundary  (no tier, fresh)\n');
+  assert.equal(reads, 1);
 });
 
 test('search --semantic ranks by cosine over the index, weights stale rows down, drops superseded rows, honours --limit and refuses as the plan says (spec 34 D3)', async (t) => {
@@ -609,6 +646,16 @@ test('R-38: semantic search matches endpoints across host case and the default p
   assert.deepEqual(calls, ['https://embed.example.test/']);
 });
 
+test('semanticSearch forwards an invalid usageNow to buildManifest before fetching', async t => {
+  const { vault, cfg } = matchingIndexFixture(t);
+  let calls = 0;
+  const fetch = async () => { calls++; return Response.json({ embeddings: [[1, 0]] }); };
+  await assert.rejects(semanticSearch(vault, cfg, 'q', { usageNow: 'x' }, { fetch }), {
+    message: 'buildManifest: now must be a Date',
+  });
+  assert.equal(calls, 0);
+});
+
 test('R-38: search --semantic refuses a query dimension mismatch without updating the vault index', { timeout: 5000 }, async t => {
   const { vault, cwd, bytes } = matchingIndexFixture(t);
   const stderr = [], calls = [];
@@ -632,6 +679,34 @@ test('R-38: semantic search keeps the scores and order of a matching index', asy
   const fetch = async () => Response.json({ embeddings: [[1, 0]] });
   const rows = await semanticSearch(vault, cfg, 'zig', { now: '2026-01-02' }, { fetch });
   assert.deepEqual(rows.map(row => [row.id, row.score]), [['2026-01-01-a', 0.6], ['2026-01-01-b', 0]]);
+});
+
+test('semantic search ranks entries by their best chunk and keeps the first chunk on a tie', async t => {
+  const { vault, cfg } = matchingIndexFixture(t, {}, [3, 4]);
+  const id = put(vault, 'source', '2026-01-01-c', { volatility: 'stable' });
+  const windows = [[0, 1], [1, 0], [-1, 0], [1, 0]].map((vector, index) => ({
+    id, vector, chunk: { index, start: index * 10, end: index * 10 + 10, total: 4 },
+  }));
+  appendFileSync(join(vault, INDEX), windows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const fetch = async () => Response.json({ embeddings: [[1, 0]] });
+  const rows = await semanticSearch(vault, cfg, 'zig', { now: '2026-01-02' }, { fetch });
+  assert.deepEqual(rows.map(({ id, score, chunk }) => ({ id, score, chunk })), [
+    { id: '2026-01-01-c', score: 1, chunk: { index: 1, start: 10, end: 20, total: 4 } },
+    { id: '2026-01-01-a', score: 0.6, chunk: { index: 0, start: 0, end: 1, total: 1 } },
+    { id: '2026-01-01-b', score: 0, chunk: { index: 0, start: 0, end: 1, total: 1 } },
+  ]);
+});
+
+test('semantic search keeps manifest order for entries with equal scores', async t => {
+  const { vault, cfg } = matchingIndexFixture(t, {}, [0, 1]);
+  const id = put(vault, 'source', '2025-12-31-c', { volatility: 'stable' });
+  const windows = [[1, 0], [0, 1]].map((vector, index) => ({
+    id, vector, chunk: { index, start: index, end: index + 1, total: 2 },
+  }));
+  appendFileSync(join(vault, INDEX), windows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const fetch = async () => Response.json({ embeddings: [[0, 1]] });
+  const rows = await semanticSearch(vault, cfg, 'q', { now: '2026-01-02' }, { fetch });
+  assert.deepEqual(rows.map(row => row.id), ['2025-12-31-c', '2026-01-01-a', '2026-01-01-b']);
 });
 
 test('search --semantic refuses a string chunk start before sending a query', { timeout: 5000 }, async t => {

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed:** `search` reads the clock once (finding R-40): the same moment stamps the usage log, dates the manifest it builds and, when `--now` is absent, decides the stale marks; before, a run across UTC midnight could mark by one day and log another. Lines of `bin/commands/search.mjs` are rewritten so that it converts to TypeScript with types only.
 - **Changed (spec 56, stage 6 and D8):** `bin/commands/lint.mjs` becomes `bin/commands/lint.ts`: types and import specifiers only. The vault path reaches `fixVault` and `lintAndReport` with the vault root's type, `VaultRoot`, by inference from the resolver. The CLI's dispatcher and its tests follow.
 - **Changed (spec 56, stage 6):** `bin/commands/compile.mjs` becomes `bin/commands/compile.ts`: types and import specifiers only. The CLI's dispatcher and its tests follow.
 - **Changed (spec 56, stage 6):** `bin/commands/related.mjs` becomes `bin/commands/related.ts`: types and import specifiers only. The CLI's dispatcher, its tests and the row that names the path follow.
