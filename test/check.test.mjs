@@ -651,3 +651,47 @@ test('check --json preserves a hidden character in a captured version value', (t
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   assert.deepEqual(JSON.parse(result.stdout).versions, { dep: '1.\u200b2.3' });
 });
+
+async function checkAcrossMidnight(t, firstDay, flags = {}) {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-clock', { source_type: 'article', volatility: 'fast' });
+  writeFileSync(join(root, 'docs/d.md'), 'See 2026-01-01-clock.\n');
+
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse(firstDay);
+  let reads = 0;
+  let stdout = '';
+  let pending;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  const write = process.stdout.write;
+  process.stdout.write = (chunk) => { stdout += chunk; return true; };
+  try {
+    pending = run({ _: ['check', 'docs/d.md'], cwd: root, vault, ...flags });
+  } finally {
+    process.stdout.write = write;
+    globalThis.Date = RealDate;
+  }
+  await pending;
+  return { stdout, reads };
+}
+
+test('run reads the clock once and checks freshness on that day', async (t) => {
+  const { stdout, reads } = await checkAcrossMidnight(t, '2026-04-01');
+  assert.equal(stdout, 'check: 1 file(s); 1 ok, 0 stale, 0 uncovered\n');
+  assert.equal(reads, 1);
+});
+
+test('--now decides the freshness day when the clock gives a different day', async (t) => {
+  const { stdout } = await checkAcrossMidnight(t, '2026-03-31', { now: '2026-04-02' });
+  assert.equal(stdout, 'STALE     docs/d.md  2026-01-01-clock  (2026-01-01-clock, fast)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered\n');
+});
+
+test('empty --now= uses today for freshness', async (t) => {
+  const { stdout } = await checkAcrossMidnight(t, '2026-04-02', { now: '' });
+  assert.equal(stdout, 'STALE     docs/d.md  2026-01-01-clock  (2026-01-01-clock, fast)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered\n');
+});

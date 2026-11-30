@@ -17,6 +17,7 @@ import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles } from '../lib/files.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { screenText } from '../lib/screen.ts';
+import { textFlag } from '../lib/args.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep paths, citation values and captured versions readable at their usual lengths.
@@ -31,8 +32,11 @@ const ambiguous = (r) => (r.candidates ? `ambiguous: ${r.candidates.map((c) => s
 // `unattached` and `code` (the code-link count) appear only when a code file was checked.
 function tally(perFile) {
   const s = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
-  if (perFile.some((f) => f.code)) { s.unattached = 0; s.code = 0; }
-  for (const f of perFile) for (const r of f.rows) { s[r.status]++; if (f.code) s.code++; }
+  const hasCode = perFile.some((f) => f.code);
+  if (hasCode) s.unattached = 0;
+  let code = 0;
+  for (const f of perFile) for (const r of f.rows) { s[r.status] = (s[r.status] ?? NaN) + 1; if (f.code) code++; }
+  if (hasCode) s.code = code;
   return s;
 }
 
@@ -76,7 +80,8 @@ export function renderReport(perFile, { format, now, versions }) {
 }
 
 export async function run(args) {
-  const cwd = args.cwd ?? process.cwd();
+  const clock = new Date();
+  const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const schema = loadSchema(REPO_ROOT);
   // The binding is always loaded: its code block decides which files are code (spec 15).
   const hit = loadProjectConfig(cwd, { schema });
@@ -88,33 +93,41 @@ export async function run(args) {
   // No positional globs: fall back to the bound repo's `.research-vault.json` references.globs
   // plus code.globs (same discovery resolve.ts uses), resolved against the binding's folder as
   // codeFiles does. Only error with usage when neither is available.
-  if (!globs.length) { globs = [...(cfg?.references?.globs ?? []), ...(cfg?.code?.globs ?? [])]; base = repoRoot; }
+  if (!globs.length) {
+    const references = cfg?.references?.globs ?? [];
+    if (!Array.isArray(references) || !references.every((g) => typeof g === 'string')) throw new Error('check: expected reference globs');
+    globs = [...references, ...(cfg?.code?.globs ?? [])];
+    base = repoRoot;
+  }
   if (!globs.length) {
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
     return 2;
   }
+  const patterns = [];
   for (const g of globs) {
+    if (g === undefined) throw new Error('check: expected a glob');
     const quoted = quotedGlob([g]);
     if (quoted) {
       process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)}${quoted.slice(g.length)}\n`);
       return 2;
     }
+    patterns.push(g);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
-  const entries = buildManifest(vaultPath).entries;
+  const entries = buildManifest(vaultPath, clock).entries;
   // Sources whose every verification is `captured` or `quote-matched`; the manifest carries no methods.
   const unverified = new Set();
   for (const abs of walkEntries(vaultPath)) {
     const { id, data } = readEntry(abs, { vaultPath });
     if (isUnverifiedSource(data)) unverified.add(id);
   }
-  const now = args.now || new Date().toISOString().slice(0, 10);
+  const now = textFlag(args, 'now') || clock.toISOString().slice(0, 10);
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
-  const matched = globs.map((g) => expandFiles([g], base));
-  const unmatched = globs.filter((_, i) => !matched[i].length);
+  const matched = patterns.map((glob) => ({ glob, files: expandFiles([glob], base) }));
+  const unmatched = matched.filter((m) => !m.files.length).map((m) => m.glob);
   for (const g of unmatched) process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)} matched no file\n`);
-  const files = [...new Set(matched.flat())].sort();
+  const files = [...new Set(matched.flatMap((m) => m.files))].sort();
   const code = codeFiles(cfg, repoRoot);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
 
@@ -122,6 +135,7 @@ export async function run(args) {
     const file = relative(cwd, abs).replace(/\\/g, '/');
     const text = readFileSync(abs, 'utf8');
     if (code.includes(abs)) {
+      if (versions === null) throw new Error('check: expected code versions');
       return { file, code: true, rows: checkCodeLinks(extractCodeLinks(text, langFor(extname(abs), cfg)), entries, schema, versions, now) };
     }
     const { citations, skipped } = extractCitationsDetailed(text);
