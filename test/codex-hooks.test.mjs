@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { editedPaths, adaptCodex } from '../hooks/codex.mjs';
+import { editedPaths, adaptCodex } from '../hooks/codex.ts';
 import { assertVaultUntouched, outsideVaultRepo, testEnv, tmpVault } from './helpers.mjs';
 
 test('Codex patch normalization includes creations, edits, moves and deletes once', () => {

@@ -55,7 +55,7 @@ const cases = [
   ['hooks/codex.mjs', (root, cwd) => ({
     args: ['PostToolUse'], event: { cwd },
     stdout: jsonLine({ systemMessage: 'research-vault: no edited paths supplied; run lint/check explicitly.' }),
-  })],
+  }), 'hooks/codex.ts'],
 ];
 
 function fixture(t, setup) {
