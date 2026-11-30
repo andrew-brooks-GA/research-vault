@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -364,4 +365,162 @@ test('listStale treats a true verification date as one millisecond after the epo
   assert.deepEqual(listStale(dir, { now: new Date('1971-01-01T00:00:00.001Z') }), []);
   assert.deepEqual(listStale(dir, { now: new Date('1971-01-01T00:00:00.002Z') }),
     [{ id: '1970-01-01-a', volatility: 'slow', ageDays: 365 }]);
+});
+
+function verifyCliFixture(t) {
+  const dir = realpathSync(freshVault());
+  t.after(() => rmSync(join(dir, '..'), { recursive: true, force: true }));
+  return dir;
+}
+
+function runVerifyCli(dir, flags, nodeFlags = []) {
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  return spawnSync(process.execPath, [...nodeFlags, cli, 'verify', '--vault', dir, ...flags], {
+    cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+}
+
+function vaultContents(dir) {
+  return readdirSync(dir, { recursive: true }).sort().map(name => {
+    const path = join(dir, name);
+    return [name, statSync(path).isFile() ? readFileSync(path) : null];
+  });
+}
+
+function verifyClock(dir) {
+  const clock = join(dir, 'clock.mjs');
+  const count = join(dir, 'clock-reads');
+  writeFileSync(clock, `import { writeFileSync } from 'node:fs';
+const RealDate = globalThis.Date;
+const first = RealDate.parse('2027-01-01T23:59:59Z');
+let reads = 0;
+const read = () => first + reads++ * 86400000;
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [read()])); }
+  static now() { return read(); }
+};
+process.on('exit', () => writeFileSync(${JSON.stringify(count)}, String(reads)));
+`);
+  return { count, nodeFlags: ['--import', pathToFileURL(clock).href] };
+}
+
+test('verify CLI uses one clock reading for the verification, updated field and manifest', t => {
+  const dir = verifyCliFixture(t);
+  const { count, nodeFlags } = verifyClock(dir);
+  const id = '2026-01-01-a';
+  const r = runVerifyCli(dir, ['--id', id, '--method', 'refetched-source', '--result', 'confirmed'], nodeFlags);
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({
+    reads: readFileSync(count, 'utf8'),
+    updated: data.updated,
+    verification: data.verifications.at(-1).date,
+    generated: manifest.generated,
+    lastVerified: manifest.entries.find(entry => entry.id === id).last_verified,
+  }, {
+    reads: '1', updated: '2027-01-01', verification: '2027-01-01', generated: '2027-01-01', lastVerified: '2027-01-01',
+  });
+});
+
+test('verify CLI --answered-by uses one clock reading for the question and manifest', t => {
+  const dir = verifyCliFixture(t);
+  const id = put(dir, 'question', '2026-01-01-q', { question: 'Q?', state: 'open' });
+  const answer = put(dir, 'synthesis', '2026-02-01-s', { summary: 'The answer.', contributing_ids: [id] });
+  const { count, nodeFlags } = verifyClock(dir);
+  const r = runVerifyCli(dir, ['--id', id, '--answered-by', answer], nodeFlags);
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const { data } = readEntry(join(dir, 'questions', `${id}.md`));
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({ reads: readFileSync(count, 'utf8'), updated: data.updated, generated: manifest.generated },
+    { reads: '1', updated: '2027-01-01', generated: '2027-01-01' });
+});
+
+test('verify CLI --succession uses one clock reading for the entry and manifest', t => {
+  const dir = verifyCliFixture(t);
+  const id = '2026-01-01-a';
+  const { count, nodeFlags } = verifyClock(dir);
+  const r = runVerifyCli(dir, ['--id', id, '--succession', '--method', 'cross-referenced', '--result', 'confirmed'], nodeFlags);
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({ reads: readFileSync(count, 'utf8'), updated: data.updated, generated: manifest.generated },
+    { reads: '1', updated: '2027-01-01', generated: '2027-01-01' });
+});
+
+for (const { name, contents, stderr } of [
+  { name: 'malformed JSON', contents: '[', stderr: 'error: Unexpected end of JSON input\n' },
+  { name: 'JSON null', contents: 'null', stderr: 'error: --quotes takes a file holding a JSON array of quotes\n' },
+]) {
+  test(`verify CLI refuses ${name} in --quotes without writing to the vault`, t => {
+    const dir = verifyCliFixture(t);
+    const quotes = join(dir, 'quotes.json');
+    writeFileSync(quotes, contents);
+    const before = vaultContents(dir);
+    const r = runVerifyCli(dir, ['--id', '2026-01-01-a', '--quotes', quotes]);
+    assert.equal(r.status, 2, r.error ?? r.stderr);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, stderr);
+    assert.deepEqual(vaultContents(dir), before);
+  });
+}
+
+test('inferred-stable accepts a stable source with a durable source type', t => {
+  const dir = verifyCliFixture(t);
+  const id = put(dir, 'source', '2026-01-01-book', { source_type: 'book', volatility: 'stable' });
+  applyVerification(dir, { id, method: 'inferred-stable', result: 'confirmed', now: '2027-01-01' });
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+  assert.equal(data.verifications.at(-1).method, 'inferred-stable');
+});
+
+test('verify refuses a missing method without changing the vault', t => {
+  const dir = verifyCliFixture(t);
+  const before = vaultContents(dir);
+  assert.throws(() => applyVerification(dir, { id: '2026-01-01-a', result: 'confirmed' }),
+    { message: 'invalid method: undefined' });
+  assert.deepEqual(vaultContents(dir), before);
+});
+
+function verifyQuoteFetch(dir) {
+  const quotes = join(dir, 'quotes.json');
+  writeFileSync(quotes, '["The page says this whole sentence."]');
+  const seam = join(dir, 'fetch.mjs');
+  const argsModule = new URL('../bin/lib/args.ts', import.meta.url).href;
+  writeFileSync(seam, `import { mock } from 'node:test';
+import * as original from ${JSON.stringify(argsModule)};
+mock.module(${JSON.stringify(argsModule)}, { namedExports: {
+  ...original,
+  parseArgs: (...args) => ({
+    ...original.parseArgs(...args),
+    fetch: async () => ({ status: 200, body: Buffer.from('The page says this whole sentence.') }),
+  }),
+} });
+`);
+  return { quotes, nodeFlags: [
+    '--experimental-test-module-mocks', '--disable-warning=ExperimentalWarning', '--disable-warning=DeprecationWarning',
+    '--import', pathToFileURL(seam).href,
+  ] };
+}
+
+test('verify CLI forwards the injected quote fetch function', t => {
+  const dir = verifyCliFixture(t);
+  const { quotes, nodeFlags } = verifyQuoteFetch(dir);
+  const id = '2026-01-01-a';
+  const r = runVerifyCli(dir, ['--id', id, '--quotes', quotes], nodeFlags);
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+  assert.equal(data.verifications.at(-1).method, 'quote-matched');
+});
+
+test('verify CLI --quotes writes the same day to the row, entry and manifest', t => {
+  const dir = verifyCliFixture(t);
+  const { nodeFlags: clockFlags } = verifyClock(dir);
+  const { quotes, nodeFlags } = verifyQuoteFetch(dir);
+  const id = '2026-01-01-a';
+  const r = runVerifyCli(dir, ['--id', id, '--quotes', quotes], [...clockFlags, ...nodeFlags]);
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const { data } = readEntry(join(dir, 'sources', `${id}.md`));
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({ verification: data.verifications.at(-1).date, updated: data.updated, generated: manifest.generated },
+    { verification: '2027-01-01', updated: '2027-01-01', generated: '2027-01-01' });
 });
