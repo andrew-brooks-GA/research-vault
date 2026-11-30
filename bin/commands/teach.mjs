@@ -12,7 +12,7 @@ import { csvList } from '../lib/args.ts';
 import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, createServer, progress, progressText, readmeDraft, exportWorkspace, writeExport, lessonIndex, missionPrefs, taskSummary, previousTaskAttempt, certificationRuns } from '../lib/teach.ts';
 import { LESSON_ID_RE, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml } from '../lib/escape.ts';
-import { readRequirements, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.mjs';
+import { readRequirements, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { hasVerdict } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/task.mjs` becomes `bin/lib/task.ts`. Types only; its two importers, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/capture.mjs` becomes `bin/commands/capture.ts`. Types only: `captureEntry`, `ingest` and `runBatch` take the vault root as the resolver's `VaultRoot`; the dispatcher, the dependency rows and nine test files name the new path.
 - **Fixed:** `capture --batch` checks each item of a plan before it reads it: an item that is not a JSON object gets the error row `item must be a JSON object`, and a `contentFile` that is not text gets `contentFile must be a path` (a number was read as an open file descriptor; other values gave Node's own message). A single capture and a batch read the clock once, so one run can no longer write two days.
 - **Changed:** the task library no longer puts signal handlers on `process` itself (R-77): `runChecker`, `runSetup`, `checkTask`, `startRun` and `endRun` take a signal source from their caller, and the `teach` command passes `process`. A certification state file whose `id` or task entries are not text is "not a certification run" (it reached an engine error before); `./check --cancel` removes it. Run ids and attempt ids share one time-stamp function.

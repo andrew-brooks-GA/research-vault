@@ -13,21 +13,71 @@ import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
 
+type Problem = { problem: string };
+type Requirement = { id: string; text: string; read: string; records: string[] };
+type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
+type ParsedCheck = { passed: string[]; failed: { id: string; hint: string }[]; unreached: string[] };
+type ExitCode = number | string | null;
+type CheckerOutput = { code: ExitCode; stdout: string; stderr?: string };
+type GroupResult = (CheckerOutput & { stderr: string }) | Problem;
+type SetupResult = { code: ExitCode; problem?: undefined } | { problem: string; code?: undefined };
+type TaskSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+type SignalHandler = () => void;
+type SignalSource = {
+  on: (signal: TaskSignal, handler: SignalHandler) => void;
+  off: (signal: TaskSignal, handler: SignalHandler) => void;
+};
+type RunEnvironment = { env: NodeJS.ProcessEnv; signals: SignalSource };
+type Limits = Partial<Parameters<typeof stopGroup>[1] & { OUTPUT_MAX: number }>;
+type ProcessOptions = Partial<RunEnvironment> & { limits?: Limits };
+type CheckerOptions = ProcessOptions & { timeoutMs: number };
+type GroupOptions = RunEnvironment & { limits: Limits; timeoutMs: number | null; inherit?: boolean };
+type CheckedTask = { requirements: Requirement[]; parsed: ParsedCheck };
+type CheckOptions = {
+  err: LineWriter;
+  env?: NodeJS.ProcessEnv;
+  runner?: (ws: string, nnnn: string, options: RunEnvironment & { timeoutMs: number }) =>
+    CheckerOutput | Problem | Promise<CheckerOutput | Problem>;
+  signals?: SignalSource;
+};
+type Attempt = { total: number; wrong: number[]; records: string[]; tested: string[] };
+type CheckedAttempt = Attempt & { passed: string[]; failed: string[]; unreached: string[]; certification?: string };
+type AnsweredAttempt = Attempt & { answered: string[] };
+type LessonResult = { lesson: string; problem?: undefined } | { lesson?: undefined; problem: string };
+type RunKey = { id: string; started: unknown };
+type RunState = { id: string; started: string | null; tasks: string[]; minutes: number | null; pass: number | null; hints: boolean };
+type RunResult =
+  | { state?: undefined; problem?: undefined }
+  | { state: RunState; problem?: undefined }
+  | { state?: undefined; problem: string };
+type RunOptions = { minutes: unknown; pass: unknown; hints: boolean };
+type LineWriter = (line: string) => void;
+type RunWriters = { out: LineWriter; err: LineWriter };
+type RunIO = RunWriters & Partial<RunEnvironment> & { now: () => Date };
+type StartIO = RunIO & {
+  setup?: (ws: string, nnnn: string, options: RunEnvironment) => SetupResult | Promise<SetupResult>;
+};
+type EndIO = RunIO & {
+  checker?: (ws: string, nnnn: string, env: NodeJS.ProcessEnv, signals: SignalSource) =>
+    CheckedTask | Problem | Promise<CheckedTask | Problem>;
+};
+type GradedTask = CheckedTask & { nnnn: string; lesson: string };
+
 const TASK_ID_RE = LAB_ID_RE;
 const KEYS = ['id', 'text', 'records', 'read'];
-const extraKey = (o, keys) => Object.keys(o).find((k) => !keys.includes(k));
-const recordIds = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
-const requirementShape = (r) => isRecord(r) && typeof r.id === 'string' &&
+const extraKey = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).find((k: string) => !keys.includes(k));
+const recordIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x: unknown) => typeof x === 'string');
+const requirementShape = (r: unknown): r is Requirement => isRecord(r) && typeof r.id === 'string' &&
   typeof r.text === 'string' && typeof r.read === 'string' && recordIds(r.records);
 
 // evidence/NNNN/requirements.json: { timeout (seconds), requirements, problems }. With any problem, the timeout is 60
 // and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
 // and text; a value the file holds that broke its rule is printed through show.
-export function readRequirements(ws, nnnn) {
-  const fail = (problems, requirements = []) => ({ timeout: 60, requirements, problems });
+export function readRequirements(ws: string, nnnn: string): RequirementsResult {
+  const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: 60, requirements, problems });
   const file = join(ws, 'evidence', nnnn, 'requirements.json');
   if (!existsSync(file)) return fail([`evidence/${nnnn}/requirements.json is missing`]);
-  let doc;
+  let doc: unknown;
   try { doc = parseJson(readFileSync(file, 'utf8')); } catch { return fail(['requirements.json is not JSON']); }
   if (!isRecord(doc)) return fail(['requirements.json is not a JSON object']);
   const problems = [];
@@ -36,17 +86,17 @@ export function readRequirements(ws, nnnn) {
   if (doc.version !== 1) problems.push('version must be 1');
   const { timeout, requirements } = doc;
   const timeoutOk = isIntegerInRange(timeout, 1, 600);
-  const list = Array.isArray(requirements) ? requirements : [];
+  const list: unknown[] = Array.isArray(requirements) ? requirements : [];
   if (timeout !== undefined && !timeoutOk) problems.push('timeout must be a whole number of seconds from 1 to 600');
   if (!list.length) problems.push('requirements must be a list of one or more');
-  const seen = new Set();
+  const seen = new Set<unknown>();
   const usable = [];
   for (const [i, r] of list.entries()) {
     const at = `requirement ${i + 1}`;
     if (!isRecord(r)) { problems.push(`${at} is not an object`); continue; }
     const k = extraKey(r, KEYS);
     if (k !== undefined) { problems.push(`${at} has the key ${show(k)}, which is not allowed`); continue; }
-    if (KEYS.some((x) => !Object.hasOwn(r, x))) { problems.push(`${at} needs id, text, records and read`); continue; }
+    if (KEYS.some((x: string) => !Object.hasOwn(r, x))) { problems.push(`${at} needs id, text, records and read`); continue; }
     const before = problems.length;
     const { id, records } = r;
     if (typeof id !== 'string' || !TASK_ID_RE.test(id)) problems.push(`${at}: id ${show(id)} does not match ^[a-z][a-z0-9-]{0,39}$`);
@@ -68,10 +118,10 @@ export function readRequirements(ws, nnnn) {
 // The checker's standard output, its ok and FAIL lines (LF or CRLF), read against the requirements:
 // { passed, failed: { id, hint }[], unreached }, each in file order, or { problem } for an exit code other than 0 and 1, an id the file does not hold or printed twice, a hint
 // with a LAB_TEXT_BAD_RE character, exit 0 without ok for every id, or exit 1 with no FAIL line. Other lines are ignored.
-export function parseChecker(requirements, { code, stdout }) {
+export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], { code, stdout }: Pick<CheckerOutput, 'code' | 'stdout'>): ParsedCheck | Problem {
   if (code !== 0 && code !== 1) return { problem: `check.sh exited ${code}` };
-  const ids = requirements.map((r) => r.id);
-  const seen = new Map(); // id -> null for ok, the hint for FAIL
+  const ids = requirements.map((r: Pick<Requirement, 'id'>) => r.id);
+  const seen = new Map<string, string | null>(); // id -> null for ok, the hint for FAIL
   for (const line of stdout.split(/\r?\n/)) {
     const m = /^ok (\S+)$/.exec(line) ?? /^FAIL (\S+?): (.+)$/s.exec(line);
     if (!m) {
@@ -87,21 +137,21 @@ export function parseChecker(requirements, { code, stdout }) {
     if (hint !== null && LAB_TEXT_BAD_RE.test(hint)) return { problem: `check.sh printed a hint for ${id} with a control, line-separator or bidi character` };
     seen.set(id, hint);
   }
-  const passed = ids.filter((id) => seen.get(id) === null);
-  const failed = ids.flatMap((id) => {
+  const passed = ids.filter((id: string) => seen.get(id) === null);
+  const failed = ids.flatMap((id: string) => {
     const hint = seen.get(id);
     return typeof hint === 'string' ? [{ id, hint }] : [];
   });
   if (code === 0 && passed.length !== ids.length) return { problem: 'check.sh exited 0 without ok for every requirement' };
   if (code === 1 && !failed.length) return { problem: 'check.sh exited 1 with no FAIL line' };
-  return { passed, failed, unreached: ids.filter((id) => !seen.has(id)) };
+  return { passed, failed, unreached: ids.filter((id: string) => !seen.has(id)) };
 }
 
 // D4: evidence/NNNN/check.sh by its absolute path, no shell, from the workspace root, leading its own process group,
 // with `env`. At most OUTPUT_MAX bytes of output are kept. Its group gets the Stop sequence at the timeout, at the
 // output cap, when the leader exits, and on SIGINT, SIGTERM or SIGHUP. Resolves after close with { code, stdout,
 // stderr } (code is the signal name when a signal ended it), or { problem }.
-export const runChecker = (ws, nnnn, options) => {
+export const runChecker = (ws: string, nnnn: string, options?: CheckerOptions | null): Promise<GroupResult> => {
   if (!options?.signals) throw new Error('runChecker: expected a signal source');
   const { timeoutMs, env = process.env, limits = {}, signals } = options;
   return runGroup(ws, nnnn, 'check.sh', { timeoutMs, env, limits, signals });
@@ -110,21 +160,21 @@ export const runChecker = (ws, nnnn, options) => {
 // D8: evidence/NNNN/setup.sh the same way, with no timeout and its output straight to the terminal. Only SIGINT,
 // SIGTERM and SIGHUP stop its group: what it leaves running in the background when it exits (a port-forward) stays, as
 // when the learner runs it by hand. Resolves with { code } or { problem }.
-export const runSetup = (ws, nnnn, options) => {
+export const runSetup = (ws: string, nnnn: string, options?: ProcessOptions | null): Promise<SetupResult> => {
   if (!options?.signals) throw new Error('runSetup: expected a signal source');
   const { env = process.env, limits = {}, signals } = options;
   return runGroup(ws, nnnn, 'setup.sh', { timeoutMs: null, env, limits, signals, inherit: true });
 };
 
-function runGroup(ws, nnnn, name, { timeoutMs, env, limits, signals, inherit = false }) {
+function runGroup(ws: string, nnnn: string, name: 'check.sh' | 'setup.sh', { timeoutMs, env, limits, signals, inherit = false }: GroupOptions): Promise<GroupResult> {
   const L = { STOP_GRACE, KILL_WAIT, OUTPUT_MAX: LAB_OUTPUT_MAX, ...limits };
-  const cannot = (e) => ({ problem: `${name} could not start (${errorCode(e) ?? (isRecord(e) ? e.code ?? e.message : undefined)})` });
-  let child;
-  let group;
-  let size = 0, why = null, code = null, stopping = null;
-  const stop = (pgid, reason) => { why ??= reason; return (stopping ??= stopGroup(pgid, L)); };
-  const signalNames = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  const onSignal = signalNames.map((sig) => [sig, () => {
+  const cannot = (e: unknown) => ({ problem: `${name} could not start (${errorCode(e) ?? (isRecord(e) ? e.code ?? e.message : undefined)})` });
+  let child: ReturnType<typeof spawn>;
+  let group: number | undefined;
+  let size = 0, why: string | null = null, code: ExitCode = null, stopping: Promise<boolean> | null = null;
+  const stop = (pgid: number, reason: string | null) => { why ??= reason; return (stopping ??= stopGroup(pgid, L)); };
+  const signalNames: TaskSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const onSignal = signalNames.map((sig: TaskSignal): [TaskSignal, SignalHandler] => [sig, () => {
     why ??= `stopped by ${sig}`;
     if (group !== undefined) stop(group, why);
   }]);
@@ -139,31 +189,31 @@ function runGroup(ws, nnnn, name, { timeoutMs, env, limits, signals, inherit = f
   const pgid = child.pid;
   if (pgid === undefined) {
     for (const [sig, f] of onSignal) signals.off(sig, f);
-    return new Promise((done) => child.once('error', (e) => done(cannot(e))));
+    return new Promise((done: (result: Problem) => void) => child.once('error', (e: Error) => done(cannot(e))));
   }
   group = pgid;
   if (why !== null) stop(pgid, why);
-  return new Promise((done) => {
-    const out = { stdout: [], stderr: [] };
+  return new Promise((done: (result: GroupResult) => void) => {
+    const out: { stdout: Buffer[]; stderr: Buffer[] } = { stdout: [], stderr: [] };
     const timer = timeoutMs === null ? null : setTimeout(() => stop(pgid, `ran past ${timeoutMs / 1000} seconds`), timeoutMs);
     if (!inherit) {
-      const streams = ['stdout', 'stderr'];
+      const streams: ('stdout' | 'stderr')[] = ['stdout', 'stderr'];
       for (const s of streams) {
         const stream = child[s];
         if (!stream) throw new Error(`runGroup: expected a pipe for ${s}`);
-        stream.on('data', (b) => {
+        stream.on('data', (b: Buffer) => {
           if (why) return;
           if ((size += b.length) > L.OUTPUT_MAX) stop(pgid, 'output past 1 MiB');
           else out[s].push(b);
         });
       }
     }
-    child.on('exit', (c, sig) => {
+    child.on('exit', (c: number | null, sig: NodeJS.Signals | null) => {
       if (timer !== null) clearTimeout(timer);
       code = c ?? sig;
       if (inherit) return; // a setup's background processes stay (runSetup)
       // The rest of the group goes too; a process that left the group can hold a pipe open, so stop waiting for close.
-      stop(pgid, null).then(() => setTimeout(() => [child.stdout, child.stderr].forEach((s) => s?.destroy()), 200).unref());
+      stop(pgid, null).then(() => setTimeout(() => [child.stdout, child.stderr].forEach((s: typeof child.stdout) => s?.destroy()), 200).unref());
     });
     child.on('close', async () => {
       if (timer !== null) clearTimeout(timer);
@@ -176,15 +226,15 @@ function runGroup(ws, nnnn, name, { timeoutMs, env, limits, signals, inherit = f
 
 // D5: the `task` object writeAttempt stores for a check. `tested` holds each record for which the run reached every
 // requirement that names it, `records` those of them with such a requirement failed; `wrong` holds the positions not ok.
-const recordsOf = (requirements) => [...new Set(requirements.flatMap((r) => r.records))];
-export function checkAttempt(requirements, parsed, certification = null) {
-  const failed = parsed.failed.map((f) => f.id);
-  const naming = (rec) => requirements.filter((r) => r.records.includes(rec));
-  const tested = recordsOf(requirements).filter((rec) => naming(rec).every((r) => !parsed.unreached.includes(r.id)));
+const recordsOf = (requirements: readonly Pick<Requirement, 'records'>[]) => [...new Set(requirements.flatMap((r: Pick<Requirement, 'records'>) => r.records))];
+export function checkAttempt(requirements: readonly Pick<Requirement, 'id' | 'records'>[], parsed: ParsedCheck, certification: string | null = null): CheckedAttempt {
+  const failed = parsed.failed.map((f: ParsedCheck['failed'][number]) => f.id);
+  const naming = (rec: string) => requirements.filter((r: Pick<Requirement, 'id' | 'records'>) => r.records.includes(rec));
+  const tested = recordsOf(requirements).filter((rec: string) => naming(rec).every((r: Pick<Requirement, 'id'>) => !parsed.unreached.includes(r.id)));
   return {
     total: requirements.length,
-    wrong: requirements.flatMap((r, i) => (parsed.passed.includes(r.id) ? [] : [i])),
-    records: tested.filter((rec) => naming(rec).some((r) => failed.includes(r.id))),
+    wrong: requirements.flatMap((r: Pick<Requirement, 'id'>, i: number) => (parsed.passed.includes(r.id) ? [] : [i])),
+    records: tested.filter((rec: string) => naming(rec).some((r: Pick<Requirement, 'id'>) => failed.includes(r.id))),
     passed: parsed.passed, failed, unreached: parsed.unreached, tested,
     ...(certification ? { certification } : {}),
   };
@@ -192,21 +242,21 @@ export function checkAttempt(requirements, parsed, certification = null) {
 
 // D5: the `task` object for an answer to `ids` (`['all']` for every id), in file order; every record an answered
 // requirement names is tested and failed. Throws on an id the file does not hold.
-export function answeredAttempt(requirements, ids) {
-  const all = requirements.map((r) => r.id);
-  const unknown = ids.filter((id) => id !== 'all' && !all.includes(id));
+export function answeredAttempt(requirements: readonly Pick<Requirement, 'id' | 'records'>[], ids: readonly string[]): AnsweredAttempt {
+  const all = requirements.map((r: Pick<Requirement, 'id'>) => r.id);
+  const unknown = ids.filter((id: string) => id !== 'all' && !all.includes(id));
   if (unknown.length) throw new Error(`no requirement ${unknown.map(show).join(', ')} in requirements.json`);
   if (!ids.length) throw new Error('no requirement id given');
-  const answered = requirements.filter((r) => ids.includes('all') || ids.includes(r.id));
+  const answered = requirements.filter((r: Pick<Requirement, 'id'>) => ids.includes('all') || ids.includes(r.id));
   const recs = recordsOf(answered);
-  return { total: answered.length, wrong: answered.map((_, i) => i), records: recs, tested: recs, answered: answered.map((r) => r.id) };
+  return { total: answered.length, wrong: answered.map((_: Pick<Requirement, 'id' | 'records'>, i: number) => i), records: recs, tested: recs, answered: answered.map((r: Pick<Requirement, 'id'>) => r.id) };
 }
 
 // D4's lines, one requirement after another in file order; with `hints` false and a failure, a last line on how to ask,
 // unless `ask` is false (D8: hints held back in a certification run).
-export function reportLines(requirements, parsed, { hints, n, ask = true }) {
-  const failed = new Map(parsed.failed.map((f) => [f.id, f.hint]));
-  const lines = requirements.flatMap((r) => (parsed.passed.includes(r.id) ? [`ok ${r.id}: ${r.text}`]
+export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'text' | 'read'>[], parsed: Pick<ParsedCheck, 'passed' | 'failed'>, { hints, n, ask = true }: { hints: boolean; n: number; ask?: boolean }): string[] {
+  const failed = new Map(parsed.failed.map((f: ParsedCheck['failed'][number]) => [f.id, f.hint]));
+  const lines = requirements.flatMap((r: Pick<Requirement, 'id' | 'text' | 'read'>) => (parsed.passed.includes(r.id) ? [`ok ${r.id}: ${r.text}`]
     : failed.has(r.id) ? [`FAIL ${r.id}: ${r.text}`, ...(hints ? [`  hint: ${failed.get(r.id)}`] : []), `  read: ${r.read}`]
       : [`not reached ${r.id}: ${r.text}`]));
   if (!hints && ask && failed.size) lines.push(`hints: ./check --hints ${n}`);
@@ -214,16 +264,16 @@ export function reportLines(requirements, parsed, { hints, n, ask = true }) {
 }
 
 // The one lessons/NNNN-*.html of a task: { lesson } (its id) or { problem }.
-export function taskLesson(ws, nnnn) {
+export function taskLesson(ws: string, nnnn: string): LessonResult {
   const dir = join(ws, 'lessons');
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.html') && f.startsWith(`${nnnn}-`) && LESSON_ID_RE.test(f.slice(0, -5))) : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith('.html') && f.startsWith(`${nnnn}-`) && LESSON_ID_RE.test(f.slice(0, -5))) : [];
   const [file, second] = files;
   return file !== undefined && second === undefined ? { lesson: file.slice(0, -5) } : { problem: `${file === undefined ? 'no' : 'more than one'} lessons/${nnnn}-*.html` };
 }
 
 // One run of a task's checker read against its file: { requirements, parsed } or { problem }; a problem with the
 // checker's output carries its last non-empty stderr line.
-export async function checkTask(ws, nnnn, options) {
+export async function checkTask(ws: string, nnnn: string, options?: CheckOptions | null): Promise<CheckedTask | Problem> {
   if (!options?.signals) throw new Error('checkTask: expected a signal source');
   const { err, env = process.env, runner = runChecker, signals } = options;
   const { timeout, requirements, problems } = readRequirements(ws, nnnn);
@@ -236,20 +286,20 @@ export async function checkTask(ws, nnnn, options) {
   const parsed = parseChecker(requirements, run);
   if (!('problem' in parsed)) return { requirements, parsed };
   const { stderr = '' } = run;
-  const last = stderr.split('\n').map((l) => l.trim()).filter(Boolean).at(-1)?.replace(new RegExp(LAB_TEXT_BAD_RE, 'gu'), '?');
+  const last = stderr.split('\n').map((l: string) => l.trim()).filter(Boolean).at(-1)?.replace(new RegExp(LAB_TEXT_BAD_RE, 'gu'), '?');
   return { problem: last ? `${parsed.problem}; stderr: ${last}` : parsed.problem };
 }
 
 // Issue 79 D8: an open certification run's state, at the workspace root; its end renames it to ENDING_FILE while it
 // writes the attempts, and removes that file after them.
-export const RUN_FILE = '.teach-certify.json';
-export const ENDING_FILE = '.teach-certify.ending.json';
+export const RUN_FILE: '.teach-certify.json' = '.teach-certify.json';
+export const ENDING_FILE: '.teach-certify.ending.json' = '.teach-certify.ending.json';
 const RUN_KEYS = ['id', 'started', 'tasks', 'minutes', 'pass', 'hints'];
 // The start's UTC second, with -2, -3, ... when an attempt already holds that id.
 const RUN_ID_RE = /^c-\d{8}-\d{6}(?:-[1-9]\d*)?$/;
 const RUN_BAD = `${RUN_FILE} is not a certification run; drop it with ./check --cancel`;
 const OPEN_TAIL = 'end: ./check --certify; drop: ./check --cancel';
-function checkRunFile(ws, name) {
+function checkRunFile(ws: string, name: typeof RUN_FILE | typeof ENDING_FILE) {
   const file = join(ws, name);
   try {
     const entry = lstatSync(file, { throwIfNoEntry: false });
@@ -258,9 +308,9 @@ function checkRunFile(ws, name) {
   throw Object.assign(new Error(`${name}: cannot use as a regular workspace state file. Remove it by hand.`), { code: VAULT_PATH_OUTSIDE });
 }
 
-const runIdIn = (file) => runKeyIn(file)?.id ?? null;
+const runIdIn = (file: string) => runKeyIn(file)?.id ?? null;
 // { id, started } of the run in `file`, or null when it holds no run id: two runs can share an id, not a start time.
-const runKeyIn = (file) => {
+const runKeyIn = (file: string): RunKey | null => {
   try {
     const doc = parseJson(readFileSync(file, 'utf8'));
     if (isRecord(doc)) {
@@ -270,40 +320,40 @@ const runKeyIn = (file) => {
   } catch { /* a missing or unreadable state file holds no key */ }
   return null;
 };
-const endingProblem = (id) => (id ? `an end of certification run ${id} did not finish; ./check --cancel removes it and the attempts it wrote`
+const endingProblem = (id: string | null) => (id ? `an end of certification run ${id} did not finish; ./check --cancel removes it and the attempts it wrote`
   : 'an end of a certification run did not finish; attempts of the run may be recorded; ./check --cancel removes it');
 // The attempts/*.md files whose certification is `id`.
-const runAttempts = (ws, dir, id) => {
-  return (existsSync(dir) ? readdirSync(dir) : []).filter((f) => f.endsWith('.md')).map((f) => join(dir, f)).filter((f) => {
+const runAttempts = (ws: string, dir: string, id: string) => {
+  return (existsSync(dir) ? readdirSync(dir) : []).filter((f: string) => f.endsWith('.md')).map((f: string) => join(dir, f)).filter((f: string) => {
     assertInsideWorkspaceFolder(ws, dir, f);
     try { return parseFrontmatter(readFileSync(f, 'utf8')).data.certification === id; } catch { return false; }
   });
 };
-const minutesOf = (s, now) => (s.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(s.started)) / 60000)) : 0);
+const minutesOf = (s: Pick<RunState, 'started'>, now: Date) => (s.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(s.started)) / 60000)) : 0);
 
-const isRun = (s) => isRecord(s) && Object.keys(s).length === RUN_KEYS.length && RUN_KEYS.every((k) => Object.hasOwn(s, k)) && typeof s.id === 'string' && RUN_ID_RE.test(s.id)
+const isRun = (s: unknown): s is RunState => isRecord(s) && Object.keys(s).length === RUN_KEYS.length && RUN_KEYS.every((k: string) => Object.hasOwn(s, k)) && typeof s.id === 'string' && RUN_ID_RE.test(s.id)
   && (s.started === null || (typeof s.started === 'string' && !Number.isNaN(Date.parse(s.started))))
-  && Array.isArray(s.tasks) && s.tasks.length > 0 && s.tasks.every((t) => typeof t === 'string' && /^\d{4}$/.test(t)) && new Set(s.tasks).size === s.tasks.length
+  && Array.isArray(s.tasks) && s.tasks.length > 0 && s.tasks.every((t: unknown) => typeof t === 'string' && /^\d{4}$/.test(t)) && new Set<unknown>(s.tasks).size === s.tasks.length
   && (s.minutes === null || isIntegerInRange(s.minutes, 1, 1440)) && (s.pass === null || isIntegerInRange(s.pass, 1, 100)) && typeof s.hints === 'boolean';
 
 // {} with no run, { state } for an open run, or { problem } (naming --cancel) for an end that did not finish or a
 // state file that is not a run.
-export function readRun(ws) {
+export function readRun(ws: string): RunResult {
   const open = checkRunFile(ws, RUN_FILE);
   if (checkRunFile(ws, ENDING_FILE)) return { problem: endingProblem(runIdIn(join(ws, ENDING_FILE))) };
   if (!open) return {};
-  let s;
+  let s: unknown;
   try { s = parseJson(readFileSync(join(ws, RUN_FILE), 'utf8')); } catch (e) { return errorCode(e) === 'ENOENT' ? {} : { problem: RUN_BAD }; }
   return isRun(s) ? { state: s } : { problem: RUN_BAD };
 }
 
 // The last line of a check of a task in an open run, and teach next's line for the open run.
-export const runLine = (s, now) => `certification run ${s.id}: ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}; ${OPEN_TAIL}`;
-export const openLine = (s, now) => `certification: open ${s.id}, tasks ${s.tasks.join(', ')}, ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}${s.hints ? '' : ', hints held back'}`;
+export const runLine = (s: Pick<RunState, 'id' | 'started' | 'minutes'>, now: Date): string => `certification run ${s.id}: ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}; ${OPEN_TAIL}`;
+export const openLine = (s: Pick<RunState, 'id' | 'started' | 'minutes' | 'tasks' | 'hints'>, now: Date): string => `certification: open ${s.id}, tasks ${s.tasks.join(', ')}, ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}${s.hints ? '' : ', hints held back'}`;
 
 // A task can be in a run: its evidence folder, one lesson file, a valid requirements.json and the three scripts, with
 // setup.sh and check.sh executable. Null, or the problem.
-function taskProblem(ws, nnnn) {
+function taskProblem(ws: string, nnnn: string) {
   if (!statSync(join(ws, 'evidence', nnnn), { throwIfNoEntry: false })?.isDirectory()) return `no evidence/${nnnn}/ folder`;
   const l = taskLesson(ws, nnnn);
   if (l.problem) return l.problem;
@@ -322,14 +372,14 @@ function taskProblem(ws, nnnn) {
 // given. Every check runs before the state is written; the state is created with the flag that fails when it exists,
 // with started null; each setup.sh runs in order; then started is the clock after the last setup. A setup that does
 // not exit 0 removes the state. `io` holds the clock and the two line printers.
-export async function startRun(ws, nums, { minutes, pass, hints }, io) {
+export async function startRun(ws: string, nums: readonly string[], { minutes, pass, hints }: RunOptions, io?: StartIO | null): Promise<0 | 2> {
   if (!io?.signals) throw new Error('startRun: expected a signal source');
   const { now, out, err, env = process.env, setup = runSetup, signals } = io;
-  const refuse = (why) => { err(`teach check: ${why}`); return 2; };
-  const tasks = nums.map((n) => n.padStart(4, '0'));
-  const twice = tasks.find((t, i) => tasks.indexOf(t) !== i);
+  const refuse = (why: string): 2 => { err(`teach check: ${why}`); return 2; };
+  const tasks = nums.map((n: string) => n.padStart(4, '0'));
+  const twice = tasks.find((t: string, i: number) => tasks.indexOf(t) !== i);
   if (twice) return refuse(`${twice} is given twice`);
-  const whole = (v, lo, hi) => (v === null ? null : /^\d+$/.test(String(v)) && isIntegerInRange(Number(v), lo, hi) ? Number(v) : undefined);
+  const whole = (v: unknown, lo: number, hi: number) => (v === null ? null : /^\d+$/.test(String(v)) && isIntegerInRange(Number(v), lo, hi) ? Number(v) : undefined);
   const M = whole(minutes, 1, 1440), P = whole(pass, 1, 100);
   if (M === undefined) return refuse('--minutes must be a whole number from 1 to 1440');
   if (P === undefined) return refuse('--pass must be a whole number from 1 to 100');
@@ -346,7 +396,7 @@ export async function startRun(ws, nums, { minutes, pass, hints }, io) {
   assertInsideWorkspaceFolder(ws, dir);
   let id = base;
   for (let n = 2; runAttempts(ws, dir, id).length > 0; n++) id = `${base}-${n}`;
-  const state = { id, started: null, tasks, minutes: M, pass: P, hints };
+  const state: RunState = { id, started: null, tasks, minutes: M, pass: P, hints };
   try {
     checkRunFile(ws, RUN_FILE);
     writeAtomic(file, JSON.stringify(state) + '\n', { vaultPath: ws, exclusive: true });
@@ -355,7 +405,7 @@ export async function startRun(ws, nums, { minutes, pass, hints }, io) {
     const r = readRun(ws);
     return refuse(r.state ? `certification run ${r.state.id} is open; ${OPEN_TAIL}` : r.problem ?? 'a certification run is open');
   }
-  const reset = [];
+  const reset: string[] = [];
   // A --cancel during a setup removed the state, and another start may have written its own: the start leaves it.
   const dropped = () => refuse(`certification run ${state.id} was dropped during its setup; no run started; scopes already reset: ${reset.join(', ') || 'none'}`);
   for (const t of tasks) {
@@ -375,8 +425,8 @@ export async function startRun(ws, nums, { minutes, pass, hints }, io) {
   checkRunFile(ws, RUN_FILE);
   writeAtomic(file, JSON.stringify(state) + '\n', { vaultPath: ws });
   out(`certification run ${state.id}: started`);
-  out(`tasks: ${tasks.map((t) => taskLesson(ws, t).lesson).join(', ')}`);
-  out(`requirements: ${tasks.reduce((n, t) => n + readRequirements(ws, t).requirements.length, 0)}`);
+  out(`tasks: ${tasks.map((t: string) => taskLesson(ws, t).lesson).join(', ')}`);
+  out(`requirements: ${tasks.reduce((n: number, t: string) => n + readRequirements(ws, t).requirements.length, 0)}`);
   if (M) out(`time limit: ${M} minutes`);
   if (P) out(`pass line: ${P}%`);
   out(`hints: ${hints ? 'not held back' : 'held back'}`);
@@ -389,20 +439,20 @@ export async function startRun(ws, nums, { minutes, pass, hints }, io) {
 // D8's end. Every task's checker runs first; a problem in any keeps the run open and writes nothing. Then the state is
 // renamed to ENDING_FILE, one attempt is written for each task with the run id, the renamed file is removed, and the
 // grade is printed. The grade counts each requirement once, an unreached one as not met.
-export async function endRun(ws, schema, io) {
+export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>[2], io?: EndIO | null): Promise<0 | 2> {
   if (!io?.signals) throw new Error('endRun: expected a signal source');
-  const { now, out, err, env = process.env, checker = (workspace, task, env, signals) => checkTask(workspace, task, { err, env, signals }), signals } = io;
-  const refuse = (why) => { err(`teach check: ${why}`); return 2; };
+  const { now, out, err, env = process.env, checker = (workspace: string, task: string, env: NodeJS.ProcessEnv, signals: SignalSource) => checkTask(workspace, task, { err, env, signals }), signals } = io;
+  const refuse = (why: string): 2 => { err(`teach check: ${why}`); return 2; };
   const none = 'no certification run is open; start one with ./check --start <N>';
   const r = readRun(ws);
   if (r.problem) return refuse(r.problem);
   if (!r.state) return refuse(none);
   const s = r.state;
   if (s.started === null) return refuse(`certification run ${s.id} has not started: its start did not finish; ./check --cancel removes it`);
-  const graded = [];
+  const graded: GradedTask[] = [];
   for (const t of s.tasks) {
     const l = taskLesson(ws, t);
-    const taskRefusal = (problem) => refuse(`${t}: ${problem}; certification run ${s.id} is still open; ${OPEN_TAIL}`);
+    const taskRefusal = (problem: string) => refuse(`${t}: ${problem}; certification run ${s.id} is still open; ${OPEN_TAIL}`);
     if (l.lesson === undefined) return taskRefusal(l.problem);
     const c = await checker(ws, t, env, signals);
     if ('problem' in c) return taskRefusal(c.problem);
@@ -419,7 +469,7 @@ export async function endRun(ws, schema, io) {
   // took that path. startRun has no started while its setups run, so a --cancel and a new --start inside the same
   // second as its start, during its setup, give a state it takes for its own. The upgrade is a workspace lock file
   // created with the exclusive flag.
-  const own = (k) => k !== null && k.id === s.id && k.started === s.started;
+  const own = (k: RunKey | null) => k !== null && k.id === s.id && k.started === s.started;
   const replaced = `certification run ${s.id} was dropped or replaced while it was being checked; nothing recorded`;
   try {
     checkRunFile(ws, RUN_FILE);
@@ -441,8 +491,8 @@ export async function endRun(ws, schema, io) {
   for (const g of graded) writeAttempt(ws, { lesson: g.lesson, task: checkAttempt(g.requirements, g.parsed, key.id), now: end }, schema);
   checkRunFile(ws, ENDING_FILE);
   rmSync(ending, { force: true });
-  const okOf = (g) => g.parsed.passed.length;
-  const ok = graded.reduce((n, g) => n + okOf(g), 0), total = graded.reduce((n, g) => n + g.requirements.length, 0);
+  const okOf = (g: GradedTask) => g.parsed.passed.length;
+  const ok = graded.reduce((n: number, g: GradedTask) => n + okOf(g), 0), total = graded.reduce((n: number, g: GradedTask) => n + g.requirements.length, 0);
   for (const g of graded) out(`${g.lesson}: ${okOf(g)} of ${g.requirements.length}`);
   out(`grade: ${ok} of ${total} requirements`);
   if (s.pass) out(`pass line ${s.pass}%: ${ok * 100 >= s.pass * total ? 'met' : 'not met'}`);
@@ -456,7 +506,7 @@ export async function endRun(ws, schema, io) {
 // D8's cancel: an end that did not finish is removed first, with the attempts it wrote, so a stopped end leaves no
 // part of a grade (with no run id in the file, they cannot be found, and it says attempts may be recorded); else the
 // state is removed, and nothing was recorded. Exit 2 with neither.
-export function cancelRun(ws, { out, err }) {
+export function cancelRun(ws: string, { out, err }: RunWriters): 0 | 2 {
   const ending = join(ws, ENDING_FILE), file = join(ws, RUN_FILE);
   const open = checkRunFile(ws, RUN_FILE);
   if (checkRunFile(ws, ENDING_FILE)) {
