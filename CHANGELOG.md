@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/related.mjs` becomes `bin/commands/related.ts`: types and import specifiers only. The CLI's dispatcher, its tests and the row that names the path follow.
 - **Changed (spec 56, stage 6 and D8):** `bin/commands/manifest.mjs` becomes `bin/commands/manifest.ts`: types and import specifiers only. The vault path reaches `writeManifest` with the vault root's type, `VaultRoot`, by inference from the resolver. The CLI's dispatcher follows.
 - **Fixed:** the pre-web hook (`hooks/pre-web.mjs`) no longer goes silent for every call when one entry's `title`, `summary` or `topics` item cannot be turned into text: such a value is searched as `(unreadable value)`. The hook reads its event as unknown JSON and checks it where it is read (finding R-33): an event that is no JSON object now ends before the vault is resolved and writes no usage row. Its one `Date` also decides the stale marks, by its UTC day (finding R-40).
 - **Security:** the text output of `lint` passes each finding's and each warning's code, path and message through the screen at the line that prints (finding S-11): a file or folder name with a line break or hidden characters can no longer put text of its own at the start of an output line. A path and a message are cut at 4096 characters, so ordinary ones print in full; a run of spaces in a path prints as one space. `lint --json` is unchanged. `lint` reads the clock once (finding R-40).

@@ -6,19 +6,40 @@ import { loadSchema } from '../lib/schema.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { csvList } from '../lib/args.ts';
 import { screenText } from '../lib/screen.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type TraverseOptions = NonNullable<Parameters<typeof traverse>[2]>;
+type Direction = NonNullable<TraverseOptions['direction']>;
+type RelatedOptions = TraverseOptions & { now?: unknown };
+type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
+type Traversal = ReturnType<typeof traverse>;
+type TraversalNode = Traversal['nodes'][number];
+type Edge = Traversal['edges'][number];
+type RelatedNode = TraversalNode | (Pick<TraversalNode, 'id' | 'distance'> & Pick<ManifestEntry,
+  'type' | 'title' | 'status' | 'volatility' | 'last_verified' | 'summary' | 'stage' | 'state' | 'confidence' |
+  'outcome' | 'authority_tier' | 'authority_basis' | 'subject' | 'series' | 'superseded_by'>);
+type RelatedResult = {
+  id: string;
+  depth: number;
+  direction: Direction;
+  forward: string[];
+  backlinks: string[];
+  nodes: RelatedNode[];
+  edges: Edge[];
+};
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const DIRECTIONS = ['out', 'in', 'both'];
+const DIRECTIONS: Direction[] = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
-export function relatedTo(vaultPath, id, { depth = 1, direction = 'both', rels = null, now } = {}) {
+export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now }: RelatedOptions = {}): RelatedResult {
   const m = buildManifest(vaultPath, now);
-  const rows = new Map(m.entries.map(r => [r.id, r]));
+  const rows = new Map(m.entries.map((r: ManifestEntry): [string, ManifestEntry] => [r.id, r]));
   if (id === undefined || !rows.has(id)) throw new Error(`not found: ${id}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
-  const forward = [...new Set(m.edges.filter(x => x.from === id).map(x => x.to))].sort();
+  const forward = [...new Set(m.edges.filter((x: Edge) => x.from === id).map((x: Edge) => x.to))].sort();
   const t = traverse(m, id, { depth, direction, rels });
-  const nodes = t.nodes.map(n => {
+  const nodes = t.nodes.map((n: TraversalNode) => {
     const r = rows.get(n.id);
     if (!r) return n;
     const { id: _id, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by } = r;
@@ -29,17 +50,17 @@ export function relatedTo(vaultPath, id, { depth = 1, direction = 'both', rels =
   return { id, depth, direction, forward, backlinks, nodes, edges: t.edges };
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
-  const fail = msg => { process.stderr.write(`${msg}\n${USAGE}\n`); return 2; };
-  const opts = { now };
+  const fail = (msg: string) => { process.stderr.write(`${msg}\n${USAGE}\n`); return 2; };
+  const opts: RelatedOptions = { now };
   if ('depth' in args) {
     opts.depth = Number(args.depth);
     if (!Number.isInteger(opts.depth) || opts.depth < 1) return fail('--depth must be an integer >= 1');
   }
   if ('direction' in args) {
     const raw = args.direction;
-    const direction = DIRECTIONS.find(d => d === raw);
+    const direction = DIRECTIONS.find((d: Direction) => d === raw);
     if (direction === undefined) return fail(`--direction must be one of ${DIRECTIONS.join('|')}`);
     opts.direction = direction;
   }
@@ -47,7 +68,7 @@ export async function run(args) {
     const { backlink, reference_only } = loadSchema(REPO_ROOT).fields.edge_fields;
     const known = [...backlink, ...reference_only];
     opts.rels = csvList(args.rel);
-    const bad = opts.rels.filter(r => !known.includes(r));
+    const bad = opts.rels.filter((r: string) => !known.includes(r));
     if (!opts.rels.length || bad.length) return fail(`--rel must name relations from: ${known.join(', ')}`);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
@@ -56,7 +77,7 @@ export async function run(args) {
   // Mermaid is text: ids and relations from entries pass screenText (S-11). The default JSON is data,
   // escaped by JSON.stringify, and not screened.
   if (args.format === 'mermaid') {
-    const lines = ['graph TD', ...(r.edges.length ? r.edges.map(e => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
+    const lines = ['graph TD', ...(r.edges.length ? r.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
     process.stdout.write(lines.join('\n') + '\n');
   } else process.stdout.write(JSON.stringify(r, null, 2) + '\n');
   return 0;

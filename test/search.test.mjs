@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { searchVault, matchRows, semanticSearch, sortRows } from '../bin/commands/search.mjs';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { relatedTo } from '../bin/commands/related.mjs';
+import { relatedTo } from '../bin/commands/related.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.mjs';
 import { run as embedRun } from '../bin/commands/embed.mjs';
