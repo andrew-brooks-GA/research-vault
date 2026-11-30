@@ -26,9 +26,15 @@ if pid == 0:
     shell = sys.argv[launcher_end + 1:]
     os.execvp(shell[0], shell)
 os.set_blocking(fd, False)
-ins, queue, size, reaped = [fd, 0, 3], b'', b'', False
+INPUT_QUEUE_MAX = 1024 * 1024
+# Check for EOF even when stdin is paused. Linux sockets also report a write-side close as POLLRDHUP.
+input_poll = select.poll()
+input_poll.register(0, select.POLLHUP | getattr(select, 'POLLRDHUP', 0))
+ins, queue, size, reaped = [fd, 3], b'', b'', False
 while not reaped:
-    r, w, _ = select.select(ins, [fd] if queue else [], [], 0.5)
+    read_input = len(queue) < INPUT_QUEUE_MAX
+    if not read_input and input_poll.poll(0): break
+    r, w, _ = select.select(ins + [0] if read_input else ins, [fd] if queue else [], [], 0.5)
     if fd in r:
         try: data = os.read(fd, 65536)
         except BlockingIOError: data = None
@@ -40,7 +46,7 @@ while not reaped:
         except BlockingIOError: pass
         except OSError: break
     if 0 in r:
-        data = os.read(0, 65536)
+        data = os.read(0, min(65536, INPUT_QUEUE_MAX - len(queue)))
         if not data: break
         queue += data
     if 3 in r:
@@ -65,6 +71,7 @@ if not reaped: os.waitpid(pid, 0)
 
 export const KEPT_MAX = 256 * 1024;
 export const UNSENT_MAX = 4 * 1024 * 1024;
+export const PENDING_INPUT_MAX = 1024 * 1024;
 
 // CPython reads these during path initialization even in isolated mode.
 function takeLauncherEnv(env) {
@@ -143,10 +150,11 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
       if (!child) startShell();
       if (kept.length) res.write(kept);
     },
-    // ponytail: no back-pressure; a shell that stops reading grows the helper's queue without bound. Bound it if it matters.
+    // Pending input is bounded by the helper and Node limits, the pipe, and one decoded request body.
     input(text) {
       if (!child) return false;
-      child.stdin.write(text);
+      if (child.stdin.writableLength >= PENDING_INPUT_MAX) return 'full';
+      child.stdin.write(Buffer.from(text));
       return true;
     },
     resize(rows, cols) { size = `${rows} ${cols}\n`; child?.stdio[3].write(size); },

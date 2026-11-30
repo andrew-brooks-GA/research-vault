@@ -3,7 +3,7 @@
 // its pty module. Every shell a test starts is stopped, and every connection closed, before the file ends.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join, dirname, parse } from 'node:path';
@@ -12,7 +12,7 @@ import { request } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
 import { createServer } from '../bin/lib/teach.mjs';
-import { HELPER, ptyAvailable } from '../bin/lib/terminal.mjs';
+import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.mjs';
 import { inputQueue, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
@@ -552,6 +552,143 @@ test("closing the helper's standard input ends the shell", { skip }, async () =>
     child.stdin.end();
     await Promise.race([closed, new Promise((_, no) => setTimeout(() => no(new Error('the helper did not exit')), 8000).unref())]);
     assert.equal(alive(pid), false, 'the shell has ended');
+  } finally { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
+});
+
+// A 60,000-byte input with newlines every 1,000 bytes. Multibyte text distinguishes bytes from string length.
+const numberedInput = (n) => Array.from({ length: 60 }, (_, i) =>
+  String(n * 60 + i).padStart(6, '0') + '€'.repeat(331) + '\n').join('');
+// The helper limit, the Node limit, room for the OS stdio and PTY queues, and one HTTP body.
+const pendingBound = 1048576 + PENDING_INPUT_MAX + 512 * 1024 + 65536;
+const ready = /input-ready (\d+)\r?\n/;
+const inputEnd = 'input-complete\n';
+const reader = (mode, wait) => ['/bin/sh', '-c', `stty ${mode} -echo || exit 1
+printf 'input-ready %s\\n' "$$"
+${wait ? 'while [ ! -f read-now ]; do sleep 0.02; done' : ''}
+exec cat > received`];
+const nonReader = ['/bin/sh', '-c', `stty raw -echo || exit 1
+printf 'input-ready %s\\n' "$$"
+exec sleep 30`];
+
+function directTerminal(t, ws, shell) {
+  const terminal = shellTerminal(ws, { shell, env: testEnv() });
+  const s = { text: '', ended: false };
+  t.after(terminal.killShell);
+  terminal.stream({ writeHead() {}, flushHeaders() {}, on() {}, write(data) { s.text += data; }, end() { s.ended = true; } });
+  return { terminal, s };
+}
+
+async function fillInput(terminal) {
+  const accepted = [];
+  let bytes = 0;
+  await until(() => {
+    const data = numberedInput(accepted.length);
+    const result = terminal.input(data);
+    if (result === 'full') return true;
+    assert.equal(result, true);
+    accepted.push(data);
+    bytes += Buffer.byteLength(data);
+    assert.ok(bytes <= pendingBound, `accepted ${bytes} bytes before refusing input (bound ${pendingBound})`);
+    return false;
+  }, 'the input queue to fill');
+  return accepted;
+}
+
+async function receivedInput(ws, expected) {
+  const file = join(ws, 'received');
+  const received = await until(() => {
+    if (!statSync(file, { throwIfNoEntry: false })) return false;
+    const data = readFileSync(file);
+    return data.includes(inputEnd) && data;
+  }, 'the final input line to reach the file');
+  assert.ok(received.equals(expected), `received ${received.length} bytes, expected ${expected.length} in order`);
+}
+
+test('a shell that never reads accepts only a bounded number of input bytes', { skip, timeout: 15000 }, async (t) => {
+  assert.equal(PENDING_INPUT_MAX, 1048576);
+  const { terminal, s } = directTerminal(t, workspace(), nonReader);
+  await waitFor(s, ready);
+  const accepted = await fillInput(terminal);
+  assert.ok(accepted.length > 0, 'input was accepted before the queue filled');
+  assert.equal(terminal.input('still full\n'), 'full');
+});
+
+test('POST /term/input drops full-queue input with 503 and accepts input with 200 after the shell reads', { skip, timeout: 15000 }, async (t) => {
+  const ws = workspace();
+  const token = newT();
+  const { server, port } = await start(ws, { terminal: true, t: token, shell: reader('raw', true) });
+  const cookie = await openCookie(port, token);
+  const s = await openStream(port, cookie);
+  t.after(() => { server.killShell(); s.close(); });
+  await waitFor(s, ready);
+  const accepted = [];
+  let refused;
+  for (let bytes = 0; bytes <= pendingBound; bytes += 60000) {
+    const data = numberedInput(accepted.length);
+    const reply = await post(port, 'input', { data }, { cookie });
+    if (reply.status !== 200) { refused = [reply.status, reply.text]; break; }
+    assert.equal(reply.text, 'ok\n');
+    accepted.push(data);
+  }
+  assert.deepEqual(refused, [503, 'terminal input not accepted: the shell is not reading\n']);
+  assert.equal(s.ended, false);
+  const expected = Buffer.from(accepted.join(''));
+  writeFileSync(join(ws, 'read-now'), '');
+  await until(() => (statSync(join(ws, 'received'), { throwIfNoEntry: false })?.size ?? 0) >= expected.length,
+    'the shell to read the accepted bodies');
+  const reply = await post(port, 'input', { data: inputEnd }, { cookie });
+  assert.deepEqual([reply.status, reply.text], [200, 'ok\n']);
+  await receivedInput(ws, Buffer.concat([expected, Buffer.from(inputEnd)]));
+});
+
+test('a shell that starts reading late receives all accepted lines in order in raw and canonical modes', { skip, timeout: 30000 }, async (t) => {
+  for (const mode of ['raw', 'icanon']) {
+    const ws = workspace();
+    const { terminal, s } = directTerminal(t, ws, reader(mode, true));
+    await waitFor(s, ready);
+    const accepted = await fillInput(terminal);
+    writeFileSync(join(ws, 'read-now'), '');
+    await until(() => terminal.input(inputEnd) === true, 'the input queue to have room again');
+    await receivedInput(ws, Buffer.from(accepted.join('') + inputEnd));
+  }
+});
+
+test('a shell that reads receives several megabytes of input unchanged', { skip, timeout: 15000 }, async (t) => {
+  const ws = workspace();
+  const { terminal, s } = directTerminal(t, ws, reader('raw', false));
+  await waitFor(s, ready);
+  const expected = [];
+  for (let i = 0; i < 50; i++) {
+    const data = numberedInput(i);
+    assert.equal(terminal.input(data), true);
+    expected.push(data);
+    await until(() => statSync(join(ws, 'received'), { throwIfNoEntry: false })?.size >= (i + 1) * 60000,
+      'the shell to read the input');
+  }
+  assert.equal(terminal.input(inputEnd), true);
+  await receivedInput(ws, Buffer.from(expected.join('') + inputEnd));
+});
+
+test('closing stdin while the helper input queue is full still hangs up a shell that never reads', { skip, timeout: 15000 }, async () => {
+  const child = spawn('python3', ['-I', '-c', HELPER, workspace(), '--', ...nonReader],
+    { env: testEnv(), cwd: PYTHON_CWD, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
+  const s = { text: '' };
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (data) => { s.text += data; });
+  const closed = once(child, 'close');
+  try {
+    const [, shellPid] = await waitFor(s, ready);
+    let bytes = 0;
+    const data = Buffer.alloc(60000, 'x');
+    await until(() => {
+      child.stdin.write(data);
+      bytes += data.length;
+      assert.ok(bytes <= pendingBound, 'the helper stopped draining stdin');
+      return child.stdin.writableLength >= 1048576;
+    }, 'the input queue to fill');
+    child.stdin.destroy(); // Close the descriptor even though Node is still waiting to write.
+    await Promise.race([closed, new Promise((_, no) => setTimeout(() => no(new Error('the helper did not exit')), 4000).unref())]);
+    assert.equal(alive(Number(shellPid)), false, 'the shell has ended');
   } finally { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
 });
 

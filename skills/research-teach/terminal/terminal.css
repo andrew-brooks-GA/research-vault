@@ -7,7 +7,7 @@ body { display: flex; background: #000; color: #ddd; font: 14px system-ui, sans-
 .term-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .term-folder { margin: 0; padding: 6px 10px; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .term-screen { flex: 1; min-height: 0; padding: 0 4px; }
-.term-ended { margin: 0; padding: 6px 10px; }
+.term-ended, .term-not-reading { margin: 0; padding: 6px 10px; }
 @media (max-width: 900px) {
   body { flex-direction: column; height: auto; }
   .term-lesson { width: auto; max-width: none; height: 60vh; resize: none; }

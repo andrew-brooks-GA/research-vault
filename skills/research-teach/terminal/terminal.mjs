@@ -43,8 +43,11 @@ if (typeof document !== 'undefined') {
   term.loadAddon(fit);
   const screen = document.querySelector('.term-screen');
   term.open(screen);
-  // A 409 (`terminal not running`): the shell has ended, so what was typed shows the ended line, not nothing.
-  const typeIn = inputQueue((data) => post('/term/input', { data }).then((r) => { if (r.status === 409) showEnded(); }));
+  const typeIn = inputQueue((data) => post('/term/input', { data }).then((r) => {
+    if (r.status === 503) notReading.hidden = false;
+    if (r.status === 200) notReading.hidden = true;
+    if (r.status === 409) showEnded();
+  }));
   term.onData(typeIn);
   // D4 (the review, F7): only the tab that has focus sets the size, when the pane changes size and after each new stream.
   const resize = () => { if (document.hasFocus()) post('/term/resize', { rows: term.rows, cols: term.cols }); };
@@ -60,19 +63,24 @@ if (typeof document !== 'undefined') {
   again.type = 'button';
   again.textContent = 'Start a new shell';
   ended.append(again);
-  screen.after(ended);
+  const notReading = document.createElement('p');
+  notReading.className = 'term-not-reading';
+  notReading.hidden = true;
+  notReading.append('The shell is not reading input.');
+  screen.after(notReading, ended);
 
   // Each stream starts with the shell's kept output, so the screen is cleared first. A stream this page closes
   // (`reading.abort()`) ends quietly; one the server cuts while the shell runs (too much unsent) is opened again after
   // 250 ms, so output faster than the page reads does not reconnect in a tight loop; one the server ends, or a server
   // that is gone, shows the ended line.
   let reading = null, shellEnded = false;
-  const showEnded = () => { shellEnded = true; ended.hidden = false; };
+  const showEnded = () => { shellEnded = true; notReading.hidden = true; ended.hidden = false; };
   const open = async () => {
     reading?.abort();
     const ctl = reading = new AbortController();
     shellEnded = false;
     ended.hidden = true;
+    notReading.hidden = true;
     term.reset();
     let cut = false;
     try {

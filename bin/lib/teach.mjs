@@ -1106,7 +1106,9 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
       try { body = JSON.parse(text); } catch { /* the 400 below */ }
       if (route === 'input') {
         if (!keysAre(body, ['data']) || typeof body.data !== 'string') return send(req, res, 400, 'body must be {"data": "<text>"}\n');
-        return term.input(body.data) ? send(req, res, 200, 'ok\n') : send(req, res, 409, 'terminal not running\n');
+        const accepted = term.input(body.data);
+        if (accepted === 'full') return send(req, res, 503, 'terminal input not accepted: the shell is not reading\n');
+        return accepted ? send(req, res, 200, 'ok\n') : send(req, res, 409, 'terminal not running\n');
       }
       if (!keysAre(body, ['rows', 'cols']) || !isIntegerInRange(body.rows, 1, 500) || !isIntegerInRange(body.cols, 1, 1000)) {
         return send(req, res, 400, 'body must be {"rows": <1 to 500>, "cols": <1 to 1000>}\n');
