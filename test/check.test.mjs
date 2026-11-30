@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { normalizeUrl } from '../bin/lib/ids.ts';
 import { checkCitations, renderReport, run } from '../bin/commands/check.mjs';
 import { expandFiles } from '../bin/lib/files.ts';
-import { runInit } from '../bin/commands/init.mjs';
+import { runInit } from '../bin/commands/init.ts';
 
 const SCHEMA = {
   taxonomy: { volatility: { fast: { refresh_after_days: 90 }, stable: { refresh_after_days: 1095 }, volatile: { refresh_after_days: 0 } } },

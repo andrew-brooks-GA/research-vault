@@ -12,10 +12,22 @@ import { acknowledgeBinding, configPathIfAvailable } from '../lib/trust.ts';
 import { csvList } from '../lib/args.ts';
 import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { errorCode } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+import type { VaultRoot } from '../lib/resolve.ts';
+
+type InitOptions = {
+  vaultPath: VaultRoot;
+  absolutePath?: string | undefined;
+  repoRoot?: string | undefined;
+  force?: boolean | undefined;
+  now?: unknown;
+};
+type InitResult = { created: false; reason: string; vaultPath: string } | { created: true; vaultPath: string };
+type RefreshResult = { refreshed: false; reason: string; vaultPath: string } | { refreshed: true; vaultPath: string };
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function writeVaultDocs(vaultPath, repoRoot) {
+function writeVaultDocs(vaultPath: string, repoRoot: string): void {
   const docs = join(vaultPath, 'AGENTS.md');
   const taxonomy = join(vaultPath, 'taxonomy.json');
   const content = generateAgentsMd(loadSchema(repoRoot));
@@ -26,14 +38,14 @@ function writeVaultDocs(vaultPath, repoRoot) {
   cpSync(join(repoRoot, 'schema', 'taxonomy.json'), taxonomy);
 }
 
-export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, repoRoot = REPO_ROOT, force = false, now }) {
+export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, repoRoot = REPO_ROOT, force = false, now }: InitOptions): InitResult {
   if (existsSync(vaultPath) && hasVaultContent(vaultPath) && !force) {
     return { created: false, reason: 'target vault is non-empty (use --force to overwrite)', vaultPath };
   }
   assertInsideVault(vaultPath, vaultPath);
   mkdirSync(vaultPath, { recursive: true });
   const root = realpathSync.native(vaultPath);
-  cpSync(join(repoRoot, 'vault-template'), root, { recursive: true, filter: (_src, dest) => {
+  cpSync(join(repoRoot, 'vault-template'), root, { recursive: true, filter: (_src: string, dest: string) => {
     assertInsideVault(vaultPath, join(vaultPath, relative(root, dest)));
     return true;
   } });
@@ -53,7 +65,7 @@ export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = res
 // Doc-resync for an EXISTING vault: regenerate the two derived-from-schema artifacts
 // (AGENTS.md + taxonomy.json) after a plugin upgrade, without the destructive full re-init.
 // Never touches entries, meta/, .gitignore, or the manifest.
-export function refreshDocs({ vaultPath, repoRoot = REPO_ROOT }) {
+export function refreshDocs({ vaultPath, repoRoot = REPO_ROOT }: { vaultPath: string; repoRoot?: string | undefined }): RefreshResult {
   if (!existsSync(vaultPath) || !hasVaultContent(vaultPath)) {
     return { refreshed: false, reason: 'target is not an existing vault (nothing to refresh)', vaultPath };
   }
@@ -61,12 +73,12 @@ export function refreshDocs({ vaultPath, repoRoot = REPO_ROOT }) {
   return { refreshed: true, vaultPath };
 }
 
-export function profileHint(platform, vaultPath) {
+export function profileHint(platform: string, vaultPath: string): string {
   if (platform === 'win32') return `Set vault path (PowerShell):\n  [Environment]::SetEnvironmentVariable("RESEARCH_VAULT_PATH","${vaultPath}","User")`;
   return `Add to your shell profile:\n  export RESEARCH_VAULT_PATH="${vaultPath}"`;
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   // `init --project` binds the CURRENT repo to a vault by writing a .research-vault.json
   // here; it does not scaffold a vault. The vault itself is resolved as usual.
@@ -85,10 +97,10 @@ export async function run(args) {
       throw new Error('init: expected --domain and --volatility to be text');
     }
     try {
-      let writtenBytes;
+      let writtenBytes: Buffer | undefined;
       const target = scaffoldProjectConfig(process.cwd(), {
         vault: vaultPath, domain, topics, globs, volatility, codeLinks, schema: loadSchema(REPO_ROOT),
-      }, { writeFileSync(target, content, options) {
+      }, { writeFileSync(target: string, content: string, options: { encoding: 'utf8'; flag: 'wx' }) {
         writtenBytes = Buffer.from(content, options.encoding);
         writeFileSync(target, content, options);
       } });
@@ -121,7 +133,7 @@ export async function run(args) {
   const vaultPath = resolve(resolvedPath);
   const r = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
   if (!r.created) { process.stderr.write(r.reason + '\n'); return 1; }
-  const home = process.env.HOME || process.env.USERPROFILE;
+  const home: string | undefined = process.env.HOME || process.env.USERPROFILE;
   const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:
   // when none exists yet, or when explicitly requested. Never silently hijack an

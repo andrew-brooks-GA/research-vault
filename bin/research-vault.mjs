@@ -16,7 +16,7 @@ if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(0);
 const commands = {
   trust: () => import('./commands/trust.ts'),
   host: () => import('./commands/host.mjs'),
-  init: () => import('./commands/init.mjs'),
+  init: () => import('./commands/init.ts'),
   lint: () => import('./commands/lint.ts'),
   capture: () => import('./commands/capture.mjs'),
   verify: () => import('./commands/verify.mjs'),
