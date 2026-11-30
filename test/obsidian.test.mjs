@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, mkdtempSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, join } from 'node:path';
-import { obsidianView, run } from '../bin/commands/obsidian.mjs';
+import { obsidianView, run } from '../bin/commands/obsidian.ts';
 import { compileVault } from '../bin/commands/compile.ts';
 import { parseArgs } from '../bin/lib/args.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';

@@ -11,10 +11,16 @@ import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type CodeNote = NonNullable<Parameters<typeof moc>[1]>[number] & {
+  file: string;
+  links: Parameters<typeof codeNote>[1];
+};
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function outputAtOwnPlace(vaultPath, out) {
+function outputAtOwnPlace(vaultPath: string, out: string) {
   if (!isInsideVault(vaultPath, out, undefined, null)) return false;
   let path = resolve(vaultPath);
   for (const segment of relative(path, resolve(out)).split(sep)) {
@@ -27,7 +33,7 @@ function outputAtOwnPlace(vaultPath, out) {
   return true;
 }
 
-function assertInsideOutput(vaultPath, out, path) {
+function assertInsideOutput(vaultPath: string, out: string, path: string) {
   try { assertInsideVault(out, path); }
   catch (err) {
     if (errorCode(err) !== VAULT_PATH_OUTSIDE) throw err;
@@ -37,20 +43,20 @@ function assertInsideOutput(vaultPath, out, path) {
 
 // The linked code files of the repo this vault lives in (spec 15 D7: the binding above the vault
 // names it); none when the vault is unbound or the binding points at another vault.
-function codeNotes(vaultPath, schema) {
+function codeNotes(vaultPath: string, schema: ReturnType<typeof loadSchema>): CodeNote[] {
   const hit = loadProjectConfig(vaultPath, { schema });
   if (!hit?.config.code) return [];
   const root = dirname(hit.path);
   const { vault } = hit.config;
   if (vault === undefined) throw new Error('codeNotes: expected a vault for the code configuration');
   if (resolve(root, vault) !== resolve(vaultPath)) return [];
-  return codeFiles(hit.config, root).flatMap((abs) => {
+  return codeFiles(hit.config, root).flatMap((abs: string) => {
     const links = extractCodeLinks(readFileSync(abs, 'utf8'), langFor(extname(abs), hit.config));
     return links.length ? [{ file: relative(root, abs).split(sep).join('/'), links }] : [];
   });
 }
 
-export function obsidianView(vaultPath, outDir = '_obsidian', { now = new Date() } = {}) {
+export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { now = new Date() }: { now?: Date | undefined } = {}): { entries: number; code: number; out: string } {
   const out = join(vaultPath, outDir);
   if (!isInsideVault(vaultPath, out)) throw new Error(`obsidian refused: --out must be inside the vault (got ${escapePathControls(outDir)})`);
   if (resolve(out) === resolve(vaultPath)) throw new Error('obsidian refused: --out must not be the vault root');
@@ -87,7 +93,7 @@ export function obsidianView(vaultPath, outDir = '_obsidian', { now = new Date()
   return { entries: m.entries.length, code: code.length, out: outDir };
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const r = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
