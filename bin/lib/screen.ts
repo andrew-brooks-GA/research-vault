@@ -1,7 +1,9 @@
 // S-11: the one screen for text from entries, the blocklist and fetched pages before an agent reads it
-// (the pre-web hook, the text output of `search`, `related --format mermaid`, `verify --quotes` and
+// (the pre-web hook, the text output of `search`, its semantic refusal, compiled index rows,
+// `related --format mermaid`, `verify --quotes` and
 // `--stale`, `check`, `capture`'s blocklist refusal and text lines, lint's messages and print lines, `manifest
 // --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate evidence`,
+// the CLI's top-level error lines,
 // the evidence packet's excerpt heading and the post-edit hook's code-row reason), so a value
 // cannot forge a line of its own or hide text.
 // JSON output is not screened: it is data, and JSON.stringify escapes it.

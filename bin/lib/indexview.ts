@@ -4,15 +4,18 @@ import { TYPE_FOLDER as FOLDER } from './fsutil.ts';
 import { buildManifest } from './manifest.ts';
 import { assertInsideVault } from './containment.ts';
 import { markdownListText, markdownText, textValue } from './escape.ts';
+import { screenText } from './screen.ts';
 
 type IndexRow = { id: unknown; type?: unknown; title?: unknown; status?: unknown; last_verified?: unknown };
 type IndexManifest = { entries: readonly IndexRow[] };
 
+const INDEX_TEXT_MAX = 4096;
+
 function row(e: IndexRow): string {
-  const id = markdownListText(textValue(e.id));
-  const title = e.title ? markdownText(textValue(e.title)) : '(untitled)';
-  const status = markdownText(textValue(e.status));
-  const verified = markdownText(textValue(e.last_verified || 'never'));
+  const id = markdownListText(screenText(textValue(e.id), INDEX_TEXT_MAX));
+  const title = e.title ? markdownText(screenText(textValue(e.title), INDEX_TEXT_MAX)) : '(untitled)';
+  const status = markdownText(screenText(textValue(e.status), INDEX_TEXT_MAX));
+  const verified = markdownText(screenText(textValue(e.last_verified || 'never'), INDEX_TEXT_MAX));
   return `- ${id} — ${title} [${status}] (verified ${verified})`;
 }
 export function rootIndex(manifest: IndexManifest): string {

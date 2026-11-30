@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import {
@@ -125,19 +126,117 @@ for (const [name, raw, message] of [
   });
 }
 
-test('check prints the null binding refusal and leaves the directory intact', { timeout: 10000 }, (t) => {
+const cli = join(REPO_ROOT, 'bin', 'research-vault.mjs');
+
+function assertBindingError(t, raw, stderr) {
   const cwd = tmpVault('rv-invalid-binding-');
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const binding = join(cwd, PROJECT_CONFIG_FILENAME);
-  writeFileSync(binding, 'null');
-  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'check'], {
+  writeFileSync(binding, raw);
+  const result = spawnSync(process.execPath, [cli, 'check'], {
     cwd, env: testEnv(), encoding: 'utf8', timeout: 5000,
   });
   assert.deepEqual(readdirSync(cwd), [PROJECT_CONFIG_FILENAME]);
-  assert.equal(readFileSync(binding, 'utf8'), 'null');
+  assert.equal(readFileSync(binding, 'utf8'), raw);
   assert.ifError(result.error);
   assert.equal(result.status, 2);
-  assert.equal(result.stderr, 'error: invalid .research-vault.json: must be a JSON object\n');
+  assert.equal(result.stderr, stderr);
+}
+
+test('check prints the null binding refusal and leaves the directory intact', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'null', 'error: invalid .research-vault.json: must be a JSON object\n');
+});
+
+for (const [name, lineEnd] of [
+  ['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['VT', '\v'], ['FF', '\f'],
+  ['U+0085', '\u0085'], ['U+2028', '\u2028'], ['U+2029', '\u2029'],
+]) {
+  test(`check indents the binding error continuation after ${name}`, { timeout: 10000 }, (t) => {
+    assertBindingError(t, `x${lineEnd}Y`,
+      'error: invalid .research-vault.json: Unexpected token \'x\', "x\n  Y" is not valid JSON\n');
+  });
+}
+
+test('check strips ESC and the right-to-left override from the binding error', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'x\x1b[31m\u202eY',
+    'error: invalid .research-vault.json: Unexpected token \'x\', "x[31mY" is not valid JSON\n');
+});
+
+test('check keeps a tab inside the binding error line as a space', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'x\tY',
+    'error: invalid .research-vault.json: Unexpected token \'x\', "x Y" is not valid JSON\n');
+});
+
+test('check normalizes the spaces on each binding error line', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'x \n  Y  Z',
+    'error: invalid .research-vault.json: Unexpected token \'x\', "x\n  Y Z" is not valid JSON\n');
+});
+
+test('check omits a blank line inside the binding error', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'x\n\nY',
+    'error: invalid .research-vault.json: Unexpected token \'x\', "x\n  Y" is not valid JSON\n');
+});
+
+test('check omits a binding error line that becomes empty after screening', { timeout: 10000 }, (t) => {
+  assertBindingError(t, 'x\n \u200b\nY',
+    'error: invalid .research-vault.json: Unexpected token \'x\', "x\n  Y" is not valid JSON\n');
+});
+
+test('gate status puts the first non-empty error line after the error prefix', { timeout: 10000 }, (t) => {
+  const cwd = tmpVault('rv-error-first-line-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'vault');
+  const outside = join(cwd, 'outside');
+  mkdirSync(vault);
+  mkdirSync(outside);
+  const draft = join(outside, 'draft.md');
+  writeFileSync(draft, 'outside draft\n');
+  const name = '\u2028drafts\u2028outside';
+  const link = join(vault, name);
+  symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const target = readlinkSync(link);
+  const result = spawnSync(process.execPath, [cli, 'gate', 'status', join(link, 'draft.md'), '--vault', vault], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 5000,
+  });
+  assert.deepEqual(readdirSync(vault), [name]);
+  assert.equal(readlinkSync(link), target);
+  assert.deepEqual(readdirSync(outside), ['draft.md']);
+  assert.equal(readFileSync(draft, 'utf8'), 'outside draft\n');
+  assert.ifError(result.error);
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr.split('\n', 1)[0], 'error: drafts');
+});
+
+test('check keeps all 301 code points on a binding error continuation', { timeout: 10000 }, (t) => {
+  const raw = JSON.stringify({ defaults: { volatility: `invalid\n${'😀'.repeat(300)}Z\nend` } });
+  assertBindingError(t, raw,
+    `error: invalid .research-vault.json: unknown defaults.volatility: invalid\n  ${'😀'.repeat(300)}Z\n  end (allowed: stable, slow, fast, volatile)\n`);
+});
+
+for (const [points, expectedLine] of [
+  [4096, '😀'.repeat(4096)],
+  [4097, '😀'.repeat(4095) + '…'],
+]) {
+  test(`check ${points === 4096 ? 'keeps' : 'cuts'} a binding error continuation of ${points} code points`, { timeout: 10000 }, (t) => {
+    const raw = JSON.stringify({ defaults: { volatility: `invalid\n${'😀'.repeat(points)}\nend` } });
+    assertBindingError(t, raw,
+      `error: invalid .research-vault.json: unknown defaults.volatility: invalid\n  ${expectedLine}\n  end (allowed: stable, slow, fast, volatile)\n`);
+  });
+}
+
+test('verify emits one final line feed when its error message ends in LF', { timeout: 10000 }, (t) => {
+  const cwd = tmpVault('rv-error-line-end-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const quotes = join(cwd, 'quotes.json');
+  writeFileSync(quotes, '[]');
+  const result = spawnSync(process.execPath, [cli, 'verify', '--vault', cwd, '--quotes', quotes, '--id', 'missing\n'], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 5000,
+  });
+  assert.deepEqual(readdirSync(cwd), ['quotes.json']);
+  assert.equal(readFileSync(quotes, 'utf8'), '[]');
+  assert.ifError(result.error);
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr, 'error: not a source entry of this vault: missing\n');
 });
 
 test('parseProjectConfig rejects an unknown default domain', () => {

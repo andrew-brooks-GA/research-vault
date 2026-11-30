@@ -628,6 +628,34 @@ function matchingIndexFixture(t, headerFields = {}, vector = [1, 0], chunkFields
   return { vault, cfg, cwd, bytes };
 }
 
+for (const [name, raw, expected] of [
+  ['prints one screened refusal line for a malformed vault binding', 'x\n\u001b[31m\u202enext',
+    `search refused: invalid .research-vault.json: Unexpected token 'x', "x [31mnext" is not valid JSON\n`],
+  ['cuts a binding refusal message to 4096 code points', JSON.stringify({ taxonomy_extensions: { ['😀'.repeat(4096)]: [] } }),
+    `search refused: invalid .research-vault.json: taxonomy_extensions.${'😀'.repeat(4045)}…\n`],
+]) {
+  test(`search --semantic ${name}`, { timeout: 5000 }, async t => {
+    const { vault, cwd, bytes } = matchingIndexFixture(t);
+    const binding = join(vault, PROJECT_CONFIG_FILENAME);
+    writeFileSync(binding, raw);
+    const files = readdirSync(vault, { recursive: true }).sort();
+    const stderr = [], calls = [];
+    const write = t.mock.method(process.stderr, 'write', line => { stderr.push(line); return true; });
+    let status;
+    try {
+      status = await searchRun({ vault, cwd, 'ack-data-egress': true, semantic: 'zig', fetch: fakeFetch(calls) });
+    } finally {
+      write.mock.restore();
+    }
+    assert.deepEqual(calls, []);
+    assert.deepEqual(readdirSync(vault, { recursive: true }).sort(), files);
+    assert.equal(readFileSync(binding, 'utf8'), raw);
+    assert.deepEqual(readFileSync(join(vault, INDEX)), bytes);
+    assert.equal(status, 1);
+    assert.equal(stderr.join(''), expected);
+  });
+}
+
 for (const [label, headerFields] of [
   ['another endpoint', { url: 'https://other.example.test/' }],
   ['an unparseable endpoint', { url: 'invalid URL' }],

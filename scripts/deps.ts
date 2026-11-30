@@ -98,6 +98,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/cast.ts', 'test/teach-cast.test.mjs', 'the parseCast refusal lines are checked verbatim', ' is not [time, code, data]'],
   ['bin/lib/args.ts', 'test/gate.test.mjs', 'the strict-option error lines', 'needs a value'],
   ['bin/lib/screen.ts', 'test/screen.test.mjs', "screenText's cut mark is quoted in the expected values", '\\u2026'],
+  ['bin/lib/screen.ts', 'bin/research-vault.mjs', 'the CLI error splitter copies the line ends from BREAK_RE, groups CRLF and leaves tabs within lines', '\\n\\v\\f\\r\\u0085\\u2028\\u2029'],
   ['bin/lib/gate.mjs', 'skills/research-claims-gate/SKILL.md', 'residual and loaded-script unit names and review scope', 'script:'],
   ['bin/lib/gate.mjs', 'docs/REFERENCE.md', 'residual, repeated-block and loaded-script unit contract', '`rest`'],
   ['bin/lib/lesson.mjs', 'skills/research-teach/LESSON-FORMAT.md', 'repeated block lint code for lessons and reference pages', 'LESSON_BLOCK_REPEATED'],

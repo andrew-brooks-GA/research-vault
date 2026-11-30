@@ -52,6 +52,14 @@ try {
   const code = await mod.run(args);
   process.exitCode = code ?? 0; // not process.exit(): that truncates piped stdout at 64 KB
 } catch (err) {
-  process.stderr.write(`error: ${err.message}\n`);
+  // Use a larger limit than the screen default so ordinary error lines print in full.
+  const ERROR_LINE_MAX = 4096;
+  const message = `${err.message}`;
+  const screen = await import('./lib/screen.ts').catch(() => null);
+  // BREAK_RE in screen.ts, with CRLF together and tabs left for screenText.
+  const text = screen ? message.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
+    .map(line => screen.screenText(line, ERROR_LINE_MAX)).filter(Boolean).join('\n  ')
+    : message.replace(/[^\x20-\x7e]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
+  process.stderr.write(`error: ${text}\n`);
   process.exitCode = 2;
 }

@@ -22,6 +22,7 @@ type SemanticHit = { score: number; chunk: { index: number; start: number; end: 
 type RankedRow = ManifestRow & SemanticHit;
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const REFUSAL_TEXT_MAX = 4096;
 
 export { matchRows };
 
@@ -147,7 +148,7 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
     rows = await semanticSearch(vaultPath, gate.cfg, semantic, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, limit: args.limit, now, usageNow }, { fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   } catch (e) {
     if (!(e instanceof Error)) throw e;
-    process.stderr.write(`search refused: ${e.message}\n`); return 1;
+    process.stderr.write(`search refused: ${screenText(e.message, REFUSAL_TEXT_MAX)}\n`); return 1;
   }
   try {
     const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.usage;

@@ -49,6 +49,56 @@ test('rootIndex groups an array type by its property key', () => {
   assert.equal(rootIndex(manifest), rootText('- source-id — Plain title [active] (verified never)'));
 });
 
+for (const [field, value, expected] of [
+  ['id', '\u200b-\u202e nested', String.raw`- \- nested — Plain title [active] (verified never)`],
+  ['title', 'Plain\u200b \u202etitle', '- source-id — Plain title [active] (verified never)'],
+  ['status', 'ac\u200b\u202etive', '- source-id — Plain title [active] (verified never)'],
+  ['last_verified', '2026-\u200b01-\u202e02', '- source-id — Plain title [active] (verified 2026-01-02)'],
+]) {
+  test(`rootIndex screens hidden characters in ${field}`, () => {
+    const manifest = { entries: [{ id: 'source-id', type: 'source', title: 'Plain title', status: 'active', [field]: value }] };
+    assert.equal(rootIndex(manifest), rootText(expected));
+  });
+}
+
+test('rootIndex escapes a title delimiter beside a hidden character after applying the length limit', () => {
+  const manifest = { entries: [{ id: 'source-id', type: 'source', title: '😀'.repeat(4095) + '\u200b#', status: 'active' }] };
+  assert.equal(rootIndex(manifest), rootText(`- source-id — ${'😀'.repeat(4095)}\\# [active] (verified never)`));
+});
+
+test('rootIndex cuts a title longer than 4096 code points with an ellipsis', () => {
+  const manifest = { entries: [{ id: 'source-id', type: 'source', title: '😀'.repeat(4097), status: 'active' }] };
+  assert.equal(rootIndex(manifest), rootText(`- source-id — ${'😀'.repeat(4095)}… [active] (verified never)`));
+});
+
+test('rootIndex keeps all 4096 code points in a title at the limit', () => {
+  const manifest = { entries: [{ id: 'source-id', type: 'source', title: '😀'.repeat(4096), status: 'active' }] };
+  assert.equal(rootIndex(manifest), rootText(`- source-id — ${'😀'.repeat(4096)} [active] (verified never)`));
+});
+
+for (const [name, fields, expected] of [
+  ['keeps all 301 code points in a status', { status: '😀'.repeat(300) + 'Z' },
+    `- source-id — Plain title [${'😀'.repeat(300)}Z] (verified never)`],
+  ['keeps all 301 code points in a verification date', { last_verified: '😀'.repeat(300) + 'Z' },
+    `- source-id — Plain title [active] (verified ${'😀'.repeat(300)}Z)`],
+  ['escapes a status delimiter beside a hidden character after applying the length limit',
+    { status: '😀'.repeat(4095) + '\u200b#' },
+    `- source-id — Plain title [${'😀'.repeat(4095)}\\#] (verified never)`],
+  ['escapes a verification date delimiter beside a hidden character after applying the length limit',
+    { last_verified: '😀'.repeat(4095) + '\u200b#' },
+    `- source-id — Plain title [active] (verified ${'😀'.repeat(4095)}\\#)`],
+]) {
+  test(`rootIndex ${name}`, () => {
+    const manifest = { entries: [{ id: 'source-id', type: 'source', title: 'Plain title', status: 'active', ...fields }] };
+    assert.equal(rootIndex(manifest), rootText(expected));
+  });
+}
+
+test('rootIndex renders a title made entirely of hidden characters as empty', () => {
+  const manifest = { entries: [{ id: 'source-id', type: 'source', title: '\u200b\u202e', status: 'active' }] };
+  assert.equal(rootIndex(manifest), rootText('- source-id —  [active] (verified never)'));
+});
+
 test('compileVault writes the root and per-type indexes and returns the entry count', t => {
   const vault = tmpVault('rv-indexview-');
   t.after(() => rmSync(vault, { recursive: true, force: true }));
