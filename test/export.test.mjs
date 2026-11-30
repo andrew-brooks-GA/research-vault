@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeEntry, walkEntries } from '../bin/lib/fsutil.ts';
@@ -11,10 +11,11 @@ import { buildExport, toJsonl } from '../bin/lib/exportjsonl.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { run } from '../bin/commands/export.mjs';
+import { parseArgs } from '../bin/lib/args.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 // Hand-write an entry directly to disk (mirroring capture/lint tests) so we can build
 // question entries with controlled state/answer_summary the fixture vault lacks.
@@ -263,6 +264,65 @@ test('export refuses a bad --chunk or --overlap and a bad --min-authority (spec 
   } finally { process.stdout.write = origOut; process.stderr.write = origErr; }
   assert.throws(() => buildExport(dir, { minAuthority: 'gold' }), /min-authority/);
 });
+
+for (const [name, flags, message] of [
+  ['unsupported --format before checking --chunk', ['--format=yaml', '--chunk=x'], 'unsupported --format: yaml (only jsonl)\n'],
+  ['unknown --min-authority', ['--min-authority=gold'], 'export refused: --min-authority must be one of primary, secondary, tertiary\n'],
+]) {
+  test(`export refuses ${name} without writing`, async t => {
+    const root = tmpVault('rv-export-refusal-');
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const vault = join(root, 'vault');
+    mkdirSync(vault);
+    const out = join(root, 'train.jsonl');
+    writeFileSync(out, 'sentinel\n');
+    const args = parseArgs(['export', '--vault', vault, '--out', out, ...flags]);
+    const stdout = t.mock.method(process.stdout, 'write', () => true);
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    let result;
+    try { result = run(args); }
+    finally {
+      stdout.mock.restore();
+      stderr.mock.restore();
+    }
+
+    assert.equal(await result, 1);
+    assert.deepEqual(stderr.mock.calls.map(call => call.arguments[0]), [message]);
+    assert.deepEqual(stdout.mock.calls, []);
+    assert.deepEqual(readdirSync(root, { recursive: true }).sort(), ['train.jsonl', 'vault']);
+    assert.equal(readFileSync(out, 'utf8'), 'sentinel\n');
+  });
+}
+
+for (const [name, flag, ids] of [
+  ['uses the supplied --now for freshness', '--now=2026-04-02', []],
+  ['uses today for freshness with an empty --now=', '--now=', ['2026-01-01-boundary']],
+]) {
+  test(`export ${name}`, async t => {
+    const root = tmpVault('rv-export-now-');
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const vault = join(root, 'vault');
+    handWrite(vault, 'questions', 'question', '2026-01-01-boundary', {
+      question: 'Does X hold?', state: 'answered', answer_summary: 'Yes.', volatility: 'fast',
+    });
+    const out = join(root, 'train.jsonl');
+    const args = parseArgs(['export', '--vault', vault, '--out', out, '--fresh-only', flag]);
+    const RealDate = globalThis.Date;
+    const firstDay = RealDate.UTC(2026, 3, 1);
+    let reads = 0, result;
+    globalThis.Date = class extends RealDate {
+      constructor(...args) {
+        super(...(args.length ? args : [firstDay + reads++ * 86400000]));
+      }
+    };
+    try { result = run(args); }
+    finally { globalThis.Date = RealDate; }
+
+    assert.equal(await result, 0);
+    const records = readFileSync(out, 'utf8').split('\n').filter(Boolean);
+    assert.deepEqual(records.map(line => JSON.parse(line).meta.id), ids);
+  });
+}
 
 test('export --fresh-only drops a stale source and a superseded note, keeps a fresh note (spec 33 D1)', () => {
   const dir = freshVault();

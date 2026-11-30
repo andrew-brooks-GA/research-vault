@@ -7,8 +7,9 @@ import { screenText } from '../lib/screen.ts';
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export async function run(args) {
+  const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const r = advise(vaultPath, REPO_ROOT);
+  const r = advise(vaultPath, REPO_ROOT, { now: now.toISOString().slice(0, 10) });
   if (args.json) { process.stdout.write(JSON.stringify(r, null, 2) + '\n'); return 0; }
   // Text lines: each value from an entry or the usage log passes screenText (S-11); --json is data.
   const t = v => screenText(v);

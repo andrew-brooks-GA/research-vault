@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, mkdtempSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, join } from 'node:path';
-import { obsidianView } from '../bin/commands/obsidian.mjs';
+import { obsidianView, run } from '../bin/commands/obsidian.mjs';
 import { compileVault } from '../bin/commands/compile.ts';
+import { parseArgs } from '../bin/lib/args.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { escapePathControls, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { codeNote, entryNote, moc } from '../bin/lib/obsidianview.ts';
@@ -86,6 +87,65 @@ test('obsidian --out refuses canonical folders / escapes; default still works', 
 
 const stub = (dir, id) => readFileSync(join(dir, '_obsidian', `${id}.md`), 'utf8');
 const ver = date => [{ date, by_type: 'human', by_id: '', method: 'human-spot-check', result: 'confirmed', notes: '' }];
+
+test('obsidian run uses its first clock read for the manifest and written note', async t => {
+  const vault = tmpVault('rv-obsidian-clock-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-clock', { volatility: 'fast' });
+  const args = parseArgs(['obsidian', '--vault', vault, '--out', '_view']);
+  const RealDate = globalThis.Date;
+  const firstDay = RealDate.UTC(2026, 3, 1);
+  const days = [];
+  let reads = 0, result;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [firstDay + reads++ * 86400000]));
+    }
+
+    toISOString() {
+      const iso = super.toISOString();
+      // The manifest's generation date is computed before writing the note.
+      days.push(iso.slice(0, 10));
+      return iso;
+    }
+  };
+  try { result = run(args); }
+  finally { globalThis.Date = RealDate; }
+
+  assert.equal(await result, 0);
+  assert.deepEqual(days, ['2026-04-01', '2026-04-01']);
+  assert.equal(reads, 1);
+  const note = readFileSync(join(vault, '_view', '2026-01-01-clock.md'), 'utf8');
+  assert.match(note, /Freshness as of 2026-04-01;/);
+  assert.match(note, /^  - freshness\/fresh$/m);
+});
+
+test('obsidian run uses the default folder with an empty --out=', async t => {
+  const vault = tmpVault('rv-obsidian-default-out-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-default-out');
+  const args = parseArgs(['obsidian', '--vault', vault, '--out=']);
+  const stdout = t.mock.method(process.stdout, 'write', () => true);
+  let result;
+  try { result = run(args); }
+  finally { stdout.mock.restore(); }
+
+  assert.equal(await result, 0);
+  assert.ok(existsSync(join(vault, '_obsidian', 'MOC.md')));
+  assert.match(stdout.mock.calls[0]?.arguments[0] ?? '', / _obsidian\/\n$/);
+});
+
+test('obsidianView rejects an invalid Date through the manifest before writing', t => {
+  const vault = tmpVault('rv-obsidian-invalid-now-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-clock');
+  const checkVault = unchanged(vault, join(vault, 'sources', '2026-01-01-clock.md'));
+
+  assert.throws(() => obsidianView(vault, '_obsidian', { now: new Date(NaN) }), {
+    message: 'buildManifest: now must be a Date',
+  });
+  checkVault();
+});
 
 test('freshness tag: fast entry 200 days old is stale, volatile is stale, no volatility is unassessed', () => {
   const dir = tmpVault('rv-tags-');

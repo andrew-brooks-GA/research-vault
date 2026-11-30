@@ -9,6 +9,8 @@ import { resolveVault } from '../lib/resolve.ts';
 import { assertInsideVault, escapePathControls, isInsideVault, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { loadSchema } from '../lib/schema.ts';
+import { textFlag } from '../lib/args.ts';
+import { errorCode } from '../lib/unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -28,7 +30,7 @@ function outputAtOwnPlace(vaultPath, out) {
 function assertInsideOutput(vaultPath, out, path) {
   try { assertInsideVault(out, path); }
   catch (err) {
-    if (err.code !== VAULT_PATH_OUTSIDE) throw err;
+    if (errorCode(err) !== VAULT_PATH_OUTSIDE) throw err;
     throw Object.assign(new Error(`${escapePathControls(relative(vaultPath, path))}: path is outside the output directory or cannot be resolved`), { code: VAULT_PATH_OUTSIDE });
   }
 }
@@ -39,7 +41,9 @@ function codeNotes(vaultPath, schema) {
   const hit = loadProjectConfig(vaultPath, { schema });
   if (!hit?.config.code) return [];
   const root = dirname(hit.path);
-  if (resolve(root, hit.config.vault) !== resolve(vaultPath)) return [];
+  const { vault } = hit.config;
+  if (vault === undefined) throw new Error('codeNotes: expected a vault for the code configuration');
+  if (resolve(root, vault) !== resolve(vaultPath)) return [];
   return codeFiles(hit.config, root).flatMap((abs) => {
     const links = extractCodeLinks(readFileSync(abs, 'utf8'), langFor(extname(abs), hit.config));
     return links.length ? [{ file: relative(root, abs).split(sep).join('/'), links }] : [];
@@ -53,7 +57,7 @@ export function obsidianView(vaultPath, outDir = '_obsidian', { now = new Date()
   for (const f of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, f), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${f}`);
   if (!outputAtOwnPlace(vaultPath, out)) throw Object.assign(new Error(`obsidian refused: --out must be a directory and must not be or pass through a link (got ${escapePathControls(outDir)})`), { code: VAULT_PATH_OUTSIDE });
   for (const f of ENTRY_FOLDERS) if (mayBeInside(out, join(vaultPath, f))) throw new Error(`obsidian refused: canonical folder ${f} must not be inside --out`);
-  const m = buildManifest(vaultPath);
+  const m = buildManifest(vaultPath, now);
   const schema = loadSchema(REPO_ROOT, { vaultPath });
   assertInsideOutput(vaultPath, out, out);
   mkdirSync(out, { recursive: true });
@@ -84,8 +88,9 @@ export function obsidianView(vaultPath, outDir = '_obsidian', { now = new Date()
 }
 
 export async function run(args) {
+  const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const r = obsidianView(vaultPath, args.out || '_obsidian');
+  const r = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
   process.stdout.write(`wrote Obsidian view for ${r.entries} entries${r.code ? ` and ${r.code} code file(s)` : ''} → ${r.out}/\n`);
   return 0;
 }
