@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
-import { lintAndReport } from '../bin/commands/lint.mjs';
+import { lintAndReport } from '../bin/commands/lint.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.mjs';
 import { listStale } from '../bin/lib/stale.ts';

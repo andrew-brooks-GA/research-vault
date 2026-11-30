@@ -15,7 +15,7 @@ import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
-import { lintAndReport } from '../bin/commands/lint.mjs';
+import { lintAndReport } from '../bin/commands/lint.ts';
 
 function freshVault() {
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-')), 'v');

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeEntry, walkEntries } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
-import { lintAndReport } from '../bin/commands/lint.mjs';
+import { lintAndReport } from '../bin/commands/lint.ts';
 import { buildExport, toJsonl } from '../bin/lib/exportjsonl.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';

@@ -5,7 +5,7 @@ import { mkdtempSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lintVault, fixVault } from '../bin/lib/lintrules.ts';
-import { lintAndReport } from '../bin/commands/lint.mjs';
+import { lintAndReport } from '../bin/commands/lint.ts';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS } from '../bin/lib/validate.ts';

@@ -248,7 +248,7 @@ test('refreshDocs refuses a non-vault target', () => {
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
-import { lintAndReport } from '../bin/commands/lint.mjs';
+import { lintAndReport } from '../bin/commands/lint.ts';
 import { ENTRY_FOLDERS } from '../bin/lib/fsutil.ts';
 
 test('refreshDocs and lint --check leave every entry of an existing vault unchanged, unknown field included', () => {

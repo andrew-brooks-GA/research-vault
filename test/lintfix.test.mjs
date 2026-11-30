@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { fixVault } from '../bin/lib/lintrules.ts';
-import { run } from '../bin/commands/lint.mjs';
+import { run } from '../bin/commands/lint.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 
 function runWithHeldDate(vault) {
