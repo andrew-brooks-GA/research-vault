@@ -2017,7 +2017,8 @@ test('gate evidence uses the same clock read for the packet manifest', async (t)
 });
 
 test('gate evidence JSON places changed units and packet metadata before the review hash', (t) => {
-  const { root, vault } = packetRepo(t);
+  const { root: fixtureRoot, vault } = packetRepo(t);
+  const root = realpathSync(fixtureRoot);
   const result = gateCli(root, vault, 'evidence', 'docs/d.md', '--changed', '--json', '--packet', 'packet', '--run', 'run-abc123');
   assert.equal(result.code, 0, result.err);
   const json = JSON.parse(result.out);

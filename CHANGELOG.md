@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (tests):** one test of the `gate` command's JSON output compared a path under the temporary folder without taking the folder's real path, and failed on macOS, where that folder is reached through a link.
 - **Changed (spec 56, stage 6):** `bin/commands/gate.mjs` becomes `bin/commands/gate.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/lib/codex-review.mjs` becomes `bin/lib/codex-review.ts`, with types only; its importer, the dependency rows and the tests name the new path.
 - **Fixed (findings R-33 and R-40):** the stop hook reads its event as unknown JSON and reads the clock once. Three results change, none of them for an event Claude Code sends: an event that is `null` and a `cwd` that is not text each give the hook's own words in the `systemMessage` (`hook input is not a JSON object`, `hook input cwd is not a string`) in place of the engine's; a `transcript_path` that is not text counts as no transcript, so the hook looks at the last twelve hours.
