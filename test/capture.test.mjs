@@ -10,6 +10,7 @@ import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import nodePath, { dirname, join } from 'node:path';
 import { captureEntry, run, runBatch } from '../bin/commands/capture.mjs';
+import { parseArgs } from '../bin/lib/args.ts';
 import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
@@ -1015,3 +1016,66 @@ test('S-13: capture keeps a topic that names an Object.prototype member as writt
   const r = captureEntry(dir, { type: 'question', title: 'Topics', topics: names.join(','), now: '2026-01-01', repoRoot: REPO_ROOT });
   assert.deepEqual(readEntry(r.path).data.topics, names);
 });
+
+test('single capture uses one clock read for the entry and manifest', { timeout: 30000 }, t => {
+  const dir = realpathSync(freshVault());
+  const root = dirname(dir);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const clock = join(root, 'clock.mjs');
+  const reads = join(root, 'reads');
+  writeFileSync(clock, `
+    import { writeFileSync } from 'node:fs';
+    let count = 0;
+    globalThis.Date = new Proxy(Date, {
+      construct(target, args) {
+        return args.length ? new target(...args) : new target(Date.UTC(2026, 5, 12 + count++));
+      },
+    });
+    process.on('exit', () => writeFileSync(${JSON.stringify(reads)}, String(count)));
+  `);
+  const result = spawnSync(process.execPath, ['--import', clock, CLI, 'capture', '--vault', dir,
+    '--type', 'source', '--title', 'Clock probe', '--url', 'https://example.org/clock'],
+    { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = readEntry(join(dir, 'sources', '2026-06-12-clock-probe.md'));
+  assert.deepEqual([data.created, data.verifications[0].date], ['2026-06-12', '2026-06-12']);
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2026-06-12');
+  assert.equal(readFileSync(reads, 'utf8'), '1');
+});
+
+for (const [type, folder, flags, fields] of [
+  ['source', 'sources', [
+    '--url', 'https://example.org/flag-probe', '--source-type', 'paper', '--subject-name', 'Probe', '--subject-version', 'v2',
+    '--series', 'capture-probes', '--captured-via', 'file', '--authority-tier', 'primary', '--authority-basis', 'spec',
+    '--content-hash', 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  ], {
+    source_url: 'https://example.org/flag-probe', source_type: 'paper', subject: { name: 'Probe', version: 'v2' },
+    series: 'capture-probes', captured_via: 'file', authority_tier: 'primary', authority_basis: 'spec',
+    content_hash: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  }],
+  ['synthesis', 'synthesis', [
+    '--contributing-ids', '2026-01-01-a', '--synthesis-basis', 'primary-rollup', '--confidence', 'high', '--summary', 'A combined result.',
+  ], {
+    contributing_ids: ['2026-01-01-a'], synthesis_basis: 'primary-rollup', confidence: 'high', summary: 'A combined result.',
+  }],
+  ['snippet', 'snippets', ['--language', 'js', '--tested'], { language: 'js', tested: true }],
+  ['experiment', 'experiments', [
+    '--provider', 'local', '--model-id', 'probe-model', '--date-run', '2026-03-15', '--task', 'Run the probe', '--outcome', 'success',
+  ], { provider: 'local', model_id: 'probe-model', date_run: '2026-03-15', task: 'Run the probe', outcome: 'success' }],
+  ['question', 'questions', [
+    '--question', 'Did the probe work?', '--state', 'answered', '--answer-summary', 'Yes.',
+  ], { question: 'Did the probe work?', state: 'answered', answer_summary: 'Yes.' }],
+]) {
+  test(`capture forwards parsed ${type} flags into the entry`, async t => {
+    const dir = realpathSync(freshVault());
+    const root = dirname(dir);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const args = parseArgs(['capture', '--vault', dir, '--cwd', root, '--type', type, '--title', 'Flag probe', ...flags]);
+    assert.equal(await run(args), 0);
+    const entry = readdirSync(join(dir, folder)).find(name => name.endsWith('-flag-probe.md'));
+    const { data } = readEntry(join(dir, folder, entry));
+    assert.deepEqual(Object.fromEntries(Object.keys(fields).map(key => [key, data[key]])), fields);
+  });
+}

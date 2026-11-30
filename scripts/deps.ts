@@ -618,6 +618,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fill.ts', 'test/fetchsource.test.mjs', 'the fill result for a refused address is asserted', 'refused'],
   ['bin/lib/quotes.ts', 'test/fetchsource.test.mjs', 'the quote-check failure reason for a refused address is asserted', 'blocked source: '],
   ['bin/commands/capture.mjs', 'test/fetchsource.test.mjs', 'the blocked batch item diagnostic is asserted', '--force captures anyway'],
+  ['bin/commands/capture.mjs', 'test/batch.test.mjs', 'the non-text contentFile refusal is asserted', 'contentFile must be a path'],
+  ['bin/commands/capture.mjs', 'test/batch.test.mjs', 'the non-object plan item refusal is asserted', 'item must be a JSON object'],
   ['bin/commands/refresh.ts', 'test/fetchsource.test.mjs', 'the refresh result for a refused address is asserted', 'unreachable'],
   ['bin/lib/quotes.ts', 'skills/research-orchestrate/workflow', 'the Write prompt names the fields verify --quotes prints', 'foundIn'],
   ['bin/lib/quotes.ts', 'docs/REFERENCE.md', 'the verify row states the rule of a found quote: one line, or adjacent lines with no blank line between them', 'quote-matched'],

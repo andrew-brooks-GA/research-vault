@@ -15,13 +15,17 @@ import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { fillSource } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
+import { textFlag } from '../lib/args.ts';
+import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep ordinary diagnostics and URLs longer than the default screen limit in full.
 const DISPLAY_LINE_MAX = 4096;
 
-export function captureEntry(vaultPath, opts) {
-  const prep = prepareEntry(vaultPath, opts);
+const errorMessage = e => isRecord(e) ? e.message : undefined;
+
+export function captureEntry(vaultPath, opts, context = {}) {
+  const prep = prepareEntry(vaultPath, opts, context);
   if (prep.dedup) return { dedup: prep.dedup };
   const folder = join(vaultPath, prep.folder);
   assertInsideVault(vaultPath, folder);
@@ -29,20 +33,25 @@ export function captureEntry(vaultPath, opts) {
   try {
     writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
   } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
+    if (errorCode(e) !== 'EEXIST') throw e;
     // Reuse the ordinary duplicate/id-taken classification after losing publication.
-    const raced = prepareEntry(vaultPath, { ...opts, now: prep.data.created });
+    const raced = prepareEntry(vaultPath, { ...opts, now: prep.data.created }, context);
     if (raced.dedup) return { dedup: raced.dedup };
     throw e;
   }
-  writeManifest(vaultPath);
+  writeManifest(vaultPath, buildManifest(vaultPath, context.now));
   return { id: prep.id, path: prep.path, dedup: null };
 }
 
 const csv = v => Array.isArray(v) ? v.join(',') : v;
 
 function specToOpts(spec, cliOpts) {
-  const cfBuf = spec.contentFile ? readFileSync(spec.contentFile) : null;
+  const { contentFile } = spec;
+  let cfBuf = null;
+  if (contentFile) {
+    if (typeof contentFile !== 'string') throw new Error('contentFile must be a path');
+    cfBuf = readFileSync(contentFile);
+  }
   return {
     ...spec,
     domain: csv(spec.domain), topics: csv(spec.topics), related: csv(spec.related),
@@ -67,7 +76,7 @@ function mdSpec(dir, name, storeBody) {
   if (text.startsWith('---')) { try { fm = parseFrontmatter(text).data; } catch { /* no frontmatter: the first link and heading */ } }
   const url = fm.source_url || fm.url || /\]\((https?:\/\/[^)\s]+)\)/.exec(text)?.[1];
   if (!url) throw new Error(`no source URL: ${name}`);
-  const title = fm.title || /^# (.+)$/m.exec(text)?.[1].trim() || basename(name, '.md');
+  const title = fm.title || /^# (.+)$/m.exec(text)?.[1]?.trim() || basename(name, '.md');
   return { type: 'source', title, url, contentBytes: bytes, content: text, storeBody, sourceAuthor: fm.author || fm.source_author };
 }
 
@@ -75,7 +84,7 @@ export async function ingest(vaultPath, path, cliOpts = {}) {
   const specs = [], errors = [];
   if (statSync(path).isDirectory()) {
     readdirSync(path).filter(n => n.endsWith('.md')).sort().forEach((name, index) => {
-      try { specs[index] = mdSpec(path, name, cliOpts.storeBody); } catch (e) { errors.push({ index, error: e.message }); }
+      try { specs[index] = mdSpec(path, name, cliOpts.storeBody); } catch (e) { errors.push({ index, error: errorMessage(e) }); }
     });
   } else {
     const fetch = cliOpts.fetch || (cliOpts.allowNetwork ? fetchSource : null);
@@ -83,19 +92,25 @@ export async function ingest(vaultPath, path, cliOpts = {}) {
     const urls = readFileSync(path, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
     let checkUrl;
     try { checkUrl = sourceBlockCheck(loadBlocklist(vaultPath)); }
-    catch (e) { return { errors: urls.map((_, index) => ({ index, error: e.message })), created: [], skipped: [] }; }
+    catch (e) { return { errors: urls.map((_, index) => ({ index, error: errorMessage(e) })), created: [], skipped: [] }; }
     for (const [index, url] of urls.entries()) {
       try {
         const { status, body, url: read } = await fetch(url, { checkUrl });
-        if (status >= 400) throw new Error(`http ${status}`);
+        if (Number(status) >= 400) throw new Error(`http ${status}`);
         // The body stored is the page's text, by the extractor `capture --fill` uses (spec 52); the hash is the bytes'.
         const content = cliOpts.storeBody ? extractText(body, new URL(read || url).pathname) ?? '' : '';
         specs[index] = { type: 'source', title: titleOf(body.toString('utf8'), url), url, contentBytes: body, content, storeBody: cliOpts.storeBody };
       } catch (e) {
-        const error = e.code === SOURCE_BLOCKED
-          ? `${blockedSourceMessage(e.block, screenText)}; --force captures anyway`
-          : `fetch failed: ${e.message}`;
-        errors.push({ index, error });
+        if (isRecord(e) && errorCode(e) === SOURCE_BLOCKED) {
+          const block = e.block;
+          if (!isRecord(block) || typeof block.pattern !== 'string' ||
+              (block.scope !== 'url' && block.scope !== 'domain') || typeof block.reason !== 'string')
+            throw new Error('ingest: expected a block on a blocked-source rejection');
+          const { pattern, scope, reason } = block;
+          errors.push({ index, error: `${blockedSourceMessage({ pattern, scope, reason }, screenText)}; --force captures anyway` });
+        } else {
+          errors.push({ index, error: `fetch failed: ${errorMessage(e)}` });
+        }
       }
     }
   }
@@ -104,8 +119,8 @@ export async function ingest(vaultPath, path, cliOpts = {}) {
 
 export function runBatch(vaultPath, planPath, cliOpts = {}) {
   let plan;
-  try { plan = JSON.parse(readFileSync(planPath, 'utf8')); }
-  catch (e) { return { errors: [{ index: -1, error: `cannot read plan: ${e.message}` }], created: [], skipped: [] }; }
+  try { plan = parseJson(readFileSync(planPath, 'utf8')); }
+  catch (e) { return { errors: [{ index: -1, error: `cannot read plan: ${errorMessage(e)}` }], created: [], skipped: [] }; }
   if (!Array.isArray(plan) || plan.length === 0)
     return { errors: [{ index: -1, error: 'plan must be a non-empty JSON array' }], created: [], skipped: [] };
   return runSpecs(vaultPath, plan, cliOpts);
@@ -113,20 +128,24 @@ export function runBatch(vaultPath, planPath, cliOpts = {}) {
 
 // Validate every spec, then write; `cliOpts.continue` writes the specs that validated when others failed.
 function runSpecs(vaultPath, plan, cliOpts, errors = []) {
-  const manifestEntries = buildManifest(vaultPath).entries;
+  const context = cliOpts.clock === undefined ? {} : { now: cliOpts.clock };
+  const manifestEntries = buildManifest(vaultPath, context.now).entries;
   const skipped = [], pending = [];
   plan.forEach((spec, index) => {
     try {
-      const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), { manifestEntries, pending });
+      if (!isRecord(spec)) throw new Error('item must be a JSON object');
+      const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), { ...context, manifestEntries, pending });
       if (prep.dedup) {
         if (prep.dedup.ambiguous) errors.push({ index, error: `${prep.dedup.reason} (existing: ${prep.dedup.id})` });
         else skipped.push({ index, id: prep.dedup.id, reason: prep.dedup.reason });
         return;
       }
-      pending.push({ ...prep, index });
+      pending.push({ ...prep, index, spec });
     } catch (e) {
       // prepareEntry names every unresolved reference; the batch keeps one error line per reference.
-      for (const ref of e.unresolved || [null]) errors.push({ index, error: ref ? `unresolved reference: ${ref}` : e.message });
+      const refs = (isRecord(e) && e.unresolved) || [null];
+      if (!Array.isArray(refs) && typeof refs !== 'string') throw new Error('runSpecs: expected unresolved references');
+      for (const ref of refs) errors.push({ index, error: ref ? `unresolved reference: ${ref}` : errorMessage(e) });
     }
   });
   if (errors.length && !cliOpts.continue) return { errors, created: [], skipped };
@@ -142,14 +161,14 @@ function runSpecs(vaultPath, plan, cliOpts, errors = []) {
       try {
         writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
       } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
+        if (errorCode(e) !== 'EEXIST') throw e;
         try {
-          const raced = prepareEntry(vaultPath, { ...specToOpts(plan[prep.index], cliOpts), now: prep.data.created });
+          const raced = prepareEntry(vaultPath, { ...specToOpts(prep.spec, cliOpts), now: prep.data.created }, context);
           if (!raced.dedup) throw e;
           if (raced.dedup.ambiguous) throw new Error(`${raced.dedup.reason} (existing: ${raced.dedup.id})`);
           skipped.push({ index: prep.index, id: raced.dedup.id, reason: raced.dedup.reason });
         } catch (error) {
-          errors.push({ index: prep.index, error: error.message });
+          errors.push({ index: prep.index, error: errorMessage(error) });
           if (!cliOpts.continue) break;
         }
         continue;
@@ -157,9 +176,9 @@ function runSpecs(vaultPath, plan, cliOpts, errors = []) {
       created.push({ id: prep.id, path: prep.path });
     }
   } catch (e) {
-    return { errors: [{ index: -1, error: `write failed at ${failing ? failing.path : '?'}: ${e.message}` }], created, skipped };
+    return { errors: [{ index: -1, error: `write failed at ${failing ? failing.path : '?'}: ${errorMessage(e)}` }], created, skipped };
   } finally {
-    if (created.length) writeManifest(vaultPath);
+    if (created.length) writeManifest(vaultPath, buildManifest(vaultPath, context.now));
   }
   return { errors, created, skipped };
 }
@@ -168,7 +187,8 @@ function captureDefaults(cwd) {
   try {
     const hit = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
     return hit ? (hit.config.defaults || {}) : {};
-  } catch (e) {
+  } catch (error) {
+    const e = isRecord(error) ? error : {};
     const text = `${e.message}`.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
       .map(line => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
     process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
@@ -178,56 +198,69 @@ function captureDefaults(cwd) {
 
 export async function run(args) {
   if (Object.hasOwn(args, 'operation-id')) {
-    const invalid = !/^[A-Za-z0-9_-]{1,128}$/.test(args['operation-id'] || '') ||
-      !args.batch || !args.batch.endsWith('.json') || args.continue || args['store-body'] ||
-      (existsSync(args.batch) && statSync(args.batch).isDirectory());
+    const operationId = textFlag(args, 'operation-id');
+    const batch = textFlag(args, 'batch');
+    const invalid = !/^[A-Za-z0-9_-]{1,128}$/.test(operationId || '') ||
+      !batch || !batch.endsWith('.json') || args.continue || args['store-body'] ||
+      (existsSync(batch) && statSync(batch).isDirectory());
     if (invalid) {
       process.stdout.write(JSON.stringify({ created: [], skipped: [], errors: [{ code: 'INPUT_INVALID', index: -1, retryable: false, error: 'operation-id requires a JSON-array --batch plan; ingest, --store-body and --continue are not supported' }], recoveryStateCreated: false }) + '\n');
       return 2;
     }
-    const selected = resolveVault({ flag: args.vault ?? null, cwd: args.cwd ?? process.cwd() });
-    const result = captureOperation(selected.path, args.batch, args['operation-id'], { ackDataEgress: !!args['ack-data-egress'] });
+    const selected = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
+    // The operation uses its own clock for the lock, entries and manifest.
+    const result = captureOperation(selected.path, batch, operationId, { ackDataEgress: !!args['ack-data-egress'] });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return result.errors.length || result.operation?.phase !== 'complete' ? 1 : 0;
   }
-  const cwd = args.cwd ?? process.cwd();
+  const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const resolved = resolveVault({ flag: args.vault ?? null, cwd });
   const vaultPath = resolved.path;
   reportFallback(resolved);
-  if (args.batch) {
-    const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined };
-    const r = (existsSync(args.batch) && statSync(args.batch).isDirectory()) || !args.batch.endsWith('.json') ? await ingest(vaultPath, args.batch, o) : runBatch(vaultPath, args.batch, o);
-    process.stdout.write(JSON.stringify(r, null, 2) + '\n');
-    return r.errors.length ? 1 : 0;
-  }
-  if (args.fill) {
-    const r = await fillSource(vaultPath, args.fill, {
-      ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: args['content-file'],
-      byId: args['by-id'], allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
+  const batch = textFlag(args, 'batch');
+  const fill = batch ? undefined : textFlag(args, 'fill');
+  if (fill) {
+    // The fill uses its own clock for the verification and manifest.
+    const r = await fillSource(vaultPath, fill, {
+      ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: textFlag(args, 'content-file'),
+      byId: textFlag(args, 'by-id'), allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
     // The text line's reason and fetched URL pass screenText (S-11). --json is data.
     process.stdout.write(args.json ? JSON.stringify(r) + '\n' : `${r.result}  ${r.id}${r.reason ? `  (${screenText(r.reason)})` : ''}${r.fetchedFrom ? `  (read from ${screenText(r.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
     return ['filled', 'kept', 'discarded'].includes(r.result) ? 0 : 1;
   }
+  const clock = new Date();
+  const now = clock.toISOString().slice(0, 10);
+  if (batch) {
+    const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now, clock };
+    const r = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json') ? await ingest(vaultPath, batch, o) : runBatch(vaultPath, batch, o);
+    process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+    return r.errors.length ? 1 : 0;
+  }
   const defaults = captureDefaults(cwd);
-  const cfBuf = args['content-file'] ? readFileSync(args['content-file']) : null;
+  const contentFile = textFlag(args, 'content-file');
+  const cfBuf = contentFile ? readFileSync(contentFile) : null;
+  const defaultTopics = defaults.topics;
+  const bodyFile = textFlag(args, 'body-file');
   const r = captureEntry(vaultPath, {
-    type: args.type, title: args.title, url: args.url, sourceType: args['source-type'],
-    subjectName: args['subject-name'], subjectVersion: args['subject-version'], series: args.series,
-    domain: args.domain ?? defaults.domain,
-    topics: args.topics ?? (defaults.topics && defaults.topics.length ? defaults.topics.join(',') : undefined),
-    related: args.related, byId: args['by-id'], volatility: args.volatility ?? defaults.volatility,
-    content: cfBuf ? cfBuf.toString('utf8') : args.content, contentBytes: cfBuf, contentHash: args['content-hash'],
-    capturedVia: args['captured-via'], storeBody: !!args['store-body'], ackDataEgress: !!args['ack-data-egress'],
-    sources: args.sources, confidence: args.confidence, summary: args.summary,
-    contributingIds: args['contributing-ids'], question: args.question,
-    synthesisBasis: args['synthesis-basis'],
-    authorityTier: args['authority-tier'], authorityBasis: args['authority-basis'],
-    language: args.language, tested: args.tested,
-    provider: args.provider, modelId: args['model-id'], dateRun: args['date-run'], task: args.task, outcome: args.outcome, state: args.state, answerSummary: args['answer-summary'],
+    type: textFlag(args, 'type'), title: textFlag(args, 'title'), url: textFlag(args, 'url'), sourceType: textFlag(args, 'source-type'),
+    subjectName: textFlag(args, 'subject-name'), subjectVersion: textFlag(args, 'subject-version'), series: textFlag(args, 'series'),
+    domain: textFlag(args, 'domain') ?? defaults.domain,
+    topics: textFlag(args, 'topics') ?? (Array.isArray(defaultTopics) && defaultTopics.length ? defaultTopics.join(',') : undefined),
+    related: textFlag(args, 'related'), byId: textFlag(args, 'by-id'), volatility: textFlag(args, 'volatility') ?? defaults.volatility,
+    content: cfBuf ? cfBuf.toString('utf8') : textFlag(args, 'content'), contentBytes: cfBuf, contentHash: textFlag(args, 'content-hash'),
+    capturedVia: textFlag(args, 'captured-via'), storeBody: !!args['store-body'], ackDataEgress: !!args['ack-data-egress'],
+    sources: textFlag(args, 'sources'), confidence: textFlag(args, 'confidence'), summary: textFlag(args, 'summary'),
+    contributingIds: textFlag(args, 'contributing-ids'), question: textFlag(args, 'question'),
+    synthesisBasis: textFlag(args, 'synthesis-basis'),
+    authorityTier: textFlag(args, 'authority-tier'), authorityBasis: textFlag(args, 'authority-basis'),
+    language: textFlag(args, 'language'), tested: args.tested,
+    provider: textFlag(args, 'provider'), modelId: textFlag(args, 'model-id'), dateRun: textFlag(args, 'date-run'),
+    task: textFlag(args, 'task'), outcome: textFlag(args, 'outcome'), state: textFlag(args, 'state'), answerSummary: textFlag(args, 'answer-summary'),
     scaffold: !!args.scaffold, force: !!args.force,
-    body: args['body-file'] ? readFileSync(args['body-file'], 'utf8') : undefined,
-  });
+    body: bodyFile ? readFileSync(bodyFile, 'utf8') : undefined,
+    now,
+  }, { now: clock });
   if (r.dedup) {
     const how = r.dedup.ambiguous ? 'ambiguous' : 'duplicate';
     // The existing entry's id comes from its file name and passes screenText (S-11).

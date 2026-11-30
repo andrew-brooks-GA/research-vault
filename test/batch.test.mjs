@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { REPO_ROOT } from './helpers.mjs';
+import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { runBatch, run, ingest } from '../bin/commands/capture.mjs';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
+import { readEntry } from '../bin/lib/fsutil.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 
 function freshVault() {
@@ -469,4 +471,139 @@ test('R08 round2 batch reclassifies publication races per item', async t => {
     assert.equal(r.created.length, !conflict || keepGoing ? 1 : 0);
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(plan);
   }
+});
+
+function batchFixture(t, text) {
+  const dir = realpathSync(freshVault());
+  const root = dirname(dir);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plan = join(root, 'plan.json');
+  writeFileSync(plan, text);
+  return { dir, root, plan };
+}
+
+function snapshotBatchVault(dir) {
+  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
+    const path = join(dir, entry.name);
+    return [entry.name, entry.isDirectory() ? snapshotBatchVault(path) : readFileSync(path)];
+  });
+}
+
+test('batch refuses a null second item and holds back the valid first item', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Good item"},null]');
+  const before = snapshotBatchVault(dir);
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [{ index: 1, error: 'item must be a JSON object' }], created: [], skipped: [],
+  });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('batch reports the JSON parse error for a malformed plan without writing', t => {
+  const { dir, plan } = batchFixture(t, '[');
+  const before = snapshotBatchVault(dir);
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [{ index: -1, error: 'cannot read plan: Unexpected end of JSON input' }], created: [], skipped: [],
+  });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('batch refuses a JSON object at the root of a plan without writing', t => {
+  const { dir, plan } = batchFixture(t, '{"type":"question","title":"Object plan"}');
+  const before = snapshotBatchVault(dir);
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [{ index: -1, error: 'plan must be a non-empty JSON array' }], created: [], skipped: [],
+  });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('batch reports a numeric domain using the controlled-value refusal without writing', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Numeric domain","domain":7}]');
+  const before = snapshotBatchVault(dir);
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [{ index: 0, error: 'unknown domain: 7 (allowed: software-engineering, systems-infrastructure, data-ml, security, learning, llm-assisted-dev, meta, natural-science, humanities, business-finance, health-fitness, language-learning, arts-crafts)' }],
+    created: [], skipped: [],
+  });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('batch refuses contentFile: true without writing to the vault', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Boolean path","contentFile":true}]');
+  const before = snapshotBatchVault(dir);
+  const result = runBatch(dir, plan, NOW);
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result, {
+    errors: [{ index: 0, error: 'contentFile must be a path' }], created: [], skipped: [],
+  });
+});
+
+test('batch refuses contentFile: 7 without writing to the vault', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Numeric path","contentFile":7}]');
+  const before = snapshotBatchVault(dir);
+  const result = runBatch(dir, plan, NOW);
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result, {
+    errors: [{ index: 0, error: 'contentFile must be a path' }], created: [], skipped: [],
+  });
+});
+
+test('batch captures a source with inline content when contentFile is null', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"source","title":"Inline source","url":"https://example.org/inline","contentFile":null,"content":"Inline content.","storeBody":true}]');
+  const path = join(dir, 'sources', '2026-06-12-inline-source.md');
+  assert.deepEqual(runBatch(dir, plan, { ...NOW, ackDataEgress: true }), {
+    errors: [], created: [{ id: '2026-06-12-inline-source', path }], skipped: [],
+  });
+  assert.match(readEntry(path).body, /Inline content\./);
+});
+
+test('URL-list ingest reports an HTTP failure status without writing', async t => {
+  const dir = realpathSync(freshVault());
+  const root = dirname(dir);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const list = join(root, 'urls.txt');
+  writeFileSync(list, 'https://example.org/gone\n');
+  const before = snapshotBatchVault(dir);
+  const result = await ingest(dir, list, { ...NOW, fetch: async () => ({ status: 410, body: BODY_A }) });
+  assert.deepEqual(result, { errors: [{ index: 0, error: 'fetch failed: http 410' }], created: [], skipped: [] });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('batch reports every unresolved reference in one item without writing', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"note","title":"Unresolved","sources":["first-missing","second-missing"]}]');
+  const before = snapshotBatchVault(dir);
+  assert.deepEqual(runBatch(dir, plan, NOW), {
+    errors: [
+      { index: 0, error: 'unresolved reference: first-missing' },
+      { index: 0, error: 'unresolved reference: second-missing' },
+    ],
+    created: [],
+    skipped: [],
+  });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+});
+
+test('capture --batch uses one clock read for both entries and the manifest', { timeout: 30000 }, t => {
+  const { dir, root, plan } = batchFixture(t, '[{"type":"question","title":"First"},{"type":"question","title":"Second"}]');
+  const clock = join(root, 'clock.mjs');
+  const reads = join(root, 'reads');
+  writeFileSync(clock, `
+    import { writeFileSync } from 'node:fs';
+    let count = 0;
+    globalThis.Date = new Proxy(Date, {
+      construct(target, args) {
+        return args.length ? new target(...args) : new target(Date.UTC(2026, 5, 12 + count++));
+      },
+    });
+    process.on('exit', () => writeFileSync(${JSON.stringify(reads)}, String(count)));
+  `);
+  const result = spawnSync(process.execPath, ['--import', clock, join(REPO_ROOT, 'bin', 'research-vault.mjs'),
+    'capture', '--vault', dir, '--batch', plan], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ['first', 'second']) {
+    const { data } = readEntry(join(dir, 'questions', `2026-06-12-${name}.md`));
+    assert.deepEqual([data.created, data.verifications[0].date], ['2026-06-12', '2026-06-12']);
+  }
+  const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2026-06-12');
+  assert.equal(readFileSync(reads, 'utf8'), '1');
 });
