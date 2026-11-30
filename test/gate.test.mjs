@@ -12,12 +12,12 @@ import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
 import { missingGates } from '../hooks/stop-gate.mjs';
 import { run as gateRun } from '../bin/commands/gate.mjs';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
-import { missingEvidence, stagedGates } from '../bin/lib/gate.mjs';
+import { missingEvidence, stagedGates } from '../bin/lib/gate.ts';
 import {
   unitHashes, changedUnits, mdUnits,
   LEDGER_FILENAME, contentHash, ledgerKey, recordVerdict, gateStatus, reviewerHash,
   evidenceFor, renderEvidence, findWorkspaces, gatedFiles, referencedImages, taskFile,
-} from '../bin/lib/gate.mjs';
+} from '../bin/lib/gate.ts';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gate');
 
@@ -532,7 +532,7 @@ test('a Markdown table row is its own unit keyed by its first cell, and gate evi
 // Exact unit bytes are a persisted ledger contract: changing these hashes reopens previously reviewed units.
 // To print these pins, save the following as /tmp/rv-unit-pins.mjs and run from the repo: node /tmp/rv-unit-pins.mjs
 // import { readFileSync } from 'node:fs';
-// const { unitHashes } = await import(process.cwd() + '/bin/lib/gate.mjs');
+// const { unitHashes } = await import(process.cwd() + '/bin/lib/gate.ts');
 // console.log(unitHashes(readFileSync('test/fixtures/teach/lessons/0001-good.html')));
 // console.log(unitHashes('# A\n\ntext\n\n## B\n\n| k | v |\n|---|---|\n| x | y |\n', null, 'a.md'));
 test('unitHashes over the shared parseBlocks keeps the hashes ledger rows were keyed to (spec 13)', () => {
@@ -580,7 +580,7 @@ test('a Markdown draft is cut into its own sections whatever data-block HTML it 
 
 // ---- code links (spec 15 D4) ----
 import { codeRepo, LUA_A } from './helpers.mjs';
-import { codeLang } from '../bin/lib/gate.mjs';
+import { codeLang } from '../bin/lib/gate.ts';
 import { LANGS } from '../bin/lib/codelinks.ts';
 import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
@@ -1244,7 +1244,7 @@ test('R10 shipped exemption and passed old copies survive plugin upgrades', asyn
   const assets = join(plugin, 'skills', 'research-teach', 'assets');
   cpSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'research-teach', 'assets'), assets, { recursive: true });
   writeFileSync(join(plugin, 'package.json'), '{"type":"module"}');
-  const { changedUnits: pending, recordVerdict: record } = await import(join(plugin, 'bin', 'lib', 'gate.mjs'));
+  const { changedUnits: pending, recordVerdict: record } = await import(join(plugin, 'bin', 'lib', 'gate.ts'));
   const ws = join(root, 'workspace');
   mkdirSync(join(ws, 'assets'), { recursive: true });
   writeFileSync(join(ws, 'MISSION.md'), '# Mission');

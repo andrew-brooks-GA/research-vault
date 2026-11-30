@@ -12,7 +12,7 @@ import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.mjs';
+import { recordVerdict } from '../bin/lib/gate.ts';
 import { createServer, exportWorkspace } from '../bin/lib/teach.mjs';
 import { readBrand, withBrand, BRAND_TOKENS } from '../bin/lib/brand.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';

@@ -7,7 +7,7 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { extractText } from './extract.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.mjs';
+import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { RUN_KEY } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';

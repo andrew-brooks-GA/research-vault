@@ -16,7 +16,7 @@ import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
-import { gatedFiles, ledgerKey } from '../bin/lib/gate.mjs';
+import { gatedFiles, ledgerKey } from '../bin/lib/gate.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../bin/lib/codelinks.ts';
 import { screenText } from '../bin/lib/screen.ts';
 

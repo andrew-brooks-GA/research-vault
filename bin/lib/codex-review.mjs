@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { PACKAGE_ROOT } from './host-install.ts';
 import { resolveVault } from './resolve.ts';
-import { ledgerRoot, evidenceFor, renderEvidence, changedUnits, referencedImages, codeLang, ledgerKey } from './gate.mjs';
+import { ledgerRoot, evidenceFor, renderEvidence, changedUnits, referencedImages, codeLang, ledgerKey } from './gate.ts';
 import { checkCitations, extractCitations } from './citations.ts';
 import { buildManifest } from './manifest.ts';
 import { readVersions, extractCodeLinks, checkCodeLinks } from './codelinks.ts';

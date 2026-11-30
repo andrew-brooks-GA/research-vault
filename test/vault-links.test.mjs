@@ -9,7 +9,7 @@ import { fixVault, lintVault } from '../bin/lib/lintrules.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
-import { LEDGER_FILENAME } from '../bin/lib/gate.mjs';
+import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
 import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
 import { USAGE_LOG } from '../bin/lib/usagelog.ts';
 import { put, testEnv, tmpVault } from './helpers.mjs';

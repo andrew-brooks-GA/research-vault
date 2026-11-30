@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import { spawnSync } from 'node:child_process';
 import { tmpVault, testEnv } from './helpers.mjs';
-import { VERDICTS, renderEvidence } from '../bin/lib/gate.mjs';
+import { VERDICTS, renderEvidence } from '../bin/lib/gate.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = join(ROOT, 'test', 'fixtures', 'gate');

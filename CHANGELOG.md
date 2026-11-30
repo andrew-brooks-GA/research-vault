@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/gate.mjs` becomes `bin/lib/gate.ts`, with types only; its nine importers, the dependency rows, the tests and one line of `docs/RELIABILITY.md` name the new path.
 - **Fixed (finding R-33):** a line of the claims ledger (`.research-vault-ledger.jsonl`) whose value is not a JSON object is skipped, as a line that is not JSON is. A line `null` stopped `gate status`, `gate changed` and `gate staged` with an engine error for every file of the repository. **Changed (finding R-40):** `recordVerdict`, `evidenceFor`, `missingEvidence` and `stagedGates` of `bin/lib/gate.mjs` take an optional `now` and read the clock once when none is given. Lines are rewritten so that the file converts to TypeScript with types only; which rows count as a passing verdict does not change.
 - **Changed (spec 56, stage 6):** `bin/commands/check.mjs` becomes `bin/commands/check.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/refresh.mjs` becomes `bin/commands/refresh.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.

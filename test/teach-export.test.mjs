@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.mjs';
+import { recordVerdict } from '../bin/lib/gate.ts';
 import { lessonIndex, serveFile, navHtml, extractCites, MENTION_RE, exportWorkspace } from '../bin/lib/teach.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { createHash } from 'node:crypto';

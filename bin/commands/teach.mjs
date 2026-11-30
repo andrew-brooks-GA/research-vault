@@ -14,7 +14,7 @@ import { LESSON_ID_RE, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml } from '../lib/escape.ts';
 import { readRequirements, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.mjs';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { hasVerdict } from '../lib/gate.mjs';
+import { hasVerdict } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.mjs';

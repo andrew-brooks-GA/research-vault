@@ -7,7 +7,7 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { extractText } from './extract.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.mjs';
+import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { sha256Tagged } from './hash.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

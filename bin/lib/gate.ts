@@ -3,6 +3,7 @@
 // from what it cites, and finds the files the gate covers. A code file the binding's
 // code.globs name is keyed by linked symbol (spec 15); everything else as before.
 import { readFileSync, appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { join, resolve, relative, dirname, extname, basename, isAbsolute, matchesGlob, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkCitations, extractCitations } from './citations.ts';
@@ -12,6 +13,7 @@ import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
 import { SKIP_DIRS, expandFiles } from './files.ts';
 import { runGit } from './git.ts';
+import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
@@ -21,33 +23,78 @@ import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
+type LedgerRow = Record<string, unknown>;
+type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
+type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined };
+type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
+type GateConfig = {
+  vault?: ProjectConfig['vault'];
+  gates?: { globs?: readonly string[] | null | undefined } | null | undefined;
+  code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages'>> | null;
+};
+type CodeLanguage = ReturnType<typeof langFor>;
+type UnitStart = { unit: string; start: number };
+type MarkdownUnit = UnitStart & { end: number; row?: true };
+type UnitHashes = Record<string, string>;
+type RemovedSpan = { start: number; end: number; replacement: string };
+type ImageRef = { shipped: boolean; src: string; markup: string; path: string; file: string; ok: boolean; body: Buffer | null };
+type DraftState = { sha256: string; units: UnitHashes; reviewHash: string };
+type RecordedVerdict = Omit<DraftState, 'reviewHash'> & {
+  ts: string; event: 'claims'; file: string; verdict: unknown; reviewer?: string; note?: unknown; manual?: true;
+};
+type GateStatus = { file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true };
+type StagedGate = Pick<GateStatus, 'file' | 'verdict' | 'reviewerChanged'> & { missing?: number; differs?: string[] };
+type Manifest = ReturnType<typeof buildManifest>;
+type ManifestEntry = Manifest['entries'][number];
+type ManifestCache = { manifest?: Manifest | null | undefined };
+type Citation = ReturnType<typeof extractCitations>[number];
+type EvidenceOptions = {
+  extra?: readonly string[] | undefined;
+  code?: { lang: CodeLanguage; versions: Parameters<typeof checkCodeLinks>[3] } | null | undefined;
+  changed?: readonly string[] | null | undefined;
+  now?: Date | undefined;
+};
+type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean };
+type EvidenceImage = { path: string; sha256: string };
+type Evidence = {
+  entries: EvidenceEntry[];
+  uncovered: Citation[];
+  units?: (MarkdownUnit & { status: string })[];
+  images?: EvidenceImage[];
+};
+type RenderEvidenceInput = {
+  entries: readonly { id: unknown; type: unknown; status: unknown; stale: unknown; noBody: unknown }[];
+  uncovered: readonly { value: unknown; type?: unknown }[];
+  images?: readonly EvidenceImage[] | undefined;
+};
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export const LEDGER_FILENAME = '.research-vault-ledger.jsonl';
-export const VERDICTS = ['PASS', 'FAIL-as-sent', 'MERIT'];
+export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
+export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
 const SATISFIES = new Set(['PASS', 'MERIT']);
 const REVIEWER_FILE = join(REPO_ROOT, 'agents', 'claims-reviewer.md');
 
 // The reviewer is the agent file: its frontmatter pins the model and effort, its body is the
 // procedure. Its hash goes into every row (spec 18 D3); null when the file is not shipped.
-export function reviewerHash() { return existsSync(REVIEWER_FILE) ? contentHash(readFileSync(REVIEWER_FILE)) : null; }
+export function reviewerHash(): string | null { return existsSync(REVIEWER_FILE) ? contentHash(readFileSync(REVIEWER_FILE)) : null; }
 
-const passing = (verdict) => typeof verdict === 'string' && SATISFIES.has(verdict);
+const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
 // A row counts for a file while its verdict passes and the reviewer that gave it is the one
 // installed; a row written before the reviewer field keeps standing.
-const counts = (r, file, reviewer) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
+const counts = (r: LedgerRow, file: string, reviewer: string | null) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
-export function contentHash(data) { return sha256Hex(data); }
+export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
 
 // The ledger root for a file: the repo bound above it, else the vault when the file is inside it, else null.
-export function ledgerRoot(abs, vaultPath, opts) {
+export function ledgerRoot(abs: string, vaultPath: string, opts?: ConfigReadOptions): string | null {
   if (compareContainment(vaultPath, abs, undefined, null)) assertInsideVault(vaultPath, abs);
   const cfg = findProjectConfig(dirname(abs), opts);
   return cfg ? dirname(cfg.path) : isInsideVault(vaultPath, abs) ? resolve(vaultPath) : null;
 }
 
-export function ledgerKey(repoRoot, filePath) {
+export function ledgerKey(repoRoot: string, filePath: string): string {
   return relative(resolve(repoRoot), resolve(repoRoot, filePath)).replace(/\\/g, '/');
 }
 
@@ -57,15 +104,15 @@ export function ledgerKey(repoRoot, filePath) {
 // Each data row of a table (the `|` lines after a `|---|` separator) is its own unit,
 // `sec:<slug>/<first-cell slug>` with `row: true`, listed after its section, so a one-row edit reopens
 // that row only; the header and separator stay in the section.
-export const HEADING_RE = /^#{1,6}\s+(.+?)\s*#*\s*$/;
-export const TABLE_SEP_RE = /^\s*\|[\s:|-]*-[\s:|-]*$/;
-const slugOf = (s) => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'untitled';
-export function mdUnits(text) {
+export const HEADING_RE: RegExp = /^#{1,6}\s+(.+?)\s*#*\s*$/;
+export const TABLE_SEP_RE: RegExp = /^\s*\|[\s:|-]*-[\s:|-]*$/;
+const slugOf = (s: string) => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'untitled';
+export function mdUnits(text: string): MarkdownUnit[] {
   const lines = text.split(/\r?\n/);
-  const out = [];
-  let fence = false, table = false, cur = null, rows = [];
-  const uniq = (name) => { while (out.some((u) => u.unit === name) || rows.some((u) => u.unit === name)) name += '#'; return name; };
-  const close = (end) => {
+  const out: MarkdownUnit[] = [];
+  let fence = false, table = false, cur: UnitStart | null = null, rows: MarkdownUnit[] = [];
+  const uniq = (name: string) => { while (out.some((u: MarkdownUnit) => u.unit === name) || rows.some((u: MarkdownUnit) => u.unit === name)) name += '#'; return name; };
+  const close = (end: number) => {
     // Trailing blank lines belong to no section.
     while (cur && end >= cur.start) {
       const line = lines[end - 1];
@@ -77,7 +124,7 @@ export function mdUnits(text) {
     out.push(...rows);
     cur = null; rows = [];
   };
-  lines.forEach((line, i) => {
+  lines.forEach((line: string, i: number) => {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     const m = !fence && HEADING_RE.exec(line);
     if (!m) {
@@ -98,7 +145,7 @@ export function mdUnits(text) {
     cur = { unit: uniq(`sec:${slugOf(heading)}`), start: i + 1 };
   });
   close(lines.length);
-  return out.some((u) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
+  return out.some((u: MarkdownUnit) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
 }
 
 // Block pages cover every raw text position: each removed span is hashed by its unit;
@@ -117,30 +164,30 @@ export function mdUnits(text) {
 // With a language, one `sym:<name>` unit per linked declaration; a Markdown draft without data-block
 // elements is one unit per heading section and per table row (mdUnits); anything else, or a code file without an
 // attached link, is one unit, "all". A page whose path ends in .md is never cut as a lesson (pageBlocks).
-export function unitHashes(content, lang = null, page = null) {
+export function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
   const html = typeof content === 'string' ? content : content.toString('utf8');
   if (lang) {
     const code = codeUnitHashes(html, lang);
     if (Object.keys(code).length) return code;
   }
-  const units = {};
+  const units: UnitHashes = {};
   const blocks = pageBlocks(html, page);
   if (!blocks.size) {
     const lines = html.split(/\r?\n/);
     const md = mdUnits(html);
-    const rowLines = new Set(md.filter((u) => u.row).map((u) => u.start));
+    const rowLines = new Set(md.filter((u: MarkdownUnit) => u.row).map((u: MarkdownUnit) => u.start));
     // A section hashes without its table rows, so a row edit leaves the section's hash as it was.
-    for (const u of md) units[u.unit] = contentHash(lines.slice(u.start - 1, u.end).filter((_, k) => u.row || !rowLines.has(u.start + k)).join('\n'));
+    for (const u of md) units[u.unit] = contentHash(lines.slice(u.start - 1, u.end).filter((_: string, k: number) => u.row || !rowLines.has(u.start + k)).join('\n'));
     return Object.keys(units).length ? units : { all: contentHash(html) };
   }
   const task = page && taskFile(page);
   const spans = blockSpans(html);
-  const names = new Set(spans.map((b) => b.name));
-  const seen = new Set();
-  const removed = [];
+  const names = new Set(spans.map((b: ReturnType<typeof blockSpans>[number]) => b.name));
+  const seen = new Set<string>();
+  const removed: RemovedSpan[] = [];
   // Reserve real names before assigning suffixes: note#2 can itself be a real name.
   // rest is the residual; __proto__ cannot be assigned as an own property of units.
-  const unique = (base, repeated = false) => {
+  const unique = (base: string, repeated: boolean = false) => {
     let name = repeated ? base + '#2' : base, n = repeated ? 3 : 2;
     while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + n++;
     return name;
@@ -148,10 +195,10 @@ export function unitHashes(content, lang = null, page = null) {
   for (const { name, html: inner, start, end } of spans) {
     const repeated = seen.has(name);
     seen.add(name);
-    const cover = (a, b, replacement = '\0') => removed.push({ start: a, end: b, replacement });
+    const cover = (a: number, b: number, replacement: string = '\0') => removed.push({ start: a, end: b, replacement });
     if (name === 'fact' && !repeated) {
       const paragraphs = [...inner.matchAll(/<p\b[^>]*>[\s\S]*?<\/p>/gi)];
-      paragraphs.forEach((pm, i) => {
+      paragraphs.forEach((pm: RegExpExecArray, i: number) => {
         units[unique(`fact:${i}`)] = contentHash(pm[0]);
         cover(start + pm.index, start + pm.index + pm[0].length);
       });
@@ -162,7 +209,7 @@ export function unitHashes(content, lang = null, page = null) {
       let quiz = null;
       try { quiz = parseJson(scriptText ?? 'null'); } catch { /* the whole block is a unit */ }
       if (script && scriptText !== undefined && isRecord(quiz) && Array.isArray(quiz.items)) {
-        quiz.items.forEach((it, i) => { units[unique(`quiz:${i}`)] = contentHash(JSON.stringify(it)); });
+        quiz.items.forEach((it: unknown, i: number) => { units[unique(`quiz:${i}`)] = contentHash(JSON.stringify(it)); });
         const offset = start + script.index + script[0].indexOf('>') + 1;
         cover(offset, offset + scriptText.length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
       } else { units[unique(name)] = contentHash(inner); cover(start, end); }
@@ -175,7 +222,7 @@ export function unitHashes(content, lang = null, page = null) {
   // Only remove spans whose raw bytes were hashed (or canonical quiz text). Merge overlaps
   // from nested blocks; an enclosing raw unit already covers anything it contains.
   let rest = '', offset = 0;
-  for (const span of removed.sort((a, b) => a.start - b.start || b.end - a.end)) {
+  for (const span of removed.sort((a: RemovedSpan, b: RemovedSpan) => a.start - b.start || b.end - a.end)) {
     if (span.start < offset) continue;
     rest += html.slice(offset, span.start) + span.replacement;
     offset = span.end;
@@ -195,10 +242,10 @@ export function unitHashes(content, lang = null, page = null) {
 }
 
 // A page's data-block elements, none for a Markdown file: what it quotes in a code span or fence is not its own block.
-const pageBlocks = (text, page) => (page && extname(page) === '.md' ? new Map() : parseBlocks(text));
+const pageBlocks = (text: string, page: string | null) => (page && extname(page) === '.md' ? new Map<string, unknown>() : parseBlocks(text));
 
 // The workspace is the nearest directory above the page that holds MISSION.md, else the page's grandparent.
-function workspaceOf(page) {
+function workspaceOf(page: string) {
   for (let d = dirname(page); dirname(d) !== d; d = dirname(d)) if (existsSync(join(d, 'MISSION.md'))) return d;
   return dirname(dirname(page));
 }
@@ -209,17 +256,17 @@ const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp']);
 // Each <img> of the page that has a src (a tag named in prose has none): its src, its figure markup, and
 // imageTarget's workspace-relative path with the bytes read from disk (body null when the target is no image file).
 // Scripts use the same resolution and containment, without the image extension filter; URLs are excluded before resolution.
-function imageRefs(html, page, { bytes = true, scripts = false } = {}) {
+function imageRefs(html: string, page: string, { bytes = true, scripts = false }: { bytes?: boolean; scripts?: boolean } = {}): ImageRef[] {
   const abs = resolve(page);
   const ws = workspaceOf(abs);
   const figs = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)];
-  const refs = [];
+  const refs: ImageRef[] = [];
   for (const m of html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)) {
     const attrs = m[1];
     if (attrs === undefined) throw new Error('imageRefs: expected tag attributes');
     const src = imgAttr(attrs, 'src');
     if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
-    const fig = figs.find((f) => f.index < m.index && m.index < f.index + f[0].length);
+    const fig = figs.find((f: RegExpExecArray) => f.index < m.index && m.index < f.index + f[0].length);
     const t = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
     if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(t.path.replace(/\/.*/s, '')))) continue;
     const file = join(ws, t.path);
@@ -237,30 +284,30 @@ function imageRefs(html, page, { bytes = true, scripts = false } = {}) {
 }
 
 // Path identity prevents passed bytes from another script satisfying this unit.
-function scriptHash(script) {
+function scriptHash(script: Pick<ImageRef, 'path' | 'body'>) {
   return contentHash(Buffer.concat([Buffer.from(`script\0${script.path}\0${script.body === null ? 'missing' : 'file'}\0`), script.body ?? Buffer.alloc(0)]));
 }
 
-export function referencedScripts(page) {
+export function referencedScripts(page: string): string[] {
   if (extname(page) !== '.html') return [];
-  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false, scripts: true }).filter((s) => s.ok).map((s) => s.file); } catch { return []; }
+  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false, scripts: true }).filter((s: ImageRef) => s.ok).map((s: ImageRef) => s.file); } catch { return []; }
 }
 
 // The existing image files a lesson or reference page references, as absolute paths; none for a page that cannot be read.
 // Existence only: no image bytes are read.
-export function referencedImages(page) {
+export function referencedImages(page: string): string[] {
   if (extname(page) !== '.html') return [];
-  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false }).filter((i) => i.ok).map((i) => i.file); } catch { return []; }
+  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false }).filter((i: ImageRef) => i.ok).map((i: ImageRef) => i.file); } catch { return []; }
 }
 
 // Issue 79 D9: a lesson page's evidence/NNNN/requirements.json as an absolute path when the file exists, else null.
-export function taskFile(page) {
+export function taskFile(page: string): string | null {
   const file = taskPath(page);
   return file && existsSync(file) ? file : null;
 }
 
 // The requirements file path a lesson page's step unit reads, present or not; null for a page that has none.
-function taskPath(page) {
+function taskPath(page: string): string | null {
   const abs = resolve(page);
   const nnnn = /^(\d{4})-.*\.html$/.exec(basename(abs))?.[1];
   if (!nnnn || basename(dirname(abs)) !== 'lessons') return null;
@@ -271,15 +318,15 @@ function taskPath(page) {
 
 // The files beside a page whose bytes or absence its verdict reads, present or not: the images under the folders
 // imageTarget serves, the local scripts, and the requirements file. None for a page with no data-block (unitHashes).
-function pageDeps(html, page) {
+function pageDeps(html: string, page: string) {
   if (!pageBlocks(html, page).size) return [];
-  const images = imageRefs(html, page, { bytes: false }).filter((i) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.replace(/\/.*/s, '')));
-  return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((r) => r.file).concat(taskPath(page) ?? []);
+  const images = imageRefs(html, page, { bytes: false }).filter((i: ImageRef) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.replace(/\/.*/s, '')));
+  return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((r: ImageRef) => r.file).concat(taskPath(page) ?? []);
 }
 
 // The binding of this repo root and the language of a code.globs file under it, else null. A
 // binding found above the root belongs to another repo and is not read.
-export function codeLang(repoRoot, filePath, opts) {
+export function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null): { cfg: ProjectConfig | null; lang: CodeLanguage } | null {
   const hit = loadProjectConfig(resolve(repoRoot), { ...opts, schema: loadSchema(REPO_ROOT) });
   const cfg = hit && dirname(hit.path) === resolve(repoRoot) ? hit.config : null;
   const abs = resolve(repoRoot, filePath);
@@ -287,11 +334,11 @@ export function codeLang(repoRoot, filePath, opts) {
   return codeFiles(cfg, repoRoot).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
 }
 
-function ledgerRows(repoRoot) {
+function ledgerRows(repoRoot: string): LedgerRow[] {
   const ledger = join(repoRoot, LEDGER_FILENAME);
   assertInsideVault(repoRoot, ledger);
   return existsSync(ledger)
-    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((l) => {
+    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((l: string) => {
       try {
         const row = parseJson(l);
         return isRecord(row) ? [row] : [];
@@ -301,28 +348,28 @@ function ledgerRows(repoRoot) {
 
 // Units of the draft's current content that no PASS or MERIT row for this file has covered,
 // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
-export function changedUnits(repoRoot, filePath, opts) {
+export function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
   const file = ledgerKey(repoRoot, filePath);
   const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
   const units = unitHashes(content, codeLang(repoRoot, filePath, opts)?.lang, resolve(repoRoot, filePath));
-  const covered = new Set();
+  const covered = new Set<unknown>();
   const reviewer = reviewerHash();
   for (const r of ledgerRows(repoRoot)) {
     if (!counts(r, file, reviewer)) continue;
     const hashes = r.units;
     // Array values can also cover a hash. A string's enumerable values are single characters.
     if (isRecord(hashes) || Array.isArray(hashes)) {
-      for (const h of Object.values(hashes)) covered.add(h);
+      for (const h of Object.values<unknown>(hashes)) covered.add(h);
     }
   }
-  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((s) => s.shipped).map(scriptHash));
-  return Object.entries(units).filter(([id, h]) => !covered.has(h) && !(id.startsWith('script:') && shipped.has(h))).map(([id]) => id);
+  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((s: ImageRef) => s.shipped).map(scriptHash));
+  return Object.entries(units).filter(([id, h]: [string, string]) => !covered.has(h) && !(id.startsWith('script:') && shipped.has(h))).map(([id]: [string, string]) => id);
 }
 
 // What a claims row stores of the draft and the files beside it (its sha256 and its unit hashes, which hold the
 // images, scripts and requirements file), with `reviewHash`, the SHA-256 over exactly those: `gate evidence` prints
 // it and `gate record --expect` compares it, so a row is refused when anything it would store changed since.
-export function draftState(repoRoot, filePath) {
+export function draftState(repoRoot: string, filePath: string): DraftState {
   const content = readFileSync(resolve(repoRoot, filePath));
   const state = { sha256: contentHash(content), units: unitHashes(content, codeLang(repoRoot, filePath)?.lang, resolve(repoRoot, filePath)) };
   return { ...state, reviewHash: contentHash(JSON.stringify(state)) };
@@ -330,13 +377,13 @@ export function draftState(repoRoot, filePath) {
 
 // `expect` is the review hash `gate evidence` printed: a mismatch throws (code DRAFT_CHANGED, `actual` the current
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
-export function recordVerdict(repoRoot, filePath, verdict, note, expect, now = new Date()) {
+export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date()): RecordedVerdict {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
   const { sha256, units, reviewHash } = draftState(repoRoot, filePath);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
-  const row = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
+  const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
   const reviewer = reviewerHash();
   if (reviewer) row.reviewer = reviewer;
   if (note !== undefined) row.note = note;
@@ -349,31 +396,31 @@ export function recordVerdict(repoRoot, filePath, verdict, note, expect, now = n
 }
 
 // `opts.content` (bytes) is judged in place of the file on disk; files beside it are read from disk.
-export function gateStatus(repoRoot, filePath, opts) {
+export function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
   const file = ledgerKey(repoRoot, filePath);
   const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
   const reviewer = reviewerHash();
-  const hit = rows.findLast((r) => counts(r, file, reviewer) && r.sha256 === sha256);
+  const hit = rows.findLast((r: LedgerRow) => counts(r, file, reviewer) && r.sha256 === sha256);
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
   const hashes = hit?.units;
-  if (hit && !pending.some((u) => u.startsWith('img:') || u.startsWith('script:') || (u === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  if (hit && !pending.some((u: string) => u.startsWith('img:') || u.startsWith('script:') || (u === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
   if (pending.length) {
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
-    const reviewerChanged = rows.some((r) => r.event === 'claims' && r.file === file && passing(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
+    const reviewerChanged = rows.some((r: LedgerRow) => r.event === 'claims' && r.file === file && passing(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }) };
   }
-  const last = rows.findLast((r) => counts(r, file, reviewer) && r.units);
+  const last = rows.findLast((r: LedgerRow) => counts(r, file, reviewer) && r.units);
   return { file, sha256, verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [] };
 }
 
 // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
 // false when no ledger resolves or the file cannot be read. `teach next` and `teach export` ask this.
-export function hasVerdict(file, vaultPath, workspaceDir) {
+export function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null): boolean {
   try {
     const opts = { workspaceDir };
     const root = ledgerRoot(file, vaultPath, opts);
@@ -381,30 +428,30 @@ export function hasVerdict(file, vaultPath, workspaceDir) {
   } catch { return false; }
 }
 
-export const MIN_BODY_CHARS = 200;
-const BODY_TYPES = new Set(['source', 'note']);
+export const MIN_BODY_CHARS: 200 = 200;
+const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
 // Body text after the first `# ` title line, trimmed.
-export function bodyText(body) {
+export function bodyText(body: string): string {
   const lines = body.split('\n');
-  const i = lines.findIndex((l) => l.startsWith('# '));
+  const i = lines.findIndex((l: string) => l.startsWith('# '));
   return lines.slice(i + 1).join('\n').trim();
 }
 
 // A Markdown draft's citations inside the `changed` units' line ranges. A changed row with none takes
 // its section's, from the section's lines outside rows. A changed unit with none, or no changed unit,
 // gives the whole file's: the list is never empty for want of a citation in range.
-function changedCites(text, sections, changed) {
+function changedCites(text: string, sections: readonly MarkdownUnit[], changed: readonly string[] | null) {
   const all = extractCitations(text);
   if (!changed || !sections.length) return all;
   const lines = text.split(/\r?\n/);
-  const rowLines = new Set(sections.filter((u) => u.row).map((u) => u.start));
-  const cut = (u, rows) => extractCitations(lines.slice(u.start - 1, u.end).filter((_, k) => rows || !rowLines.has(u.start + k)).join('\n'));
-  const out = [];
-  for (const u of sections.filter((s) => changed.includes(s.unit))) {
+  const rowLines = new Set(sections.filter((u: MarkdownUnit) => u.row).map((u: MarkdownUnit) => u.start));
+  const cut = (u: MarkdownUnit, rows: boolean) => extractCitations(lines.slice(u.start - 1, u.end).filter((_: string, k: number) => rows || !rowLines.has(u.start + k)).join('\n'));
+  const out: Citation[] = [];
+  for (const u of sections.filter((s: MarkdownUnit) => changed.includes(s.unit))) {
     let c = cut(u, true);
     if (!c.length && u.row) {
-      const section = sections.find((s) => !s.row && s.start <= u.start && u.end <= s.end);
+      const section = sections.find((s: MarkdownUnit) => !s.row && s.start <= u.start && u.end <= s.end);
       if (!section) throw new Error('changedCites: expected a section for the table row');
       c = cut(section, false);
     }
@@ -417,24 +464,24 @@ function changedCites(text, sections, changed) {
 // `code` ({ lang, versions }) marks a code file: its citations are its links, and the result
 // gains `units`, one per linked declaration with its line range and the worst status of its links.
 // `changed` (unit names, from `gate evidence --changed`) narrows a Markdown draft's citations (changedCites).
-export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, changed = null, now = new Date() } = {}) {
+export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], code = null, changed = null, now = new Date() }: EvidenceOptions = {}): Evidence {
   if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
   const manifest = buildManifest(vaultPath, now);
-  const byId = new Map(manifest.entries.map((e) => [e.id, e]));
+  const byId = new Map(manifest.entries.map((e: ManifestEntry) => [e.id, e]));
   const text = readFileSync(draftPath, 'utf8');
   const links = code ? extractCodeLinks(text, code.lang) : null;
   const sections = !code && !pageBlocks(text, draftPath).size ? mdUnits(text) : null;
-  const cites = [...(links ? links.map((l) => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value) => ({ type: 'id', value }))];
+  const cites: Citation[] = [...(links ? links.map((l: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
   const day = now.toISOString().slice(0, 10);
   const schema = loadSchema(REPO_ROOT);
-  const hit = new Map();
-  const uncovered = [];
+  const hit = new Map<string, ManifestEntry>();
+  const uncovered: Citation[] = [];
   for (const r of checkCitations(cites, manifest.entries, schema, day)) {
     if (r.status !== 'uncovered') {
       const entry = byId.get(r.id);
       if (!entry) throw new Error('evidenceFor: expected the cited entry in the manifest');
       hit.set(r.id, entry);
-    } else if (!uncovered.some((u) => u.type === r.type && u.value === r.value)) uncovered.push({ type: r.type, value: r.value });
+    } else if (!uncovered.some((u: Citation) => u.type === r.type && u.value === r.value)) uncovered.push({ type: r.type, value: r.value });
   }
   // The sources behind a listed note (spec 52 point 1). One step: a note named by a note is listed and not followed.
   for (const e of [...hit.values()]) {
@@ -444,21 +491,21 @@ export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, cha
       if (source) hit.set(id, source);
     }
   }
-  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((s) => s.id));
-  const bodies = new Map();
+  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((s: ReturnType<typeof listStale>[number]) => s.id));
+  const bodies = new Map<string, string>();
   for (const abs of walkEntries(vaultPath)) {
     const { id, body } = readEntry(abs);
     if (hit.has(id)) bodies.set(id, bodyText(body));
   }
-  const entries = [...hit.values()].sort((a, b) => a.id.localeCompare(b.id)).map((e) => ({
+  const entries = [...hit.values()].sort((a: ManifestEntry, b: ManifestEntry) => a.id.localeCompare(b.id)).map((e: ManifestEntry) => ({
     id: e.id, type: e.type, status: e.status, stale: stale.has(e.id),
     noBody: BODY_TYPES.has(e.type) && (bodies.get(e.id) ?? '').length < MIN_BODY_CHARS,
   }));
-  const out = { entries, uncovered };
+  const out: Evidence = { entries, uncovered };
   if (code && links) {
     const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
-    out.units = codeUnits(text, code.lang).map((u) => ({
-      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((r, i) => {
+    out.units = codeUnits(text, code.lang).map((u: ReturnType<typeof codeUnits>[number]) => ({
+      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
         const link = links[i];
         if (!link) throw new Error('evidenceFor: expected a link for the code check row');
         return link.declLine === u.declLine;
@@ -466,10 +513,10 @@ export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, cha
     }));
   } else if (sections) {
     // A Markdown draft: one line per heading section, so the reviewer can read only the changed ones.
-    if (sections.length) out.units = sections.map((u) => ({ ...u, status: 'prose' }));
+    if (sections.length) out.units = sections.map((u: MarkdownUnit) => ({ ...u, status: 'prose' }));
   } else {
     // A lesson or reference page: the image files it references that exist, for the reviewer to open.
-    out.images = [...new Map(imageRefs(text, draftPath).flatMap(({ path, body }) => body ? [[path, { path, sha256: contentHash(body) }]] : [])).values()];
+    out.images = [...new Map(imageRefs(text, draftPath).flatMap(({ path, body }: ImageRef): [string, EvidenceImage][] => body ? [[path, { path, sha256: contentHash(body) }]] : [])).values()];
   }
   return out;
 }
@@ -478,9 +525,9 @@ export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, cha
 const DISPLAY_MAX = 4096;
 
 // S-11: screen entry values and uncovered citations, and list images only when screening leaves their paths unchanged.
-export function renderEvidence({ entries, uncovered, images = [] }) {
-  const lines = entries.map((e) =>
-    `${screenText(e.id)} [${[e.type, e.status, e.stale && 'STALE', e.noBody && 'no-body'].filter(Boolean).map((v) => screenText(v)).join(', ')}]`);
+export function renderEvidence({ entries, uncovered, images = [] }: RenderEvidenceInput): string {
+  const lines = entries.map((e: RenderEvidenceInput['entries'][number]) =>
+    `${screenText(e.id)} [${[e.type, e.status, e.stale && 'STALE', e.noBody && 'no-body'].filter(Boolean).map((v: unknown) => screenText(v)).join(', ')}]`);
   for (const u of uncovered) lines.push(`uncovered: ${screenText(u.value, DISPLAY_MAX)}`);
   for (const i of images) {
     if (screenText(i.path, DISPLAY_MAX) === i.path) lines.push(`image: ${i.path} sha256:${i.sha256}`);
@@ -489,13 +536,13 @@ export function renderEvidence({ entries, uncovered, images = [] }) {
 }
 
 // Directories holding MISSION.md, walked from repoRoot; the vault itself is never searched.
-export function findWorkspaces(repoRoot, vaultPath) {
+export function findWorkspaces(repoRoot: string, vaultPath: string): string[] {
   const vault = resolve(vaultPath);
-  const out = [];
-  const walk = (dir) => {
+  const out: string[] = [];
+  const walk = (dir: string) => {
     let dirents;
     try { dirents = readdirSync(dir, { withFileTypes: true }); } catch { return; } // unreadable: skip it
-    if (dirents.some((d) => d.isFile() && d.name === 'MISSION.md')) out.push(dir);
+    if (dirents.some((d: Dirent) => d.isFile() && d.name === 'MISSION.md')) out.push(dir);
     for (const d of dirents) {
       if (!d.isDirectory() || SKIP_DIRS.has(d.name)) continue;
       const sub = join(dir, d.name);
@@ -518,8 +565,10 @@ export function findWorkspaces(repoRoot, vaultPath) {
 // The index is the one git finds from cwd, so a worktree that inherits the binding above it is
 // judged by its own index and the binding's globs matched at its own top; the ledger key stays
 // relative to the bound root, as `gate record` writes it.
-export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new Date()) {
-  function git(args, encoding) {
+export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = repoRoot, now: Date = new Date()): StagedGate[] {
+  function git(args: readonly string[], encoding?: BufferEncoding): string;
+  function git(args: readonly string[], encoding: 'buffer'): Buffer;
+  function git(args: readonly string[], encoding?: NonNullable<GitOptions['encoding']>): string | Buffer {
     try { return runGit(['--literal-pathspecs', ...args], { cwd, timeout: 0, stderr: 'pipe', encoding }); } catch (err) {
       const cmd = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
       const message = isRecord(err) ? err.stderr || err.message : undefined;
@@ -527,13 +576,13 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new 
     }
   }
   const top = git(['rev-parse', '--show-toplevel']).trim();
-  const paths = (out) => out.split('\0').filter(Boolean).map((f) => resolve(top, f));
+  const paths = (out: string) => out.split('\0').filter(Boolean).map((f: string) => resolve(top, f));
   // A submodule (gitlink) holds no file to judge; T is a type change (a link replaced by a file, or the reverse).
   const staged = new Set(paths(git(['diff', '--cached', '--name-only', '--diff-filter=ACMRT', '--ignore-submodules=all', '-z'])));
   // Tracked files whose working copy differs from the index or is gone.
   const dirty = new Set(paths(git(['diff', '--name-only', '--ignore-submodules=all', '-z'])));
-  const blobs = new Map();
-  const blob = (f) => {
+  const blobs = new Map<string, Buffer>();
+  const blob = (f: string) => {
     const cached = blobs.get(f);
     if (cached !== undefined) return cached;
     const bytes = git(['cat-file', '--filters', `:0:${ledgerKey(top, f)}`], 'buffer');
@@ -541,12 +590,12 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new 
     return bytes;
   };
   // The bytes a file is judged by; null for a clean file that cannot be read.
-  const read = (f) => {
+  const read = (f: string) => {
     if (dirty.has(f) || !existsSync(f)) return blob(f);
     try { return readFileSync(f); } catch { return null; }
   };
-  const deps = new Map();
-  const depsOf = (f) => {
+  const deps = new Map<string, string[]>();
+  const depsOf = (f: string) => {
     const cached = deps.get(f);
     if (cached !== undefined) return cached;
     const files = pageDeps(read(f)?.toString('utf8') ?? '', f);
@@ -554,28 +603,28 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new 
     return files;
   };
   const gates = gateRule(top, vaultPath, cfg);
-  const own = [...staged].filter((f) => (dirty.has(f) || !existsSync(f) || statSync(f).isFile()) && gates(f, () => blob(f)));
+  const own = [...staged].filter((f: string) => (dirty.has(f) || !existsSync(f) || statSync(f).isFile()) && gates(f, () => blob(f)));
   // Only an HTML page references an image, a script or a requirements file. A page on disk and clean is gated as
   // gatedFiles finds it; one that differs or is gone, by its index version.
   const others = [...new Set([...gatedFiles(top, vaultPath, cfg), ...dirty])]
-    .filter((f) => !staged.has(f) && extname(f) === '.html' && (!dirty.has(f) || gates(f, () => blob(f))) && depsOf(f).some((d) => staged.has(d)));
+    .filter((f: string) => !staged.has(f) && extname(f) === '.html' && (!dirty.has(f) || gates(f, () => blob(f))) && depsOf(f).some((d: string) => staged.has(d)));
   // A page that is untracked is skipped: nothing of it is committed.
   const untracked = others.length ? paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...others])) : [];
-  const pages = [...own, ...others.filter((f) => !untracked.includes(f))];
+  const pages = [...own, ...others.filter((f: string) => !untracked.includes(f))];
   const all = [...new Set(pages.flatMap(depsOf))];
-  const inside = all.filter((d) => !/^\.\.(\/|$)/.test(ledgerKey(top, d)));
+  const inside = all.filter((d: string) => !/^\.\.(\/|$)/.test(ledgerKey(top, d)));
   // A file outside the repository cannot be staged: it differs when it exists.
-  const differ = new Set(all.filter((d) => !inside.includes(d) && existsSync(d)));
+  const differ = new Set(all.filter((d: string) => !inside.includes(d) && existsSync(d)));
   if (inside.length) {
     for (const f of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(f);
     for (const f of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(f);
   }
-  const cache = {};
-  return pages.map((f) => {
+  const cache: ManifestCache = {};
+  return pages.map((f: string) => {
     const content = read(f) ?? undefined;
     const { file, verdict, reviewerChanged, units } = gateStatus(repoRoot, f, { content });
     const missing = verdict ? 0 : missingEvidence(repoRoot, f, vaultPath, units, cache, content, now);
-    const differs = depsOf(f).filter((d) => differ.has(d)).map((d) => ledgerKey(repoRoot, d));
+    const differs = depsOf(f).filter((d: string) => differ.has(d)).map((d: string) => ledgerKey(repoRoot, d));
     return { file, verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
   });
 }
@@ -583,19 +632,19 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new 
 // Issue 72 item 12: how many ids the changed units of a Markdown file cite that this vault does not hold. A doc gated
 // against another vault cites them, and those units cannot pass here until that evidence is rebuilt. Code files are not
 // counted. `cache` lets a caller build the vault's manifest once for many files; `content` (bytes) stands in for the file.
-export function missingEvidence(repoRoot, filePath, vaultPath, units, cache = {}, content = null, now = new Date()) {
+export function missingEvidence(repoRoot: string, filePath: string, vaultPath: string, units?: readonly string[] | null, cache: ManifestCache = {}, content: Buffer | null = null, now: Date = new Date()): number {
   try {
     const abs = resolve(repoRoot, filePath);
     if (codeLang(repoRoot, abs)) return 0;
     const text = (content ?? readFileSync(abs)).toString('utf8');
     const cites = changedCites(text, !pageBlocks(text, abs).size ? mdUnits(text) : [], units?.length ? units : null);
     const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(REPO_ROOT), now.toISOString().slice(0, 10));
-    return new Set(rows.filter((r) => r.status === 'uncovered' && r.type === 'id').map((r) => r.value)).size;
+    return new Set(rows.filter((r: ReturnType<typeof checkCitations>[number]) => r.status === 'uncovered' && r.type === 'id').map((r: ReturnType<typeof checkCitations>[number]) => r.value)).size;
   } catch { return 0; }
 }
 
 // The files of a teach workspace the gate covers; `teach export` gates exactly these.
-export const WORKSPACE_GATES = ['lessons/*.html', 'reference/*.html', 'README.md'];
+export const WORKSPACE_GATES: readonly string[] = ['lessons/*.html', 'reference/*.html', 'README.md'];
 
 // gatedFiles's rule for one file (absolute, under repoRoot) whose content `read()` returns, read only for a code.globs
 // match: what gate staged applies to the index. A path matches as expandFiles finds it on disk: relative to the root
@@ -603,25 +652,25 @@ export const WORKSPACE_GATES = ['lessons/*.html', 'reference/*.html', 'README.md
 // above it in SKIP_DIRS (expandFiles prunes those folders; a file of such a name it prunes for some patterns only, and
 // it matches here). A pattern with a .. segment matches the absolute path as resolved against the root, so one that
 // leaves the root gates nothing under it. On Node 26, path.matchesGlob and fs.globSync agree on * and **, which pass no dot name.
-function gateRule(repoRoot, vaultPath, cfg) {
+function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
   const workspaces = findWorkspaces(repoRoot, vaultPath);
-  const slash = (p) => p.split(sep).join('/');
-  const match = (root, file, globs) => {
+  const slash = (p: string) => p.split(sep).join('/');
+  const match = (root: string, file: string, globs: readonly string[]) => {
     const rel = slash(relative(root, file));
-    if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((d) => SKIP_DIRS.has(d))) return false;
-    return globs.some((g) => (g.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, g)))
+    if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((d: string) => SKIP_DIRS.has(d))) return false;
+    return globs.some((g: string) => (g.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, g)))
       : isAbsolute(g) ? matchesGlob(file, g) : matchesGlob(rel, g.replace(/^(\.\/)+/, ''))));
   };
-  return (file, read) => workspaces.some((ws) => match(ws, file, WORKSPACE_GATES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
-    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((l) => l.symbol));
+  return (file: string, read: () => Buffer) => workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
+    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((l: ReturnType<typeof extractCodeLinks>[number]) => l.symbol));
 }
 
-export function gatedFiles(repoRoot, vaultPath, cfg) {
-  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws) => expandFiles(WORKSPACE_GATES, ws));
+export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
+  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATES, ws));
   const globs = cfg?.gates?.globs ?? [];
   if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)));
   for (const f of codeFiles(cfg, repoRoot)) {
-    if (extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg)).some((l) => l.symbol)) files.push(f);
+    if (extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg)).some((l: ReturnType<typeof extractCodeLinks>[number]) => l.symbol)) files.push(f);
   }
   return [...new Set(files)];
 }
