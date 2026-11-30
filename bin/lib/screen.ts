@@ -2,8 +2,8 @@
 // (the pre-web hook, the text output of `search`, its semantic refusal, compiled index rows,
 // `related --format mermaid`, `verify --quotes` and
 // `--stale`, `check`, `capture`'s blocklist refusal and text lines, lint's messages and print lines, `manifest
-// --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate evidence`, `refresh`,
-// the CLI's top-level error lines,
+// --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate` and the Codex
+// review prompt, `refresh`, the CLI's top-level error lines,
 // the evidence packet's excerpt heading and the post-edit hook's code-row reason), so a value
 // cannot forge a line of its own or hide text.
 // JSON output is not screened: it is data, and JSON.stringify escapes it.
@@ -34,4 +34,16 @@ export function screenText(value: unknown, max: number = SCREEN_MAX): ScreenedLi
   const result = chars.length > max ? chars.slice(0, max - 1).join('').trimEnd() + '\u2026' : s;
   if (!isScreenedLine(result)) throw new Error('screenText: expected a screened line');
   return result;
+}
+
+const NAME_DISPLAY_MAX = 4096;
+const SCREENED_NAME_MARKER = ' [name screened]';
+
+export function isPlainName(name: string): boolean {
+  return !name.includes(', ') && !name.includes(SCREENED_NAME_MARKER) && !/[^\S ]/u.test(name)
+    && screenText(name, NAME_DISPLAY_MAX) === name;
+}
+
+export function screenName(name: string): string {
+  return isPlainName(name) ? name : JSON.stringify(screenText(name, NAME_DISPLAY_MAX)) + SCREENED_NAME_MARKER;
 }

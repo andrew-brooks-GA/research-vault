@@ -1,6 +1,61 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { screenText } from '../bin/lib/screen.ts';
+import { isPlainName, screenName, screenText } from '../bin/lib/screen.ts';
+
+for (const [description, name, plain] of [
+  ['accepts an ordinary name', 'docs/a b.md', true],
+  ['rejects a name changed by screening', 'top\u200bic', false],
+  ['rejects the list separator', 'topic, second', false],
+  ['rejects the marker text', 'topic [name screened]', false],
+  ['rejects a no-break space', 'topic,\u00a0second', false],
+  ['rejects an ideographic space', 'topic,\u3000second', false],
+]) {
+  test(`isPlainName ${description}`, () => assert.equal(isPlainName(name), plain));
+}
+
+test('screenName keeps an ordinary name without a marker', () => {
+  assert.equal(screenName('docs/a b.md'), 'docs/a b.md');
+});
+
+test('screenName marks a name changed by screening on one line', () => {
+  assert.equal(screenName('docs/a\nb\u200bc.md'), '"docs/a bc.md" [name screened]');
+});
+
+test('screenName keeps a name longer than the default text limit', () => {
+  assert.equal(screenName('x'.repeat(301) + '.md'), 'x'.repeat(301) + '.md');
+});
+
+test('screenName cuts a name past 4096 code points and marks it', () => {
+  assert.equal(screenName('\u{1F600}'.repeat(4097)), '"' + '\u{1F600}'.repeat(4095) + '\u2026" [name screened]');
+});
+
+test('screenName distinguishes a screened name from a literal name that matched its old display', () => {
+  const screened = screenName('topic\u200b');
+  const literal = screenName('topic [name screened]');
+  assert.notEqual(screened, literal);
+  assert.equal(screened, '"topic" [name screened]');
+  assert.equal(literal, '"topic [name screened]" [name screened]');
+});
+
+test('screenName quotes the list separator formed by removing a hidden character', () => {
+  assert.equal(screenName('topic,\u200b second'), '"topic, second" [name screened]');
+});
+
+test('screenName quotes and marks an unchanged name containing a list separator', () => {
+  assert.equal(screenName('notes, part 2.md'), '"notes, part 2.md" [name screened]');
+});
+
+test('screenName quotes and marks a name with a comma and a no-break space', () => {
+  assert.equal(screenName('topic,\u00a0second'), '"topic,\u00a0second" [name screened]');
+});
+
+test('screenName quotes and marks an unchanged name containing the marker', () => {
+  assert.equal(screenName('topic [name screened] appendix'), '"topic [name screened] appendix" [name screened]');
+});
+
+test('screenName escapes a double quote inside a marked name', () => {
+  assert.equal(screenName('to"pic\u200b'), '"to\\"pic" [name screened]');
+});
 
 // S-11: each input with the line it must become; expected values are written out, never computed.
 const rows = (list) => { for (const [input, max, want] of list) assert.equal(screenText(input, max), want, JSON.stringify(input)); };

@@ -19,7 +19,7 @@ import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInsideVault } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
-import { screenText } from './screen.ts';
+import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
@@ -349,11 +349,14 @@ function ledgerRows(repoRoot: string): LedgerRow[] {
 // Units of the draft's current content that no PASS or MERIT row for this file has covered,
 // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
 export function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
-  const file = ledgerKey(repoRoot, filePath);
   const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
   const units = unitHashes(content, codeLang(repoRoot, filePath, opts)?.lang, resolve(repoRoot, filePath));
+  return pendingUnitNames(repoRoot, filePath, content, units);
+}
+
+function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, units: UnitHashes, reviewer: string | null = reviewerHash()): string[] {
+  const file = ledgerKey(repoRoot, filePath);
   const covered = new Set<unknown>();
-  const reviewer = reviewerHash();
   for (const r of ledgerRows(repoRoot)) {
     if (!counts(r, file, reviewer)) continue;
     const hashes = r.units;
@@ -370,7 +373,10 @@ export function changedUnits(repoRoot: string, filePath: string, opts?: GateOpti
 // images, scripts and requirements file), with `reviewHash`, the SHA-256 over exactly those: `gate evidence` prints
 // it and `gate record --expect` compares it, so a row is refused when anything it would store changed since.
 export function draftState(repoRoot: string, filePath: string): DraftState {
-  const content = readFileSync(resolve(repoRoot, filePath));
+  return draftStateFor(repoRoot, filePath, readFileSync(resolve(repoRoot, filePath)));
+}
+
+function draftStateFor(repoRoot: string, filePath: string, content: Buffer): DraftState {
   const state = { sha256: contentHash(content), units: unitHashes(content, codeLang(repoRoot, filePath)?.lang, resolve(repoRoot, filePath)) };
   return { ...state, reviewHash: contentHash(JSON.stringify(state)) };
 }
@@ -379,12 +385,19 @@ export function draftState(repoRoot: string, filePath: string): DraftState {
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
 export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date()): RecordedVerdict {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
-  const { sha256, units, reviewHash } = draftState(repoRoot, filePath);
+  const content = readFileSync(resolve(repoRoot, filePath));
+  const { sha256, units, reviewHash } = draftStateFor(repoRoot, filePath, content);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
-  const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
   const reviewer = reviewerHash();
+  if (passing(verdict) && Object.keys(units).some((unit) => !isPlainName(unit))) {
+    const marked = pendingUnitNames(repoRoot, filePath, content, units, reviewer).filter((unit) => !isPlainName(unit));
+    if (marked.length) {
+      throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
+    }
+  }
+  const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
   if (reviewer) row.reviewer = reviewer;
   if (note !== undefined) row.note = note;
   if (expect === undefined) row.manual = true;
@@ -533,6 +546,12 @@ export function renderEvidence({ entries, uncovered, images = [] }: RenderEviden
     if (screenText(i.path, DISPLAY_MAX) === i.path) lines.push(`image: ${i.path} sha256:${i.sha256}`);
   }
   return lines.length ? lines.join('\n') + '\n' : '';
+}
+
+export function renderChangedUnits(repoRoot: string, filePath: string, changed: readonly string[], units?: Evidence['units']): string {
+  let out = `changed units: ${changed.map(screenName).join(', ') || 'none'}\n`;
+  for (const u of units ?? []) if (changed.includes(u.unit)) out += `unit ${screenName(u.unit)} ${screenName(ledgerKey(repoRoot, filePath))}:${u.start}-${u.end} ${screenText(u.status, DISPLAY_MAX)}\n`;
+  return out;
 }
 
 // Directories holding MISSION.md, walked from repoRoot; the vault itself is never searched.

@@ -46,6 +46,39 @@ test('gate staged with no binding reports nothing gated, with or without --check
   }
 });
 
+test('gate staged refuses an unreviewed filename that could print a forged PASS line', { skip: process.platform === 'win32' ? 'requires a filename with a line feed and a colon' : false }, (t) => {
+  const { root, git, cli } = repo(t);
+  mkdirSync(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}');
+  const file = 'a\nvictim.md: PASS\nz.md';
+  writeFileSync(join(root, file), 'Unreviewed.\n');
+  writeFileSync(join(root, 'victim.md'), 'Also unreviewed.\n');
+  git('update-index', '--add', '--', file, 'victim.md');
+  const index = git('ls-files', '-s', '-z');
+  const result = cli('--check', '--vault', join(root, 'research'));
+  assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+  assert.doesNotMatch(result.stdout, /^victim\.md: PASS$/m);
+  assert.equal(result.stdout, '"a victim.md: PASS z.md" [name screened]: none\ndraft.md: none\nvictim.md: none\n');
+  assert.equal(git('ls-files', '-s', '-z'), index);
+  assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+});
+
+test('gate staged screens a dependency name in the verdict label', (t) => {
+  const { root, git, cli } = repo(t);
+  mkdirSync(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research"}');
+  for (const dir of ['ws/lessons', 'ws/assets']) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, 'ws/MISSION.md'), '# Mission\n');
+  writeFileSync(join(root, 'ws/lessons/a.html'), '<div data-block="note"><img src="../assets/sh\u200bot.png"></div>');
+  writeFileSync(join(root, 'ws/assets/sh\u200bot.png'), 'Untracked image.\n');
+  git('update-index', '--add', '--', 'ws/lessons/a.html');
+  const index = git('ls-files', '-s', '-z');
+  const result = cli('--check', '--vault', join(root, 'research'));
+  assert.equal(git('ls-files', '-s', '-z'), index);
+  assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+  assert.deepEqual([result.status, result.stdout], [1, 'ws/lessons/a.html: none ("ws/assets/shot.png" [name screened]: staged and working copies differ)\n'], result.error?.message ?? result.stderr);
+});
+
 test('gate staged refuses invalid JSON without changing files or the index', (t) => {
   const { root, cli, git } = repo(t);
   writeFileSync(join(root, '.research-vault.json'), '{');
@@ -163,6 +196,22 @@ test('gate staged refuses an unreadable binding without changing files', { skip:
 });
 
 const CLI = join(plugin, 'bin/research-vault.mjs');
+
+test('gate staged screens the path of a binding it cannot follow', { skip: process.platform === 'win32' ? 'requires a symbolic link' : false }, (t) => {
+  const root = realpathSync(tmpVault('rv-broken-binding-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'a\u200bb');
+  mkdirSync(cwd);
+  const binding = join(cwd, '.research-vault.json');
+  symlinkSync('missing', binding);
+  const result = spawnSync(process.execPath, [CLI, 'gate', 'staged', '--check'], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 20_000,
+  });
+  assert.deepEqual(readdirSync(cwd), ['.research-vault.json']);
+  assert.equal(readlinkSync(binding), 'missing');
+  assert.deepEqual([result.status, result.stdout, result.stderr],
+    [2, '', `gate: "${join(root, 'ab', '.research-vault.json').replace(/[\\"]/g, '\\$&')}" [name screened]: binding exists but cannot be read\n`]);
+});
 
 // The baseline committed, then a binding to an empty vault inside the repository; `record` passes a file's working copy.
 function bound(t, binding = { vault: 'research', gates: { globs: ['*.md'] } }) {

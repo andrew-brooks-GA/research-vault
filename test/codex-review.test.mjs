@@ -36,6 +36,37 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
 });
 
+test('the Codex prompt lists a plain changed lesson image unit like gate evidence --changed', t => {
+  const { root, vault } = setup(t);
+  const draft = join(root, 'lesson.html');
+  writeFileSync(draft, '<section data-block="mission"><img src="../assets/ab c.png"></section>');
+  const request = reviewRequest({ draft, vault });
+  assert.equal(request.prompt.split('Evidence (read ONLY these vault entries):\n')[1],
+    'changed units: mission, rest, img:../assets/ab c.png\n');
+});
+
+test('reviewRequest refuses a changed lesson block with a marked name before returning a prompt', t => {
+  const { root, vault, out } = setup(t);
+  const draft = join(root, 'lesson.html');
+  const html = '<section data-block="top\u200bic">One.</section>';
+  writeFileSync(draft, html);
+  assert.throws(() => reviewRequest({ draft, vault }), {
+    message: 'review draft has a changed unit whose name cannot be printed as it is; give it a plain name',
+  });
+  assert.equal(readFileSync(draft, 'utf8'), html);
+  assert.equal(existsSync(out), false);
+  assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+});
+
+test('the Codex prompt screens the file key on its unit range line', t => {
+  const { root, vault } = setup(t);
+  const draft = join(root, 'a\u200bb.md');
+  writeFileSync(draft, '# Claim\n');
+  const request = reviewRequest({ draft, vault });
+  assert.equal(request.prompt.split('Evidence (read ONLY these vault entries):\n')[1],
+    'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose\n');
+});
+
 test('S-23: host review codex starts the codex CLI with RESEARCH_VAULT_ALLOW_NETWORK unset', t => {
   const { root, draft, vault, out } = setup(t);
   const bin = join(root, 'bin');
