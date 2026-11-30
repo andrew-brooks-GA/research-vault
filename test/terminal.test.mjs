@@ -359,6 +359,54 @@ test('a shell no page has sized starts at 24 by 80', { skip }, async () => {
   await waitFor(s, shellOutput(/24 80\r?\n/));
 });
 
+test('a resize before the first stream sets the first shell size', { skip, timeout: 10000 }, async (t) => {
+  const shell = ['/bin/sh', '-c', 'read -r line && stty size'];
+  const terminal = shellTerminal(workspace(), { shell, env: testEnv() });
+  t.after(terminal.killShell);
+  terminal.resize(37, 91);
+  const s = { text: '' };
+  terminal.stream({ writeHead() {}, flushHeaders() {}, on() {}, write(data) { s.text += data; }, end() {} });
+  terminal.input('\n');
+  const [, size] = await waitFor(s, shellOutput(/(\d+ \d+)\r?\n/));
+  assert.equal(size, '37 91');
+});
+
+test('a resize after the helper closes its size pipe leaves the shell running', { skip, timeout: 10000 }, async (t) => {
+  const ws = workspace();
+  const python = join(ws, 'python');
+  writeFileSync(python, '#!/bin/sh\nexec 3</dev/null\nexec python3 "$@"\n', { mode: 0o700 });
+  const shell = ['/bin/sh', '-c', 'echo ready; read -r line && echo "reply: still running"'];
+  const terminal = shellTerminal(ws, { shell, python, env: testEnv() });
+  t.after(terminal.killShell);
+  const s = { text: '' };
+  terminal.stream({ writeHead() {}, flushHeaders() {}, on() {}, write(data) { s.text += data; }, end() {} });
+  await waitFor(s, shellOutput(/ready\r?\n/));
+  terminal.resize(40, 120);
+  terminal.input('\n');
+  const [, reply] = await waitFor(s, shellOutput(/reply: ([^\r\n]*)\r?\n/));
+  assert.equal(reply, 'still running');
+});
+
+test('a resize after the first shell exits sets the new shell size', { skip, timeout: 10000 }, async (t) => {
+  const terminal = shellTerminal(workspace(), { shell: SHELL, env: testEnv() });
+  t.after(terminal.killShell);
+  function stream() {
+    const s = { text: '', ended: false };
+    terminal.stream({ writeHead() {}, flushHeaders() {}, on() {}, write(data) { s.text += data; }, end() { s.ended = true; } });
+    return s;
+  }
+  const first = stream();
+  terminal.input('exit\n');
+  await until(() => first.ended, 'the first shell stream to end');
+  const second = stream();
+  terminal.input('echo ready\n');
+  await waitFor(second, shellOutput(/ready\r?\n/));
+  terminal.resize(43, 107);
+  terminal.input('stty size\n');
+  const [, size] = await waitFor(second, shellOutput(/(\d+ \d+)\r?\n/));
+  assert.equal(size, '43 107');
+});
+
 test('past 256 KiB of output, a new stream replays at most 262144 bytes, starting right after a newline', { skip }, async () => {
   const t = newT();
   const { port } = await start(workspace(), { terminal: true, t });

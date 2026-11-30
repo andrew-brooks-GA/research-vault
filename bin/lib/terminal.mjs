@@ -102,6 +102,8 @@ export const ptyAvailable = (python) => {
 // CLAUDE, with TERM=xterm-256color.
 export function shellTerminal(cwd, { shell, python = 'python3', env = process.env }) {
   let child = null;
+  let shellInput = null;
+  let shellSizePipe = null;
   let kept = Buffer.alloc(0);
   let size = null;
   const streams = new Set();
@@ -121,11 +123,16 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
       endStreams();
       return;
     }
+    const { stdin, stdout } = c;
+    const sizePipe = c.stdio[3];
+    if (!stdin || !stdout || !sizePipe || !('write' in sizePipe)) throw new Error('shellTerminal: expected stdin, stdout and a writable size pipe');
     child = c;
+    shellInput = stdin;
+    shellSizePipe = sizePipe;
     c.on('error', () => {}); // a spawn failure: 'close' follows
-    c.stdin.on('error', () => {});
-    c.stdio[3].on('error', () => {});
-    c.stdout.on('data', (d) => {
+    stdin.on('error', () => {});
+    sizePipe.on('error', () => {});
+    stdout.on('data', (d) => {
       kept = Buffer.concat([kept, d]);
       if (kept.length > KEPT_MAX) { const tail = kept.subarray(-KEPT_MAX); kept = tail.subarray(tail.indexOf(10) + 1); } // after a newline
       for (const res of streams) {
@@ -135,10 +142,14 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
     });
     // 'close', not 'exit': the last output has been read.
     c.on('close', () => {
-      if (child === c) child = null;
+      if (child === c) {
+        child = null;
+        shellInput = null;
+        shellSizePipe = null;
+      }
       endStreams();
     });
-    c.stdio[3].write(size ?? '24 80\n'); // a shell no page has sized yet starts at 24 by 80, not 0 by 0
+    sizePipe.write(size ?? '24 80\n'); // a shell no page has sized yet starts at 24 by 80, not 0 by 0
   };
   const group = (sig) => { if (child?.pid) try { process.kill(-child.pid, sig); } catch { /* gone */ } };
   return {
@@ -152,12 +163,12 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
     },
     // Pending input is bounded by the helper and Node limits, the pipe, and one decoded request body.
     input(text) {
-      if (!child) return false;
-      if (child.stdin.writableLength >= PENDING_INPUT_MAX) return 'full';
-      child.stdin.write(Buffer.from(text));
+      if (!shellInput) return false;
+      if (shellInput.writableLength >= PENDING_INPUT_MAX) return 'full';
+      shellInput.write(Buffer.from(text));
       return true;
     },
-    resize(rows, cols) { size = `${rows} ${cols}\n`; child?.stdio[3].write(size); },
+    resize(rows, cols) { size = `${rows} ${cols}\n`; shellSizePipe?.write(size); },
     stopShell: () => group('SIGHUP'),
     killShell: () => group('SIGKILL'),
   };

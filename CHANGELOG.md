@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `shellTerminal` of `bin/lib/terminal.mjs` reads the helper's three pipes once after it starts the helper and keeps the two that `input` and `resize` use beside the running shell, so that the file can be typed; nothing a caller or a browser sees changes.
 - **Changed (spec 56, stage 6):** `bin/lib/fill.mjs` becomes `bin/lib/fill.ts`, with types only; its importer, the dependency rows, the tests and two comments name the new path.
 - **Changed (spec 56, stage 6):** `bin/lib/quotes.mjs` becomes `bin/lib/quotes.ts`, with types only; its importer, the dependency rows, the tests and one line of `docs/RELIABILITY.md` name the new path.
 - **Changed (spec 56, stage 6):** `checkQuotes` of `bin/lib/quotes.mjs` reads its quotes list into a constant before its loop, so that the file can be typed; nothing a caller sees changes.
