@@ -1,16 +1,16 @@
 // `teach serve`: host, origin, content-type, body-size and path limits (spec 12 "Serving and recording").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, renameSync, symlinkSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, renameSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { request } from 'node:http';
+import { request, Server } from 'node:http';
 import { connect } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fixtureVault, testEnv } from './helpers.mjs';
-import { createServer, ATTEMPT_BODY_MAX } from '../bin/lib/teach.mjs';
+import { createServer, importAttempts, ATTEMPT_BODY_MAX } from '../bin/lib/teach.mjs';
 import { resultsFile } from '../skills/research-teach/assets/quiz.js';
 import { footnoteCitations, markdownHtml } from '../bin/lib/teach.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
@@ -28,8 +28,25 @@ const copyFixture = () => {
 };
 const attempts = (ws) => readdirSync(join(ws, 'attempts')).length;
 
+for (const [mode, options, helpers] of [
+  ['without labs or terminal returns undefined helpers beside the server', {}, ['undefined', 'undefined', 'undefined', 'undefined']],
+  ['with labs returns lab helpers beside the server', { labs: true }, ['function', 'function', 'undefined', 'undefined']],
+  ['with terminal returns shell helpers beside the server', { terminal: true }, ['undefined', 'undefined', 'function', 'function']],
+]) {
+  test(`createServer ${mode}`, { timeout: 5000 }, (t) => {
+    const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-server-')));
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const result = createServer(ws, { schema: SCHEMA, t: 'a'.repeat(64), ...options });
+    const names = ['stopLabs', 'killLabs', 'stopShell', 'killShell'];
+    assert.ok(result.server instanceof Server);
+    assert.deepEqual(Object.keys(result).sort(), ['killLabs', 'killShell', 'server', 'stopLabs', 'stopShell']);
+    assert.deepEqual(names.map((name) => typeof result[name]), helpers);
+    assert.deepEqual(names.filter((name) => Object.hasOwn(result.server, name)), []);
+  });
+}
+
 async function start(ws) {
-  const server = createServer(ws, { schema: SCHEMA, now: () => NOW });
+  const { server } = createServer(ws, { schema: SCHEMA, now: () => NOW });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return { server, port: server.address().port };
@@ -297,6 +314,58 @@ const importCli = (file, ws) => spawnSync(process.execPath, [BIN, 'teach', 'atte
 const files = (ws) => (existsSync(join(ws, 'attempts')) ? readdirSync(join(ws, 'attempts')).sort() : []);
 const resultsAt = (ws, name, text) => { const f = join(dirname(ws), name); writeFileSync(f, text); return f; };
 
+function collisionWorkspace(t, taskFields = '') {
+  const ws = realpathSync(importWorkspace());
+  t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
+  mkdirSync(join(ws, 'attempts'));
+  writeFileSync(join(ws, 'attempts', 'a-20261026-205700-0001.md'),
+    `---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-one\ntotal: 2\nwrong: [1]\nrecords: []\n${taskFields}---\n`);
+  return ws;
+}
+
+const importOne = (ws) => importAttempts(ws, resultsFile('learn-ws', [
+  { lesson: '0001-one', answers: [0, 0], at: AT, total: 2, wrong: [1] },
+]), { schema: SCHEMA, now: new Date(AT) });
+
+test('importAttempts records a quiz at suffix -2 when a task attempt holds its base id', (t) => {
+  const ws = collisionWorkspace(t, 'tested: []\n');
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['recorded a-20261026-205700-0001-2: 1/2'] });
+  assert.deepEqual(files(ws), ['a-20261026-205700-0001-2.md', 'a-20261026-205700-0001.md']);
+});
+
+test('importAttempts skips a second import when a task holds the base id and the quiz holds suffix -2', (t) => {
+  const ws = collisionWorkspace(t, 'tested: []\n');
+  importOne(ws);
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['skipped a-20261026-205700-0001: already recorded'] });
+  assert.deepEqual(files(ws), ['a-20261026-205700-0001-2.md', 'a-20261026-205700-0001.md']);
+});
+
+test('importAttempts still skips a quiz when a quiz attempt holds its base id', (t) => {
+  const ws = collisionWorkspace(t);
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['skipped a-20261026-205700-0001: already recorded'] });
+  assert.deepEqual(files(ws), ['a-20261026-205700-0001.md']);
+});
+
+test('importAttempts records at suffix -3 when tasks hold the base id and suffix -2, then skips a repeat', (t) => {
+  const ws = collisionWorkspace(t, 'tested: []\n');
+  cpSync(join(ws, 'attempts', 'a-20261026-205700-0001.md'), join(ws, 'attempts', 'a-20261026-205700-0001-2.md'));
+  const expected = ['a-20261026-205700-0001-2.md', 'a-20261026-205700-0001-3.md', 'a-20261026-205700-0001.md'];
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['recorded a-20261026-205700-0001-3: 1/2'] });
+  assert.deepEqual(files(ws), expected);
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['skipped a-20261026-205700-0001: already recorded'] });
+  assert.deepEqual(files(ws), expected);
+});
+
+test('importAttempts skips a quiz when the base attempt has unparseable frontmatter', (t) => {
+  const ws = collisionWorkspace(t);
+  const base = join(ws, 'attempts', 'a-20261026-205700-0001.md');
+  const malformed = '---\n: : [\n---\n';
+  writeFileSync(base, malformed);
+  assert.deepEqual(importOne(ws), { code: 0, lines: ['skipped a-20261026-205700-0001: already recorded'] });
+  assert.deepEqual(files(ws), ['a-20261026-205700-0001.md']);
+  assert.equal(readFileSync(base, 'utf8'), malformed);
+});
+
 test('teach attempt import writes what POST /attempt writes at the same clock, skips a second import, and reports changed lessons (spec 48)', async () => {
   const ws = importWorkspace();
   const one = { lesson: '0001-one', answers: [0, 0], at: AT, total: 2, wrong: [1] };
@@ -309,7 +378,7 @@ test('teach attempt import writes what POST /attempt writes at the same clock, s
 
   // The same answers posted to teach serve with its clock fixed at `at` write the same bytes.
   const ws2 = importWorkspace();
-  const server = createServer(ws2, { schema: SCHEMA, now: () => new Date(AT) });
+  const { server } = createServer(ws2, { schema: SCHEMA, now: () => new Date(AT) });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {

@@ -60,7 +60,7 @@ const get = (port, path) => new Promise((res) => request({ host: '127.0.0.1', po
 }).end());
 // Each path's reply from a server on `ws` at NOW: text, or status, content type and bytes with raw.
 async function served(ws, paths = HTML_PATHS, { raw = false } = {}) {
-  const server = createServer(ws, { schema: loadTeachSchema(ROOT), now: () => NOW });
+  const { server } = createServer(ws, { schema: loadTeachSchema(ROOT), now: () => NOW });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -497,7 +497,7 @@ const DIVIDER_FILES = { ...LOGO_FILES, 'divider.svg': SVG('#fdba74') };
 const TITLE_1 = 'Project: Use fx on &lt;one&gt; &amp; &quot;two&quot;';
 // Each path's status from a server on `ws`.
 async function statuses(ws, paths) {
-  const server = createServer(ws, { schema: loadTeachSchema(ROOT), now: () => NOW });
+  const { server } = createServer(ws, { schema: loadTeachSchema(ROOT), now: () => NOW });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {

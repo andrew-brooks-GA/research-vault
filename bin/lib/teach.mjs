@@ -21,8 +21,7 @@ import { readBrand, withBrand, brandUrl } from './brand.ts';
 import { shellTerminal } from './terminal.mjs';
 import { screenText } from './screen.ts';
 import { escapeHtml, show } from './escape.ts';
-import { errorCode } from './unknowns.ts';
-import { isIntegerInRange } from './unknowns.ts';
+import { errorCode, isIntegerInRange } from './unknowns.ts';
 
 export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
 export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.ts';
@@ -39,7 +38,7 @@ export const ENUM_CODES = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENU
 const DAY_MS = 86400000;
 const isoDate = (d) => d.toISOString().slice(0, 10);
 const empty = (v) => v === undefined || v === null || v === '';
-const order = (schema, type) => [...schema.common, ...(schema.by_type[type] || [])];
+const order = (schema, type) => [...schema.common, ...(Object.hasOwn(schema.by_type, type) ? schema.by_type[type] : [])];
 const mdFiles = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : []);
 
 function listedPages(ws, dir, nameMatches) {
@@ -227,8 +226,22 @@ function attemptProblems(workspaceDir, a, now) {
   return out;
 }
 
+// A non-task at the base id, or at any collision suffix when a task holds the base id, counts as already recorded.
+function recordedImportAttempt(workspaceDir, dir, base) {
+  if (!attemptExists(workspaceDir, dir, base)) return false;
+  const taskAttempt = (file) => {
+    const path = join(dir, file);
+    if (!isInsideWorkspaceFolder(workspaceDir, dir, path)) return false;
+    try { return statSync(path).isFile() && isTaskAttempt(parseFrontmatter(readFileSync(path, 'utf8')).data); }
+    catch { return false; }
+  };
+  if (!taskAttempt(`${base}.md`)) return true;
+  const suffix = new RegExp(`^${base}-\\d+\\.md$`);
+  return readdirSync(dir).some((file) => suffix.test(file) && !taskAttempt(file));
+}
+
 // Structural problems refuse the whole file (code 1, nothing written). Otherwise each attempt is skipped when
-// its id without a collision suffix is in attempts/ or earlier in the file, reported `changed` when its lesson has
+// already recorded on disk or earlier in the file, reported `changed` when its lesson has
 // no quiz that parses, its answers no longer fit the lesson or its regrade differs from the file's total and wrong
 // (code 1), else written by writeAttempt with `at` as now. Every attempt is decided before the first is written.
 // Every file value a problem line or a changed line prints goes through show; a changed line names the lesson,
@@ -251,9 +264,7 @@ export function importAttempts(workspaceDir, text, { schema, now }) {
   const planned = new Set();
   const plan = list.map((a) => {
     const base = attemptId(new Date(a.at), a.lesson.slice(0, 4), () => false);
-    // ponytail: a task attempt of the same second and lesson holds this base id too, so the quiz attempt is skipped
-    // (issue 79 D5, R17); the fix is to compare only with attempts that have no `tested` list.
-    if (planned.has(base) || attemptExists(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
+    if (planned.has(base) || recordedImportAttempt(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
     let items = [];
     try { ({ items } = readQuiz(workspaceDir, a.lesson)); } catch { items = []; } // no quiz that parses: now -/0
     const g = items.length && fits(items, a.answers) ? grade(items, a.answers) : null;
@@ -1035,11 +1046,11 @@ const same = (a, b) => {
 // environment check 11 reads, the scripts' environment comes from and redaction takes its values from; `log` gets one
 // line per lab request that passes check 5; `limits` replaces labs.mjs's STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT or
 // LAB_OUTPUT_MAX. t and the session value are never written to a page, a response body or a log line. Under labs
-// the server carries stopLabs (the Stop sequence on every running group) and killLabs (SIGKILL to each) for the
+// the result includes stopLabs (the Stop sequence on every running group) and killLabs (SIGKILL to each) for the
 // caller's signal and exit handlers.
 // Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): t, the lab address and the
 // cookie as under labs; the three /term/ routes on one shell (terminal.mjs), started as `python` running `shell` from
-// the workspace root; framing only by a page of this server. The server carries stopShell and killShell.
+// the workspace root; framing only by a page of this server. The result includes stopShell and killShell.
 export function createServer(workspaceDir, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, t, env = process.env, log = () => {}, limits,
   shell = env.SHELL ? [env.SHELL, '-l'] : ['/bin/bash', '-l'], python = 'python3' } = {}) {
   const ws = resolve(workspaceDir);
@@ -1177,13 +1188,5 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
     if (f.status !== 200) return send(req, res, f.status, f.status === 400 ? 'bad request\n' : 'not found\n');
     send(req, res, 200, f.type.startsWith('text/html') ? branded(f.body) : f.body, f.type); // HEAD: node:http drops the body itself
   });
-  if (runner) {
-    server.stopLabs = runner.stopAll;
-    server.killLabs = runner.killAll;
-  }
-  if (term) {
-    server.stopShell = term.stopShell;
-    server.killShell = term.killShell;
-  }
-  return server;
+  return { server, stopLabs: runner?.stopAll, killLabs: runner?.killAll, stopShell: term?.stopShell, killShell: term?.killShell };
 }

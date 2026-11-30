@@ -662,22 +662,23 @@ test('teach lint is clean on a workspace that holds a check attempt and an answe
   assert.deepEqual(lintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: loadTeachSchema(ROOT), now: '2026-10-26' }), []);
 });
 
-// D5's import note (R17): the import skips a quiz attempt whose base id a task attempt of the same second and lesson
-// holds. Pinned as it is; the ponytail comment in importAttempts names the fix.
-test('the import skips a quiz attempt whose base id a task attempt holds', () => {
+// D5's import note (R17): a quiz from the same second and lesson as a task attempt gets a suffix; reimport skips it.
+test('the import records a quiz attempt whose base id a task attempt holds and skips reimporting it', (t) => {
   const ws = withQuiz(copy());
-  script(ws, 'setup.sh');
-  check(ws, '1');
-  const id = attemptFiles(ws)[0].slice(0, -3);
-  const m = /^a-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-0001$/.exec(id);
-  const at = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.000Z`;
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  write(ws, 'attempts/a-20260101-120000-0001.md',
+    '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-files\ntotal: 1\nwrong: []\nrecords: []\ntested: [0001-files]\n---\n');
   const file = join(ws, 'results.json');
   writeFileSync(file, JSON.stringify({ format: 'research-vault-attempts', version: 1, workspace: workspaceKey(ws),
-    attempts: [{ lesson: '0001-files', answers: [0], at, total: 1, wrong: [] }] }));
+    attempts: [{ lesson: '0001-files', answers: [0], at: '2026-01-01T12:00:00.000Z', total: 1, wrong: [] }] }));
   const r = teach(ws, 'attempt', 'import', file);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, `skipped ${id}: already recorded\n`);
-  assert.equal(attemptFiles(ws).length, 1);
+  assert.equal(r.stdout, 'recorded a-20260101-120000-0001-2: 1/1\n');
+  assert.deepEqual(attemptFiles(ws), ['a-20260101-120000-0001.md', 'a-20260101-120000-0001-2.md']);
+  const again = teach(ws, 'attempt', 'import', file);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.stdout, 'skipped a-20260101-120000-0001: already recorded\n');
+  assert.deepEqual(attemptFiles(ws), ['a-20260101-120000-0001.md', 'a-20260101-120000-0001-2.md']);
 });
 
 // Fix round 1 of the commit 4 review.

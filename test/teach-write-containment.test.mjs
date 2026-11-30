@@ -181,7 +181,7 @@ test('POST /attempt refuses an outside attempts folder and keeps serving', async
   const { ws, outside } = fixture(t);
   link(t, outside, join(ws, 'attempts'), 'dir');
   const before = snapshot(outside);
-  const server = createServer(ws, { schema: SCHEMA, now: () => NOW });
+  const { server } = createServer(ws, { schema: SCHEMA, now: () => NOW });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();
@@ -989,7 +989,7 @@ test('workspace folder assertion refuses a directory nested at a different works
 test('POST /attempt refuses a server whose original workspace location was unavailable', async (t) => {
   const { root } = fixture(t);
   const ws = join(root, 'missing');
-  const server = createServer(ws, { schema: SCHEMA });
+  const { server } = createServer(ws, { schema: SCHEMA });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {

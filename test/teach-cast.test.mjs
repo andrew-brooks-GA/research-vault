@@ -194,7 +194,7 @@ function get(port, path) {
 
 test('teach serve returns a replay lesson with its element and transcript, and the cast from assets/', async () => {
   const { repo, ws } = replayRepo();
-  const server = createServer(ws, { schema: loadTeachSchema(ROOT) });
+  const { server } = createServer(ws, { schema: loadTeachSchema(ROOT) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');

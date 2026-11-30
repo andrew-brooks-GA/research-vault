@@ -31,8 +31,9 @@ const workspace = () => { const ws = tempDir('rv-term-'); writeFileSync(join(ws,
 const servers = [];
 
 async function start(ws, opts = {}) {
-  const server = createServer(ws, { schema: SCHEMA, shell: SHELL, env: testEnv(), ...opts });
-  servers.push(server);
+  const result = createServer(ws, { schema: SCHEMA, shell: SHELL, env: testEnv(), ...opts });
+  const { server } = result;
+  servers.push(result);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return { server, port: server.address().port };
@@ -102,7 +103,7 @@ const resizedOutput = shellOutput(/40 120\r?\n/);
 const bgPidOutput = shellOutput(/bg-pid (\d+)\r?\n/);
 
 after(() => {
-  for (const s of servers.splice(0)) { s.killShell?.(); s.closeAllConnections(); s.close(); }
+  for (const { server, killShell } of servers.splice(0)) { killShell?.(); server.closeAllConnections(); server.close(); }
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -326,7 +327,7 @@ test('stopShell stops a background job of the shell, the streams end, and the ne
   const bg = Number(bgPid);
   t.after(() => { try { process.kill(bg, 'SIGKILL'); } catch { /* gone */ } });
   assert.ok(alive(bg));
-  servers.find((s) => s.address()?.port === port).stopShell();
+  servers.find(({ server }) => server.address()?.port === port).stopShell();
   await until(() => !alive(bg), 'the background job to stop');
   await until(() => first.ended, 'the stream to end');
   const r = await post(port, 'input', { data: 'echo x\n' }, { cookie });
@@ -616,10 +617,10 @@ test('a shell that never reads accepts only a bounded number of input bytes', { 
 test('POST /term/input drops full-queue input with 503 and accepts input with 200 after the shell reads', { skip, timeout: 15000 }, async (t) => {
   const ws = workspace();
   const token = newT();
-  const { server, port } = await start(ws, { terminal: true, t: token, shell: reader('raw', true) });
+  const { port } = await start(ws, { terminal: true, t: token, shell: reader('raw', true) });
   const cookie = await openCookie(port, token);
   const s = await openStream(port, cookie);
-  t.after(() => { server.killShell(); s.close(); });
+  t.after(() => { servers.find(({ server }) => server.address()?.port === port).killShell(); s.close(); });
   await waitFor(s, ready);
   const accepted = [];
   let refused;

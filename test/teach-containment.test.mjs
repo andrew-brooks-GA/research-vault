@@ -50,7 +50,7 @@ function link(t, target, name, type = 'file') {
 }
 
 async function listen(t, ws, options) {
-  const server = createServer(ws, { schema: SCHEMA, ...options });
+  const { server } = createServer(ws, { schema: SCHEMA, ...options });
   t.after(() => new Promise((done) => server.close(done)));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

@@ -53,10 +53,10 @@ function writeLesson(ws, id, lab, pin) {
 }
 
 async function start(ws, opts = {}) {
-  const server = createServer(ws, { schema: SCHEMA, ...opts });
+  const { server, stopLabs } = createServer(ws, { schema: SCHEMA, ...opts });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { server, port: server.address().port };
+  return { server, port: server.address().port, stopLabs };
 }
 
 // node:http rather than fetch: fetch will not send a caller-chosen Host header.
@@ -243,7 +243,7 @@ test('lab POSTs refused before the runner start no script and log no action', { 
   writeLesson(ws, '0001-lab', 'demo', sha(JSON.stringify(['demo', entry])));
   const logs = [];
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, log: (line) => logs.push(line) });
+  const { server, port, stopLabs } = await start(ws, { labs: true, t, log: (line) => logs.push(line) });
   try {
     const { cookie } = await openLab(port, t);
     const headers = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json', Cookie: cookie };
@@ -273,7 +273,7 @@ test('lab POSTs refused before the runner start no script and log no action', { 
       writeFileSync(join(ws, 'starts'), '');
       logs.length = 0;
     }
-  } finally { await server.stopLabs(); server.close(); }
+  } finally { await stopLabs(); server.close(); }
 });
 
 test('every refusal of checks 1 to 11 and 13, in order, with its status and body; nothing echoes the request; past them the action runs', async () => {
@@ -707,12 +707,12 @@ function runWs({ up, down = '#!/bin/sh\nexit 0\n', verify, checks = [], env, tim
 async function labServer(ws, { env = ENV, limits = FAST } = {}) {
   const t = newT();
   const logs = [];
-  const { server, port } = await start(ws, { labs: true, t, env, limits, log: (s) => logs.push(s) });
+  const { server, port, stopLabs } = await start(ws, { labs: true, t, env, limits, log: (s) => logs.push(s) });
   const { cookie } = await openLab(port, t);
   const base = `http://127.0.0.1:${port}`;
   const act = (action, signal) => fetch(`${base}/lab/${action}`, { method: 'POST', signal, headers: { Origin: base, 'Content-Type': 'application/json', Cookie: cookie }, body: '{"lab":"demo"}' });
-  const close = async () => { await server.stopLabs(); server.closeAllConnections(); server.close(); };
-  return { server, port, t, session: cookie.split('=')[1], logs, act, close };
+  const close = async () => { await stopLabs(); server.closeAllConnections(); server.close(); };
+  return { stopLabs, port, t, session: cookie.split('=')[1], logs, act, close };
 }
 function read(reply) {
   const r = { chunks: [], text: '', status: 0 };
@@ -1208,7 +1208,7 @@ test('once the server has begun stopping its labs, a lab POST past check 5 is 50
   try {
     const run = read(s.act('run'));
     await run.until(/pid \d+\n/);
-    const stopping = s.server.stopLabs();
+    const stopping = s.stopLabs();
     for (const a of ['run', 'verify', 'reset', 'stop']) assert.deepEqual(await text(s.act(a)), [503, 'the server is stopping\n'], a);
     await stopping;
     assert.equal((await run.done).text.split('\n').at(-2), 'lab: stopped');

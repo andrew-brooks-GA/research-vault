@@ -344,7 +344,7 @@ async function serve(ws, teachSchema, titles, labs, terminal) {
     return 2;
   }
   const t = labs || terminal ? randomBytes(32).toString('hex') : undefined;
-  const server = createServer(ws, { schema: teachSchema, titles, labs, terminal, t, log: out });
+  const { server, stopLabs, killLabs, stopShell, killShell } = createServer(ws, { schema: teachSchema, titles, labs, terminal, t, log: out });
   await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   const { port } = server.address();
   const state = JSON.stringify({ port, pid: process.pid }) + '\n';
@@ -369,11 +369,11 @@ async function serve(ws, teachSchema, titles, labs, terminal) {
       process.on(sig, () => {
         if (stopping) process.exit(0);
         stopping = true;
-        server.stopShell?.();
-        Promise.resolve(server.stopLabs?.()).finally(() => process.exit(0));
+        stopShell?.();
+        Promise.resolve(stopLabs?.()).finally(() => process.exit(0));
       });
     }
-    process.on('exit', () => { server.killLabs?.(); server.killShell?.(); });
+    process.on('exit', () => { killLabs?.(); killShell?.(); });
   } else {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0)); // exit handler removes the file
   }
