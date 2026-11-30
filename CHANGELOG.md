@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (findings R-33 and R-40):** `host review codex` reads each line of Codex's output as unknown JSON: a line that is no JSON object is passed over, and a completed message whose text is not text gives `Codex review returned an error`, where each made the engine throw. It reads the clock once for a request. Lines are rewritten so that the file can take types.
 - **Fixed (finding R-40):** the `gate` command reads the clock once in a run and hands that time to each check it makes, so a packet built by `gate evidence --packet` just before midnight carries the day of its evidence in its manifest. Its text flags are read as text, and its lines are rewritten so that the file can take types; no command line's output changes otherwise.
 - **Changed (spec 56, stage 6):** the type predicate `fits` of `bin/lib/teach.ts` claims a list whose items are numbers or holes, which is what its test shows; types only.
 - **Security (remainders of finding S-11):** the text that the post-edit hook and the stop hook write passes each value that comes from a file through the screen: a file's name in the form of the `gate` command's lines, a cited value, a pin, a declared version and an error's message with a maximum of 4096, an id, a symbol and a version key with the default.

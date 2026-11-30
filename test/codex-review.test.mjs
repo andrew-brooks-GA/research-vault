@@ -152,3 +152,82 @@ test('unattached code citations stop review just as they stop check --check', t 
   writeFileSync(draft, readFileSync(draft, 'utf8') + '\n-- per 2026-01-01-fx-doc\n');
   assert.throws(() => reviewRequest({ draft, vault }), /code evidence is not clean/);
 });
+
+for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"text"'], ['list', '[]']]) {
+  test(`review ignores a JSON ${kind} line before a valid response`, t => {
+    const options = setup(t);
+    const result = response('VERDICT: PASS');
+    result.stdout = line + '\n' + result.stdout;
+    assert.equal(runCodexReview(options, { spawn: () => result }).response, 'VERDICT: PASS');
+  });
+}
+
+test('review without a completed item rejects the missing verdict without writing a report', t => {
+  const options = setup(t);
+  const result = { status: 0, stdout: '{"type":"item.completed"}\n{"type":"turn.completed"}', stderr: '' };
+  assert.throws(() => runCodexReview(options, { spawn: () => result }), { message: 'missing, conflicting or invalid reviewer verdict' });
+  assert.equal(existsSync(options.out), false);
+});
+
+test('review rejects numeric agent message text without writing a report', t => {
+  const options = setup(t);
+  assert.throws(() => runCodexReview(options, { spawn: () => response(42) }), { message: 'Codex review returned an error' });
+  assert.equal(existsSync(options.out), false);
+});
+
+test('review rejects a verdict for the other role without writing a report', t => {
+  const options = setup(t);
+  assert.throws(() => runCodexReview(options, { spawn: () => response('VERDICT: READS') }),
+    { message: 'missing, conflicting or invalid reviewer verdict' });
+  assert.equal(existsSync(options.out), false);
+});
+
+test('reviewRequest rejects citations stale on the supplied day', t => {
+  const options = setup(t);
+  const text = 'See 2026-01-01-clock.\n';
+  put(options.vault, 'source', '2026-01-01-clock', { source_type: 'article', volatility: 'fast' });
+  writeFileSync(options.draft, text);
+  const now = new Date('2026-04-02');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-04-01') });
+  assert.throws(() => reviewRequest({ ...options, now }), { message: 'citations are not clean; run check --check on the draft' });
+  assert.equal(readFileSync(options.draft, 'utf8'), text);
+  assert.equal(existsSync(options.out), false);
+});
+
+test('reviewRequest reads a stepping clock once', t => {
+  const options = setup(t);
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse('2026-04-01');
+  let reads = 0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  try {
+    reviewRequest(options);
+    assert.equal(reads, 1);
+  } finally {
+    globalThis.Date = RealDate;
+  }
+});
+
+test('reviewRequest reads a stepping clock once for a code draft', t => {
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const draft = join(root, 'src/a.lua');
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse('2026-04-01');
+  let reads = 0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  try {
+    reviewRequest({ draft, vault });
+    assert.equal(reads, 1);
+  } finally {
+    globalThis.Date = RealDate;
+  }
+});
