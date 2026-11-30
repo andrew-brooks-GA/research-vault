@@ -36,7 +36,7 @@ const cases = [
     event: { cwd, tool_name: 'WebSearch', tool_input: { query: 'Entry point fixture' } },
     env: { RESEARCH_VAULT_PATH: entryVault(root) },
     stdout: contextLine('PreToolUse', 'Vault entries matching this query:\n- 2026-01-01-entry-point [note, STALE] Entry point fixture'),
-  })],
+  }), 'hooks/pre-web.ts'],
   ['hooks/post-tool-use.mjs', (root, cwd) => {
     const { draft } = gatedDraft(root);
     return {

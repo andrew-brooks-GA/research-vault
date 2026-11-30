@@ -6,11 +6,12 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build, context } from '../scripts/deps.ts';
-import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { javascriptFiles } from './launcher-paths.mjs';
 
 const floorModule = 'bin/lib/node-floor.mjs';
 const codexLauncher = 'hooks/codex.mjs';
+const preWebLauncher = 'hooks/pre-web.mjs';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 
@@ -185,8 +186,8 @@ test('testEnv disables the compile cache by default and lets a child opt back in
   assert.equal(Object.hasOwn(testEnv({ NODE_DISABLE_COMPILE_CACHE: undefined }), 'NODE_DISABLE_COMPILE_CACHE'), false);
 });
 
-function codexProcess(t) {
-  const temp = tmpVault('rv-codex-launcher-');
+function hookProcess(t, name, args, setup) {
+  const temp = tmpVault(`rv-${name}-launcher-`);
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const home = join(temp, 'home');
   const xdg = join(temp, 'xdg-cache');
@@ -196,21 +197,26 @@ function codexProcess(t) {
   const cacheRoots = [home, xdg, local, macCache, join(home, '.cache'), join(home, 'AppData', 'Local'), osTemp];
   for (const dir of cacheRoots) mkdirSync(dir, { recursive: true });
   const cacheRoot = windows ? local : mac ? macCache : xdg;
+  const { event, env } = setup(temp);
   return {
     temp, cacheRoot,
     cacheListings: () => cacheRoots.map(dir => readdirSync(dir).sort()),
     run(launcher, overrides = {}) {
-      const result = spawnSync(process.execPath, [launcher, 'PostToolUse'], {
-        cwd: temp, encoding: 'utf8', input: JSON.stringify({ cwd: temp }), timeout: 20000,
+      const result = spawnSync(process.execPath, [launcher, ...args], {
+        cwd: temp, encoding: 'utf8', input: JSON.stringify(event), timeout: 20000,
         env: testEnv({
           HOME: home, USERPROFILE: home, XDG_CACHE_HOME: xdg, LOCALAPPDATA: local,
-          TEMP: osTemp, TMP: osTemp, TMPDIR: osTemp, ...overrides,
+          TEMP: osTemp, TMP: osTemp, TMPDIR: osTemp, ...env, ...overrides,
         }),
       });
       assert.ifError(result.error);
       return { status: result.status, stdout: result.stdout, stderr: result.stderr };
     },
   };
+}
+
+function codexProcess(t) {
+  return hookProcess(t, 'codex', ['PostToolUse'], temp => ({ event: { cwd: temp } }));
 }
 
 const codexPostToolUse = {
@@ -235,32 +241,82 @@ test('the Codex launcher leaves cache and home listings unchanged under testEnv'
   assert.deepEqual(cacheListings(), before);
 });
 
-test('the Codex launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
-  const { temp, run, cacheListings } = codexProcess(t);
+function copyLauncherUnderNodeModules(temp, launcher) {
   const plugin = join(temp, 'node_modules', 'research-vault');
   const hooks = join(plugin, 'hooks');
   mkdirSync(hooks, { recursive: true });
   mkdirSync(join(plugin, 'bin', 'lib'), { recursive: true });
-  for (const file of [codexLauncher, floorModule, 'package.json']) {
+  for (const file of [launcher, floorModule, 'package.json']) {
     copyFileSync(join(REPO_ROOT, file), join(plugin, file));
   }
-  writeFileSync(join(plugin, javascriptFiles.get(codexLauncher)), `import { writeFileSync } from 'node:fs';
+  writeFileSync(join(plugin, javascriptFiles.get(launcher)), `import { writeFileSync } from 'node:fs';
 writeFileSync(new URL('./loaded', import.meta.url), 'loaded');
 export function main() {}
 `);
+  return { file: join(plugin, launcher), marker: join(hooks, 'loaded') };
+}
 
+test('the Codex launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = codexProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, codexLauncher);
   const before = cacheListings();
-  assert.deepEqual(run(join(plugin, codexLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
     status: 1,
     stdout: '',
     stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
   });
-  assert.equal(existsSync(join(hooks, 'loaded')), false, 'TypeScript module was loaded');
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
+  assert.deepEqual(cacheListings(), before);
+});
+
+function preWebProcess(t) {
+  return hookProcess(t, 'pre-web', [], temp => {
+    const vault = join(temp, 'vault');
+    put(vault, 'note', '2026-01-01-launcher', { title: 'Launcher cache fixture', volatility: 'volatile' });
+    return {
+      event: { cwd: temp, tool_name: 'WebSearch', tool_input: { query: 'Launcher cache fixture' } },
+      env: { RESEARCH_VAULT_PATH: vault },
+    };
+  });
+}
+
+const preWebContext = {
+  status: 0,
+  stdout: '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"Vault entries matching this query:\\n- 2026-01-01-launcher [note, STALE] Launcher cache fixture"}}\n',
+  stderr: '',
+};
+
+test('the pre-web launcher persists a private compile cache when cache writes are enabled', (t) => {
+  const { run, cacheRoot } = preWebProcess(t);
+  assert.deepEqual(run(join(REPO_ROOT, preWebLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), preWebContext);
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
+  assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test('the pre-web launcher leaves cache and home listings unchanged under testEnv', (t) => {
+  const { run, cacheListings } = preWebProcess(t);
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, preWebLauncher)), preWebContext);
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the pre-web launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = preWebProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, preWebLauncher);
+  const before = cacheListings();
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
+  });
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
   assert.deepEqual(cacheListings(), before);
 });
 
 // Guard hook launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [codexLauncher]) {
+for (const file of [codexLauncher, preWebLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');

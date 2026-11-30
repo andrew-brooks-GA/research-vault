@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Optional, non-load-bearing: before WebFetch/WebSearch, search the vault for the query or URL and
+// hand the matches to the model as context. Never blocks the call; silent when no vault; always exits 0.
+import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
+import { walkEntries, readEntry } from '../bin/lib/fsutil.ts';
+import { listStale } from '../bin/lib/stale.ts';
+import { termsOf } from '../bin/lib/terms.ts';
+import { appendUsage } from '../bin/lib/usagelog.ts';
+import { loadBlocklist, matchBlock } from '../bin/lib/blocklist.ts';
+import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
+import { loadSchema } from '../bin/lib/schema.ts';
+import { normalizeUrlSafe, verKey } from '../bin/lib/ids.ts';
+import { screenText } from '../bin/lib/screen.ts';
+import { textValue } from '../bin/lib/escape.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import type { ShapedFields } from '../bin/lib/validate.ts';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+type WebInput = { query?: unknown; prompt?: unknown; url?: unknown };
+type WebOptions = { now?: Date; text?: boolean };
+type WebEntry = ReturnType<typeof readEntry> & { data: ShapedFields };
+type WebHit = { e: WebEntry; score: number };
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+export function vaultContext(vaultPath: string, toolName: unknown, toolInput: WebInput = {}, opts: WebOptions = {}): string {
+  // The URL key capture uses (normalizeUrl): host and scheme case and tracking parameters do not count, path and query case do.
+  const url = toolName === 'WebFetch' ? normalizeUrlSafe(String(toolInput.url || '').trim()) : null;
+  // The source blocklist (spec 32): name the reason before a fetch; a broken list never changes the answer.
+  // Every value from the vault or the query passes screenText (S-11): one line each, no hidden characters.
+  let block: ReturnType<typeof matchBlock> = null;
+  try { block = url ? matchBlock(loadBlocklist(vaultPath), toolInput.url) : null; } catch { /* lint reports the list */ }
+  const withBlock = (rest: string) => [block && `research-vault: this URL is on the vault's source blocklist (${screenText(block.pattern)}, ${screenText(block.scope)}): ${screenText(block.reason)}.`, rest].filter(Boolean).join('\n');
+  const text = [toolInput.query, toolInput.prompt, toolInput.url].filter(Boolean).join(' ');
+  const terms = termsOf(text).slice(0, 12);
+  // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
+  const min = terms.length >= 3 ? 2 : 1;
+  const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? opts.now.toISOString().slice(0, 10) : undefined;
+  const stale = new Set(listStale(vaultPath, { now }).map((s: { id: string }) => s.id));
+  const hits: WebHit[] = [];
+  const urlHits: WebEntry[] = [];
+  for (const abs of walkEntries(vaultPath)) {
+    const e = readEntry(abs);
+    if (e.data.status === 'superseded') continue;
+    if (url && normalizeUrlSafe(e.data.source_url) === url) urlHits.push(e);
+    const topics = (e.data.topics || []).map((t: unknown) => textValue(t ?? '')).join(' ');
+    const hay = `${textValue(e.data.title || '')} ${topics} ${textValue(e.data.summary || '')}`.toLowerCase();
+    const score = terms.filter((t: string) => hay.includes(t)).length;
+    if (score >= min) hits.push({ e, score });
+  }
+  hits.sort((a: WebHit, b: WebHit) => b.score - a.score);
+  const line = (e: WebEntry) => `- ${screenText(e.id)} [${screenText(e.data.type)}${stale.has(e.id) ? ', STALE' : ''}] ${screenText(e.data.title)}`;
+  const top = hits.slice(0, 5);
+  // The usage log (spec 29): what was asked, what was surfaced. Free text only behind usage.text.
+  urlHits.sort((a: WebEntry, b: WebEntry) => a.id.localeCompare(b.id));
+  const ids = urlHits.length ? urlHits.map((e: WebEntry) => e.id) : top.map((h: WebHit) => h.e.id);
+  try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
+  const [urlHit] = urlHits;
+  if (urlHit) {
+    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: verify it rather than re-reading from memory)' : ''}. Cite it; do not capture a duplicate.`);
+    return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((e: WebEntry) => {
+      const subject = e.data.subject;
+      return `${screenText(e.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(e.id) ? 'STALE' : 'fresh'})`;
+    }).join(', ')}; cite the one for the version you need.`);
+  }
+  if (top.length) return withBlock(`Vault entries matching this query:\n${top.map((h: WebHit) => line(h.e)).join('\n')}`);
+  return withBlock(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');
+}
+
+// Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
+export function main(): void {
+  const now = new Date();
+  let input = '';
+  process.stdin.on('data', (d: Buffer | string) => input += d);
+  process.stdin.on('end', () => {
+    try {
+      const evt = parseJson(input || '{}');
+      if (!isRecord(evt)) process.exit(0);
+      const { cwd, tool_name: toolName, tool_input: toolInput } = evt;
+      if (cwd != null && typeof cwd !== 'string') process.exit(0);
+      const { path: vaultPath } = resolveVault({ cwd });
+      if (!hasVaultContent(vaultPath)) process.exit(0);
+      const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config;
+      const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now });
+      if (ctx) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ctx } }) + '\n');
+    } catch { /* never block the call */ }
+    process.exit(0);
+  });
+}

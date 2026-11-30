@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv } from './helpers.mjs';
-import { vaultContext } from '../hooks/pre-web.mjs';
+import { vaultContext } from '../hooks/pre-web.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 
 const HOOK = join(REPO_ROOT, 'hooks', 'pre-web.mjs');
