@@ -110,6 +110,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/resolve.ts', 'test/vault-root-type.test.mjs', 'the source scan confines the VaultRoot predicate to the resolver', 'VaultRoot'],
   ['bin/lib/embed.ts', 'test/acknowledged-egress-type.test.mjs', 'the source scan confines the AcknowledgedEgress predicate to the embedding module', 'AcknowledgedEgress'],
   ['bin/lib/ids.ts', 'test/entry-id-type.test.mjs', 'the source scan confines the EntryId predicate to the ids module', 'EntryId'],
+  ['bin/lib/screen.ts', 'test/screened-line-type.test.mjs', 'the source scan confines the ScreenedLine predicate to the screen module', 'ScreenedLine'],
   ['bin/lib/indexview.ts', 'test/indexview.test.mjs', 'the direct index tests pin the generated header and row format', 'Generated, derived view'],
   ['bin/lib/obsidianview.ts', 'test/obsidian.test.mjs', 'the entry note tests pin the YAML tag format and the note and map title lines', 'tags:'],
   ['bin/lib/obsidianview.ts', 'schema/taxonomy.json', 'entry type tags use the artifact type vocabulary', 'artifact_type'],

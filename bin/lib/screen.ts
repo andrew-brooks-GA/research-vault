@@ -13,11 +13,23 @@ import { textValue } from './escape.ts';
 
 const BREAK_RE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+// The combined expression omits `g`, so its tests do not carry lastIndex between calls.
+const UNSCREENED_RE = new RegExp(`${BREAK_RE.source}|${HIDDEN_RE.source}`, 'u');
 export const SCREEN_MAX: 300 = 300;
 
-// One line, at most `max` characters (code points); a cut value ends with `\u2026`.
-export function screenText(value: unknown, max: number = SCREEN_MAX): string {
+// A ScreenedLine comes from screenText and contains no line breaks, controls,
+// format characters or default-ignorable characters.
+export type ScreenedLine = string & { readonly screenedLineBrand: never };
+
+function isScreenedLine(text: string): text is ScreenedLine {
+  return !UNSCREENED_RE.test(text);
+}
+
+// Cuts by code points and ends a cut value with `\u2026`.
+export function screenText(value: unknown, max: number = SCREEN_MAX): ScreenedLine {
   const s = (typeof value === 'symbol' ? String(value) : textValue(value)).toWellFormed().replace(BREAK_RE, ' ').replace(HIDDEN_RE, '').replace(/ {2,}/g, ' ').trim();
   const chars = [...s];
-  return chars.length > max ? chars.slice(0, max - 1).join('').trimEnd() + '\u2026' : s;
+  const result = chars.length > max ? chars.slice(0, max - 1).join('').trimEnd() + '\u2026' : s;
+  if (!isScreenedLine(result)) throw new Error('screenText: expected a screened line');
+  return result;
 }

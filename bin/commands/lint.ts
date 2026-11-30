@@ -4,6 +4,7 @@ import { lintAndReport, fixVault } from '../lib/lintrules.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
+import type { ScreenedLine } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Use a larger limit than the screen default so ordinary paths and messages print in full.
@@ -11,7 +12,7 @@ const FINDING_TEXT_MAX = 4096;
 
 export { lintAndReport };
 
-function findingLine(code: string, file: string, msg: string): string {
+function findingLine(code: ScreenedLine, file: ScreenedLine, msg: ScreenedLine): string {
   return `${code}  ${file}: ${msg}\n`;
 }
 
