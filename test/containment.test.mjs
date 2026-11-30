@@ -5,7 +5,49 @@ import path from 'node:path';
 import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, writeFileSync, existsSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareVaultLocations, isInsideVault, mayBeInside } from '../bin/lib/containment.ts';
+import { compareVaultLocations, displayPath, escapePathControls, isInsideVault, mayBeInside } from '../bin/lib/containment.ts';
+
+test('escapePathControls escapes default-ignorable path characters as UTF-16 units', () => {
+  assert.equal(escapePathControls('a\u034fb\u115fc\ufe0fd\u{e0100}.md'), String.raw`a\u034fb\u115fc\ufe0fd\udb40\udd00.md`);
+});
+
+test('escapePathControls preserves accented letters, CJK, an emoji and a space', () => {
+  const path = '/vault/Café/資料 😀.md';
+  assert.equal(escapePathControls(path), path);
+});
+
+test('displayPath quotes a path with a line feed and appends the marker', () => {
+  assert.equal(displayPath('a\nb'), String.raw`"a\nb" [path escaped]`);
+});
+
+test('displayPath quotes a literal Unicode escape with lowercase hex digits', () => {
+  assert.equal(displayPath(String.raw`a\u000ab`), String.raw`"a\\u000ab" [path escaped]`);
+});
+
+test('displayPath quotes a literal Unicode escape with uppercase hex digits', () => {
+  assert.equal(displayPath(String.raw`a\uABCD`), String.raw`"a\\uABCD" [path escaped]`);
+});
+
+test('displayPath leaves an incomplete three-digit Unicode escape plain', () => {
+  assert.equal(displayPath(String.raw`a\uabc/z`), String.raw`a\uabc/z`);
+});
+
+test('displayPath leaves an opening quote plain without a trailing marker', () => {
+  assert.equal(displayPath('"a"'), '"a"');
+});
+
+test('displayPath leaves the trailing marker plain without an opening quote', () => {
+  assert.equal(displayPath('x [path escaped]'), 'x [path escaped]');
+});
+
+test('displayPath quotes a path with both an opening quote and a trailing marker', () => {
+  assert.equal(displayPath('"a" [path escaped]'), String.raw`"\"a\" [path escaped]" [path escaped]`);
+});
+
+test('displayPath preserves ordinary Windows path separators', () => {
+  const path = String.raw`C:\Users\me`;
+  assert.equal(displayPath(path), path);
+});
 
 test('nested child is inside (win32 + posix)', () => {
   assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault\\sources\\a.md', win32), true);

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Security:** `capture` screens the text it prints from files. The `capture defaults ignored` line splits a binding's error message at line breaks and screens each piece (later pieces indented by two spaces); the `(read from <url>)` part of the `--fill` line is screened; `created <path>` prints a path that holds a hidden character, or a backslash before `u` and four hexadecimal digits, as a JSON string followed by ` [path escaped]` (an ordinary path prints as before). `escapePathControls` also escapes the default-ignorable code points (U+034F, U+115F, the variation selectors and the like) for every command that uses it. One sentence of the research-orchestrate workflow says how to read the quoted form.
 - **Changed (spec 56, stage 6):** `bin/commands/verify.mjs` becomes `bin/commands/verify.ts`. Types only: `applyVerification` and `answerQuestion` take the vault root as the resolver's `VaultRoot`; the dispatcher, the dependency rows and eight test files name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/host.mjs` becomes `bin/commands/host.ts`. Types only; the dispatcher and the dependency rows name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/host.mjs` reads its text flags through `textFlag` and narrows the action to its three values, so that its conversion needs types only. No command line behaves differently. Tests added for `host uninstall codex`, `host paths --cwd`, the usage refusals and the review report line.

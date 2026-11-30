@@ -1,7 +1,7 @@
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { assertInsideVault } from '../lib/containment.ts';
+import { assertInsideVault, displayPath } from '../lib/containment.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { writeEntry } from '../lib/fsutil.ts';
@@ -17,6 +17,8 @@ import { fillSource } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Keep ordinary diagnostics and URLs longer than the default screen limit in full.
+const DISPLAY_LINE_MAX = 4096;
 
 export function captureEntry(vaultPath, opts) {
   const prep = prepareEntry(vaultPath, opts);
@@ -167,7 +169,9 @@ function captureDefaults(cwd) {
     const hit = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
     return hit ? (hit.config.defaults || {}) : {};
   } catch (e) {
-    process.stderr.write(`research-vault: capture defaults ignored: ${e.message}\n`);
+    const text = `${e.message}`.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
+      .map(line => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
+    process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
     return {};
   }
 }
@@ -201,8 +205,8 @@ export async function run(args) {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: args['content-file'],
       byId: args['by-id'], allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
-    // The text line's reason can quote a blocklist row; it passes screenText (S-11). --json is data.
-    process.stdout.write(args.json ? JSON.stringify(r) + '\n' : `${r.result}  ${r.id}${r.reason ? `  (${screenText(r.reason)})` : ''}${r.fetchedFrom ? `  (read from ${r.fetchedFrom})` : ''}\n`);
+    // The text line's reason and fetched URL pass screenText (S-11). --json is data.
+    process.stdout.write(args.json ? JSON.stringify(r) + '\n' : `${r.result}  ${r.id}${r.reason ? `  (${screenText(r.reason)})` : ''}${r.fetchedFrom ? `  (read from ${screenText(r.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
     return ['filled', 'kept', 'discarded'].includes(r.result) ? 0 : 1;
   }
   const defaults = captureDefaults(cwd);
@@ -230,6 +234,6 @@ export async function run(args) {
     process.stdout.write(`${how} of ${screenText(r.dedup.id)} (${r.dedup.reason}); run verify instead.\n`);
     return 1;
   }
-  process.stdout.write(`created ${r.path}\n`);
+  process.stdout.write(`created ${displayPath(r.path)}\n`);
   return 0;
 }

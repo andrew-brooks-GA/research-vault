@@ -76,10 +76,21 @@ export function isInsideWorkspaceFolder(workspace: string, folder: string, targe
 
 export const VAULT_PATH_OUTSIDE: 'VAULT_PATH_OUTSIDE' = 'VAULT_PATH_OUTSIDE';
 
+const PATH_CONTROLS_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu;
+const ESCAPED_PATH_MARKER = ' [path escaped]';
+
 export function escapePathControls(path: string): string {
-  // Escape supplementary format characters as two JSON-compatible UTF-16 escapes.
-  return path.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, (ch: string) =>
+  // Escape supplementary matches as two JSON-compatible UTF-16 escapes.
+  return path.replace(PATH_CONTROLS_RE, (ch: string) =>
     ch.split('').map((unit: string) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
+// Quote paths containing hidden characters or a literal \u followed by four hex digits,
+// or starting with a double quote and ending with the marker, so every output can be decoded.
+export function displayPath(path: string): string {
+  const needsQuotes = path.search(PATH_CONTROLS_RE) !== -1 || /\\u[0-9a-fA-F]{4}/.test(path)
+    || (path.startsWith('"') && path.endsWith(ESCAPED_PATH_MARKER));
+  return needsQuotes ? escapePathControls(JSON.stringify(path)) + ESCAPED_PATH_MARKER : path;
 }
 
 function missingOr(workspacePath: string, type: 'isDirectory' | 'isFile'): boolean {

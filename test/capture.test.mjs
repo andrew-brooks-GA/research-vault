@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { mkdtempSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import https from 'node:https';
@@ -763,6 +763,110 @@ test('capture refusal: a blocklist reason is shown on one line with no hidden ch
   assert.deepEqual(readdirSync(join(dir, 'sources')).sort(), before);
 });
 
+function captureQuestionOutput(t, { binding, vaultName = 'vault' } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-capture-output-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'repo');
+  mkdirSync(cwd);
+  const vault = join(root, vaultName);
+  cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), vault, { recursive: true });
+  if (binding !== undefined) writeFileSync(join(cwd, '.research-vault.json'), binding);
+  const r = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--type', 'question', '--title', 'Probe'],
+    { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  return { ...r, root, vault };
+}
+
+test('capture defaults warning indents every nonempty continuation and still creates the entry', t => {
+  const binding = JSON.stringify({ defaults: { domain: 'bad\nresearch-vault: forged\r\n\ncreated forged\u2028next\rCR\u0085NEL\u2029paragraph\vvertical\fform\ttab' } });
+  const { stderr, vault } = captureQuestionOutput(t, { binding });
+  assert.equal(stderr, 'research-vault: capture defaults ignored: invalid .research-vault.json: unknown defaults.domain: bad\n  research-vault: forged\n  created forged\n  next\n  CR\n  NEL\n  paragraph\n  vertical\n  form tab (allowed: software-engineering, systems-infrastructure, data-ml, security, learning, llm-assisted-dev, meta, natural-science, humanities, business-finance, health-fitness, language-learning, arts-crafts)\n');
+  const [entry] = readdirSync(join(vault, 'questions'));
+  assert.equal(readEntry(join(vault, 'questions', entry)).data.title, 'Probe');
+});
+
+test('capture defaults warning removes a right-to-left override and a zero-width space', t => {
+  const binding = JSON.stringify({ defaults: { domain: 'b\u202ea\u200bd' } });
+  const { stderr } = captureQuestionOutput(t, { binding });
+  assert.equal(stderr, 'research-vault: capture defaults ignored: invalid .research-vault.json: unknown defaults.domain: bad (allowed: software-engineering, systems-infrastructure, data-ml, security, learning, llm-assisted-dev, meta, natural-science, humanities, business-finance, health-fitness, language-learning, arts-crafts)\n');
+});
+
+test('capture defaults warning for malformed JSON contains no control characters within its lines', t => {
+  const { stderr } = captureQuestionOutput(t, { binding: '!bad\n\tresearch-vault: forged\u001b' });
+  assert.match(stderr, /^research-vault: capture defaults ignored: invalid \.research-vault\.json: /);
+  assert.doesNotMatch(stderr.replaceAll('\n', ''), /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+});
+
+test('capture defaults warning limits each line to 4096 code points', t => {
+  const binding = JSON.stringify({ defaults: { volatility: `bad\n${'\u{1f600}'.repeat(4097)}\nlast` } });
+  const { stderr } = captureQuestionOutput(t, { binding });
+  assert.equal(stderr, 'research-vault: capture defaults ignored: invalid .research-vault.json: unknown defaults.volatility: bad\n  '
+    + '\u{1f600}'.repeat(4095) + '\u2026\n  last (allowed: stable, slow, fast, volatile)\n');
+});
+
+test('capture defaults warning preserves an ordinary one-line diagnostic byte for byte', t => {
+  const binding = JSON.stringify({ defaults: { volatility: 'bad' } });
+  const { stderr } = captureQuestionOutput(t, { binding });
+  assert.equal(stderr, 'research-vault: capture defaults ignored: invalid .research-vault.json: unknown defaults.volatility: bad (allowed: stable, slow, fast, volatile)\n');
+});
+
+test('capture created line JSON-quotes a vault path with a line feed and appends the marker', { skip: process.platform === 'win32' }, t => {
+  const { stdout, root, vault } = captureQuestionOutput(t, { vaultName: 'vault\nname' });
+  const [entry] = readdirSync(join(vault, 'questions'));
+  assert.equal(stdout, `created "${root}/vault\\nname/questions/${entry}" [path escaped]\n`);
+});
+
+test('capture created lines for a line feed and its literal escape cannot be copied as paths to either vault', { skip: process.platform === 'win32' }, t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-capture-output-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = spawnSync('git', ['init', '--quiet'], { cwd: root, env: testEnv(), stdio: 'inherit', timeout: 20000 });
+  assert.ifError(git.error);
+  assert.equal(git.status, 0);
+  const lines = [];
+  for (const [name, escapedName] of [
+    ['vault\nname', 'vault\\nname'],
+    [String.raw`vault\u000aname`, String.raw`vault\\u000aname`],
+  ]) {
+    const vault = join(root, name);
+    cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), vault, { recursive: true });
+    const r = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--type', 'question', '--title', 'Probe'],
+      { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(r.error);
+    assert.equal(r.status, 0, r.stderr);
+    const [entry] = readdirSync(join(vault, 'questions'));
+    const path = join(vault, 'questions', entry);
+    const line = r.stdout;
+    assert.equal(line, `created "${root}/${escapedName}/questions/${entry}" [path escaped]\n`);
+    assert.equal(existsSync(path), true, path);
+    assert.equal(existsSync(line.slice('created '.length, -1)), false, line);
+    lines.push(line);
+  }
+  assert.notEqual(lines[0], lines[1]);
+});
+
+test('capture created line preserves an ordinary path byte for byte', t => {
+  const { stdout, root, vault } = captureQuestionOutput(t);
+  const [entry] = readdirSync(join(vault, 'questions'));
+  assert.equal(stdout, `created ${join(root, 'vault', 'questions', entry)}\n`);
+});
+
+test('capture created line escapes a default-ignorable character in a binding-selected vault path', t => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'rv-capture-output-')));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const vaultName = 'vA\u034fB';
+  const vault = join(repo, vaultName);
+  cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), vault, { recursive: true });
+  writeFileSync(join(repo, '.research-vault.json'), JSON.stringify({ vault: vaultName }));
+  const r = spawnSync(process.execPath, [CLI, 'capture', '--type', 'question', '--title', 'Probe'],
+    { cwd: repo, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  const [entry] = readdirSync(join(vault, 'questions'));
+  const separator = process.platform === 'win32' ? '\\\\' : '/';
+  assert.equal(r.stdout, `created "${repo.replaceAll('\\', '\\\\')}${separator}vA\\u034fB${separator}questions${separator}${entry}" [path escaped]\n`);
+});
+
 test('capture --batch processes a URL list when the network is opted in', async (t) => {
   const dir = freshVault();
   const batch = join(dir, 'urls.txt');
@@ -813,6 +917,46 @@ test('capture --fill text line: a blocklist reason is shown on one line with no 
   writeBlocklist(dir, FORGED_ROW);
   const r = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--fill', '2026-01-01-spam', '--ack-data-egress'], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.stdout, 'refused  2026-01-01-spam  (blocked source: spam.example.com (domain): farm research-vault: forged)\n', r.stderr);
+});
+
+function captureFillOutput(t, url) {
+  const vault = freshVault();
+  const cwd = dirname(vault);
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const seam = join(cwd, 'capture-fetch.mjs');
+  const commandUrl = new URL('../bin/commands/capture.mjs', import.meta.url).href;
+  const content = 'Fetched source text. '.repeat(20);
+  writeFileSync(seam, `import { mock } from 'node:test';
+import { run } from ${JSON.stringify(commandUrl)};
+const body = Buffer.from(${JSON.stringify(content)});
+const fetch = async () => ({ status: 200, body, hash: ${JSON.stringify(sha256Tagged(content))}, url: ${JSON.stringify(url)} });
+mock.module(${JSON.stringify(commandUrl)}, { namedExports: { run: args => run({ ...args, fetch }) } });
+`);
+  const r = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--disable-warning=ExperimentalWarning',
+    '--disable-warning=DeprecationWarning', '--import', pathToFileURL(seam).href, CLI,
+    'capture', '--vault', vault, '--fill', '2026-01-01-a', '--ack-data-egress'],
+    { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+test('capture --fill prints a fetched URL with a line feed on one line', t => {
+  const stdout = captureFillOutput(t, 'https://e.org/a\nresearch-vault: forged');
+  assert.equal(stdout, 'filled  2026-01-01-a  (read from https://e.org/a research-vault: forged)\n');
+});
+
+test('capture --fill preserves all visible text of a screened URL longer than 300 code points', t => {
+  const prefix = `https://e.org/${'a'.repeat(350)}`;
+  const stdout = captureFillOutput(t, `${prefix}\nend`);
+  assert.equal(stdout, `filled  2026-01-01-a  (read from ${prefix} end)\n`);
+});
+
+test('capture --fill cuts a fetched URL to 4096 code points including the ellipsis', t => {
+  const prefix = 'https://e.org/';
+  const character = '\u{1f600}';
+  const stdout = captureFillOutput(t, prefix + character.repeat(4097 - prefix.length));
+  assert.equal(stdout, `filled  2026-01-01-a  (read from ${prefix}${character.repeat(4095 - prefix.length)}\u2026)\n`);
 });
 
 // An entry id comes from its file name, which can hold a line break and tag characters.
