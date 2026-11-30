@@ -17,7 +17,7 @@ import { sha256Hex } from '../bin/lib/hash.ts';
 import { imageTarget } from '../bin/lib/lesson.mjs';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
-import * as teach from '../bin/lib/teach.mjs';
+import * as teach from '../bin/lib/teach.ts';
 
 const { createServer, serveFile } = teach;
 

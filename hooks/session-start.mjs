@@ -16,7 +16,7 @@ import { findWorkspaces, reviewerHash, contentHash } from '../bin/lib/gate.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
-import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.mjs';
+import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 

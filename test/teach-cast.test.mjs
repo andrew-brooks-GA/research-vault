@@ -12,7 +12,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fixtureVault, testEnv } from './helpers.mjs';
 import { parseCast, scanCast, castTranscript, PLAYER_FILES } from '../bin/lib/cast.ts';
-import { createServer, exportWorkspace } from '../bin/lib/teach.mjs';
+import { createServer, exportWorkspace } from '../bin/lib/teach.ts';
 import { recordVerdict } from '../bin/lib/gate.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';

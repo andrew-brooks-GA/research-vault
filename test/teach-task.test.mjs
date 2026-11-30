@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRequirements, parseChecker, checkTask, runChecker } from '../bin/lib/task.mjs';
-import { teachIndex, progress, progressHtml, workspaceKey, attemptOrder } from '../bin/lib/teach.mjs';
+import { teachIndex, progress, progressHtml, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import { lintWorkspace } from '../bin/lib/lesson.mjs';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
@@ -761,7 +761,7 @@ test('teach lint reports the id all as TASK_REQUIREMENTS_INVALID', () => {
 // Issue 79 commit 5 (D8): a certification run of one task or several, with one start, one end and one grade. The
 // fixture's second task, 0002-more, has two requirements, c-exists and c-text, which name no record.
 const { startRun, endRun, cancelRun, readRun, runLine, openLine, checkAttempt } = await import('../bin/lib/task.mjs');
-const { certificationRuns, writeAttempt } = await import('../bin/lib/teach.mjs');
+const { certificationRuns, writeAttempt } = await import('../bin/lib/teach.ts');
 const RUN = '.teach-certify.json';
 const ENDING = '.teach-certify.ending.json';
 const runScript = (ws, n, name) => assert.equal(spawnSync(join(ws, 'evidence', n, name), [], { env: testEnv(), cwd: ws }).status, 0, `${n} ${name}`);

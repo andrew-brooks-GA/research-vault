@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { request } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
-import { createServer } from '../bin/lib/teach.mjs';
+import { createServer } from '../bin/lib/teach.ts';
 import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
 import { inputQueue, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
@@ -806,7 +806,7 @@ test('/terminal/<file> sends each file of the terminal folder with its type, wit
     assert.deepEqual([r.status, r.headers['content-type'], Buffer.from(r.text).equals(readFileSync(join(TERM_DIR, f)))], [200, type, true], f);
     assert.equal((await req(off.port, { path: `/terminal/${f}` })).status, 404, `${f} without --terminal`);
   }
-  for (const p of ['/terminal/', '/terminal/nope.mjs', '/terminal/../terminal.mjs', '/terminal/%2e%2e/assets/quiz.js', '/terminal/xterm.mjs/x', '/terminal/../../bin/lib/teach.mjs']) {
+  for (const p of ['/terminal/', '/terminal/nope.mjs', '/terminal/../terminal.mjs', '/terminal/%2e%2e/assets/quiz.js', '/terminal/xterm.mjs/x', '/terminal/../../bin/lib/teach.ts']) {
     assert.equal((await req(on.port, { path: p })).status, 404, p);
   }
 });

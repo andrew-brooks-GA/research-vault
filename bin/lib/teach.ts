@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, lstatSync, realpathSync, rmSync, openSync, closeSync } from 'node:fs';
 import { join, resolve, basename, dirname } from 'node:path';
 import http from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders, Server, ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
@@ -12,6 +13,7 @@ import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, escapePathControls, isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
+import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
@@ -23,29 +25,167 @@ import { screenText } from './screen.ts';
 import { escapeHtml, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
+type TeachSchema = ReturnType<typeof loadTeachSchema>;
+type Frontmatter = Record<string, unknown>;
+type ControlledField = 'status' | 'kind' | 'type';
+type Finding = { code: string | undefined; message: string };
+type StoredRow = Frontmatter & { id: string };
+type TaskAttempt = Frontmatter & { tested: unknown[] };
+type Dated = Pick<Date, 'toISOString'>;
+type Now = { now: Date };
+type RecordOptions = {
+  title?: unknown;
+  kind?: unknown;
+  lesson?: unknown;
+  body?: { trimEnd(): string } | null | undefined;
+  now: Dated;
+};
+type PathResult = { path: string };
+type WriteResult = PathResult & { id: string };
+type QuizItem = Frontmatter & { options: unknown[] };
+type AttemptFields = {
+  total: number;
+  wrong: number[];
+  records: unknown[];
+  result?: 'pass' | 'fail' | undefined;
+};
+type AttemptOptions = {
+  lesson: string;
+  answers?: unknown;
+  result?: unknown;
+  task?: (AttemptFields & Frontmatter) | null | undefined;
+  now: Dated;
+};
+type AttemptResult = WriteResult & {
+  score: number;
+  total: number;
+  wrong: number[];
+  result: AttemptFields['result'];
+};
+type ImportAttempt = { lesson: string; answers: number[]; at: string; total: unknown; wrong: unknown };
+type ImportResult = { code: 0 | 1; lines: string[] };
+type PreferenceName = 'hints' | 'path reviews' | 'reminders';
+type Preference = [PreferenceName, string, (value: string) => string | boolean | number | null | undefined, string];
+type MissionPrefs = { hints: string; pathReviews: boolean; reminders: number | null; unset: PreferenceName[]; invalid: string[] };
+type CertificationTask = { lesson: unknown; ok: number; total: number };
+type CertificationRun = { id: string; date: string; ok: number; total: number; tasks: CertificationTask[] };
+type IndexedLesson = { id: string; number: string; class: 'review' | 'lesson'; title: string; cites: string[]; records: unknown[] };
+type IndexedRecord = StoredRow & {
+  evidence: string[];
+  lastAttempt: { id: string; date: unknown; score: number; total: unknown; wrongHere: boolean; kind: 'answered' | 'task' | 'quiz' } | null;
+  reviewDue: boolean;
+  reviewFailed: boolean;
+  answered: boolean;
+};
+type TeachIndex = {
+  criteria: string[];
+  prefs: MissionPrefs;
+  lessons: IndexedLesson[];
+  reference: { slug: string; file: string; cites: string[] }[];
+  records: IndexedRecord[];
+  attempts: StoredRow[];
+  backlinks: Record<string, string[]>;
+};
+type WellFormedAttempt = StoredRow & {
+  total: number;
+  wrong: number[];
+  passed?: string[] | undefined;
+  failed?: string[] | undefined;
+  unreached?: string[] | undefined;
+  tested?: string[] | undefined;
+  answered?: string[] | undefined;
+};
+type ScoredAttempt = { id: string; date: string; score: number; total: number; wrong: number[]; result?: string; summary?: never };
+type SummarizedAttempt = { id: string; date: string; summary: string; result?: never; score?: never; total?: never; wrong?: never };
+type ProgressLesson = { id: unknown; title: unknown; class: IndexedLesson['class'] };
+type ScoredLesson = ProgressLesson & { kind?: never; attempts: ScoredAttempt[] };
+type TaskLesson = ProgressLesson & { kind: 'task'; attempts: SummarizedAttempt[] };
+type Progress = {
+  lessons: (
+    (ScoredLesson & { first: ScoredAttempt | null; latest: ScoredAttempt | null; best: ScoredAttempt | null }) |
+    (TaskLesson & { first: null; latest: SummarizedAttempt | undefined; best: null })
+  )[];
+  attempts: number;
+  records: { active: number; byKind: Record<string, number> };
+  reviewDue: string[] | null;
+  reviewFailed: string[];
+};
+type ScoreView = { date: unknown; summary?: unknown; result?: unknown; score?: unknown; total?: unknown };
+type ProgressView<Attempt extends ScoreView> = Omit<Progress, 'lessons'> & {
+  lessons: readonly {
+    id: unknown;
+    title: unknown;
+    class: string;
+    kind?: 'task' | undefined;
+    attempts: readonly Attempt[];
+    first: Attempt | null | undefined;
+    latest: Attempt | null | undefined;
+    best: Attempt | null | undefined;
+  }[];
+};
+type TimelineAttempt = (ScoreView & { id: unknown }) & ({ summary: string } | { summary?: undefined; wrong: readonly unknown[] });
+type PageRow = { id: string; title: string; path: string };
+type LessonPage = PageRow & { line: number | null; shape: string | null; project: string | null };
+type LessonIndex = { lines: number | null; lessons: LessonPage[]; reference: PageRow[] };
+type LessonRun = { project: string | null; lessons: LessonPage[] };
+type DividerPage = PageRow & { line?: never; shape?: never; project?: never };
+type DividedIndex = LessonIndex & { pages?: (LessonPage | DividerPage)[] };
+type IndexOptions = { index?: DividedIndex | undefined; readme?: string | null | undefined };
+type Brand = ReturnType<typeof readBrand>['brand'];
+type ExportPageOptions = { key: string; index: DividedIndex; brand?: Brand | undefined; year?: number | undefined };
+type SourceEntry = Pick<ReturnType<typeof buildManifest>['entries'][number], 'id' | 'title' | 'summary' | 'source_url'>;
+type Labs = ReturnType<typeof readLabs>['labs'];
+type Runner = ReturnType<typeof labRunner>;
+type RunnerOptions = Parameters<typeof labRunner>[1];
+type Terminal = ReturnType<typeof shellTerminal>;
+type ShellOptions = Parameters<typeof shellTerminal>[1];
+type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
+type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
+type ExportResult = { code: 1; lines: string[]; error: string | null } | { code: 0; lines: string[]; files: Map<string, ServedBody> };
+type ServeOptions = {
+  schema?: TeachSchema | undefined;
+  now?: Date | (() => Date) | undefined;
+  titles?: NonNullable<Parameters<typeof serveFile>[2]>['titles'];
+  labs?: boolean | undefined;
+  terminal?: boolean | undefined;
+  t?: string | undefined;
+  env?: ShellOptions['env'];
+  log?: RunnerOptions['log'] | undefined;
+  limits?: RunnerOptions['limits'];
+  shell?: ShellOptions['shell'] | undefined;
+  python?: ShellOptions['python'];
+};
+type ServeResult = {
+  server: Server;
+  stopLabs: Runner['stopAll'] | undefined;
+  killLabs: Runner['killAll'] | undefined;
+  stopShell: Terminal['stopShell'] | undefined;
+  killShell: Terminal['killShell'] | undefined;
+};
+
 export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
 export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.ts';
 
-export const ATTEMPT_BODY_MAX = 4096;
-export const ATTEMPT_ID_RE = /^a-\d{8}-\d{6}-\d{4}(?:-\d+)?$/;
+export const ATTEMPT_BODY_MAX: number = 4096;
+export const ATTEMPT_ID_RE: RegExp = /^a-\d{8}-\d{6}-\d{4}(?:-\d+)?$/;
 const TEACH_SCHEMA = loadTeachSchema(fileURLToPath(new URL('../..', import.meta.url)));
-export const STORED_DERIVED = TEACH_SCHEMA.derived_forbidden;
+export const STORED_DERIVED: TeachSchema['derived_forbidden'] = TEACH_SCHEMA.derived_forbidden;
 
 // The controlled fields and their lint codes, as CONTROLLED_FIELDS is for the vault.
-export const TEACH_CONTROLLED_FIELDS = { status: 'status', kind: 'kind', type: 'type' };
-export const ENUM_CODES = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENUM_TYPE' };
+export const TEACH_CONTROLLED_FIELDS: Record<ControlledField, ControlledField> = { status: 'status', kind: 'kind', type: 'type' };
+export const ENUM_CODES: Record<ControlledField, string> & Partial<Record<string, string>> = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENUM_TYPE' };
 
 const DAY_MS = 86400000;
-const isoDate = (d) => d.toISOString().slice(0, 10);
-const empty = (v) => v === undefined || v === null || v === '';
-const order = (schema, type) => {
+const isoDate = (d: Dated) => d.toISOString().slice(0, 10);
+const empty = (v: unknown) => v === undefined || v === null || v === '';
+const order = (schema: TeachSchema, type: string) => {
   const fields = Object.hasOwn(schema.by_type, type) ? schema.by_type[type] : [];
   if (fields === undefined) throw new Error('order: expected an own field list');
   return [...schema.common, ...fields];
 };
-const mdFiles = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : []);
+const mdFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : []);
 
-function listedPages(ws, dir, nameMatches) {
+function listedPages(ws: string, dir: string, nameMatches: (name: string) => boolean) {
   if (!isInsideWorkspaceFolder(ws, dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
   return readdirSync(dir).sort().filter((f) => {
     if (!nameMatches(f)) return false;
@@ -54,13 +194,13 @@ function listedPages(ws, dir, nameMatches) {
   });
 }
 
-function lessonFile(ws, id) {
+function lessonFile(ws: string, id: string) {
   const dir = join(ws, 'lessons');
   const file = join(dir, `${id}.html`);
   return isInsideWorkspaceFolder(ws, dir, file) ? file : null;
 }
 
-export function validateEntry(data, schema) {
+export function validateEntry(data: Frontmatter, schema: TeachSchema & { required_by_type: Record<PropertyKey, string[]> }): Finding[] {
   const findings = [];
   // Keep property-key coercion for older records. `constructor` needs an own field list (S-13).
   const type = typeof data.type === 'symbol' ? data.type : `${data.type}`;
@@ -76,14 +216,14 @@ export function validateEntry(data, schema) {
   return findings;
 }
 
-function assertValid(data, schema) {
+function assertValid(data: Frontmatter, schema: TeachSchema) {
   const findings = validateEntry(data, schema);
   if (findings.length) throw new Error(findings.map(({ message }) => message).join('; '));
 }
 
-const textOf = (s) => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+const textOf = (s: string) => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
-export function lessonTitle(html, id) {
+export function lessonTitle(html: string, id: string): string {
   for (const re of [/<title[^>]*>([\s\S]*?)<\/title>/i, /<h1\b[^>]*>([\s\S]*?)<\/h1>/i]) {
     const m = re.exec(html);
     if (!m) continue;
@@ -95,7 +235,7 @@ export function lessonTitle(html, id) {
   return id;
 }
 
-export function nextRecordId(workspaceDir, slug) {
+export function nextRecordId(workspaceDir: string, slug: string): string {
   const dir = join(workspaceDir, 'learning-records');
   assertInsideWorkspaceFolder(workspaceDir, dir);
   const nums = mdFiles(dir).map((f) => /^(\d{4})-/.exec(f)).filter((m) => m !== null).map((m) => Number(m[1]));
@@ -103,7 +243,7 @@ export function nextRecordId(workspaceDir, slug) {
   return `${String(next).padStart(4, '0')}-${slug}`;
 }
 
-export function writeRecord(workspaceDir, { title, kind, lesson, body, now }, schema) {
+export function writeRecord(workspaceDir: string, { title, kind, lesson, body, now }: RecordOptions, schema: TeachSchema): WriteResult {
   const dir = join(workspaceDir, 'learning-records');
   const id = nextRecordId(workspaceDir, slugify(title ?? ''));
   if (!RECORD_ID_RE.test(id)) throw new Error(`title gives no valid record id: ${id} (the slug must start with a letter)`);
@@ -119,11 +259,11 @@ export function writeRecord(workspaceDir, { title, kind, lesson, body, now }, sc
   return { id, path };
 }
 
-function assertRecordWrite(workspaceDir, dir, path) {
+function assertRecordWrite(workspaceDir: string, dir: string, path: string) {
   assertInsideWorkspaceFolder(workspaceDir, dir, path, { regular: true });
 }
 
-export function supersedeRecord(workspaceDir, id, byId, reason, schema) {
+export function supersedeRecord(workspaceDir: string, id: string, byId: string, reason: unknown, schema: TeachSchema): PathResult {
   const dir = join(workspaceDir, 'learning-records');
   assertInsideWorkspaceFolder(workspaceDir, dir);
   for (const x of [id, byId]) {
@@ -134,7 +274,7 @@ export function supersedeRecord(workspaceDir, id, byId, reason, schema) {
   }
   if (id === byId) throw new Error(`a record cannot supersede itself: ${id}`);
   const path = join(dir, `${id}.md`);
-  const { data, body } = parseFrontmatter(readFileSync(path, 'utf8'));
+  const { data, body }: { data: Frontmatter; body: string } = parseFrontmatter(readFileSync(path, 'utf8'));
   if (data.status === 'superseded') throw new Error(`already superseded: ${id} (by ${data.superseded_by})`);
   data.status = 'superseded';
   data.superseded_by = byId;
@@ -146,7 +286,7 @@ export function supersedeRecord(workspaceDir, id, byId, reason, schema) {
 }
 
 // The predict item (when the lesson has one) is item 0 of the one attempt, then the quiz items.
-export function readQuiz(workspaceDir, lessonId) {
+export function readQuiz(workspaceDir: string, lessonId: string): { items: QuizItem[] } {
   const file = lessonFile(workspaceDir, lessonId);
   if (!file) throw Object.assign(new Error(`no lesson: ${lessonId}`), { code: 'LESSON_NOT_FOUND' });
   const { items } = lessonItems(readFileSync(file, 'utf8'));
@@ -156,9 +296,9 @@ export function readQuiz(workspaceDir, lessonId) {
 }
 
 // lessonItems requires options, but it leaves correct and record as authored.
-const quizItem = (it) => isRecord(it) && Array.isArray(it.options);
+const quizItem = (it: unknown): it is QuizItem => isRecord(it) && Array.isArray(it.options);
 
-export function attemptId(now, lessonNumber, exists) {
+export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
   const s = now.toISOString();
   const base = `a-${s.slice(0, 10).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}-${lessonNumber}`;
   let id = base;
@@ -166,20 +306,20 @@ export function attemptId(now, lessonNumber, exists) {
   return id;
 }
 
-function attemptExists(workspaceDir, dir, id) {
+function attemptExists(workspaceDir: string, dir: string, id: string) {
   const path = join(dir, `${id}.md`);
   assertInsideWorkspaceFolder(workspaceDir, dir, path);
   return existsSync(path);
 }
 
-export function nextAttemptId(workspaceDir, lesson, now) {
+export function nextAttemptId(workspaceDir: string, lesson: string, now: Dated): string {
   const dir = join(workspaceDir, 'attempts');
   return attemptId(now, lesson.slice(0, 4), (id) => attemptExists(workspaceDir, dir, id));
 }
 
 // One in-range integer per quiz item: what gradeAttempt accepts, and the import's test of a changed lesson.
-const fits = (items, answers) => Array.isArray(answers) && answers.length === items.length &&
-  answers.every((a, i) => {
+const fits = (items: QuizItem[], answers: unknown): answers is number[] => Array.isArray(answers) && answers.length === items.length &&
+  answers.every((a: unknown, i: number) => {
     const item = items[i];
     if (!item) throw new Error('fits: expected a quiz item for each answer');
     return isIntegerInRange(a, 0, item.options.length - 1);
@@ -187,13 +327,13 @@ const fits = (items, answers) => Array.isArray(answers) && answers.length === it
 
 // grade compares with strict equality. An authored non-number cannot match a non-negative
 // answer. A missing correct value still matches a hole in a sparse answers array.
-function gradeQuiz(items, answers) {
+function gradeQuiz(items: QuizItem[], answers: readonly (number | undefined)[]) {
   const keys = items.map(({ correct }) => ({ correct: typeof correct === 'number' && correct >= 0 ? correct : correct === undefined ? -1 : NaN }));
   return grade(keys, Array.from(answers, (a) => a === undefined ? -1 : a));
 }
 
 // Spec 22 D3: `result` (pass|fail) records a project run in place of answers, stored as one item, 1/1 or 0/1.
-function gradeAttempt(workspaceDir, lesson, answers, result) {
+function gradeAttempt(workspaceDir: string, lesson: string, answers: unknown, result: unknown): AttemptFields {
   if (result !== undefined) {
     if (result !== 'pass' && result !== 'fail') throw new Error(`result must be pass or fail: ${result}`);
     return { result, total: 1, wrong: result === 'pass' ? [] : [0], records: [] };
@@ -211,7 +351,7 @@ function gradeAttempt(workspaceDir, lesson, answers, result) {
 }
 
 // Issue 79 D5: `task` holds a task attempt's fields ready-made (task.mjs's checkAttempt or answeredAttempt).
-export function writeAttempt(workspaceDir, { lesson, answers, result, task, now }, schema) {
+export function writeAttempt(workspaceDir: string, { lesson, answers, result, task, now }: AttemptOptions, schema: TeachSchema): AttemptResult {
   if (!LESSON_ID_RE.test(String(lesson))) throw Object.assign(new Error(`invalid lesson id: ${lesson}`), { code: 'INVALID_LESSON_ID' });
   const file = lessonFile(workspaceDir, lesson);
   if (!file || !existsSync(file)) throw Object.assign(new Error(`no lesson: ${lesson}`), { code: 'LESSON_NOT_FOUND' });
@@ -237,22 +377,22 @@ export function writeAttempt(workspaceDir, { lesson, answers, result, task, now 
 }
 
 // Spec 48 D4: `teach attempt import` of the results file quiz.js's resultsFile builds in an exported copy.
-export const RESULTS_MAX = 1024 * 1024;
+export const RESULTS_MAX: number = 1024 * 1024;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const keysAre = (o, keys) => isRecord(o) &&
+const keysAre = (o: unknown, keys: readonly string[]): o is Frontmatter => isRecord(o) &&
   Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-const sameList = (xs, ys) => Array.isArray(ys) && ys.length === xs.length && xs.every((x, i) => x === ys[i]);
+const sameList = (xs: readonly unknown[], ys: unknown) => Array.isArray(ys) && ys.length === xs.length && xs.every((x, i) => x === ys[i]);
 // The storage key and `workspace` field of an exported copy: the workspace directory's name through slugify.
-export const workspaceKey = (workspaceDir) => slugify(basename(resolve(workspaceDir)), { hashEmpty: false });
+export const workspaceKey = (workspaceDir: string): string => slugify(basename(resolve(workspaceDir)), { hashEmpty: false });
 
-function attemptProblems(workspaceDir, a, now, checked) {
+function attemptProblems(workspaceDir: string, a: unknown, now: Date, checked: ImportAttempt[]) {
   if (!keysAre(a, ['lesson', 'answers', 'at', 'total', 'wrong'])) return ['keys must be exactly lesson, answers, at, total, wrong'];
   const { lesson, answers, at, total, wrong } = a;
   const out = [];
   const lessonId = typeof lesson === 'string' && LESSON_ID_RE.test(lesson);
   if (!lessonId) out.push(`lesson ${show(lesson)} is not a lesson id`);
   else if (!existsSync(join(workspaceDir, 'lessons', `${lesson}.html`))) out.push(`no lesson ${show(lesson)}`);
-  const numbers = Array.isArray(answers) && answers.every((x) => isIntegerInRange(x, 0, Infinity));
+  const numbers = Array.isArray(answers) && answers.every((x: unknown) => isIntegerInRange(x, 0, Infinity));
   if (!numbers) out.push('answers is not an array of non-negative integers');
   const timestamp = typeof at === 'string' && ISO_RE.test(at) && !Number.isNaN(Date.parse(at)) && new Date(at).toISOString() === at;
   if (!timestamp) out.push(`at ${show(at)} is not a toISOString time`);
@@ -262,9 +402,9 @@ function attemptProblems(workspaceDir, a, now, checked) {
 }
 
 // A non-task at the base id, or at any collision suffix when a task holds the base id, counts as already recorded.
-function recordedImportAttempt(workspaceDir, dir, base) {
+function recordedImportAttempt(workspaceDir: string, dir: string, base: string) {
   if (!attemptExists(workspaceDir, dir, base)) return false;
-  const taskAttempt = (file) => {
+  const taskAttempt = (file: string) => {
     const path = join(dir, file);
     if (!isInsideWorkspaceFolder(workspaceDir, dir, path)) return false;
     try { return statSync(path).isFile() && isTaskAttempt(parseFrontmatter(readFileSync(path, 'utf8')).data); }
@@ -281,7 +421,7 @@ function recordedImportAttempt(workspaceDir, dir, base) {
 // (code 1), else written by writeAttempt with `at` as now. Every attempt is decided before the first is written.
 // Every file value a problem line or a changed line prints goes through show; a changed line names the lesson,
 // which has passed its checks.
-export function importAttempts(workspaceDir, text, { schema, now }) {
+export function importAttempts(workspaceDir: string, text: string, { schema, now }: Now & { schema: TeachSchema }): ImportResult {
   let value;
   try { value = parseJson(text); } catch { return { code: 1, lines: ['file: not JSON'] }; }
   const file = isRecord(value) ? value : undefined;
@@ -292,17 +432,17 @@ export function importAttempts(workspaceDir, text, { schema, now }) {
   if (file?.version !== 1) problems.push(`file: version ${show(file?.version)} is not 1`);
   if (file?.workspace !== key) problems.push(`file: workspace ${show(file?.workspace)} is not this workspace's ${show(key)}`);
   const list = file?.attempts;
-  const checked = [];
+  const checked: ImportAttempt[] = [];
   if (!Array.isArray(list) || !list.length) problems.push('file: attempts is not a non-empty array');
-  else list.forEach((a, i) => { for (const p of attemptProblems(workspaceDir, a, now, checked)) problems.push(`attempt ${i + 1}: ${p}`); });
+  else list.forEach((a: unknown, i: number) => { for (const p of attemptProblems(workspaceDir, a, now, checked)) problems.push(`attempt ${i + 1}: ${p}`); });
   if (problems.length) return { code: 1, lines: problems };
   const dir = join(workspaceDir, 'attempts');
   assertInsideWorkspaceFolder(workspaceDir, dir);
-  const planned = new Set();
+  const planned = new Set<string>();
   const plan = checked.map((a) => {
     const base = attemptId(new Date(a.at), a.lesson.slice(0, 4), () => false);
     if (planned.has(base) || recordedImportAttempt(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
-    let items = [];
+    let items: QuizItem[] = [];
     try { ({ items } = readQuiz(workspaceDir, a.lesson)); } catch { items = []; } // no quiz that parses: now -/0
     const g = items.length && fits(items, a.answers) ? gradeQuiz(items, a.answers) : null;
     if (!g || g.total !== a.total || !sameList(g.wrong, a.wrong)) {
@@ -323,18 +463,18 @@ export function importAttempts(workspaceDir, text, { schema, now }) {
 // `teach lint --fix` upgrade for a legacy record: no frontmatter, or frontmatter without `type`
 // (the old `Status:` line). Malformed frontmatter is left alone (the lint reports PARSE) and a
 // record that carries `type` is untouched. `now` is unused, the date is the mtime.
-function recordFrontmatterFix(workspaceDir, file) {
+function recordFrontmatterFix(workspaceDir: string, file: string) {
   const dir = join(workspaceDir, 'learning-records');
   const path = resolve(dir, file);
   assertInsideWorkspaceFolder(workspaceDir, dir, path, { regular: true });
   let text = readFileSync(path, 'utf8');
-  let old = {};
+  let old: Frontmatter = {};
   if (/^\uFEFF?---\r?\n/.test(text)) {
     try { ({ data: old, body: text } = parseFrontmatter(text)); } catch { return false; }
     if (!empty(old.type)) return false;
   }
   const slug = basename(path, '.md').replace(/^\d{4}-/, '');
-  const data = {
+  const data: Frontmatter = {
     title: empty(old.title) ? (/^#\s+(.+?)\s*$/m.exec(text)?.[1] ?? slug) : old.title,
     type: 'learning-record',
     date: isoDate(lstatSync(path).mtime),
@@ -355,18 +495,18 @@ function recordFrontmatterFix(workspaceDir, file) {
   };
 }
 
-export function fixRecordFrontmatter(workspaceDir, file) {
+export function fixRecordFrontmatter(workspaceDir: string, file: string): boolean {
   const fix = recordFrontmatterFix(workspaceDir, file);
   return fix ? fix() : false;
 }
 
-export function fixRecordFrontmatters(workspaceDir, files) {
+export function fixRecordFrontmatters(workspaceDir: string, files: readonly string[]): number {
   const fixes = files.map((file) => recordFrontmatterFix(workspaceDir, file)).filter((fix) => fix !== false);
   for (const fix of fixes) fix();
   return fixes.length;
 }
 
-function missionCriteria(workspaceDir) {
+function missionCriteria(workspaceDir: string) {
   const p = join(workspaceDir, 'MISSION.md');
   if (!isInsideVault(workspaceDir, p) || !existsSync(p)) return [];
   const out = [];
@@ -386,19 +526,19 @@ function missionCriteria(workspaceDir) {
 // Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
 // before the colon is a name in any letter case; it is read only when spelled as below (any spaces after the colon),
 // and a second bullet of one name is never read. `invalid` holds one message per bullet not read.
-const everyDays = (v) => { const n = Number(/^every ([1-9]\d{0,3}) days$/.exec(v)?.[1]); return n <= 3650 ? n : undefined; };
-const PREFS = [
+const everyDays = (v: string) => { const n = Number(/^every ([1-9]\d{0,3}) days$/.exec(v)?.[1]); return n <= 3650 ? n : undefined; };
+const PREFS: Preference[] = [
   ['hints', 'Hints', (v) => (v === 'always' || v === 'on request' ? v : undefined), '"Hints: always" or "Hints: on request"'],
   ['path reviews', 'Path reviews', (v) => (v === 'yes' ? true : v === 'no' ? false : undefined), '"Path reviews: yes" or "Path reviews: no"'],
   ['reminders', 'Reminders', (v) => (v === 'none' ? null : v === 'every 1 day' ? 1 : everyDays(v)),
     '"Reminders: none" or "Reminders: every <N> days", N from 1 to 3650'],
 ];
 
-export function missionPrefs(workspaceDir) {
+export function missionPrefs(workspaceDir: string): MissionPrefs {
   const p = join(workspaceDir, 'MISSION.md');
-  const seen = new Set();
-  const got = {};
-  const invalid = [];
+  const seen = new Set<PreferenceName>();
+  const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
+  const invalid: string[] = [];
   let inSection = false;
   (isInsideVault(workspaceDir, p) && existsSync(p) ? readFileSync(p, 'utf8').split(/\r?\n/) : []).forEach((line, i) => {
     if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+constraints\b/i.test(line); return; }
@@ -425,7 +565,7 @@ export function missionPrefs(workspaceDir) {
   };
 }
 
-function parsedRows(ws, folder, nameRe) {
+function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
   const dir = join(ws, folder);
   if (!isInsideVault(ws, dir)) return [];
   const rows = [];
@@ -444,8 +584,8 @@ function parsedRows(ws, folder, nameRe) {
 }
 
 // Chronological attempt order: the base id, then the collision suffix as a number (none = 1).
-export function attemptOrder(a, b) {
-  const key = (id) => {
+export function attemptOrder(a: unknown, b: unknown): number {
+  const key = (id: unknown): [string, number] => {
     const m = /^(.*-\d{4})(?:-(\d+))?$/.exec(`${id}`);
     const base = m?.[1];
     if (!m || base === undefined) throw new Error('attemptOrder: expected an id with a four-digit lesson number');
@@ -455,31 +595,31 @@ export function attemptOrder(a, b) {
   return ab < bb ? -1 : ab > bb ? 1 : an - bn;
 }
 
-export function previousTaskAttempt(ws, lesson) {
+export function previousTaskAttempt(ws: string, lesson: unknown): (StoredRow & TaskAttempt) | undefined {
   assertInsideWorkspaceFolder(ws, join(ws, 'attempts'));
-  return parsedRows(ws, 'attempts', ATTEMPT_ID_RE).filter((a) => a.lesson === lesson && isTaskAttempt(a))
+  return parsedRows(ws, 'attempts', ATTEMPT_ID_RE).filter((a): a is StoredRow & TaskAttempt => a.lesson === lesson && isTaskAttempt(a))
     .sort((a, b) => attemptOrder(a.id, b.id)).at(-1);
 }
 
 // Issue 79 D5, D6: an attempt with a `tested` list is a task attempt, and every view prints it as this text.
-const listOf = (a, k) => (Array.isArray(a[k]) ? a[k] : []);
-export const isTaskAttempt = (a) => Array.isArray(a.tested);
-export function taskSummary(a) {
+const listOf = (a: Frontmatter, k: string): unknown[] => (Array.isArray(a[k]) ? a[k] : []);
+export const isTaskAttempt = (a: Frontmatter): a is TaskAttempt => Array.isArray(a.tested);
+export function taskSummary(a: Frontmatter): string {
   if (Array.isArray(a.answered)) return `answered ${a.answered.join(', ')}`;
   const passed = listOf(a, 'passed'), failed = listOf(a, 'failed'), unreached = listOf(a, 'unreached');
   if (a.certification) return `certification ${passed.length} of ${passed.length + failed.length + unreached.length}`;
-  const lists = [['ok', passed], ['failed', failed], ['not reached', unreached]];
+  const lists: [string, unknown[]][] = [['ok', passed], ['failed', failed], ['not reached', unreached]];
   return lists.filter(([, l]) => l.length).map(([w, l]) => `${w} ${l.join(', ')}`).join('; ');
 }
 
 // Issue 79 D8: the grade of each certification run, derived and never stored, from attempts in chronological order:
 // the last attempt of each lesson with the run id; `ok` counts passed ids, `total` the three lists. Oldest run first.
-export function certificationRuns(attempts) {
-  const runs = new Map();
+export function certificationRuns(attempts: readonly Frontmatter[]): CertificationRun[] {
+  const runs = new Map<string, Map<unknown, TaskAttempt>>();
   for (const a of attempts) {
     if (!isTaskAttempt(a) || typeof a.certification !== 'string') continue;
     let lessons = runs.get(a.certification);
-    if (!lessons) runs.set(a.certification, lessons = new Map());
+    if (!lessons) runs.set(a.certification, lessons = new Map<unknown, TaskAttempt>());
     lessons.set(a.lesson, a);
   }
   return [...runs].map(([id, byLesson]) => {
@@ -489,20 +629,20 @@ export function certificationRuns(attempts) {
   });
 }
 
-export function teachIndex(workspaceDir, { now }) {
+export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   const lessonsDir = join(workspaceDir, 'lessons');
   const lessons = listedPages(workspaceDir, lessonsDir, (f) => f.endsWith('.html') && LESSON_ID_RE.test(f.slice(0, -5)))
-    .map((f) => {
+    .map((f): IndexedLesson => {
       const id = f.slice(0, -5);
       const html = readFileSync(join(lessonsDir, f), 'utf8');
-      let records = [];
+      let records: unknown[] = [];
       try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
       return { id, number: id.slice(0, 4), class: id.slice(5).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
     });
-  const tests = new Map(lessons.map((l) => [l.id, l.records]));
+  const tests = new Map<string, unknown[]>(lessons.map((l) => [l.id, l.records]));
   const attempts = parsedRows(workspaceDir, 'attempts', ATTEMPT_ID_RE).sort((a, b) => attemptOrder(a.id, b.id));
   // Lessons, record ids and kinds are strings from the workspace's files: own keys or Maps only (S-13).
-  const backlinkMap = new Map();
+  const backlinkMap = new Map<string, string[]>();
   for (const a of attempts) for (const r of (Array.isArray(a.records) ? a.records : [])) {
     const k = String(r);
     let ids = backlinkMap.get(k);
@@ -514,17 +654,17 @@ export function teachIndex(workspaceDir, { now }) {
   // Issue 79 D2: review-due only when the mission asks for reminders, every N days.
   const prefs = missionPrefs(workspaceDir);
   const cutoff = prefs.reminders ? isoDate(new Date(now.getTime() - prefs.reminders * DAY_MS)) : null;
-  const records = parsedRows(workspaceDir, 'learning-records').map((r) => {
-    const wrongIn = (a) => Array.isArray(a.records) && a.records.includes(r.id);
+  const records = parsedRows(workspaceDir, 'learning-records').map((r): IndexedRecord => {
+    const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(r.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.
-    const testedIn = (lesson) => {
+    const testedIn = (lesson: unknown) => {
       const key = typeof lesson === 'symbol' ? lesson : `${lesson}`;
       return typeof key === 'string' && tests.get(key)?.includes(r.id);
     };
     const last = attempts.filter((a) => (isTaskAttempt(a) ? a.tested.includes(r.id) : wrongIn(a) || testedIn(a.lesson))).at(-1);
     const wrong = last?.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
-    const lastAttempt = last
+    const lastAttempt: IndexedRecord['lastAttempt'] = last
       ? { id: last.id, date: last.date, score: Number(last.total) - Number(length ?? 0), total: last.total, wrongHere: wrongIn(last),
         kind: Array.isArray(last.answered) ? 'answered' : isTaskAttempt(last) ? 'task' : 'quiz' }
       : null;
@@ -553,17 +693,17 @@ export function teachIndex(workspaceDir, { now }) {
 // passed, failed, unreached, tested, answered: lists of ids) is left out of the attempt rows, the timeline and the count;
 // the record review state (review-failed, review-due) still reads every attempt, through teachIndex. teach lint does not
 // check these types.
-const idList = (v) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
-const wellFormed = (a) => {
+const idList = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x: unknown) => typeof x === 'string'));
+const wellFormed = (a: StoredRow): a is WellFormedAttempt => {
   const { total, wrong } = a;
   return typeof total === 'number' && Number.isInteger(total) && total >= 0 && Array.isArray(wrong) &&
-    wrong.every((i) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < total) &&
+    wrong.every((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < total) &&
     ['passed', 'failed', 'unreached', 'tested', 'answered'].every((k) => idList(a[k]));
 };
-export function progress(workspaceDir, { now }) {
+export function progress(workspaceDir: string, { now }: Now): Progress {
   const idx = teachIndex(workspaceDir, { now });
-  const byLesson = new Map(idx.lessons.map((l) => [l.id, { id: l.id, title: l.title, class: l.class, attempts: [] }]));
-  const tasks = new Map();
+  const byLesson = new Map<unknown, ScoredLesson>(idx.lessons.map((l) => [l.id, { id: l.id, title: l.title, class: l.class, attempts: [] }]));
+  const tasks = new Map<unknown, TaskLesson>();
   const shown = idx.attempts.filter(wellFormed);
   for (const a of shown) {
     const { total, wrong } = a;
@@ -575,17 +715,17 @@ export function progress(workspaceDir, { now }) {
       task.attempts.push({ id: a.id, date: String(a.date), summary: taskSummary(a) });
     } else l.attempts.push({ id: a.id, date: String(a.date), score: total - wrong.length, total, wrong, ...(a.result ? { result: String(a.result) } : {}) });
   }
-  const ratio = (x) => (x.total ? x.score / x.total : 0);
-  const lessons = [...byLesson.values()].flatMap((l) => {
+  const ratio = (x: ScoredAttempt) => (x.total ? x.score / x.total : 0);
+  const lessons = [...byLesson.values()].flatMap<Progress['lessons'][number]>((l) => {
     const task = tasks.get(l.id);
     return [{
       ...l,
       first: l.attempts[0] ?? null,
       latest: l.attempts.at(-1) ?? null,
-      best: l.attempts.reduce((b, a) => (b === null || ratio(a) > ratio(b) ? a : b), null),
+      best: l.attempts.reduce<ScoredAttempt | null>((b, a) => (b === null || ratio(a) > ratio(b) ? a : b), null),
     }, ...(task ? [{ ...task, first: null, latest: task.attempts.at(-1), best: null }] : [])];
   });
-  const kinds = new Map();
+  const kinds = new Map<string, number>();
   for (const r of idx.records) if (r.status === 'active') kinds.set(String(r.kind), (kinds.get(String(r.kind)) ?? 0) + 1);
   const byKind = Object.fromEntries(kinds);
   return {
@@ -598,23 +738,23 @@ export function progress(workspaceDir, { now }) {
 }
 
 // A project run shows pass or fail, a task attempt its summary (issue 79 D6); a task row's first and best are empty.
-const scoreOf = (a) => a.summary ?? a.result ?? `${a.score}/${a.total}`;
-const fmtScore = (a) => (a ? `${scoreOf(a)} on ${a.date}` : 'none');
-const fmtCell = (l, a) => (l.kind === 'task' && !a ? '' : fmtScore(a));
+const scoreOf = (a: ScoreView) => a.summary ?? a.result ?? `${a.score}/${a.total}`;
+const fmtScore = (a: ScoreView | null | undefined) => (a ? `${scoreOf(a)} on ${a.date}` : 'none');
+const fmtCell = (l: { kind?: 'task' | undefined }, a: ScoreView | null | undefined) => (l.kind === 'task' && !a ? '' : fmtScore(a));
 // Plain frontmatter objects and lists use their string primitive in these operations.
-const storedPrimitive = (v) => v !== null && typeof v === 'object' ? `${v}` : v;
-const timelineOrder = (a, b) => {
+const storedPrimitive = (v: unknown) => v !== null && typeof v === 'object' ? `${v}` : v;
+const timelineOrder = (a: unknown, b: unknown) => {
   const x = storedPrimitive(a), y = storedPrimitive(b);
   return (typeof x === 'string' && typeof y === 'string' ? x < y : Number(x) < Number(y)) ? -1 : 1;
 };
-const itemNumber = (i) => {
+const itemNumber = (i: unknown) => {
   const value = storedPrimitive(i);
   return typeof value === 'string' ? value + 1 : Number(value) + 1;
 };
 
 // S-18: every workspace value goes through screenText, uncut, as progressHtml escapes it: none can add a line or hide text.
-export function progressText(p) {
-  const s = (v) => screenText(v, Infinity);
+export function progressText(p: ProgressView<ScoreView>): string {
+  const s = (v: unknown) => screenText(v, Infinity);
   const lines = ['| lesson | attempts | first | latest | best |', '|---|---|---|---|---|'];
   for (const l of p.lessons) lines.push(`| ${s(l.id)} | ${l.attempts.length} | ${s(fmtCell(l, l.first))} | ${s(fmtCell(l, l.latest))} | ${s(fmtCell(l, l.best))} |`);
   lines.push('', `attempts: ${p.attempts}`, `records: ${p.records.active} active (${s(Object.entries(p.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')) || 'none'})`,
@@ -622,8 +762,8 @@ export function progressText(p) {
   return lines.join('\n') + '\n';
 }
 
-export function progressHtml(p) {
-  const cell = (l, a) => (a ? `<td><b>${escapeHtml(String(scoreOf(a)))}</b> <small>${escapeHtml(String(a.date))}</small></td>` : l.kind === 'task' ? '<td></td>' : '<td>none</td>');
+export function progressHtml(p: ProgressView<TimelineAttempt>): string {
+  const cell = (l: { kind?: 'task' | undefined }, a: ScoreView | null | undefined) => (a ? `<td><b>${escapeHtml(String(scoreOf(a)))}</b> <small>${escapeHtml(String(a.date))}</small></td>` : l.kind === 'task' ? '<td></td>' : '<td>none</td>');
   const rows = p.lessons.map((l) => `<tr><td><a href="/lessons/${escapeHtml(String(l.id))}.html">${escapeHtml(String(l.title))}</a></td><td>${l.attempts.length}</td>${cell(l, l.first)}${cell(l, l.latest)}${cell(l, l.best)}</tr>`).join('');
   const timeline = p.lessons.flatMap((l) => l.attempts.map((a) => ({ ...a, lesson: l.title, lid: l.id })))
     .sort((a, b) => timelineOrder(a.id, b.id))
@@ -638,8 +778,8 @@ export function progressHtml(p) {
 `;
 }
 
-function send(req, res, status, body = '', type = 'text/plain; charset=utf-8', close = false) {
-  const headers = { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' };
+function send(req: IncomingMessage, res: ServerResponse, status: number, body: ServedBody = '', type: string = 'text/plain; charset=utf-8', close: boolean = false) {
+  const headers: OutgoingHttpHeaders = { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' };
   if (close) {
     headers.Connection = 'close';
     res.on('finish', () => req.destroy()); // the body is never read, so drop the connection
@@ -653,13 +793,13 @@ function send(req, res, status, body = '', type = 'text/plain; charset=utf-8', c
 // its neighbours. Spec 22 D6.6: `lines` is the PATH.md line count (null without PATH.md) and each lesson
 // carries its PATH.md `line` number, its `shape` (data-shape) and the `project` that closes its group:
 // the title of the first line at or after its own whose title starts `Project:` (each null when absent).
-export function lessonIndex(ws) {
+export function lessonIndex(ws: string): LessonIndex {
   return readLessonIndex(ws, (path) => readFileSync(join(ws, path), 'utf8'));
 }
 
-function readLessonIndex(ws, readPage) {
+function readLessonIndex(ws: string, readPage: (path: string) => string | undefined): LessonIndex {
   const path = readPath(ws);
-  const read = (dir, isLesson) => {
+  const read = (dir: string, isLesson: boolean) => {
     const d = join(ws, dir);
     return listedPages(ws, d, (f) => f.endsWith('.html') && (!isLesson || LESSON_ID_RE.test(f.slice(0, -5))))
       .flatMap((f) => {
@@ -683,9 +823,9 @@ function readLessonIndex(ws, readPage) {
 // One map row per lessonIndex project of the built lessons (none: after the last Project: line or off the path), each
 // review lesson marked (review); one lab row per directory under lessons/files/, named for the built lesson whose number begins it,
 // then (spec 49 D9) one per lab of a valid labs/labs.json, named for the built lessons whose lab section names it.
-export function readmeDraft(ws) {
+export function readmeDraft(ws: string): string {
   const { lessons } = lessonIndex(ws);
-  const groups = new Map();
+  const groups = new Map<string | null, LessonPage[]>();
   for (const l of lessons) {
     let group = groups.get(l.project);
     if (!group) groups.set(l.project, group = []);
@@ -694,9 +834,9 @@ export function readmeDraft(ws) {
   const map = [...groups].map(([p, ls]) => `| ${p ?? '(no Project: line)'} | ${ls.map((l) => l.id + (lessonClass(`lessons/${l.id}.html`) === 'review' ? ' (review)' : '')).join(', ')} |  |`);
   const files = join(ws, 'lessons', 'files');
   const dirs = existsSync(files) ? readdirSync(files, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
-  let manifest = {};
+  let manifest: Labs = {};
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* teach lint reports it */ }
-  const naming = (id) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
+  const naming = (id: string) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
   const labs = [...dirs.map((d) => `| ${lessons.find((l) => l.id.slice(0, 4) === d.slice(0, 4))?.id ?? ''} | lessons/files/${d}/ |  |  |`),
     ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${lab.cost.replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
   return [`## ${README_SECTIONS[3]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[4]}`, '',
@@ -708,8 +848,8 @@ export function readmeDraft(ws) {
 // becomes an <a> only when its target is http:, https: or has no scheme (relative or #) and holds no control
 // character (a browser drops a leading one, so \x01javascript: would run); any other stays text.
 const INLINE_RE = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)/g;
-const linkable = (href) => !/[\x00-\x1f\x7f]/.test(href) && (/^https?:/i.test(href) || !/^[a-z][a-z0-9+.-]*:/i.test(href));
-function mdInline(s) {
+const linkable = (href: string) => !/[\x00-\x1f\x7f]/.test(href) && (/^https?:/i.test(href) || !/^[a-z][a-z0-9+.-]*:/i.test(href));
+function mdInline(s: string): string {
   let out = '', i = 0;
   for (const m of s.matchAll(INLINE_RE)) {
     const { index } = m;
@@ -727,18 +867,18 @@ function mdInline(s) {
 }
 const FENCE_RE = /^\s*```/;
 const ITEM_RE = /^\s*-\s/;
-const cells = (row, tag) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => `<${tag}>${mdInline(c.trim())}</${tag}>`).join('');
-export function markdownHtml(md) {
+const cells = (row: string, tag: 'th' | 'td') => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => `<${tag}>${mdInline(c.trim())}</${tag}>`).join('');
+export function markdownHtml(md: string): string {
   const lines = md.split(/\r?\n/);
   const out = [];
-  let para = [];
+  let para: string[] = [];
   for (let i = 0, line; (line = lines[i]) !== undefined; i++) {
     const h = HEADING_RE.exec(line);
     const table = /^\s*\|/.test(line) && TABLE_SEP_RE.test(lines[i + 1] ?? '');
     if (line.trim() && !FENCE_RE.test(line) && !h && !ITEM_RE.test(line) && !table) { para.push(line.trim()); continue; }
     if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
     para = [];
-    const run = (re) => {
+    const run = (re: RegExp) => {
       const r = [];
       for (let row; (row = lines[i]) !== undefined && re.test(row); i++) r.push(row);
       i--;
@@ -769,7 +909,7 @@ export function markdownHtml(md) {
 // that is a regular file (lstat: a symlink is not followed) and reads goes above them, rendered by markdownHtml.
 // Spec 48 D2: `index` (default lessonIndex) and `readme` (the README's text, null for none; default read
 // from the workspace) let `teach export` pass its filtered index and its README text.
-function readmeText(ws) {
+function readmeText(ws: string) {
   const readme = join(ws, 'README.md');
   try {
     if (lstatSync(readme).isFile() && isInsideVault(ws, readme)) return readFileSync(readme, 'utf8');
@@ -777,9 +917,9 @@ function readmeText(ws) {
   return null;
 }
 // Spec 51 D1: the index's groups, each run of consecutive lessons with the same project.
-export function lessonRuns(lessons) {
-  const runs = [];
-  let current;
+export function lessonRuns(lessons: readonly LessonPage[]): LessonRun[] {
+  const runs: LessonRun[] = [];
+  let current: LessonRun | undefined;
   for (const l of lessons) {
     if (!current || current.project !== l.project) runs.push(current = { project: l.project, lessons: [] });
     current.lessons.push(l);
@@ -788,17 +928,17 @@ export function lessonRuns(lessons) {
 }
 // D4: with the brand's dividers, the index plus `pages`, the reading order: each run with a project after its divider
 // entry, k counted from 1 over those runs. index.lessons is untouched. Without dividers, the index itself.
-export function withDividers(index, brand) {
+export function withDividers(index: DividedIndex, brand: Brand): DividedIndex {
   if (!brand?.dividers) return index;
   let k = 0;
-  const pages = lessonRuns(index.lessons).flatMap((r) => (r.project === null ? r.lessons
+  const pages = lessonRuns(index.lessons).flatMap<LessonPage | DividerPage>((r) => (r.project === null ? r.lessons
     : [{ id: `divider-${++k}`, title: r.project, path: `/dividers/${k}.html` }, ...r.lessons]));
   return { ...index, pages };
 }
-const indexItem = (e) => `<li><a href="${escapeHtml(e.path)}">${escapeHtml(e.title)}</a>${e.shape ? ` <span class="lesson-shape">${escapeHtml(e.shape)}</span>` : ''} <small>${escapeHtml(e.id)}</small></li>`;
+const indexItem = (e: PageRow & { shape?: string | null }) => `<li><a href="${escapeHtml(e.path)}">${escapeHtml(e.title)}</a>${e.shape ? ` <span class="lesson-shape">${escapeHtml(e.shape)}</span>` : ''} <small>${escapeHtml(e.id)}</small></li>`;
 // D2: divider k's page over withDividers' index, or null when there is none: the bar, the image, the group's title, its lessons.
-export function dividerHtml(index, k, brand) {
-  const r = index.pages && lessonRuns(index.lessons).filter((x) => x.project !== null)[k - 1];
+export function dividerHtml(index: DividedIndex, k: number, brand: Brand): string | null {
+  const r = index.pages && lessonRuns(index.lessons).filter((x): x is LessonRun & { project: string } => x.project !== null)[k - 1];
   if (!r) return null;
   if (!brand?.dividers) throw new Error('dividerHtml: expected brand dividers for a divider page');
   const title = escapeHtml(r.project);
@@ -810,11 +950,11 @@ export function dividerHtml(index, k, brand) {
 `;
 }
 // Spec 51 D5: with index.pages, each heading links to its divider page.
-export function indexHtml(ws, { index = lessonIndex(ws), readme = readmeText(ws) } = {}) {
+export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws) }: IndexOptions = {}): string {
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
   let k = 0;
-  const heading = (p) => (index.pages ? `<h2><a href="/dividers/${++k}.html">${escapeHtml(p)}</a></h2>` : `<h2>${escapeHtml(p)}</h2>`);
+  const heading = (p: string) => (index.pages ? `<h2><a href="/dividers/${++k}.html">${escapeHtml(p)}</a></h2>` : `<h2>${escapeHtml(p)}</h2>`);
   const lessonHtml = lessonRuns(lessons).map((r) => `${r.project ? heading(r.project) : ''}<ol class="lesson-index">${r.lessons.map(indexItem).join('')}</ol>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
@@ -831,18 +971,18 @@ ${reference.length ? `<section data-block="reference-index"><ul class="lesson-in
 // the command writes a byte.
 const PLUGIN_ASSETS = fileURLToPath(new URL('../../skills/research-teach/assets/', import.meta.url));
 // D7: what an exported page says in place of FOLLOWUP and CONNECT_LEAD, and the README's How to take it body.
-export const EXPORT_TEXT = {
+export const EXPORT_TEXT: { followup: string; connect: string; howToTake: string } = {
   followup: 'You can ask your instructor follow-up questions.',
   connect: 'Write your answer down, or send it to your instructor, in a few sentences:',
   howToTake: 'Open the lessons below in order. Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.',
 };
-export const MENTION_RE = /\bin (?:the|your) terminal\b|\bteach serve\b|\bClaude Code\b/i;
+export const MENTION_RE: RegExp = /\bin (?:the|your) terminal\b|\bteach serve\b|\bClaude Code\b/i;
 
 // D2: the quiz.js tag made a deferred classic script, on a lesson the bar built here (D3), data-export and
 // data-lesson on <body>, D7's two sentences replaced (not on sources.html), then every root-absolute href and src
 // (one /, not //host) made relative to `path`, the page's path under --out: / is index.html, /progress progress.html.
 // Spec 50 D4: first of all, the workspace's brand (readBrand's, null for none) with the year `year`.
-export function exportPage(html, path, { key, index, brand = null, year }) {
+export function exportPage(html: string, path: string, { key, index, brand = null, year }: ExportPageOptions): string {
   const name = /^lessons\/([^/]+)\.html$/.exec(path)?.[1];
   const id = name && LESSON_ID_RE.test(name) ? name : null;
   let out = withBrand(html, brand, { position: brand && lessonPosition(index, `/${path}`), year }).replace(/<script\b[^>]*quiz\.js[^>]*>/gi, (tag) => {
@@ -850,11 +990,11 @@ export function exportPage(html, path, { key, index, brand = null, year }) {
     return /\sdefer\b/i.test(t) ? t : t.replace(/^<script\b/i, '<script defer');
   });
   if (/<script[^>]*quiz\.js/i.test(out)) out = out.replace(/<body\b[^>]*>/i, (m) => m + navHtml(index, id));
-  out = out.replace(/<body\b([^>]*)>/i, (_, attrs) =>
+  out = out.replace(/<body\b([^>]*)>/i, (_: string, attrs: string) =>
     `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
   if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
   const up = '../'.repeat(path.split('/').length - 1);
-  return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (m, attr, dq, sq) => {
+  return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
     const q = dq === undefined ? "'" : '"';
     const href = dq ?? sq;
     const [, p, tail] = href === undefined ? [] : /^([^?#]*)(.*)$/s.exec(href) ?? [];
@@ -864,14 +1004,14 @@ export function exportPage(html, path, { key, index, brand = null, year }) {
 }
 
 // Spec 50 D3: [n, m] for the lesson served at `path`, its place among the index's lessons and their count, else null.
-export const lessonPosition = (index, path) => {
+export const lessonPosition = (index: Pick<LessonIndex, 'lessons'>, path: string): [number, number] | null => {
   const i = index.lessons.findIndex((e) => e.path === path);
   return i === -1 ? null : [i + 1, index.lessons.length];
 };
 
 // D1: progress.html of an exported copy. quiz.js fills the progress section from this browser's storage, and
 // exportPage adds the bar, as on any page that loads quiz.js.
-export function localProgressHtml() {
+export function localProgressHtml(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"><script defer src="/assets/quiz.js"></script></head>
 <body><h1>Progress</h1>
@@ -882,8 +1022,8 @@ export function localProgressHtml() {
 
 // D5: one <li id> per cited entry, in id order: its title (linked only to an http: or https: source_url), the
 // date its id begins with and its summary, all escaped.
-function sourcesHtml(ids, byId) {
-  const li = (id) => {
+function sourcesHtml(ids: readonly string[], byId: ReadonlyMap<string, SourceEntry>) {
+  const li = (id: string) => {
     const e = byId.get(id);
     if (!e) throw new Error('sourcesHtml: expected a cited entry');
     const url = typeof e.source_url === 'string' ? e.source_url : '';
@@ -901,7 +1041,7 @@ function sourcesHtml(ids, byId) {
 }
 
 // D7: the body of the README's "## How to take it" section (to the next # or ## heading outside a fence) replaced.
-function exportReadme(text) {
+function exportReadme(text: string) {
   const lines = text.split(/\r?\n/);
   let start = -1, end = lines.length, fence = false;
   for (let i = 0, line; (line = lines[i]) !== undefined; i++) {
@@ -914,7 +1054,7 @@ function exportReadme(text) {
 }
 
 // Only descend into contained directories. A nested link is listed for serveFile to check as a file.
-function walk(ws, root, rel, refused) {
+function walk(ws: string, root: string, rel: string, refused: string[]): string[] {
   const path = join(ws, rel);
   if (!isInsideWorkspaceFolder(ws, root, path)) { refused.push(rel); return []; }
   let ents;
@@ -927,12 +1067,12 @@ function walk(ws, root, rel, refused) {
     return [child];
   });
 }
-const urlOf = (p) => '/' + p.split('/').map(encodeURIComponent).join('/');
-export function unservableLine(path) {
+const urlOf = (p: string) => '/' + p.split('/').map(encodeURIComponent).join('/');
+export function unservableLine(path: string): string {
   return `unservable ${escapePathControls(JSON.stringify(path))}`;
 }
 
-function unservableExport(paths) {
+function unservableExport(paths: readonly string[]): Extract<ExportResult, { code: 1 }> {
   return {
     code: 1,
     lines: [...new Set(paths)].map(unservableLine),
@@ -941,7 +1081,7 @@ function unservableExport(paths) {
 }
 
 // A fixed sentence matched with any run of whitespace between its words, so a sentence wrapped in the source matches.
-const loose = (s) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'), 'g');
+const loose = (s: string) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'), 'g');
 // D7: a page's rendered text: the sources block (vault titles, as on sources.html), <pre> and <code> removed, a
 // non-breaking space a space, every whitespace run one space (a source line break is a space), then a block-level
 // tag a line break and any other tag nothing (script text such as quiz JSON stays); then its sentences, cut at a
@@ -951,7 +1091,7 @@ const BLOCK_TAG = /<\/?(?:p|div|section|article|aside|header|footer|main|nav|ul|
 const NBSP = /&nbsp;|&#160;|&#x0*a0;/gi;
 // Only the last element whose data-block is sources, and only when it closes (matched by depth, as parseBlocks does);
 // an earlier one, or an unclosed one, is checked like any other text.
-function withoutSources(html) {
+function withoutSources(html: string) {
   const m = [...html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>/gi)].at(-1);
   if (!m) return html;
   const [match] = m;
@@ -962,14 +1102,14 @@ function withoutSources(html) {
   for (let depth = 1, t; (t = re.exec(html));) if ((depth += t[1] ? -1 : 1) === 0) return html.slice(0, start) + ' ' + html.slice(t.index);
   return html;
 }
-const pageText = (html) => withoutSources(html).replace(/<pre\b[\s\S]*?<\/pre>/gi, '<br>').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')
+const pageText = (html: string) => withoutSources(html).replace(/<pre\b[\s\S]*?<\/pre>/gi, '<br>').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')
   .replace(NBSP, ' ').replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<[^>]*>/g, '');
-const markdownText = (md) => md.replace(NBSP, ' ').split(/\n[ \t]*\n/).map((p) => p.replace(/\s+/g, ' ')).join('\n');
-const mentions = (text) => text.split(/\n|(?<=[.!?])\s/).map((s) => s.trim()).filter((s) => MENTION_RE.test(s));
+const markdownText = (md: string) => md.replace(NBSP, ' ').split(/\n[ \t]*\n/).map((p) => p.replace(/\s+/g, ' ')).join('\n');
+const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((s) => s.trim()).filter((s) => MENTION_RE.test(s));
 
 // Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
 // teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
-const withCastText = (ws, p, html) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (m, q, src) => {
+const withCastText = (ws: string, p: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (m: string, q: string, src: string) => {
   const t = imageTarget(ws, dirname(join(ws, p)), src);
   if (!t.ok) return m;
   if (t.body === undefined) throw new Error('withCastText: expected the cast body');
@@ -978,9 +1118,9 @@ const withCastText = (ws, p, html) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdat
 
 // The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
 // `entries` is the vault manifest's; nothing is written here.
-export function exportWorkspace(ws, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }) {
+export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
   const key = workspaceKey(ws);
-  const refused = [];
+  const refused: string[] = [];
   const paths = STATIC_DIRS.flatMap((d) => walk(ws, join(ws, d), d, refused));
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
     const file = join(ws, name);
@@ -991,7 +1131,7 @@ export function exportWorkspace(ws, { vaultPath, entries, skipUngated = false, e
   if (refused.length) return unservableExport(refused);
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((p) => p.includes('/')), ws));
   const found = paths.filter((p) => serveFile(ws, urlOf(p), { bytes: false }).status === 200);
-  const notGated = [], pages = [], raw = [], ungated = [];
+  const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
   for (const p of found) {
     // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
     if (['assets/quiz.js', 'assets/reading.html'].includes(p.toLowerCase())) continue;
@@ -1011,8 +1151,8 @@ export function exportWorkspace(ws, { vaultPath, entries, skipUngated = false, e
   const { brand, problems: brandProblems } = readBrand(ws);
   const ctx = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };
   const titles = Object.fromEntries(entries.map((e) => [e.id, e.title ?? e.id]));
-  const sourceHref = (id) => `/sources.html#${encodeURIComponent(id)}`;
-  const files = new Map();
+  const sourceHref = (id: string) => `/sources.html#${encodeURIComponent(id)}`;
+  const files = new Map<string, ServedBody>();
   for (const p of pages) {
     const { body } = serveFile(ws, urlOf(p), { titles, sourceHref });
     if (body === undefined) refused.push(p);
@@ -1038,21 +1178,21 @@ export function exportWorkspace(ws, { vaultPath, entries, skipUngated = false, e
   }
   if (refused.length) return unservableExport(refused);
 
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const html = [...files].filter(([p]) => /\.html?$/i.test(p)).map(([p, body]) => {
+  const byId = new Map<string, SourceEntry>(entries.map((e) => [e.id, e]));
+  const html = [...files].filter(([p]) => /\.html?$/i.test(p)).map(([p, body]): [string, string] => {
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
     return [p, body];
   });
   const unknown = html.flatMap(([p, h]) => extractCites(h).filter((id) => !byId.has(id)).map((id) => `unknown-source ${p}: ${id}`));
   const ids = uniq(html.flatMap(([, h]) => extractCites(h))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
-  const glossary = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
-  const mention = [...html.map(([p, h]) => [p, pageText(h)]), ...glossary].flatMap(([p, t]) => mentions(t).map((s) => `mention ${p}: ${s}`));
+  const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
+  const mention = [...html.map(([p, h]): [string, string] => [p, pageText(h)]), ...glossary].flatMap(([p, t]) => mentions(t).map((s) => `mention ${p}: ${s}`));
   // Two paths that differ only by case would be one file on a case-insensitive disk.
-  const byCase = new Map();
+  const byCase = new Map<string, string>();
   const collide = [...files.keys()].flatMap((p) => { const k = p.toLowerCase(); if (byCase.has(k)) return [`case-collision ${byCase.get(k)}: ${p}`]; byCase.set(k, p); return []; });
   // Spec 49 D8: a lab page needs a valid manifest, and no file of the copy may hold a declared env value.
-  let manifest = null;
+  let manifest: Labs | null = null;
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
   const lab = manifest === null
     ? (html.some(([p, h]) => p.startsWith('lessons/') && lessonLab(h)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
@@ -1073,7 +1213,7 @@ export function exportWorkspace(ws, { vaultPath, entries, skipUngated = false, e
 
 // Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.
 // When a write fails, what this run created is removed (`dir` itself when it was absent) and the error rethrown.
-export function writeExport(dir, files) {
+export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>): void {
   const existed = lstatSync(dir, { throwIfNoEntry: false }) !== undefined; // a dangling link exists: never removed
   const made = [];
   try {
@@ -1093,10 +1233,10 @@ export function writeExport(dir, files) {
 }
 
 // The body as text once it has all arrived; past `max` bytes, counted as they arrive, 403 and the connection dropped.
-function readBody(req, res, max, done) {
-  const chunks = [];
+function readBody(req: IncomingMessage, res: ServerResponse, max: number, done: (text: string) => void) {
+  const chunks: Buffer[] = [];
   let size = 0;
-  req.on('data', (c) => {
+  req.on('data', (c: Buffer) => {
     size += c.length;
     if (size > max) {
       req.removeAllListeners('data').removeAllListeners('end').pause();
@@ -1107,11 +1247,11 @@ function readBody(req, res, max, done) {
   req.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
 }
 
-function realWorkspaceLocation(workspaceDir) {
+function realWorkspaceLocation(workspaceDir: string) {
   try { return realpathSync.native(workspaceDir); } catch { return null; }
 }
 
-function postAttempt(req, res, workspaceDir, workspaceRoot, origin, schema, now) {
+function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: string, workspaceRoot: string | null, origin: string, schema: TeachSchema | undefined, now: () => Date) {
   const type = req.headers['content-type'];
   const length = req.headers['content-length'];
   if (req.headers.origin !== origin || !/^application\/json(;\s*charset=utf-8)?$/i.test(String(type ?? '')) ||
@@ -1147,13 +1287,13 @@ const TERM_BODY_MAX = 65536;
 const NO_TERM_COOKIE = 'no terminal cookie; open the address teach serve printed\n';
 // D5: GET /terminal/<file> sends these files of the plugin's terminal folder, with their types, and nothing else.
 const TERMINAL_DIR = fileURLToPath(new URL('../../skills/research-teach/terminal/', import.meta.url));
-const TERMINAL_FILES = {
+const TERMINAL_FILES: Record<string, string | undefined> = {
   'terminal.mjs': CONTENT_TYPES['.js'], 'xterm.mjs': CONTENT_TYPES['.js'], 'addon-fit.mjs': CONTENT_TYPES['.js'],
   'terminal.css': CONTENT_TYPES['.css'], 'xterm.css': CONTENT_TYPES['.css'],
   'LICENSE-xterm': 'text/plain; charset=utf-8', 'LICENSE-addon-fit': 'text/plain; charset=utf-8',
 };
 // D4: the terminal page: the lesson in a frame on the left, the terminal on the right under the workspace folder's name.
-const termPage = (ws, id) => `<!doctype html>
+const termPage = (ws: string, id: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${id}: terminal</title>
 <link rel="stylesheet" href="/terminal/xterm.css">
@@ -1165,7 +1305,7 @@ const termPage = (ws, id) => `<!doctype html>
 </body></html>
 `;
 
-export function terminalLessonPage(ws, id) {
+export function terminalLessonPage(ws: string, id: string | undefined): string | null {
   if (!id || !LESSON_ID_RE.test(id)) return null;
   try {
     const file = lessonFile(ws, id);
@@ -1176,12 +1316,12 @@ export function terminalLessonPage(ws, id) {
 }
 
 // Spec 49 D4: equal strings, compared in constant time once their byte lengths match.
-const same = (a, b) => {
+const same = (a: unknown, b: unknown) => {
   const x = Buffer.from(String(a)), y = Buffer.from(String(b));
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-function serverPort(server) {
+function serverPort(server: Server) {
   const address = server.address();
   if (!address || typeof address !== 'object') throw new Error('serverPort: expected a TCP listener address');
   return address.port;
@@ -1200,22 +1340,22 @@ function serverPort(server) {
 // Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): t, the lab address and the
 // cookie as under labs; the three /term/ routes on one shell (terminal.mjs), started as `python` running `shell` from
 // the workspace root; framing only by a page of this server. The result includes stopShell and killShell.
-export function createServer(workspaceDir, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, t, env = process.env, log = () => {}, limits,
-  shell = env.SHELL ? [env.SHELL, '-l'] : ['/bin/bash', '-l'], python = 'python3' } = {}) {
+export function createServer(workspaceDir: string, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, t, env = process.env, log = () => {}, limits,
+  shell = env.SHELL ? [env.SHELL, '-l'] : ['/bin/bash', '-l'], python = 'python3' }: ServeOptions = {}): ServeResult {
   const ws = resolve(workspaceDir);
   const workspaceRoot = realWorkspaceLocation(ws);
   const clock = typeof now === 'function' ? now : () => now;
   if ((labs || terminal) && !/^[0-9a-f]{64}$/.test(t ?? '')) throw new Error('teach serve --labs or --terminal needs a lab address value of 64 hex characters');
-  let session = null;
+  let session: string | null = null;
   const runner = labs ? labRunner(ws, { env, log, limits }) : null;
   const term = terminal ? shellTerminal(ws, { shell, python, env }) : null;
-  const hasCookie = (req, port) => session !== null && String(req.headers.cookie ?? '').split(';').some((p) => {
+  const hasCookie = (req: IncomingMessage, port: number) => session !== null && String(req.headers.cookie ?? '').split(';').some((p) => {
     const i = p.indexOf('=');
     return i !== -1 && p.slice(0, i).trim() === labCookie(port) && same(p.slice(i + 1).trim(), session);
   });
   // A wrong or missing t is 403 and sets no cookie; next is used only when it is /lessons/<lesson id>.html, or under
   // terminal /term/lessons/<lesson id>.html.
-  const openLabs = (req, res, port) => {
+  const openLabs = (req: IncomingMessage, res: ServerResponse, port: number) => {
     if (req.method !== 'GET') return send(req, res, 405, 'method not allowed\n');
     const url = req.url;
     if (url === undefined) throw new Error('openLabs: expected the HTTP request URL');
@@ -1233,7 +1373,7 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
     res.end();
   };
   // Checks 3 and 4 of a lab POST, in order, before a byte of the body is read: true when it was refused.
-  const refusePost = (req, res, port, max, noCookie) => {
+  const refusePost = (req: IncomingMessage, res: ServerResponse, port: number, max: number, noCookie: string) => {
     const type = req.headers['content-type'];
     const length = req.headers['content-length'];
     if (req.headers.origin !== `http://127.0.0.1:${port}` || !/^application\/json(;\s*charset=utf-8)?$/i.test(String(type ?? '')) ||
@@ -1248,7 +1388,7 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
     return false;
   };
   // Checks 3 to 5 of a lab POST (1 and 2 are the caller's); then the runner's checks 6 to 13 and the action.
-  const postLab = (runner, req, res, action, port) => {
+  const postLab = (runner: Runner, req: IncomingMessage, res: ServerResponse, action: Parameters<Runner['post']>[0], port: number) => {
     if (refusePost(req, res, port, LAB_BODY_MAX, 'no lab cookie; open the lab address teach serve printed\n')) return;
     readBody(req, res, LAB_BODY_MAX, (text) => {
       let body = null;
@@ -1261,7 +1401,7 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
     });
   };
   // D3: POST /term/input and /term/resize, with the lab POST checks, then their body.
-  const postTerm = (term, req, res, route, port) => {
+  const postTerm = (term: Terminal, req: IncomingMessage, res: ServerResponse, route: unknown, port: number) => {
     if (refusePost(req, res, port, TERM_BODY_MAX, NO_TERM_COOKIE)) return;
     readBody(req, res, TERM_BODY_MAX, (text) => {
       let body = null;
@@ -1301,7 +1441,7 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
       const name = /^\/lab\/([a-z]+)$/.exec(path)?.[1];
       const action = LAB_ACTIONS.find((a) => a === name);
       if (runner && action) return postLab(runner, req, res, action, port);
-      const routes = { '/term/input': 'input', '/term/resize': 'resize' };
+      const routes: Record<string, unknown> = { '/term/input': 'input', '/term/resize': 'resize' };
       const route = routes[path];
       if (term && route) return postTerm(term, req, res, route, port);
       return send(req, res, 404, 'not found\n', undefined, true);
@@ -1323,7 +1463,7 @@ export function createServer(workspaceDir, { schema, now = () => new Date(), tit
       return Object.hasOwn(TERMINAL_FILES, name) ? send(req, res, 200, readFileSync(join(TERMINAL_DIR, name)), TERMINAL_FILES[name]) : send(req, res, 404, 'not found\n');
     }
     // Spec 50 D4: every HTML reply carries the brand, read on each request; with none, or an invalid one, the page as it is.
-    const branded = (html) => {
+    const branded = (html: string) => {
       const { brand } = readBrand(ws);
       return withBrand(html, brand, { position: brand && lessonPosition(lessonIndex(ws), path), year: clock().getFullYear() });
     };

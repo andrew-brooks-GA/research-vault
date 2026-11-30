@@ -12,8 +12,8 @@ import {
   validateEntry, nextRecordId, attemptId, writeRecord, supersedeRecord, readQuiz,
   writeAttempt, teachIndex, fixRecordFrontmatter, lessonIndex, indexHtml, missionPrefs, taskSummary,
   progress,
-} from '../bin/lib/teach.mjs';
-import { footnoteCitations } from '../bin/lib/teach.mjs';
+} from '../bin/lib/teach.ts';
+import { footnoteCitations } from '../bin/lib/teach.ts';
 
 // Copied from bin/lib/citations.ts (not exported there): the vault citation id pattern.
 const CITATION_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/;

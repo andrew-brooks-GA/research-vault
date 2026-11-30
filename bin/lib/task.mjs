@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { parseFrontmatter } from './frontmatter.ts';
 import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, isLabText, stopGroup } from './labs.ts';
 import { RECORD_ID_RE, LESSON_ID_RE } from './lesson-format.ts';
-import { nextAttemptId, writeAttempt, missionPrefs } from './teach.mjs';
+import { nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { isRecord, isIntegerInRange } from './unknowns.ts';
