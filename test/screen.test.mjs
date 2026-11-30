@@ -55,3 +55,70 @@ for (const [description, value] of [
 test('screenText keeps the descriptive text of a Symbol', () => {
   assert.equal(screenText(Symbol('s')), 'Symbol(s)');
 });
+
+for (const [description, input, want] of [
+  ['a lone high surrogate', 'A\udb40B', 'A\ufffdB'],
+  ['a lone low surrogate', 'A\udc01B', 'A\ufffdB'],
+  ['surrogates separated by NUL', 'A\udb40\u0000\udc01B', 'A\ufffd\ufffdB'],
+  ['surrogates separated by a zero-width space', 'A\udb40\u200b\udc01B', 'A\ufffd\ufffdB'],
+  ['nested surrogates separated by hidden characters', 'A\udb40\u0000\udb40\u200b\udc01\ufeff\udc49B', 'A\ufffd\ufffd\ufffd\ufffdB'],
+  ['two separated surrogate pairs parsed from JSON', JSON.parse('"A\\udb40\\u0000\\udc01B\\udb40\\ufeff\\udc49C"'), 'A\ufffd\ufffdB\ufffd\ufffdC'],
+]) {
+  test('screenText replaces ' + description + ' with replacement characters', () => {
+    assert.equal(screenText(input), want);
+  });
+}
+
+test('screenText repairs lone surrogates in a Symbol description', () => {
+  assert.equal(screenText(Symbol('A\udb40\u0000\udc01B')), 'Symbol(A\ufffd\ufffdB)');
+});
+
+test('screenText repairs lone surrogates in a String object', () => {
+  assert.equal(screenText(new String('A\udb40\u0000\udc01B')), 'A\ufffd\ufffdB');
+});
+
+test('screenText repairs lone surrogates returned by a map toString method', () => {
+  assert.equal(screenText({ toString() { return 'A\udb40\u0000\udc01B'; } }), 'A\ufffd\ufffdB');
+});
+
+const pieces = ['\udb40', '\udc01', '\u0000', '\u200b', '\ufeff', '\u034f', '\n', '\t', ' ', 'x', '\u{e0001}'];
+const searchInputs = new Set();
+let inputs = [''];
+for (let length = 1; length <= 4; length++) {
+  inputs = inputs.flatMap(prefix => pieces.map(piece => prefix + piece));
+  for (const input of inputs) searchInputs.add(input);
+}
+searchInputs.add(['\udb40', '\u0000', '\udb40', '\u200b', '\udc01', '\ufeff', '\udc01'].join(''));
+
+function searchScreenResults(check) {
+  for (const input of searchInputs) {
+    for (let max = 0; max <= 8; max++) {
+      const result = screenText(input, max);
+      check(result, max, JSON.stringify({ input, max, result }));
+    }
+  }
+}
+
+test('screenText leaves no breaks or hidden characters in generated results', () => {
+  const breaks = /[\t\n\v\f\r\u0085\u2028\u2029]/u;
+  const hidden = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+  searchScreenResults((result, max, example) => {
+    assert.ok(!breaks.test(result) && !hidden.test(result), example);
+  });
+});
+
+test('screenText makes every generated result well formed', () => {
+  searchScreenResults((result, max, example) => {
+    assert.ok(result.isWellFormed(), example);
+  });
+});
+
+test('screenText preserves generated results on a second pass at the same limit or at nine', () => {
+  searchScreenResults((result, max, example) => {
+    // Nine exceeds every result length. A first limit of zero can leave a result that
+    // a small positive limit would cut, so an arbitrary larger limit is insufficient.
+    for (const limit of [max, 9]) {
+      assert.equal(screenText(result, limit), result, `${example} at second limit ${limit}`);
+    }
+  });
+});

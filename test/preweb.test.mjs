@@ -107,6 +107,17 @@ test('pre-web names a blocklisted URL\'s reason before a fetch, ahead of the cap
   assert.doesNotMatch(vaultContext(v, 'WebSearch', { query: 'spam example content' }, OPTIONS), /blocklist/);
 });
 
+test('pre-web replaces lone surrogates in a JSON blocklist reason before removing hidden characters', t => {
+  const v = tmpVault('rv-preweb-block-');
+  t.after(() => rmSync(v, { recursive: true, force: true }));
+  mkdirSync(join(v, 'meta'));
+  writeFileSync(join(v, 'meta', 'source-blocklist.json'),
+    '[{"pattern":"spam.example.com","scope":"domain","reason":"A\\udb40\\u0000\\udc01B"}]');
+  const ctx = vaultContext(v, 'WebFetch', { url: 'https://spam.example.com/a' }, OPTIONS);
+  assert.equal(ctx.split('\n')[0],
+    "research-vault: this URL is on the vault's source blocklist (spam.example.com, domain): A\ufffd\ufffdB.");
+});
+
 test('hooks stay silent and write nothing in a default folder containing only config records', t => {
   const root = tmpVault('rv-not-vault-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
