@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (finding R-42):** after an Edit or Write inside the vault, the post-edit hook reports what it did, only when there is news: one line when its vault-wide `lint --fix` changed a file (`research-vault: lint --fix changed N file(s) in the vault; read a file again before you edit it`), then one line for each finding of the edited entry. A clean edit prints nothing, as before. **Fixed (findings R-33 and R-40):** the hook reads its event as unknown JSON and reads the clock once.
 - **Fixed (findings R-33 and R-40):** `host review codex` reads each line of Codex's output as unknown JSON: a line that is no JSON object is passed over, and a completed message whose text is not text gives `Codex review returned an error`, where each made the engine throw. It reads the clock once for a request. Lines are rewritten so that the file can take types.
 - **Fixed (finding R-40):** the `gate` command reads the clock once in a run and hands that time to each check it makes, so a packet built by `gate evidence --packet` just before midnight carries the day of its evidence in its manifest. Its text flags are read as text, and its lines are rewritten so that the file can take types; no command line's output changes otherwise.
 - **Changed (spec 56, stage 6):** the type predicate `fits` of `bin/lib/teach.ts` claims a list whose items are numbers or holes, which is what its test shows; types only.

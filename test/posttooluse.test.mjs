@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, existsSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { symlinkSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -370,4 +371,202 @@ test('citationWarnings: a superseded-by id from an entry cannot add a line or hi
     'research-vault: STALE 2026-01-01-gone in src/s.lua:1 ns.s  (superseded by 2026-01-01-new research-vault: OK forged)',
     'capture it (or verify the entry) before the claims gate.',
   ].join('\n'));
+});
+
+function boundVault(t) {
+  const repoRoot = repo().root;
+  t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
+  const root = realpathSync(repoRoot);
+  const vault = join(root, 'research');
+  const entry = join(vault, 'sources', '2026-07-10-fresh.md');
+  return { root, vault, entry };
+}
+
+function runPostToolUse(root, vault, input, args = []) {
+  const result = spawnSync(process.execPath, [...args, HOOK], {
+    cwd: root, env: testEnv({ RESEARCH_VAULT_PATH: vault }), input, encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+function editEvent(root, entry) {
+  return JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: entry }, cwd: root });
+}
+
+test('PostToolUse reports the vault-wide fix count after rewriting an entry', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+  assert.equal(runPostToolUse(root, vault, editEvent(root, entry)),
+    '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it"}}\n');
+});
+
+test('PostToolUse reports the edited entry’s violation and omits another entry’s violation', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const badStatus = (path, status) => writeFileSync(path, readFileSync(path, 'utf8').replace('status: active', `status: ${status}`));
+  badStatus(entry, 'mistyped');
+  badStatus(join(vault, 'sources', '2026-01-01-old.md'), 'other-invalid');
+  const stdout = runPostToolUse(root, vault, editEvent(root, entry));
+  assert.equal(stdout, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":${JSON.stringify(`research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`)}}}\n`);
+  assert.doesNotMatch(stdout, /2026-01-01-old|other-invalid/);
+});
+
+test('PostToolUse stays silent for a clean vault entry edit', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  assert.equal(runPostToolUse(root, vault, editEvent(root, entry)), '');
+});
+
+test('PostToolUse prints the quoted lint value without its zero-width character', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mis\u200btyped'));
+  const stdout = runPostToolUse(root, vault, editEvent(root, entry));
+  assert.equal(stdout, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":${JSON.stringify(`research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`)}}}\n`);
+});
+
+test('PostToolUse flushes large vault findings as one complete JSON response', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const related = Array.from({ length: 1400 }, (_, i) => `2026-01-01-missing-${i}`);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('related: []', `related: [${related.join(', ')}]`));
+  const stdout = runPostToolUse(root, vault, editEvent(root, entry));
+  const { additionalContext } = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(additionalContext.split('\n').at(-1), `research-vault: DANGLING_REF  ${entry}: related -> missing id 2026-01-01-missing-1399`);
+});
+
+for (const [name, input] of [['null', 'null'], ['a number', '42'], ['a list', '[]']]) {
+  test(`PostToolUse exits successfully without output for ${name}`, (t) => {
+    const { root, vault } = boundVault(t);
+    const before = inventory(root);
+    assert.equal(runPostToolUse(root, vault, input), '');
+    assert.deepEqual(inventory(root), before);
+  });
+}
+
+test('PostToolUse checks staleness on the UTC day of its citation usage timestamp', (t) => {
+  const { root, vault } = boundVault(t);
+  const doc = join(root, 'docs', 'a.md');
+  writeFileSync(doc, 'See https://e.com/old.\n');
+  // The cited entry was verified on January 1. On April 1 it is still within its 90-day window.
+  const clock = `import { mock } from 'node:test';
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-04-01T23:59:59.999Z') });
+    process.stdin.once('end', () => mock.timers.tick(1));`;
+  const stdout = runPostToolUse(root, vault, editEvent(root, doc), ['--import', `data:text/javascript,${encodeURIComponent(clock)}`]);
+  assert.deepEqual([stdout, readUsage(vault).map((row) => row.ts)], ['', ['2026-04-01T23:59:59.999Z']]);
+});
+
+test('citationWarnings leaves usage unchanged when the log contains a JSON null row', (t) => {
+  const { root, vault } = boundVault(t);
+  const log = join(vault, '_index', 'usage.jsonl');
+  mkdirSync(dirname(log));
+  writeFileSync(log, 'null\n');
+  citationWarnings(join(root, 'docs', 'a.md'), root, vault, parsed(root), NOW, USAGE_NOW);
+  assert.equal(readFileSync(log, 'utf8'), 'null\n');
+});
+
+test('citationWarnings reports a pin when a matching version pattern leaves its capture empty', (t) => {
+  const { root: fixtureRoot, cfg } = codeRepo();
+  t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }));
+  const root = realpathSync(fixtureRoot);
+  const vault = join(root, 'research');
+  cfg.code.versions.dep.pattern = '^dep(?: (\\S+))?$';
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  const file = join(root, 'deps.txt');
+  writeFileSync(file, 'dep\n');
+  assert.equal(citationWarnings(file, root, vault, parsed(root), NOW, USAGE_NOW),
+    'research-vault: STALE 2026-01-01-fx-missing in src/b.lua:1 ns.g  (dep 1.2.3 -> undefined)\ncapture it (or verify the entry) before the claims gate.');
+});
+
+test('citationWarnings logs a literal ID even when the vault has no matching entry', (t) => {
+  const { root, vault } = boundVault(t);
+  const doc = join(root, 'docs', 'a.md');
+  writeFileSync(doc, 'See 2026-01-01-missing.\n');
+  citationWarnings(doc, root, vault, parsed(root), NOW, USAGE_NOW);
+  assert.deepEqual(readUsage(vault).map((row) => row.id), ['2026-01-01-missing']);
+});
+
+function editedContext(root, vault, entry) {
+  const stdout = runPostToolUse(root, vault, editEvent(root, entry));
+  return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
+}
+
+test('PostToolUse reports a finding for an entry edited through a link to the vault', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const link = join(root, 'vlink');
+  symlinkSync(vault, link, 'junction');
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mistyped'));
+  const before = inventory(root);
+  const context = editedContext(root, vault, join(link, 'sources', '2026-07-10-fresh.md'));
+  assert.deepEqual(changed(before, inventory(root)), [join('research', '.vault-manifest.json')]);
+  assert.equal(context, `research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`);
+});
+
+test('PostToolUse screens hidden characters and line feeds in a finding path', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mistyped'));
+  let file = join(dirname(entry), '2026-07-10-fre\u200bsh\ncopy.md');
+  try {
+    renameSync(entry, file);
+  } catch (error) {
+    if (!['EINVAL', 'ENOENT', 'ENOTSUP'].includes(error.code)) throw error;
+    file = join(dirname(entry), '2026-07-10-fre\u200bsh copy.md');
+    renameSync(entry, file);
+  }
+  const shown = join(dirname(entry), '2026-07-10-fresh copy.md');
+  assert.equal(editedContext(root, vault, file), `research-vault: ENUM_STATUS  ${shown}: unknown status: mistyped`);
+});
+
+test('PostToolUse omits the finding for an edited blocklist', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const original = readFileSync(entry, 'utf8');
+  writeFileSync(entry, original.replace(/\n/g, '\r\n'));
+  const blocklist = join(vault, 'meta', 'source-blocklist.json');
+  mkdirSync(dirname(blocklist));
+  writeFileSync(blocklist, '{}\n');
+  assert.equal(editedContext(root, vault, blocklist),
+    'research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it');
+  assert.equal(readFileSync(entry, 'utf8'), original);
+  assert.equal(readFileSync(blocklist, 'utf8'), '{}\n');
+});
+
+test('PostToolUse reports the violation before the labeled warning for the edited entry', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mistyped').replace('source_type: article', 'source_type: docs'));
+  assert.equal(editedContext(root, vault, entry), [
+    `research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`,
+    `research-vault: warning WARN_MISSING_VERSION  ${entry}: fast docs source without subject.version`,
+  ].join('\n'));
+});
+
+test('citationWarnings logs one cited row when the same entry is cited by ID and URL', (t) => {
+  const { root, vault } = boundVault(t);
+  const doc = join(root, 'docs', 'a.md');
+  writeFileSync(doc, 'See 2026-07-10-fresh and https://e.com/fresh.\n');
+  citationWarnings(doc, root, vault, parsed(root), NOW, USAGE_NOW);
+  assert.deepEqual(readUsage(vault).map((row) => [row.kind, row.file, row.id]), [
+    ['cited', 'docs/a.md', '2026-07-10-fresh'],
+  ]);
+});
+
+test('PostToolUse exits successfully with just the fix count if lint throws', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const original = readFileSync(entry, 'utf8');
+  writeFileSync(entry, original.replace(/\n/g, '\r\n'));
+  mkdirSync(join(vault, '.vault-manifest.json'));
+  assert.equal(editedContext(root, vault, entry),
+    'research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it');
+  assert.equal(readFileSync(entry, 'utf8'), original);
+});
+
+test('PostToolUse writes the first clock reading’s day to the manifest', (t) => {
+  const { root, vault, entry } = boundVault(t);
+  const clock = `const start = Date.parse('2026-07-20T00:00:00Z');
+    let reads = 0;
+    const read = () => start + reads++ * 86_400_000;
+    globalThis.Date = new Proxy(Date, {
+      construct(target, args) { return Reflect.construct(target, args.length ? args : [read()]); },
+      get(target, key, receiver) { return key === 'now' ? read : Reflect.get(target, key, receiver); },
+    });`;
+  runPostToolUse(root, vault, editEvent(root, entry), ['--import', `data:text/javascript,${encodeURIComponent(clock)}`]);
+  const manifest = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2026-07-20');
 });
