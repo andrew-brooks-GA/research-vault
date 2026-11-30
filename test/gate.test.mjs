@@ -1660,7 +1660,8 @@ test('missingEvidence leaves its manifest cache empty when the supplied Date is 
 });
 
 test('stagedGates omits the missing-evidence count when the supplied Date is invalid', (t) => {
-  const { root, file } = draft('See 2026-09-09-not-here.\n');
+  const { root: draftRoot, file } = draft('See 2026-09-09-not-here.\n');
+  const root = realpathSync(draftRoot);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args) => {
     const result = spawnSync('git', ['-C', root, ...args], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
