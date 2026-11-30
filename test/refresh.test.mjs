@@ -65,6 +65,20 @@ test('thrown fetch -> unreachable', async () => {
   assert.equal(r.result, 'unreachable');
 });
 
+test('refreshVault keeps a thrown object message and a thrown string has undefined detail', async (t) => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = '2026-01-01-a';
+  const throwString = async () => { throw 'boom'; };
+  assert.deepEqual(await refreshVault(dir, { id, fetch: throwString }), [
+    { id: '2026-01-01-a', result: 'unreachable', detail: undefined },
+  ]);
+  const throwObject = async () => { throw { message: 'boom' }; };
+  assert.deepEqual(await refreshVault(dir, { id, fetch: throwObject }), [
+    { id: '2026-01-01-a', result: 'unreachable', detail: 'boom' },
+  ]);
+});
+
 test('refreshVault rejects a malformed blocklist before fetching a target', async (t) => {
   const dir = freshVault();
   const e = sourceTarget(dir);
@@ -278,4 +292,71 @@ test('refresh prints the whole result detail beyond the default screen limit', (
   const detail = `${'offline '.repeat(40)}end`;
   const r = refreshOutput(t, '2026-01-01-detail', 'https://example.org/source', 'result', detail);
   assert.equal(r.stdout, `unreachable  2026-01-01-detail  (${detail})\n`, r.stderr || r.error?.message);
+});
+
+test('refresh dry-run reads the clock once and lists sources stale on the first UTC day', (t) => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  handWriteStaleSource(dir, '2020-01-02-web', 'https://example.com/stale-web', {
+    verifications: [{ date: '2025-12-31', by_type: 'agent', by_id: '', method: 'human-spot-check', result: 'confirmed', notes: '' }],
+  });
+  handWriteStaleSource(dir, '2026-01-01-boundary', 'https://example.com/boundary');
+
+  const script = `
+    import assert from 'node:assert/strict';
+    import { mock } from 'node:test';
+    const [fetchModule, command, vault] = process.argv.slice(1);
+    mock.module(fetchModule, { namedExports: {
+      networkAllowed: () => true,
+      fetchSource: async () => { throw new Error('unexpected fetch'); },
+    } });
+    const { run } = await import(command);
+    const RealDate = globalThis.Date;
+    let reads = 0;
+    globalThis.Date = class extends RealDate {
+      constructor(...args) {
+        super(...(args.length ? args : [RealDate.UTC(2026, 3, 1 + reads++, 23, 59, 59, 999)]));
+      }
+    };
+    let output = '';
+    let pending;
+    const write = process.stdout.write;
+    process.stdout.write = chunk => { output += chunk; return true; };
+    try {
+      pending = run({ vault, 'dry-run': true });
+    } finally {
+      process.stdout.write = write;
+      globalThis.Date = RealDate;
+    }
+    assert.equal(await pending, 0);
+    assert.equal(output, 'would-fetch  2020-01-02-web  https://example.com/stale-web\\n');
+    assert.equal(reads, 1);
+  `;
+  const child = spawnSync(process.execPath, [
+    '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
+    new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
+    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir,
+  ], { cwd: dir, env: testEnv(), stdio: 'inherit', timeout: 20000 });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0);
+});
+
+test('refreshVault uses the supplied day to fetch a source that only just became stale', async (t) => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  handWriteStaleSource(dir, '2026-01-01-boundary', 'https://example.com/boundary');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-04-01T23:59:59.999Z') });
+  const fetch = async () => ({ status: 200, hash: null });
+  assert.deepEqual(await refreshVault(dir, { now: '2026-04-02', fetch }), [
+    { id: '2026-01-01-boundary', result: 'confirmed' },
+  ]);
+});
+
+test('refreshVault confirms a matching hash when the HTTP status is missing', async (t) => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fetch = async () => ({ status: undefined, hash: null });
+  assert.deepEqual(await refreshVault(dir, { id: '2026-01-01-a', fetch }), [
+    { id: '2026-01-01-a', result: 'confirmed' },
+  ]);
 });

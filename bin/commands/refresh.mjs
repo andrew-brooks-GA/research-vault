@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
 import { isStubBody } from '../lib/advise.ts';
 import { screenText } from '../lib/screen.ts';
+import { textFlag } from '../lib/args.ts';
+import { errorCode, isRecord } from '../lib/unknowns.ts';
 
 // Keep source URLs and result details readable at their usual lengths.
 const DISPLAY_MAX = 4096;
@@ -23,17 +25,21 @@ function isWebFetchable(sourceUrl) {
   }
 }
 
+function hasSourceUrl(e) {
+  return typeof e.source_url === 'string' && e.source_url !== '';
+}
+
 function gather(vaultPath, opts) {
-  const manifest = buildManifest(vaultPath);
+  const manifest = buildManifest(vaultPath, opts.commandNow);
   const byId = new Map(manifest.entries.map(e => [e.id, e]));
   if (opts.id) {
     const e = byId.get(opts.id);
     if (!e) throw new Error(`entry not found: ${opts.id}`);
-    if (e.type !== 'source' || !e.source_url) throw new Error(`not a fetchable source: ${opts.id}`);
+    if (e.type !== 'source' || !hasSourceUrl(e)) throw new Error(`not a fetchable source: ${opts.id}`);
     return [e];
   }
-  const staleIds = new Set(listStale(vaultPath, { now: opts.now }).map(s => s.id));
-  return manifest.entries.filter(e => e.type === 'source' && e.source_url && isWebFetchable(e.source_url) && staleIds.has(e.id));
+  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, 10) ?? opts.now }).map(s => s.id));
+  return manifest.entries.filter(e => e.type === 'source' && hasSourceUrl(e) && isWebFetchable(e.source_url) && staleIds.has(e.id));
 }
 
 export async function refreshVault(vaultPath, opts = {}) {
@@ -51,12 +57,15 @@ export async function refreshVault(vaultPath, opts = {}) {
         if (declared !== e.source_url) checkUrl(declared);
       }
       const { status, hash } = await fetch(e.source_url, { checkUrl });
-      if (status >= 400) outcome = { id: e.id, result: 'unreachable', detail: `http ${status}` };
+      if (status !== undefined && status >= 400) outcome = { id: e.id, result: 'unreachable', detail: `http ${status}` };
       else if (hash === e.content_hash) outcome = { id: e.id, result: 'confirmed' };
       // storedBody: whether the entry holds text to diff against (spec 27); read for changed results only.
       else outcome = { id: e.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(path).body) };
     } catch (err) {
-      const detail = err.code === SOURCE_BLOCKED ? screenText(err.message) : err.message;
+      if (err === null || err === undefined) throw new Error('refreshVault: expected a thrown value');
+      const code = errorCode(err);
+      const message = isRecord(err) ? err.message : undefined;
+      const detail = code === SOURCE_BLOCKED ? screenText(message) : message;
       outcome = { id: e.id, result: 'unreachable', detail };
     }
     results.push(outcome);
@@ -65,19 +74,21 @@ export async function refreshVault(vaultPath, opts = {}) {
 }
 
 export async function run(args) {
+  const now = new Date();
   if (!networkAllowed()) {
     process.stderr.write('refresh: refused. Network access is off by default.\n');
     process.stderr.write('Set RESEARCH_VAULT_ALLOW_NETWORK=1 to enable the double-gated web refresh.\n');
     return 1;
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
+  const id = textFlag(args, 'id');
   if (args['dry-run']) {
-    const targets = gather(vaultPath, { id: args.id });
+    const targets = gather(vaultPath, { id, commandNow: now });
     if (targets.length === 0) process.stdout.write('refresh: no targets\n');
     for (const e of targets) process.stdout.write(`would-fetch  ${screenText(e.id)}  ${screenText(e.source_url, DISPLAY_MAX)}\n`);
     return 0;
   }
-  const results = await refreshVault(vaultPath, { id: args.id, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
+  const results = await refreshVault(vaultPath, { id, commandNow: now, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   if (args.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return 0; }
   for (const r of results) process.stdout.write(`${r.result}  ${screenText(r.id)}${r.detail ? '  (' + screenText(r.detail, DISPLAY_MAX) + ')' : ''}\n`);
   return 0;
