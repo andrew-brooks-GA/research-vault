@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv } from './helpers.mjs';
 import { vaultContext } from '../hooks/pre-web.mjs';
@@ -235,4 +235,78 @@ test('S-13: the pre-web hook answers on a vault where an entry references constr
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ tool_name: 'WebSearch', tool_input: { query: 'zig writer' }, cwd: v }), env: testEnv({ RESEARCH_VAULT_PATH: v }), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0, r.stderr);
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /^Vault entries matching this query:\n- 2026-01-01-zig-writer \[source(, STALE)?\] zig writer$/);
+});
+
+function preWebInputFixture(t) {
+  const v = tmpVault('rv-preweb-input-');
+  t.after(() => rmSync(v, { recursive: true, force: true }));
+  put(v, 'note', '2026-01-01-zig-writer', { title: 'zig writer', verifications: fresh });
+  const run = input => spawnSync(process.execPath, [HOOK], {
+    cwd: v, env: testEnv({ RESEARCH_VAULT_PATH: v }), input, encoding: 'utf8', timeout: 20000,
+  });
+  return { v, run, usage: join(v, '_index', 'usage.jsonl') };
+}
+
+for (const [name, input] of [
+  ['null', 'null'],
+  ['a number', '42'],
+  ['a list', '[]'],
+  ['a string', '"zig writer"'],
+  ['a numeric cwd', '{"cwd":42,"tool_name":"WebSearch","tool_input":{"query":"zig writer"}}'],
+  ['an object cwd', '{"cwd":{},"tool_name":"WebSearch","tool_input":{"query":"zig writer"}}'],
+  ['invalid JSON', '{'],
+]) {
+  test(`pre-web exits 0 silently without a usage log for standard input with ${name}`, t => {
+    const { run, usage } = preWebInputFixture(t);
+    const { status, stdout, stderr } = run(input);
+    assert.deepEqual({ status, stdout, stderr }, { status: 0, stdout: '', stderr: '' });
+    assert.equal(existsSync(usage), false, 'the hook must leave usage.jsonl absent');
+  });
+}
+
+test('pre-web prints the matching context and records one usage row for a valid event', t => {
+  const { v, run, usage } = preWebInputFixture(t);
+  const { status, stdout, stderr } = run(JSON.stringify({ cwd: v, tool_name: 'WebSearch', tool_input: { query: 'zig writer' } }));
+  assert.equal(status, 0, stderr);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.additionalContext,
+    'Vault entries matching this query:\n- 2026-01-01-zig-writer [note] zig writer');
+  const lines = readFileSync(usage, 'utf8').trimEnd().split('\n');
+  assert.equal(lines.length, 1);
+  const { kind, via, tool, outcome, ids } = JSON.parse(lines[0]);
+  assert.deepEqual({ kind, via, tool, outcome, ids },
+    { kind: 'queried', via: 'pre-web', tool: 'WebSearch', outcome: 'hits', ids: ['2026-01-01-zig-writer'] });
+});
+
+const unreadable = { toString: 1 };
+for (const [name, fields] of [
+  ['title', { title: unreadable }],
+  ['topics item', { topics: [unreadable] }],
+  ['summary', { summary: unreadable }],
+]) {
+  test(`pre-web returns an ordinary match alongside an unreadable entry ${name}`, t => {
+    const v = tmpVault('rv-preweb-unreadable-');
+    t.after(() => rmSync(v, { recursive: true, force: true }));
+    put(v, 'note', '2026-01-01-zig-writer', { title: 'zig writer', verifications: fresh });
+    put(v, 'note', '2026-01-02-other', fields);
+    assert.equal(vaultContext(v, 'WebSearch', { query: 'zig writer' }),
+      'Vault entries matching this query:\n- 2026-01-01-zig-writer [note] zig writer');
+  });
+}
+
+test('pre-web marks a today-verified entry stale using the supplied day', t => {
+  const v = tmpVault('rv-preweb-stale-');
+  t.after(() => rmSync(v, { recursive: true, force: true }));
+  put(v, 'note', '2026-01-01-zig-writer', { title: 'zig writer', verifications: fresh });
+  const ctx = vaultContext(v, 'WebSearch', { query: 'zig writer' }, { now: new Date('2099-01-01T23:59:59Z') });
+  assert.equal(ctx, 'Vault entries matching this query:\n- 2026-01-01-zig-writer [note, STALE] zig writer');
+});
+
+test('pre-web keeps a slow entry fresh through its last UTC day', t => {
+  const v = tmpVault('rv-preweb-stale-');
+  t.after(() => rmSync(v, { recursive: true, force: true }));
+  put(v, 'note', '2026-01-01-zig-writer', {
+    title: 'zig writer', volatility: 'slow', verifications: [{ ...fresh[0], date: '2026-01-01' }],
+  });
+  const ctx = vaultContext(v, 'WebSearch', { query: 'zig writer' }, { now: new Date('2027-01-01T12:00:00Z') });
+  assert.equal(ctx, 'Vault entries matching this query:\n- 2026-01-01-zig-writer [note] zig writer');
 });

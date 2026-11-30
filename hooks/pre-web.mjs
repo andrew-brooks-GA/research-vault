@@ -11,6 +11,8 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { normalizeUrlSafe, verKey } from '../bin/lib/ids.ts';
 import { screenText } from '../bin/lib/screen.ts';
+import { textValue } from '../bin/lib/escape.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,14 +30,16 @@ export function vaultContext(vaultPath, toolName, toolInput = {}, opts = {}) {
   const terms = termsOf(text).slice(0, 12);
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
   const min = terms.length >= 3 ? 2 : 1;
-  const stale = new Set(listStale(vaultPath).map(s => s.id));
+  const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? opts.now.toISOString().slice(0, 10) : undefined;
+  const stale = new Set(listStale(vaultPath, { now }).map(s => s.id));
   const hits = [];
   const urlHits = [];
   for (const abs of walkEntries(vaultPath)) {
     const e = readEntry(abs);
     if (e.data.status === 'superseded') continue;
     if (url && normalizeUrlSafe(e.data.source_url) === url) urlHits.push(e);
-    const hay = `${e.data.title || ''} ${(e.data.topics || []).join(' ')} ${e.data.summary || ''}`.toLowerCase();
+    const topics = (e.data.topics || []).map(t => textValue(t ?? '')).join(' ');
+    const hay = `${textValue(e.data.title || '')} ${topics} ${textValue(e.data.summary || '')}`.toLowerCase();
     const score = terms.filter(t => hay.includes(t)).length;
     if (score >= min) hits.push({ e, score });
   }
@@ -47,8 +51,13 @@ export function vaultContext(vaultPath, toolName, toolInput = {}, opts = {}) {
   const ids = urlHits.length ? urlHits.map(e => e.id) : top.map(h => h.e.id);
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
-  if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: verify it rather than re-reading from memory)' : ''}. Cite it; do not capture a duplicate.`);
-  if (urlHits.length) return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map(e => `${screenText(e.id)} (${screenText(verKey(e.data.subject?.version) ?? 'no version')}, ${stale.has(e.id) ? 'STALE' : 'fresh'})`).join(', ')}; cite the one for the version you need.`);
+  if (urlHit) {
+    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: verify it rather than re-reading from memory)' : ''}. Cite it; do not capture a duplicate.`);
+    return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map(e => {
+      const subject = e.data.subject;
+      return `${screenText(e.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(e.id) ? 'STALE' : 'fresh'})`;
+    }).join(', ')}; cite the one for the version you need.`);
+  }
   if (top.length) return withBlock(`Vault entries matching this query:\n${top.map(h => line(h.e)).join('\n')}`);
   return withBlock(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');
 }
@@ -60,11 +69,14 @@ export function main() {
   process.stdin.on('data', d => input += d);
   process.stdin.on('end', () => {
     try {
-      const evt = JSON.parse(input || '{}');
-      const { path: vaultPath } = resolveVault({ cwd: evt.cwd });
+      const evt = parseJson(input || '{}');
+      if (!isRecord(evt)) process.exit(0);
+      const { cwd, tool_name: toolName, tool_input: toolInput } = evt;
+      if (cwd != null && typeof cwd !== 'string') process.exit(0);
+      const { path: vaultPath } = resolveVault({ cwd });
       if (!hasVaultContent(vaultPath)) process.exit(0);
-      const cfg = loadProjectConfig(evt.cwd || process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config;
-      const ctx = vaultContext(vaultPath, evt.tool_name, evt.tool_input || {}, { text: cfg?.usage?.text === true, now });
+      const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config;
+      const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now });
       if (ctx) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ctx } }) + '\n');
     } catch { /* never block the call */ }
     process.exit(0);
