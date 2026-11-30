@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, markdownListText, markdownText } from '../bin/lib/escape.ts';
+import { escapeHtml, escapeRegExp, markdownListText, markdownText } from '../bin/lib/escape.ts';
+
+test('escapeRegExp escapes every regex metacharacter in the class', () => {
+  assert.equal(escapeRegExp('x.*+?^${}()|[]\\z'), 'x\\.\\*\\+\\?\\^\\$\\{\\}\\(\\)\\|\\[\\]\\\\z');
+});
 
 test('escapes an ampersand', () => {
   assert.equal(escapeHtml('&'), '&amp;');

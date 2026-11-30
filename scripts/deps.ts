@@ -109,6 +109,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'residual, repeated-block and loaded-script unit contract', '`rest`'],
   ['bin/lib/lesson.mjs', 'skills/research-teach/LESSON-FORMAT.md', 'repeated block lint code for lessons and reference pages', 'LESSON_BLOCK_REPEATED'],
   ['bin/lib/lesson.mjs', 'docs/REFERENCE.md', 'repeated block lint code', 'LESSON_BLOCK_REPEATED'],
+  ['bin/lib/lesson.mjs', 'skills/research-teach/LESSON-FORMAT.md', 'extra quiz script lint code for lessons and reference pages', 'LESSON_QUIZ_SCRIPT_EXTRA'],
+  ['bin/lib/lesson.mjs', 'docs/REFERENCE.md', 'extra quiz script lint code', 'LESSON_QUIZ_SCRIPT_EXTRA'],
   ['bin/commands/init.ts', 'README.md', 'environment hint is printed only when later discovery would not find the initialized vault', 'RESEARCH_VAULT_PATH'],
   ['bin/commands/init.ts', 'commands/research-init.md', 'environment hint is printed only when later discovery would not find the initialized vault', 'RESEARCH_VAULT_PATH'],
   ['bin/lib/fsutil.ts', 'vault-template/.gitignore', 'Random atomic-write leftovers use .rv-atomic-*.tmp', '.rv-atomic-'],

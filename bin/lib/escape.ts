@@ -9,6 +9,8 @@ export const show = (v: unknown): string => (v !== null && typeof v === 'object'
 export const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c: string) =>
   (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
 
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Use the same coercion as a template substitution, even for malformed frontmatter.
 export function tryTextValue(value: unknown): string | undefined {
   try { return `${value}`; }

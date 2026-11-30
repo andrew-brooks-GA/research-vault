@@ -3,7 +3,81 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, extractCites, imgAttr, lessonItems, parseQuiz, readPath, uniq } from '../bin/lib/lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, extractCites, imgAttr, lessonBodyAttr, lessonItems, lessonShape, parseQuiz, readPath, uniq } from '../bin/lib/lesson-format.ts';
+
+test('lessonShape returns null without a body tag', () => {
+  assert.equal(lessonShape('<div data-shape="concept"></div>'), null);
+});
+
+test('lessonShape returns null when the body has no data-shape attribute', () => {
+  assert.equal(lessonShape('<body class="lesson"></body>'), null);
+});
+
+test('lessonShape preserves an empty data-shape attribute', () => {
+  assert.equal(lessonShape('<body data-shape=""></body>'), '');
+});
+
+test('lessonShape trims and lowercases a data-shape value', () => {
+  assert.equal(lessonShape('<body data-shape="  DiAgNoSe  "></body>'), 'diagnose');
+});
+
+test('lessonShape reads the real body after a commented body tag', () => {
+  assert.equal(lessonShape('<!-- <body> --><body data-shape="tool">'), 'tool');
+});
+
+test('lessonShape reads a body attribute when the next tag supplies the closing angle bracket', () => {
+  assert.equal(lessonShape('<body data-shape="tool"\n<p>Text</p>'), 'tool');
+});
+
+test('lessonShape reads the body after an abruptly closed empty comment', () => {
+  assert.equal(lessonShape('<!--><body data-shape="tool">'), 'tool');
+  assert.equal(lessonShape('<!---><body data-shape="tool">'), 'tool');
+});
+
+test('lessonShape reads an attribute immediately after a slash separator', () => {
+  assert.equal(lessonShape('<body/data-shape="tool">'), 'tool');
+  assert.equal(lessonShape('<body class="a"/data-shape="tool">'), 'tool');
+});
+
+test('lessonShape reads an attribute after a stray quote in an attribute name', () => {
+  assert.equal(lessonShape('<body class="a""  data-shape="tool">'), 'tool');
+});
+
+test('lessonShape keeps an apostrophe in an unquoted value', () => {
+  assert.equal(lessonShape("<body data-shape=\"tool\" t=it's>"), 'tool');
+});
+
+test('lessonShape reads the body after the first angle bracket of HTML CDATA syntax', () => {
+  assert.equal(lessonShape('<![CDATA[example ><body data-shape="tool">'), 'tool');
+});
+
+test('lessonShape keeps earlier attributes when a quoted value closes beyond an angle bracket', () => {
+  const html = `<body data-shape="tool" title="unfinished>later" t=it's>`;
+  assert.equal(lessonShape(html), 'tool');
+  assert.equal(lessonBodyAttr(html, 'title'), 'unfinished>later');
+});
+
+test('lessonBodyAttr reads the second body when the first lacks the attribute', () => {
+  assert.equal(lessonBodyAttr('<body class="lesson"><body data-teaches="fxctl">', 'data-teaches'), 'fxctl');
+});
+
+test('lessonShape skips a body in a comment even after an angle bracket in the comment', () => {
+  assert.equal(lessonShape('<!-- example > <body data-shape="concept"> --><body data-shape="tool">'), 'tool');
+});
+
+test('lessonShape skips a body in a template', () => {
+  assert.equal(lessonShape('<template><body data-shape="concept"></template><body data-shape="tool">'), 'tool');
+});
+
+for (const tag of ['script', 'style', 'textarea', 'title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript']) {
+  test(`lessonShape skips a body in ${tag} text`, () => {
+    assert.equal(lessonShape(`<${tag}><body data-shape="concept"></${tag}><body data-shape="tool">`), 'tool');
+  });
+}
+
+test('lessonShape skips a body in plaintext', () => {
+  assert.equal(lessonShape('<plaintext><body data-shape="concept">'), null);
+});
 
 function pathFixture(t, text) {
   const dir = mkdtempSync(join(tmpdir(), 'rv-lesson-format-'));

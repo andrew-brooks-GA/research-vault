@@ -1,16 +1,18 @@
 // Lesson parser and lint: lessons, reference docs and the workspace store (spec 12 "Lesson lint").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, chmodSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, renameSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT, fixtureVault, tmpVault, put } from './helpers.mjs';
+import { spawnSync } from 'node:child_process';
+import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv } from './helpers.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { checkCitations } from '../bin/commands/check.ts';
+import { exportPage, lessonIndex } from '../bin/lib/teach.ts';
 import {
   lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
-  lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
+  lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
 } from '../bin/lib/lesson.mjs';
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');
@@ -939,4 +941,212 @@ test('R10 repeated block names are errors in lessons and references', (t) => {
     const found = lintFile(dir, rel).filter((f) => f.code === 'LESSON_BLOCK_REPEATED');
     assert.deepEqual(found, [{ code: 'LESSON_BLOCK_REPEATED', file: rel, message: 'block sources occurs 2 times', warning: false }]);
   }
+});
+
+function editLesson(t, rel) {
+  const ws = realpathSync(copyFixture());
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const path = join(ws, rel);
+  const html = readFileSync(path, 'utf8');
+  const save = (text) => writeFileSync(path, text);
+  return { ws, html, save, lint: () => lintFile(ws, rel) };
+}
+
+function assertExtraQuiz(t, rel, insert, message) {
+  const { html, save, lint } = editLesson(t, rel);
+  const original = html.replace('You can ask follow-up questions in the terminal.', 'Ask a question.');
+  save(original);
+  const before = lint();
+  assert.deepEqual(before, [{ code: 'LESSON_FOLLOWUP_MISSING', file: rel, message: 'followup block lacks: You can ask follow-up questions in the terminal.', warning: false }]);
+  save(insert(original));
+  const after = lint();
+  assert.deepEqual(after.filter((f) => f.code === 'LESSON_QUIZ_SCRIPT_EXTRA'),
+    [{ code: 'LESSON_QUIZ_SCRIPT_EXTRA', file: rel, message, warning: false }]);
+  assert.deepEqual(after.filter((f) => f.code !== 'LESSON_QUIZ_SCRIPT_EXTRA'), before);
+}
+
+test('extra quiz script in the quiz block counts even as raw markup in a pre', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('</script>', '</script><pre><script type="text/plain" data-quiz>not JSON</script></pre>'),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('extra quiz script in the predict block counts without a type', (t) => {
+  assertExtraQuiz(t, 'lessons/0005-diagnose-fx.html',
+    (html) => html.replace('</script>', '</script><script data-quiz>{}</script>'),
+    'predict block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('extra quiz script outside both blocks counts on a review lesson', (t) => {
+  assertExtraQuiz(t, 'lessons/0003-review-good.html',
+    (html) => html.replace('</body>', '<script DATA-QUIZ="" type="application/json">{"items":[]}</script></body>'),
+    '1 data-quiz script(s) outside the quiz and predict blocks; the browser reads them and the server ignores them');
+});
+
+test('one quiz script in each of the quiz and predict blocks is allowed', (t) => {
+  const { lint } = editLesson(t, 'lessons/0005-diagnose-fx.html');
+  assert.deepEqual(lint(), []);
+});
+
+test('quiz scripts after an abruptly closed empty comment count', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('<script type="application/json" data-quiz>', '<!--><script data-quiz></script>$&'),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('quiz scripts after an apostrophe in an unquoted attribute count', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('</script>', `</script><a href=it's>x</a><script data-quiz></script><p>it's here</p>`),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('quiz scripts after the first angle bracket of HTML CDATA syntax count', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('</script>', '</script><![CDATA[example ><script data-quiz></script>'),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('MathML CDATA hides quiz script text until its closing delimiter', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('</script>', '</script><math><mrow><![CDATA[example > <script data-quiz></script>]]></mrow></math><script data-quiz></script>'),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('CDATA syntax in an HTML child of an SVG integration point ends at the first angle bracket', (t) => {
+  assertExtraQuiz(t, 'lessons/0001-good.html',
+    (html) => html.replace('</script>', '</script><svg><foreignObject><div><![CDATA[example ><script data-quiz></script>]]></div></foreignObject></svg>'),
+    'quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one');
+});
+
+test('CDATA directly inside an SVG title hides a closing title tag and quiz script text', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('</script>', '</script><svg><title><![CDATA[example > </title><script data-quiz></script>]]></title></svg>'));
+  assert.deepEqual(lint(), []);
+});
+
+test('without a quiz or predict block two quiz scripts produce no extra-script finding', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace(' data-block="quiz"', '').replace('</script>', '</script><script data-quiz></script>'));
+  assert.deepEqual(lint().filter((f) => f.code === 'LESSON_QUIZ_SCRIPT_EXTRA'), []);
+});
+
+test('a quiz script with an incomplete opening tag does not count', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html + '<script data-quiz ');
+  assert.deepEqual(lint(), []);
+});
+
+test('data-quiz-x is not a quiz script marker', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('</script>', '</script><script data-quiz-x></script>'));
+  assert.deepEqual(lint(), []);
+});
+
+for (const [name, edit] of [
+  ['an HTML comment', (html) => html.replace('</script>', '</script><!-- example > <script data-quiz></script> -->')],
+  ['escaped pre text', (html) => html.replace('</script>', '</script><pre>&lt;script data-quiz&gt;&lt;/script&gt;</pre>')],
+  ['a JSON string', (html) => html.replace('What does fx(7) return?', 'What does <script data-quiz> return?')],
+  ['SVG CDATA', (html) => html.replace('</script>', '</script><svg><desc><![CDATA[example > <script data-quiz></script>]]></desc></svg>')],
+]) {
+  test(`script text in ${name} adds no quiz scripts`, (t) => {
+    const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+    save(edit(html));
+    assert.deepEqual(lint(), []);
+  });
+}
+
+test('CLI teach lint prints the extra quiz script violation and exits 1', { timeout: 20000 }, (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0001-good.html');
+  rmSync(join(ws, 'lessons', '0002-bad.html'));
+  rmSync(join(ws, 'learning-records', '0003-legacy-frontmatter.md'));
+  save(html.replace('</script>', '</script><script type="application/json" data-quiz>{"items":[]}</script>'));
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'lint', '--vault', VAULT, ws], {
+    cwd: ws, encoding: 'utf8', timeout: 15000, env: testEnv({ RESEARCH_VAULT_PATH: undefined }),
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('LESSON_QUIZ_SCRIPT_EXTRA')),
+    ['LESSON_QUIZ_SCRIPT_EXTRA  lessons/0001-good.html: quiz block has 2 data-quiz scripts; the browser reads them all and the server reads at most one']);
+});
+
+test('glossary id fragments containing brackets resolve literally', (t) => {
+  const { ws, html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  const glossary = join(ws, 'GLOSSARY.md');
+  writeFileSync(glossary, '<span id="a[b]"></span>\n');
+  save(html.replace('GLOSSARY.md#term', 'GLOSSARY.md#a[b]'));
+  assert.deepEqual(lint(), []);
+});
+
+test('lessonUses treats a plus in a tracked term literally', () => {
+  const html = '<section data-block="model"><p>a+b</p></section>';
+  assert.deepEqual(lessonUses(html, ['a+b']), ['a+b']);
+});
+
+test('complete commands match brackets outside the withheld part literally', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  save(html.replace('$ fxctl run 7', '$ fxctl [fx] run 7').replace('$ fxctl <mark', '$ fxctl [fx] <mark'));
+  assert.deepEqual(lint(), []);
+});
+
+test('export rewrites the fixed followup sentence with whitespace runs and literal punctuation', () => {
+  const html = '<p>You can ask follow-up questions in the\n terminal.</p><p>You can ask follow-up questions in the terminal!</p>';
+  assert.equal(exportPage(html, 'index.html', { key: 'test', index: { lessons: [] }, year: 2026 }),
+    '<p>You can ask your instructor follow-up questions.</p><p>You can ask follow-up questions in the terminal!</p>');
+});
+
+test('taughtTools ignores data-teaches inside a title and reads a real data-teaches', (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  save(html.replace('data-teaches="fxctl"', `title="example data-teaches='fxctl'"`));
+  assert.deepEqual([...taughtTools(ws, '0004-tool-fxctl')], []);
+  save(html);
+  assert.deepEqual([...taughtTools(ws, '0004-tool-fxctl')], ['fxctl']);
+});
+
+test('taughtTools reads the real body after a commented body tag', (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  save(html.replace('<body ', '<!-- <body> --><body '));
+  assert.deepEqual([...taughtTools(ws, '0004-tool-fxctl')], ['fxctl']);
+});
+
+test('taughtTools keeps an earlier declaration when a quoted value closes beyond an angle bracket', (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  save(html.replace('data-teaches="fxctl">', `data-teaches="fxctl" title="unfinished>later" t=it's>`));
+  assert.deepEqual([...taughtTools(ws, '0004-tool-fxctl')], ['fxctl']);
+});
+
+test('lint ignores data-shape inside a title and reads a real data-shape', (t) => {
+  const rel = 'lessons/0001-good.html';
+  const { html, save, lint } = editLesson(t, rel);
+  save(html.replace('<body ', `<body title="example data-shape='lab'" `));
+  assert.deepEqual(lint(), []);
+  save(html.replace('<body ', '<body data-shape="lab" '));
+  assert.deepEqual(lint().filter((f) => f.code === 'LESSON_SHAPE_UNKNOWN'),
+    [{ code: 'LESSON_SHAPE_UNKNOWN', file: rel, message: 'data-shape lab is not one of concept, tool, diagnose, project', warning: false }]);
+});
+
+test('lessonIndex ignores data-shape inside a title and reads a real data-shape', (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  const shape = () => lessonIndex(ws).lessons.find((lesson) => lesson.id === '0004-tool-fxctl').shape;
+  save(html.replace('data-shape="tool"', `title="example data-shape='tool'"`));
+  assert.equal(shape(), null);
+  save(html);
+  assert.equal(shape(), 'tool');
+});
+
+test('cast lint ignores data-cast inside a title and checks a real data-cast', (t) => {
+  const rel = 'lessons/0004-tool-fxctl.html';
+  const { html, save, lint } = editLesson(t, rel);
+  save(html.replace('data-cast="../assets/fxctl.cast"', `title="example data-cast='../assets/missing.cast'"`));
+  assert.deepEqual(lint(), []);
+  save(html.replace('../assets/fxctl.cast', '../assets/missing.cast'));
+  assert.deepEqual(lint(),
+    [{ code: 'LESSON_CAST_MISSING', file: rel, message: 'replay 1: data-cast ../assets/missing.cast is no file under assets/ that teach serve returns', warning: false }]);
+});
+
+test('cast lint checks a replay after an apostrophe in an unquoted attribute', (t) => {
+  const rel = 'lessons/0004-tool-fxctl.html';
+  const { html, save, lint } = editLesson(t, rel);
+  save(html.replace('<div data-cast="../assets/fxctl.cast">', `<div t=it's data-cast="../assets/missing.cast">`));
+  assert.deepEqual(lint(),
+    [{ code: 'LESSON_CAST_MISSING', file: rel, message: 'replay 1: data-cast ../assets/missing.cast is no file under assets/ that teach serve returns', warning: false }]);
 });

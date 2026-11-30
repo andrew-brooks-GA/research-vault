@@ -12,16 +12,110 @@ export const RECORD_ID_RE: RegExp = LESSON_ID_RE;
 export const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)];
 
 // HTML extraction (regex; lessons are static HTML written by the skill).
+// A slash separates names, but belongs to an unquoted value. Quotes open a value only after
+// the equals sign of an attribute. The fourth capture marks a quoted value that reaches EOF.
+const ATTRIBUTE = /[\t\n\f\r ]+|\/|(=?[^\t\n\f\r /=>]+|=)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|(["'])[\s\S]*$|([^\t\n\f\r >]*)))?/gy;
+const HTML_VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+const HTML_BREAKOUT = /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strike|strong|sub|sup|table|tt|u|ul|var)$/;
+type TagScope = { name: string; namespace: 'html' | 'svg' | 'math'; integration: 'html' | 'math-text' | null };
+
 // An attribute's value from a tag's attribute text, read in order with each quoted value skipped whole,
 // so a name inside another attribute's value is not read; '' for a bare attribute, null when absent.
 export const attrOf = (attrs: string, name: string): string | null => {
-  for (const m of attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
-    const attr = m[1];
-    if (attr === undefined) throw new Error('attrOf: expected an attribute name');
-    if (attr.toLowerCase() === name) return m[2] ?? m[3] ?? m[4] ?? '';
+  for (const [, attr, double, single, unfinished, unquoted] of attrs.matchAll(ATTRIBUTE)) {
+    if (unfinished) break;
+    if (attr?.toLowerCase() === name) return double ?? single ?? unquoted ?? '';
   }
   return null;
 };
+
+// Scan opening tags outside comments, templates and element text. Literal markup in a <pre>
+// is still markup. Lesson metadata can also read a tag at EOF if its quotes are balanced.
+export function* openingTags(html: string): Generator<{ name: string; attrs: string; offset: number; end: number; complete: boolean }> {
+  const tags = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<!\[CDATA\[|<[!?][^>]*(?:>|$)|<(\/?)([a-zA-Z][^\t\n\f\r />]*)/g;
+  const attribute = new RegExp(ATTRIBUTE);
+  // Keep track of the namespace only around SVG and MathML. CDATA uses the current
+  // element's namespace, including at the integration points that admit HTML children.
+  const foreign: TagScope[] = [];
+  let templates = 0;
+  for (let m; (m = tags.exec(html));) {
+    const [token, close, tag] = m;
+    if (token === '<![CDATA[') {
+      const current = foreign.at(-1);
+      const delimiter = current && current.namespace !== 'html' ? ']]>' : '>';
+      const at = html.indexOf(delimiter, tags.lastIndex);
+      if (at === -1) break;
+      tags.lastIndex = at + delimiter.length;
+    }
+    if (tag === undefined) continue;
+    const start = tags.lastIndex;
+    attribute.lastIndex = start;
+    let end = start;
+    let selfClosing = false;
+    for (let part; (part = attribute.exec(html));) {
+      if (part[4]) return;
+      end = attribute.lastIndex;
+      selfClosing = part[0] === '/';
+    }
+    const complete = html[end] === '>';
+    tags.lastIndex = end + Number(complete);
+    const name = tag.toLowerCase();
+    const attrs = html.slice(start, end);
+    const parent = foreign.at(-1);
+    let namespace = parent?.namespace ?? 'html';
+    if (namespace !== 'html') {
+      if (!close && (parent?.integration === 'html' ||
+        (parent?.integration === 'math-text' && name !== 'mglyph' && name !== 'malignmark') ||
+        (parent?.name === 'annotation-xml' && name === 'svg'))) namespace = 'html';
+      else if (close ? name === 'p' || name === 'br' : HTML_BREAKOUT.test(name) ||
+        (name === 'font' && ['color', 'face', 'size'].some((attr) => attrOf(attrs, attr) !== null))) {
+        while (foreign.length && foreign.at(-1)?.namespace !== 'html' && !foreign.at(-1)?.integration) foreign.pop();
+        namespace = 'html';
+      }
+    }
+    if (close) {
+      const at = foreign.findLastIndex((scope) => scope.name === name);
+      if (complete && at !== -1) {
+        namespace = foreign[at]?.namespace ?? namespace;
+        foreign.length = at;
+      }
+    } else {
+      if (namespace === 'html' && (name === 'svg' || name === 'math')) namespace = name;
+      if (complete && (namespace === 'html' ? foreign.length > 0 && !HTML_VOID.test(name) : !selfClosing)) {
+        let integration: TagScope['integration'] = null;
+        if (namespace === 'svg' && /^(?:desc|foreignobject|title)$/.test(name)) integration = 'html';
+        if (namespace === 'math' && /^(?:mi|mn|mo|ms|mtext)$/.test(name)) integration = 'math-text';
+        if (namespace === 'math' && name === 'annotation-xml' &&
+          /^(?:text\/html|application\/xhtml\+xml)$/i.test(attrOf(attrs, 'encoding') ?? '')) integration = 'html';
+        foreign.push({ name, namespace, integration });
+      }
+    }
+    if (namespace === 'html' && name === 'template') templates = close ? Math.max(0, templates - 1) : templates + 1;
+    if (close) continue;
+    if (!templates) yield { name, attrs, offset: m.index, end: tags.lastIndex, complete };
+    if (namespace !== 'html') continue;
+    if (name === 'plaintext') break;
+    if (!/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes|noscript)$/.test(name)) continue;
+    const endTag = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
+    endTag.lastIndex = tags.lastIndex;
+    const closing = endTag.exec(html);
+    if (!closing) break;
+    tags.lastIndex = closing.index;
+  }
+}
+
+export function lessonBodyAttr(html: string, attr: string): string | null {
+  for (const { name, attrs } of openingTags(html)) {
+    if (name !== 'body') continue;
+    const value = attrOf(attrs, attr);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+export function lessonShape(html: string): string | null {
+  return lessonBodyAttr(html, 'data-shape')?.trim().toLowerCase() ?? null;
+}
 
 export function extractQuizJson(html: string): string | null {
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {

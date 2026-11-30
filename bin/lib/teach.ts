@@ -16,13 +16,13 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
-import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand, brandUrl } from './brand.ts';
 import { shellTerminal } from './terminal.ts';
 import { screenText } from './screen.ts';
-import { escapeHtml, show } from './escape.ts';
+import { escapeHtml, escapeRegExp, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
@@ -809,7 +809,7 @@ function readLessonIndex(ws: string, readPage: (path: string) => string | undefi
       });
   };
   const lessons = read('lessons', true).map(({ html, entry }) => {
-    const shape = /<body\b[^>]*\bdata-shape\s*=\s*(["'])([^"']*)\1/i.exec(html)?.[2]?.trim().toLowerCase() || null;
+    const shape = lessonShape(html) || null;
     const i = path?.findIndex((l) => l.lesson === entry.id) ?? -1;
     if (!path || i === -1) return { ...entry, line: null, shape, project: null };
     const start = path[i];
@@ -1081,7 +1081,7 @@ function unservableExport(paths: readonly string[]): Extract<ExportResult, { cod
 }
 
 // A fixed sentence matched with any run of whitespace between its words, so a sentence wrapped in the source matches.
-const loose = (s: string) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'), 'g');
+const loose = (s: string) => new RegExp(escapeRegExp(s).replace(/ /g, '\\s+'), 'g');
 // D7: a page's rendered text: the sources block (vault titles, as on sources.html), <pre> and <code> removed, a
 // non-breaking space a space, every whitespace run one space (a source line break is a space), then a block-level
 // tag a line break and any other tag nothing (script text such as quiz JSON stays); then its sentences, cut at a

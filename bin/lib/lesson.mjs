@@ -7,7 +7,8 @@ import { matchRows } from './manifest.ts';
 import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { mayBeInside } from './containment.ts';
 import { traverse } from './graph.ts';
-import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, parseBlocks, blockSpans, parseQuiz, readPath, imgAttr, isProject, README_SECTIONS, uniq } from './lesson-format.ts';
+import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq } from './lesson-format.ts';
+import { escapeRegExp } from './escape.ts';
 import { imageTarget } from './serve-file.ts';
 import { validateEntry, missionPrefs } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
@@ -71,7 +72,7 @@ function linkResolves(ws, fromDir, href) {
     if (!frag) return true;
     const text = readFileSync(target, 'utf8');
     return [...text.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].some((m) => slug(m[1]) === frag) ||
-      new RegExp(`\\bid\\s*=\\s*["']${frag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`).test(text);
+      new RegExp(`\\bid\\s*=\\s*["']${escapeRegExp(frag)}["']`).test(text);
   }
   const parent = dirname(target);
   if (parent !== join(ws, 'lessons') && parent !== join(ws, 'reference')) return true; // not checked
@@ -101,6 +102,29 @@ function quizFindings(quiz, cls, ws, add) {
       }
     }
   });
+}
+
+function quizScriptOffsets(html) {
+  const offsets = [];
+  for (const { name, attrs, offset, complete } of openingTags(html)) {
+    if (name === 'script' && complete && attrOf(attrs, 'data-quiz') !== null) offsets.push(offset);
+  }
+  return offsets;
+}
+
+function quizScriptFindings(html, spans, add) {
+  const quiz = spans.find((b) => b.name === 'quiz');
+  const predict = spans.find((b) => b.name === 'predict');
+  if (!quiz && !predict) return;
+  const offsets = quizScriptOffsets(html);
+  const inside = (offset, block) => block && block.start <= offset && offset < block.end;
+  for (const block of [quiz, predict]) {
+    if (!block) continue;
+    const count = offsets.filter((offset) => inside(offset, block)).length;
+    if (count > 1) add('LESSON_QUIZ_SCRIPT_EXTRA', `${block.name} block has ${count} data-quiz scripts; the browser reads them all and the server reads at most one`);
+  }
+  const outside = offsets.filter((offset) => !inside(offset, quiz) && !inside(offset, predict)).length;
+  if (outside) add('LESSON_QUIZ_SCRIPT_EXTRA', `${outside} data-quiz script(s) outside the quiz and predict blocks; the browser reads them and the server ignores them`);
 }
 
 // --- Floor and path (spec 12, "one new tool or term set per lesson") ---
@@ -172,7 +196,7 @@ function proseOf(blocks, quiz, noCode = false) {
   return text;
 }
 
-const termRe = (t, flags = 'iu') => new RegExp(`(^|[^\\p{L}\\p{N}_-])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, flags);
+const termRe = (t, flags = 'iu') => new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(t)}(?![\\p{L}\\p{N}_-])`, flags);
 
 const unescapeHtml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
@@ -192,6 +216,8 @@ export function missionKnownTools(workspaceDir) {
   return found ? out : null;
 }
 
+const teachesList = (html) => (lessonBodyAttr(html, 'data-teaches') ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+
 // Tools declared by `data-teaches="a,b"` on the <body> of every lesson numbered at or below `lessonId`.
 // A lesson may use the tool it teaches; later lessons inherit it.
 export function taughtTools(workspaceDir, lessonId) {
@@ -199,8 +225,7 @@ export function taughtTools(workspaceDir, lessonId) {
   for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
     const id = f.slice(0, -5);
     if (!LESSON_ID_RE.test(id) || id.slice(0, 4) > lessonId.slice(0, 4)) continue;
-    const m = /<body\b[^>]*\bdata-teaches\s*=\s*(["'])([^"']*)\1/i.exec(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'));
-    if (m) for (const t of m[2].split(',')) { const tool = t.trim().toLowerCase(); if (tool) out.add(tool); }
+    for (const tool of teachesList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'))) out.add(tool);
   }
   return out;
 }
@@ -238,7 +263,7 @@ function completeFindings(blocks, add) {
   if (!pre) { add('LESSON_COMPLETE_NOT_WORKED', 'complete block has no <pre> command with <mark aria-label="withheld">'); return; }
   const line = unescapeHtml(pre[1].replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((l) => l.trim()).find((l) => l.includes('\0'));
   const cmd = line.replace(/^\$ /, '');
-  const re = new RegExp(`^${cmd.split('\0').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`);
+  const re = new RegExp(`^${cmd.split('\0').map(escapeRegExp).join('.+')}$`);
   if (!exampleCommands(blocks).some((c) => re.test(c))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
 }
 
@@ -327,17 +352,26 @@ function imageFindings(html, blocks, ws, fromDir, add) {
 // Issue 65: each element carrying data-cast (a replay). Its cast must be a file under assets/ that teach serve returns
 // (LESSON_CAST_MISSING), parse (LESSON_CAST_INVALID) and match none of the scan's token shapes (LESSON_CAST_SECRET), and
 // the element must be followed, after whitespace only, by its transcript in a <pre> (LESSON_CAST_TRANSCRIPT_MISSING).
-const CAST_RE = /<([a-z][a-z0-9]*)\b[^>]*\bdata-cast\s*=\s*(["'])(.*?)\2[^>]*>[\s\S]*?<\/\1>\s*(<pre\b)?/gi;
 function castFindings(html, ws, fromDir, add) {
-  [...html.matchAll(CAST_RE)].forEach((m, i) => {
-    const n = `replay ${i + 1}`;
-    if (!m[4]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${n}: no <pre> transcript right after the element naming ${m[3]}`);
-    const t = imageTarget(ws, fromDir, m[3]);
-    if (!t.ok || !t.path.startsWith('assets/')) return add('LESSON_CAST_MISSING', `${n}: data-cast ${m[3]} is no file under assets/ that teach serve returns`);
+  let i = 0;
+  let afterReplay = 0;
+  for (const { name, attrs, offset, end, complete } of openingTags(html)) {
+    if (offset < afterReplay || !complete) continue;
+    const cast = attrOf(attrs, 'data-cast');
+    if (cast === null) continue;
+    const close = new RegExp(`</${escapeRegExp(name)}>\\s*(<pre\\b)?`, 'gi');
+    close.lastIndex = end;
+    const closing = close.exec(html);
+    if (!closing) continue;
+    afterReplay = close.lastIndex;
+    const n = `replay ${++i}`;
+    if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${n}: no <pre> transcript right after the element naming ${cast}`);
+    const t = imageTarget(ws, fromDir, cast);
+    if (!t.ok || !t.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${n}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
     let hits;
-    try { hits = scanCast(t.body.toString('utf8')); } catch { return add('LESSON_CAST_INVALID', `${n}: ${t.path} is not an asciicast v2 or v3 file`); }
+    try { hits = scanCast(t.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${n}: ${t.path} is not an asciicast v2 or v3 file`); continue; }
     for (const h of hits) add('LESSON_CAST_SECRET', `${n}: ${t.path} matches ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}; record it again with the value masked`);
-  });
+  }
 }
 
 // Issue 4 (spec 46 D3 rule 2): the Checked task section's read-only verbs per tool (a two-word entry is the
@@ -457,16 +491,18 @@ export function lintLesson(filePath, ctx) {
   const add = (code, message) => findings.push({ code, file, message, warning: code.startsWith('WARN_') });
   const raw = readFileSync(filePath, 'utf8');
   const { blocks, quiz, cites, links } = parseLesson(raw);
+  const spans = blockSpans(raw);
   const occurrences = new Map();
-  for (const { name } of blockSpans(raw)) occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
+  for (const { name } of spans) occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
   for (const [name, count] of occurrences) if (count > 1) add('LESSON_BLOCK_REPEATED', `block ${name} occurs ${count} times`);
+  quizScriptFindings(raw, spans, add);
 
-  const shape = cls === 'lesson' ? (/<body\b[^>]*\bdata-shape\s*=\s*(["'])([^"']*)\1/i.exec(raw)?.[2].trim().toLowerCase() ?? '') : '';
+  const shape = cls === 'lesson' ? (lessonShape(raw) ?? '') : '';
   const shaped = Object.hasOwn(SHAPES, shape);
   if (shape && !shaped) add('LESSON_SHAPE_UNKNOWN', `data-shape ${shape} is not one of ${Object.keys(SHAPES).join(', ')}`);
   const required = shaped ? [...FRAME, ...SHAPES[shape]] : shape ? FRAME : UNSHAPED[cls];
   for (const b of required) if (!blocks.has(b)) add('LESSON_SHAPE_BLOCK_MISSING', `missing block: ${b}${shape ? ` (shape ${shape})` : ''}`);
-  const teaches = bodyAttrList(raw, 'data-teaches');
+  const teaches = teachesList(raw);
   if (shaped && (shape === 'tool') !== (teaches.length > 0)) add('LESSON_SHAPE_MISMATCH', shape === 'tool' ? 'shape tool needs data-teaches naming the tool it teaches' : `shape ${shape} carries data-teaches; only a tool lesson does`);
   if (blocks.has('complete')) completeFindings(blocks, add);
   if (blocks.has('predict')) {
