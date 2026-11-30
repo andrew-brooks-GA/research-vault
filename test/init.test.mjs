@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { runInit, refreshDocs, profileHint } from '../bin/commands/init.mjs';
 import { configPath } from '../bin/lib/resolve.ts';
 
@@ -71,6 +71,48 @@ test('init with a relative vault and --set-default replaces an existing pointer 
     args: ['--vault', 'research', '--set-default'], existingPointer: true,
   });
   assert.deepEqual(JSON.parse(readFileSync(pointer, 'utf8')), { vaultPath: vault });
+});
+
+function initWithoutHome(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-no-home-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'cwd');
+  const home = join(root, 'os-home');
+  const vault = join(root, 'vault');
+  mkdirSync(cwd);
+  mkdirSync(home);
+  // With HOME absent, os.homedir() would read the OS account's real home.
+  const preload = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module';
+os.homedir = () => ${JSON.stringify(home)}; syncBuiltinESMExports();`;
+  const init = (xdgConfigHome) => spawnSync(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(preload)}`, CLI, 'init', '--vault', vault,
+  ], {
+    cwd, env: testEnv({ HOME: undefined, USERPROFILE: undefined, XDG_CONFIG_HOME: xdgConfigHome, XDG_DATA_HOME: join(root, 'data') }),
+    encoding: 'utf8', timeout: 20000,
+  });
+  return { root, vault, init };
+}
+
+test('init skips the default pointer and explains why with no home or config override', { skip: process.platform !== 'linux' }, (t) => {
+  const { root, vault, init } = initWithoutHome(t);
+  const configs = () => readdirSync(root, { recursive: true })
+    .filter((name) => name === 'config.json' || name.endsWith('/config.json')).sort();
+  const before = configs();
+  const result = init();
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(result.stdout, `Initialized vault at ${vault} (resolved via flag).\n`
+    + 'Default pointer not written: no home folder is set (HOME or USERPROFILE).\n'
+    + `Add to your shell profile:\n  export RESEARCH_VAULT_PATH="${vault}"\n`);
+  assert.ok(lstatSync(join(vault, '.vault-manifest.json')).isFile());
+  assert.deepEqual(configs(), before);
+});
+
+test('init writes the default pointer under XDG_CONFIG_HOME with no home', { skip: process.platform !== 'linux' }, (t) => {
+  const { root, vault, init } = initWithoutHome(t);
+  const config = join(root, 'config');
+  const result = init(config);
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(config, 'research-vault', 'config.json'), 'utf8')), { vaultPath: vault });
 });
 
 test('first init omits the environment hint when the new default finds the vault', (t) => {
@@ -273,4 +315,70 @@ test('refreshDocs and lint --check leave every entry of an existing vault unchan
 test('profileHint prints the Windows user environment command', () => {
   assert.equal(profileHint('win32', 'C:\\vault'),
     'Set vault path (PowerShell):\n  [Environment]::SetEnvironmentVariable("RESEARCH_VAULT_PATH","C:\\vault","User")');
+});
+
+test('init through a relative folder link writes the manifest in the target folder', (t) => {
+  const vaultPaths = ['research', 'linked'].map((name) => join('a', name) + sep);
+  const outsideVault = (root) => readdirSync(root, { recursive: true })
+    .filter((name) => !vaultPaths.some((prefix) => name.startsWith(prefix))).sort();
+  let before;
+  const { root, vault } = relativeInit(t, {
+    args: ['--vault', './linked'],
+    existingPointer: true,
+    beforeInit: ({ root, cwd }) => {
+      const target = join(cwd, 'research');
+      mkdirSync(target);
+      symlinkSync(target, join(cwd, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+      before = outsideVault(root);
+    },
+  });
+  const manifest = join(vault, '.vault-manifest.json');
+  assert.ok(lstatSync(manifest).isFile());
+  assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).entries.length, 0);
+  assert.ok(lstatSync(join(root, 'a', 'linked')).isSymbolicLink());
+  assert.deepEqual(outsideVault(root), before);
+});
+
+test('runInit uses the supplied Date for the manifest and compiles the same entries', (t) => {
+  const vault = mkdtempSync(join(tmpdir(), 'rv-init-date-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2020-01-01-saved', { source_type: 'article', source_url: 'https://example.org/saved' });
+  assert.deepEqual(runInit({ vaultPath: vault, force: true, now: new Date('2020-04-05T13:00:00Z') }),
+    { created: true, vaultPath: vault });
+  const manifest = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2020-04-05');
+  assert.deepEqual(manifest.entries.map(({ id }) => id), ['2020-01-01-saved']);
+  const index = readFileSync(join(vault, '_index', 'INDEX.md'), 'utf8');
+  assert.match(index, /^## sources \(1\)$/m);
+  assert.match(index, /^- 2020-01-01-saved — /m);
+});
+
+test('runInit succeeds and writes the manifest when the index file is a directory', (t) => {
+  const vaultPath = mkdtempSync(join(tmpdir(), 'rv-init-index-'));
+  t.after(() => rmSync(vaultPath, { recursive: true, force: true }));
+  mkdirSync(join(vaultPath, '_index', 'INDEX.md'), { recursive: true });
+  put(vaultPath, 'source', '2020-01-01-saved', { source_type: 'article', source_url: 'https://example.org/saved' });
+
+  assert.deepEqual(runInit({ vaultPath, force: true }), { created: true, vaultPath });
+  const manifest = join(vaultPath, '.vault-manifest.json');
+  assert.ok(lstatSync(manifest).isFile());
+  assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).entries.length, 1);
+});
+
+test('runInit rethrows the index containment error and leaves the link target untouched', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-init-index-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'vault');
+  const outside = join(root, 'outside');
+  mkdirSync(vault);
+  mkdirSync(outside);
+  const index = join(vault, '_index');
+  symlinkSync(outside, index, process.platform === 'win32' ? 'junction' : 'dir');
+  const sentinel = join(outside, 'INDEX.md');
+  writeFileSync(sentinel, 'keep');
+  const names = readdirSync(outside);
+  assert.throws(() => runInit({ vaultPath: vault }), { code: 'VAULT_PATH_OUTSIDE' });
+  assert.ok(lstatSync(index).isSymbolicLink());
+  assert.deepEqual(readdirSync(outside), names);
+  assert.equal(readFileSync(sentinel, 'utf8'), 'keep');
 });

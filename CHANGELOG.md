@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** `init` with no home folder (`HOME` and `USERPROFILE` unset, and no `XDG_CONFIG_HOME` or `APPDATA` override) no longer stops with an engine error after it has created the vault: it finishes with exit 0, writes no default pointer and prints `Default pointer not written: no home folder is set (HOME or USERPROFILE).`. `init` hands the manifest writer the vault path as the resolver gave it, so an error of that step names the path as you gave it, and its one clock read dates the manifest (finding R-40).
 - **Changed:** `search` reads the clock once (finding R-40): the same moment stamps the usage log, dates the manifest it builds and, when `--now` is absent, decides the stale marks; before, a run across UTC midnight could mark by one day and log another. Lines of `bin/commands/search.mjs` are rewritten so that it converts to TypeScript with types only.
 - **Changed (spec 56, stage 6 and D8):** `bin/commands/lint.mjs` becomes `bin/commands/lint.ts`: types and import specifiers only. The vault path reaches `fixVault` and `lintAndReport` with the vault root's type, `VaultRoot`, by inference from the resolver. The CLI's dispatcher and its tests follow.
 - **Changed (spec 56, stage 6):** `bin/commands/compile.mjs` becomes `bin/commands/compile.ts`: types and import specifiers only. The CLI's dispatcher and its tests follow.

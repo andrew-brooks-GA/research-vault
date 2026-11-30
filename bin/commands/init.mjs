@@ -3,14 +3,15 @@ import { join, dirname, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { generateAgentsMd } from '../lib/agentsmd.ts';
-import { checkProjectVault, resolveVault, configPath, hasVaultContent } from '../lib/resolve.ts';
-import { writeManifest } from '../lib/manifest.ts';
+import { checkProjectVault, resolveVault, hasVaultContent } from '../lib/resolve.ts';
+import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
 import { scaffoldProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
-import { acknowledgeBinding } from '../lib/trust.ts';
+import { acknowledgeBinding, configPathIfAvailable } from '../lib/trust.ts';
 import { csvList } from '../lib/args.ts';
 import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { errorCode } from '../lib/unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -25,7 +26,7 @@ function writeVaultDocs(vaultPath, repoRoot) {
   cpSync(join(repoRoot, 'schema', 'taxonomy.json'), taxonomy);
 }
 
-export function runInit({ vaultPath, repoRoot = REPO_ROOT, force = false }) {
+export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, repoRoot = REPO_ROOT, force = false, now }) {
   if (existsSync(vaultPath) && hasVaultContent(vaultPath) && !force) {
     return { created: false, reason: 'target vault is non-empty (use --force to overwrite)', vaultPath };
   }
@@ -44,8 +45,8 @@ export function runInit({ vaultPath, repoRoot = REPO_ROOT, force = false }) {
     mkdirSync(path, { recursive: true });
   }
   writeVaultDocs(vaultPath, repoRoot);
-  writeManifest(vaultPath);
-  try { compileVault(vaultPath); } catch (e) { if (e.code === VAULT_PATH_OUTSIDE) throw e; }
+  writeManifest(resolvedPath, buildManifest(vaultPath, now));
+  try { compileVault(vaultPath, now); } catch (e) { if (errorCode(e) === VAULT_PATH_OUTSIDE) throw e; }
   return { created: true, vaultPath };
 }
 
@@ -77,10 +78,16 @@ export async function run(args) {
     if (quoted) { process.stderr.write(`init: ${quoted}\n`); return 2; }
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
     const topics = csvList(args.topics);
+    const domain = args.domain;
+    const volatility = args.volatility;
+    if ((domain !== undefined && typeof domain !== 'string') ||
+        (volatility !== undefined && typeof volatility !== 'string')) {
+      throw new Error('init: expected --domain and --volatility to be text');
+    }
     try {
       let writtenBytes;
       const target = scaffoldProjectConfig(process.cwd(), {
-        vault: vaultPath, domain: args.domain, topics, globs, volatility: args.volatility, codeLinks, schema: loadSchema(REPO_ROOT),
+        vault: vaultPath, domain, topics, globs, volatility, codeLinks, schema: loadSchema(REPO_ROOT),
       }, { writeFileSync(target, content, options) {
         writtenBytes = Buffer.from(content, options.encoding);
         writeFileSync(target, content, options);
@@ -98,6 +105,7 @@ export async function run(args) {
       }
       return 0;
     } catch (e) {
+      if (!(e instanceof Error)) throw e;
       process.stderr.write(e.message + '\n');
       return 1;
     }
@@ -111,14 +119,17 @@ export async function run(args) {
   }
   const { path: resolvedPath, source } = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolve(resolvedPath);
-  const r = runInit({ vaultPath, force: !!args.force });
+  const r = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
   if (!r.created) { process.stderr.write(r.reason + '\n'); return 1; }
   const home = process.env.HOME || process.env.USERPROFILE;
-  const cfg = configPath({ platform: process.platform, home, env: process.env });
+  const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:
   // when none exists yet, or when explicitly requested. Never silently hijack an
   // existing default (e.g. a throwaway `init --vault /tmp/x` must not steal it).
-  if (args['set-default'] || !existsSync(cfg)) {
+  if (cfg === null) {
+    process.stdout.write(`Initialized vault at ${vaultPath} (resolved via ${source}).\n`);
+    process.stdout.write('Default pointer not written: no home folder is set (HOME or USERPROFILE).\n');
+  } else if (args['set-default'] || !existsSync(cfg)) {
     mkdirSync(dirname(cfg), { recursive: true });
     writeFileSync(cfg, JSON.stringify({ vaultPath }, null, 2), 'utf8');
     process.stdout.write(`Initialized vault at ${vaultPath} (resolved via ${source}); set as default.\n`);

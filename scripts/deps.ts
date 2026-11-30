@@ -150,6 +150,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/trust.ts', 'test/trust.test.mjs', 'linked binding refusal is asserted verbatim', 'binding must be a regular file'],
   ['bin/lib/trust.ts', 'test/projectscaffold.test.mjs', 'project init tests protect the acknowledgement record destination', 'trusted-bindings.json'],
   ['bin/commands/init.mjs', 'test/projectscaffold.test.mjs', 'failed acknowledgement leaves the binding and prints the trust remedy', 'Could not record the acknowledgement; run research-vault trust to record it.'],
+  ['bin/commands/init.mjs', 'test/init.test.mjs', 'the missing-home default pointer notice is asserted verbatim', 'Default pointer not written: no home folder is set (HOME or USERPROFILE).'],
   ['bin/commands/trust.ts', 'test/trust.test.mjs', 'trust status and display labels are asserted', 'Acknowledged: '],
   ['bin/lib/trust.ts', 'docs/REFERENCE.md', 'the acknowledgement record filename and format', 'trusted-bindings.json'],
   ['bin/lib/trust.ts', 'test/trust.test.mjs', 'the acknowledgement record filename and format', 'trusted-bindings.json'],

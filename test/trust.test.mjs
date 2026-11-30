@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
 import { configPath, resolveVault } from '../bin/lib/resolve.ts';
-import { trustedBindingsPath, isBindingAcknowledged, acknowledgeBinding, revokeBinding } from '../bin/lib/trust.ts';
+import { configPathIfAvailable, trustedBindingsPath, isBindingAcknowledged, acknowledgeBinding, revokeBinding } from '../bin/lib/trust.ts';
 import { run } from '../bin/commands/trust.ts';
 
 const DISPLAY_WIDTH = 76;
@@ -206,6 +206,14 @@ test('config pointer and trust record use the injected platform locations', () =
     assert.equal(configPath({ platform, home, env }), pointer);
     assert.equal(trustedBindingsPath({ platform, home, env }), record);
   }
+});
+
+test('configPathIfAvailable uses the platform home path or config override when available', () => {
+  assert.equal(configPathIfAvailable({ platform: 'linux', home: '/h', env: {} }), '/h/.config/research-vault/config.json');
+  assert.equal(configPathIfAvailable({ platform: 'darwin', home: '/h', env: {} }), '/h/Library/Application Support/research-vault/config.json');
+  assert.equal(configPathIfAvailable({ platform: 'linux', home: undefined, env: {} }), null);
+  assert.equal(configPathIfAvailable({ platform: 'darwin', home: undefined, env: {} }), null);
+  assert.equal(configPathIfAvailable({ platform: 'linux', home: undefined, env: { XDG_CONFIG_HOME: '/x' } }), '/x/research-vault/config.json');
 });
 
 function validRow(f) {
