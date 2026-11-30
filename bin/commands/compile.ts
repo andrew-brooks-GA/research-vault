@@ -1,10 +1,11 @@
 import { buildManifest } from '../lib/manifest.ts';
 import { compileVault, rootIndex } from '../lib/indexview.ts';
 import { resolveVault } from '../lib/resolve.ts';
+import type { parseArgs } from '../lib/args.ts';
 
 export { compileVault };
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   if (args.stdout) { process.stdout.write(rootIndex(buildManifest(vaultPath, now))); return 0; }

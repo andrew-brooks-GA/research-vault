@@ -5,7 +5,7 @@ import { mkdtempSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from './helpers.mjs';
-import { compileVault } from '../bin/commands/compile.mjs';
+import { compileVault } from '../bin/commands/compile.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 
