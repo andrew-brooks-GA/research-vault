@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/refresh.mjs` becomes `bin/commands/refresh.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (finding R-40):** `refresh` reads the clock once, at its start: that time dates the manifest it builds, and its day is the day of the stale list (before, the manifest and the stale list each read the clock). A fetch that rejects with no value at all is refused with `refreshVault: expected a thrown value`. The command's lines are rewritten so that `bin/commands/refresh.mjs` converts to TypeScript with types only; no command line changes.
 - **Changed (spec 56, stage 6):** `bin/commands/obsidian.mjs` becomes `bin/commands/obsidian.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (finding R-40):** `check` reads the clock once, at its start: that time dates the manifest it builds, and its day is the day of the freshness checks unless `--now` gives one (before, the manifest and the checks each read the clock). The command's lines are rewritten so that `bin/commands/check.mjs` converts to TypeScript with types only; no command line changes.

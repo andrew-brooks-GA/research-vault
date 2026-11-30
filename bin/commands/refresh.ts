@@ -9,6 +9,23 @@ import { isStubBody } from '../lib/advise.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
+type SourceEntry = ManifestEntry & { source_url: string };
+type RefreshTarget = Pick<SourceEntry, 'id' | 'source_url' | 'content_hash'>;
+type RefreshOptions = {
+  id?: string | undefined;
+  now?: string | Date | undefined;
+  commandNow?: Date | undefined;
+  fetch?: typeof fetchSource | undefined;
+  targets?: readonly RefreshTarget[] | undefined;
+};
+type RefreshResult = { id: string } & (
+  | { result: 'confirmed'; detail?: never; storedBody?: never }
+  | { result: 'changed'; detail: 'run verify'; storedBody: boolean }
+  | { result: 'unreachable'; detail: unknown; storedBody?: never }
+);
 
 // Keep source URLs and result details readable at their usual lengths.
 const DISPLAY_MAX = 4096;
@@ -16,7 +33,7 @@ const DISPLAY_MAX = 4096;
 // Only http(s) source_urls are fetchable. Probe sources (authority_basis: tool-output,
 // e.g. source_url: cli://...) are re-derived locally via the tool-probe verification
 // method and must never be handed to fetchSource.
-function isWebFetchable(sourceUrl) {
+function isWebFetchable(sourceUrl: string): boolean {
   try {
     const scheme = new URL(sourceUrl).protocol;
     return scheme === 'http:' || scheme === 'https:';
@@ -25,31 +42,31 @@ function isWebFetchable(sourceUrl) {
   }
 }
 
-function hasSourceUrl(e) {
+function hasSourceUrl(e: ManifestEntry): e is SourceEntry {
   return typeof e.source_url === 'string' && e.source_url !== '';
 }
 
-function gather(vaultPath, opts) {
+function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
   const manifest = buildManifest(vaultPath, opts.commandNow);
-  const byId = new Map(manifest.entries.map(e => [e.id, e]));
+  const byId = new Map(manifest.entries.map((e: ManifestEntry): [string, ManifestEntry] => [e.id, e]));
   if (opts.id) {
     const e = byId.get(opts.id);
     if (!e) throw new Error(`entry not found: ${opts.id}`);
     if (e.type !== 'source' || !hasSourceUrl(e)) throw new Error(`not a fetchable source: ${opts.id}`);
     return [e];
   }
-  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, 10) ?? opts.now }).map(s => s.id));
-  return manifest.entries.filter(e => e.type === 'source' && hasSourceUrl(e) && isWebFetchable(e.source_url) && staleIds.has(e.id));
+  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, 10) ?? opts.now }).map((s: ReturnType<typeof listStale>[number]) => s.id));
+  return manifest.entries.filter((e: ManifestEntry): e is SourceEntry => e.type === 'source' && hasSourceUrl(e) && isWebFetchable(e.source_url) && staleIds.has(e.id));
 }
 
-export async function refreshVault(vaultPath, opts = {}) {
+export async function refreshVault(vaultPath: string, opts: RefreshOptions = {}): Promise<RefreshResult[]> {
   const fetch = opts.fetch || fetchSource;
   const targets = opts.targets || gather(vaultPath, opts);
   const checkUrl = sourceBlockCheck(loadBlocklist(vaultPath));
-  const results = [];
+  const results: RefreshResult[] = [];
   for (const e of targets) {
     const path = join(vaultPath, TYPE_FOLDER.source, `${e.id}.md`);
-    let outcome;
+    let outcome: RefreshResult;
     try {
       if (!opts.targets) {
         // The manifest has already normalized this URL for indexing.
@@ -73,7 +90,7 @@ export async function refreshVault(vaultPath, opts = {}) {
   return results;
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   if (!networkAllowed()) {
     process.stderr.write('refresh: refused. Network access is off by default.\n');

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
-import { refreshVault, run } from '../bin/commands/refresh.mjs';
+import { refreshVault, run } from '../bin/commands/refresh.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { lintAndReport } from '../bin/commands/lint.ts';
@@ -238,7 +238,7 @@ test('refresh prints a thrown fetch message on one line and preserves it in JSON
   const runChild = (format) => spawnSync(process.execPath, [
     '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
     new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
-    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir, format,
+    new URL('../bin/commands/refresh.ts', import.meta.url).href, dir, format,
   ], { cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000 });
   const plain = runChild('text');
   assert.equal(plain.stdout, 'unreachable  2026-01-01-a  (boom unreachable forged)\n', plain.stderr);
@@ -263,7 +263,7 @@ function refreshOutput(t, id, url, mode, detail = 'offline') {
   return spawnSync(process.execPath, [
     '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
     new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
-    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir, id, mode, detail,
+    new URL('../bin/commands/refresh.ts', import.meta.url).href, dir, id, mode, detail,
   ], { cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000 });
 }
 
@@ -335,7 +335,7 @@ test('refresh dry-run reads the clock once and lists sources stale on the first 
   const child = spawnSync(process.execPath, [
     '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
     new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
-    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir,
+    new URL('../bin/commands/refresh.ts', import.meta.url).href, dir,
   ], { cwd: dir, env: testEnv(), stdio: 'inherit', timeout: 20000 });
   assert.ifError(child.error);
   assert.equal(child.status, 0);
