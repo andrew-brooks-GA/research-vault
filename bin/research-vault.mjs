@@ -21,7 +21,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
 
   const commands = {
     trust: () => import('./commands/trust.ts'),
-    host: () => import('./commands/host.mjs'),
+    host: () => import('./commands/host.ts'),
     init: () => import('./commands/init.ts'),
     lint: () => import('./commands/lint.ts'),
     capture: () => import('./commands/capture.mjs'),

@@ -3,8 +3,9 @@ import { resolveVault } from '../lib/resolve.ts';
 import { join } from 'node:path';
 import { runCodexReview } from '../lib/codex-review.ts';
 import { csvList, textFlag } from '../lib/args.ts';
+import type { parseArgs } from '../lib/args.ts';
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const [, action, host] = args._;
   if (action === 'review' && host === 'codex') {
     const draft = textFlag(args, 'draft');

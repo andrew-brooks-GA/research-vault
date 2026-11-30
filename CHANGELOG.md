@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/host.mjs` becomes `bin/commands/host.ts`. Types only; the dispatcher and the dependency rows name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/host.mjs` reads its text flags through `textFlag` and narrows the action to its three values, so that its conversion needs types only. No command line behaves differently. Tests added for `host uninstall codex`, `host paths --cwd`, the usage refusals and the review report line.
 - **Fixed:** `verify` reads the clock once for a verification, a `--succession` and an `--answered-by` run (it read it three times, so a run across midnight UTC could write one day into the entry and another into the manifest). `applyVerification` and `answerQuestion` take an optional `clock` (a `Date`) beside `now`. The quotes file of `--quotes` is parsed as unknown JSON; text flags are read through `textFlag`.
 - **Changed (spec 56, stage 6):** `bin/research-vault.mjs` holds its code in an exported `main` that its last line calls, ready for its conversion behind a launcher. A command word that is an inherited name of the command table (`constructor`, `toString`, `__proto__` and the like) now gets the `unknown command` line and exit 1, where it reached the parser and got `no options table for <word>` and exit 2. A command that throws `null` or `undefined` prints `error: undefined` and exits 2, as a thrown string did.
