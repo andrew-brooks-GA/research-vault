@@ -12,8 +12,11 @@ import { loadSchema } from '../bin/lib/schema.ts';
 import { gatedFiles, gateStatus, ledgerKey, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
+import { screenName, screenText } from '../bin/lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// Allow long version values and error messages in the hook's text.
+const OUTPUT_TEXT_MAX = 4096;
 
 export const TWELVE_HOURS = 12 * 60 * 60 * 1000;
 
@@ -56,8 +59,9 @@ export function missingGates(repoRoot, vaultPath, cfg, since) {
 }
 
 export function reasonLine(m) {
-  if (m.sha256) return `- ${m.file}: ${m.missing ? `${m.missing} cited id${m.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${m.file} PASS|MERIT`;
-  return `- ${m.file}:${m.line} ${m.symbol}: pinned ${m.key}=${m.version}, declared ${m.declared}; re-verify ${m.id} and move the pin, or capture the new version and replace the id`;
+  const file = screenName(m.file);
+  if (m.sha256) return `- ${file}: ${m.missing ? `${m.missing} cited id${m.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  return `- ${file}:${m.line} ${screenText(m.symbol)}: pinned ${screenText(m.key)}=${screenText(m.version, OUTPUT_TEXT_MAX)}, declared ${screenText(m.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(m.id)} and move the pin, or capture the new version and replace the id`;
 }
 
 // Session start from the transcript's birth time. A filesystem without birth time reports
@@ -87,7 +91,7 @@ export function main() {
     }
   } catch (err) {
     // Never crash a session: no decision, a systemMessage so the user sees the skip.
-    process.stdout.write(JSON.stringify({ systemMessage: `research-vault: stop-gate skipped (${err?.message ?? err})` }) + '\n');
+    process.stdout.write(JSON.stringify({ systemMessage: `research-vault: stop-gate skipped (${screenText(err?.message ?? err, OUTPUT_TEXT_MAX)})` }) + '\n');
   }
   process.exit(0);
 }

@@ -4,9 +4,10 @@
 // `--stale`, `check`, `capture`'s blocklist refusal and text lines, lint's messages and print lines, `manifest
 // --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate` and the Codex
 // review prompt, `refresh`, the CLI's top-level error lines,
-// the evidence packet's excerpt heading and the post-edit hook's code-row reason), so a value
-// cannot forge a line of its own or hide text.
+// the evidence packet's excerpt heading, the post-edit hook's warnings and the stop hook's
+// reasons and system message), so a value cannot forge a line of its own or hide text.
 // JSON output is not screened: it is data, and JSON.stringify escapes it.
+// The hooks screen the text fields that the host displays.
 // Line breaks become a space; controls, format characters (zero-width, bidi, tag characters,
 // interlinear annotation) and every other default-ignorable code point (variation selectors, soft
 // hyphen, Hangul fillers) are removed.

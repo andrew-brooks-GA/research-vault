@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -115,11 +115,7 @@ test('CLI blocks with the file key in the reason', () => {
   utimesSync(join(root, 'learn/lessons/a.html'), now, now);
   const r = hook({ stop_hook_active: false, transcript_path: transcript, cwd: join(root, 'learn') });
   assert.equal(r.code, 0, r.err);
-  const out = JSON.parse(r.out);
-  assert.equal(out.decision, 'block');
-  assert.deepEqual(Object.keys(out), ['decision', 'reason']);
-  assert.match(out.reason, /^- learn\/lessons\/a\.html: run the research-claims-gate skill, then research-vault gate record learn\/lessons\/a\.html PASS\|MERIT$/m);
-  assert.doesNotMatch(out.reason, /b\.html/);
+  assert.equal(r.out, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT"}\n');
 });
 
 test('CLI exits 0 with no output on a missing transcript and nothing changed', () => {
@@ -148,6 +144,39 @@ test('CLI fails open with a systemMessage when the binding file is malformed', (
   assert.match(JSON.parse(r.out).systemMessage, /^research-vault: stop-gate skipped \(.+\)$/);
 });
 
+test('CLI fails open with a one-line systemMessage when the binding error quotes a line feed', () => {
+  const root = realpathSync(tmpVault('rv-stopgate-bad-'));
+  const binding = join(root, '.research-vault.json');
+  const body = 'x\nresearch-vault: forged';
+  writeFileSync(binding, body);
+  const r = hook({ stop_hook_active: false, transcript_path: join(root, 'nope.jsonl'), cwd: root });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.err, '');
+  assert.deepEqual(JSON.parse(r.out), {
+    systemMessage: 'research-vault: stop-gate skipped (invalid .research-vault.json: Unexpected token \'x\', "x research"... is not valid JSON)',
+  });
+  assert.deepEqual(readdirSync(root), ['.research-vault.json']);
+  assert.equal(readFileSync(binding, 'utf8'), body);
+});
+
+test('CLI preserves a systemMessage error longer than 300 code points', () => {
+  const root = tmpVault('rv-stopgate-bad-');
+  const binding = join(root, '.research-vault.json');
+  const body = JSON.stringify({
+    vault: 'research',
+    code: { versions: { ['k'.repeat(301)]: { file: 'deps.txt', pattern: '^dep \\S+' } } },
+  }) + '\n';
+  writeFileSync(binding, body);
+  const r = hook({ stop_hook_active: false, transcript_path: join(root, 'nope.jsonl'), cwd: root });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.err, '');
+  assert.deepEqual(JSON.parse(r.out), {
+    systemMessage: 'research-vault: stop-gate skipped (invalid .research-vault.json: code.versions.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.pattern: pattern has no capture group)',
+  });
+  assert.deepEqual(readdirSync(root), ['.research-vault.json']);
+  assert.equal(readFileSync(binding, 'utf8'), body);
+});
+
 test('Stop gives only a notice for a refused outside vault', (t) => {
   const fixture = outsideVaultRepo(t);
   const { cwd, binding, id, title } = fixture;
@@ -171,6 +200,63 @@ import { loadSchema } from '../bin/lib/schema.ts';
 import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 
 const parsed = (root) => parseProjectConfig(readFileSync(join(root, '.research-vault.json'), 'utf8'), loadSchema(REPO_ROOT));
+
+test('reasonLine screens a line feed in a gated filename at both occurrences', () => {
+  const { root, vault } = repo();
+  const file = join(root, 'learn', 'lessons', 'draft\nforged.html');
+  writeFileSync(file, 'a draft\n');
+  const row = missingGates(root, vault, {}, 0).find((m) => m.file === 'learn/lessons/draft\nforged.html');
+  assert.equal(reasonLine(row),
+    '- "learn/lessons/draft forged.html" [name screened]: run the research-claims-gate skill, then research-vault gate record "learn/lessons/draft forged.html" [name screened] PASS|MERIT');
+});
+
+test('reasonLine screens the file and hidden characters in every pinned-link field', () => {
+  const { root, vault, cfg } = codeRepo();
+  cfg.code.languages['.lua'] = { comment: '^--(.*)$', decl: '^function (.+)\\(' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  const file = join(root, 'src', 'draft\u200d.lua');
+  writeFileSync(file, '-- per 2026-01-01-fx-doc@dep=1.2\u202e.3\nfunction ns.\u200dg()\nend\n');
+  writeFileSync(join(root, 'deps.txt'), 'dep 2.0\u200b.0\n');
+  const row = missingGates(root, vault, parsed(root), 0).find((m) => m.file === 'src/draft\u200d.lua' && m.key === 'dep');
+  // The link parser only accepts ASCII ids and keys. Exercise those fields at the formatter.
+  assert.equal(reasonLine({ ...row, key: 'de\u200bp', id: '2026-01-01-fx-\u202edoc' }),
+    '- "src/draft.lua" [name screened]:1 ns.g: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-doc and move the pin, or capture the new version and replace the id');
+});
+
+function versionEditReason({ id = '2026-01-01-fx-missing', key = 'dep', pin = '1.2.3', declared = '2.0.0', symbol = 'ns.g' }) {
+  const { root, vault, cfg } = codeRepo();
+  cfg.code.versions = { [key]: cfg.code.versions.dep };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  writeFileSync(join(root, 'src', 'b.lua'), `-- per ${id}@${key}=${pin}\nfunction ${symbol}()\nend\n`);
+  writeFileSync(join(root, 'deps.txt'), `dep ${declared}\n`);
+  const row = missingGates(root, vault, parsed(root), 0).find((m) => m.file === 'src/b.lua' && m.key === key);
+  return reasonLine(row);
+}
+
+test('reasonLine preserves a pin longer than 300 code points', () => {
+  assert.equal(versionEditReason({ pin: '1'.repeat(301) }),
+    '- src/b.lua:1 ns.g: pinned dep=1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111, declared 2.0.0; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
+});
+
+test('reasonLine preserves a declared version longer than 300 code points', () => {
+  assert.equal(versionEditReason({ declared: '2'.repeat(301) }),
+    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared 2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
+});
+
+test('reasonLine cuts a symbol at 300 code points', () => {
+  assert.equal(versionEditReason({ symbol: 's'.repeat(301) }),
+    '- src/b.lua:1 sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\u2026: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
+});
+
+test('reasonLine cuts a link id at 300 code points', () => {
+  assert.equal(versionEditReason({ id: '2026-01-01-' + 'i'.repeat(290) }),
+    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\u2026 and move the pin, or capture the new version and replace the id');
+});
+
+test('reasonLine cuts a version key at 300 code points', () => {
+  assert.equal(versionEditReason({ key: 'k'.repeat(301) }),
+    '- src/b.lua:1 ns.g: pinned kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\u2026=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
+});
 
 test('missingGates lists linked code files without a verdict, then the links a changed versions file unpins', () => {
   const { root, vault } = codeRepo();

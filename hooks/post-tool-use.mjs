@@ -18,9 +18,11 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
 import { gatedFiles, ledgerKey } from '../bin/lib/gate.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../bin/lib/codelinks.ts';
-import { screenText } from '../bin/lib/screen.ts';
+import { screenName, screenText } from '../bin/lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// Allow long citation values and versions in the hook's text.
+const OUTPUT_TEXT_MAX = 4096;
 
 export function citationWarnings(editedPath, repoRoot, vaultPath, cfg, now, usageNow) {
   const file = resolve(editedPath);
@@ -38,18 +40,18 @@ export function citationWarnings(editedPath, repoRoot, vaultPath, cfg, now, usag
     const versions = readVersions(cfg, repoRoot);
     const keys = Object.entries(cfg.code.versions).filter(([, v]) => resolve(repoRoot, v.file) === file).map(([k]) => k);
     lines = code.flatMap((f) => read(f).filter((l) => keys.includes(l.key) && l.version !== versions[l.key])
-      .map((l) => `research-vault: STALE ${l.id} in ${ledgerKey(repoRoot, f)}:${l.line} ${l.symbol}  (${l.key} ${l.version} -> ${versions[l.key]})`));
+      .map((l) => `research-vault: STALE ${screenText(l.id)} in ${screenName(ledgerKey(repoRoot, f))}:${l.line} ${screenText(l.symbol)}  (${screenText(l.key)} ${screenText(l.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[l.key], OUTPUT_TEXT_MAX)})`));
   } else if (code.includes(file)) {
-    // S-11: a reason can carry `superseded by <id>` from an entry, so it is screened; the value (the cited id)
-    // and the symbol are read from the edited file, the user's own, and print as they are.
+    // S-11: screen the filename and code-link fields, and the reason, which can include
+    // a pin from the code, a version from a version file or a replacement id from a vault entry.
     const rows = checkCodeLinks(read(file), buildManifest(vaultPath).entries, loadSchema(REPO_ROOT), readVersions(cfg, repoRoot), now);
     lines = rows.filter((r) => r.status !== 'ok')
-      .map((r) => `research-vault: ${r.status.toUpperCase()} ${r.value} in ${key}:${r.line}${r.symbol ? ` ${r.symbol}` : ''}${r.reason ? `  (${screenText(r.reason)})` : ''}`);
+      .map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}${r.reason ? `  (${screenText(r.reason)})` : ''}`);
   } else {
     const entries = buildManifest(vaultPath).entries;
     const citations = extractCitations(readFileSync(file, 'utf8'));
     const rows = checkCitations(citations, entries, loadSchema(REPO_ROOT), now);
-    lines = rows.filter((r) => r.status !== 'ok').map((r) => `research-vault: ${r.status.toUpperCase()} ${r.value} in ${key}`);
+    lines = rows.filter((r) => r.status !== 'ok').map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);
     // The usage log (spec 29): one cited event per id this file newly cites; the log is the only state.
     // A URL citation's id is the one checkCitations chose for it (rows run parallel to citations).
     try {
