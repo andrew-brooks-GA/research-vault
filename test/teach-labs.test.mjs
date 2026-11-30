@@ -635,10 +635,10 @@ test('source scan: serve-path process imports, call sites and launch options sta
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));
-  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.mjs', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/task.mjs', 'bin/lib/terminal.ts']);
+  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.ts', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/task.mjs', 'bin/lib/terminal.ts']);
   for (const file of serve) {
     const src = read(file);
-    assert.doesNotMatch(src, /from\s*['"][^'"]*(?:codex-review\.mjs|host-install\.ts)['"]/, file);
+    assert.doesNotMatch(src, /from\s*['"][^'"]*(?:codex-review\.ts|host-install\.ts)['"]/, file);
     assert.doesNotMatch(src, /\bshell\s*:\s*true\b|(?<![.\w])(?:exec|execSync|execFile|eval)\s*\(|\bnew\s+Function\b/, file);
     const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : file === 'bin/lib/terminal.ts' ? [1, 1, 0] : /\/(?:labs\.ts|task\.mjs)$/.test(file) ? [1, 0, 0] : [0, 0, 0];
     assert.deepEqual(['spawn', 'spawnSync', 'execFileSync'].map((name) => count(src, name)), expected, file);

@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync } from 'node
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpVault, fixtureVault, put, codeRepo, testEnv } from './helpers.mjs';
-import { reviewRequest, runCodexReview } from '../bin/lib/codex-review.mjs';
+import { reviewRequest, runCodexReview } from '../bin/lib/codex-review.ts';
 
 function setup(t) {
   const root = tmpVault('rv-review-');
