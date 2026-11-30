@@ -13,6 +13,7 @@ import { gatedFiles, gateStatus, ledgerKey, referencedImages, referencedScripts,
 import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
@@ -34,16 +35,16 @@ export function cleanInGit(repoRoot, file) {
 
 // Rows of two shapes: { file, sha256 } for a gated file without a verdict, and
 // { file, line, symbol, id, key, version, declared } for a link pinned to a version a changed versions file no longer declares.
-export function missingGates(repoRoot, vaultPath, cfg, since) {
+export function missingGates(repoRoot, vaultPath, cfg, since, now = new Date()) {
   const changed = (f) => statSync(f).mtimeMs >= since && !cleanInGit(repoRoot, f);
   const cache = {};
   const out = gatedFiles(repoRoot, vaultPath, cfg)
-    .filter((f) => changed(f) || [...referencedImages(f), ...referencedScripts(f), taskFile(f)].filter(Boolean).some(changed))
+    .filter((f) => changed(f) || [...referencedImages(f), ...referencedScripts(f), taskFile(f)].some((dep) => dep && changed(dep)))
     .map((f) => gateStatus(repoRoot, f))
     .filter((s) => !s.verdict)
     .map(({ file, sha256, units }) => {
       // Issue 72 item 12: cited ids this vault lacks are named, so the reader rebuilds that evidence before gating.
-      const missing = missingEvidence(repoRoot, file, vaultPath, units, cache);
+      const missing = missingEvidence(repoRoot, file, vaultPath, units, cache, null, now);
       return { file, sha256, ...(missing && { missing }) };
     });
   const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, v]) => changed(resolve(repoRoot, v.file))).map(([k]) => k);
@@ -51,7 +52,9 @@ export function missingGates(repoRoot, vaultPath, cfg, since) {
     const versions = readVersions(cfg, repoRoot);
     for (const f of codeFiles(cfg, repoRoot)) {
       for (const l of extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg))) {
-        if (keys.includes(l.key) && l.version !== versions[l.key]) out.push({ file: ledgerKey(repoRoot, f), line: l.line, symbol: l.symbol, id: l.id, key: l.key, version: l.version, declared: versions[l.key] });
+        if (l.key === null || !keys.includes(l.key)) continue;
+        const declared = versions[l.key];
+        if (l.version !== declared) out.push({ file: ledgerKey(repoRoot, f), line: l.line, symbol: l.symbol, id: l.id, key: l.key, version: l.version, declared });
       }
     }
   }
@@ -77,20 +80,27 @@ export function sinceFrom(transcriptPath, now = Date.now(), stat = statSync) {
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main() {
   try {
-    const evt = JSON.parse(readFileSync(0, 'utf8') || '{}');
-    const cwd = evt.cwd || process.cwd();
-    const hit = evt.stop_hook_active ? null : loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
+    const now = new Date();
+    const evt = parseJson(readFileSync(0, 'utf8') || '{}');
+    if (evt === null) throw new Error('hook input is not a JSON object');
+    const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath } = isRecord(evt) ? evt : {};
+    const cwd = eventCwd || process.cwd();
+    if (active) process.exit(0);
+    const schema = loadSchema(REPO_ROOT);
+    if (typeof cwd !== 'string') throw new Error('hook input cwd is not a string');
+    const hit = loadProjectConfig(cwd, { schema });
     if (hit) {
-      const since = sinceFrom(evt.transcript_path);
+      const since = sinceFrom(typeof transcriptPath === 'string' ? transcriptPath : '', now.getTime());
       const { path: vaultPath } = resolveVault({ cwd });
-      const missing = missingGates(dirname(hit.path), vaultPath, hit.config, since);
+      const missing = missingGates(dirname(hit.path), vaultPath, hit.config, since, now);
       if (missing.length) {
         const reason = ['Gated drafts changed without a claims verdict for their current content:', ...missing.map(reasonLine)].join('\n');
         process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
       }
     }
-  } catch (err) {
+  } catch (error) {
     // Never crash a session: no decision, a systemMessage so the user sees the skip.
+    const err = error == null || error instanceof Error || isRecord(error) ? error : { message: error };
     process.stdout.write(JSON.stringify({ systemMessage: `research-vault: stop-gate skipped (${screenText(err?.message ?? err, OUTPUT_TEXT_MAX)})` }) + '\n');
   }
   process.exit(0);

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
 import { recordVerdict, contentHash } from '../bin/lib/gate.ts';
@@ -357,4 +357,122 @@ test('R10 Stop blocks naming the page after only its loaded script changes', () 
   assert.equal(result.decision, 'block');
   assert.match(result.reason, /learn\/lessons\/a\.html/);
   assert.deepEqual([page, script, join(root, '.research-vault-ledger.jsonl')].map((f) => readFileSync(f)), before);
+});
+
+function runStopEvent(cwd, event, nodeArgs = []) {
+  const result = spawnSync(process.execPath, [...nodeArgs, HOOK], {
+    cwd, env: testEnv(), input: JSON.stringify(event), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('a null Stop event exits 0 with only a notice that the input is not a JSON object', () => {
+  const { root } = repo();
+  const result = runStopEvent(root, null);
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    systemMessage: 'research-vault: stop-gate skipped (hook input is not a JSON object)',
+  });
+});
+
+for (const [name, event] of [['number', 1], ['string', 'event'], ['list', []]]) {
+  test(`a Stop event that is a ${name} gates drafts from the process directory`, () => {
+    const { root } = repo();
+    recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+    const result = runStopEvent(root, event);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      decision: 'block',
+      reason: 'Gated drafts changed without a claims verdict for their current content:\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT',
+    });
+  });
+}
+
+test('a numeric Stop cwd exits 0 with only the path type notice', () => {
+  const { root } = repo();
+  const result = runStopEvent(root, { cwd: 1 });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    systemMessage: 'research-vault: stop-gate skipped (hook input cwd is not a string)',
+  });
+});
+
+test('a file URL object as the Stop transcript path uses the twelve-hour window and blocks', () => {
+  const { root } = repo();
+  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  const draft = join(root, 'learn/lessons/a.html');
+  const changed = new Date(Date.now() - 60_000);
+  utimesSync(draft, changed, changed);
+  const transcript = join(root, 'transcript.jsonl');
+  writeFileSync(transcript, '');
+  assert.ok(statSync(transcript).birthtimeMs > statSync(draft).mtimeMs, 'the draft predates the transcript');
+  const { href, protocol, hostname, pathname } = pathToFileURL(transcript);
+  const result = runStopEvent(root, { cwd: root, transcript_path: { href, protocol, hostname, pathname } });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT"}\n');
+});
+
+test('Stop exits 0 without output when stop_hook_active is the number 1', () => {
+  const { root } = repo();
+  const result = runStopEvent(root, { stop_hook_active: 1 });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('Stop blocks a draft when stop_hook_active is the number 0', () => {
+  const { root } = repo();
+  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  const result = runStopEvent(root, { cwd: root, stop_hook_active: 0 });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT"}\n');
+  assert.equal(result.stderr, '');
+});
+
+test('Stop exits 0 without output when stop_hook_active is the string "x"', () => {
+  const { root } = repo();
+  const result = runStopEvent(root, { cwd: root, stop_hook_active: 'x' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('Stop exits 0 without output when stop_hook_active is true and cwd is a number', () => {
+  const { root } = repo();
+  const result = runStopEvent(root, { stop_hook_active: true, cwd: 1 });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('missingGates passes its invalid date on and omits the missing-citation count', () => {
+  const { root, vault } = repo();
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  writeFileSync(join(root, 'docs', 'x.md'), '# X\n\n<!-- evidence: 2026-09-09-not-here -->\n\nA claim.\n');
+  const cfg = { gates: { globs: ['docs/*.md'] } };
+  const row = missingGates(root, vault, cfg, 0, new Date(NaN)).find((r) => r.file === 'docs/x.md');
+  assert.equal(reasonLine(row), '- docs/x.md: run the research-claims-gate skill, then research-vault gate record docs/x.md PASS|MERIT');
+});
+
+test('Stop reads the current time once when multiple drafts need evidence checks', () => {
+  const { root } = repo();
+  // Observe both wall-clock APIs in the child. Dates constructed from arguments are not clock reads.
+  const preload = `
+    let reads = 0;
+    globalThis.Date = new Proxy(Date, {
+      construct(target, args, newTarget) {
+        if (args.length === 0) reads++;
+        return Reflect.construct(target, args, newTarget);
+      },
+      get(target, key, receiver) {
+        if (key === 'now') return () => { reads++; return target.now(); };
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    process.once('exit', () => process.stderr.write(String(reads) + '\\n'));
+  `;
+  const result = runStopEvent(root, {}, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).decision, 'block');
+  assert.equal(result.stderr, '1\n');
 });
