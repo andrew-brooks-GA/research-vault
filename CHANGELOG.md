@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** the type predicate `fits` of `bin/lib/teach.ts` claims a list whose items are numbers or holes, which is what its test shows; types only.
 - **Security (remainders of finding S-11):** the text that the post-edit hook and the stop hook write passes each value that comes from a file through the screen: a file's name in the form of the `gate` command's lines, a cited value, a pin, a declared version and an error's message with a maximum of 4096, an id, a symbol and a version key with the default.
 - **Security (remainders of finding S-11):** the text lines of the `gate` command and the lines that `host review codex` adds to its prompt pass each value that comes from a file through the screen. A name of a unit or a file prints as it is when it is plain; otherwise it prints in JSON quotes with ` [name screened]` after it (a name that the screen changes, or that holds `, `, the marker itself or white space other than a space). `gate record` refuses `PASS` and `MERIT` (exit 1, nothing recorded) while a changed unit of the file has such a name, and `host review codex` refuses such a draft: give the block, image, script or symbol a plain name. JSON output and ledger rows do not change. The claims-gate skill and `docs/REFERENCE.md` say so.
 - **Changed (spec 56, stage 6):** `bin/lib/teach.mjs` becomes `bin/lib/teach.ts`, with types only; its four importers, the dependency rows and the tests name the new path.

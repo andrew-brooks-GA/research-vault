@@ -318,7 +318,7 @@ export function nextAttemptId(workspaceDir: string, lesson: string, now: Dated):
 }
 
 // One in-range integer per quiz item: what gradeAttempt accepts, and the import's test of a changed lesson.
-const fits = (items: QuizItem[], answers: unknown): answers is number[] => Array.isArray(answers) && answers.length === items.length &&
+const fits = (items: QuizItem[], answers: unknown): answers is (number | undefined)[] => Array.isArray(answers) && answers.length === items.length &&
   answers.every((a: unknown, i: number) => {
     const item = items[i];
     if (!item) throw new Error('fits: expected a quiz item for each answer');
