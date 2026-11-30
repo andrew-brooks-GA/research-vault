@@ -750,6 +750,58 @@ test('R-38: a successful embed records the vectors’ dimension count in the ind
   assert.deepEqual([...new Set(rows.map(row => row.vector.length))], [4]);
 });
 
+test('R-40: embed records its single clock read in built', async t => {
+  embeddingEnv(t);
+  const vault = tmpVault('rv-embed-clock-');
+  const cwd = boundRepo(vault);
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-clock', { source_type: 'article', source_url: 'https://example.org/clock' });
+  const response = Response.json({ embeddings: [[1]] });
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse('2026-01-01T00:00:00.000Z');
+  let reads = 0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + reads++ * 86_400_000]));
+    }
+  };
+  try {
+    await embedRun({ vault, cwd, 'ack-data-egress': true, fetch: async () => response });
+  } finally {
+    globalThis.Date = RealDate;
+  }
+  assert.equal(readIndex(vault).header.built, '2026-01-01T00:00:00.000Z');
+  assert.equal(reads, 1);
+});
+
+test('embed propagates an unmarked error without reporting a refusal or creating an index', { timeout: 5000 }, t => {
+  const vault = tmpVault('rv-embed-unmarked-error-');
+  const cwd = boundRepo(vault);
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-error', { source_type: 'article', source_url: 'https://example.org/error' });
+  const command = new URL('../bin/commands/embed.mjs', import.meta.url).href;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { run } from ${JSON.stringify(command)};
+    const vault = process.argv[1];
+    const fetch = async () => ({
+      ok: true,
+      body: new ReadableStream(),
+      headers: { get() { throw new Error('boom'); } },
+    });
+    await assert.rejects(run({ vault, 'ack-data-egress': true, fetch }), { message: 'boom' });
+  `, vault], {
+    cwd, env: testEnv({ RESEARCH_VAULT_ALLOW_NETWORK: '1', RESEARCH_VAULT_EMBED_URL: LOOPBACK_ENDPOINT }),
+    encoding: 'utf8', stdio: ['ignore', 'inherit', 'pipe'], timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /^embed refused:/m);
+  assert.equal(existsSync(join(vault, '_index')), false);
+});
+
 test('embed preserves the previous index when the index directory cannot accept the write', { timeout: 5000 }, async t => {
   if (process.geteuid === undefined || process.geteuid() === 0) {
     t.skip('requires POSIX directory permissions enforced for a non-root user');

@@ -6,16 +6,19 @@ import { buildManifest } from '../lib/manifest.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
 import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';
 import { assertInsideVault } from '../lib/containment.ts';
+import { textFlag } from '../lib/args.ts';
+import { errorCode } from '../lib/unknowns.ts';
 
 const BATCH = 64;
 
 export async function run(args) {
-  const gate = embeddingGate('embed', args);
+  const now = new Date();
+  const gate = embeddingGate('embed', { cwd: textFlag(args, 'cwd'), 'ack-data-egress': args['ack-data-egress'] });
   if (!gate) return 1;
   const { cfg, display } = gate;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const superseded = new Set(buildManifest(vaultPath).entries.filter(e => e.status === 'superseded').map(e => e.id));
-  const windows = buildExport(vaultPath, { scope: Object.keys(TYPE_FOLDER), includeBodies: true, ackDataEgress: true, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100 }).filter(r => !superseded.has(r.meta.id));
+  const superseded = new Set(buildManifest(vaultPath, now).entries.filter(e => e.status === 'superseded').map(e => e.id));
+  const windows = buildExport(vaultPath, { scope: Object.keys(TYPE_FOLDER), includeBodies: true, ackDataEgress: true, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, now: now.toISOString().slice(0, 10) }).filter(r => !superseded.has(r.meta.id));
   const entries = new Set(windows.map(w => w.meta.id)).size;
   const fetch = typeof args.fetch === 'function' ? args.fetch : undefined;
   const lines = [];
@@ -32,11 +35,11 @@ export async function run(args) {
       batch.forEach((w, j) => lines.push(JSON.stringify({ id: w.meta.id, chunk: w.meta.chunk, text: w.output, vector: vectors[j] })));
     }
   } catch (e) {
-    if (e?.code !== EMBEDDING_REQUEST_FAILED) throw e;
+    if (errorCode(e) !== EMBEDDING_REQUEST_FAILED || !(e instanceof Error)) throw e;
     process.stderr.write(`embed refused: ${e.message}\n`);
     return 1;
   }
-  const header = { url: cfg.url, model: cfg.model ?? null, dimensions, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, built: new Date().toISOString() };
+  const header = { url: cfg.url, model: cfg.model ?? null, dimensions, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, built: now.toISOString() };
   const path = join(vaultPath, INDEX);
   const dir = dirname(path);
   const text = [JSON.stringify(header), ...lines].join('\n') + '\n';
