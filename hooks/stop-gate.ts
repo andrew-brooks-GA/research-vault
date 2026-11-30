@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Stop hook: block the end of a turn while a gated draft changed this session has no
+// PASS or MERIT recorded for its current content, or while a code.versions file changed this
+// session declares a version some link is still pinned to the old value of (spec 15). Silent
+// outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
+import { statSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveVault } from '../bin/lib/resolve.ts';
+import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
+import { loadSchema } from '../bin/lib/schema.ts';
+import { gatedFiles, gateStatus, ledgerKey, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
+import { runGit } from '../bin/lib/git.ts';
+import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
+import { screenName, screenText } from '../bin/lib/screen.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+
+type StopConfig = NonNullable<Parameters<typeof gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
+type GateStatus = ReturnType<typeof gateStatus>;
+type MissingVerdict = {
+  file: string; sha256: string; missing?: number;
+  line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
+};
+type OutdatedPin = {
+  file: string; line: number; symbol: string | null; id: string; key: string; version: string | null; declared: string | undefined;
+  sha256?: undefined; missing?: undefined;
+};
+type MissingGate = MissingVerdict | OutdatedPin;
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// Allow long version values and error messages in the hook's text.
+const OUTPUT_TEXT_MAX = 4096;
+
+export const TWELVE_HOURS: number = 12 * 60 * 60 * 1000;
+
+// A tracked file with no working-tree change is not "changed this session" whatever its mtime says:
+// a worktree, a clone or a checkout rewrites every file. Empty porcelain output means tracked and clean
+// (untracked prints ??, ignored prints !! under --ignored). git runs from the file's own directory, not the
+// bound root, so a file inside a worktree is judged by that worktree and not seen as ignored by its parent.
+// Outside git, or on any error, defer to mtime.
+export function cleanInGit(repoRoot: string, file: string): boolean {
+  const abs = resolve(repoRoot, file);
+  try {
+    return runGit(['status', '--porcelain', '--ignored', '--', abs], { cwd: dirname(abs) }) === '';
+  } catch { return false; }
+}
+
+// Rows of two shapes: { file, sha256 } for a gated file without a verdict, and
+// { file, line, symbol, id, key, version, declared } for a link pinned to a version a changed versions file no longer declares.
+export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
+  const changed = (f: string) => statSync(f).mtimeMs >= since && !cleanInGit(repoRoot, f);
+  const cache: Parameters<typeof missingEvidence>[4] = {};
+  const out: MissingGate[] = gatedFiles(repoRoot, vaultPath, cfg)
+    .filter((f: string) => changed(f) || [...referencedImages(f), ...referencedScripts(f), taskFile(f)].some((dep: string | null) => dep && changed(dep)))
+    .map((f: string) => gateStatus(repoRoot, f))
+    .filter((s: GateStatus) => !s.verdict)
+    .map(({ file, sha256, units }: GateStatus) => {
+      // Issue 72 item 12: cited ids this vault lacks are named, so the reader rebuilds that evidence before gating.
+      const missing = missingEvidence(repoRoot, file, vaultPath, units, cache, null, now);
+      return { file, sha256, ...(missing && { missing }) };
+    });
+  const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, v]: [string, { file: string }]) => changed(resolve(repoRoot, v.file))).map(([k]: [string, unknown]) => k);
+  if (keys.length) {
+    const versions = readVersions(cfg, repoRoot);
+    for (const f of codeFiles(cfg, repoRoot)) {
+      for (const l of extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg))) {
+        if (l.key === null || !keys.includes(l.key)) continue;
+        const declared = versions[l.key];
+        if (l.version !== declared) out.push({ file: ledgerKey(repoRoot, f), line: l.line, symbol: l.symbol, id: l.id, key: l.key, version: l.version, declared });
+      }
+    }
+  }
+  return out;
+}
+
+export function reasonLine(m: MissingGate): string {
+  const file = screenName(m.file);
+  if (m.sha256) return `- ${file}: ${m.missing ? `${m.missing} cited id${m.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  return `- ${file}:${m.line} ${screenText(m.symbol)}: pinned ${screenText(m.key)}=${screenText(m.version, OUTPUT_TEXT_MAX)}, declared ${screenText(m.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(m.id)} and move the pin, or capture the new version and replace the id`;
+}
+
+// Session start from the transcript's birth time. A filesystem without birth time reports
+// 0 (which would gate every file ever touched), so fall back to the last twelve hours.
+export function sinceFrom(transcriptPath: string, now: number = Date.now(), stat: (path: string) => { birthtimeMs: number } = statSync): number {
+  try {
+    const born = stat(transcriptPath).birthtimeMs;
+    if (born) return born;
+  } catch { /* missing transcript */ }
+  return now - TWELVE_HOURS;
+}
+
+// Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
+export function main(): never {
+  try {
+    const now = new Date();
+    const evt = parseJson(readFileSync(0, 'utf8') || '{}');
+    if (evt === null) throw new Error('hook input is not a JSON object');
+    const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath } = isRecord(evt) ? evt : {};
+    const cwd = eventCwd || process.cwd();
+    if (active) process.exit(0);
+    const schema = loadSchema(REPO_ROOT);
+    if (typeof cwd !== 'string') throw new Error('hook input cwd is not a string');
+    const hit = loadProjectConfig(cwd, { schema });
+    if (hit) {
+      const since = sinceFrom(typeof transcriptPath === 'string' ? transcriptPath : '', now.getTime());
+      const { path: vaultPath } = resolveVault({ cwd });
+      const missing = missingGates(dirname(hit.path), vaultPath, hit.config, since, now);
+      if (missing.length) {
+        const reason = ['Gated drafts changed without a claims verdict for their current content:', ...missing.map(reasonLine)].join('\n');
+        process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
+      }
+    }
+  } catch (error) {
+    // Never crash a session: no decision, a systemMessage so the user sees the skip.
+    const err = error == null || error instanceof Error || isRecord(error) ? error : { message: error };
+    process.stdout.write(JSON.stringify({ systemMessage: `research-vault: stop-gate skipped (${screenText(err?.message ?? err, OUTPUT_TEXT_MAX)})` }) + '\n');
+  }
+  process.exit(0);
+}

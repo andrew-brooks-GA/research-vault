@@ -13,6 +13,7 @@ const floorModule = 'bin/lib/node-floor.mjs';
 const codexLauncher = 'hooks/codex.mjs';
 const preWebLauncher = 'hooks/pre-web.mjs';
 const postToolUseLauncher = 'hooks/post-tool-use.mjs';
+const stopGateLauncher = 'hooks/stop-gate.mjs';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 
@@ -366,8 +367,56 @@ test('the PostToolUse launcher under node_modules refuses before it loads TypeSc
   assert.deepEqual(cacheListings(), before);
 });
 
+function stopGateProcess(t) {
+  return hookProcess(t, 'stop-gate', [], temp => {
+    const vault = join(temp, 'vault');
+    put(vault, 'note', '2026-01-01-launcher');
+    writeFileSync(join(temp, '.research-vault.json'), JSON.stringify({ vault: 'vault', gates: { globs: ['draft.md'] } }));
+    writeFileSync(join(temp, 'draft.md'), 'See https://example.com/launcher.\n');
+    return {
+      event: { cwd: temp, stop_hook_active: false },
+      env: { RESEARCH_VAULT_PATH: vault },
+    };
+  });
+}
+
+const stopGateDecision = {
+  status: 0,
+  stdout: '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- draft.md: run the research-claims-gate skill, then research-vault gate record draft.md PASS|MERIT"}\n',
+  stderr: '',
+};
+
+test('the stop-gate launcher persists a private compile cache when cache writes are enabled', (t) => {
+  const { run, cacheRoot } = stopGateProcess(t);
+  assert.deepEqual(run(join(REPO_ROOT, stopGateLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), stopGateDecision);
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
+  assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test('the stop-gate launcher leaves cache and home listings unchanged under testEnv', (t) => {
+  const { run, cacheListings } = stopGateProcess(t);
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, stopGateLauncher)), stopGateDecision);
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the stop-gate launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = stopGateProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, stopGateLauncher);
+  const before = cacheListings();
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
+  });
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
+  assert.deepEqual(cacheListings(), before);
+});
+
 // Guard hook launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher]) {
+for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');

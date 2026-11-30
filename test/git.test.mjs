@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitInvocation, GIT_TIMEOUT_MS, runGit } from '../bin/lib/git.ts';
-import { cleanInGit } from '../hooks/stop-gate.mjs';
+import { cleanInGit } from '../hooks/stop-gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 
 const wrapperPath = fileURLToPath(new URL('../bin/lib/git.ts', import.meta.url));

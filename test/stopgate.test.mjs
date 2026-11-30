@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
 import { recordVerdict, contentHash } from '../bin/lib/gate.ts';
-import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.mjs';
+import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'stop-gate.mjs');
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'research-vault.mjs');
@@ -195,7 +195,7 @@ test('Stop gives only a notice for a refused outside vault', (t) => {
 // ---- code links (spec 15 D3, D4) ----
 import { readFileSync } from 'node:fs';
 import { codeRepo } from './helpers.mjs';
-import { reasonLine } from '../hooks/stop-gate.mjs';
+import { reasonLine } from '../hooks/stop-gate.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 

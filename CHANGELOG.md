@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `hooks/stop-gate.mjs` becomes `hooks/stop-gate.ts` behind a launcher at the old path, the fourth hook launcher: on a Node older than 24.12.0, or under a `node_modules` folder, the hook prints one line on standard error, exits 1 and gives no decision, so the turn is not blocked. Types only otherwise; the dependency rows, the tests and two lines of `docs/CODEX-PARITY.md` name the new path.
 - **Changed (spec 56, stage 6):** `hooks/post-tool-use.mjs` becomes `hooks/post-tool-use.ts` behind a launcher at the old path, the third hook launcher: on a Node older than 24.12.0, or under a `node_modules` folder, the hook prints one line on standard error, exits 1 and runs no fix. Types only otherwise; the dependency rows, the tests and one line of `docs/CODEX-PARITY.md` name the new path.
 - **Fixed (tests):** one test of the `gate` command's JSON output compared a path under the temporary folder without taking the folder's real path, and failed on macOS, where that folder is reached through a link.
 - **Changed (spec 56, stage 6):** `bin/commands/gate.mjs` becomes `bin/commands/gate.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.

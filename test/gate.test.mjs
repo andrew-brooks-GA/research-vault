@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
-import { missingGates } from '../hooks/stop-gate.mjs';
+import { missingGates } from '../hooks/stop-gate.ts';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { missingEvidence, stagedGates } from '../bin/lib/gate.ts';

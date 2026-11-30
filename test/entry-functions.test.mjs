@@ -50,7 +50,7 @@ const cases = [
       event: { cwd: project, stop_hook_active: false },
       stdout: jsonLine({ decision: 'block', reason: 'Gated drafts changed without a claims verdict for their current content:\n- draft.md: run the research-claims-gate skill, then research-vault gate record draft.md PASS|MERIT' }),
     };
-  }],
+  }, 'hooks/stop-gate.ts'],
   ['scripts/deps.mjs', () => ({ args: ['npm:test'], stdout: /^npm \.github\/workflows\/ci\.yml$/m }), 'scripts/deps.ts'],
   ['hooks/codex.mjs', (root, cwd) => ({
     args: ['PostToolUse'], event: { cwd },
