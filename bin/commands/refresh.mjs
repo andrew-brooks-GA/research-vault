@@ -8,6 +8,9 @@ import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
 import { isStubBody } from '../lib/advise.ts';
 import { screenText } from '../lib/screen.ts';
 
+// Keep source URLs and result details readable at their usual lengths.
+const DISPLAY_MAX = 4096;
+
 // Only http(s) source_urls are fetchable. Probe sources (authority_basis: tool-output,
 // e.g. source_url: cli://...) are re-derived locally via the tool-probe verification
 // method and must never be handed to fetchSource.
@@ -71,11 +74,11 @@ export async function run(args) {
   if (args['dry-run']) {
     const targets = gather(vaultPath, { id: args.id });
     if (targets.length === 0) process.stdout.write('refresh: no targets\n');
-    for (const e of targets) process.stdout.write(`would-fetch  ${e.id}  ${e.source_url}\n`);
+    for (const e of targets) process.stdout.write(`would-fetch  ${screenText(e.id)}  ${screenText(e.source_url, DISPLAY_MAX)}\n`);
     return 0;
   }
   const results = await refreshVault(vaultPath, { id: args.id, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   if (args.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return 0; }
-  for (const r of results) process.stdout.write(`${r.result}  ${r.id}${r.detail ? '  (' + r.detail + ')' : ''}\n`);
+  for (const r of results) process.stdout.write(`${r.result}  ${screenText(r.id)}${r.detail ? '  (' + screenText(r.detail, DISPLAY_MAX) + ')' : ''}\n`);
   return 0;
 }

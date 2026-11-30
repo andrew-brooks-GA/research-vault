@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, readFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, readFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { REPO_ROOT } from './helpers.mjs';
+import { spawnSync } from 'node:child_process';
+import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { refreshVault, run } from '../bin/commands/refresh.mjs';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -204,4 +205,77 @@ test('refresh reports storedBody on changed results only, and --json prints the 
   }
   const parsed = JSON.parse(out.join(''));
   assert.deepEqual(parsed, [{ id: '2026-01-01-a', result: 'changed', detail: 'run verify', storedBody: true }]);
+});
+
+test('refresh prints a thrown fetch message on one line and preserves it in JSON', (t) => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = `
+    import { mock } from 'node:test';
+    const [fetchModule, command, vault, format] = process.argv.slice(1);
+    mock.module(fetchModule, { namedExports: {
+      networkAllowed: () => true,
+      fetchSource: async () => { throw new Error('unexpected fetch'); },
+    } });
+    const { run } = await import(command);
+    const fetch = async () => { throw new Error('boom\\nunreachable  forged'); };
+    process.exitCode = await run({ vault, id: '2026-01-01-a', json: format === 'json', fetch });
+  `;
+  const runChild = (format) => spawnSync(process.execPath, [
+    '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
+    new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
+    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir, format,
+  ], { cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  const plain = runChild('text');
+  assert.equal(plain.stdout, 'unreachable  2026-01-01-a  (boom unreachable forged)\n', plain.stderr);
+  const json = runChild('json');
+  assert.deepEqual(JSON.parse(json.stdout), [{ id: '2026-01-01-a', result: 'unreachable', detail: 'boom\nunreachable  forged' }]);
+});
+
+function refreshOutput(t, id, url, mode, detail = 'offline') {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  handWriteStaleSource(dir, id, url);
+  const script = `
+    import { mock } from 'node:test';
+    const [fetchModule, command, vault, id, mode, detail] = process.argv.slice(1);
+    mock.module(fetchModule, { namedExports: {
+      networkAllowed: () => true,
+      fetchSource: async () => { throw new Error(detail); },
+    } });
+    const { run } = await import(command);
+    process.exitCode = await run({ vault, id, 'dry-run': mode === 'dry-run' });
+  `;
+  return spawnSync(process.execPath, [
+    '--experimental-test-module-mocks', '--input-type=module', '--eval', script,
+    new URL('../bin/lib/fetchsource.ts', import.meta.url).href,
+    new URL('../bin/commands/refresh.mjs', import.meta.url).href, dir, id, mode, detail,
+  ], { cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+}
+
+test('refresh --dry-run screens the id from a source filename', (t) => {
+  const r = refreshOutput(t, '2026-01-01-hi\u200bdden', 'https://example.org/source', 'dry-run');
+  assert.equal(r.stdout, 'would-fetch  2026-01-01-hidden  https://example.org/source\n', r.stderr || r.error?.message);
+});
+
+test('refresh --dry-run screens a source URL that the manifest keeps verbatim', (t) => {
+  const r = refreshOutput(t, '2026-01-01-url', 'https://[bad]/a\u200bb', 'dry-run');
+  assert.equal(r.stdout, 'would-fetch  2026-01-01-url  https://[bad]/ab\n', r.stderr || r.error?.message);
+});
+
+test('refresh --dry-run prints the whole source URL beyond the default screen limit', (t) => {
+  const url = `https://example.org/${'a'.repeat(300)}z`;
+  const r = refreshOutput(t, '2026-01-01-url', url, 'dry-run');
+  assert.equal(r.stdout, `would-fetch  2026-01-01-url  ${url}\n`, r.stderr || r.error?.message);
+});
+
+test('refresh screens the id from a source filename on the result line', (t) => {
+  const r = refreshOutput(t, '2026-01-01-hi\u200bdden', 'https://example.org/source', 'result');
+  assert.equal(r.stdout, 'unreachable  2026-01-01-hidden  (offline)\n', r.stderr || r.error?.message);
+});
+
+test('refresh prints the whole result detail beyond the default screen limit', (t) => {
+  const detail = `${'offline '.repeat(40)}end`;
+  const r = refreshOutput(t, '2026-01-01-detail', 'https://example.org/source', 'result', detail);
+  assert.equal(r.stdout, `unreachable  2026-01-01-detail  (${detail})\n`, r.stderr || r.error?.message);
 });

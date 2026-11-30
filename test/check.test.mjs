@@ -189,6 +189,9 @@ import { loadSchema } from '../bin/lib/schema.ts';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'research-vault.mjs');
 const cli = (cwd, ...args) => spawnSync(process.execPath, [BIN, 'check', ...args, '--now', '2026-06-01'], { cwd, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: '/nonexistent-env-vault' }) });
+const screenCli = (cwd, vault, ...args) => spawnSync(process.execPath, [BIN, 'check', ...args, '--vault', vault, '--now', '2026-06-01'], {
+  cwd, encoding: 'utf8', env: testEnv(), timeout: 20000,
+});
 const C = [
   '-- per 2026-01-01-fx-doc@dep=1.2.3', 'function ns.pinned()', 'end', '',
   '-- per 2026-01-01-fx-doc@dep=1.0.0', 'function ns.behind()', 'end', '',
@@ -465,4 +468,186 @@ test('check --report: a superseded-by id from an entry cannot add a row or hide 
   const md = renderReport([{ file: 'doc.md', rows }], { format: 'md', now: NOW });
   assert.equal(md.split('\n')[4], '| doc.md | 2026-01-01-gone | stale | superseded by 2026-01-01-new OK docs/s.md forged |');
   assert.equal(md.split('\n').length, 8);
+});
+
+test('check keeps a filename with a line feed on one finding line and preserves it in JSON', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = 'docs/draft\nUNCOVERED forged.md';
+  writeFileSync(join(root, file), 'See https://nowhere.example/x.\n');
+  const plain = screenCli(root, vault, file);
+  assert.equal(plain.stdout, 'UNCOVERED docs/draft UNCOVERED forged.md  https://nowhere.example/x\ncheck: 1 file(s); 0 ok, 0 stale, 1 uncovered\n', plain.stderr);
+  const json = screenCli(root, vault, file, '--json');
+  assert.equal(JSON.parse(json.stdout).rows[0].file, 'docs/draft\nUNCOVERED forged.md');
+});
+
+for (const [form, flags, expected] of [
+  ['the finding line', [], 'UNCOVERED docs/d.md  https://nowhere.example/xyz\ncheck: 1 file(s); 0 ok, 0 stale, 1 uncovered\n'],
+  ['the Markdown report', ['--report'], '# research-vault check report (2026-06-01)\n\n| file | citation | status | entry |\n|---|---|---|---|\n| docs/d.md | https://nowhere.example/xyz | uncovered |  |\n\nok: 0, stale: 0, uncovered: 1 across 1 file(s)\n'],
+]) {
+  test(`check removes hidden characters from a cited URL in ${form} and preserves them in JSON`, (t) => {
+    const { root, vault } = codeRepo({ code: false });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'docs/d.md'), 'See https://nowhere.example/x\u202ey\u200bz.\n');
+    const plain = screenCli(root, vault, 'docs/d.md', ...flags);
+    assert.equal(plain.stdout, expected, plain.stderr);
+    const json = screenCli(root, vault, 'docs/d.md', '--json');
+    assert.equal(JSON.parse(json.stdout).rows[0].value, 'https://nowhere.example/x\u202ey\u200bz');
+  });
+}
+
+test('check screens the filename and URL on a skipped citation line', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = 'docs/ex\u200bample\ncode.md';
+  writeFileSync(join(root, file), '`https://nowhere.example/in\u202e-code`\n');
+  const plain = screenCli(root, vault, file);
+  assert.equal(plain.stdout, 'skipped (in code): docs/example code.md  https://nowhere.example/in-code\ncheck: 1 file(s); 0 ok, 0 stale, 0 uncovered\n', plain.stderr);
+});
+
+test('check screens the version key and the captured value in the versions footer', (t) => {
+  const { root, vault, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cfg.code.versions = { 'd\u200bep': cfg.code.versions.dep };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
+  writeFileSync(join(root, 'deps.txt'), 'dep 1.\u200b2.3\n');
+  const plain = screenCli(root, vault, 'docs/d.md');
+  assert.equal(plain.stdout, 'check: 1 file(s); 1 ok, 0 stale, 0 uncovered, 0 unattached, 0 code link(s)\nversions: dep=1.2.3\n', plain.stderr);
+});
+
+test('check screens a symbol captured by a configured language row', (t) => {
+  const { root, vault, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cfg.code.languages['.lua'] = { comment: '^--(.*)$', decl: '^function ([^(]+)' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
+  writeFileSync(join(root, 'src/b.lua'), '-- per 2026-01-01-fx-missing\nfunction ns.\u202eg()\nend\n');
+  const plain = screenCli(root, vault, 'src/b.lua');
+  assert.equal(plain.stdout, 'UNCOVERED src/b.lua:1 ns.g  2026-01-01-fx-missing\ncheck: 1 file(s); 0 ok, 0 stale, 1 uncovered, 0 unattached, 1 code link(s)\nversions: dep=1.2.3\n', plain.stderr);
+});
+
+for (const [name, glob, status, stderr] of [
+  ['unmatched', 'missing\npath\u202e/*.md', 1, 'check: missing path/*.md matched no file\n'],
+  ['quoted', '"missing\npath\u200b/*.md"', 2, 'check: "missing path/*.md" looks quoted; remove the quotes\n'],
+]) {
+  test(`check keeps the ${name} binding glob diagnostic on one line`, (t) => {
+    const { root, vault } = codeRepo({ code: false });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    bindGlobs(root, [glob]);
+    const result = screenCli(root, vault, '--check');
+    assert.equal(result.stderr, stderr);
+    assert.equal(result.status, status);
+    if (status === 2) assert.equal(result.stdout, '');
+  });
+}
+
+test('check prints the whole finding path when it exceeds the default screen limit', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = [
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+  ].join('/');
+  mkdirSync(join(root, directory), { recursive: true });
+  writeFileSync(join(root, directory, 'long.md'), 'See https://nowhere.example/x.\n');
+  writeFileSync(join(root, 'ordinary.md'), 'See https://nowhere.example/x.\n');
+  const plain = screenCli(root, vault, `${directory}/long.md`, 'ordinary.md');
+  assert.equal(plain.stdout, [
+    `UNCOVERED ${directory}/long.md  https://nowhere.example/x`,
+    'UNCOVERED ordinary.md  https://nowhere.example/x',
+    'check: 2 file(s); 0 ok, 0 stale, 2 uncovered',
+    '',
+  ].join('\n'), plain.stderr);
+});
+
+const longCitation = `https://nowhere.example/${'a'.repeat(300)}z`;
+for (const [form, flags, prefix, expected] of [
+  ['the finding line', [], 'UNCOVERED ', `UNCOVERED docs/d.md  ${longCitation}`],
+  ['the Markdown report row', ['--report'], '| docs/d.md | ', `| docs/d.md | ${longCitation} | uncovered |  |`],
+]) {
+  test(`check prints a citation beyond the default screen limit in ${form}`, (t) => {
+    const { root, vault } = codeRepo({ code: false });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'docs/d.md'), `See ${longCitation}.\n`);
+    const result = screenCli(root, vault, 'docs/d.md', ...flags);
+    assert.equal(result.stdout?.split('\n').find((line) => line.startsWith(prefix)), expected, result.stderr || result.error?.message);
+  });
+}
+
+test('check prints the whole version value beyond the default screen limit', (t) => {
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const version = `1.${'2'.repeat(300)}.3`;
+  writeFileSync(join(root, 'deps.txt'), `dep ${version}\n`);
+  const result = screenCli(root, vault, 'docs/d.md');
+  assert.equal(result.stdout?.split('\n').find((line) => line.startsWith('versions:')), `versions: dep=${version}`, result.stderr || result.error?.message);
+});
+
+test('check cuts a configured code symbol beyond the default screen limit', (t) => {
+  const { root, vault, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const prefix = '\u{10400}'.repeat(299);
+  cfg.code.languages['.lua'] = { comment: '^--(.*)$', decl: '^function ([^(]+)' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
+  writeFileSync(join(root, 'src/b.lua'), `-- per 2026-01-01-fx-missing\nfunction ${prefix}yz()\nend\n`);
+  const result = screenCli(root, vault, 'src/b.lua');
+  assert.equal(result.stdout?.split('\n')[0], `UNCOVERED src/b.lua:1 ${prefix}…  2026-01-01-fx-missing`, result.stderr || result.error?.message);
+});
+
+test('check cuts a version key beyond the default screen limit', (t) => {
+  const { root, vault, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const prefix = 'a'.repeat(299);
+  cfg.code.versions = { [`${prefix}bc`]: cfg.code.versions.dep };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
+  const result = screenCli(root, vault, 'docs/d.md');
+  assert.equal(result.stdout?.split('\n').find((line) => line.startsWith('versions:')), `versions: ${prefix}…=1.2.3`, result.stderr || result.error?.message);
+});
+
+for (const [field, file, url] of [
+  ['path', `docs/${'a'.repeat(150)}/${'b'.repeat(150)}/d.md`, 'https://nowhere.example/in-code'],
+  ['URL', 'docs/d.md', longCitation],
+]) {
+  test(`check prints the whole skipped citation ${field} beyond the default screen limit`, (t) => {
+    const { root, vault } = codeRepo({ code: false });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const path = join(root, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `\`${url}\`\n`);
+    const result = screenCli(root, vault, file);
+    assert.equal(result.stdout?.split('\n')[0], `skipped (in code): ${file}  ${url}`, result.stderr || result.error?.message);
+  });
+}
+
+const longGlob = `${'a'.repeat(150)}/${'b'.repeat(150)}/*.md`;
+for (const [kind, glob, stderr] of [
+  ['quoted', `'${longGlob}'`, `check: '${longGlob}' looks quoted; remove the quotes\n`],
+  ['unmatched', longGlob, `check: ${longGlob} matched no file\n`],
+]) {
+  test(`check prints the whole ${kind} glob beyond the default screen limit`, (t) => {
+    const { root, vault } = codeRepo({ code: false });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    bindGlobs(root, [glob]);
+    const result = screenCli(root, vault, '--check');
+    assert.equal(result.stderr, stderr, result.error?.message);
+    if (kind === 'quoted') assert.equal(result.stdout, '');
+  });
+}
+
+test('check names the first quoted glob in binding order', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  bindGlobs(root, ["'src/*.lua'", "'docs/*.md'"]);
+  const result = screenCli(root, vault, '--json');
+  assert.equal(result.stderr, "check: 'src/*.lua' looks quoted; remove the quotes\n", result.error?.message);
+  assert.equal(result.stdout, '');
+});
+
+test('check --json preserves a hidden character in a captured version value', (t) => {
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'deps.txt'), 'dep 1.\u200b2.3\n');
+  const result = screenCli(root, vault, 'docs/d.md', '--json');
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.deepEqual(JSON.parse(result.stdout).versions, { dep: '1.\u200b2.3' });
 });

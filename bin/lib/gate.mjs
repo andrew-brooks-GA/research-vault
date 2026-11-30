@@ -427,13 +427,17 @@ export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, cha
   return out;
 }
 
-// S-11: the id, type and status come from entries and pass screenText; an uncovered value and an image path
-// come from the draft.
+// Keep uncovered citation values readable at their usual lengths.
+const DISPLAY_MAX = 4096;
+
+// S-11: screen entry values and uncovered citations, and list images only when screening leaves their paths unchanged.
 export function renderEvidence({ entries, uncovered, images = [] }) {
   const lines = entries.map((e) =>
     `${screenText(e.id)} [${[e.type, e.status, e.stale && 'STALE', e.noBody && 'no-body'].filter(Boolean).map((v) => screenText(v)).join(', ')}]`);
-  for (const u of uncovered) lines.push(`uncovered: ${u.value}`);
-  for (const i of images) lines.push(`image: ${i.path} sha256:${i.sha256}`);
+  for (const u of uncovered) lines.push(`uncovered: ${screenText(u.value, DISPLAY_MAX)}`);
+  for (const i of images) {
+    if (screenText(i.path, DISPLAY_MAX) === i.path) lines.push(`image: ${i.path} sha256:${i.sha256}`);
+  }
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 

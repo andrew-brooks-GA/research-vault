@@ -428,6 +428,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/check.mjs', 'test/check.test.mjs', 'the --json candidates field of an ambiguous URL row', 'candidates'],
   ['bin/commands/check.mjs', 'docs/REFERENCE.md', 'the --json candidates field of an ambiguous URL row', 'candidates'],
   ['bin/lib/citations.ts', 'bin/commands/check.mjs', 'the row fields unverified and candidates that checkCitations sets and check renders', 'candidates'],
+  ['bin/lib/projectconfig.ts', 'bin/commands/check.mjs', 'check slices off the original glob, so the quotedGlob refusal must begin with that glob as given', /quoted\.slice\(g\.length\)|`\$\{g\} looks quoted; remove the quotes`/],
   ['bin/lib/projectconfig.ts', 'test/check.test.mjs', 'check prints the quoted-glob refusal', 'looks quoted; remove the quotes'],
   ['bin/lib/projectconfig.ts', 'test/projectscaffold.test.mjs', 'init --project prints the quoted-glob refusal', 'looks quoted; remove the quotes'],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the versions file path validation message', 'must be relative and contain no .. segment'],

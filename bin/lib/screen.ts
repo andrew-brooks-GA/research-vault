@@ -2,7 +2,7 @@
 // (the pre-web hook, the text output of `search`, its semantic refusal, compiled index rows,
 // `related --format mermaid`, `verify --quotes` and
 // `--stale`, `check`, `capture`'s blocklist refusal and text lines, lint's messages and print lines, `manifest
-// --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate evidence`,
+// --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate evidence`, `refresh`,
 // the CLI's top-level error lines,
 // the evidence packet's excerpt heading and the post-edit hook's code-row reason), so a value
 // cannot forge a line of its own or hide text.

@@ -143,13 +143,48 @@ test('renderEvidence prints one line per entry and an uncovered line', () => {
       { id: '2026-01-01-c', type: 'experiment', status: 'active', stale: false, noBody: false },
     ],
     uncovered: [{ type: 'url', value: 'https://nowhere.example/x' }],
+    images: [{ path: 'assets/shot.png', sha256: '067917149acfc1cc83c9e43966f780eca9ec5418d9ffb5ce301d0d9417b360d2' }],
   });
   assert.equal(out, [
     '2026-01-01-a [source, active, no-body]',
     '2026-01-01-b [note, active, STALE]',
     '2026-01-01-c [experiment, active]',
     'uncovered: https://nowhere.example/x',
+    'image: assets/shot.png sha256:067917149acfc1cc83c9e43966f780eca9ec5418d9ffb5ce301d0d9417b360d2',
   ].join('\n') + '\n');
+});
+
+test('renderEvidence keeps an uncovered URL with a line break and hidden character on one line', (t) => {
+  const { root, file } = draft('See https://nowhere.example/a\u0085b\u200bc.\n');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  assert.equal(renderEvidence(evidenceFor(file, vault)), 'uncovered: https://nowhere.example/a bc\n');
+});
+
+test('gate evidence --json preserves a hidden character in an uncovered URL', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'docs/d.md'), 'See https://nowhere.example/a\u200bb.\n');
+  const result = gateCli(root, vault, 'evidence', 'docs/d.md', '--json');
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(JSON.parse(result.out).uncovered, [{ type: 'url', value: 'https://nowhere.example/a\u200bb' }]);
+});
+
+test('renderEvidence omits an image whose path contains a zero-width character', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  writeFileSync(join(root, 'ws', 'assets', 'ab\u200bc.png'), RED_PNG);
+  writeFileSync(page, '<section data-block="mission"><img src="../assets/ab%E2%80%8Bc.png"></section>');
+  assert.equal(renderEvidence(evidenceFor(page, vault)), '');
+});
+
+test('renderEvidence prints the whole uncovered value beyond the default screen limit', (t) => {
+  const url = `https://nowhere.example/${'a'.repeat(300)}z`;
+  const { root, file } = draft(`See ${url}.\n`);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  assert.equal(renderEvidence(evidenceFor(file, vault)), `uncovered: ${url}\n`);
 });
 
 // S-11: `gate evidence` and the Codex review runner's evidence list print entry values; an id or type from
@@ -655,6 +690,8 @@ test('a row carries the reviewer hash; a row from another reviewer counts for no
 // ---- image units (issue 58) ----
 const PNG_A = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const PNG_B = Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5, 6]);
+const RED_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+const BLUE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64');
 function imageRepo({ alt = 'a terminal', cap = 'Figure caption', example = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rv-gate-img-'));
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }) + '\n');
@@ -717,6 +754,41 @@ test('gate evidence prints one image: line with the workspace-relative path and 
   assert.match(r.out, /^changed units: .*img:\.\.\/assets\/shot\.png/m);
   writeFileSync(page, '<section data-block="mission"><p>m</p></section>');
   assert.doesNotMatch(gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html').out, /^image:/m);
+});
+
+test('CLI gate evidence omits an image whose filename has an encoded line feed', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  writeFileSync(join(root, 'ws', 'assets', 'a\nb.png'), PNG_A);
+  writeFileSync(page, '<section data-block="mission"><img src="../assets/a%0Ab.png"></section>');
+  const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, 'review hash: a2a7b38f2f20a8e7ba9e3ebb648c85d375a80b1777b3612ca795c33859bc1bb2\n');
+});
+
+test('CLI gate evidence keeps the review hash and omits the image line when screening would name another file', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  writeFileSync(join(root, 'ws', 'assets', 'a  b.png'), RED_PNG);
+  writeFileSync(join(root, 'ws', 'assets', 'a b.png'), BLUE_PNG);
+  writeFileSync(page, '<section data-block="mission"><img src="../assets/a%20%20b.png"></section>');
+  const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, 'review hash: b68ffc80500e5567dedfa8046d145bc8b398dfd672bd42b84a077bb46d5fdbe2\n');
+});
+
+test('renderEvidence lists an unchanged image path beyond the default screen limit', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = fixtureVault(join(root, 'vault'));
+  const dir = `assets/${'a'.repeat(100)}/${'b'.repeat(100)}/${'c'.repeat(100)}`;
+  const path = `${dir}/shot.png`;
+  mkdirSync(join(root, 'ws', dir), { recursive: true });
+  writeFileSync(join(root, 'ws', path), RED_PNG);
+  writeFileSync(page, `<section data-block="mission"><img src="../${path}"></section>`);
+  assert.equal(renderEvidence(evidenceFor(page, vault)), `image: ${path} sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640\n`);
 });
 
 test('a reference page shares the path: its images are img: units too', () => {

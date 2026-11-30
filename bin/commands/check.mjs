@@ -19,12 +19,13 @@ import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } fr
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Keep paths, citation values and captured versions readable at their usual lengths.
+const DISPLAY_MAX = 4096;
 
 export { checkCitations };
 
 // The mark beside an ambiguous row's other reason, in the text output and the report.
-// Text and report values from entries (ids, volatility, a reason such as `superseded by <id>`) pass
-// screenText (S-11): the text output reaches the post-edit hook's context. The JSON report is data.
+// File-derived values in the CLI text output and Markdown report pass through screenText (S-11).
 const ambiguous = (r) => (r.candidates ? `ambiguous: ${r.candidates.map((c) => screenText(c)).join(', ')}` : '');
 
 // `unattached` and `code` (the code-link count) appear only when a code file was checked.
@@ -36,12 +37,15 @@ function tally(perFile) {
 }
 
 // `file:line symbol` for a code row, the file alone for a prose row.
-const where = (f, r) => (f.code ? `${f.file}:${r.line}${r.symbol ? ` ${r.symbol}` : ''}` : f.file);
-const versionsLine = (versions) => `versions: ${Object.entries(versions).map(([k, v]) => `${k}=${v}`).join(' ') || 'none'}`;
+const where = (f, r) => {
+  const file = screenText(f.file, DISPLAY_MAX);
+  return f.code ? `${file}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}` : file;
+};
+const versionsLine = (versions) => `versions: ${Object.entries(versions).map(([k, v]) => `${screenText(k)}=${screenText(v, DISPLAY_MAX)}`).join(' ') || 'none'}`;
 
 // Citation-shaped values found only inside code: listed, never counted or gated.
 function skippedLines(perFile) {
-  return perFile.flatMap((f) => (f.skipped ?? []).map((s) => `skipped (in code): ${f.file}  ${s.value}`));
+  return perFile.flatMap((f) => (f.skipped ?? []).map((s) => `skipped (in code): ${screenText(f.file, DISPLAY_MAX)}  ${screenText(s.value, DISPLAY_MAX)}`));
 }
 
 // Pure: render the full coverage/freshness matrix as markdown or JSON.
@@ -61,7 +65,7 @@ export function renderReport(perFile, { format, now, versions }) {
   for (const f of perFile) {
     for (const r of f.rows) {
       const entry = [r.reason ? screenText(r.reason) : r.id ? `${screenText(r.id)} (${screenText(r.volatility)}${r.unverified ? ', unverified' : ''})` : '', ambiguous(r)].filter(Boolean).join('; ');
-      lines.push(`| ${where(f, r)} | ${r.value} | ${r.status} | ${entry} |`);
+      lines.push(`| ${where(f, r)} | ${screenText(r.value, DISPLAY_MAX)} | ${r.status} | ${entry} |`);
     }
   }
   const skipped = skippedLines(perFile);
@@ -89,8 +93,13 @@ export async function run(args) {
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
     return 2;
   }
-  const quoted = quotedGlob(globs);
-  if (quoted) { process.stderr.write(`check: ${quoted}\n`); return 2; }
+  for (const g of globs) {
+    const quoted = quotedGlob([g]);
+    if (quoted) {
+      process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)}${quoted.slice(g.length)}\n`);
+      return 2;
+    }
+  }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
   const entries = buildManifest(vaultPath).entries;
   // Sources whose every verification is `captured` or `quote-matched`; the manifest carries no methods.
@@ -104,7 +113,7 @@ export async function run(args) {
   // --check it fails the gate, since a check of nothing must not pass.
   const matched = globs.map((g) => expandFiles([g], base));
   const unmatched = globs.filter((_, i) => !matched[i].length);
-  for (const g of unmatched) process.stderr.write(`check: ${g} matched no file\n`);
+  for (const g of unmatched) process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)} matched no file\n`);
   const files = [...new Set(matched.flat())].sort();
   const code = codeFiles(cfg, repoRoot);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
@@ -128,7 +137,7 @@ export async function run(args) {
         if (r.status === 'ok' && !r.unverified && !r.candidates) continue;
         const note = r.reason ? screenText(r.reason) : r.unverified ? `${screenText(r.id)}, unverified` : !f.code && r.id ? `${screenText(r.id)}, ${screenText(r.volatility)}` : '';
         const tag = [note, ambiguous(r)].filter(Boolean).join('; ');
-        process.stdout.write(`${r.status.toUpperCase().padEnd(9)} ${where(f, r)}  ${r.value}${tag ? `  (${tag})` : ''}\n`);
+        process.stdout.write(`${r.status.toUpperCase().padEnd(9)} ${where(f, r)}  ${screenText(r.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');
