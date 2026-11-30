@@ -37,6 +37,15 @@ test('every supported link form yields its link and symbol', () => {
   for (const [text, want] of SAMPLES) assert.deepEqual(links(text), want, text);
 });
 
+test('extractCodeLinks treats a comment with an unmatched text group as empty', () => {
+  const lang = { comment: /^(?:#(.*)|!)$/, decl: /^def (\w+)/ };
+  const text = '# 2026-01-01-some-entry\n!\ndef first():\n# 2026-02-02-other-entry@dep=7\ndef second():\n';
+  assert.deepEqual(extractCodeLinks(text, lang), [
+    { line: 1, id: '2026-01-01-some-entry', key: null, version: null, symbol: 'first', declLine: 3 },
+    { line: 4, id: '2026-02-02-other-entry', key: 'dep', version: '7', symbol: 'second', declLine: 5 },
+  ]);
+});
+
 // One row per "cannot see" item of spec 15 D1: no link, or a link with no symbol.
 const NEGATIVE = [
   [`local x = 1 -- see ${ID}\n`, []],
@@ -51,6 +60,11 @@ const NEGATIVE = [
 ];
 test('what the Lua row cannot see yields no link or an unattached one', () => {
   for (const [text, want] of NEGATIVE) assert.deepEqual(links(text), want, text);
+});
+
+test('a link on the last line stays unattached even if the declaration pattern matches undefined', () => {
+  const lang = { comment: /^#(.*)$/, decl: /^(undefined)$/ };
+  assert.equal(extractCodeLinks('# 2026-01-01-some-entry', lang)[0].declLine, null);
 });
 
 test('a string literal on a declaration line declares the variable, nothing else', () => {
@@ -120,6 +134,12 @@ test('checkCodeLinks: ok, uncovered, unattached and every stale reason', () => {
   assert.deepEqual(row, { type: 'id', value: ID, symbol: 'ns.X', line: 1, key: 'dep', version: '1', id: ID, volatility: 'fast', status: 'stale', reason: 'dep 1 -> 2' });
   assert.equal(worstStatus(checkCodeLinks([link(ID), link(ID, 'dep', '1'), link('2099-01-01-nope')], ENTRIES, SCHEMA, { dep: '2' }, NOW)), 'stale (dep 1 -> 2)');
   assert.equal(worstStatus([]), 'ok');
+});
+
+test('a matched pin uses the undefined taxonomy key when the entry has no volatility', () => {
+  const schema = { taxonomy: { volatility: { undefined: { refresh_after_days: 0 } } } };
+  const [row] = checkCodeLinks([link(ID, 'dep', '2')], [{ id: ID }], schema, { dep: '2' }, NOW);
+  assert.equal(row.reason, 'time');
 });
 
 // ---- the binding ----

@@ -81,6 +81,7 @@ export function langFor(ext, cfg) {
 export function codeFiles(cfg, repoRoot) {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
+  if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   const vault = resolve(root, cfg.vault);
   if (!isInsideVault(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
   return expandFiles(cfg.code.globs, root);
@@ -96,14 +97,18 @@ export function extractCodeLinks(text, lang) {
   const lines = text.split('\n');
   const out = [];
   lines.forEach((line, i) => {
-    const c = lang.comment.exec(line);
-    const links = c ? [...c[1].matchAll(LINK_RE)] : [];
+    const comment = lang.comment.exec(line)?.[1];
+    const links = comment === undefined ? [] : [...comment.matchAll(LINK_RE)];
     if (!links.length) return;
     let j = i + 1;
-    while (j < lines.length && (isBlank(lines[j]) || isComment(lang, lines[j]))) j++;
-    const symbol = j < lines.length ? symbolOf(lang, lines[j]) : null;
+    let next = lines[j];
+    while (next !== undefined && (isBlank(next) || isComment(lang, next))) next = lines[++j];
+    const symbol = next === undefined ? null : symbolOf(lang, next);
     for (const m of links) {
-      out.push({ line: i + 1, id: m[1], key: m[2] ?? null, version: m[3]?.replace(/[.,;:)]+$/, '') ?? null, symbol, declLine: symbol ? j + 1 : null });
+      const id = m[1];
+      if (id === undefined) throw new Error('extractCodeLinks: expected a link id');
+      out.push({ line: i + 1, id, key: m[2] ?? null, version: m[3]?.replace(/[.,;:)]+$/, '') ?? null,
+        ...(symbol !== null ? { symbol, declLine: j + 1 } : { symbol, declLine: null }) });
     }
   });
   return out;
@@ -113,8 +118,18 @@ export function extractCodeLinks(text, lang) {
 // then past any leading blanks.
 function blockStart(lines, lang, declLine) {
   let s = declLine;
-  while (s > 1 && (isBlank(lines[s - 2]) || isComment(lang, lines[s - 2]))) s--;
-  while (s < declLine && isBlank(lines[s - 1])) s++;
+  while (s > 1) {
+    const line = lines[s - 2];
+    if (line === undefined) throw new Error('blockStart: expected a line of the text');
+    if (!isBlank(line) && !isComment(lang, line)) break;
+    s--;
+  }
+  while (s < declLine) {
+    const line = lines[s - 1];
+    if (line === undefined) throw new Error('blockStart: expected a line before the declaration');
+    if (!isBlank(line)) break;
+    s++;
+  }
   return s;
 }
 
@@ -124,7 +139,12 @@ export function unitRange(text, lang, declLine) {
   const start = blockStart(lines, lang, declLine);
   const next = lines.findIndex((l, i) => i + 1 > declLine && symbolOf(lang, l) !== null) + 1;
   let end = next ? blockStart(lines, lang, next) - 1 : lines.length;
-  while (end > declLine && isBlank(lines[end - 1])) end--;
+  while (end > declLine) {
+    const line = lines[end - 1];
+    if (line === undefined) throw new Error('unitRange: expected a line of the text');
+    if (!isBlank(line)) break;
+    end--;
+  }
   return { start, end };
 }
 
@@ -190,7 +210,8 @@ export function checkCodeLinks(links, entries, schema, versions, now) {
     if (l.key !== null) {
       if (!Object.hasOwn(versions, l.key)) return stale(`no key ${l.key} in code.versions`); // a pin key may be `constructor` (S-13)
       if (versions[l.key] !== l.version) return stale(`${l.key} ${l.version} -> ${versions[l.key]}`);
-      if (schema.taxonomy.volatility[entry.volatility]?.refresh_after_days === 0) return stale('time');
+      const volatility = typeof entry.volatility === 'symbol' ? entry.volatility : String(entry.volatility);
+      if (schema.taxonomy.volatility[volatility]?.refresh_after_days === 0) return stale('time');
       return { ...row, status: 'ok' };
     }
     return staleness(entry, schema, new Date(now)) ? stale('time') : { ...row, status: 'ok' };

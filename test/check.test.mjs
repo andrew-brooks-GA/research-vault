@@ -273,6 +273,24 @@ test('check exits 2 on a versions file that is missing or unmatched and on a glo
   assert.equal(r.stdout, 'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s)\nversions: dep=1.2.3\n');
 });
 
+test('check reports the code link when a bound comment pattern leaves its text group unmatched', () => {
+  const { root, cfg } = codeRepo();
+  cfg.code.globs.push('src/**/*.pyi');
+  cfg.code.languages['.pyi'] = { comment: '^(?:#(.*)|!)$', decl: '^def (\\w+)' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
+  writeFileSync(join(root, 'src', 'p.pyi'), '# per 2026-01-01-fx-doc@dep=1.0.0\n!\ndef f():\n    pass\n');
+  const r = spawnSync(process.execPath, [BIN, 'check', 'src/p.pyi', '--check', '--now', '2026-06-01'], {
+    cwd: root, encoding: 'utf8', env: testEnv(), timeout: 10000,
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout, [
+    'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3)',
+    'check: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s)',
+    'versions: dep=1.2.3',
+  ].join('\n') + '\n');
+});
+
 // Absent state (spec 15 D7): without a code block the .lua files are not read unless named, named
 // positionally they are prose, and the output is byte for byte today's.
 test('check without a code block runs today\'s path on the same fixture', () => {
