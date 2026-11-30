@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, appendFileSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { searchVault, matchRows, semanticSearch, sortRows } from '../bin/commands/search.mjs';
+import { searchVault, matchRows, semanticSearch, sortRows } from '../bin/commands/search.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { relatedTo } from '../bin/commands/related.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
-import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.mjs';
+import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.ts';
 import { run as embedRun } from '../bin/commands/embed.mjs';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { writeEntry } from '../bin/lib/fsutil.ts';
@@ -168,7 +168,7 @@ test('search hides superseded entries unless --include-superseded (spec 09)', as
   const all = searchVault(dir, { type: 'source', includeSuperseded: true });
   assert.deepEqual(all.map(e => e.id), ALL);
   assert.equal(all[1].superseded_by, '2026-01-03-new');
-  const { run } = await import('../bin/commands/search.mjs');
+  const { run } = await import('../bin/commands/search.ts');
   const cli = async args => {
     const out = [];
     const so = process.stdout.write; process.stdout.write = c => { out.push(String(c)); return true; };
@@ -237,7 +237,7 @@ test('search --sort authority through a vault, default order unchanged, text ann
   const ids = q => searchVault(dir, q).map(e => e.id);
   assert.deepEqual(ids({}), ['2026-01-01-t', '2026-01-02-n', '2026-01-03-p', '2026-01-04-note'], 'default is manifest order');
   assert.deepEqual(ids({ sort: 'authority' }), ['2026-01-03-p', '2026-01-01-t', '2026-01-02-n', '2026-01-04-note']);
-  const { run } = await import('../bin/commands/search.mjs');
+  const { run } = await import('../bin/commands/search.ts');
   const out = [];
   const so = process.stdout.write; process.stdout.write = c => { out.push(String(c)); return true; };
   try { await run({ _: ['search'], vault: dir, cwd: dir, now: '2026-01-05' }); } finally { process.stdout.write = so; }
@@ -261,7 +261,7 @@ test('search logs a queried event with its facets and the ids returned, no text 
   const dir = mkdtempSync(join(tmpdir(), 'rv-search-log-'));
   captureEntry(dir, { type: 'source', title: 'A first', url: 'https://example.com/a', now: '2026-01-01' });
   captureEntry(dir, { type: 'source', title: 'Z last', url: 'https://example.com/z', now: '2026-01-04' });
-  const { run } = await import('../bin/commands/search.mjs');
+  const { run } = await import('../bin/commands/search.ts');
   const so = process.stdout.write; process.stdout.write = () => true;
   try { await run({ _: ['search'], vault: dir, cwd: dir, type: 'source', text: 'first' }); } finally { process.stdout.write = so; }
   const e = readUsage(dir).at(-1);

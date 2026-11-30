@@ -7,7 +7,7 @@ import { assertControlledValues, fieldShapeErrors, isAllowedValue } from '../bin
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { cpSync, readdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { lintVault } from '../bin/lib/lintrules.ts';
-import { searchVault } from '../bin/commands/search.mjs';
+import { searchVault } from '../bin/commands/search.ts';
 
 test('verification scalar types remain searchable with existing enum findings', async t => {
   for (const field of ['date', 'by_type', 'by_id', 'method', 'result', 'notes']) {
