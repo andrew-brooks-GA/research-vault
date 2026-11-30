@@ -18,6 +18,21 @@ import { expandFiles } from '../lib/files.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type ProseRow = ReturnType<typeof checkCitations>[number];
+type CodeRow = ReturnType<typeof checkCodeLinks>[number];
+type RowKeys<Row> = Row extends unknown ? keyof Row : never;
+type ReportRow<Row> = Row extends unknown ? Row & Partial<Record<Exclude<RowKeys<ProseRow | CodeRow>, keyof Row>, never>> : never;
+type FileReport = { file: string } & (
+  | { code: true; rows: readonly ReportRow<CodeRow>[]; skipped?: never }
+  | { code?: false; rows: readonly ReportRow<ProseRow>[]; skipped?: ReturnType<typeof extractCitationsDetailed>['skipped'] }
+);
+type Row = FileReport['rows'][number];
+type Versions = Readonly<ReturnType<typeof readVersions>>;
+type ReportOptions = { format: 'md' | 'json'; now: string; versions?: Versions | null };
+type Summary = { files: number; ok: number; stale: number; uncovered: number; unattached?: number; code?: number };
+type GlobMatch = { glob: string; files: ReturnType<typeof expandFiles> };
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep paths, citation values and captured versions readable at their usual lengths.
@@ -27,12 +42,12 @@ export { checkCitations };
 
 // The mark beside an ambiguous row's other reason, in the text output and the report.
 // File-derived values in the CLI text output and Markdown report pass through screenText (S-11).
-const ambiguous = (r) => (r.candidates ? `ambiguous: ${r.candidates.map((c) => screenText(c)).join(', ')}` : '');
+const ambiguous = (r: Pick<Row, 'candidates'>) => (r.candidates ? `ambiguous: ${r.candidates.map((c: string) => screenText(c)).join(', ')}` : '');
 
 // `unattached` and `code` (the code-link count) appear only when a code file was checked.
-function tally(perFile) {
-  const s = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
-  const hasCode = perFile.some((f) => f.code);
+function tally(perFile: readonly FileReport[]) {
+  const s: Summary = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
+  const hasCode = perFile.some((f: FileReport) => f.code);
   if (hasCode) s.unattached = 0;
   let code = 0;
   for (const f of perFile) for (const r of f.rows) { s[r.status] = (s[r.status] ?? NaN) + 1; if (f.code) code++; }
@@ -41,23 +56,23 @@ function tally(perFile) {
 }
 
 // `file:line symbol` for a code row, the file alone for a prose row.
-const where = (f, r) => {
+const where = (f: Pick<FileReport, 'file' | 'code'>, r: Pick<Row, 'line' | 'symbol'>) => {
   const file = screenText(f.file, DISPLAY_MAX);
   return f.code ? `${file}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}` : file;
 };
-const versionsLine = (versions) => `versions: ${Object.entries(versions).map(([k, v]) => `${screenText(k)}=${screenText(v, DISPLAY_MAX)}`).join(' ') || 'none'}`;
+const versionsLine = (versions: Versions) => `versions: ${Object.entries(versions).map(([k, v]: [string, Versions[string]]) => `${screenText(k)}=${screenText(v, DISPLAY_MAX)}`).join(' ') || 'none'}`;
 
 // Citation-shaped values found only inside code: listed, never counted or gated.
-function skippedLines(perFile) {
-  return perFile.flatMap((f) => (f.skipped ?? []).map((s) => `skipped (in code): ${screenText(f.file, DISPLAY_MAX)}  ${screenText(s.value, DISPLAY_MAX)}`));
+function skippedLines(perFile: readonly FileReport[]) {
+  return perFile.flatMap((f: FileReport) => (f.skipped ?? []).map((s: NonNullable<FileReport['skipped']>[number]) => `skipped (in code): ${screenText(f.file, DISPLAY_MAX)}  ${screenText(s.value, DISPLAY_MAX)}`));
 }
 
 // Pure: render the full coverage/freshness matrix as markdown or JSON.
-export function renderReport(perFile, { format, now, versions }) {
+export function renderReport(perFile: readonly FileReport[], { format, now, versions }: ReportOptions): string {
   const summary = tally(perFile);
   if (format === 'json') {
-    const rows = perFile.flatMap((f) => f.rows.map((r) => ({ file: f.file, ...r })));
-    const skipped = perFile.flatMap((f) => (f.skipped ?? []).map((s) => ({ file: f.file, ...s })));
+    const rows = perFile.flatMap((f: FileReport) => f.rows.map((r: Row) => ({ file: f.file, ...r })));
+    const skipped = perFile.flatMap((f: FileReport) => (f.skipped ?? []).map((s: NonNullable<FileReport['skipped']>[number]) => ({ file: f.file, ...s })));
     return JSON.stringify({ generated: now, summary, rows, skipped, ...(versions && { versions }) }, null, 2);
   }
   const lines = [
@@ -79,7 +94,7 @@ export function renderReport(perFile, { format, now, versions }) {
   return lines.join('\n') + '\n';
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2> {
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const schema = loadSchema(REPO_ROOT);
@@ -95,7 +110,7 @@ export async function run(args) {
   // codeFiles does. Only error with usage when neither is available.
   if (!globs.length) {
     const references = cfg?.references?.globs ?? [];
-    if (!Array.isArray(references) || !references.every((g) => typeof g === 'string')) throw new Error('check: expected reference globs');
+    if (!Array.isArray(references) || !references.every((g: unknown) => typeof g === 'string')) throw new Error('check: expected reference globs');
     globs = [...references, ...(cfg?.code?.globs ?? [])];
     base = repoRoot;
   }
@@ -103,7 +118,7 @@ export async function run(args) {
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
     return 2;
   }
-  const patterns = [];
+  const patterns: string[] = [];
   for (const g of globs) {
     if (g === undefined) throw new Error('check: expected a glob');
     const quoted = quotedGlob([g]);
@@ -116,7 +131,7 @@ export async function run(args) {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
   const entries = buildManifest(vaultPath, clock).entries;
   // Sources whose every verification is `captured` or `quote-matched`; the manifest carries no methods.
-  const unverified = new Set();
+  const unverified = new Set<string>();
   for (const abs of walkEntries(vaultPath)) {
     const { id, data } = readEntry(abs, { vaultPath });
     if (isUnverifiedSource(data)) unverified.add(id);
@@ -124,14 +139,14 @@ export async function run(args) {
   const now = textFlag(args, 'now') || clock.toISOString().slice(0, 10);
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
-  const matched = patterns.map((glob) => ({ glob, files: expandFiles([glob], base) }));
-  const unmatched = matched.filter((m) => !m.files.length).map((m) => m.glob);
+  const matched = patterns.map((glob: string) => ({ glob, files: expandFiles([glob], base) }));
+  const unmatched = matched.filter((m: GlobMatch) => !m.files.length).map((m: GlobMatch) => m.glob);
   for (const g of unmatched) process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)} matched no file\n`);
-  const files = [...new Set(matched.flatMap((m) => m.files))].sort();
+  const files = [...new Set(matched.flatMap((m: GlobMatch) => m.files))].sort();
   const code = codeFiles(cfg, repoRoot);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
 
-  const perFile = files.map((abs) => {
+  const perFile = files.map((abs: string): FileReport => {
     const file = relative(cwd, abs).replace(/\\/g, '/');
     const text = readFileSync(abs, 'utf8');
     if (code.includes(abs)) {
@@ -155,7 +170,7 @@ export async function run(args) {
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');
-    const unverifiedCount = perFile.reduce((n, f) => n + f.rows.filter((r) => r.unverified).length, 0);
+    const unverifiedCount = perFile.reduce((n: number, f: FileReport) => n + f.rows.filter((r: Row) => r.unverified).length, 0);
     const unverifiedTail = unverifiedCount ? `, ${unverifiedCount} unverified` : '';
     const codeTail = versions ? `, ${summary.unattached ?? 0} unattached, ${summary.code ?? 0} code link(s)` : '';
     process.stdout.write(`check: ${summary.files} file(s); ${summary.ok} ok, ${summary.stale} stale, ${summary.uncovered} uncovered${unverifiedTail}${codeTail}\n`);

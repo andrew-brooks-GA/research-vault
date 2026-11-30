@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { normalizeUrl } from '../bin/lib/ids.ts';
-import { checkCitations, renderReport, run } from '../bin/commands/check.mjs';
+import { checkCitations, renderReport, run } from '../bin/commands/check.ts';
 import { expandFiles } from '../bin/lib/files.ts';
 import { runInit } from '../bin/commands/init.ts';
 
