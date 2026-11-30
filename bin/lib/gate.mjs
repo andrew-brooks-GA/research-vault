@@ -19,6 +19,7 @@ import { assertInsideVault, compareContainment, isInsideVault } from './containm
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
+import { isRecord, parseJson } from './unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -31,9 +32,10 @@ const REVIEWER_FILE = join(REPO_ROOT, 'agents', 'claims-reviewer.md');
 // procedure. Its hash goes into every row (spec 18 D3); null when the file is not shipped.
 export function reviewerHash() { return existsSync(REVIEWER_FILE) ? contentHash(readFileSync(REVIEWER_FILE)) : null; }
 
+const passing = (verdict) => typeof verdict === 'string' && SATISFIES.has(verdict);
 // A row counts for a file while its verdict passes and the reviewer that gave it is the one
 // installed; a row written before the reviewer field keeps standing.
-const counts = (r, file, reviewer) => r.event === 'claims' && r.file === file && SATISFIES.has(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
+const counts = (r, file, reviewer) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data) { return sha256Hex(data); }
@@ -64,7 +66,13 @@ export function mdUnits(text) {
   let fence = false, table = false, cur = null, rows = [];
   const uniq = (name) => { while (out.some((u) => u.unit === name) || rows.some((u) => u.unit === name)) name += '#'; return name; };
   const close = (end) => {
-    while (cur && end > cur.start - 1 && !lines[end - 1].trim()) end--; // trailing blank lines belong to no section
+    // Trailing blank lines belong to no section.
+    while (cur && end >= cur.start) {
+      const line = lines[end - 1];
+      if (line === undefined) throw new Error('mdUnits: expected a section line');
+      if (line.trim()) break;
+      end--;
+    }
     if (cur && end >= cur.start) out.push({ ...cur, end });
     out.push(...rows);
     cur = null; rows = [];
@@ -75,13 +83,19 @@ export function mdUnits(text) {
     if (!m) {
       if (!cur) cur = { unit: 'sec:preamble', start: i + 1 };
       const pipe = !fence && /^\s*\|/.test(line);
-      if (pipe && table) rows.push({ unit: uniq(`${cur.unit}/${slugOf(line.split(/(?<!\\)\|/)[1])}`), start: i + 1, end: i + 1, row: true });
+      if (pipe && table) {
+        const cell = line.split(/(?<!\\)\|/)[1];
+        if (cell === undefined) throw new Error('mdUnits: expected a table cell');
+        rows.push({ unit: uniq(`${cur.unit}/${slugOf(cell)}`), start: i + 1, end: i + 1, row: true });
+      }
       else table = pipe && TABLE_SEP_RE.test(line) && /^\s*\|/.test(lines[i - 1] ?? '');
       return;
     }
     close(i);
     table = false;
-    cur = { unit: uniq(`sec:${slugOf(m[1])}`), start: i + 1 };
+    const heading = m[1];
+    if (heading === undefined) throw new Error('mdUnits: expected a heading capture');
+    cur = { unit: uniq(`sec:${slugOf(heading)}`), start: i + 1 };
   });
   close(lines.length);
   return out.some((u) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
@@ -144,12 +158,13 @@ export function unitHashes(content, lang = null, page = null) {
       if (!paragraphs.length) { units[unique(name)] = contentHash(inner); cover(start, end); }
     } else if (name === 'quiz' && !repeated) {
       const script = /<script\b[^>]*\bdata-quiz\b[^>]*>([\s\S]*?)<\/script>/i.exec(inner);
+      const scriptText = script?.[1];
       let quiz = null;
-      try { quiz = JSON.parse(script?.[1] ?? 'null'); } catch { /* the whole block is a unit */ }
-      if (Array.isArray(quiz?.items)) {
+      try { quiz = parseJson(scriptText ?? 'null'); } catch { /* the whole block is a unit */ }
+      if (script && scriptText !== undefined && isRecord(quiz) && Array.isArray(quiz.items)) {
         quiz.items.forEach((it, i) => { units[unique(`quiz:${i}`)] = contentHash(JSON.stringify(it)); });
         const offset = start + script.index + script[0].indexOf('>') + 1;
-        cover(offset, offset + script[1].length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
+        cover(offset, offset + scriptText.length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
       } else { units[unique(name)] = contentHash(inner); cover(start, end); }
     } else {
       units[unique(name, repeated)] = name === 'step' && task
@@ -198,11 +213,15 @@ function imageRefs(html, page, { bytes = true, scripts = false } = {}) {
   const abs = resolve(page);
   const ws = workspaceOf(abs);
   const figs = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)];
-  return [...html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)].filter((m) => imgAttr(m[1], 'src') !== undefined && (!scripts || !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(imgAttr(m[1], 'src')))).map((m) => {
-    const src = imgAttr(m[1], 'src');
+  const refs = [];
+  for (const m of html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)) {
+    const attrs = m[1];
+    if (attrs === undefined) throw new Error('imageRefs: expected tag attributes');
+    const src = imgAttr(attrs, 'src');
+    if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
     const fig = figs.find((f) => f.index < m.index && m.index < f.index + f[0].length);
     const t = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
-    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(t.path.split('/')[0]))) return null;
+    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(t.path.replace(/\/.*/s, '')))) continue;
     const file = join(ws, t.path);
     const ok = t.ok && (scripts || IMAGE_EXTS.has(extname(t.path).toLowerCase()));
     let body = null;
@@ -212,8 +231,9 @@ function imageRefs(html, page, { bytes = true, scripts = false } = {}) {
       const asset = join(REPO_ROOT, 'skills', 'research-teach', t.path);
       try { shipped = body.equals(readFileSync(asset)); } catch { /* not a shipped asset */ }
     }
-    return { shipped, src, markup: fig ? fig[0] : m[0], path: t.path, file, ok: ok && (!bytes || body !== null), body };
-  }).filter(Boolean);
+    refs.push({ shipped, src, markup: fig ? fig[0] : m[0], path: t.path, file, ok: ok && (!bytes || body !== null), body });
+  }
+  return refs;
 }
 
 // Path identity prevents passed bytes from another script satisfying this unit.
@@ -253,7 +273,7 @@ function taskPath(page) {
 // imageTarget serves, the local scripts, and the requirements file. None for a page with no data-block (unitHashes).
 function pageDeps(html, page) {
   if (!pageBlocks(html, page).size) return [];
-  const images = imageRefs(html, page, { bytes: false }).filter((i) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.split('/')[0]));
+  const images = imageRefs(html, page, { bytes: false }).filter((i) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.replace(/\/.*/s, '')));
   return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((r) => r.file).concat(taskPath(page) ?? []);
 }
 
@@ -271,7 +291,12 @@ function ledgerRows(repoRoot) {
   const ledger = join(repoRoot, LEDGER_FILENAME);
   assertInsideVault(repoRoot, ledger);
   return existsSync(ledger)
-    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
+    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((l) => {
+      try {
+        const row = parseJson(l);
+        return isRecord(row) ? [row] : [];
+      } catch { return []; }
+    }) : [];
 }
 
 // Units of the draft's current content that no PASS or MERIT row for this file has covered,
@@ -284,7 +309,11 @@ export function changedUnits(repoRoot, filePath, opts) {
   const reviewer = reviewerHash();
   for (const r of ledgerRows(repoRoot)) {
     if (!counts(r, file, reviewer)) continue;
-    for (const h of Object.values(r.units ?? {})) covered.add(h);
+    const hashes = r.units;
+    // Array values can also cover a hash. A string's enumerable values are single characters.
+    if (isRecord(hashes) || Array.isArray(hashes)) {
+      for (const h of Object.values(hashes)) covered.add(h);
+    }
   }
   const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((s) => s.shipped).map(scriptHash));
   return Object.entries(units).filter(([id, h]) => !covered.has(h) && !(id.startsWith('script:') && shipped.has(h))).map(([id]) => id);
@@ -301,13 +330,13 @@ export function draftState(repoRoot, filePath) {
 
 // `expect` is the review hash `gate evidence` printed: a mismatch throws (code DRAFT_CHANGED, `actual` the current
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
-export function recordVerdict(repoRoot, filePath, verdict, note, expect) {
+export function recordVerdict(repoRoot, filePath, verdict, note, expect, now = new Date()) {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
   const { sha256, units, reviewHash } = draftState(repoRoot, filePath);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
-  const row = { ts: new Date().toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
+  const row = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
   const reviewer = reviewerHash();
   if (reviewer) row.reviewer = reviewer;
   if (note !== undefined) row.note = note;
@@ -330,11 +359,12 @@ export function gateStatus(repoRoot, filePath, opts) {
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
-  if (hit && !pending.some((u) => u.startsWith('img:') || u.startsWith('script:') || (u === 'step' && hit.units?.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  const hashes = hit?.units;
+  if (hit && !pending.some((u) => u.startsWith('img:') || u.startsWith('script:') || (u === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
   if (pending.length) {
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
-    const reviewerChanged = rows.some((r) => r.event === 'claims' && r.file === file && SATISFIES.has(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
+    const reviewerChanged = rows.some((r) => r.event === 'claims' && r.file === file && passing(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }) };
   }
   const last = rows.findLast((r) => counts(r, file, reviewer) && r.units);
@@ -373,7 +403,11 @@ function changedCites(text, sections, changed) {
   const out = [];
   for (const u of sections.filter((s) => changed.includes(s.unit))) {
     let c = cut(u, true);
-    if (!c.length && u.row) c = cut(sections.find((s) => !s.row && s.start <= u.start && u.end <= s.end), false);
+    if (!c.length && u.row) {
+      const section = sections.find((s) => !s.row && s.start <= u.start && u.end <= s.end);
+      if (!section) throw new Error('changedCites: expected a section for the table row');
+      c = cut(section, false);
+    }
     if (!c.length) return all;
     out.push(...c);
   }
@@ -383,25 +417,34 @@ function changedCites(text, sections, changed) {
 // `code` ({ lang, versions }) marks a code file: its citations are its links, and the result
 // gains `units`, one per linked declaration with its line range and the worst status of its links.
 // `changed` (unit names, from `gate evidence --changed`) narrows a Markdown draft's citations (changedCites).
-export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, changed = null } = {}) {
+export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, changed = null, now = new Date() } = {}) {
   if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
-  const manifest = buildManifest(vaultPath);
+  const manifest = buildManifest(vaultPath, now);
   const byId = new Map(manifest.entries.map((e) => [e.id, e]));
   const text = readFileSync(draftPath, 'utf8');
   const links = code ? extractCodeLinks(text, code.lang) : null;
   const sections = !code && !pageBlocks(text, draftPath).size ? mdUnits(text) : null;
   const cites = [...(links ? links.map((l) => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value) => ({ type: 'id', value }))];
-  const now = new Date().toISOString().slice(0, 10);
+  const day = now.toISOString().slice(0, 10);
   const schema = loadSchema(REPO_ROOT);
   const hit = new Map();
   const uncovered = [];
-  for (const r of checkCitations(cites, manifest.entries, schema, now)) {
-    if (r.status !== 'uncovered') hit.set(r.id, byId.get(r.id));
-    else if (!uncovered.some((u) => u.type === r.type && u.value === r.value)) uncovered.push({ type: r.type, value: r.value });
+  for (const r of checkCitations(cites, manifest.entries, schema, day)) {
+    if (r.status !== 'uncovered') {
+      const entry = byId.get(r.id);
+      if (!entry) throw new Error('evidenceFor: expected the cited entry in the manifest');
+      hit.set(r.id, entry);
+    } else if (!uncovered.some((u) => u.type === r.type && u.value === r.value)) uncovered.push({ type: r.type, value: r.value });
   }
   // The sources behind a listed note (spec 52 point 1). One step: a note named by a note is listed and not followed.
-  for (const e of [...hit.values()]) if (e.type === 'note') for (const id of e.sources || []) if (byId.has(id)) hit.set(id, byId.get(id));
-  const stale = new Set(listStale(vaultPath, { manifest }).map((s) => s.id));
+  for (const e of [...hit.values()]) {
+    if (e.type !== 'note') continue;
+    for (const id of e.sources || []) {
+      const source = byId.get(id);
+      if (source) hit.set(id, source);
+    }
+  }
+  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((s) => s.id));
   const bodies = new Map();
   for (const abs of walkEntries(vaultPath)) {
     const { id, body } = readEntry(abs);
@@ -412,17 +455,21 @@ export function evidenceFor(draftPath, vaultPath, { extra = [], code = null, cha
     noBody: BODY_TYPES.has(e.type) && (bodies.get(e.id) ?? '').length < MIN_BODY_CHARS,
   }));
   const out = { entries, uncovered };
-  if (code) {
-    const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, now);
+  if (code && links) {
+    const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
     out.units = codeUnits(text, code.lang).map((u) => ({
-      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((r, i) => links[i].declLine === u.declLine)),
+      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((r, i) => {
+        const link = links[i];
+        if (!link) throw new Error('evidenceFor: expected a link for the code check row');
+        return link.declLine === u.declLine;
+      })),
     }));
   } else if (sections) {
     // A Markdown draft: one line per heading section, so the reviewer can read only the changed ones.
     if (sections.length) out.units = sections.map((u) => ({ ...u, status: 'prose' }));
   } else {
     // A lesson or reference page: the image files it references that exist, for the reviewer to open.
-    out.images = [...new Map(imageRefs(text, draftPath).filter((i) => i.body).map((i) => [i.path, { path: i.path, sha256: contentHash(i.body) }])).values()];
+    out.images = [...new Map(imageRefs(text, draftPath).flatMap(({ path, body }) => body ? [[path, { path, sha256: contentHash(body) }]] : [])).values()];
   }
   return out;
 }
@@ -471,13 +518,14 @@ export function findWorkspaces(repoRoot, vaultPath) {
 // The index is the one git finds from cwd, so a worktree that inherits the binding above it is
 // judged by its own index and the binding's globs matched at its own top; the ledger key stays
 // relative to the bound root, as `gate record` writes it.
-export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot) {
-  const git = (args, encoding) => {
+export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot, now = new Date()) {
+  function git(args, encoding) {
     try { return runGit(['--literal-pathspecs', ...args], { cwd, timeout: 0, stderr: 'pipe', encoding }); } catch (err) {
       const cmd = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
-      throw new Error(`git ${cmd.join(' ')} failed in ${cwd}: ${String(err.stderr || err.message).trim().split('\n').at(-1)}`);
+      const message = isRecord(err) ? err.stderr || err.message : undefined;
+      throw new Error(`git ${cmd.join(' ')} failed in ${cwd}: ${String(message).trim().split('\n').at(-1)}`);
     }
-  };
+  }
   const top = git(['rev-parse', '--show-toplevel']).trim();
   const paths = (out) => out.split('\0').filter(Boolean).map((f) => resolve(top, f));
   // A submodule (gitlink) holds no file to judge; T is a type change (a link replaced by a file, or the reverse).
@@ -485,14 +533,26 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot) {
   // Tracked files whose working copy differs from the index or is gone.
   const dirty = new Set(paths(git(['diff', '--name-only', '--ignore-submodules=all', '-z'])));
   const blobs = new Map();
-  const blob = (f) => blobs.get(f) ?? blobs.set(f, git(['cat-file', '--filters', `:0:${ledgerKey(top, f)}`], 'buffer')).get(f);
+  const blob = (f) => {
+    const cached = blobs.get(f);
+    if (cached !== undefined) return cached;
+    const bytes = git(['cat-file', '--filters', `:0:${ledgerKey(top, f)}`], 'buffer');
+    blobs.set(f, bytes);
+    return bytes;
+  };
   // The bytes a file is judged by; null for a clean file that cannot be read.
   const read = (f) => {
     if (dirty.has(f) || !existsSync(f)) return blob(f);
     try { return readFileSync(f); } catch { return null; }
   };
   const deps = new Map();
-  const depsOf = (f) => deps.get(f) ?? deps.set(f, pageDeps(read(f)?.toString('utf8') ?? '', f)).get(f);
+  const depsOf = (f) => {
+    const cached = deps.get(f);
+    if (cached !== undefined) return cached;
+    const files = pageDeps(read(f)?.toString('utf8') ?? '', f);
+    deps.set(f, files);
+    return files;
+  };
   const gates = gateRule(top, vaultPath, cfg);
   const own = [...staged].filter((f) => (dirty.has(f) || !existsSync(f) || statSync(f).isFile()) && gates(f, () => blob(f)));
   // Only an HTML page references an image, a script or a requirements file. A page on disk and clean is gated as
@@ -514,7 +574,7 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot) {
   return pages.map((f) => {
     const content = read(f) ?? undefined;
     const { file, verdict, reviewerChanged, units } = gateStatus(repoRoot, f, { content });
-    const missing = verdict ? 0 : missingEvidence(repoRoot, f, vaultPath, units, cache, content);
+    const missing = verdict ? 0 : missingEvidence(repoRoot, f, vaultPath, units, cache, content, now);
     const differs = depsOf(f).filter((d) => differ.has(d)).map((d) => ledgerKey(repoRoot, d));
     return { file, verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
   });
@@ -523,13 +583,13 @@ export function stagedGates(repoRoot, vaultPath, cfg, cwd = repoRoot) {
 // Issue 72 item 12: how many ids the changed units of a Markdown file cite that this vault does not hold. A doc gated
 // against another vault cites them, and those units cannot pass here until that evidence is rebuilt. Code files are not
 // counted. `cache` lets a caller build the vault's manifest once for many files; `content` (bytes) stands in for the file.
-export function missingEvidence(repoRoot, filePath, vaultPath, units, cache = {}, content = null) {
+export function missingEvidence(repoRoot, filePath, vaultPath, units, cache = {}, content = null, now = new Date()) {
   try {
     const abs = resolve(repoRoot, filePath);
     if (codeLang(repoRoot, abs)) return 0;
     const text = (content ?? readFileSync(abs)).toString('utf8');
     const cites = changedCites(text, !pageBlocks(text, abs).size ? mdUnits(text) : [], units?.length ? units : null);
-    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath)).entries, loadSchema(REPO_ROOT), new Date().toISOString().slice(0, 10));
+    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(REPO_ROOT), now.toISOString().slice(0, 10));
     return new Set(rows.filter((r) => r.status === 'uncovered' && r.type === 'id').map((r) => r.value)).size;
   } catch { return 0; }
 }

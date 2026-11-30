@@ -6,10 +6,13 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
 import { missingGates } from '../hooks/stop-gate.mjs';
 import { run as gateRun } from '../bin/commands/gate.mjs';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
+import { missingEvidence, stagedGates } from '../bin/lib/gate.mjs';
 import {
   unitHashes, changedUnits, mdUnits,
   LEDGER_FILENAME, contentHash, ledgerKey, recordVerdict, gateStatus, reviewerHash,
@@ -1604,4 +1607,120 @@ test('gate record --expect=<hash> refuses a wrong hash with exit 1 and no ledger
   const [row] = ledgerRows(root);
   assert.equal(row.verdict, 'MERIT');
   assert.ok(!('manual' in row), 'a record with --expect= is not manual');
+});
+
+for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"claims"'], ['list', '["claims"]']]) {
+  test(`gateStatus skips a JSON ${kind} ledger line before a passing row`, (t) => {
+    const { root, file } = draft();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, LEDGER_FILENAME), line + '\n');
+    recordVerdict(root, file, 'PASS');
+    assert.equal(gateStatus(root, file).verdict, 'PASS');
+  });
+}
+
+test('CLI gate status --check reports the passing verdict after a null ledger line', (t) => {
+  const vault = fixtureVault();
+  const root = boundRepo(vault);
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(vault, { recursive: true, force: true });
+  });
+  writeFileSync(join(root, LEDGER_FILENAME), 'null\n');
+  recordVerdict(root, join(root, 'docs/reply.md'), 'PASS');
+  const result = gateCli(root, vault, 'status', 'docs/reply.md', '--check');
+  assert.deepEqual([result.code, result.out], [0, 'docs/reply.md: PASS @ 42038b17e13b\n'], result.err);
+});
+
+test('recordVerdict writes the supplied now as the ledger timestamp', (t) => {
+  const { root, file } = draft();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  recordVerdict(root, file, 'PASS', undefined, undefined, new Date('2006-05-04T03:02:01.123Z'));
+  const row = JSON.parse(readFileSync(join(root, LEDGER_FILENAME), 'utf8'));
+  assert.equal(row.ts, '2006-05-04T03:02:01.123Z');
+});
+
+test('evidenceFor lists a source as STALE only after its freshness window on the supplied day', (t) => {
+  const vault = fixtureVault();
+  const { root, file } = draft('See 2026-01-01-fx-doc.\n');
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(vault, { recursive: true, force: true });
+  });
+  const stale = (now) => evidenceFor(file, vault, { now: new Date(now) }).entries.filter((e) => e.stale).map((e) => e.id);
+  assert.deepEqual([stale('2027-01-01T23:59:59Z'), stale('2027-01-02T00:00:00Z')], [[], ['2026-01-01-fx-doc']]);
+});
+
+test('missingEvidence leaves its manifest cache empty when the supplied Date is invalid', (t) => {
+  const { root, file } = draft('See 2026-09-09-not-here.\n');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cache = {};
+  assert.equal(missingEvidence(root, file, root, [], cache, null, new Date(NaN)), 0);
+  assert.deepEqual(cache, {});
+});
+
+test('stagedGates omits the missing-evidence count when the supplied Date is invalid', (t) => {
+  const { root, file } = draft('See 2026-09-09-not-here.\n');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', root, ...args], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q');
+  git('update-index', '--add', 'draft.md');
+  assert.deepEqual(stagedGates(root, root, { gates: { globs: ['*.md'] } }, root, new Date(NaN)),
+    [{ file: 'draft.md', verdict: null }]);
+  assert.equal(readFileSync(file, 'utf8'), 'See 2026-09-09-not-here.\n');
+});
+
+test('stagedGates reports the last line of Git stderr when repository discovery fails', (t) => {
+  const root = realpathSync(tmpVault('rv-norepo-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Node's normal exit error appends stderr to its message. Keep the real Git
+  // diagnostic and give the process error its own message to distinguish them.
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    const result = spawnSync(file, args, {
+      ...options, env: testEnv({ GIT_CEILING_DIRECTORIES: dirname(root), GIT_TRACE: '1', LC_ALL: 'C' }),
+      timeout: 20_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 128);
+    assert.match(result.stderr, /trace:[^\r\n]*\r?\nfatal: /);
+    throw Object.assign(new Error('Git process failed'), { stderr: result.stderr });
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => stagedGates(root, root, {}), {
+      message: /^git rev-parse --show-toplevel failed in [^\r\n]+: fatal: not a git repository\b[^\r\n]*$/,
+    });
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const [kind, script] of [['null', 'null'], ['number', '42'], ['list', '[{"items":[1]}]']]) {
+  test(`unitHashes keeps a quiz with a JSON ${kind} script as a single quiz unit`, () => {
+    const page = `<div data-block="quiz"><script data-quiz>${script}</script></div>`;
+    assert.deepEqual(Object.keys(unitHashes(page)), ['quiz', 'rest']);
+  });
+}
+
+for (const [kind, script] of [['missing', '{"x":1}'], ['numeric', '{"items":3}']]) {
+  test(`unitHashes keeps a quiz with ${kind} items as a single quiz unit`, () => {
+    const page = `<div data-block="quiz"><script data-quiz>${script}</script></div>`;
+    assert.deepEqual(Object.keys(unitHashes(page)), ['quiz', 'rest']);
+  });
+}
+
+test('mdUnits drops a blank line before the first heading', () => {
+  assert.deepEqual(mdUnits('\n# A\n'), [{ unit: 'sec:a', start: 2, end: 2 }]);
+});
+
+test('unitHashes excludes a protocol-relative script URL that matches a local asset path', (t) => {
+  const { root, file } = scriptDraft(t, ['//assets/a.js']);
+  writeFileSync(join(root, 'assets/a.js'), 'one');
+  assert.deepEqual(Object.keys(unitHashes(readFileSync(file), null, file)), ['note', 'rest']);
 });

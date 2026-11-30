@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (finding R-33):** a line of the claims ledger (`.research-vault-ledger.jsonl`) whose value is not a JSON object is skipped, as a line that is not JSON is. A line `null` stopped `gate status`, `gate changed` and `gate staged` with an engine error for every file of the repository. **Changed (finding R-40):** `recordVerdict`, `evidenceFor`, `missingEvidence` and `stagedGates` of `bin/lib/gate.mjs` take an optional `now` and read the clock once when none is given. Lines are rewritten so that the file converts to TypeScript with types only; which rows count as a passing verdict does not change.
 - **Changed (spec 56, stage 6):** `bin/commands/check.mjs` becomes `bin/commands/check.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/refresh.mjs` becomes `bin/commands/refresh.ts`, with types only; the dispatcher, the dependency rows and the tests name the new path.
 - **Changed (finding R-40):** `refresh` reads the clock once, at its start: that time dates the manifest it builds, and its day is the day of the stale list (before, the manifest and the stale list each read the clock). A fetch that rejects with no value at all is refused with `refreshVault: expected a thrown value`. The command's lines are rewritten so that `bin/commands/refresh.mjs` converts to TypeScript with types only; no command line changes.
