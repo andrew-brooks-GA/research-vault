@@ -395,6 +395,17 @@ test('CLI gate record rejects a bad verdict with exit 2 and no ledger', () => {
   assert.equal(gateCli(root, vault).code, 2);
 });
 
+test('CLI gate status without a file prints usage and leaves the draft alone', (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const names = readdirSync(root, { recursive: true }).sort();
+  const result = gateCli(root, vault, 'status', '--check');
+  assert.deepEqual([result.code, result.out], [2, '']);
+  assert.match(result.err, /^usage: research-vault gate /);
+  assert.deepEqual(readdirSync(root, { recursive: true }).sort(), names);
+  assert.equal(readFileSync(join(root, 'docs/d.md'), 'utf8'), 'See 2026-01-01-fx-doc.\n');
+});
+
 test('evidenceFor lists the sources of a listed note once each, and does not follow a note named by a note (spec 52 point 1)', () => {
   const dir = fixtureVault();
   put(dir, 'source', '2026-01-02-deep', { source_type: 'article', source_url: 'https://example.org/deep' });
@@ -1911,6 +1922,107 @@ test('evidenceFor lists a source as STALE only after its freshness window on the
   });
   const stale = (now) => evidenceFor(file, vault, { now: new Date(now) }).entries.filter((e) => e.stale).map((e) => e.id);
   assert.deepEqual([stale('2027-01-01T23:59:59Z'), stale('2027-01-02T00:00:00Z')], [[], ['2026-01-01-fx-doc']]);
+});
+
+async function gateWithSteppingClock(args, firstRead) {
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse(firstRead);
+  const write = process.stdout.write;
+  let reads = 0;
+  let out = '';
+  let pending;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  process.stdout.write = (chunk) => { out += chunk; return true; };
+  try {
+    pending = gateRun(args);
+  } finally {
+    process.stdout.write = write;
+    globalThis.Date = RealDate;
+  }
+  return { code: await pending, reads, out };
+}
+
+test('gate record reads the clock once and timestamps the row with that read', async (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = await gateWithSteppingClock(
+    { _: ['gate', 'record', 'docs/d.md', 'PASS'], cwd: root, vault }, '2006-05-04T03:02:01.123Z');
+  assert.equal(result.code, 0);
+  assert.equal(ledgerRows(root)[0].ts, '2006-05-04T03:02:01.123Z');
+  assert.equal(result.reads, 1);
+});
+
+test('gate evidence reads the clock once and lists freshness on that day', async (t) => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = await gateWithSteppingClock(
+    { _: ['gate', 'evidence', 'docs/d.md'], cwd: root, vault }, '2027-01-01T23:59:59Z');
+  assert.equal(result.code, 0);
+  assert.equal(listed(result.out), '2026-01-01-fx-doc [source, active]\n');
+  assert.equal(result.reads, 1);
+});
+
+// One more day from this instant would produce an invalid Date and suppress the count.
+const LAST_DATE = '+275760-09-13T00:00:00.000Z';
+
+test('gate status reports missing evidence using the first clock read', async (t) => {
+  const { root } = draft('See 2026-09-09-not-here.\n');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = await gateWithSteppingClock(
+    { _: ['gate', 'status', 'draft.md'], cwd: root, vault: root }, LAST_DATE);
+  assert.match(result.out, /^draft\.md: none \(1 cited id not in this vault\) @ /);
+});
+
+test('gate staged reports missing evidence using the first clock read', async (t) => {
+  const { root: draftRoot } = draft('See 2026-09-09-not-here.\n');
+  const root = realpathSync(draftRoot);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'research');
+  mkdirSync(vault);
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}');
+  for (const args of [['init', '-q'], ['update-index', '--add', 'draft.md']]) {
+    const result = spawnSync('git', ['-C', root, ...args], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const result = await gateWithSteppingClock({ _: ['gate', 'staged'], cwd: root, vault }, LAST_DATE);
+  assert.equal(result.out, 'draft.md: none (1 cited id not in this vault)\n');
+});
+
+function packetRepo(t) {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const body = '# Packet source\n\n' + 'A stored page sentence.\n'.repeat(400);
+  const bodyHash = createHash('sha256').update(body).digest('hex').slice(0, 8);
+  put(vault, 'source', '2026-01-01-packet', {
+    source_type: 'article',
+    verifications: [{ date: '2026-01-01', method: 'quote-matched', result: 'confirmed', notes: `00000000 L10@${bodyHash} run-abc123: A stored page sentence.` }],
+  }, body);
+  writeFileSync(join(root, 'docs/d.md'), 'See 2026-01-01-packet.\n');
+  return { root, vault };
+}
+
+test('gate evidence uses the same clock read for the packet manifest', async (t) => {
+  const { root, vault } = packetRepo(t);
+  const result = await gateWithSteppingClock(
+    { _: ['gate', 'evidence', 'docs/d.md'], cwd: root, vault, packet: 'packet', run: 'run-abc123' }, '2027-01-01T23:59:59Z');
+  assert.equal(result.code, 0);
+  const manifest = JSON.parse(readFileSync(join(root, 'packet/.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2027-01-01');
+  assert.equal(result.reads, 1);
+});
+
+test('gate evidence JSON places changed units and packet metadata before the review hash', (t) => {
+  const { root, vault } = packetRepo(t);
+  const result = gateCli(root, vault, 'evidence', 'docs/d.md', '--changed', '--json', '--packet', 'packet', '--run', 'run-abc123');
+  assert.equal(result.code, 0, result.err);
+  const json = JSON.parse(result.out);
+  assert.deepEqual(Object.keys(json), ['entries', 'uncovered', 'changed', 'packet', 'reviewHash']);
+  assert.deepEqual(json.packet, { dir: join(root, 'packet'), entries: 1, excerpted: 1 });
 });
 
 test('missingEvidence leaves its manifest cache empty when the supplied Date is invalid', (t) => {
