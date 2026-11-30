@@ -10,15 +10,39 @@ import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
+import type { VaultRoot } from './resolve.ts';
+import type { ShapedFields } from './validate.ts';
+
+type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'hash'> & {
+  status?: number | undefined;
+  url?: string;
+};
+type FillOptions = {
+  now?: string;
+  byId?: string | undefined;
+  repoRoot?: string;
+  discard?: boolean;
+  contentFile?: string | undefined;
+  replace?: boolean;
+  ackDataEgress?: boolean;
+  allowNetwork?: boolean;
+  fetch?: ((url: string, opts: { checkUrl: ReturnType<typeof sourceBlockCheck> }) => Promise<FillFetchResult>) | undefined;
+};
+type FillResult = { id: unknown } & (
+  { result: 'refused' | 'unreachable'; reason: unknown } |
+  { result: 'discarded' | 'kept' | 'version-floating' | 'no-text' } |
+  { result: 'too-large'; textBytes: number } |
+  { result: 'filled'; textBytes: number; fetchedFrom?: string }
+);
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const FILL_MAX_BYTES = 300000;
-export const FLOATING = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
+export const FILL_MAX_BYTES: 300000 = 300000;
+export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
 const FILE_TYPES = /\.(html?|txt|md)$/i;
-const isFill = v => /^filled(-from-file)?:/.test(`${v.notes || ''}`);
+const isFill = (v: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${v.notes || ''}`);
 
 // The hash an entry carried before the fill that `row` records; a saved-file fill never touched it.
-function hashBefore(data, row) {
+function hashBefore(data: ShapedFields, row: Readonly<Record<string, unknown>>) {
   const was = /^filled: [^,]*, \d+ bytes of text, content_hash was ([^,\s]+)/.exec(`${row.notes}`)?.[1];
   if (was === 'none') delete data.content_hash;
   else if (was) data.content_hash = was;
@@ -26,11 +50,11 @@ function hashBefore(data, row) {
 
 // Page text for a source that holds none (spec 52 points 2, 3, 6 and 7). One result per call;
 // only `filled` and `discarded` change the entry.
-export async function fillSource(vaultPath, id, opts = {}) {
+export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOptions = {}): Promise<FillResult> {
   const clock = new Date();
   buildManifest(vaultPath, clock);
   const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
-  const refused = reason => ({ id, result: 'refused', reason });
+  const refused = (reason: unknown): { id: unknown; result: 'refused'; reason: unknown } => ({ id, result: 'refused', reason });
   // The id comes from the command line and is joined into a path: an entry id and nothing else.
   if (!/^[a-z0-9][a-z0-9-]*$/.test(String(id)) || !existsSync(path)) return refused('not a source entry of this vault');
   const e = readEntry(path);
@@ -39,8 +63,8 @@ export async function fillSource(vaultPath, id, opts = {}) {
   const now = opts.now || clock.toISOString().slice(0, 10);
   const rows = e.data.verifications || [];
   const lastFill = rows.findLast(v => isFill(v) || (typeof v.notes === 'string' && v.notes.startsWith('discarded:')));
-  const row = (method, notes) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
-  const write = (body, added) => {
+  const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
+  const write = (body: string, added: ReturnType<typeof row>) => {
     e.data.verifications = [...rows, added];
     writeEntry(path, e.data, body, fieldOrder(loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
@@ -62,17 +86,17 @@ export async function fillSource(vaultPath, id, opts = {}) {
   if (!opts.ackDataEgress) throw new Error('--fill requires --ack-data-egress (storing source text is a data-egress / copyright surface)');
 
   const blocklist = loadBlocklist(vaultPath);
-  const blocked = url => { const hit = matchBlock(blocklist, url); return hit && refused(blockedSourceMessage(hit)); };
+  const blocked = (url: unknown) => { const hit = matchBlock(blocklist, url); return hit && refused(blockedSourceMessage(hit)); };
   const sourceUrl = e.data.source_url;
   const block = blocked(sourceUrl) || blocked(rawFileUrl(sourceUrl));
   if (block) return block;
 
-  let text, added, fetchedFrom;
+  let text, added, fetchedFrom: string | undefined;
   if (contentFile) {
     if (!FILE_TYPES.test(contentFile)) return refused('--content-file takes a .html, .htm, .txt or .md file');
     const bytes = readFileSync(contentFile);
     text = extractText(bytes, contentFile);
-    added = n => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${n} bytes of text`);
+    added = (n: number) => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${n} bytes of text`);
   } else {
     if (sourceUrl === undefined) return refused('no fetchable source_url');
     let u;
@@ -101,7 +125,7 @@ export async function fillSource(vaultPath, id, opts = {}) {
     }
     text = extractText(r.body, new URL(read).pathname);
     const was = e.data.content_hash || 'none';
-    added = n => { e.data.content_hash = r.hash; return row('refetched-source', `filled: ${now}, ${n} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
+    added = (n: number) => { e.data.content_hash = r.hash; return row('refetched-source', `filled: ${now}, ${n} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
   }
   text = (text ?? '').trim();
   if (text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };

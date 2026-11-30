@@ -13,7 +13,7 @@ import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { prepareEntry } from '../lib/capture-entry.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
-import { fillSource } from '../lib/fill.mjs';
+import { fillSource } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/lib/fill.mjs` becomes `bin/lib/fill.ts`, with types only; its importer, the dependency rows, the tests and two comments name the new path.
 - **Changed (spec 56, stage 6):** `bin/lib/quotes.mjs` becomes `bin/lib/quotes.ts`, with types only; its importer, the dependency rows, the tests and one line of `docs/RELIABILITY.md` name the new path.
 - **Changed (spec 56, stage 6):** `checkQuotes` of `bin/lib/quotes.mjs` reads its quotes list into a constant before its loop, so that the file can be typed; nothing a caller sees changes.
 - **Fixed (finding R-77):** `teach attempt import` no longer skips a quiz attempt because a task attempt of the same second and lesson holds its base id: the quiz attempt is recorded under the next suffix, and a second import of the same file skips it. `docs/REFERENCE.md` and `SECURITY.md` state the rule. **Changed (finding R-77):** `createServer` of `bin/lib/teach.mjs` returns `{ server, stopLabs, killLabs, stopShell, killShell }` and puts nothing on the `http.Server`.

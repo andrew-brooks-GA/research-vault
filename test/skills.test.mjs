@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FLOATING } from '../bin/lib/fill.mjs';
+import { FLOATING } from '../bin/lib/fill.ts';
 import { slugify } from '../bin/lib/ids.ts';
 import { context, extract } from '../scripts/deps.ts';
 import { readFileSync, statSync } from 'node:fs';
@@ -315,7 +315,7 @@ test('the orchestrate script hands the Write step https addresses and no version
     ['https://example.com/a#/main/', 'X', '2.0', 1],
     ['https://example.com?x=1', null, null, 1],
   ]);
-  // The script's word list is a copy of FLOATING in bin/lib/fill.mjs.
+  // The script's word list is a copy of FLOATING in bin/lib/fill.ts.
   const inFill = [...FLOATING];
   const inScript = script.match(/const FLOATING = \/\\\/\(([^)]*)\)/)[1].split('|');
   assert.deepEqual(inScript, inFill);

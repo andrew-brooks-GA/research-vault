@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
-import { fillSource } from '../bin/lib/fill.mjs';
+import { fillSource } from '../bin/lib/fill.ts';
 import { htmlToText, mdToText, extractText } from '../bin/lib/extract.ts';
 import { fetchSource, rawFileUrl } from '../bin/lib/fetchsource.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';

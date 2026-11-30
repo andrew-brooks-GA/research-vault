@@ -25,7 +25,7 @@ const researched = (await parallel(lanes.map(l => () =>
 ))).filter(Boolean).flatMap(r => r.pages)
 // Issue 76: the fetcher is https-only, so an http address with no port and no `user:password@` part is tried in its https form.
 // Issue 74: capture --fill answers version-floating for a version on a floating address, so the version is dropped.
-// The words are FLOATING in bin/lib/fill.mjs.
+// The words are FLOATING in bin/lib/fill.ts.
 const FLOATING = /\/(latest|master|main|stable|current|head|nightly|dev|trunk)(\/|$)/i
 for (const p of researched) {
   p.url = p.url.replace(/^http:\/\/(?=[^/?#:]*([/?#]|$))/i, 'https://')
