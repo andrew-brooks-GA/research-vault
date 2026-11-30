@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -258,4 +258,139 @@ test('extract: a file view outside its repo is not rewritten, a gzip bomb gives 
   for (const s of ['<', '<!--', '<script ', '<pre ', '<p ', '&a']) htmlToText(`<html><p>x</p>${s.repeat(n)}`);
   mdToText('['.repeat(n));
   assert.ok(performance.now() - t0 < 10000, `hostile input took ${Math.round(performance.now() - t0)} ms`);
+});
+
+test('fillSource reads the clock once and uses that day for the row, entry and manifest', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-clock');
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse('2026-04-01T00:00:00.000Z');
+  let reads = 0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  try {
+    await fillSource(dir, id, { ackDataEgress: true, fetch: page() });
+  } finally {
+    globalThis.Date = RealDate;
+  }
+  const { verifications, updated } = entry(dir, id).data;
+  const { generated } = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({ reads, row: verifications.at(-1).date, updated, generated }, {
+    reads: 1, row: '2026-04-01', updated: '2026-04-01', generated: '2026-04-01',
+  });
+});
+
+test('fillSource uses opts.now for the verification row day', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-clock');
+  await fillSource(dir, id, { now: '2001-02-03', ackDataEgress: true, fetch: page() });
+  assert.equal(entry(dir, id).data.verifications.at(-1).date, '2001-02-03');
+});
+
+test('fillSource refuses a missing source_url without fetching or writing', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-missing-url', { source_url: undefined });
+  const before = raw(dir, id);
+  let calls = 0;
+  const fetch = async () => { calls++; return { status: 200, body: PAGE, hash: 'sha256:fixture' }; };
+  const outcome = await fillSource(dir, id, { ...NOW, fetch });
+  assert.deepEqual({ outcome, calls, sameEntry: raw(dir, id) === before, files: readdirSync(dir, { recursive: true }).sort() }, {
+    outcome: { id, result: 'refused', reason: 'no fetchable source_url' }, calls: 0, sameEntry: true,
+    files: ['sources', join('sources', '2026-01-01-missing-url.md')],
+  });
+});
+
+test('fillSource restores the previous hash when discarding a fill with list-valued notes', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-list-notes', {
+    content_hash: 'sha256:current',
+    verifications: [{ date: '2026-01-01', notes: ['filled: 2026-01-01', ' 3 bytes of text', ' content_hash was sha256:old'] }],
+  });
+  await fillSource(dir, id, { discard: true, now: NOW.now });
+  assert.equal(entry(dir, id).data.content_hash, 'sha256:old');
+});
+
+test('fillSource extracts the fetched body when the HTTP status is absent', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-no-status');
+  const result = await fillSource(dir, id, { ...NOW, fetch: async () => ({ status: undefined, body: PAGE, hash: 'sha256:fixture' }) });
+  assert.equal(result.result, 'filled');
+});
+
+test('fillSource returns a plain fetch error record’s message unchanged', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-error-record');
+  const result = await fillSource(dir, id, { ...NOW, fetch: async () => { throw { message: 42 }; } });
+  assert.deepEqual(result, { id, result: 'unreachable', reason: 42 });
+});
+
+const DISCARD_ENTRY = `---
+title: Numeric notes
+type: source
+status: active
+content_hash: "sha256:current"
+verifications:
+`;
+const NUMERIC_ROW = `  - date: 2026-01-01
+    notes: 42
+`;
+
+test('fillSource --discard finds the fill row with numeric notes elsewhere in the history', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = '2026-01-01-numeric-notes';
+  const path = join(dir, 'sources', `${id}.md`);
+  mkdirSync(join(dir, 'sources'));
+  const fillRow = `  - date: 2026-01-02
+    by_type: human
+    by_id: ""
+    method: refetched-source
+    result: inconclusive
+    notes: "filled: 2026-01-02, 26 bytes of text, content_hash was sha256:old"
+`;
+  for (const rows of [NUMERIC_ROW + fillRow, fillRow + NUMERIC_ROW]) {
+    writeFileSync(path, `${DISCARD_ENTRY}${rows}---\n# Numeric notes\n\nText from the filled page.\n`);
+    assert.deepEqual(await fillSource(dir, id, { now: NOW.now, discard: true }), {
+      id: '2026-01-01-numeric-notes', result: 'discarded',
+    });
+    assert.deepEqual(readFileSync(path), Buffer.from(`---
+title: Numeric notes
+type: source
+status: active
+content_hash: "sha256:old"
+verifications:
+${rows}  - date: 2026-06-12
+    by_type: human
+    by_id: ""
+    method: human-spot-check
+    result: inconclusive
+    notes: "discarded: 2026-06-12, the text of the fill of 2026-01-02"
+---
+# Numeric notes
+`));
+  }
+});
+
+test('fillSource --discard refuses numeric notes alone without changing the vault', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = '2026-01-01-numeric-notes';
+  const path = join(dir, 'sources', `${id}.md`);
+  mkdirSync(join(dir, 'sources'));
+  const before = Buffer.from(`${DISCARD_ENTRY}${NUMERIC_ROW}---\n# Numeric notes\n\nText from the filled page.\n`);
+  writeFileSync(path, before);
+  assert.deepEqual(await fillSource(dir, id, { now: NOW.now, discard: true }), {
+    id: '2026-01-01-numeric-notes', result: 'refused', reason: 'no fill wrote this body',
+  });
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), ['sources', join('sources', '2026-01-01-numeric-notes.md')]);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { checkQuotes } from '../bin/lib/quotes.mjs';
@@ -179,4 +179,79 @@ test('verify --quotes context: the lines around a quote are cut at 900 character
   const [r] = await checkQuotes(dir, ID, ['The quoted sentence sits on this line.'], NOW);
   assert.equal(r.found, true);
   assert.equal(r.context, `# ${ID} / The quoted sentence sits on this line. ${'y'.repeat(840)}\u2026`);
+});
+
+test('checkQuotes reads the clock once and uses that day for the row, entry and manifest', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir);
+  const RealDate = globalThis.Date;
+  const start = RealDate.parse('2026-04-01T00:00:00.000Z');
+  let reads = 0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [start + 86400000 * reads++]));
+    }
+  };
+  try {
+    await checkQuotes(dir, ID, ['The page says this whole sentence.'], { fetch: page('The page says this whole sentence.') });
+  } finally {
+    globalThis.Date = RealDate;
+  }
+  const { generated } = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual({ reads, row: matched(dir)[0].date, updated: entry(dir).data.updated, generated }, {
+    reads: 1, row: '2026-04-01', updated: '2026-04-01', generated: '2026-04-01',
+  });
+});
+
+test('checkQuotes uses opts.now for the verification row day', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, BODY);
+  await checkQuotes(dir, ID, ['Repeat me here please.'], { now: '2001-02-03' });
+  assert.equal(matched(dir)[0].date, '2001-02-03');
+});
+
+test('checkQuotes reports a missing source_url without fetching or writing', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', ID, { source_type: 'article' });
+  const path = join(dir, 'sources', `${ID}.md`);
+  const before = readFileSync(path);
+  let calls = 0;
+  const fetch = async () => { calls++; return { status: 200 }; };
+  const out = await checkQuotes(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
+  assert.deepEqual({ out, calls, sameEntry: readFileSync(path).equals(before), files: readdirSync(dir, { recursive: true }).sort() }, {
+    out: [{ found: false, reason: 'no fetchable source_url' }], calls: 0, sameEntry: true,
+    files: ['sources', join('sources', '2026-01-01-page.md')],
+  });
+});
+
+test('checkQuotes recognizes a recorded quote hash at the start of list-valued notes', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', ID, {
+    source_type: 'article',
+    verifications: [{ date: '2026-01-01', method: 'quote-matched', notes: ['5fd947b3', 'previously matched'] }],
+  }, BODY);
+  const [out] = await checkQuotes(dir, ID, ['Repeat me here please.'], NOW);
+  assert.equal(out.rowAdded, false);
+});
+
+test('checkQuotes searches the fetched body when the HTTP status is absent', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir);
+  const [out] = await checkQuotes(dir, ID, ['The page says this whole sentence.'], {
+    ...NOW, fetch: async () => ({ status: undefined, body: Buffer.from('The page says this whole sentence.') }),
+  });
+  assert.equal(out.foundIn, 'page');
+});
+
+test('checkQuotes uses an object’s quote even when its JSON value is a list', async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, BODY);
+  const [out] = await checkQuotes(dir, ID, [{ quote: ['Repeat me here please.'] }], NOW);
+  assert.deepEqual(out.lines, [6, 7, 9]);
 });
