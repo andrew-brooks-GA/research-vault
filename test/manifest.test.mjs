@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildManifest, lastVerified, writeManifest, writeFolderManifest, danglingEdges, matchRows } from '../bin/lib/manifest.ts';
 import { traverse } from '../bin/lib/graph.ts';
-import { captureEntry } from '../bin/commands/capture.mjs';
+import { captureEntry } from '../bin/commands/capture.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 
 const VAULT = fileURLToPath(new URL('./fixtures/vault', import.meta.url));

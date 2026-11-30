@@ -9,7 +9,7 @@ import net from 'node:net';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import nodePath, { dirname, join } from 'node:path';
-import { captureEntry, run, runBatch } from '../bin/commands/capture.mjs';
+import { captureEntry, run, runBatch } from '../bin/commands/capture.ts';
 import { parseArgs } from '../bin/lib/args.ts';
 import { entryReferences, prepareEntry } from '../bin/lib/capture-entry.ts';
 import { makeId } from '../bin/lib/ids.ts';
@@ -925,7 +925,7 @@ function captureFillOutput(t, url) {
   const cwd = dirname(vault);
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const seam = join(cwd, 'capture-fetch.mjs');
-  const commandUrl = new URL('../bin/commands/capture.mjs', import.meta.url).href;
+  const commandUrl = new URL('../bin/commands/capture.ts', import.meta.url).href;
   const content = 'Fetched source text. '.repeat(20);
   writeFileSync(seam, `import { mock } from 'node:test';
 import { run } from ${JSON.stringify(commandUrl)};

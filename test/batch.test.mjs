@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
-import { runBatch, run, ingest } from '../bin/commands/capture.mjs';
+import { runBatch, run, ingest } from '../bin/commands/capture.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';

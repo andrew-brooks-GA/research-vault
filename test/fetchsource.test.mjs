@@ -10,7 +10,7 @@ import { fetchSource, networkAllowed } from '../bin/lib/fetchsource.ts';
 import { BLOCKLIST, sourceBlockCheck } from '../bin/lib/blocklist.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
-import { ingest } from '../bin/commands/capture.mjs';
+import { ingest } from '../bin/commands/capture.ts';
 import { refreshVault } from '../bin/commands/refresh.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { put, testEnv, tmpVault } from './helpers.mjs';

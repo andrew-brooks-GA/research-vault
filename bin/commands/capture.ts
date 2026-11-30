@@ -17,14 +17,40 @@ import { fillSource } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+import type { VaultRoot } from '../lib/resolve.ts';
+
+type CaptureOptions = Parameters<typeof prepareEntry>[1];
+type CaptureContext = NonNullable<Parameters<typeof prepareEntry>[2]>;
+type Prepared = Extract<ReturnType<typeof prepareEntry>, { dedup: null }>;
+type CaptureResult = Pick<Prepared, 'id' | 'path' | 'dedup'> | Extract<ReturnType<typeof prepareEntry>, { dedup: object }>;
+type BatchOptions = {
+  ackDataEgress?: unknown;
+  continue?: unknown;
+  now?: unknown;
+  repoRoot?: string | undefined;
+  clock?: Date | undefined;
+};
+type IngestOptions = BatchOptions & {
+  storeBody?: unknown;
+  allowNetwork?: unknown;
+  fetch?: ((url: string, opts: { checkUrl: ReturnType<typeof sourceBlockCheck> }) =>
+    PromiseLike<{ status?: unknown; body: Buffer; url?: string | undefined }>) | undefined;
+};
+type BatchError = { index: number; error: unknown };
+type BatchResult = {
+  errors: BatchError[];
+  created: Pick<Prepared, 'id' | 'path'>[];
+  skipped: { index: number; id: string; reason: string }[];
+};
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep ordinary diagnostics and URLs longer than the default screen limit in full.
 const DISPLAY_LINE_MAX = 4096;
 
-const errorMessage = e => isRecord(e) ? e.message : undefined;
+const errorMessage = (e: unknown) => isRecord(e) ? e.message : undefined;
 
-export function captureEntry(vaultPath, opts, context = {}) {
+export function captureEntry(vaultPath: VaultRoot, opts: CaptureOptions, context: CaptureContext = {}): CaptureResult {
   const prep = prepareEntry(vaultPath, opts, context);
   if (prep.dedup) return { dedup: prep.dedup };
   const folder = join(vaultPath, prep.folder);
@@ -43,9 +69,9 @@ export function captureEntry(vaultPath, opts, context = {}) {
   return { id: prep.id, path: prep.path, dedup: null };
 }
 
-const csv = v => Array.isArray(v) ? v.join(',') : v;
+const csv = (v: unknown) => Array.isArray(v) ? v.join(',') : v;
 
-function specToOpts(spec, cliOpts) {
+function specToOpts(spec: Readonly<Record<string, unknown>>, cliOpts: BatchOptions): CaptureOptions {
   const { contentFile } = spec;
   let cfBuf = null;
   if (contentFile) {
@@ -67,12 +93,12 @@ function specToOpts(spec, cliOpts) {
 // or a directory of Markdown files, each turned into a source spec for the same validate-then-write
 // loop as a JSON plan. A failed item leaves a hole in `specs` so indexes stay those of the input.
 const NETWORK_OFF = 'network access is off: set RESEARCH_VAULT_ALLOW_NETWORK=1 to ingest a URL list';
-const titleOf = (html, fallback) => (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim() || fallback;
+const titleOf = (html: string, fallback: string) => (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim() || fallback;
 
-function mdSpec(dir, name, storeBody) {
+function mdSpec(dir: string, name: string, storeBody: unknown) {
   const bytes = readFileSync(join(dir, name));
   const text = bytes.toString('utf8');
-  let fm = {};
+  let fm: Record<string, unknown> = {};
   if (text.startsWith('---')) { try { fm = parseFrontmatter(text).data; } catch { /* no frontmatter: the first link and heading */ } }
   const url = fm.source_url || fm.url || /\]\((https?:\/\/[^)\s]+)\)/.exec(text)?.[1];
   if (!url) throw new Error(`no source URL: ${name}`);
@@ -80,19 +106,19 @@ function mdSpec(dir, name, storeBody) {
   return { type: 'source', title, url, contentBytes: bytes, content: text, storeBody, sourceAuthor: fm.author || fm.source_author };
 }
 
-export async function ingest(vaultPath, path, cliOpts = {}) {
-  const specs = [], errors = [];
+export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: IngestOptions = {}): Promise<BatchResult> {
+  const specs: unknown[] = [], errors: BatchError[] = [];
   if (statSync(path).isDirectory()) {
-    readdirSync(path).filter(n => n.endsWith('.md')).sort().forEach((name, index) => {
+    readdirSync(path).filter((n: string) => n.endsWith('.md')).sort().forEach((name: string, index: number) => {
       try { specs[index] = mdSpec(path, name, cliOpts.storeBody); } catch (e) { errors.push({ index, error: errorMessage(e) }); }
     });
   } else {
     const fetch = cliOpts.fetch || (cliOpts.allowNetwork ? fetchSource : null);
     if (!fetch) return { errors: [{ index: -1, error: NETWORK_OFF }], created: [], skipped: [] };
-    const urls = readFileSync(path, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    const urls = readFileSync(path, 'utf8').split('\n').map((l: string) => l.trim()).filter((l: string) => l && !l.startsWith('#'));
     let checkUrl;
     try { checkUrl = sourceBlockCheck(loadBlocklist(vaultPath)); }
-    catch (e) { return { errors: urls.map((_, index) => ({ index, error: errorMessage(e) })), created: [], skipped: [] }; }
+    catch (e) { return { errors: urls.map((_: string, index: number) => ({ index, error: errorMessage(e) })), created: [], skipped: [] }; }
     for (const [index, url] of urls.entries()) {
       try {
         const { status, body, url: read } = await fetch(url, { checkUrl });
@@ -117,8 +143,8 @@ export async function ingest(vaultPath, path, cliOpts = {}) {
   return runSpecs(vaultPath, specs, cliOpts, errors);
 }
 
-export function runBatch(vaultPath, planPath, cliOpts = {}) {
-  let plan;
+export function runBatch(vaultPath: VaultRoot, planPath: string, cliOpts: BatchOptions = {}): BatchResult {
+  let plan: unknown;
   try { plan = parseJson(readFileSync(planPath, 'utf8')); }
   catch (e) { return { errors: [{ index: -1, error: `cannot read plan: ${errorMessage(e)}` }], created: [], skipped: [] }; }
   if (!Array.isArray(plan) || plan.length === 0)
@@ -127,11 +153,11 @@ export function runBatch(vaultPath, planPath, cliOpts = {}) {
 }
 
 // Validate every spec, then write; `cliOpts.continue` writes the specs that validated when others failed.
-function runSpecs(vaultPath, plan, cliOpts, errors = []) {
+function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: BatchOptions, errors: BatchError[] = []): BatchResult {
   const context = cliOpts.clock === undefined ? {} : { now: cliOpts.clock };
   const manifestEntries = buildManifest(vaultPath, context.now).entries;
-  const skipped = [], pending = [];
-  plan.forEach((spec, index) => {
+  const skipped: BatchResult['skipped'] = [], pending: (Prepared & { index: number; spec: Record<string, unknown> })[] = [];
+  plan.forEach((spec: unknown, index: number) => {
     try {
       if (!isRecord(spec)) throw new Error('item must be a JSON object');
       const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), { ...context, manifestEntries, pending });
@@ -183,20 +209,20 @@ function runSpecs(vaultPath, plan, cliOpts, errors = []) {
   return { errors, created, skipped };
 }
 
-function captureDefaults(cwd) {
+function captureDefaults(cwd: string): Record<string, unknown> {
   try {
     const hit = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
     return hit ? (hit.config.defaults || {}) : {};
   } catch (error) {
-    const e = isRecord(error) ? error : {};
+    const e: Record<string, unknown> = isRecord(error) ? error : {};
     const text = `${e.message}`.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
-      .map(line => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
+      .map((line: string) => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
     process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
     return {};
   }
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (Object.hasOwn(args, 'operation-id')) {
     const operationId = textFlag(args, 'operation-id');
     const batch = textFlag(args, 'batch');
@@ -221,7 +247,7 @@ export async function run(args) {
   const fill = batch ? undefined : textFlag(args, 'fill');
   if (fill) {
     // The fill uses its own clock for the verification and manifest.
-    const r = await fillSource(vaultPath, fill, {
+    const r: { id: unknown; result: string; reason?: unknown; fetchedFrom?: string } = await fillSource(vaultPath, fill, {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: textFlag(args, 'content-file'),
       byId: textFlag(args, 'by-id'), allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });

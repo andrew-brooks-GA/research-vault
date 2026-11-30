@@ -24,7 +24,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
     host: () => import('./commands/host.ts'),
     init: () => import('./commands/init.ts'),
     lint: () => import('./commands/lint.ts'),
-    capture: () => import('./commands/capture.mjs'),
+    capture: () => import('./commands/capture.ts'),
     verify: () => import('./commands/verify.ts'),
     search: () => import('./commands/search.ts'),
     related: () => import('./commands/related.ts'),
