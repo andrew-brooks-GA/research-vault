@@ -99,7 +99,8 @@ export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
   const have = new Set(rows.filter(v => v.method === 'quote-matched').map(v => /^[0-9a-f]{8}/.exec(`${v.notes || ''}`)?.[0]));
   const added = [];
   const out = [];
-  for (const item of quotes) {
+  const items = quotes;
+  for (const item of items) {
     const quote = soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
     const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
     const words = quote ? quote.split(' ').length : 0;
