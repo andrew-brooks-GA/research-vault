@@ -2,7 +2,9 @@
 // its own, so a python3 helper (`pty.fork`) holds it: standard input goes to the terminal, the terminal's output to
 // standard output, and lines of `<rows> <cols>` on fd 3 set the window size.
 import { spawn, spawnSync } from 'node:child_process';
+import type { ServerResponse } from 'node:http';
 import { parse, resolve } from 'node:path';
+import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const PYTHON_CWD = parse(fileURLToPath(import.meta.url)).root;
@@ -13,7 +15,7 @@ const PYTHON_CWD = parse(fileURLToPath(import.meta.url)).root;
 // since a background job can hold the terminal open after the shell exits; then it passes on the output left in the
 // terminal and exits. The shell does not get fd 3, so such a job cannot hold the size pipe open either, which would keep
 // Node's 'close' from firing.
-export const HELPER = `
+export const HELPER: string = `
 import os, pty, sys, select, fcntl, termios, struct
 pid, fd = pty.fork()
 if pid == 0:
@@ -69,12 +71,12 @@ os.close(fd)
 if not reaped: os.waitpid(pid, 0)
 `;
 
-export const KEPT_MAX = 256 * 1024;
-export const UNSENT_MAX = 4 * 1024 * 1024;
-export const PENDING_INPUT_MAX = 1024 * 1024;
+export const KEPT_MAX: number = 256 * 1024;
+export const UNSENT_MAX: number = 4 * 1024 * 1024;
+export const PENDING_INPUT_MAX: number = 1024 * 1024;
 
 // CPython reads these during path initialization even in isolated mode.
-function takeLauncherEnv(env) {
+function takeLauncherEnv(env: NodeJS.ProcessEnv): string[] {
   const executable = env.PYTHONEXECUTABLE;
   delete env.PYTHONEXECUTABLE;
   delete env.__PYVENV_LAUNCHER__;
@@ -83,7 +85,7 @@ function takeLauncherEnv(env) {
 
 // Both Python processes start at the file-system root in isolated mode. Only the forked shell enters the workspace.
 // D2's start check: `<python> -I -c "import pty"` exits 0.
-export const ptyAvailable = (python) => {
+export const ptyAvailable = (python: string): boolean => {
   const pythonEnv = { ...process.env };
   takeLauncherEnv(pythonEnv);
   try {
@@ -94,19 +96,29 @@ export const ptyAvailable = (python) => {
   }
 };
 
+type ShellOptions = { shell: readonly string[]; python?: string | undefined; env?: NodeJS.ProcessEnv | undefined };
+
+type ShellTerminal = {
+  stream(res: ServerResponse): void;
+  input(text: string): boolean | 'full';
+  resize(rows: number, cols: number): void;
+  stopShell(): void;
+  killShell(): void;
+};
+
 // The server's one shell. `stream(res)` starts it when none runs, replays the output this shell has made (the last
 // 256 KiB) and sends what comes; when the shell exits every stream ends, and the next `stream` starts a new one, whose
 // replay holds none of the old shell's output. `input` returns false when no shell runs; a
 // size given then is used at the next start. `stopShell` sends SIGHUP to the helper's process group, `killShell`
 // SIGKILL; either closes the terminal, which hangs the shell up. The environment is `env` without names that start with
 // CLAUDE, with TERM=xterm-256color.
-export function shellTerminal(cwd, { shell, python = 'python3', env = process.env }) {
-  let child = null;
-  let shellInput = null;
-  let shellSizePipe = null;
+export function shellTerminal(cwd: string, { shell, python = 'python3', env = process.env }: ShellOptions): ShellTerminal {
+  let child: ReturnType<typeof spawn> | null = null;
+  let shellInput: Writable | null = null;
+  let shellSizePipe: Writable | null = null;
   let kept = Buffer.alloc(0);
-  let size = null;
-  const streams = new Set();
+  let size: string | null = null;
+  const streams = new Set<ServerResponse>();
   const endStreams = () => {
     for (const res of streams) res.end();
     streams.clear();
@@ -114,9 +126,9 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
   const startShell = () => {
     kept = Buffer.alloc(0); // the kept output is this shell's
     const workspace = resolve(cwd);
-    const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
+    const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]: [string, string | undefined]) => !k.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
     const launcherArgs = takeLauncherEnv(pythonEnv);
-    let c;
+    let c: ReturnType<typeof spawn>;
     try {
       c = spawn(python, ['-I', '-c', HELPER, workspace, ...launcherArgs, '--', ...shell], { cwd: PYTHON_CWD, env: pythonEnv, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
     } catch {
@@ -132,7 +144,7 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
     c.on('error', () => {}); // a spawn failure: 'close' follows
     stdin.on('error', () => {});
     sizePipe.on('error', () => {});
-    stdout.on('data', (d) => {
+    stdout.on('data', (d: Buffer) => {
       kept = Buffer.concat([kept, d]);
       if (kept.length > KEPT_MAX) { const tail = kept.subarray(-KEPT_MAX); kept = tail.subarray(tail.indexOf(10) + 1); } // after a newline
       for (const res of streams) {
@@ -151,9 +163,9 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
     });
     sizePipe.write(size ?? '24 80\n'); // a shell no page has sized yet starts at 24 by 80, not 0 by 0
   };
-  const group = (sig) => { if (child?.pid) try { process.kill(-child.pid, sig); } catch { /* gone */ } };
+  const group = (sig: 'SIGHUP' | 'SIGKILL') => { if (child?.pid) try { process.kill(-child.pid, sig); } catch { /* gone */ } };
   return {
-    stream(res) {
+    stream(res: ServerResponse) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.flushHeaders();
       streams.add(res);
@@ -162,13 +174,13 @@ export function shellTerminal(cwd, { shell, python = 'python3', env = process.en
       if (kept.length) res.write(kept);
     },
     // Pending input is bounded by the helper and Node limits, the pipe, and one decoded request body.
-    input(text) {
+    input(text: string) {
       if (!shellInput) return false;
       if (shellInput.writableLength >= PENDING_INPUT_MAX) return 'full';
       shellInput.write(Buffer.from(text));
       return true;
     },
-    resize(rows, cols) { size = `${rows} ${cols}\n`; shellSizePipe?.write(size); },
+    resize(rows: number, cols: number) { size = `${rows} ${cols}\n`; shellSizePipe?.write(size); },
     stopShell: () => group('SIGHUP'),
     killShell: () => group('SIGKILL'),
   };

@@ -4,7 +4,7 @@ import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HELPER, ptyAvailable, shellTerminal } from '../bin/lib/terminal.mjs';
+import { HELPER, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
 import { testEnv } from './helpers.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));

@@ -12,7 +12,7 @@ import { request } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
 import { createServer } from '../bin/lib/teach.mjs';
-import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.mjs';
+import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
 import { inputQueue, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
@@ -431,7 +431,7 @@ test('past 256 KiB of output, a new stream replays at most 262144 bytes, startin
   const replay = await openStream(port, cookie);
   await waitFor(replay, shellOutput(/seq-done\r\n.*\$ $/));
   assert.ok(Buffer.byteLength(replay.text) <= 262144, String(Buffer.byteLength(replay.text)));
-  // terminal.mjs keeps a byte suffix trimmed after LF, independent of CRLF
+  // terminal.ts keeps a byte suffix trimmed after LF, independent of CRLF
   // rendering by the pty. Compare the actual output, not a presumed line shape.
   const output = Buffer.from(s.text), tail = Buffer.from(replay.text);
   const offset = output.length - tail.length;
@@ -485,7 +485,7 @@ test('both Python starts refuse the workspace directory and launcher variables',
   const dir = tempDir('rv-term-python-');
   const entry = join(dir, 'check.mjs');
   writeFileSync(entry, "import assert from 'node:assert/strict';\n" +
-    "import { ptyAvailable } from " + JSON.stringify(new URL('../bin/lib/terminal.mjs', import.meta.url).href) + ";\n" +
+    "import { ptyAvailable } from " + JSON.stringify(new URL('../bin/lib/terminal.ts', import.meta.url).href) + ";\n" +
     "assert.equal(ptyAvailable('python3'), true);\n");
   writeFileSync(join(dir, 'python3'), '#!/bin/sh\n' +
     'printf "%s\\000" "$(pwd -P)" "${PYTHONEXECUTABLE+PYTHONEXECUTABLE=$PYTHONEXECUTABLE}" "${__PYVENV_LAUNCHER__+__PYVENV_LAUNCHER__=$__PYVENV_LAUNCHER__}" "$@" > "$RV_TERM_PYTHON_START"\n',
@@ -522,7 +522,7 @@ test('the probe refuses Python environment settings when called from a workspace
   const ws = workspace();
   const entry = join(tempDir('rv-term-probe-'), 'check.mjs');
   writeFileSync(entry, "import assert from 'node:assert/strict';\n" +
-    "import { ptyAvailable } from " + JSON.stringify(new URL('../bin/lib/terminal.mjs', import.meta.url).href) + ";\n" +
+    "import { ptyAvailable } from " + JSON.stringify(new URL('../bin/lib/terminal.ts', import.meta.url).href) + ";\n" +
     "assert.equal(ptyAvailable('python3'), true);\n");
   for (const overrides of [{}, { PYTHONHOME: join(ws, 'absent-home'), PYTHONPATH: ws, PYTHONSTARTUP: join(ws, 'absent-startup.py') }]) {
     const result = spawnSync(process.execPath, [entry], { cwd: ws, env: testEnv(overrides), encoding: 'utf8', timeout: 8000 });

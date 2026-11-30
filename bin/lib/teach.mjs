@@ -18,7 +18,7 @@ import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProj
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand, brandUrl } from './brand.ts';
-import { shellTerminal } from './terminal.mjs';
+import { shellTerminal } from './terminal.ts';
 import { screenText } from './screen.ts';
 import { escapeHtml, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
