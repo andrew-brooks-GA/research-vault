@@ -508,6 +508,146 @@ test('lint parse diagnostic prints the entry path once', t => {
   assert.equal(line.split(badId + '.md').length - 1, 1, line);
 });
 
+for (const [description, control, shown] of [
+  ['a line feed', '\n', ' '],
+  ['a carriage return', '\r', ' '],
+  ['a Unicode line separator', '\u2028', ' '],
+  ['a right-to-left override', '\u202e', ''],
+]) {
+  test('lint screens ' + description + ' in finding and warning paths and keeps it in JSON', t => {
+    const vault = tmpVault();
+    t.after(() => rmSync(vault, { recursive: true, force: true }));
+    const id = '2026-01-01-bad' + control + 'PARSE  forged';
+    put(vault, 'source', id, { title: 'Example', source_type: 'docs', source_url: 'broken', volatility: 'fast' });
+    const file = join(vault, 'sources', id + '.md');
+    const display = join(vault, 'sources', '2026-01-01-bad' + shown + 'PARSE forged.md');
+    const output = invoke(vault, ['lint']);
+    const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
+    assert.equal(output.status, 1);
+    assert.equal(output.stdout, 'URL_INVALID  ' + display + ': source_url is not a valid URL: broken\n' +
+      'warning WARN_MISSING_VERSION  ' + display + ': fast docs source without subject.version\n');
+    assert.equal(output.stdout.split('\n').length - 1, report.violations.length + report.warnings.length);
+    assert.deepEqual(report.violations.map(v => v.file), [file]);
+    assert.deepEqual(report.warnings.map(w => w.file), [file]);
+  });
+}
+
+test('lint prints a blocklist parser message containing line feeds on one line', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const file = join(vault, BLOCKLIST);
+  mkdirSync(join(vault, 'meta'));
+  writeFileSync(file, '[\nNOPE\n]');
+  const output = invoke(vault, ['lint']);
+  const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
+  assert.equal(output.status, 1);
+  assert.equal(output.stdout, 'BLOCKLIST_INVALID  ' + file +
+    ': invalid meta/source-blocklist.json: Unexpected token \'N\', "[ NOPE ]" is not valid JSON\n');
+  assert.match(report.violations[0].msg, /\[\nNOPE\n\]/);
+  assert.equal(output.stdout.split('\n').length - 1, report.violations.length + report.warnings.length);
+});
+
+test('lint prints the full screened warning message when it exceeds 300 characters', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const url = 'https://example.org/' + 'x'.repeat(270);
+  const id = put(vault, 'source', '2026-01-01-blocked', { source_type: 'article', source_url: url });
+  const file = join(vault, 'sources', id + '.md');
+  writeBlocklist(vault, [{ pattern: url, scope: 'url', reason: '\u202e' }]);
+  const output = invoke(vault, ['lint']);
+  assert.equal(output.status, 0);
+  assert.equal(output.stdout, 'lint: clean\nwarning WARN_SOURCE_BLOCKED  ' + file +
+    ': source_url matches the blocklist: ' + url + ' (url):\n');
+});
+
+test('lint prints the full warning path when it exceeds 300 code points', t => {
+  const root = tmpVault();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'a'.repeat(150), 'b'.repeat(150));
+  const id = put(vault, 'source', '2026-01-01-docs', { source_type: 'docs', source_url: 'https://example.org/docs', volatility: 'fast' });
+  const file = join(vault, 'sources', id + '.md');
+  assert.equal(invoke(vault, ['lint']).stdout, 'lint: clean\nwarning WARN_MISSING_VERSION  ' + file +
+    ': fast docs source without subject.version\n');
+});
+
+test('lint caps the displayed warning message at 4096 code points and keeps it whole in JSON', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const key = 'x'.repeat(4000);
+  const value = "'\u{1f600}" + 'y'.repeat(220) + "'";
+  const id = put(vault, 'source', '2026-01-01-quoted', { source_type: 'article', source_url: 'https://example.org/quoted', [key]: value });
+  const file = join(vault, 'sources', id + '.md');
+  const prefix = 'warning WARN_QUOTE_ARTIFACT  ' + file + ': ';
+  const line = invoke(vault, ['lint']).stdout.split('\n').find(line => line.startsWith(prefix));
+  assert.ok(line);
+  const message = [...line.slice(prefix.length)];
+  assert.equal(message.length, 4096);
+  assert.equal(message.at(-1), '\u2026');
+  const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
+  assert.equal(report.warnings.find(w => w.code === 'WARN_QUOTE_ARTIFACT')?.msg,
+    key + ' value is itself wrapped in quotes (' + value + '); run lint --fix to unwrap');
+});
+
+test('lint prints an ordinary finding byte for byte even when its path exceeds 300 characters', t => {
+  const root = tmpVault();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'a'.repeat(150), 'b'.repeat(150));
+  const file = join(vault, 'sources', 'broken.md');
+  mkdirSync(join(vault, 'sources'), { recursive: true });
+  writeFileSync(file, 'broken\n');
+  assert.equal(invoke(vault, ['lint']).stdout, 'PARSE  ' + file + ': missing or malformed frontmatter\n');
+});
+
+test('lint caps the displayed finding path at 4096 code points', t => {
+  const root = tmpVault();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let vault = join(root, '\u{1f600}');
+  mkdirSync(vault);
+  // Leave room for the walk's longest type folder. On systems with a shorter path limit,
+  // use the deepest reachable vault and still check that its displayed path is complete.
+  for (let width = 200; width > 0 && [...vault].length < 3870;) {
+    const next = join(vault, 'd'.repeat(Math.min(width, 3870 - [...vault].length - 1)));
+    if (next === vault) break;
+    try {
+      mkdirSync(join(next, 'experiments'), { recursive: true });
+      vault = next;
+    } catch (error) {
+      if (error.code !== 'ENAMETOOLONG') throw error;
+      width = Math.floor(width / 2);
+    }
+  }
+  const folder = join(vault, 'sources');
+  mkdirSync(folder);
+  const name = 'x'.repeat(230) + '.md';
+  const file = join(folder, name);
+  const cwd = process.cwd();
+  // The walk can list a name even if the absolute filename exceeds the OS lookup limit.
+  const inFolder = action => {
+    process.chdir(folder);
+    try { action(); } finally { process.chdir(cwd); }
+  };
+  inFolder(() => writeFileSync(name, 'broken\n'));
+  try {
+    const output = invoke(vault, ['lint']);
+    const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
+    const chars = [...file];
+    const display = chars.length > 4096 ? chars.slice(0, 4095).join('') + '\u2026' : file;
+    assert.equal(output.status, 1);
+    assert.ok(output.stdout.startsWith('PARSE  ' + display + ': '));
+    assert.deepEqual(report.violations.map(v => v.file), [file]);
+  } finally {
+    inFolder(() => rmSync(name));
+  }
+});
+
+test('lint caps the displayed finding message at 4096 code points', t => {
+  const { vault, path } = damagedVault(t);
+  const prefix = 'unparseable frontmatter line: ';
+  const shown = 'x'.repeat(4094 - prefix.length) + '\u{1f600}';
+  writeFileSync(path, '---\n' + shown + 'xy\n---\n');
+  assert.equal(invoke(vault, ['lint']).stdout, 'PARSE  ' + path + ': ' + prefix + shown + '\u2026\n');
+});
+
 test('entry directory is reported by lint and skipped by fix without writes', t => {
   const { vault, path } = damagedVault(t);
   rmSync(path);

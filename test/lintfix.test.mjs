@@ -9,6 +9,42 @@ import { fixVault } from '../bin/lib/lintrules.ts';
 import { run } from '../bin/commands/lint.mjs';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 
+function runWithHeldDate(vault) {
+  const OriginalDate = Date;
+  let constructions = 0;
+  globalThis.Date = new Proxy(OriginalDate, {
+    construct(Date, args) {
+      constructions++;
+      return args.length ? new Date(...args) : new Date('2020-01-02T00:00:00Z');
+    },
+  });
+  try {
+    return { result: run({ _: ['lint'], vault }), constructions };
+  } finally {
+    globalThis.Date = OriginalDate;
+  }
+}
+
+test('lint run reads the clock once and forwards the held date to the manifest', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const { result, constructions } = runWithHeldDate(vault);
+  assert.equal(await result, 0);
+  assert.equal(constructions, 1);
+  const manifest = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
+  assert.equal(manifest.generated, '2020-01-02');
+});
+
+test('lint run reads the clock once even when a parse finding skips the manifest', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-broken');
+  writeFileSync(join(vault, 'sources', id + '.md'), 'broken\n');
+  const { result, constructions } = runWithHeldDate(vault);
+  assert.equal(await result, 1);
+  assert.equal(constructions, 1);
+});
+
 test('--fix strips BOM and CRLF and re-serializes canonically', () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-')), 'v');
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });

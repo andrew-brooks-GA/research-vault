@@ -2,12 +2,20 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lintAndReport, fixVault } from '../lib/lintrules.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
+import { screenText } from '../lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Use a larger limit than the screen default so ordinary paths and messages print in full.
+const FINDING_TEXT_MAX = 4096;
 
 export { lintAndReport };
 
+function findingLine(code, file, msg) {
+  return `${code}  ${file}: ${msg}\n`;
+}
+
 export async function run(args) {
+  const now = new Date();
   const resolved = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolved.path;
   if (args.fix) {
@@ -16,13 +24,13 @@ export async function run(args) {
     const { fixed } = fixVault(vaultPath, REPO_ROOT, { topics: args.topics === true });
     if (!args.json) process.stdout.write(`fixed ${fixed} file(s)\n`);
   }
-  const { violations, warnings } = lintAndReport(vaultPath, { check: !!args.check });
+  const { violations, warnings } = lintAndReport(vaultPath, { check: !!args.check, now });
   if (args.json) {
     process.stdout.write(JSON.stringify({ violations, warnings }, null, 2) + '\n');
   } else {
     if (violations.length === 0) process.stdout.write('lint: clean\n');
-    else for (const v of violations) process.stdout.write(`${v.code}  ${v.file}: ${v.msg}\n`);
-    for (const w of warnings) process.stdout.write(`warning ${w.code}  ${w.file}: ${w.msg}\n`);
+    else for (const v of violations) process.stdout.write(findingLine(screenText(v.code), screenText(v.file, FINDING_TEXT_MAX), screenText(v.msg, FINDING_TEXT_MAX)));
+    for (const w of warnings) process.stdout.write(`warning ${findingLine(screenText(w.code), screenText(w.file, FINDING_TEXT_MAX), screenText(w.msg, FINDING_TEXT_MAX))}`);
   }
   return violations.length ? 1 : 0;
 }
