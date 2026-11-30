@@ -16,12 +16,60 @@ test('CLI prints usage and exits 0 with no args', () => {
   assert.match(out, /init\|lint\|capture\|verify\|search\|related\|manifest/);
 });
 
+const usageText = 'research-vault <command> [options]\n' +
+  'commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust\n';
+
+test('the CLI prints usage on stdout and exits 0 with an empty argument list', (t) => {
+  const cwd = tmpVault('rv-no-command-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const r = spawnSync(process.execPath, [CLI], { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(r.error);
+  assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 0, stdout: usageText, stderr: '' });
+});
+
+for (const [name, line] of [
+  ['constructor', 'unknown command: constructor\n'],
+  ['toString', 'unknown command: toString\n'],
+  ['__proto__', 'unknown command: __proto__\n'],
+]) {
+  test(`the CLI refuses ${name} as an unknown command and exits 1`, (t) => {
+    const cwd = tmpVault('rv-unknown-command-');
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const r = spawnSync(process.execPath, [CLI, name], { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(r.error);
+    assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 1, stdout: '', stderr: line + usageText });
+    assert.deepEqual(readdirSync(cwd), []);
+  });
+}
+
 test('CLI does not truncate large piped stdout (process.exit after write)', () => {
   const dir = tmpVault('rv-pipe-');
   for (let i = 0; i < 400; i++) put(dir, 'source', `2026-01-01-s${i}`, { source_type: 'article', source_url: `https://example.com/${i}` });
   const out = execFileSync(process.execPath, [CLI, 'manifest', '--vault', dir], { env: testEnv(), maxBuffer: 1 << 26 });
   assert.ok(out.length > 65536, `expected > 64 KB, got ${out.length}`);
   assert.doesNotThrow(() => JSON.parse(out.toString()));
+});
+
+test('the CLI escapes non-ASCII and control code points when its error screen cannot load', (t) => {
+  const cwd = tmpVault('rv-error-fallback-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const preload = join(cwd, 'no-error-screen.mjs');
+  writeFileSync(preload, `import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL === ${JSON.stringify(pathToFileURL(CLI).href)} && specifier === './lib/screen.ts') {
+    throw new Error('error screen unavailable');
+  }
+  return next(specifier, context);
+} });
+`);
+  const r = spawnSync(process.execPath, [
+    '--import', pathToFileURL(preload).href, CLI, 'capture', '--vault', cwd, '--type', 'bad\n\x1bé😀', '--title', 'x',
+  ], { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(r.error);
+  assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, {
+    status: 2, stdout: '', stderr: 'error: invalid type: bad\\u{a}\\u{1b}\\u{e9}\\u{1f600}\n',
+  });
+  assert.deepEqual(readdirSync(cwd), ['no-error-screen.mjs']);
 });
 
 function referenceRows() {
