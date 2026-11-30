@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { embedTexts, cosine, readIndex, INDEX } from '../bin/lib/embed.ts';
 import { EMBEDDING_INDEX_INVALID, EMBEDDING_MAX_BYTES, EMBEDDING_TIMEOUT_MS } from '../bin/lib/embed.ts';
 import { embeddingGate } from '../bin/lib/embed.ts';
-import { run as embedRun } from '../bin/commands/embed.mjs';
+import { run as embedRun } from '../bin/commands/embed.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { REPO_ROOT, testEnv, tmpVault, put } from './helpers.mjs';
@@ -781,7 +781,7 @@ test('embed propagates an unmarked error without reporting a refusal or creating
   t.after(() => rmSync(vault, { recursive: true, force: true }));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   put(vault, 'source', '2026-01-01-error', { source_type: 'article', source_url: 'https://example.org/error' });
-  const command = new URL('../bin/commands/embed.mjs', import.meta.url).href;
+  const command = new URL('../bin/commands/embed.ts', import.meta.url).href;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { run } from ${JSON.stringify(command)};

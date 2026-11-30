@@ -31,7 +31,7 @@ const commands = {
   check: () => import('./commands/check.mjs'),
   gate: () => import('./commands/gate.mjs'),
   teach: () => import('./commands/teach.mjs'),
-  embed: () => import('./commands/embed.mjs'),
+  embed: () => import('./commands/embed.ts'),
 };
 if (!commands[cmd]) { process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`); process.exit(1); }
 // R-23: an unknown option, or an option with no value, exits 2 before the command runs, unless it asks for help.

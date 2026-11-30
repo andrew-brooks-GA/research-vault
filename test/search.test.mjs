@@ -13,7 +13,7 @@ import { buildManifest } from '../bin/lib/manifest.ts';
 import { relatedTo } from '../bin/commands/related.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.ts';
-import { run as embedRun } from '../bin/commands/embed.mjs';
+import { run as embedRun } from '../bin/commands/embed.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
