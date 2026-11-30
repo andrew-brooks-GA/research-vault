@@ -12,6 +12,7 @@ import { javascriptFiles } from './launcher-paths.mjs';
 const floorModule = 'bin/lib/node-floor.mjs';
 const codexLauncher = 'hooks/codex.mjs';
 const preWebLauncher = 'hooks/pre-web.mjs';
+const postToolUseLauncher = 'hooks/post-tool-use.mjs';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 
@@ -315,8 +316,58 @@ test('the pre-web launcher under node_modules refuses before it loads TypeScript
   assert.deepEqual(cacheListings(), before);
 });
 
+function postToolUseProcess(t) {
+  return hookProcess(t, 'post-tool-use', [], temp => {
+    const vault = join(temp, 'vault');
+    const id = put(vault, 'note', '2026-01-01-launcher');
+    const entry = join(vault, 'notes', `${id}.md`);
+    writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+    const file = join(vault, 'README.md');
+    writeFileSync(file, '# Vault\n');
+    return {
+      event: { cwd: temp, tool_name: 'Edit', tool_input: { file_path: file } },
+      env: { RESEARCH_VAULT_PATH: vault },
+    };
+  });
+}
+
+const postToolUseContext = {
+  status: 0,
+  stdout: '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it"}}\n',
+  stderr: '',
+};
+
+test('the PostToolUse launcher persists a private compile cache when cache writes are enabled', (t) => {
+  const { run, cacheRoot } = postToolUseProcess(t);
+  assert.deepEqual(run(join(REPO_ROOT, postToolUseLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), postToolUseContext);
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
+  assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test('the PostToolUse launcher leaves cache and home listings unchanged under testEnv', (t) => {
+  const { run, cacheListings } = postToolUseProcess(t);
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, postToolUseLauncher)), postToolUseContext);
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the PostToolUse launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = postToolUseProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, postToolUseLauncher);
+  const before = cacheListings();
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
+  });
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
+  assert.deepEqual(cacheListings(), before);
+});
+
 // Guard hook launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [codexLauncher, preWebLauncher]) {
+for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');

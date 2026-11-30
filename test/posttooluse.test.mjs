@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readUsage } from '../bin/lib/usagelog.ts';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv, testHome, noNetworkArgs } from './helpers.mjs';
-import { citationWarnings } from '../hooks/post-tool-use.mjs';
+import { citationWarnings } from '../hooks/post-tool-use.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'post-tool-use.mjs');
 const NOW = '2026-07-20';

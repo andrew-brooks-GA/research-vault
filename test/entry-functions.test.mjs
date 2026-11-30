@@ -43,7 +43,7 @@ const cases = [
       event: { cwd, tool_name: 'Write', tool_input: { file_path: draft } },
       stdout: contextLine('PostToolUse', 'research-vault: UNCOVERED https://example.com/entry-point in draft.md\ncapture it (or verify the entry) before the claims gate.'),
     };
-  }],
+  }, 'hooks/post-tool-use.ts'],
   ['hooks/stop-gate.mjs', (root) => {
     const { project } = gatedDraft(root);
     return {
