@@ -266,7 +266,7 @@ test('Codex generation keeps shared Claude sources byte-identical and pins custo
 
  test('failed exclusive temp creation preserves the unowned file and rolls back the install', t => {
   const root = project(t);
-  const p = join(root, '.research-vault-host/codex/package/bin/commands/advise.mjs');
+  const p = join(root, '.research-vault-host/codex/package/bin/commands/advise.ts');
   mkdirSync(join(p, '..'), { recursive: true });
   const temp = `${p}.rv-install-${process.pid}`;
   writeFileSync(temp, 'user-owned sentinel');

@@ -9,7 +9,7 @@ import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { lintAndReport } from '../bin/commands/lint.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
-import { run as adviseRun } from '../bin/commands/advise.mjs';
+import { run as adviseRun } from '../bin/commands/advise.ts';
 import { listStale } from '../bin/lib/stale.ts';
 import { applyVerification } from '../bin/commands/verify.mjs';
 import { appendUsage, USAGE_LOG } from '../bin/lib/usagelog.ts';
