@@ -63,6 +63,18 @@ const post = (port, route, body, { cookie, origin = `http://127.0.0.1:${port}`, 
 });
 const openCookie = async (port, t) => (await req(port, { path: `/labs/open?t=${t}` })).headers['set-cookie']?.[0]?.split(';')[0];
 
+for (const [kind, body] of [['a number', '3'], ['text', '"echo untouched"']]) {
+  test(`POST /term/input rejects ${kind} and leaves the shell stopped`, { timeout: 5000 }, async () => {
+    const token = newT();
+    const { port } = await start(workspace(), { terminal: true, t: token });
+    const cookie = await openCookie(port, token);
+    const { status, text } = await post(port, 'input', body, { cookie });
+    assert.deepEqual([status, text], [400, 'body must be {"data": "<text>"}\n']);
+    const probe = await post(port, 'input', { data: 'echo probe\n' }, { cookie });
+    assert.deepEqual([probe.status, probe.text], [409, 'terminal not running\n']);
+  });
+}
+
 // A streamed GET /term/stream: `s.text` grows as output comes; `s.ended` once the server ends it.
 function openStream(port, cookie) {
   return new Promise((resolve) => {

@@ -79,6 +79,41 @@ const json = (port, body, headers = {}) => req(port, {
   headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json', ...headers },
 });
 
+for (const [kind, body] of [['null', 'null'], ['a number', '3'], ['a list', '[]'], ['text', '"try"']]) {
+  test(`POST /attempt rejects ${kind} with its body-shape message and leaves attempts unchanged`, { timeout: 5000 }, async (t) => {
+    const ws = realpathSync(copyFixture());
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const { server, port } = await start(ws);
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const dir = join(ws, 'attempts');
+    const snapshot = () => readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name))]);
+    const before = snapshot();
+    const { status, text } = await json(port, body);
+    assert.deepEqual([status, text], [400, 'body must be {"lesson": "<id>", "answers": [integers]}\n']);
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
+for (const [kind, body, lines] of [
+  ['malformed JSON', '{', ['file: not JSON']],
+  ...[['null', 'null'], ['a number', '3'], ['a list', '[]'], ['text', '"try"']].map(([kind, body]) => [kind, body, [
+    'file: keys must be exactly format, version, workspace, attempts',
+    'file: format undefined is not "research-vault-attempts"',
+    'file: version undefined is not 1',
+    'file: workspace undefined is not this workspace\'s "learn-ws"',
+    'file: attempts is not a non-empty array',
+  ]]),
+]) {
+  test(`importAttempts reports ${kind} without creating an attempts directory`, (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-import-')));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const ws = join(dir, 'learn-ws');
+    mkdirSync(ws);
+    assert.deepEqual(importAttempts(ws, body, { schema: SCHEMA, now: NOW }), { code: 1, lines });
+    assert.deepEqual(readdirSync(ws), []);
+  });
+}
+
 test('serves a lesson and the glossary; returns 404 for NOTES.md, a record, an attempt and ../ escape', async () => {
   const ws = copyFixture();
   // Every refused path exists on disk, so a 404 means refused, not missing.

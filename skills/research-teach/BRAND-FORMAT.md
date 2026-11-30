@@ -63,7 +63,7 @@ Without `dividers`, there is no divider page and `/dividers/<k>.html` is 404.
 
 ## An invalid brand
 
-`teach serve` prints one line at start and serves every page without the brand. A containment failure in `brand.json` or its tokens file makes the brand invalid. `teach export` checks containment first: a walk that finds a path outside its allowed location or one it cannot resolve prints `unservable "<path>"` on stdout and refuses the copy with exit 1 before brand validation; this includes `brand/` resolving away from its own place. When containment checks pass and the brand is invalid, export prints one brand diagnostic, writes nothing and exits 1.
+`teach serve` prints one line at start and serves every page without the brand. A containment failure in `brand.json` or its tokens file makes the brand invalid. `teach export` checks containment first: a walk that finds a path outside its allowed location or one it cannot resolve prints `unservable "<path>"` on stdout and refuses the copy with exit 1 before brand validation; this includes `brand/` resolving away from its own place. When containment checks pass, export can read its input files and the brand is invalid, export prints one brand diagnostic, writes nothing and exits 1.
 
 ## Lint
 

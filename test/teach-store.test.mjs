@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, utimesSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, utimesSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import {
   ATTEMPT_ID_RE, LESSON_ID_RE, RECORD_ID_RE, STORED_DERIVED,
   validateEntry, nextRecordId, attemptId, writeRecord, supersedeRecord, readQuiz,
   writeAttempt, teachIndex, fixRecordFrontmatter, lessonIndex, indexHtml, missionPrefs, taskSummary,
+  progress,
 } from '../bin/lib/teach.mjs';
 import { footnoteCitations } from '../bin/lib/teach.mjs';
 
@@ -36,6 +37,43 @@ function lesson(dir, id, items, title = 'Lesson title') {
 }
 
 const item = (correct, record) => ({ q: 'q', options: ['a', 'b', 'c'], correct, why: ['1', '2', '3'], ...(record ? { record } : {}) });
+
+test('validateEntry uses a list type as a property key for required fields', () => {
+  const findings = validateEntry({ type: ['learning-record'], kind: 'understanding' }, schema);
+  assert.deepEqual(findings, [
+    { code: 'MISSING_REQUIRED', message: 'missing required field: title' },
+    { code: 'MISSING_REQUIRED', message: 'missing required field: date' },
+    { code: 'MISSING_REQUIRED', message: 'missing required field: status' },
+    { code: 'ENUM_TYPE', message: 'unknown type: learning-record' },
+  ]);
+});
+
+for (const [label, correct, expected] of [
+  ['matches a skipped answer to a missing correct value', undefined, { score: 1, total: 1, wrong: [] }],
+  ['counts a skipped answer as wrong for an authored negative correct value', -1, { score: 0, total: 1, wrong: [0] }],
+]) {
+  test(`writeAttempt ${label}`, (t) => {
+    const dir = realpathSync(ws());
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    lesson(dir, '0001-one', [item(correct, '0001-first')]);
+    const { score, total, wrong } = writeAttempt(dir, { lesson: '0001-one', answers: Array(1), now: NOW }, schema);
+    assert.deepEqual({ score, total, wrong }, expected);
+  });
+}
+
+test('teachIndex uses the stored wrong length in an unvalidated last-attempt score', (t) => {
+  const dir = realpathSync(ws());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'learning-records'));
+  mkdirSync(join(dir, 'attempts'));
+  writeFileSync(join(dir, 'learning-records', '0001-one.md'), '---\nstatus: active\n---\n');
+  const attempt = join(dir, 'attempts', 'a-20261026-123456-0001.md');
+  for (const [wrong, score] of [['miss', 1], ['2', 5], ['true', 5], ['[0, 1]', 3],
+    ['\n  length: "3"', 2], ['\n  length: [4]', 1], ['\n  length: true', 4], ['', 5]]) {
+    writeFileSync(attempt, `---\nrecords: [0001-one]\ntotal: "5"${wrong ? `\nwrong: ${wrong}` : ''}\n---\n`);
+    assert.equal(teachIndex(dir, { now: NOW }).records[0].lastAttempt.score, score, wrong);
+  }
+});
 
 test('loadTeachSchema returns field lists and taxonomy', () => {
   assert.deepEqual(schema.common, ['title', 'type', 'date']);
@@ -405,6 +443,41 @@ test('teachIndex orders same-second attempts by numeric suffix', () => {
   console.log(`attempt order: ${ix.attempts.map((a) => a.id).join(', ')}`);
   assert.deepEqual(ix.attempts.map((a) => a.id), ['a-20261026-123456-0001', 'a-20261026-123456-0001-2', 'a-20261026-123456-0001-10']);
   assert.equal(ix.records[0].lastAttempt.id, 'a-20261026-123456-0001-10');
+});
+
+test('teachIndex and progress use the attempt filename when frontmatter says id: bad', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  lesson(dir, '0001-x', [item(0)]);
+  mkdirSync(join(dir, 'attempts'));
+  writeFileSync(join(dir, 'attempts', 'a-20261026-123456-0001.md'),
+    '---\ntype: attempt\nid: bad\ndate: 2026-10-26\nlesson: 0001-x\ntotal: 1\nwrong: [0]\nrecords: []\n---\n');
+  writeFileSync(join(dir, 'attempts', 'a-20261026-123456-0001-2.md'),
+    '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-x\ntotal: 1\nwrong: []\nrecords: []\n---\n');
+  const rows = teachIndex(dir, { now: NOW }).attempts;
+  assert.deepEqual(rows, [
+    { id: 'a-20261026-123456-0001', type: 'attempt', date: '2026-10-26', lesson: '0001-x', total: 1, wrong: [0], records: [] },
+    { id: 'a-20261026-123456-0001-2', type: 'attempt', date: '2026-10-26', lesson: '0001-x', total: 1, wrong: [], records: [] },
+  ]);
+  assert.equal(Object.keys(rows[0])[0], 'id');
+  assert.deepEqual(progress(dir, { now: NOW }).lessons[0].attempts, [
+    { id: 'a-20261026-123456-0001', date: '2026-10-26', score: 0, total: 1, wrong: [0] },
+    { id: 'a-20261026-123456-0001-2', date: '2026-10-26', score: 1, total: 1, wrong: [] },
+  ]);
+});
+
+test('teachIndex uses the record filename when frontmatter has a different id', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'learning-records'));
+  writeFileSync(join(dir, 'learning-records', '0001-note.md'),
+    '---\ntype: learning-record\nid: bad\ntitle: Note\ndate: 2026-10-26\nstatus: active\nkind: understanding\n---\n');
+  const rows = teachIndex(dir, { now: NOW }).records;
+  assert.deepEqual(rows, [{
+    id: '0001-note', type: 'learning-record', title: 'Note', date: '2026-10-26', status: 'active', kind: 'understanding',
+    evidence: [], lastAttempt: null, reviewDue: false, reviewFailed: false, answered: false,
+  }]);
+  assert.equal(Object.keys(rows[0])[0], 'id');
 });
 
 test('footnoteCitations numbers citations by their position in the sources list, titles them, and rewrites the sources block', () => {

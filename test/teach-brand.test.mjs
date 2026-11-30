@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +74,17 @@ async function served(ws, paths = HTML_PATHS, { raw = false } = {}) {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 const exported = (repo) => exportWorkspace(join(repo.repo, 'learn-ws'), { vaultPath: repo.vault, entries: buildManifest(repo.vault).entries, env: {} });
+
+test('exportWorkspace uses the supplied year in the brand copyright on the index page', (t) => {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-export-year-')));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  setBrand(ws, { footer: { copyright: 'Copyright {year}' } });
+  const result = exportWorkspace(ws, { vaultPath: ws, entries: [], env: {}, now: new Date('1997-06-01T12:00:00Z') });
+  assert.equal(result.code, 0);
+  assert.equal(result.files.get('index.html').match(/<footer[^>]*>.*?<\/footer>/)?.[0],
+    '<footer class="brand-footer"><span>Copyright 1997</span></footer>');
+});
+
 const styleOf = (html) => /<style>\n([\s\S]*?)<\/style><\/head>/.exec(html)?.[1];
 // teach lint's lines for the workspace, as the CLI prints them.
 const lintLines = (repo) => lintWorkspace(repo.ws, {

@@ -1,7 +1,7 @@
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +80,68 @@ function assertExportedQuiz(out) {
   assert.deepEqual(JSON.parse(result), { format: 'research-vault-attempts', version: 1, workspace: 'example', attempts: [{ lesson: '0001-one', answers: [1], at: '2026-01-01', total: 1, wrong: [] }] });
 }
 const lines = (r, prefix) => r.stdout.split('\n').filter((l) => l.startsWith(prefix));
+
+for (const [kind, path, line] of [
+  ['lesson page', 'lessons/0001-one.html', 'unservable "lessons/0001-one.html"'],
+  ['raw asset', 'assets/fig.svg', 'unservable "assets/fig.svg"'],
+  ['glossary', 'GLOSSARY.md', 'unservable "GLOSSARY.md"'],
+]) {
+  test(`exportWorkspace refuses an unreadable ${kind} without returning files`, (t) => {
+    const ws = tempRoot('rv-teach-unreadable-');
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    for (const dir of ['lessons', 'reference', 'assets']) mkdirSync(join(ws, dir));
+    const file = join(ws, path);
+    writeFileSync(file, 'Fixture content.\n');
+    const mode = statSync(file).mode;
+    let result;
+    chmodSync(file, 0o000);
+    try {
+      let readable = true;
+      try { readFileSync(file); } catch (error) {
+        if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error;
+        readable = false;
+      }
+      if (readable) return t.skip('the process can read the file with mode 000');
+      result = exportWorkspace(ws, { vaultPath: ws, entries: [], env: {} });
+    } finally { chmodSync(file, mode); }
+    assert.equal(result.code, 1);
+    assert.deepEqual(result, {
+      code: 1, lines: [line], error: 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written',
+    });
+    assert.deepEqual(tree(ws), [path]);
+    assert.equal(readFileSync(file, 'utf8'), 'Fixture content.\n');
+  });
+}
+
+for (const [behavior, path, skipUngated, line] of [
+  ['refuses an unreadable lesson with no verdict even with skipUngated', 'lessons/0001-one.html', true, 'unservable "lessons/0001-one.html"'],
+  ['refuses an unreadable gated page whose name is not a lesson ID', 'lessons/Intro.html', false, 'unservable "lessons/Intro.html"'],
+]) {
+  test(`exportWorkspace ${behavior}`, (t) => {
+    const ws = tempRoot('rv-teach-unreadable-');
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    mkdirSync(join(ws, 'lessons'));
+    const file = join(ws, path);
+    writeFileSync(file, 'Fixture content.\n');
+    const mode = statSync(file).mode;
+    let result;
+    chmodSync(file, 0o000);
+    try {
+      let readable = true;
+      try { readFileSync(file); } catch (error) {
+        if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error;
+        readable = false;
+      }
+      if (readable) return t.skip('the process can read the file with mode 000');
+      result = exportWorkspace(ws, { vaultPath: ws, entries: [], skipUngated, env: {} });
+    } finally { chmodSync(file, mode); }
+    assert.deepEqual(result.lines, [line]);
+    assert.equal(result.code, 1);
+    assert.equal(Object.hasOwn(result, 'files'), false);
+    assert.deepEqual(tree(ws), [path]);
+    assert.equal(readFileSync(file, 'utf8'), 'Fixture content.\n');
+  });
+}
 
 test('the exported quiz.js runs as a classic script and defines every name the module exports', async () => {
   const { ws, vault } = exportRepo();

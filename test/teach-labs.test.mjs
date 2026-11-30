@@ -91,6 +91,21 @@ const post = (port, action, body, { cookie, origin = `http://127.0.0.1:${port}`,
 });
 const show = (label, r) => console.log(`${label} -> ${r.status} ${JSON.stringify(r.text)}`);
 
+for (const [kind, body] of [['null', 'null'], ['a number', '3'], ['text', '"demo"']]) {
+  test(`POST /lab/run rejects ${kind} before the lab runs or logs`, { timeout: 5000 }, async (t) => {
+    const { ws } = labWorkspace();
+    const token = newT();
+    const logs = [];
+    const { server, port, stopLabs } = await start(ws, { labs: true, t: token, env: {}, log: (line) => logs.push(line) });
+    t.after(async () => { await stopLabs(); server.closeAllConnections(); server.close(); });
+    const { cookie } = await openLab(port, token);
+    const { status, text } = await post(port, 'run', body, { cookie, signal: AbortSignal.timeout(3000) });
+    assert.deepEqual([status, text], [400, 'body must be {"lab": "<id>"}\n']);
+    assert.equal(existsSync(join(ws, 'up-ran')), false);
+    assert.deepEqual(logs, []);
+  });
+}
+
 test('spec 49 test 3 (a): a lab id not in the manifest is 404 no lab, and nothing runs', async () => {
   const { ws } = labWorkspace();
   const t = newT();

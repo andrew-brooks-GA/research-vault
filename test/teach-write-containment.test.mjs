@@ -924,6 +924,18 @@ test('writeAttempt refuses a linked destination immediately before creating the 
   assert.deepEqual(snapshot(outside), before);
 });
 
+test('writeAttempt retries at the next suffix when another writer claims the selected filename', (t) => {
+  const { ws } = fixture(t);
+  const dir = join(ws, 'attempts');
+  const file = join(dir, 'a-20261026-205700-0001.md');
+  afterFsCall(t, 'existsSync', file, () => writeFileSync(file, 'the other writer\n', { flag: 'wx' }));
+  const attempt = writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA);
+  assert.equal(attempt.id, 'a-20261026-205700-0001-2');
+  assert.equal(readFileSync(file, 'utf8'), 'the other writer\n');
+  assert.equal(readFileSync(attempt.path, 'utf8'),
+    '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-one\ntotal: 1\nwrong: []\nrecords: []\n---\n');
+});
+
 test('fixRecordFrontmatter refuses a record name held outside its workspace folder', (t) => {
   const { ws, outside } = fixture(t);
   const dir = join(ws, 'learning-records');
