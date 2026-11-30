@@ -12,6 +12,9 @@ import { readVersions } from '../lib/codelinks.ts';
 import { buildPacket } from '../lib/packet.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+
+type StagedGate = ReturnType<typeof stagedGates>[number];
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep packet refusal messages readable at their usual lengths.
@@ -19,18 +22,18 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (s) => {
+const label = (s: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'missing' | 'differs'>) => {
   if (s.verdict) return s.verdict;
-  const why = [s.reviewerChanged && 'reviewer changed', s.missing && `${s.missing} cited id${s.missing === 1 ? '' : 's'} not in this vault`, ...(s.differs ?? []).map((d) => `${screenName(d)}: staged and working copies differ`)].filter(Boolean);
+  const why = [s.reviewerChanged && 'reviewer changed', s.missing && `${s.missing} cited id${s.missing === 1 ? '' : 's'} not in this vault`, ...(s.differs ?? []).map((d: string) => `${screenName(d)}: staged and working copies differ`)].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
 const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | status <file> [--check] | staged [--check]`;
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const [, sub, file, verdict, note] = args._;
-  const usage = () => { process.stderr.write(USAGE + '\n'); return 2; };
+  const usage = (): number => { process.stderr.write(USAGE + '\n'); return 2; };
   if (!sub || !['evidence', 'changed', 'record', 'status', 'staged'].includes(sub)) return usage();
 
   // The pre-commit form: every staged gated file and the verdict for its staged content; --check exits 1 while one has none.
@@ -52,7 +55,7 @@ export async function run(args) {
     const rows = stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now);
     if (!rows.length) process.stdout.write('staged gated files: none\n');
     for (const r of rows) process.stdout.write(`${screenName(r.file)}: ${label(r)}\n`);
-    return args.check && rows.some((r) => !r.verdict) ? 1 : 0;
+    return args.check && rows.some((r: StagedGate) => !r.verdict) ? 1 : 0;
   }
   if (!file) return usage();
   const expect = sub === 'record' ? textFlag(args, 'expect') : undefined;
@@ -109,7 +112,7 @@ export async function run(args) {
       const code = errorCode(err);
       if (code === 'UNIT_NAME_SCREENED') {
         const units = isRecord(err) ? err.units : undefined;
-        if (!isRecord(err) || !Array.isArray(units) || !units.every((unit) => typeof unit === 'string')) throw err;
+        if (!isRecord(err) || !Array.isArray(units) || !units.every((unit: unknown) => typeof unit === 'string')) throw err;
         process.stderr.write(`gate: ${screenName(file)} ${err.message} (${units.map(screenName).join(', ')}); give it a plain name; nothing recorded\n`);
         return 1;
       }

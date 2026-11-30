@@ -68,7 +68,7 @@ test('gate evidence --packet: refused for rows of another run or none, for a bod
 });
 
 test('gate evidence --packet: the command prints the list and the packet line, and prints nothing when the packet is refused', async () => {
-  const { run } = await import('../bin/commands/gate.mjs');
+  const { run } = await import('../bin/commands/gate.ts');
   const dir = vault();
   put(dir, 'synthesis', '2026-01-02-s', { contributing_ids: [`2026-01-01-${BIG}`], summary: 's', confidence: 'medium' }, `# 2026-01-02-s\n\nIt rests on 2026-01-01-${BIG}.\n`);
   const draft = join(dir, 'synthesis', '2026-01-02-s.md');

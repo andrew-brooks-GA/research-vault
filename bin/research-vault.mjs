@@ -29,7 +29,7 @@ const commands = {
   refresh: () => import('./commands/refresh.ts'),
   export: () => import('./commands/export.ts'),
   check: () => import('./commands/check.ts'),
-  gate: () => import('./commands/gate.mjs'),
+  gate: () => import('./commands/gate.ts'),
   teach: () => import('./commands/teach.mjs'),
   embed: () => import('./commands/embed.ts'),
 };
