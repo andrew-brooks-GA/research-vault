@@ -460,7 +460,7 @@ test('issue 72 item 3: LOCK_BUSY says when the lock holds no owner.json', () => 
   assert.equal(denied.code, 'LOCK_BUSY'); assert.doesNotMatch(denied.error, /holds no owner\.json/);
 });
 test('issue 72 item 5: a replay checks a reused source by the rules it was reused by, and any other reused entry by its bytes', async () => {
-  const { applyVerification } = await import('../bin/commands/verify.mjs');
+  const { applyVerification } = await import('../bin/commands/verify.ts');
   const src = { type: 'source', title: 'A page', url: 'https://example.com/a' }, q = { type: 'question', title: 'Asked' };
   const change = (p, from, to) => fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(from, to));
   const cases = [

@@ -14,7 +14,7 @@ import { relatedTo } from '../bin/commands/related.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';
 import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.ts';
 import { run as embedRun } from '../bin/commands/embed.ts';
-import { applyVerification } from '../bin/commands/verify.mjs';
+import { applyVerification } from '../bin/commands/verify.ts';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
 import { INDEX } from '../bin/lib/embed.ts';
@@ -160,7 +160,7 @@ test('search hides superseded entries unless --include-superseded (spec 09)', as
   captureEntry(dir, { type: 'source', title: 'Old', url: 'https://example.com/old', now: '2026-01-02' });
   captureEntry(dir, { type: 'source', title: 'New', url: 'https://example.com/new', now: '2026-01-03' });
   captureEntry(dir, { type: 'source', title: 'Z last', url: 'https://example.com/z', now: '2026-01-04' });
-  const { applyVerification } = await import('../bin/commands/verify.mjs');
+  const { applyVerification } = await import('../bin/commands/verify.ts');
   applyVerification(dir, { id: '2026-01-02-old', method: 'refetched-source', result: 'outdated', supersededBy: '2026-01-03-new', now: '2026-01-05', repoRoot: REPO_ROOT });
   const ACTIVE = ['2026-01-01-first', '2026-01-03-new', '2026-01-04-z-last'];
   const ALL = ['2026-01-01-first', '2026-01-02-old', '2026-01-03-new', '2026-01-04-z-last'];

@@ -9,7 +9,7 @@ import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { lintAndReport } from '../bin/commands/lint.ts';
 import { buildExport, toJsonl } from '../bin/lib/exportjsonl.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { applyVerification } from '../bin/commands/verify.mjs';
+import { applyVerification } from '../bin/commands/verify.ts';
 import { run } from '../bin/commands/export.ts';
 import { parseArgs } from '../bin/lib/args.ts';
 import { captureEntry } from '../bin/commands/capture.mjs';

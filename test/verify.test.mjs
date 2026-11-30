@@ -8,7 +8,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.mjs';
+import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.ts';
 import { advise } from '../bin/lib/advise.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { listStale, staleness } from '../bin/lib/stale.ts';

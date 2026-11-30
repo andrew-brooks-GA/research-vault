@@ -11,7 +11,7 @@ import { lintAndReport } from '../bin/commands/lint.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.ts';
 import { listStale } from '../bin/lib/stale.ts';
-import { applyVerification } from '../bin/commands/verify.mjs';
+import { applyVerification } from '../bin/commands/verify.ts';
 import { appendUsage, USAGE_LOG } from '../bin/lib/usagelog.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');

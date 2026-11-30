@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `bin/commands/verify.mjs` becomes `bin/commands/verify.ts`. Types only: `applyVerification` and `answerQuestion` take the vault root as the resolver's `VaultRoot`; the dispatcher, the dependency rows and eight test files name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/host.mjs` becomes `bin/commands/host.ts`. Types only; the dispatcher and the dependency rows name the new path.
 - **Changed (spec 56, stage 6):** `bin/commands/host.mjs` reads its text flags through `textFlag` and narrows the action to its three values, so that its conversion needs types only. No command line behaves differently. Tests added for `host uninstall codex`, `host paths --cwd`, the usage refusals and the review report line.
 - **Fixed:** `verify` reads the clock once for a verification, a `--succession` and an `--answered-by` run (it read it three times, so a run across midnight UTC could write one day into the entry and another into the manifest). `applyVerification` and `answerQuestion` take an optional `clock` (a `Date`) beside `now`. The quotes file of `--quotes` is parsed as unknown JSON; text flags are read through `textFlag`.

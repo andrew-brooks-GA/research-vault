@@ -12,15 +12,39 @@ import { networkAllowed } from '../lib/fetchsource.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { parseJson } from '../lib/unknowns.ts';
+import type { parseArgs } from '../lib/args.ts';
+import type { VaultRoot } from '../lib/resolve.ts';
+
+type VerificationOptions = {
+  id: string;
+  method?: unknown;
+  result?: unknown;
+  byId?: string | undefined;
+  notes?: string | undefined;
+  supersededBy?: string | undefined;
+  succession?: boolean | undefined;
+  now?: string | undefined;
+  clock?: Date | undefined;
+  repoRoot?: string | undefined;
+};
+
+type AnswerOptions = {
+  id: string;
+  answeredBy: string;
+  answerSummary?: string | undefined;
+  now?: string | undefined;
+  clock?: Date | undefined;
+  repoRoot?: string | undefined;
+};
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function findEntry(vaultPath, id) {
+function findEntry(vaultPath: string, id: string): string {
   for (const abs of walkEntries(vaultPath)) if (basename(abs, '.md') === id) return abs;
   throw new Error(`entry not found: ${id}`);
 }
 
-export function applyVerification(vaultPath, opts) {
+export function applyVerification(vaultPath: VaultRoot, opts: VerificationOptions): { action: 'version-succeeded' | 'superseded' | 'updated' | 'recorded' } {
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
   const repoRoot = opts.repoRoot || REPO_ROOT;
@@ -71,7 +95,7 @@ export function applyVerification(vaultPath, opts) {
 }
 
 // Close a question: a state change, not a check of its claim, so no verification row is appended.
-export function answerQuestion(vaultPath, opts) {
+export function answerQuestion(vaultPath: VaultRoot, opts: AnswerOptions): { action: 'answered' } {
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
   const schema = loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath });
@@ -91,7 +115,7 @@ export function answerQuestion(vaultPath, opts) {
   return { action: 'answered' };
 }
 
-export async function run(args) {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const clock = !args.stale && args.id && args.quotes ? undefined : new Date();
   const now = clock?.toISOString().slice(0, 10);
   const resolved = resolveVault({ flag: textFlag(args, 'vault') ?? null });
@@ -101,7 +125,7 @@ export async function run(args) {
     const stale = listStale(vaultPath, { now });
     if (args.json) process.stdout.write(JSON.stringify(stale, null, 2) + '\n');
     // A text line's values from entries pass screenText (S-11); --json is data.
-    else stale.forEach(s => process.stdout.write(`${screenText(s.id)}  ${screenText(s.volatility)}  ${'reason' in s ? s.reason : s.ageDays + 'd'}\n`));
+    else stale.forEach((s: ReturnType<typeof listStale>[number]) => process.stdout.write(`${screenText(s.id)}  ${screenText(s.volatility)}  ${'reason' in s ? s.reason : s.ageDays + 'd'}\n`));
     return 0;
   }
   reportFallback(resolved);

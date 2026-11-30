@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { join } from 'node:path';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { checkQuotes } from '../bin/lib/quotes.ts';
-import { applyVerification, run as verifyRun } from '../bin/commands/verify.mjs';
+import { applyVerification, run as verifyRun } from '../bin/commands/verify.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
