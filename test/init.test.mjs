@@ -73,7 +73,7 @@ test('init with a relative vault and --set-default replaces an existing pointer 
   assert.deepEqual(JSON.parse(readFileSync(pointer, 'utf8')), { vaultPath: vault });
 });
 
-function initWithoutHome(t) {
+function initWithoutHome(t, { HOME, USERPROFILE } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-no-home-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, 'cwd');
@@ -87,10 +87,10 @@ os.homedir = () => ${JSON.stringify(home)}; syncBuiltinESMExports();`;
   const init = (xdgConfigHome) => spawnSync(process.execPath, [
     '--import', `data:text/javascript,${encodeURIComponent(preload)}`, CLI, 'init', '--vault', vault,
   ], {
-    cwd, env: testEnv({ HOME: undefined, USERPROFILE: undefined, XDG_CONFIG_HOME: xdgConfigHome, XDG_DATA_HOME: join(root, 'data') }),
+    cwd, env: testEnv({ HOME, USERPROFILE, XDG_CONFIG_HOME: xdgConfigHome, XDG_DATA_HOME: join(root, 'data') }),
     encoding: 'utf8', timeout: 20000,
   });
-  return { root, vault, init };
+  return { root, cwd, home, vault, init };
 }
 
 test('init skips the default pointer and explains why with no home or config override', { skip: process.platform !== 'linux' }, (t) => {
@@ -113,6 +113,54 @@ test('init writes the default pointer under XDG_CONFIG_HOME with no home', { ski
   const result = init(config);
   assert.equal(result.status, 0, result.error ?? result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'research-vault', 'config.json'), 'utf8')), { vaultPath: vault });
+});
+
+test('init writes the default pointer under HOME without XDG_CONFIG_HOME', { skip: process.platform !== 'linux' }, (t) => {
+  const envHome = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-home-')));
+  t.after(() => rmSync(envHome, { recursive: true, force: true }));
+  const { cwd, home, vault, init } = initWithoutHome(t, { HOME: envHome });
+  const result = init();
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(readFileSync(join(envHome, '.config', 'research-vault', 'config.json'), 'utf8'),
+    `{\n  "vaultPath": ${JSON.stringify(vault)}\n}`);
+  for (const dir of [cwd, home]) {
+    assert.deepEqual(readdirSync(dir, { recursive: true })
+      .filter((name) => name === 'config.json' || name.endsWith('/config.json')), [], dir);
+  }
+  assert.equal(result.stdout.split('\n', 1)[0], `Initialized vault at ${vault} (resolved via flag); set as default.`);
+});
+
+test('init skips the default pointer when HOME and USERPROFILE are empty', { skip: process.platform !== 'linux' }, (t) => {
+  const { root, cwd, home, vault, init } = initWithoutHome(t, { HOME: '', USERPROFILE: '' });
+  const result = init();
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(existsSync(join(cwd, '.config', 'research-vault', 'config.json')), false, 'no pointer in the working directory');
+  assert.equal(existsSync(join(home, '.config', 'research-vault', 'config.json')), false, 'no pointer in the fallback home');
+  assert.equal(existsSync(join(root, '.config', 'research-vault', 'config.json')), false, 'no pointer in the vault parent');
+  assert.equal(result.stdout, `Initialized vault at ${vault} (resolved via flag).\n`
+    + 'Default pointer not written: no home folder is set (HOME or USERPROFILE).\n'
+    + `Add to your shell profile:\n  export RESEARCH_VAULT_PATH="${vault}"\n`);
+});
+
+test('init skips the default pointer when HOME is absent and USERPROFILE is empty', { skip: process.platform !== 'linux' }, (t) => {
+  const { root, cwd, home, vault, init } = initWithoutHome(t, { USERPROFILE: '' });
+  const result = init();
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(existsSync(join(cwd, '.config', 'research-vault', 'config.json')), false, 'no pointer in the working directory');
+  assert.equal(existsSync(join(home, '.config', 'research-vault', 'config.json')), false, 'no pointer in the fallback home');
+  assert.equal(existsSync(join(root, '.config', 'research-vault', 'config.json')), false, 'no pointer in the vault parent');
+  assert.equal(result.stdout, `Initialized vault at ${vault} (resolved via flag).\n`
+    + 'Default pointer not written: no home folder is set (HOME or USERPROFILE).\n'
+    + `Add to your shell profile:\n  export RESEARCH_VAULT_PATH="${vault}"\n`);
+});
+
+test('init writes the default pointer under XDG_CONFIG_HOME when HOME and USERPROFILE are empty', { skip: process.platform !== 'linux' }, (t) => {
+  const { root, vault, init } = initWithoutHome(t, { HOME: '', USERPROFILE: '' });
+  const config = join(root, 'config');
+  const result = init(config);
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(readFileSync(join(config, 'research-vault', 'config.json'), 'utf8'),
+    `{\n  "vaultPath": ${JSON.stringify(vault)}\n}`);
 });
 
 test('first init omits the environment hint when the new default finds the vault', (t) => {

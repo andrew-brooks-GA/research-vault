@@ -129,7 +129,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const vaultPath = resolve(resolvedPath);
   const r = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
   if (!r.created) { process.stderr.write(r.reason + '\n'); return 1; }
-  const home: string | undefined = process.env.HOME || process.env.USERPROFILE;
+  const home: string | undefined = process.env.HOME || process.env.USERPROFILE || undefined;
   const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:
   // when none exists yet, or when explicitly requested. Never silently hijack an
