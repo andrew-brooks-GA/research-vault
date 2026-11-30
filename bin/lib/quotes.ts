@@ -12,16 +12,35 @@ import { RUN_KEY } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
+import type { VaultRoot } from './resolve.ts';
+import type { ShapedFields } from './validate.ts';
+
+type FetchResult = { status?: number | undefined; body?: Buffer | null | undefined; url?: string | undefined };
+type QuoteFetch = (url: string, options: { checkUrl: (url: string) => void }) => FetchResult | PromiseLike<FetchResult>;
+type QuoteOptions = {
+  allowNetwork?: boolean | undefined;
+  byId?: string | undefined;
+  fetch?: QuoteFetch | undefined;
+  now?: string | undefined;
+  repoRoot?: string | undefined;
+  runKey?: unknown;
+};
+type Page = { lines: string[]; soft: string[] } | { error: string };
+type Verification = Exclude<ShapedFields['verifications'], '' | undefined>[number];
+type QuoteResult = { n?: unknown } & (
+  | { found: false; refused?: true; reason: string }
+  | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; rowAdded: boolean; context: string }
+);
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // The only differences a match ignores: white space, quote marks, dash forms and code marks. A lane
 // that read a raw Markdown file quotes `flag` with its backticks; the text stored for that file has
 // none (spec 52 stores Markdown as a reader sees it), and a rendered page has none either.
-const soft = s => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
+const soft = (s: unknown) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
 // A quote may run over adjacent lines with no blank line between them, joined by one space, so a
 // sentence that a hard-wrapped file breaks over lines is found (issue 77). A hit is [first line, last line].
 // Each line is tried with only as many of the next lines as the quote needs.
-const hitsIn = (lines, q) => lines.flatMap((l, i) => {
+const hitsIn = (lines: readonly string[], q: string) => lines.flatMap((l: string, i: number): [number, number][] => {
   let t = l, j = i;
   for (let next; l && (next = lines[j + 1]) && t.length < l.length + q.length; j++) t += ' ' + next;
   const x = t.indexOf(q);
@@ -35,7 +54,7 @@ const hitsIn = (lines, q) => lines.flatMap((l, i) => {
   return [[i + 1, k + 1]];
 });
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
-const around = (lines, at, to = at) => screenText(lines.slice(Math.max(0, at - 3), to + 2).filter(l => l.trim()).join(' / '), 900);
+const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - 3), to + 2).filter((l: string) => l.trim()).join(' / '), 900);
 
 // Is each quote on one line of a source's text, or over adjacent lines with no blank line between
 // them (spec 53 point 3; issue 77)? A quote found adds one
@@ -43,7 +62,7 @@ const around = (lines, at, to = at) => screenText(lines.slice(Math.max(0, at - 3
 // for a quote found in the stored body (the line counts lines of the entry's body), and
 // `<quote hash 8>: <quote>` for one found on the fetched page (spec 54 item 5). The body and
 // `content_hash` are never changed.
-export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
+export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unknown, opts: QuoteOptions = {}): Promise<QuoteResult[]> {
   const clock = new Date();
   buildManifest(vaultPath, clock);
   const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
@@ -61,9 +80,9 @@ export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
   if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
-  let page; // fetched at most once: { lines, soft } or { error }
-  const blocked = hit => ({ error: `blocked source: ${screenText(hit.pattern)}` });
-  const readPage = async fetch => {
+  let page: Page | undefined; // fetched at most once: { lines, soft } or { error }
+  const blocked = (hit: Readonly<Record<string, unknown>>) => ({ error: `blocked source: ${screenText(hit.pattern)}` });
+  const readPage = async (fetch: QuoteFetch): Promise<Page> => {
     if (page) return page;
     const blocklist = loadBlocklist(vaultPath);
     const sourceUrl = e.data.source_url;
@@ -96,17 +115,17 @@ export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
   };
 
   const rows = e.data.verifications || [];
-  const have = new Set(rows.filter(v => v.method === 'quote-matched').map(v => /^[0-9a-f]{8}/.exec(`${v.notes || ''}`)?.[0]));
-  const added = [];
-  const out = [];
-  const items = quotes;
+  const have = new Set(rows.filter((v: Verification) => v.method === 'quote-matched').map((v: Verification) => /^[0-9a-f]{8}/.exec(`${v.notes || ''}`)?.[0]));
+  const added: Verification[] = [];
+  const out: QuoteResult[] = [];
+  const items: readonly unknown[] = quotes;
   for (const item of items) {
     const quote = soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
     const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
     const words = quote ? quote.split(' ').length : 0;
     if (words < 4 || quote.length < 20) { out.push({ ...base, found: false, refused: true, reason: `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` }); continue; }
     let hits = stored ? hitsIn(softBody, quote) : [];
-    let foundIn = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
+    let foundIn: 'body' | 'page' = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
     if (!hits.length && fetch) {
       const p = await readPage(fetch);
       if ('error' in p) reason = stored ? `${reason}; ${p.error}` : p.error;
@@ -114,7 +133,7 @@ export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
     }
     const first = hits[0];
     if (!first) { out.push({ ...base, found: false, reason }); continue; }
-    const lines = hits.map(h => h[0]);
+    const lines = hits.map((h: [number, number]) => h[0]);
     const qh = sha256Hex(quote).slice(0, 8);
     const rowAdded = !have.has(qh);
     if (rowAdded) {
@@ -128,7 +147,7 @@ export async function checkQuotes(vaultPath, id, quotes, opts = {}) {
   if (added.length) {
     e.data.verifications = [...rows, ...added];
     // Only a quote found on the page as fetched now says the page still reads so.
-    if (added.some(r => r.result === 'confirmed')) e.data.updated = now;
+    if (added.some((r: Verification) => r.result === 'confirmed')) e.data.updated = now;
     writeEntry(path, e.data, e.body, fieldOrder(loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   }

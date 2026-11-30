@@ -9,7 +9,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { fetchSource, networkAllowed } from '../bin/lib/fetchsource.ts';
 import { BLOCKLIST, sourceBlockCheck } from '../bin/lib/blocklist.ts';
 import { fillSource } from '../bin/lib/fill.mjs';
-import { checkQuotes } from '../bin/lib/quotes.mjs';
+import { checkQuotes } from '../bin/lib/quotes.ts';
 import { ingest } from '../bin/commands/capture.mjs';
 import { refreshVault } from '../bin/commands/refresh.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';

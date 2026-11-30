@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { REPO_ROOT, tmpVault, put, testEnv, noNetworkArgs } from './helpers.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkQuotes } from '../bin/lib/quotes.mjs';
+import { checkQuotes } from '../bin/lib/quotes.ts';
 import { buildPacket } from '../bin/lib/packet.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 

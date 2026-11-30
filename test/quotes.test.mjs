@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
-import { checkQuotes } from '../bin/lib/quotes.mjs';
+import { checkQuotes } from '../bin/lib/quotes.ts';
 import { applyVerification, run as verifyRun } from '../bin/commands/verify.mjs';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';

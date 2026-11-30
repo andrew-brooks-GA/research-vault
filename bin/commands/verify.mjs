@@ -7,7 +7,7 @@ import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { assertControlledValues } from '../lib/validate.ts';
 import { listStale } from '../lib/stale.ts';
 import { readFileSync } from 'node:fs';
-import { checkQuotes } from '../lib/quotes.mjs';
+import { checkQuotes } from '../lib/quotes.ts';
 import { networkAllowed } from '../lib/fetchsource.ts';
 import { screenText } from '../lib/screen.ts';
 
