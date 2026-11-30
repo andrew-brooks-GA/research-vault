@@ -23,9 +23,13 @@ export const SORTS = ['authority', 'fresh'];
 export function sortRows(rows, by, schema, now) {
   if (!SORTS.includes(by)) throw new Error(`--sort must be ${SORTS.join(' or ')}`);
   const tiers = schema.taxonomy.authority_tier;
-  const key = by === 'authority'
-    ? e => { const i = tiers.indexOf(e.authority_tier); return i < 0 ? tiers.length : i; }
-    : e => { const s = staleness(e, schema, now); return s === false ? 0 : s === null ? 2 : 1; };
+  let key;
+  if (by === 'authority') {
+    key = e => { const i = tiers.indexOf(e.authority_tier); return i < 0 ? tiers.length : i; };
+  } else {
+    if (now === undefined) throw new Error('sortRows: the fresh sort needs now');
+    key = e => { const s = staleness(e, schema, now); return s === false ? 0 : s === null ? 2 : 1; };
+  }
   return [...rows].sort((a, b) => key(a) - key(b));
 }
 

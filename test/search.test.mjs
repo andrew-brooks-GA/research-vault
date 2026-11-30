@@ -213,6 +213,21 @@ test('sortRows fresh: fresh, stale, not assessable, ties keep incoming order (sp
   assert.deepEqual(sortRows(rows, 'fresh', schema, now).map(e => e.id), ['stable-fresh', 'slow-fresh', 'fast-stale', 'volatile-reason', 'none']);
 });
 
+test('sortRows requires now for fresh sorting even when no row needs an age calculation', () => {
+  const schema = loadSchema(REPO_ROOT);
+  const rows = [
+    { id: 'volatile-reason', authority_tier: 'tertiary', volatility: 'volatile', last_verified: '2026-05-31' },
+    { id: 'none', authority_tier: 'primary', volatility: null, last_verified: null },
+  ];
+  const original = structuredClone(rows);
+  const empty = [];
+  assert.throws(() => sortRows(rows, 'fresh', schema), { message: 'sortRows: the fresh sort needs now' });
+  assert.throws(() => sortRows(empty, 'fresh', schema), { message: 'sortRows: the fresh sort needs now' });
+  assert.deepEqual(sortRows(rows, 'authority', schema).map(e => e.id), ['none', 'volatile-reason']);
+  assert.throws(() => sortRows(rows, 'nope', schema), { message: '--sort must be authority or fresh' });
+  assert.deepEqual([rows, empty], [original, []]);
+});
+
 test('search --sort authority through a vault, default order unchanged, text annotation (spec 23 D1, D4)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-sort-'));
   captureEntry(dir, { type: 'source', title: 'T', url: 'https://example.com/t', authorityTier: 'tertiary', now: '2026-01-01', repoRoot: REPO_ROOT });
