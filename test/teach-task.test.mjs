@@ -5,11 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRequirements, parseChecker, checkTask, runChecker } from '../bin/lib/task.mjs';
+import { readRequirements, parseChecker, checkTask, runChecker, runSetup } from '../bin/lib/task.mjs';
 import { teachIndex, progress, progressHtml, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import { lintWorkspace } from '../bin/lib/lesson.mjs';
@@ -144,6 +144,17 @@ test('readRequirements: one problem for each broken rule', () => {
   assert.deepEqual(readRequirements(ws, '0001').problems, ['evidence/0001/requirements.json is missing']);
 });
 
+test('readRequirements keeps the original requirement fields when records is malformed but id, text and read are usable', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, '{"version":1,"requirements":[{"id":"one","text":"Do one","records":42,"read":"reference.html"}]}');
+  assert.deepEqual(readRequirements(ws, '0001'), {
+    timeout: 60,
+    requirements: [{ id: 'one', text: 'Do one', records: 42, read: 'reference.html' }],
+    problems: ['requirement 1: records must be a list of learning-record ids'],
+  });
+});
+
 const FAILED = [
   'FAIL a-exists: The file teach-0001/a.txt exists.',
   '  hint: make the file a.txt inside teach-0001',
@@ -176,6 +187,7 @@ test('checkTask announces the checker before calling its runner', async () => {
   const lines = [];
   const r = await checkTask(ws, '0001', {
     err: (line) => lines.push(`${line}\n`),
+    signals: process,
     runner: () => {
       assert.deepEqual(lines, [CHECK_LINE()]);
       return { code: 0, stdout: 'ok a-exists\nok b-exists\nok b-text\n' };
@@ -192,9 +204,9 @@ test('checkTask returns the same result and calls its runner when the announceme
     calls++;
     return { code: 0, stdout: 'ok a-exists\nok b-exists\nok b-text\n' };
   };
-  const expected = await checkTask(ws, '0001', { err: () => {}, runner });
+  const expected = await checkTask(ws, '0001', { err: () => {}, runner, signals: process });
   const err = () => { throw new Error('cannot write to standard error'); };
-  assert.deepEqual(await checkTask(ws, '0001', { err, runner }), expected);
+  assert.deepEqual(await checkTask(ws, '0001', { err, runner, signals: process }), expected);
   assert.equal(calls, 2);
 });
 
@@ -302,22 +314,64 @@ test('the runner: no signal handlers are left behind when a checker run resolves
   });
 
   chmodSync(join(ws, 'evidence', '0001', 'check.sh'), 0o644);
-  const denied = await runChecker(ws, '0001', { timeoutMs: 5000, env: testEnv() });
+  const denied = await runChecker(ws, '0001', { timeoutMs: 5000, env: testEnv(), signals: process });
   assert.deepEqual(counts(), before, 'after EACCES');
   assert.deepEqual(denied, { problem: 'check.sh could not start (EACCES)' });
 
-  const invalid = await runChecker(ws, '0001\0', { timeoutMs: 5000, env: testEnv() });
+  const invalid = await runChecker(ws, '0001\0', { timeoutMs: 5000, env: testEnv(), signals: process });
   assert.deepEqual(counts(), before, 'after synchronous spawn failure');
   assert.deepEqual(invalid, { problem: 'check.sh could not start (ERR_INVALID_ARG_VALUE)' });
 
   writeChecker(ws, 'exit 0\n');
   chmodSync(join(ws, 'evidence', '0001', 'check.sh'), 0o755);
-  const running = runChecker(ws, '0001', { timeoutMs: 5000, env: testEnv() });
+  const running = runChecker(ws, '0001', { timeoutMs: 5000, env: testEnv(), signals: process });
   const during = counts();
   const result = await running;
   assert.deepEqual(counts(), before, 'after normal exit');
   assert.deepEqual(during, before.map((count) => count + 1), 'while the run is pending');
   assert.deepEqual(result, { code: 0, stdout: '', stderr: '' });
+});
+
+test('runChecker registers its three handlers only on the supplied source and removes them on close', { ...SHELL_TEST, timeout: 10000 }, async (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeChecker(ws, 'exec sleep 1\n');
+  const signals = new EventEmitter();
+  const names = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const counts = () => names.map((name) => process.listenerCount(name));
+  const before = counts();
+  const changes = [];
+  const note = (name) => { if (names.includes(name)) changes.push(name); };
+  process.on('newListener', note);
+  process.on('removeListener', note);
+  try {
+    const pending = runChecker(ws, '0001', { signals, timeoutMs: 5000, env: testEnv() });
+    const during = names.map((name) => signals.listenerCount(name));
+    const duringProcess = counts();
+    await pending;
+    assert.deepEqual(during, [1, 1, 1]);
+    assert.deepEqual(names.map((name) => signals.listenerCount(name)), [0, 0, 0]);
+    assert.deepEqual(duringProcess, before);
+    assert.deepEqual(counts(), before);
+    assert.deepEqual(changes, []);
+  } finally {
+    process.off('newListener', note);
+    process.off('removeListener', note);
+  }
+});
+
+test('runChecker stops its group when the supplied source emits SIGTERM', { ...SHELL_TEST, timeout: 10000 }, async (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeChecker(ws, 'echo $$ > checker.pid\nexec sleep 30\n');
+  const signals = new EventEmitter();
+  const pending = runChecker(ws, '0001', { signals, timeoutMs: 3000, env: testEnv() });
+  const pidFile = join(ws, 'checker.pid');
+  for (const end = Date.now() + 2000; !(existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n')) && Date.now() < end;) await new Promise((ok) => setTimeout(ok, 20));
+  signals.emit('SIGTERM');
+  const result = await pending;
+  assert.deepEqual(result, { problem: 'stopped by SIGTERM' });
+  assert.ok(groupGone(Number(readFileSync(pidFile, 'utf8'))));
 });
 
 test('the runner: a checker that hangs is stopped at the timeout, exit 2, and no process of its group is left', () => {
@@ -761,13 +815,13 @@ test('teach lint reports the id all as TASK_REQUIREMENTS_INVALID', () => {
 // Issue 79 commit 5 (D8): a certification run of one task or several, with one start, one end and one grade. The
 // fixture's second task, 0002-more, has two requirements, c-exists and c-text, which name no record.
 const { startRun, endRun, cancelRun, readRun, runLine, openLine, checkAttempt } = await import('../bin/lib/task.mjs');
-const { certificationRuns, writeAttempt } = await import('../bin/lib/teach.ts');
+const { certificationRuns, writeAttempt, idTimestamp } = await import('../bin/lib/teach.ts');
 const RUN = '.teach-certify.json';
 const ENDING = '.teach-certify.ending.json';
 const runScript = (ws, n, name) => assert.equal(spawnSync(join(ws, 'evidence', n, name), [], { env: testEnv(), cwd: ws }).status, 0, `${n} ${name}`);
 const state = (ws) => JSON.parse(readFileSync(join(ws, RUN), 'utf8'));
 // An in-process start or end with the clock passed in; what they print is collected, not written.
-const io = (now) => { const out = [], err = []; return { now, out: (s) => out.push(s), err: (s) => err.push(s), lines: { out, err } }; };
+const io = (now) => { const out = [], err = []; return { now, out: (s) => out.push(s), err: (s) => err.push(s), signals: process, lines: { out, err } }; };
 const T0 = new Date('2026-01-01T10:00:00.000Z');
 const at = (min, sec = 0) => new Date(T0.getTime() + min * 60000 + sec * 1000);
 const RUN_LINE = (id, rest = '') => `certification run ${id}: 0 minutes${rest}; end: ./check --certify; drop: ./check --cancel`;
@@ -1093,6 +1147,224 @@ test('certification start: a --cancel during a setup is not undone; the start ex
 const NO_LIMITS = { minutes: null, pass: null, hints: true };
 const filesAndBytes = (ws) => attemptFiles(ws).map((f) => [f, readFileSync(join(ws, 'attempts', f), 'utf8')]);
 
+const OPEN_STATE = '{"id":"c-20260101-000000","started":"2026-01-01T00:00:00.000Z","tasks":["0001"],"minutes":null,"pass":null,"hints":true}';
+for (const [name, raw, cancelTarget, cancelLine] of [
+  ['a task number stored as a list', OPEN_STATE.replace('["0001"]', '[["0001"]]'),
+    'the run id', 'dropped certification run c-20260101-000000; nothing was recorded'],
+  ['a run id stored as a list', OPEN_STATE.replace('"c-20260101-000000"', '["c-20260101-000000"]'),
+    'the file', 'dropped .teach-certify.json; nothing was recorded'],
+]) {
+  test(`readRun refuses a state file with ${name} without changing it`, (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const file = join(ws, RUN);
+    writeFileSync(file, raw);
+
+    assert.deepEqual(readRun(ws), { problem: '.teach-certify.json is not a certification run; drop it with ./check --cancel' });
+    assert.equal(readFileSync(file, 'utf8'), raw);
+    assert.equal(existsSync(join(ws, ENDING)), false);
+    assert.deepEqual(attemptFiles(ws), []);
+  });
+
+  test(`teach check 1 refuses a state file with ${name} before starting the checker`, (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const file = join(ws, RUN);
+    writeFileSync(file, raw);
+    writeChecker(ws, 'echo started > checker.marker\n');
+
+    const r = check(ws, '1');
+    assert.ifError(r.error);
+    assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', 'teach check: 0001: .teach-certify.json is not a certification run; drop it with ./check --cancel\n']);
+    assert.equal(existsSync(join(ws, 'checker.marker')), false);
+    assert.equal(readFileSync(file, 'utf8'), raw);
+    assert.equal(existsSync(join(ws, ENDING)), false);
+    assert.deepEqual(attemptFiles(ws), []);
+  });
+
+  test(`cancelRun removes a state file with ${name} and names ${cancelTarget} in its output`, (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const file = join(ws, RUN);
+    writeFileSync(file, raw);
+    const o = io();
+
+    assert.equal(cancelRun(ws, o), 0);
+    assert.deepEqual(o.lines, { out: [cancelLine], err: [] });
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(attemptFiles(ws), []);
+  });
+}
+
+for (const [name, message, launch] of [
+  ['runChecker', 'runChecker: expected a signal source', (ws) => runChecker(ws, '0001', { timeoutMs: 3000, env: testEnv() })],
+  ['runSetup', 'runSetup: expected a signal source', (ws) => runSetup(ws, '0001', { env: testEnv() })],
+  ['checkTask', 'checkTask: expected a signal source', (ws, o) => checkTask(ws, '0001', o)],
+  ['startRun', 'startRun: expected a signal source', (ws, o) => startRun(ws, ['1'], NO_LIMITS, o)],
+  ['endRun', 'endRun: expected a signal source', (ws, o) => endRun(ws, loadTeachSchema(ROOT), o)],
+]) {
+  test(`${name} refuses a missing signal source before starting a script`, { ...SHELL_TEST, timeout: 10000 }, async (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    writeChecker(ws, 'echo started > checker.marker\n');
+    writeFileSync(join(ws, 'evidence', '0001', 'setup.sh'), '#!/usr/bin/env bash\necho started > setup.marker\n');
+    const file = join(ws, RUN);
+    if (name === 'endRun') writeFileSync(file, OPEN_STATE);
+    const o = { now: () => T0, out: () => {}, err: () => {}, env: testEnv() };
+    await assert.rejects(async () => launch(ws, o), { name: 'Error', message });
+    assert.equal(existsSync(join(ws, 'checker.marker')), false);
+    assert.equal(existsSync(join(ws, 'setup.marker')), false);
+    assert.equal(existsSync(join(ws, ENDING)), false);
+    assert.deepEqual(attemptFiles(ws), []);
+    if (name === 'endRun') assert.equal(readFileSync(file, 'utf8'), OPEN_STATE);
+    else assert.equal(existsSync(file), false);
+  });
+}
+
+for (const [name, launch] of [
+  ['checkTask', (ws, o, capture) => checkTask(ws, '0001', { ...o, runner: capture({ problem: 'runner stopped' }) })],
+  ['startRun', (ws, o, capture) => startRun(ws, ['1'], NO_LIMITS, { ...o, setup: capture({ problem: 'setup stopped' }) })],
+  ['endRun', (ws, o, capture) => {
+    writeFileSync(join(ws, RUN), OPEN_STATE);
+    const record = capture({ problem: 'checker stopped' });
+    const checker = (w, n, env, signals) => record(w, n, { env, signals });
+    return endRun(ws, loadTeachSchema(ROOT), { ...o, checker });
+  }],
+]) {
+  test(`${name} forwards its signal source and environment to the injected function`, async (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const signals = new EventEmitter();
+    const env = testEnv();
+    const o = { ...io(() => T0), signals, env };
+    let received;
+    await launch(ws, o, (result) => (_ws, _n, options) => { received = options; return result; });
+    assert.equal(received?.signals, signals);
+    assert.equal(received?.env, env);
+  });
+}
+
+test('idTimestamp uses the UTC date and whole second for an id', () => {
+  assert.equal(idTimestamp(new Date('2026-01-01T18:34:56.789-05:00')), '20260101-233456');
+});
+
+const NO_END_ID = 'an end of a certification run did not finish; attempts of the run may be recorded; ./check --cancel removes it';
+test('an unfinished end with an array id reports no run id', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, ENDING);
+  const raw = '{"id":["c-20260101-000000"]}';
+  writeFileSync(file, raw);
+  assert.deepEqual(readRun(ws), { problem: 'an end of a certification run did not finish; attempts of the run may be recorded; ./check --cancel removes it' });
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('cancelRun reports no run id for an unfinished end with an array id and leaves the attempts alone', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, ENDING);
+  writeFileSync(file, '{"id":["c-20260101-000000"]}');
+  mkdirSync(join(ws, 'attempts'), { recursive: true });
+  writeFileSync(join(ws, 'attempts', 'a-20260101-000000-0001.md'), '---\ncertification: c-20260101-000000\n---\n');
+  const o = io();
+  assert.equal(cancelRun(ws, o), 0);
+  assert.deepEqual(o.lines, { out: ['removed the end of a certification run that did not finish; attempts of the run may be recorded'], err: [] });
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(filesAndBytes(ws), [['a-20260101-000000-0001.md', '---\ncertification: c-20260101-000000\n---\n']]);
+});
+
+test('cancelRun names the state file when an open run has an array id', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, RUN);
+  writeFileSync(file, '{"id":["c-20260101-000000"]}');
+  const o = io();
+  assert.equal(cancelRun(ws, o), 0);
+  assert.deepEqual(o.lines, { out: ['dropped .teach-certify.json; nothing was recorded'], err: [] });
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(attemptFiles(ws), []);
+});
+
+for (const [name, raw] of [
+  ['invalid JSON', '{'],
+  ['null', 'null'],
+  ['a number', '42'],
+  ['a list', '["c-20260101-000000"]'],
+  ['a map without id', '{}'],
+  ['a non-matching text id', '{"id":"x"}'],
+  ['a number id', '{"id":42}'],
+]) {
+  test(`an unfinished end containing ${name} reports no run id`, (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const file = join(ws, ENDING);
+    writeFileSync(file, raw);
+    assert.deepEqual(readRun(ws), { problem: NO_END_ID });
+    assert.equal(readFileSync(file, 'utf8'), raw);
+  });
+}
+
+for (const [name, value] of [
+  ['no started', {}],
+  ['invalid text started', { started: 'not a time' }],
+  ['null started', { started: null }],
+  ['numeric started', { started: 42 }],
+  ['boolean started', { started: true }],
+  ['list started', { started: ['2026-01-01T00:00:00.000Z'] }],
+  ['map started', { started: {} }],
+]) {
+  test(`endRun leaves a replacement with a matching id and ${name}`, async (t) => {
+    const ws = copy();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const file = join(ws, RUN);
+    writeFileSync(file, OPEN_STATE);
+    const replacement = JSON.stringify({ id: 'c-20260101-000000', ...value });
+    const o = io(() => T0);
+    o.checker = () => {
+      writeFileSync(file, replacement);
+      return { requirements: [], parsed: { passed: [], failed: [], unreached: [] } };
+    };
+    assert.equal(await endRun(ws, loadTeachSchema(ROOT), o), 2);
+    assert.deepEqual(o.lines, { out: [], err: ['teach check: certification run c-20260101-000000 was dropped or replaced while it was being checked; nothing recorded'] });
+    assert.equal(readFileSync(file, 'utf8'), replacement);
+    assert.equal(existsSync(join(ws, ENDING)), false);
+    assert.deepEqual(attemptFiles(ws), []);
+  });
+}
+
+test('readRun reports invalid JSON in the open state and leaves its bytes alone', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, RUN);
+  writeFileSync(file, '{');
+  assert.deepEqual(readRun(ws), { problem: '.teach-certify.json is not a certification run; drop it with ./check --cancel' });
+  assert.equal(readFileSync(file, 'utf8'), '{');
+});
+
+test('readRun refuses a numeric task entry that would match through string coercion', (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, RUN);
+  const raw = OPEN_STATE.replace('["0001"]', '[1000]');
+  writeFileSync(file, raw);
+  assert.deepEqual(readRun(ws), { problem: '.teach-certify.json is not a certification run; drop it with ./check --cancel' });
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('endRun refuses a missing task lesson before invoking the checker and preserves the open run', async (t) => {
+  const ws = copy();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const file = join(ws, RUN);
+  writeFileSync(file, OPEN_STATE);
+  rmSync(join(ws, 'lessons', '0001-files.html'));
+  const o = { ...io(() => T0), checker: () => assert.fail('checker started') };
+  assert.equal(await endRun(ws, loadTeachSchema(ROOT), o), 2);
+  assert.deepEqual(o.lines, { out: [], err: ['teach check: 0001: no lessons/0001-*.html; certification run c-20260101-000000 is still open; end: ./check --certify; drop: ./check --cancel'] });
+  assert.equal(readFileSync(file, 'utf8'), OPEN_STATE);
+  assert.equal(existsSync(join(ws, ENDING)), false);
+  assert.deepEqual(attemptFiles(ws), []);
+});
+
 test('certification ids: a second run in the same second gets -2, the two stay two runs, and --cancel of its stopped end removes only its attempts', SHELL_TEST, async () => {
   const ws = copy();
   const schema = loadTeachSchema(ROOT);
@@ -1140,7 +1412,7 @@ test('certification end: a --cancel and --start during the checks leave the othe
       assert.equal(await startRun(ws, ['2'], NO_LIMITS, io(() => at(2))), 0);
       other = readFileSync(join(ws, RUN), 'utf8');
     }
-    return checkTask(w, t, { err: () => {}, env: testEnv() });
+    return checkTask(w, t, { err: () => {}, env: testEnv(), signals: process });
   };
   assert.equal(await endRun(ws, loadTeachSchema(ROOT), o), 2);
   assert.deepEqual(o.lines.err, ['teach check: certification run c-20260101-100000 was dropped or replaced while it was being checked; nothing recorded']);
@@ -1212,7 +1484,7 @@ test('certification end: a run cancelled and another started in the same second 
       other = readFileSync(join(ws, RUN), 'utf8');
       assert.equal(JSON.parse(other).id, 'c-20260101-100000');
     }
-    return checkTask(w, t, { err: () => {}, env: testEnv() });
+    return checkTask(w, t, { err: () => {}, env: testEnv(), signals: process });
   };
   assert.equal(await endRun(ws, loadTeachSchema(ROOT), o), 2);
   assert.deepEqual(o.lines.err, ['teach check: certification run c-20260101-100000 was dropped or replaced while it was being checked; nothing recorded']);

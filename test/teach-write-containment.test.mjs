@@ -629,7 +629,7 @@ const RUN = { id: RUN_ID, started: NOW.toISOString(), tasks: ['0001'], minutes: 
 const RUN_OPTIONS = { minutes: null, pass: null, hints: true };
 const REQUIREMENTS = [{ id: 'one', text: 'One', records: [], read: '0001-one.html' }];
 const passed = () => ({ requirements: REQUIREMENTS, parsed: { passed: ['one'], failed: [], unreached: [] } });
-const runIO = (options = {}) => ({ now: () => NOW, out: assert.fail, err: assert.fail, setup: assert.fail, ...options });
+const runIO = (options = {}) => ({ now: () => NOW, out: assert.fail, err: assert.fail, setup: assert.fail, signals: process, ...options });
 
 function taskFixture(ws) {
   const task = join(ws, 'evidence', '0001');

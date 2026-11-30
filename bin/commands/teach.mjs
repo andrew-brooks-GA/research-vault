@@ -186,6 +186,7 @@ const checkWithAnnouncement = (ws, nnnn, env) => checkTask(ws, nnnn, {
   // Accessing the stream initializes POSIX pipes as nonblocking before writing directly to the descriptor.
   err: (line) => writeFileSync(process.stderr.fd, line + '\n'),
   env,
+  signals: process,
 });
 async function check(words, args, schema) {
   const nums = words.filter((w) => /^\d{1,4}$/.test(w));
@@ -198,7 +199,7 @@ async function check(words, args, schema) {
       : nums.length !== 1 || flags.some((k) => RUN_ONLY.includes(k))) return usage();
   const ws = workspace(other[0]);
   if (!ws) return usage();
-  const io = { now: () => new Date(), out, err: (s) => process.stderr.write(s + '\n') };
+  const io = { now: () => new Date(), out, err: (s) => process.stderr.write(s + '\n'), signals: process };
   // A flag given with no value is '', which startRun refuses as out of range.
   const given = (k, v) => (k in args ? v ?? '' : null);
   if (mode[0] === 'start') return startRun(ws, nums, { minutes: given('minutes', args.minutes), pass: given('pass', args.pass), hints: args['no-hints'] !== true }, io);

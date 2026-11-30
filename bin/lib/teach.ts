@@ -298,9 +298,13 @@ export function readQuiz(workspaceDir: string, lessonId: string): { items: QuizI
 // lessonItems requires options, but it leaves correct and record as authored.
 const quizItem = (it: unknown): it is QuizItem => isRecord(it) && Array.isArray(it.options);
 
-export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
+export function idTimestamp(now: Dated): string {
   const s = now.toISOString();
-  const base = `a-${s.slice(0, 10).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}-${lessonNumber}`;
+  return `${s.slice(0, 10).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}`;
+}
+
+export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
+  const base = `a-${idTimestamp(now)}-${lessonNumber}`;
   let id = base;
   for (let n = 2; exists(id); n++) id = `${base}-${n}`;
   return id;
