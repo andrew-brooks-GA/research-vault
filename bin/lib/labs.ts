@@ -66,17 +66,17 @@ export const LAB_CHECKS_MAX: number = 10;
 const PATH_RE = /^[A-Za-z0-9._/-]+$/;
 const ENV_RE = /^[A-Z_][A-Z0-9_]*$/;
 const HEX_RE = /^[0-9a-f]{64}$/;
-const keysOk = (o: Record<string, unknown>, required: string[], optional: string[] = []) => Object.keys(o).every((k: string) => required.includes(k) || optional.includes(k)) && required.every((k: string) => Object.hasOwn(o, k));
+const keysOk = (candidate: Record<string, unknown>, required: string[], optional: string[] = []) => Object.keys(candidate).every((key: string) => required.includes(key) || optional.includes(key)) && required.every((requiredKey: string) => Object.hasOwn(candidate, requiredKey));
 // A cost or check message: 1 to max characters, none of them a control, line-separator or bidi character.
 export const LAB_TEXT_BAD_RE: RegExp = /[\p{Cc}\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
-export const isLabText = (v: unknown, max: number): boolean => typeof v === 'string' && v.length >= 1 && v.length <= max && !LAB_TEXT_BAD_RE.test(v);
+export const isLabText = (text: unknown, max: number): boolean => typeof text === 'string' && text.length >= 1 && text.length <= max && !LAB_TEXT_BAD_RE.test(text);
 
 // A script path's problem, or null: the pattern, no empty or dot segment, one of the three roots, the root inside
 // the workspace (a symlinked root leading out is refused), the script inside its root and a regular file (lstat).
 function scriptProblem(ws: string, path: unknown) {
   if (typeof path !== 'string' || !PATH_RE.test(path)) return 'does not match ^[A-Za-z0-9._/-]+$';
-  if (path.split('/').some((s: string) => s === '' || s.startsWith('.'))) return 'has an empty segment or one starting with .';
-  const root = LAB_ROOTS.find((r: string) => path.startsWith(r));
+  if (path.split('/').some((segment: string) => segment === '' || segment.startsWith('.'))) return 'has an empty segment or one starting with .';
+  const root = LAB_ROOTS.find((rootPrefix: string) => path.startsWith(rootPrefix));
   if (!root) return `is not under ${LAB_ROOTS.join(', ')}`;
   if (!isInside(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
   if (!isInside(join(ws, root), join(ws, path))) return `resolves outside ${root}`;
@@ -106,7 +106,7 @@ export function readLabs(ws: string): Manifest {
   const labs: Labs = {};
   for (const [id, entry] of Object.entries(top.labs)) {
     const at = LAB_ID_RE.test(id) ? `lab ${id}` : `lab ${show(id)}`;
-    const add = (p: string) => problems.push(`${at}: ${p}`);
+    const add = (problem: string) => problems.push(`${at}: ${problem}`);
     if (!LAB_ID_RE.test(id)) { add('the id does not match ^[a-z][a-z0-9-]{0,39}$'); continue; }
     if (!isRecord(entry)) { add('must be an object'); continue; }
     if (!keysOk(entry, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify'])) add('must have cost, timeout, up and down, and may have env, checks and verify, and nothing else');
@@ -118,12 +118,12 @@ export function readLabs(ws: string): Manifest {
     let env: string[] | undefined;
     if (entry.env !== undefined) {
       const names = entry.env;
-      if (Array.isArray(names) && names.every((n: unknown): n is string => typeof n === 'string') && names.every((n: string) => ENV_RE.test(n)) && new Set(names).size === names.length) env = names;
+      if (Array.isArray(names) && names.every((envName: unknown): envName is string => typeof envName === 'string') && names.every((envName: string) => ENV_RE.test(envName)) && new Set(names).size === names.length) env = names;
       else add('env must be distinct names matching ^[A-Z_][A-Z0-9_]*$');
     }
     const command = (commandEntry: unknown, name: string, extra: string[] = []): Command | undefined => {
       if (!isRecord(commandEntry) || !keysOk(commandEntry, ['script', 'sha256', ...extra])) {
-        add(`${name} must have exactly script, sha256${extra.map((k: string) => `, ${k}`).join('')}`);
+        add(`${name} must have exactly script, sha256${extra.map((key: string) => `, ${key}`).join('')}`);
         return undefined;
       }
       const { script, sha256 } = commandEntry;
@@ -138,10 +138,10 @@ export function readLabs(ws: string): Manifest {
       if (!Array.isArray(entry.checks) || entry.checks.length > LAB_CHECKS_MAX) add(`checks must be a list of at most ${LAB_CHECKS_MAX}`);
       else {
         const checked: Check[] = [];
-        entry.checks.forEach((c: unknown, i: number) => {
-          const cmd = command(c, `check ${i + 1}`, ['message']);
-          if (!isRecord(c)) return;
-          const { message } = c;
+        entry.checks.forEach((checkEntry: unknown, i: number) => {
+          const cmd = command(checkEntry, `check ${i + 1}`, ['message']);
+          if (!isRecord(checkEntry)) return;
+          const { message } = checkEntry;
           if (typeof message !== 'string' || !isLabText(message, LAB_COST_MAX)) add(`check ${i + 1} message must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
           else if (cmd) checked.push({ ...cmd, message });
         });
@@ -177,8 +177,8 @@ export function lessonLab(html: string): LessonLab | null {
   const block = parseBlocks(html).get('lab');
   if (!block) return null;
   const id = attrOf(block.attrs, 'data-lab');
-  const tag = [...block.html.matchAll(/<data\b([^>]*)>/gi)].find((m: RegExpMatchArray) => {
-    const attrs = m[1];
+  const tag = [...block.html.matchAll(/<data\b([^>]*)>/gi)].find((match: RegExpMatchArray) => {
+    const attrs = match[1];
     if (attrs === undefined) throw new Error('lessonLab: expected data attributes');
     return attrOf(attrs, 'class') === 'lab-pin';
   })?.[1];
@@ -196,13 +196,13 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
   const dir = join(ws, 'lessons');
   if (!isInsideWorkspaceFolder(ws, dir)) return false;
   let names: string[] = [];
-  try { names = readdirSync(dir).filter((f: string) => f.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(f))); } catch { return false; }
-  return names.some((f: string) => {
-    const file = join(dir, f);
+  try { names = readdirSync(dir).filter((lessonFile: string) => lessonFile.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(lessonFile))); } catch { return false; }
+  return names.some((lessonFile: string) => {
+    const file = join(dir, lessonFile);
     try {
       if (!lstatSync(file).isFile() || !isInsideWorkspaceFolder(ws, dir, file)) return false;
-      const l = lessonLab(readFileSync(file, 'utf8'));
-      return l?.id === id && l.pin === pin;
+      const labBlock = lessonLab(readFileSync(file, 'utf8'));
+      return labBlock?.id === id && labBlock.pin === pin;
     } catch { return false; }
   });
 }
@@ -221,15 +221,15 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
   if (action === 'verify' && !lab.verify) return [HTTP.notFound, 'no verify'];
   if (action === 'stop') return jobs.some((j: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(j, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
   if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
-  for (const c of actionScripts(lab, action)) {
-    if (c === undefined) throw new Error('labRefusal: expected an action script');
+  for (const command of actionScripts(lab, action)) {
+    if (command === undefined) throw new Error('labRefusal: expected an action script');
     let actual = null;
-    try { actual = sha256Hex(readFileSync(join(ws, c.script))); } catch { /* unreadable: a mismatch */ }
-    if (actual !== c.sha256) return [HTTP.conflict, `pin mismatch: ${c.script}`];
+    try { actual = sha256Hex(readFileSync(join(ws, command.script))); } catch { /* unreadable: a mismatch */ }
+    if (actual !== command.sha256) return [HTTP.conflict, `pin mismatch: ${command.script}`];
   }
   for (const name of lab.env ?? []) {
-    const v = env[name];
-    if (typeof v !== 'string' || v.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(v)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
+    const envValue = env[name];
+    if (typeof envValue !== 'string' || envValue.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(envValue)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
   }
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
   const busy = jobs.find((j: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && j.id === id && j.action === 'run' && j.phase === 'up'));
@@ -247,9 +247,9 @@ const POLL = 20;
 // D5: the names a script gets from the server's environment, when set, besides the lab's own `env` names.
 export const LAB_ENV_ALLOW: string[] = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL'];
 export const labEnv = (env: Env, lab: Pick<Lab, 'env'>): Record<string, string> =>
-  Object.fromEntries([...new Set([...LAB_ENV_ALLOW, ...(lab.env ?? [])])].flatMap((k: string): [string, string][] => {
-    const value = env[k];
-    return typeof value === 'string' ? [[k, value]] : [];
+  Object.fromEntries([...new Set([...LAB_ENV_ALLOW, ...(lab.env ?? [])])].flatMap((envName: string): [string, string][] => {
+    const value = env[envName];
+    return typeof value === 'string' ? [[envName, value]] : [];
   }));
 
 // D6: one output stream's lines. write() decodes with a streaming UTF-8 decoder and passes on each complete line;
@@ -265,7 +265,7 @@ export const LONG_LINE: string = `lab: a line over ${LAB_LINE_MAX} characters is
 const INVISIBLE_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[\s\S]?|[\x00-\x08\x0a-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 export function redactLine(line: string, values: Iterable<string>): string {
   const marked = new Uint8Array(line.length);
-  for (const v of values) for (let i = line.indexOf(v); i !== -1; i = line.indexOf(v, i + 1)) marked.fill(1, i, i + v.length);
+  for (const value of values) for (let i = line.indexOf(value); i !== -1; i = line.indexOf(value, i + 1)) marked.fill(1, i, i + value.length);
   let out = '';
   for (let i = 0; i < line.length;) {
     let j = i;
@@ -278,9 +278,9 @@ export function redactLine(line: string, values: Iterable<string>): string {
 export function lineRedactor(values: Iterable<string>, emit: LineEmitter, lineMax: number = LAB_LINE_MAX): LineRedactor {
   const dec = new StringDecoder('utf8');
   let buf = '', skip = false;
-  const line = (l: string) => {
-    redactLine(l, values).split('\r').forEach((p: string, i: number) => {
-      if (i === 0 || p !== '') emit(p.replace(INVISIBLE_RE, '').startsWith('lab:') ? `> ${p}` : p, false);
+  const line = (rawLine: string) => {
+    redactLine(rawLine, values).split('\r').forEach((piece: string, i: number) => {
+      if (i === 0 || piece !== '') emit(piece.replace(INVISIBLE_RE, '').startsWith('lab:') ? `> ${piece}` : piece, false);
     });
   };
   const take = (text: string) => {
@@ -294,7 +294,7 @@ export function lineRedactor(values: Iterable<string>, emit: LineEmitter, lineMa
     const last = parts.pop();
     if (last === undefined) throw new Error('lineRedactor: expected a split part');
     buf = last;
-    for (const p of parts) (p.length > lineMax ? emit(LONG_LINE, true) : line(p));
+    for (const completeLine of parts) (completeLine.length > lineMax ? emit(LONG_LINE, true) : line(completeLine));
     if (buf.length > lineMax) { emit(LONG_LINE, true); skip = true; buf = ''; }
   };
   return {
@@ -309,7 +309,7 @@ export function lineRedactor(values: Iterable<string>, emit: LineEmitter, lineMa
 
 const sleep = (ms: number) => new Promise<void>((ok: () => void) => setTimeout(ok, ms));
 // A process group still has a member: signal 0 to it succeeds (EPERM: it exists, so it counts).
-const groupAlive = (pgid: number) => { try { process.kill(-pgid, 0); return true; } catch (e) { return errorCode(e) === 'EPERM'; } };
+const groupAlive = (pgid: number) => { try { process.kill(-pgid, 0); return true; } catch (caught) { return errorCode(caught) === 'EPERM'; } };
 const signalGroup = (pgid: number, sig: NodeJS.Signals) => { try { process.kill(-pgid, sig); } catch { /* the group is gone */ } };
 // D5's Stop sequence on one group: SIGTERM; SIGKILL once STOP_GRACE has passed with the group still there; then at
 // most KILL_WAIT for it to go, polled every 20 ms. True when the group is gone. Every signal goes to the group.
@@ -333,8 +333,8 @@ function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchRe
   if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') return { error: 'could not start: ENOEXEC' };
   try {
     return { child: spawn(join(ws, cmd.script), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }) };
-  } catch (e) {
-    return { error: `could not start: ${errorCode(e) ?? 'error'}` };
+  } catch (caught) {
+    return { error: `could not start: ${errorCode(caught) ?? 'error'}` };
   }
 }
 
@@ -347,37 +347,37 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
   if (error !== undefined) return Promise.resolve({ error });
   // A file that cannot be executed (EACCES, ENOENT) gives no pid and an error event.
   const pgid = child.pid;
-  if (pgid === undefined) return new Promise((done: (result: ScriptResult) => void) => child.once('error', (e: Error) => done({ error: `could not start: ${errorCode(e) ?? 'error'}` })));
+  if (pgid === undefined) return new Promise((done: (result: ScriptResult) => void) => child.once('error', (spawnError: Error) => done({ error: `could not start: ${errorCode(spawnError) ?? 'error'}` })));
   return new Promise((done: (result: ScriptResult) => void) => {
     job.pgid = pgid;
     let timedOut = false, exited = false, stopped = false, code: ScriptExit['code'] = null, finished = false;
     const halt = () => { if (!exited) stopped = true; return (job.stopping ??= stopGroup(pgid, effectiveLimits)); };
     job.halt = halt;
     const streams = [child.stdout, child.stderr];
-    const lines = streams.map((s: ScriptStream) => {
-      if (!put) { s.resume(); return null; }
-      const r = lineRedactor(values, put);
-      s.on('data', r.write);
-      return r;
+    const lines = streams.map((stream: ScriptStream) => {
+      if (!put) { stream.resume(); return null; }
+      const redactor = lineRedactor(values, put);
+      stream.on('data', redactor.write);
+      return redactor;
     });
     const timer = setTimeout(() => { timedOut = true; halt(); }, ms);
     const finish = async (result: ScriptExit) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      for (const r of lines) r?.end();
+      for (const redactor of lines) redactor?.end();
       const gone = job.stopping ? await job.stopping : true;
       job.pgid = null;
       job.halt = null;
       job.stopping = null;
       done({ ...result, gone });
     };
-    child.on('exit', (c: number | null, sig: NodeJS.Signals | null) => {
+    child.on('exit', (exitCode: number | null, sig: NodeJS.Signals | null) => {
       clearTimeout(timer);
       exited = true; // from here halt() runs the sequence on the rest of the group, and does not count as a stop
-      code = c ?? sig;
+      code = exitCode ?? sig;
       // A process that left the group can hold a pipe open; once the group is gone, stop waiting for close.
-      halt().then(() => setTimeout(() => streams.forEach((s: ScriptStream) => s.destroy()), EXITED_GROUP_PIPE_CLOSE_DELAY_MS).unref());
+      halt().then(() => setTimeout(() => streams.forEach((stream: ScriptStream) => stream.destroy()), EXITED_GROUP_PIPE_CLOSE_DELAY_MS).unref());
     });
     child.on('close', () => finish({ code, timedOut, stopped }));
   });
@@ -390,14 +390,14 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
   const jobs: Job[] = [];
   let closing = false;
   const reply = (res: LabResponse) => res.writeHead(HTTP.ok, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-  const out = (res: LabResponse, s: string) => { if (!res.destroyed && !res.writableEnded) res.write(`${s}\n`); };
+  const out = (res: LabResponse, text: string) => { if (!res.destroyed && !res.writableEnded) res.write(`${text}\n`); };
   // At most LAB_OUTPUT_MAX bytes of script output per reply, then one line; the rest is read and dropped.
   const capped = (res: LabResponse) => {
     let sent = 0, over = false;
-    return (s: string, own: boolean) => {
+    return (line: string, own: boolean) => {
       if (over) return;
-      if (!own && (sent += Buffer.byteLength(s) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; s = `lab: output over ${LAB_OUTPUT_MAX / MIB} MiB not shown`; }
-      out(res, s);
+      if (!own && (sent += Buffer.byteLength(line) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; line = `lab: output over ${LAB_OUTPUT_MAX / MIB} MiB not shown`; }
+      out(res, line);
     };
   };
   const stopJob = (job: Job, reason: NonNullable<Job['reason']>) => {
@@ -407,10 +407,10 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
 
   async function steps(job: Job, lab: Lab, res: LabResponse, put: LineEmitter, values: string[], runEnv: Record<string, string>) {
     const ms = lab.timeout * MS_PER_SECOND;
-    const ending = (r: ScriptResult, verify?: boolean) => {
-      if (r.error) return `lab: ${r.error}`;
-      if (verify) return r.timedOut ? 'lab: verify fail (timed out)' : r.stopped ? 'lab: verify fail (stopped)' : r.code === 0 ? 'lab: verify pass' : `lab: verify fail (exit ${r.code})`;
-      return r.timedOut ? `lab: timed out after ${lab.timeout} s` : r.stopped ? stoppedLine(r.gone) : `lab: exit ${r.code}`;
+    const ending = (outcome: ScriptResult, verify?: boolean) => {
+      if (outcome.error) return `lab: ${outcome.error}`;
+      if (verify) return outcome.timedOut ? 'lab: verify fail (timed out)' : outcome.stopped ? 'lab: verify fail (stopped)' : outcome.code === 0 ? 'lab: verify pass' : `lab: verify fail (exit ${outcome.code})`;
+      return outcome.timedOut ? `lab: timed out after ${lab.timeout} s` : outcome.stopped ? stoppedLine(outcome.gone) : `lab: exit ${outcome.code}`;
     };
     if (job.action === 'reset') return ending(await runScript(job, ws, lab.down, runEnv, ms, put, values, effectiveLimits));
     if (job.action === 'verify') {
@@ -418,14 +418,14 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
       return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, effectiveLimits), true);
     }
     let failed = 0;
-    for (const [i, c] of (lab.checks ?? []).entries()) {
+    for (const [i, check] of (lab.checks ?? []).entries()) {
       if (job.reason) return 'lab: stopped';
-      const r = await runScript(job, ws, c, runEnv, effectiveLimits.CHECK_TIMEOUT, null, values, effectiveLimits);
-      if (r.error?.startsWith('not started')) return `lab: ${r.error}`;
-      if (r.stopped && !r.timedOut) return stoppedLine(r.gone);
-      const ok = !r.error && !r.timedOut && r.code === 0;
+      const checkOutcome = await runScript(job, ws, check, runEnv, effectiveLimits.CHECK_TIMEOUT, null, values, effectiveLimits);
+      if (checkOutcome.error?.startsWith('not started')) return `lab: ${checkOutcome.error}`;
+      if (checkOutcome.stopped && !checkOutcome.timedOut) return stoppedLine(checkOutcome.gone);
+      const ok = !checkOutcome.error && !checkOutcome.timedOut && checkOutcome.code === 0;
       if (!ok) failed++;
-      out(res, ok ? `lab: check ${i + 1} ok` : `lab: check ${i + 1} failed: ${c.message}`);
+      out(res, ok ? `lab: check ${i + 1} ok` : `lab: check ${i + 1} failed: ${check.message}`);
     }
     if (failed) return `lab: not started, ${failed} check(s) failed`;
     if (job.reason) return 'lab: stopped';
@@ -452,8 +452,8 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     jobs.push(job);
     // The page closing stops its action, except down, which runs to its end.
     if (action !== 'reset') res.on('close', () => { if (!res.writableFinished) stopJob(job, 'closed'); });
-    const values = (lab.env ?? []).map((n: string) => {
-      const value = env[n];
+    const values = (lab.env ?? []).map((envName: string) => {
+      const value = env[envName];
       if (typeof value !== 'string') throw new Error('post: expected a checked environment value');
       return value;
     });
@@ -476,12 +476,12 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
 // `files` ([path, text or bytes]): the start warning of teach serve --labs and the export's secret refusal.
 // A value shorter than LAB_ENV_VALUE_MIN would match too much, and check 11 refuses it for a run.
 export function secretHits(files: readonly (readonly [string, unknown])[], labs: Record<string, Pick<Lab, 'env'>>, env: Env): [string, string][] {
-  const names = [...new Set(Object.values(labs).flatMap((l: Pick<Lab, 'env'>) => l.env ?? []))].flatMap((n: string): [string, string][] => {
-    const value = env[n];
-    return typeof value === 'string' && value.length >= LAB_ENV_VALUE_MIN ? [[n, value]] : [];
+  const names = [...new Set(Object.values(labs).flatMap((lab: Pick<Lab, 'env'>) => lab.env ?? []))].flatMap((envName: string): [string, string][] => {
+    const value = env[envName];
+    return typeof value === 'string' && value.length >= LAB_ENV_VALUE_MIN ? [[envName, value]] : [];
   });
-  return files.flatMap(([p, body]: readonly [string, unknown]) => {
+  return files.flatMap(([filePath, body]: readonly [string, unknown]) => {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-    return names.filter(([, value]: [string, string]) => bytes.includes(value)).map(([n]: [string, string]): [string, string] => [p, n]);
+    return names.filter(([, value]: [string, string]) => bytes.includes(value)).map(([envName]: [string, string]): [string, string] => [filePath, envName]);
   });
 }

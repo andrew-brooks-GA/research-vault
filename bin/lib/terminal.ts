@@ -133,7 +133,7 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
   const startShell = () => {
     kept = Buffer.alloc(0); // the kept output is this shell's
     const workspace = resolve(cwd);
-    const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]: [string, string | undefined]) => !k.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
+    const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([envName]: [string, string | undefined]) => !envName.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
     const launcherArgs = takeLauncherEnv(pythonEnv);
     let shellProcess: ReturnType<typeof spawn>;
     try {
@@ -151,11 +151,11 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
     shellProcess.on('error', () => {}); // a spawn failure: 'close' follows
     stdin.on('error', () => {});
     sizePipe.on('error', () => {});
-    stdout.on('data', (d: Buffer) => {
-      kept = Buffer.concat([kept, d]);
+    stdout.on('data', (chunk: Buffer) => {
+      kept = Buffer.concat([kept, chunk]);
       if (kept.length > KEPT_MAX) { const tail = kept.subarray(-KEPT_MAX); kept = tail.subarray(tail.indexOf(LF_BYTE) + 1); } // after a newline
       for (const res of streams) {
-        res.write(d);
+        res.write(chunk);
         if (res.writableLength > UNSENT_MAX) { streams.delete(res); res.destroy(); } // cut, not ended: the page opens it again and gets the replay
       }
     });
