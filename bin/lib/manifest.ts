@@ -192,17 +192,17 @@ const joinText = (list: readonly unknown[]): string => {
 
 // The in-memory filters (type, domain, series, topic through the aliases, text over title, topics and
 // summary) over manifest rows; shared with `teach path candidates`, which runs them over one manifest.
-export function matchRows<Row extends MatchRow>(rows: Row[], q: Query, aliases: Readonly<Record<string, unknown>> = {}): Row[] {
+export function matchRows<Row extends MatchRow>(rows: Row[], filters: Query, aliases: Readonly<Record<string, unknown>> = {}): Row[] {
   const expand = (t: unknown): unknown => {
     const key = String(t);
     return Object.hasOwn(aliases, key) ? aliases[key] : t; // S-13: a topic is not an Object.prototype member
   };
-  if (q.type) rows = rows.filter((e: Row) => e.type === q.type);
-  if (q.domain) rows = rows.filter((e: Row) => e.domain.includes(q.domain));
-  if (q.series) rows = rows.filter((e: Row) => e.series === q.series);
-  if (q.topic) { const want = expand(q.topic); rows = rows.filter((e: Row) => e.topics.map(expand).includes(want)); }
-  if (q.text) {
-    const t = q.text.toLowerCase();
+  if (filters.type) rows = rows.filter((e: Row) => e.type === filters.type);
+  if (filters.domain) rows = rows.filter((e: Row) => e.domain.includes(filters.domain));
+  if (filters.series) rows = rows.filter((e: Row) => e.series === filters.series);
+  if (filters.topic) { const want = expand(filters.topic); rows = rows.filter((e: Row) => e.topics.map(expand).includes(want)); }
+  if (filters.text) {
+    const t = filters.text.toLowerCase();
     rows = rows.filter((e: Row) => {
       const title = e.title ?? '';
       const titleText = typeof title === 'symbol' ? String(title) : textValue(title);

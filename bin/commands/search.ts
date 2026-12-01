@@ -49,14 +49,14 @@ export function annotate(e: StalenessRow, schema: Parameters<typeof staleness>[1
   return `(${textValue(e.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
 }
 
-export function searchVault(vaultPath: string, q: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
+export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
   const schema = loadSchema(pluginRoot, { vaultPath });
-  let rows = buildManifest(vaultPath, q.usageNow).entries;
+  let rows = buildManifest(vaultPath, filters.usageNow).entries;
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
-  if (!q.includeSuperseded) rows = rows.filter((e: ManifestRow) => e.status !== 'superseded');
-  rows = matchRows(rows, q, schema.taxonomy.topic_aliases);
-  if (q.body) {
-    const needle = q.body.toLowerCase();
+  if (!filters.includeSuperseded) rows = rows.filter((e: ManifestRow) => e.status !== 'superseded');
+  rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
+  if (filters.body) {
+    const needle = filters.body.toLowerCase();
     const bodyById = new Map<string, string>();
     for (const abs of walkEntries(vaultPath)) {
       const e = readEntry(abs, { folderChecked: true });
@@ -64,7 +64,7 @@ export function searchVault(vaultPath: string, q: SearchQuery & { body?: string 
     }
     rows = rows.filter((e: ManifestRow) => (bodyById.get(e.id) || '').includes(needle));
   }
-  if (q.sort !== undefined) rows = sortRows(rows, q.sort, schema, new Date(q.now || new Date().toISOString().slice(0, 10)));
+  if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || new Date().toISOString().slice(0, 10)));
   return rows;
 }
 
@@ -72,7 +72,7 @@ export function searchVault(vaultPath: string, q: SearchQuery & { body?: string 
 export const STALE_WEIGHT: 0.8 = 0.8;
 
 // Spec 34: rank the facet-filtered, non-superseded rows by the best cosine over their windows.
-export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress, query: string, q: SearchQuery & { limit?: unknown }, { fetch, pluginRoot = PLUGIN_ROOT }: { fetch?: NonNullable<Parameters<typeof embedTexts>[2]>['fetch']; pluginRoot?: string | undefined } = {}): Promise<RankedRow[]> {
+export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress, query: string, filters: SearchQuery & { limit?: unknown }, { fetch, pluginRoot = PLUGIN_ROOT }: { fetch?: NonNullable<Parameters<typeof embedTexts>[2]>['fetch']; pluginRoot?: string | undefined } = {}): Promise<RankedRow[]> {
   const { display, refusal, url } = embeddingDestination(cfg.url);
   if (refusal) throw new Error(refusal);
   const index = readIndex(vaultPath);
@@ -81,7 +81,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     throw new Error('embedding index was built for another endpoint or model; run embed again');
   }
   const schema = loadSchema(pluginRoot, { vaultPath });
-  const rows = matchRows(buildManifest(vaultPath, q.usageNow).entries.filter((e: ManifestRow) => e.status !== 'superseded'), q, schema.taxonomy.topic_aliases);
+  const rows = matchRows(buildManifest(vaultPath, filters.usageNow).entries.filter((e: ManifestRow) => e.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
   if (qv === undefined) throw new Error('semanticSearch: expected a query vector');
@@ -94,7 +94,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     const previous = best.get(r.id);
     if (previous === undefined || s > previous.score) best.set(r.id, { score: s, chunk: r.chunk });
   }
-  const now = new Date(q.now || new Date().toISOString().slice(0, 10));
+  const now = new Date(filters.now || new Date().toISOString().slice(0, 10));
   const ranked: RankedRow[] = [];
   for (const e of rows) {
     const hit = best.get(e.id);
@@ -102,7 +102,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     const { score, chunk: { index, start, end, total } } = hit;
     ranked.push({ ...e, score: staleness(e, schema, now) ? score * STALE_WEIGHT : score, chunk: { index, start, end, total } });
   }
-  return ranked.sort((a: RankedRow, b: RankedRow) => b.score - a.score).slice(0, Number(q.limit) || 10);
+  return ranked.sort((a: RankedRow, b: RankedRow) => b.score - a.score).slice(0, Number(filters.limit) || 10);
 }
 
 function warnUsageRefusal(error: unknown): void {

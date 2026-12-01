@@ -74,8 +74,8 @@ function unlinkInside(vault: string, path: string): void {
   assertInsideVault(vault, path);
   fs.unlinkSync(path);
 }
-function fault(code: FaultCode, index: unknown, e: unknown): Fault {
-  return { code, ...(typeof index === 'number' ? { index } : { phase: index }), retryable: retryableIO(e), error: errorMessage(e) };
+function fault(code: FaultCode, where: unknown, error: unknown): Fault {
+  return { code, ...(typeof where === 'number' ? { index: where } : { phase: where }), retryable: retryableIO(error), error: errorMessage(error) };
 }
 const errorMessage = (e: unknown): unknown => e instanceof Error || isRecord(e) ? e.message : undefined;
 const errorIndex = (e: unknown): unknown => isRecord(e) ? e.index ?? -1 : -1;
@@ -89,7 +89,7 @@ function failuresOf(e: unknown): Iterable<unknown> {
   if (!isIterable(failures)) throw e;
   return failures;
 }
-function input(planPath: string, opts: OperationOptions): { inputs: PlanInput[]; inputDigest: string } {
+function loadPlan(planPath: string, opts: OperationOptions): { inputs: PlanInput[]; inputDigest: string } {
   const plan = parseJson(fs.readFileSync(planPath, 'utf8'));
   if (!Array.isArray(plan) || !plan.length) throw new Error('plan must be a non-empty JSON array');
   // Issue 72 item 6: every entry that cannot be read is reported, as prepare() reports every entry that fails.
@@ -130,38 +130,38 @@ function render(vault: string, item: PlanInput, date: unknown, opts: OperationOp
 }
 // A source entry at the planned source's URL and version, and whether it may stand for the planned one. prepare() reuses
 // a source by these rules, and a replay checks a reused source again by them (issue 72 item 5).
-function sameSource(e: SourceCandidate, p: RenderedEntry, plannedUrl?: string | null): boolean {
+function sameSource(e: SourceCandidate, planned: RenderedEntry, plannedUrl?: string | null): boolean {
   if (e.data.type !== 'source' || e.data.source_url === undefined) return false;
   let existingUrl;
   try { existingUrl = normalizeUrl(e.data.source_url); } catch { return false; }
   const subject = e.data.subject;
-  return existingUrl === (plannedUrl ?? normalizeUrl(p.data.source_url ?? '')) && verKey(subject && 'version' in subject ? subject.version : undefined) === verKey(p.data.subject?.version);
+  return existingUrl === (plannedUrl ?? normalizeUrl(planned.data.source_url ?? '')) && verKey(subject && 'version' in subject ? subject.version : undefined) === verKey(planned.data.subject?.version);
 }
-const suitable = (e: SourceCandidate, p: RenderedEntry, spec: PlanInput['spec']): boolean => e.data.status === 'active' && !(p.data.content_hash && p.data.content_hash !== e.data.content_hash) && !(spec.storeBody && p.body !== e.body);
-function entries(vault: string) {
+const suitable = (e: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => e.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== e.data.content_hash) && !(spec.storeBody && planned.body !== e.body);
+function readAllEntries(vault: string) {
   return walkEntries(vault).map((path: string) => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path, 'utf8') }));
 }
-type AvailableEntry = ReturnType<typeof entries>[number] | RenderedEntry;
+type AvailableEntry = ReturnType<typeof readAllEntries>[number] | RenderedEntry;
 function prepare(vault: string, inputs: PlanInput[], date: string, opts: OperationOptions, clock: Date): { results: ReceiptRow[]; rendered: RenderedEntry[] } {
-  const existing = entries(vault), available: AvailableEntry[] = [...existing], results: ReceiptRow[] = [], rendered: RenderedEntry[] = [], failures: IndexedFailure[] = [];
+  const existing = readAllEntries(vault), available: AvailableEntry[] = [...existing], results: ReceiptRow[] = [], rendered: RenderedEntry[] = [], failures: IndexedFailure[] = [];
   for (const [index, item] of inputs.entries()) {
     try {
-      const p = render(vault, item, date, opts, clock);
-      const plannedUrl = p.data.type === 'source' ? normalizeUrl(p.data.source_url ?? '') : null;
-      const matches = plannedUrl === null ? [] : available.filter((e: AvailableEntry) => sameSource(e, p, plannedUrl));
+      const planned = render(vault, item, date, opts, clock);
+      const plannedUrl = planned.data.type === 'source' ? normalizeUrl(planned.data.source_url ?? '') : null;
+      const matches = plannedUrl === null ? [] : available.filter((e: AvailableEntry) => sameSource(e, planned, plannedUrl));
       if (matches.length > 1) throw Object.assign(new Error('ambiguous source URL/version'), { code: 'DESTINATION_CONFLICT' });
       let reused = matches[0];
-      if (reused && !suitable(reused, p, item.spec)) throw Object.assign(new Error(`unsuitable existing source: ${reused.id}`), { code: 'DESTINATION_CONFLICT' });
-      const collision = available.filter((e: AvailableEntry) => e.id === p.id);
+      if (reused && !suitable(reused, planned, item.spec)) throw Object.assign(new Error(`unsuitable existing source: ${reused.id}`), { code: 'DESTINATION_CONFLICT' });
+      const collision = available.filter((e: AvailableEntry) => e.id === planned.id);
       const first = collision[0];
       if (!reused && first) {
-        if (collision.length !== 1 || first.text !== p.text || first.data.type !== p.data.type) {
-          throw Object.assign(new Error(`destination conflict: ${p.id}`), { code: 'DESTINATION_CONFLICT' });
+        if (collision.length !== 1 || first.text !== planned.text || first.data.type !== planned.data.type) {
+          throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
         }
         reused = first;
       }
-      const chosen = reused || p;
-      const refs = entryReferences(p.data);
+      const chosen = reused || planned;
+      const refs = entryReferences(planned.data);
       for (const ref of refs) {
         const found = available.filter((e: AvailableEntry) => e.id === ref).length;
         if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
@@ -171,8 +171,8 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
       const rel = relative(vault, chosen.path).split(sep).join('/');
       const prior = reused && results.find((r: ReceiptRow) => r.path === rel);
       results.push({ index, id: chosen.id, path: rel, fingerprint: sha256Tagged(chosen.text), state: reused ? 'reused' : 'pending', ...(reused ? { reason: 'existing suitable entry', actualId: chosen.id, ...(prior ? { reuseOf: prior.index } : {}) } : {}) });
-      rendered.push(p);
-      if (!reused) available.push(p);
+      rendered.push(planned);
+      if (!reused) available.push(planned);
     } catch (e) {
       // One error per failing entry, as legacy --batch reports. A failed entry is not in `available`, so an
       // entry that names it fails too and one that shares its id is not compared with it.
@@ -217,7 +217,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     if (!operationKey(key)) throw new Error('invalid operation key');
     vault = fs.realpathSync(vaultPath);
     planPath = resolve(planPath);
-    const loaded = input(planPath, opts);
+    const loaded = loadPlan(planPath, opts);
     const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
     const dir = join(vault, '.capture-operations');
     const receiptPath = join(dir, `${key}.json`);
@@ -297,11 +297,11 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     }
     // Revalidate ordered references against today's disk before any resumed publication.
     let availableIds;
-    try { availableIds = entries(vault).map((e: ReturnType<typeof entries>[number]) => e.id); }
+    try { availableIds = readAllEntries(vault).map((e: ReturnType<typeof readAllEntries>[number]) => e.id); }
     catch (e) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', e)); receipt.phase = 'needs-repair'; return output(); }
     for (const row of receipt.results) {
-      const p = planItem(rendered, row.index);
-      for (const ref of entryReferences(p.data)) {
+      const planned = planItem(rendered, row.index);
+      for (const ref of entryReferences(planned.data)) {
         if (availableIds.filter((id: string) => id === ref).length !== 1) {
           errors.push(fault('DESTINATION_CONFLICT', row.index, new Error(`reference disappeared or became ambiguous: ${ref}`)));
           return output();
@@ -322,11 +322,11 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
           assertInsideVault(vault, path);
           const stat = fs.lstatSync(path);
           if (!stat.isFile()) throw new Error('destination is not a regular file');
-          const text = fs.readFileSync(path, 'utf8'), entry = readEntry(path), p = planItem(rendered, row.index);
+          const text = fs.readFileSync(path, 'utf8'), entry = readEntry(path), planned = planItem(rendered, row.index);
           // Issue 72 item 5: this operation did not write a reused source, so it is checked again by the rules prepare()
           // reused it by, and an edit that keeps it suitable, such as a verification, is no conflict. Any other row,
           // a question reused because its bytes were the same among them, keeps its bytes.
-          if (row.state === 'reused' && p.data.type === 'source') { if (!sameSource(entry, p) || !suitable(entry, p, planItem(loaded.inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
+          if (row.state === 'reused' && planned.data.type === 'source') { if (!sameSource(entry, planned) || !suitable(entry, planned, planItem(loaded.inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
           else if (sha256Tagged(text) !== row.fingerprint) throw new Error('destination fingerprint changed');
           found = true;
         } catch (e) { if (errorCode(e) !== 'ENOENT' || row.state !== 'pending') throw e; }
