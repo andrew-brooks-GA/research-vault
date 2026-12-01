@@ -39,36 +39,36 @@ export const SORTS: readonly unknown[] = ['authority', 'fresh'];
 export function sortRows<Row extends StalenessRow>(rows: readonly Row[], by: unknown, schema: Parameters<typeof staleness>[1] & { taxonomy: { authority_tier: readonly unknown[] } }, now?: Date): Row[] {
   if (!SORTS.includes(by)) throw new Error(`--sort must be ${SORTS.join(' or ')}`);
   const tiers: readonly unknown[] = schema.taxonomy.authority_tier;
-  let key: (e: Row) => number;
+  let key: (row: Row) => number;
   if (by === 'authority') {
-    key = (e: Row) => { const i = tiers.indexOf(e.authority_tier); return i < 0 ? tiers.length : i; };
+    key = (row: Row) => { const i = tiers.indexOf(row.authority_tier); return i < 0 ? tiers.length : i; };
   } else {
     if (now === undefined) throw new Error('sortRows: the fresh sort needs now');
-    key = (e: Row) => { const s = staleness(e, schema, now); return s === false ? 0 : s === null ? FRESH_UNASSESSABLE_RANK : 1; };
+    key = (row: Row) => { const staleState = staleness(row, schema, now); return staleState === false ? 0 : staleState === null ? FRESH_UNASSESSABLE_RANK : 1; };
   }
-  return [...rows].sort((a: Row, b: Row) => key(a) - key(b));
+  return [...rows].sort((left: Row, right: Row) => key(left) - key(right));
 }
 
 // The text line's suffix: the tier or `no tier`, then `fresh` or `stale` when the volatility window is known.
 export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>[1], now: Date): string {
-  const s = staleness(row, schema, now);
-  return `(${textValue(row.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
+  const staleState = staleness(row, schema, now);
+  return `(${textValue(row.authority_tier || 'no tier')}${staleState === null ? '' : staleState === false ? ', fresh' : ', stale'})`;
 }
 
 export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
   const schema = loadSchema(pluginRoot, { vaultPath });
   let rows = buildManifest(vaultPath, filters.usageNow).entries;
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
-  if (!filters.includeSuperseded) rows = rows.filter((e: ManifestRow) => e.status !== 'superseded');
+  if (!filters.includeSuperseded) rows = rows.filter((row: ManifestRow) => row.status !== 'superseded');
   rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
   if (filters.body) {
     const needle = filters.body.toLowerCase();
     const bodyById = new Map<string, string>();
     for (const abs of walkEntries(vaultPath)) {
-      const e = readEntry(abs, { folderChecked: true });
-      bodyById.set(e.id, (e.body || '').toLowerCase());
+      const entry = readEntry(abs, { folderChecked: true });
+      bodyById.set(entry.id, (entry.body || '').toLowerCase());
     }
-    rows = rows.filter((e: ManifestRow) => (bodyById.get(e.id) || '').includes(needle));
+    rows = rows.filter((row: ManifestRow) => (bodyById.get(row.id) || '').includes(needle));
   }
   if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || isoDay(new Date())));
   return rows;
@@ -87,7 +87,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     throw new Error('embedding index was built for another endpoint or model; run embed again');
   }
   const schema = loadSchema(pluginRoot, { vaultPath });
-  const rows = matchRows(buildManifest(vaultPath, filters.usageNow).entries.filter((e: ManifestRow) => e.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
+  const rows = matchRows(buildManifest(vaultPath, filters.usageNow).entries.filter((row: ManifestRow) => row.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
   if (qv === undefined) throw new Error('semanticSearch: expected a query vector');
@@ -95,20 +95,20 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     throw new Error(`embedding index has ${index.header.dimensions} dimensions and the endpoint returned ${qv.length}; run embed again`);
   }
   const best = new Map<string, SemanticHit>();
-  for (const r of index.rows) {
-    const s = cosine(qv, r.vector);
-    const previous = best.get(r.id);
-    if (previous === undefined || s > previous.score) best.set(r.id, { score: s, chunk: r.chunk });
+  for (const embedding of index.rows) {
+    const similarity = cosine(qv, embedding.vector);
+    const previous = best.get(embedding.id);
+    if (previous === undefined || similarity > previous.score) best.set(embedding.id, { score: similarity, chunk: embedding.chunk });
   }
   const now = new Date(filters.now || isoDay(new Date()));
   const ranked: RankedRow[] = [];
-  for (const e of rows) {
-    const hit = best.get(e.id);
+  for (const row of rows) {
+    const hit = best.get(row.id);
     if (hit === undefined) continue;
     const { score, chunk: { index, start, end, total } } = hit;
-    ranked.push({ ...e, score: staleness(e, schema, now) ? score * STALE_WEIGHT : score, chunk: { index, start, end, total } });
+    ranked.push({ ...row, score: staleness(row, schema, now) ? score * STALE_WEIGHT : score, chunk: { index, start, end, total } });
   }
-  return ranked.sort((a: RankedRow, b: RankedRow) => b.score - a.score).slice(0, Number(filters.limit) || SEMANTIC_RESULT_DEFAULT_LIMIT);
+  return ranked.sort((left: RankedRow, right: RankedRow) => right.score - left.score).slice(0, Number(filters.limit) || SEMANTIC_RESULT_DEFAULT_LIMIT);
 }
 
 function warnUsageRefusal(error: unknown): void {
@@ -130,19 +130,19 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   try {
     const cwd = textFlag(args, 'cwd') ?? process.cwd();
     const cfg = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) })?.config;
-    appendUsage(vaultPath, { kind: 'queried', via: 'search', type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: ManifestRow) => e.id), text: cfg?.usage?.text === true && text ? text : undefined }, usageNow);
-  } catch (e) { warnUsageRefusal(e); }
+    appendUsage(vaultPath, { kind: 'queried', via: 'search', type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((row: ManifestRow) => row.id), text: cfg?.usage?.text === true && text ? text : undefined }, usageNow);
+  } catch (error) { warnUsageRefusal(error); }
   // --json is data (JSON.stringify escapes it); a text line's values from entries pass screenText (S-11).
   if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
-    rows.forEach((e: ManifestRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}${e.status === 'superseded' ? ` (superseded by ${screenText(e.superseded_by)})` : ''}\n`));
+    rows.forEach((row: ManifestRow) => process.stdout.write(`${screenText(row.id)}  [${screenText(row.type)}]  ${screenText(row.title)}  ${screenText(annotate(row, schema, new Date(now)))}${row.status === 'superseded' ? ` (superseded by ${screenText(row.superseded_by)})` : ''}\n`));
   }
   return EXIT_OK;
 }
 
 async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usageNow: Date): Promise<number> {
-  for (const f of ['sort', 'text', 'body']) if (args[f] !== undefined) { process.stderr.write(`search refused: --semantic cannot be combined with --${f}\n`); return EXIT_FAIL; }
+  for (const flag of ['sort', 'text', 'body']) if (args[flag] !== undefined) { process.stderr.write(`search refused: --semantic cannot be combined with --${flag}\n`); return EXIT_FAIL; }
   const semantic = textFlag(args, 'semantic');
   if (!semantic) { process.stderr.write('search refused: --semantic needs a query\n'); return EXIT_FAIL; }
   const cwd = textFlag(args, 'cwd');
@@ -152,18 +152,18 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
   let rows;
   try {
     rows = await semanticSearch(vaultPath, gate.cfg, semantic, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, limit: args.limit, now, usageNow }, { fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
-  } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    process.stderr.write(`search refused: ${screenText(e.message, REFUSAL_TEXT_MAX)}\n`); return EXIT_FAIL;
+  } catch (searchError) {
+    if (!(searchError instanceof Error)) throw searchError;
+    process.stderr.write(`search refused: ${screenText(searchError.message, REFUSAL_TEXT_MAX)}\n`); return EXIT_FAIL;
   }
   try {
     const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.usage;
-    appendUsage(vaultPath, { kind: 'queried', via: 'search', semantic: true, type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: RankedRow) => e.id), text: usage?.text === true ? semantic : undefined }, usageNow);
-  } catch (e) { warnUsageRefusal(e); }
+    appendUsage(vaultPath, { kind: 'queried', via: 'search', semantic: true, type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((row: RankedRow) => row.id), text: usage?.text === true ? semantic : undefined }, usageNow);
+  } catch (usageError) { warnUsageRefusal(usageError); }
   if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
-    rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(SEMANTIC_SCORE_DECIMAL_PLACES)} #${e.chunk.index}\n`));
+    rows.forEach((row: RankedRow) => process.stdout.write(`${screenText(row.id)}  [${screenText(row.type)}]  ${screenText(row.title)}  ${screenText(annotate(row, schema, new Date(now)))}  score ${row.score.toFixed(SEMANTIC_SCORE_DECIMAL_PLACES)} #${row.chunk.index}\n`));
   }
   return EXIT_OK;
 }

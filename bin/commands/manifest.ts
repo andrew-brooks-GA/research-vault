@@ -13,7 +13,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args.rebuild) {
     const dangling = danglingEdges(manifest);
     // Ids from file names and entry fields pass screenText (S-11): one line per edge. The JSON is data.
-    if (dangling.length) process.stderr.write([`manifest: ${dangling.length} dangling edge(s)`, ...dangling.map((e: ReturnType<typeof danglingEdges>[number]) => `  ${screenText(e.from)} --${e.rel}--> ${screenText(e.to)}`)].join('\n') + '\n');
+    if (dangling.length) process.stderr.write([`manifest: ${dangling.length} dangling edge(s)`, ...dangling.map((edge: ReturnType<typeof danglingEdges>[number]) => `  ${screenText(edge.from)} --${edge.rel}--> ${screenText(edge.to)}`)].join('\n') + '\n');
     writeManifest(vaultPath, manifest);
     process.stdout.write(`manifest: ${manifest.entries.length} entries\n`);
   }
@@ -21,11 +21,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   // The vocabulary search sees by default: no superseded. Each topic passes screenText (S-11).
   if (args.topics === true) {
     const counts = new Map<string, number>();
-    for (const e of manifest.entries) if (e.status !== 'superseded') for (const t of e.topics) {
-      const topic = textValue(t);
+    for (const entry of manifest.entries) if (entry.status !== 'superseded') for (const rawTopic of entry.topics) {
+      const topic = textValue(rawTopic);
       counts.set(topic, (counts.get(topic) ?? 0) + 1);
     }
-    process.stdout.write([...counts].sort(([a]: [string, number], [b]: [string, number]) => a.localeCompare(b)).map(([t, n]: [string, number]) => `${screenText(t)} ${n}\n`).join(''));
+    process.stdout.write([...counts].sort(([leftTopic]: [string, number], [rightTopic]: [string, number]) => leftTopic.localeCompare(rightTopic)).map(([topic, count]: [string, number]) => `${screenText(topic)} ${count}\n`).join(''));
   } else if (!args.rebuild) process.stdout.write(JSON.stringify(manifest, null, JSON_INDENT) + '\n');
   return EXIT_OK;
 }

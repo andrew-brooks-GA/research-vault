@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-75):** the one-letter names of the other commands and the CLI entry have role names (132 names in sixteen files under bin/commands/ and bin/research-vault.ts; for example `row`, `entry`, `error`, `fileReport`, `staleEntry`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names of labs, task and terminal have role names (114 names in bin/lib/labs.ts, bin/lib/task.ts and bin/lib/terminal.ts; for example `requirement`, `state`, `gradedTask`, `lessonNumber`, `envName`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names of lesson, lesson-format and brand have role names (264 names in bin/lib/lesson.ts, bin/lib/lesson-format.ts and bin/lib/brand.ts; for example `pathLine`, `term`, `match`, `prerequisite`, `scriptPin`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names of teach and the teach command have role names (268 names in `bin/lib/teach.ts` and `bin/commands/teach.ts`; for example `attempt`, `lesson`, `record`, `pagePath`, `dividerNumber`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.

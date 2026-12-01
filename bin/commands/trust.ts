@@ -19,7 +19,7 @@ type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const WIDTH = 76;
-const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (c: string) => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0')}`);
+const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (character: string) => character === '\\' ? '\\\\' : `\\u${character.charCodeAt(0).toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0')}`);
 
 export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, ask, ...options }: TrustOptions = {}): Promise<number> {
   const now = new Date();
@@ -94,7 +94,7 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
       if (ask) answer = await ask('Acknowledge this binding? [y/N] ');
       else {
         const rl = createInterface({ input: stdin, output: stdout, terminal: false });
-        try { answer = await Promise.race([rl.question('Acknowledge this binding? [y/N] '), new Promise<undefined>((r: (value: undefined) => void) => rl.once('close', () => r(undefined)))]); }
+        try { answer = await Promise.race([rl.question('Acknowledge this binding? [y/N] '), new Promise<undefined>((resolveClose: (value: undefined) => void) => rl.once('close', () => resolveClose(undefined)))]); }
         finally { rl.close(); }
       }
       if (!/^(y|yes)$/i.test(answer ?? '')) return EXIT_FAIL;

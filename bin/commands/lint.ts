@@ -33,8 +33,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write(JSON.stringify({ violations, warnings }, null, JSON_INDENT) + '\n');
   } else {
     if (violations.length === 0) process.stdout.write('lint: clean\n');
-    else for (const v of violations) process.stdout.write(findingLine(screenText(v.code), screenText(v.file, FINDING_TEXT_MAX), screenText(v.msg, FINDING_TEXT_MAX)));
-    for (const w of warnings) process.stdout.write(`warning ${findingLine(screenText(w.code), screenText(w.file, FINDING_TEXT_MAX), screenText(w.msg, FINDING_TEXT_MAX))}`);
+    else for (const violation of violations) process.stdout.write(findingLine(screenText(violation.code), screenText(violation.file, FINDING_TEXT_MAX), screenText(violation.msg, FINDING_TEXT_MAX)));
+    for (const warning of warnings) process.stdout.write(`warning ${findingLine(screenText(warning.code), screenText(warning.file, FINDING_TEXT_MAX), screenText(warning.msg, FINDING_TEXT_MAX))}`);
   }
   return violations.length ? EXIT_FAIL : EXIT_OK;
 }

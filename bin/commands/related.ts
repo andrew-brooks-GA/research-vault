@@ -36,16 +36,16 @@ const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel 
 
 export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now }: RelatedOptions = {}): RelatedResult {
   const manifest = buildManifest(vaultPath, now);
-  const rows = new Map(manifest.entries.map((r: ManifestEntry): [string, ManifestEntry] => [r.id, r]));
+  const rows = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
   if (id === undefined || !rows.has(id)) throw new Error(`not found: ${id}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
-  const forward = [...new Set(manifest.edges.filter((x: Edge) => x.from === id).map((x: Edge) => x.to))].sort();
+  const forward = [...new Set(manifest.edges.filter((edge: Edge) => edge.from === id).map((edge: Edge) => edge.to))].sort();
   const traversal = traverse(manifest, id, { depth, direction, rels });
-  const nodes = traversal.nodes.map((n: TraversalNode) => {
-    const r = rows.get(n.id);
-    if (!r) return n;
-    const { id: _id, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by } = r;
-    return { id: n.id, distance: n.distance, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by };
+  const nodes = traversal.nodes.map((node: TraversalNode) => {
+    const nodeEntry = rows.get(node.id);
+    if (!nodeEntry) return node;
+    const { id: _id, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by } = nodeEntry;
+    return { id: node.id, distance: node.distance, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by };
   });
   const backlinks = Object.hasOwn(manifest.backlinks, id) ? manifest.backlinks[id] : [];
   if (backlinks === undefined) throw new Error('relatedTo: expected an own backlink value');
@@ -62,7 +62,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if ('direction' in args) {
     const raw = args.direction;
-    const direction = DIRECTIONS.find((d: Direction) => d === raw);
+    const direction = DIRECTIONS.find((candidate: Direction) => candidate === raw);
     if (direction === undefined) return fail(`--direction must be one of ${DIRECTIONS.join('|')}`);
     opts.direction = direction;
   }
@@ -70,7 +70,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { backlink, reference_only } = loadSchema(PLUGIN_ROOT).fields.edge_fields;
     const known = [...backlink, ...reference_only];
     opts.rels = csvList(args.rel);
-    const bad = opts.rels.filter((r: string) => !known.includes(r));
+    const bad = opts.rels.filter((relation: string) => !known.includes(relation));
     if (!opts.rels.length || bad.length) return fail(`--rel must name relations from: ${known.join(', ')}`);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
@@ -79,7 +79,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   // Mermaid is text: ids and relations from entries pass screenText (S-11). The default JSON is data,
   // escaped by JSON.stringify, and not screened.
   if (args.format === 'mermaid') {
-    const lines = ['graph TD', ...(neighborhood.edges.length ? neighborhood.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
+    const lines = ['graph TD', ...(neighborhood.edges.length ? neighborhood.edges.map((edge: Edge) => `  ${screenText(edge.from)} -->|${screenText(edge.rel)}| ${screenText(edge.to)}`) : [`  ${screenText(id)}`])];
     process.stdout.write(lines.join('\n') + '\n');
   } else process.stdout.write(JSON.stringify(neighborhood, null, JSON_INDENT) + '\n');
   return EXIT_OK;

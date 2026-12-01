@@ -52,15 +52,15 @@ function hasSourceUrl(entry: ManifestEntry): entry is SourceEntry {
 
 function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
   const manifest = buildManifest(vaultPath, opts.commandNow);
-  const byId = new Map(manifest.entries.map((e: ManifestEntry): [string, ManifestEntry] => [e.id, e]));
+  const byId = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
   if (opts.id) {
-    const e = byId.get(opts.id);
-    if (!e) throw new Error(`entry not found: ${opts.id}`);
-    if (e.type !== 'source' || !hasSourceUrl(e)) throw new Error(`not a fetchable source: ${opts.id}`);
-    return [e];
+    const selectedEntry = byId.get(opts.id);
+    if (!selectedEntry) throw new Error(`entry not found: ${opts.id}`);
+    if (selectedEntry.type !== 'source' || !hasSourceUrl(selectedEntry)) throw new Error(`not a fetchable source: ${opts.id}`);
+    return [selectedEntry];
   }
-  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, ISO_DAY_LENGTH) ?? opts.now }).map((s: ReturnType<typeof listStale>[number]) => s.id));
-  return manifest.entries.filter((e: ManifestEntry): e is SourceEntry => e.type === 'source' && hasSourceUrl(e) && isWebFetchable(e.source_url) && staleIds.has(e.id));
+  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, ISO_DAY_LENGTH) ?? opts.now }).map((staleEntry: ReturnType<typeof listStale>[number]) => staleEntry.id));
+  return manifest.entries.filter((entry: ManifestEntry): entry is SourceEntry => entry.type === 'source' && hasSourceUrl(entry) && isWebFetchable(entry.source_url) && staleIds.has(entry.id));
 }
 
 export async function refreshVault(vaultPath: string, opts: RefreshOptions = {}): Promise<RefreshResult[]> {
@@ -106,11 +106,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args['dry-run']) {
     const targets = gather(vaultPath, { id, commandNow: now });
     if (targets.length === 0) process.stdout.write('refresh: no targets\n');
-    for (const e of targets) process.stdout.write(`would-fetch  ${screenText(e.id)}  ${screenText(e.source_url, DISPLAY_MAX)}\n`);
+    for (const target of targets) process.stdout.write(`would-fetch  ${screenText(target.id)}  ${screenText(target.source_url, DISPLAY_MAX)}\n`);
     return EXIT_OK;
   }
   const results = await refreshVault(vaultPath, { id, commandNow: now, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   if (args.json) { process.stdout.write(JSON.stringify(results, null, JSON_INDENT) + '\n'); return EXIT_OK; }
-  for (const r of results) process.stdout.write(`${r.result}  ${screenText(r.id)}${r.detail ? '  (' + screenText(r.detail, DISPLAY_MAX) + ')' : ''}\n`);
+  for (const outcome of results) process.stdout.write(`${outcome.result}  ${screenText(outcome.id)}${outcome.detail ? '  (' + screenText(outcome.detail, DISPLAY_MAX) + ')' : ''}\n`);
   return EXIT_OK;
 }

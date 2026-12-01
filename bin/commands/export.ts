@@ -22,15 +22,15 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       chunk: textFlag(args, 'chunk'), overlap: textFlag(args, 'overlap'), freshOnly: !!args['fresh-only'],
       minAuthority: textFlag(args, 'min-authority'), now: textFlag(args, 'now') || isoDay(now),
     });
-  } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    process.stderr.write(`export refused: ${e.message}\n`); return EXIT_FAIL;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    process.stderr.write(`export refused: ${error.message}\n`); return EXIT_FAIL;
   }
   const out = toJsonl(records);
   const bytes = Buffer.byteLength(out, 'utf8');
   // Keyed by entry types, so a Map: `__proto__` or `constructor` is counted as any other type (S-13).
   const counts = new Map<unknown, number>();
-  for (const r of records) counts.set(r.meta.type, (counts.get(r.meta.type) ?? 0) + 1);
+  for (const record of records) counts.set(record.meta.type, (counts.get(record.meta.type) ?? 0) + 1);
   const typeCounts: unknown = Object.fromEntries(counts);
   const outPath = textFlag(args, 'out');
   if (outPath) {

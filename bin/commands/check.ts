@@ -47,37 +47,37 @@ export { checkCitations };
 
 // The mark beside an ambiguous row's other reason, in the text output and the report.
 // File-derived values in the CLI text output and Markdown report pass through screenText (S-11).
-const ambiguous = (r: Pick<Row, 'candidates'>) => (r.candidates ? `ambiguous: ${r.candidates.map((c: string) => screenText(c)).join(', ')}` : '');
+const ambiguous = (row: Pick<Row, 'candidates'>) => (row.candidates ? `ambiguous: ${row.candidates.map((candidate: string) => screenText(candidate)).join(', ')}` : '');
 
 // `unattached` and `code` (the code-link count) appear only when a code file was checked.
 function tally(perFile: readonly FileReport[]) {
-  const s: Summary = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
-  const hasCode = perFile.some((f: FileReport) => f.code);
-  if (hasCode) s.unattached = 0;
+  const summary: Summary = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
+  const hasCode = perFile.some((fileReport: FileReport) => fileReport.code);
+  if (hasCode) summary.unattached = 0;
   let code = 0;
-  for (const f of perFile) for (const r of f.rows) { s[r.status] = (s[r.status] ?? NaN) + 1; if (f.code) code++; }
-  if (hasCode) s.code = code;
-  return s;
+  for (const fileReport of perFile) for (const row of fileReport.rows) { summary[row.status] = (summary[row.status] ?? NaN) + 1; if (fileReport.code) code++; }
+  if (hasCode) summary.code = code;
+  return summary;
 }
 
 // `file:line symbol` for a code row, the file alone for a prose row.
-const where = (f: Pick<FileReport, 'file' | 'code'>, r: Pick<Row, 'line' | 'symbol'>) => {
-  const file = screenText(f.file, DISPLAY_MAX);
-  return f.code ? `${file}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}` : file;
+const where = (fileReport: Pick<FileReport, 'file' | 'code'>, row: Pick<Row, 'line' | 'symbol'>) => {
+  const file = screenText(fileReport.file, DISPLAY_MAX);
+  return fileReport.code ? `${file}:${row.line}${row.symbol ? ` ${screenText(row.symbol)}` : ''}` : file;
 };
-const versionsLine = (versions: Versions) => `versions: ${Object.entries(versions).map(([k, v]: [string, Versions[string]]) => `${screenText(k)}=${screenText(v, DISPLAY_MAX)}`).join(' ') || 'none'}`;
+const versionsLine = (versions: Versions) => `versions: ${Object.entries(versions).map(([key, version]: [string, Versions[string]]) => `${screenText(key)}=${screenText(version, DISPLAY_MAX)}`).join(' ') || 'none'}`;
 
 // Citation-shaped values found only inside code: listed, never counted or gated.
 function skippedLines(perFile: readonly FileReport[]) {
-  return perFile.flatMap((f: FileReport) => (f.skipped ?? []).map((s: NonNullable<FileReport['skipped']>[number]) => `skipped (in code): ${screenText(f.file, DISPLAY_MAX)}  ${screenText(s.value, DISPLAY_MAX)}`));
+  return perFile.flatMap((fileReport: FileReport) => (fileReport.skipped ?? []).map((citation: NonNullable<FileReport['skipped']>[number]) => `skipped (in code): ${screenText(fileReport.file, DISPLAY_MAX)}  ${screenText(citation.value, DISPLAY_MAX)}`));
 }
 
 // Pure: render the full coverage/freshness matrix as markdown or JSON.
 export function renderReport(perFile: readonly FileReport[], { format, now, versions }: ReportOptions): string {
   const summary = tally(perFile);
   if (format === 'json') {
-    const rows = perFile.flatMap((f: FileReport) => f.rows.map((r: Row) => ({ file: f.file, ...r })));
-    const skipped = perFile.flatMap((f: FileReport) => (f.skipped ?? []).map((s: NonNullable<FileReport['skipped']>[number]) => ({ file: f.file, ...s })));
+    const rows = perFile.flatMap((fileReport: FileReport) => fileReport.rows.map((row: Row) => ({ file: fileReport.file, ...row })));
+    const skipped = perFile.flatMap((fileReport: FileReport) => (fileReport.skipped ?? []).map((citation: NonNullable<FileReport['skipped']>[number]) => ({ file: fileReport.file, ...citation })));
     return JSON.stringify({ generated: now, summary, rows, skipped, ...(versions && { versions }) }, null, JSON_INDENT);
   }
   const lines = [
@@ -86,10 +86,10 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
     '| file | citation | status | entry |',
     '|---|---|---|---|',
   ];
-  for (const f of perFile) {
-    for (const r of f.rows) {
-      const entry = [r.reason ? screenText(r.reason) : r.id ? `${screenText(r.id)} (${screenText(r.volatility)}${r.unverified ? ', unverified' : ''})` : '', ambiguous(r)].filter(Boolean).join('; ');
-      lines.push(`| ${where(f, r)} | ${screenText(r.value, DISPLAY_MAX)} | ${r.status} | ${entry} |`);
+  for (const fileReport of perFile) {
+    for (const row of fileReport.rows) {
+      const entry = [row.reason ? screenText(row.reason) : row.id ? `${screenText(row.id)} (${screenText(row.volatility)}${row.unverified ? ', unverified' : ''})` : '', ambiguous(row)].filter(Boolean).join('; ');
+      lines.push(`| ${where(fileReport, row)} | ${screenText(row.value, DISPLAY_MAX)} | ${row.status} | ${entry} |`);
     }
   }
   const skipped = skippedLines(perFile);
@@ -115,7 +115,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // codeFiles does. Only error with usage when neither is available.
   if (!globs.length) {
     const references = cfg?.references?.globs ?? [];
-    if (!Array.isArray(references) || !references.every((g: unknown) => typeof g === 'string')) throw new Error('check: expected reference globs');
+    if (!Array.isArray(references) || !references.every((referenceGlob: unknown) => typeof referenceGlob === 'string')) throw new Error('check: expected reference globs');
     globs = [...references, ...(cfg?.code?.globs ?? [])];
     base = repoRoot;
   }
@@ -124,14 +124,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     return EXIT_ERROR;
   }
   const patterns: string[] = [];
-  for (const g of globs) {
-    if (g === undefined) throw new Error('check: expected a glob');
-    const quoted = quotedGlob([g]);
+  for (const glob of globs) {
+    if (glob === undefined) throw new Error('check: expected a glob');
+    const quoted = quotedGlob([glob]);
     if (quoted) {
-      process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)}${quoted.slice(g.length)}\n`);
+      process.stderr.write(`check: ${screenText(glob, DISPLAY_MAX)}${quoted.slice(glob.length)}\n`);
       return EXIT_ERROR;
     }
-    patterns.push(g);
+    patterns.push(glob);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
   const entries = buildManifest(vaultPath, clock).entries;
@@ -145,9 +145,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
   const matched = patterns.map((glob: string) => ({ glob, files: expandFiles([glob], base) }));
-  const unmatched = matched.filter((m: GlobMatch) => !m.files.length).map((m: GlobMatch) => m.glob);
-  for (const g of unmatched) process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)} matched no file\n`);
-  const files = [...new Set(matched.flatMap((m: GlobMatch) => m.files))].sort();
+  const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);
+  for (const unmatchedGlob of unmatched) process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} matched no file\n`);
+  const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
   const code = codeFiles(cfg, repoRoot);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
 
@@ -166,16 +166,16 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   if (args.report || args.json) {
     process.stdout.write(renderReport(perFile, { format: args.json ? 'json' : 'md', now, versions }));
   } else {
-    for (const f of perFile) {
-      for (const r of f.rows) {
-        if (r.status === 'ok' && !r.unverified && !r.candidates) continue;
-        const note = r.reason ? screenText(r.reason) : r.unverified ? `${screenText(r.id)}, unverified` : !f.code && r.id ? `${screenText(r.id)}, ${screenText(r.volatility)}` : '';
-        const tag = [note, ambiguous(r)].filter(Boolean).join('; ');
-        process.stdout.write(`${r.status.toUpperCase().padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(f, r)}  ${screenText(r.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
+    for (const fileReport of perFile) {
+      for (const row of fileReport.rows) {
+        if (row.status === 'ok' && !row.unverified && !row.candidates) continue;
+        const note = row.reason ? screenText(row.reason) : row.unverified ? `${screenText(row.id)}, unverified` : !fileReport.code && row.id ? `${screenText(row.id)}, ${screenText(row.volatility)}` : '';
+        const tag = [note, ambiguous(row)].filter(Boolean).join('; ');
+        process.stdout.write(`${row.status.toUpperCase().padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(fileReport, row)}  ${screenText(row.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');
-    const unverifiedCount = perFile.reduce((n: number, f: FileReport) => n + f.rows.filter((r: Row) => r.unverified).length, 0);
+    const unverifiedCount = perFile.reduce((count: number, fileReport: FileReport) => count + fileReport.rows.filter((row: Row) => row.unverified).length, 0);
     const unverifiedTail = unverifiedCount ? `, ${unverifiedCount} unverified` : '';
     const codeTail = versions ? `, ${summary.unattached ?? 0} unattached, ${summary.code ?? 0} code link(s)` : '';
     process.stdout.write(`check: ${summary.files} file(s); ${summary.ok} ok, ${summary.stale} stale, ${summary.uncovered} uncovered${unverifiedTail}${codeTail}\n`);

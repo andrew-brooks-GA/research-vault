@@ -25,9 +25,9 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (s: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'missing' | 'differs'>) => {
-  if (s.verdict) return s.verdict;
-  const why = [s.reviewerChanged && 'reviewer changed', s.missing && `${s.missing} cited id${s.missing === 1 ? '' : 's'} not in this vault`, ...(s.differs ?? []).map((d: string) => `${screenName(d)}: staged and working copies differ`)].filter(Boolean);
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'missing' | 'differs'>) => {
+  if (gateState.verdict) return gateState.verdict;
+  const why = [gateState.reviewerChanged && 'reviewer changed', gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`, ...(gateState.differs ?? []).map((differingPath: string) => `${screenName(differingPath)}: staged and working copies differ`)].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
 const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | status <file> [--check] | staged [--check]`;
@@ -57,8 +57,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
     const rows = stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now);
     if (!rows.length) process.stdout.write('staged gated files: none\n');
-    for (const r of rows) process.stdout.write(`${screenName(r.file)}: ${label(r)}\n`);
-    return args.check && rows.some((r: StagedGate) => !r.verdict) ? EXIT_FAIL : EXIT_OK;
+    for (const row of rows) process.stdout.write(`${screenName(row.file)}: ${label(row)}\n`);
+    return args.check && rows.some((row: StagedGate) => !row.verdict) ? EXIT_FAIL : EXIT_OK;
   }
   if (!file) return usage();
   const expect = sub === 'record' ? textFlag(args, 'expect') : undefined;

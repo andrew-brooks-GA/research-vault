@@ -55,7 +55,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
   if (wantsHelp(args)) {
     const doc = new URL('../docs/REFERENCE.md', import.meta.url);
     const head = `| \`${cmd}\` | `;
-    const row = existsSync(doc) && readFileSync(doc, 'utf8').split('\n').find((l: string) => l.startsWith(head));
+    const row = existsSync(doc) && readFileSync(doc, 'utf8').split('\n').find((line: string) => line.startsWith(head));
     const text = row ? row.slice(head.length).replace(/\s*<!--[\s\S]*?-->/g, '').replace(/ \|$/, '').replaceAll('\\|', '|') : `see the ${cmd} section of docs/REFERENCE.md`;
     process.stdout.write(`research-vault ${cmd}: ${text}\n`);
     process.exit(EXIT_OK);

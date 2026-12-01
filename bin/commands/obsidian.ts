@@ -62,25 +62,25 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
   const out = join(vaultPath, outDir);
   if (!isInside(vaultPath, out)) throw new Error(`obsidian refused: --out must be inside the vault (got ${escapePathControls(outDir)})`);
   if (resolve(out) === resolve(vaultPath)) throw new Error('obsidian refused: --out must not be the vault root');
-  for (const f of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, f), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${f}`);
+  for (const folder of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, folder), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${folder}`);
   if (!outputAtOwnPlace(vaultPath, out)) throw Object.assign(new Error(`obsidian refused: --out must be a directory and must not be or pass through a link (got ${escapePathControls(outDir)})`), { code: VAULT_PATH_OUTSIDE });
-  for (const f of ENTRY_FOLDERS) if (mayBeInside(out, join(vaultPath, f))) throw new Error(`obsidian refused: canonical folder ${f} must not be inside --out`);
+  for (const folder of ENTRY_FOLDERS) if (mayBeInside(out, join(vaultPath, folder))) throw new Error(`obsidian refused: canonical folder ${folder} must not be inside --out`);
   const manifest = buildManifest(vaultPath, now);
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   assertInsideOutput(vaultPath, out, out);
   mkdirSync(out, { recursive: true });
-  for (const e of manifest.entries) {
-    const p = join(out, `${e.id}.md`);
-    assertInsideOutput(vaultPath, out, p);
-    writeFileSync(p, entryNote(manifest, e, { schema, now }), 'utf8');
+  for (const entry of manifest.entries) {
+    const entryNotePath = join(out, `${entry.id}.md`);
+    assertInsideOutput(vaultPath, out, entryNotePath);
+    writeFileSync(entryNotePath, entryNote(manifest, entry, { schema, now }), 'utf8');
   }
   const code = codeNotes(vaultPath, schema);
-  for (const c of code) {
-    const p = join(out, 'code', `${c.file}.md`);
-    assertInsideOutput(vaultPath, out, dirname(p));
-    mkdirSync(dirname(p), { recursive: true });
-    assertInsideOutput(vaultPath, out, p);
-    writeFileSync(p, codeNote(c.file, c.links), 'utf8');
+  for (const linkedFile of code) {
+    const codeNotePath = join(out, 'code', `${linkedFile.file}.md`);
+    assertInsideOutput(vaultPath, out, dirname(codeNotePath));
+    mkdirSync(dirname(codeNotePath), { recursive: true });
+    assertInsideOutput(vaultPath, out, codeNotePath);
+    writeFileSync(codeNotePath, codeNote(linkedFile.file, linkedFile.links), 'utf8');
   }
   assertInsideOutput(vaultPath, out, join(out, 'MOC.md'));
   writeFileSync(join(out, 'MOC.md'), moc(manifest, code), 'utf8');
@@ -98,7 +98,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const r = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
-  process.stdout.write(`wrote Obsidian view for ${r.entries} entries${r.code ? ` and ${r.code} code file(s)` : ''} → ${r.out}/\n`);
+  const view = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
+  process.stdout.write(`wrote Obsidian view for ${view.entries} entries${view.code ? ` and ${view.code} code file(s)` : ''} → ${view.out}/\n`);
   return EXIT_OK;
 }

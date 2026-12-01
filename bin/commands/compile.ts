@@ -10,7 +10,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   if (args.stdout) { process.stdout.write(rootIndex(buildManifest(vaultPath, now))); return EXIT_OK; }
-  const r = compileVault(vaultPath, now);
-  process.stdout.write(`compiled index for ${r.entries} entries → _index/\n`);
+  const compilation = compileVault(vaultPath, now);
+  process.stdout.write(`compiled index for ${compilation.entries} entries → _index/\n`);
   return EXIT_OK;
 }

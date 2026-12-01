@@ -128,7 +128,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const stale = listStale(vaultPath, { now });
     if (args.json) process.stdout.write(JSON.stringify(stale, null, JSON_INDENT) + '\n');
     // A text line's values from entries pass screenText (S-11); --json is data.
-    else stale.forEach((s: ReturnType<typeof listStale>[number]) => process.stdout.write(`${screenText(s.id)}  ${screenText(s.volatility)}  ${'reason' in s ? s.reason : s.ageDays + 'd'}\n`));
+    else stale.forEach((staleEntry: ReturnType<typeof listStale>[number]) => process.stdout.write(`${screenText(staleEntry.id)}  ${screenText(staleEntry.volatility)}  ${'reason' in staleEntry ? staleEntry.reason : staleEntry.ageDays + 'd'}\n`));
     return EXIT_OK;
   }
   reportFallback(resolved);
@@ -143,8 +143,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   const answeredBy = textFlag(args, 'answered-by');
   if (answeredBy) {
-    const r = answerQuestion(vaultPath, { id, answeredBy, answerSummary: textFlag(args, 'answer-summary'), clock });
-    process.stdout.write(`verify: ${r.action}\n`);
+    const answer = answerQuestion(vaultPath, { id, answeredBy, answerSummary: textFlag(args, 'answer-summary'), clock });
+    process.stdout.write(`verify: ${answer.action}\n`);
     return EXIT_OK;
   }
   const verification = applyVerification(vaultPath, { id, method: textFlag(args, 'method'), result: textFlag(args, 'result'), byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy: textFlag(args, 'superseded-by'), succession: !!args.succession, clock });

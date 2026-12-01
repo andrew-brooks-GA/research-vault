@@ -60,7 +60,7 @@ export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = res
   }
   writeVaultDocs(vaultPath, pluginRoot);
   writeManifest(resolvedPath, buildManifest(vaultPath, now));
-  try { compileVault(vaultPath, now); } catch (e) { if (errorCode(e) === VAULT_PATH_OUTSIDE) throw e; }
+  try { compileVault(vaultPath, now); } catch (error) { if (errorCode(error) === VAULT_PATH_OUTSIDE) throw error; }
   return { created: true, vaultPath };
 }
 
@@ -114,16 +114,16 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
         process.stdout.write(`Code links on for ${codeLinks.join(', ')}: in ${target}, add a code.versions key ({ file, pattern }) per dependency to pin to, and a code.languages row ({ comment, decl }) for a language the plugin does not ship.\n`);
       }
       return EXIT_OK;
-    } catch (e) {
-      if (!(e instanceof Error)) throw e;
-      process.stderr.write(e.message + '\n');
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      process.stderr.write(error.message + '\n');
       return EXIT_FAIL;
     }
   }
   if (args['refresh-docs']) {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-    const r = refreshDocs({ vaultPath });
-    if (!r.refreshed) { process.stderr.write(r.reason + '\n'); return EXIT_FAIL; }
+    const refreshOutcome = refreshDocs({ vaultPath });
+    if (!refreshOutcome.refreshed) { process.stderr.write(refreshOutcome.reason + '\n'); return EXIT_FAIL; }
     process.stdout.write(`Refreshed AGENTS.md + taxonomy.json at ${vaultPath} (entries, meta/, .gitignore untouched).\n`);
     return EXIT_OK;
   }
