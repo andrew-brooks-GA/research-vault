@@ -17,7 +17,7 @@ import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
-import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand, brandUrl } from './brand.ts';
@@ -28,6 +28,18 @@ import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts'
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
 import { ISO_DAY_LENGTH, isoDay, MS_PER_DAY } from './time.ts';
 import { MIB } from './units.ts';
+
+// Positions in the imported README_SECTIONS tuple.
+const README_HOW_TO_TAKE_INDEX = 2;
+const README_LESSON_MAP_INDEX = 3;
+const README_LABS_INDEX = 4;
+
+const MARKDOWN_EXT_LENGTH = '.md'.length;
+const LESSON_SLUG_START = LESSON_NUMBER_DIGITS + 1;
+const REMINDER_INTERVAL_MAX_DAYS = 3650;
+const LAB_SESSION_BYTES = 32;
+const TERMINAL_ROWS_MAX = 500;
+const TERMINAL_COLS_MAX = 1000;
 
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
 type Frontmatter = Record<string, unknown>;
@@ -244,7 +256,7 @@ export function nextRecordId(workspaceDir: string, slug: string): string {
   assertInsideWorkspaceFolder(workspaceDir, dir);
   const nums = mdFiles(dir).map((f) => /^(\d{4})-/.exec(f)).filter((m) => m !== null).map((m) => Number(m[1]));
   const next = (nums.length ? Math.max(...nums) : 0) + 1;
-  return `${String(next).padStart(4, '0')}-${slug}`;
+  return `${String(next).padStart(LESSON_NUMBER_DIGITS, '0')}-${slug}`;
 }
 
 export function writeRecord(workspaceDir: string, { title, kind, lesson, body, now }: RecordOptions, schema: TeachSchema): WriteResult {
@@ -302,9 +314,13 @@ export function readQuiz(workspaceDir: string, lessonId: string): { items: QuizI
 // lessonItems requires options, but it leaves correct and record as authored.
 const quizItem = (it: unknown): it is QuizItem => isRecord(it) && Array.isArray(it.options);
 
+// The HH:mm:ss portion of an ISO timestamp starts after the T that follows the day.
+const ISO_TIME_START = ISO_DAY_LENGTH + 1;
+const ISO_TIME_END = ISO_TIME_START + 'HH:mm:ss'.length;
+
 export function idTimestamp(now: Dated): string {
   const s = now.toISOString();
-  return `${s.slice(0, ISO_DAY_LENGTH).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}`;
+  return `${s.slice(0, ISO_DAY_LENGTH).replaceAll('-', '')}-${s.slice(ISO_TIME_START, ISO_TIME_END).replaceAll(':', '')}`;
 }
 
 export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
@@ -493,7 +509,7 @@ function recordFrontmatterFix(workspaceDir: string, file: string) {
   const target = lr && mdFiles(dir).find((f) => f.startsWith(`${lr[1]}-`));
   if (target) {
     data.status = 'superseded';
-    data.superseded_by = target.slice(0, -3);
+    data.superseded_by = target.slice(0, -MARKDOWN_EXT_LENGTH);
   }
   assertRecordWrite(workspaceDir, dir, path);
   return () => {
@@ -534,12 +550,12 @@ function missionCriteria(workspaceDir: string) {
 // Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
 // before the colon is a name in any letter case; it is read only when spelled as below (any spaces after the colon),
 // and a second bullet of one name is never read. `invalid` holds one message per bullet not read.
-const everyDays = (v: string) => { const n = Number(/^every ([1-9]\d{0,3}) days$/.exec(v)?.[1]); return n <= 3650 ? n : undefined; };
+const everyDays = (v: string) => { const n = Number(/^every ([1-9]\d{0,3}) days$/.exec(v)?.[1]); return n <= REMINDER_INTERVAL_MAX_DAYS ? n : undefined; };
 const PREFS: Preference[] = [
   ['hints', 'Hints', (v) => (v === 'always' || v === 'on request' ? v : undefined), '"Hints: always" or "Hints: on request"'],
   ['path reviews', 'Path reviews', (v) => (v === 'yes' ? true : v === 'no' ? false : undefined), '"Path reviews: yes" or "Path reviews: no"'],
   ['reminders', 'Reminders', (v) => (v === 'none' ? null : v === 'every 1 day' ? 1 : everyDays(v)),
-    '"Reminders: none" or "Reminders: every <N> days", N from 1 to 3650'],
+    `"Reminders: none" or "Reminders: every <N> days", N from 1 to ${REMINDER_INTERVAL_MAX_DAYS}`],
 ];
 
 export function missionPrefs(workspaceDir: string): MissionPrefs {
@@ -578,7 +594,7 @@ function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
   if (!isInside(ws, dir)) return [];
   const rows = [];
   for (const filename of mdFiles(dir)) {
-    const id = filename.slice(0, -3);
+    const id = filename.slice(0, -MARKDOWN_EXT_LENGTH);
     if (nameRe && !nameRe.test(id)) continue;
     const file = join(dir, filename);
     if (!isInside(ws, file)) continue;
@@ -591,13 +607,15 @@ function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
   return rows;
 }
 
+const ATTEMPT_SUFFIX_GROUP = 2;
+
 // Chronological attempt order: the base id, then the collision suffix as a number (none = 1).
 export function attemptOrder(leftId: unknown, rightId: unknown): number {
   const key = (id: unknown): [string, number] => {
     const m = /^(.*-\d{4})(?:-(\d+))?$/.exec(`${id}`);
     const base = m?.[1];
     if (!m || base === undefined) throw new Error('attemptOrder: expected an id with a four-digit lesson number');
-    return [base, Number(m[2] ?? 1)];
+    return [base, Number(m[ATTEMPT_SUFFIX_GROUP] ?? 1)];
   };
   const [ab, an] = key(leftId), [bb, bn] = key(rightId);
   return ab < bb ? -1 : ab > bb ? 1 : an - bn;
@@ -645,7 +663,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
       const html = readFileSync(join(lessonsDir, f), 'utf8');
       let records: unknown[] = [];
       try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
-      return { id, number: lessonNumberOf(id), class: id.slice(5).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
+      return { id, number: lessonNumberOf(id), class: id.slice(LESSON_SLUG_START).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
     });
   const tests = new Map<string, unknown[]>(lessons.map((l) => [l.id, l.records]));
   const attempts = parsedRows(workspaceDir, 'attempts', ATTEMPT_ID_RE).sort((a, b) => attemptOrder(a.id, b.id));
@@ -847,7 +865,7 @@ export function readmeDraft(ws: string): string {
   const naming = (id: string) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
   const labs = [...dirs.map((d) => `| ${lessons.find((l) => lessonNumberOf(l.id) === lessonNumberOf(d))?.id ?? ''} | lessons/files/${screenName(d)}/ |  |  |`),
     ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${screenText(lab.cost, WORKSPACE_TEXT_MAX).replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
-  return [`## ${README_SECTIONS[3]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[4]}`, '',
+  return [`## ${README_SECTIONS[README_LESSON_MAP_INDEX]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[README_LABS_INDEX]}`, '',
     ...(labs.length ? ["| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|', ...labs] : ['No lesson ships files under `lessons/files/`.'])].join('\n') + '\n';
 }
 
@@ -1056,7 +1074,7 @@ function exportReadme(text: string) {
     if (FENCE_RE.test(line)) fence = !fence;
     if (fence || !/^#{1,2}\s/.test(line)) continue;
     if (start !== -1) { end = i; break; }
-    if (/^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.toLowerCase() === README_SECTIONS[2].toLowerCase()) start = i;
+    if (/^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.toLowerCase() === README_SECTIONS[README_HOW_TO_TAKE_INDEX].toLowerCase()) start = i;
   }
   return start === -1 ? text : [...lines.slice(0, start + 1), '', EXPORT_TEXT.howToTake, '', ...lines.slice(end)].join('\n');
 }
@@ -1376,7 +1394,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     const query = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
     const ts = query.getAll('t');
     if (ts.length !== 1 || !same(ts[0], openToken)) return send(req, res, HTTP.forbidden, 'forbidden\n');
-    session ??= randomBytes(32).toString('hex');
+    session ??= randomBytes(LAB_SESSION_BYTES).toString('hex');
     const next = query.get('next') ?? '';
     const [, termPage, lesson] = /^(\/term)?\/lessons\/([^/]+)\.html$/.exec(next) ?? [];
     res.writeHead(HTTP.seeOther, {
@@ -1426,8 +1444,8 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
         if (accepted === 'full') return send(req, res, HTTP.serviceUnavailable, 'terminal input not accepted: the shell is not reading\n');
         return accepted ? send(req, res, HTTP.ok, 'ok\n') : send(req, res, HTTP.conflict, 'terminal not running\n');
       }
-      if (!keysAre(body, ['rows', 'cols']) || !isIntegerInRange(body.rows, 1, 500) || !isIntegerInRange(body.cols, 1, 1000)) {
-        return send(req, res, HTTP.badRequest, 'body must be {"rows": <1 to 500>, "cols": <1 to 1000>}\n');
+      if (!keysAre(body, ['rows', 'cols']) || !isIntegerInRange(body.rows, 1, TERMINAL_ROWS_MAX) || !isIntegerInRange(body.cols, 1, TERMINAL_COLS_MAX)) {
+        return send(req, res, HTTP.badRequest, `body must be {"rows": <1 to ${TERMINAL_ROWS_MAX}>, "cols": <1 to ${TERMINAL_COLS_MAX}>}\n`);
       }
       term.resize(body.rows, body.cols);
       send(req, res, HTTP.ok, 'ok\n');

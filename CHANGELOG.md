@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-74):** the numbers of `bin/lib/teach.ts` have names (the README section indexes, the terminal size limits, the reminder limit, the session's byte count, the place of the time in an ISO timestamp); the message that states the terminal size limits is built from them, with the same text. Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** byte and time units, the JSON indent, the radixes and the digits of a `\u` escape have names: `KIB`, `MIB`, `JSON_INDENT`, `HEX_RADIX`, `DECIMAL_RADIX` and `UNICODE_ESCAPE_DIGITS` in the new `bin/lib/units.ts`, and `MS_PER_SECOND`, `MS_PER_MINUTE`, `MS_PER_HOUR` and `MS_PER_DAY` in `bin/lib/time.ts`; a count beside a unit has a constant of its own (`MAX_BODY_MIB`, `EMBEDDING_MAX_MIB`). Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** HTTP statuses come from one table with keys, `HTTP` in the new `bin/lib/http-status.ts` (with `HTTP_REDIRECT_MIN` and `HTTP_ERROR_MIN`), in the teach server, the labs, the static-file reader, the terminal and the fetch clients. Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** the parts of a lesson id have names in `bin/lib/lesson-format.ts`: `HTML_EXT`, `LESSON_NUMBER_DIGITS`, `lessonIdOf(fileName)` and `lessonNumberOf(id)`; `labs`, `lesson`, `task`, `teach` and the teach command use them where they cut `.html` or took the first four characters. Nothing that runs changes.
