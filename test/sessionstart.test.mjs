@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, rmSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -19,14 +19,14 @@ const record = (date) => `---\ntitle: r\ntype: learning-record\ndate: ${iso(date
 // A bound repo with one workspace: two learning records (one review-due) and two reference docs
 // (one stale); `attempt` adds one graded attempt (1 of 3 wrong) on lesson 0001-x. The mission asks for reminders
 // every 21 days unless `reminders` is false (issue 79 D2).
-function repo({ due = true, attempt = false, reminders = true } = {}) {
+function repo({ due = true, attempt = false, reminders = true, workspace = 'k8s' } = {}) {
   const root = tmpVault('rv-sessionstart-');
   const vault = join(root, 'research');
   mkdirSync(vault, { recursive: true });
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research' }) + '\n');
   put(vault, 'source', '2026-07-10-fresh', { source_type: 'article', source_url: 'https://e.com/fresh', volatility: 'fast', verifications: ver(day(1).toISOString().slice(0, 10)) });
   put(vault, 'source', '2020-01-01-old', { source_type: 'article', source_url: 'https://e.com/old', volatility: 'fast', verifications: ver('2020-01-01') });
-  const ws = join(root, 'learn', 'k8s');
+  const ws = join(root, 'learn', workspace);
   mkdirSync(join(ws, 'learning-records'), { recursive: true });
   mkdirSync(join(ws, 'reference'), { recursive: true });
   writeFileSync(join(ws, 'MISSION.md'), reminders ? '# m\n\n## Constraints\n- Reminders: every 21 days\n' : '# m\n');
@@ -85,6 +85,59 @@ test('workspaceBrief names a task attempt by its summary (issue 79 D6)', () => {
     'research-teach learn/k8s: 0 reference doc(s) with a stale citation; last attempt on 0001-x: answered b-text');
 });
 
+test('workspaceBrief screens a line break and right-to-left override in a lesson', () => {
+  const { vault, ws } = repo({ attempt: true });
+  writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
+    '---\ntype: attempt\ndate: 2026-01-01\nlesson: "0001-x\\nnext\u202eline"\ntotal: 3\nwrong: [2]\nrecords: []\n---\n');
+  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
+    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x nextline');
+});
+
+test('workspaceBrief keeps task attempt list items on one line', () => {
+  const { vault, ws } = repo({ attempt: true });
+  writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
+    '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntested: []\npassed: ["a\\nb"]\nfailed:\n  - "c\\nd"\nunreached: ["e\\nf"]\n---\n');
+  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
+    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt on 0001-x: ok a b; failed c d; not reached e f');
+});
+
+test('workspaceBrief keeps a text quiz total on one line after computing the score', () => {
+  const { vault, ws } = repo({ attempt: true });
+  writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
+    '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: "3\\n\u200d"\nwrong: [2]\nrecords: []\n---\n');
+  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
+    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt NaN/3 on 0001-x');
+});
+
+function lastAttempt(t, fields) {
+  const { root, vault, ws } = repo({ due: false, attempt: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
+    `---\ntype: attempt\ndate: 2026-01-01\n${fields}\n---\n`);
+  return workspaceBrief(ws, vault, NOW, 'learn/k8s').split('; last attempt ')[1];
+}
+
+test('workspaceBrief truncates a quiz lesson to 300 code points including the ellipsis', (t) => {
+  assert.equal(lastAttempt(t, `lesson: ${'🚀'.repeat(350)}\ntotal: 3\nwrong: [2]`),
+    `2/3 on ${'🚀'.repeat(299)}\u2026`);
+});
+
+test('workspaceBrief keeps a task summary longer than 300 code points whole below 4096', (t) => {
+  const answer = '🚀'.repeat(350);
+  assert.equal(lastAttempt(t, `lesson: 0001-x\ntested: []\nanswered: [${answer}]`),
+    `on 0001-x: answered ${answer}`);
+});
+
+test('workspaceBrief truncates a task summary to 4096 code points including the ellipsis', (t) => {
+  assert.equal(lastAttempt(t, `lesson: 0001-x\ntested: []\nanswered: [${'🚀'.repeat(4200)}]`),
+    `on 0001-x: answered ${'🚀'.repeat(4086)}\u2026`);
+});
+
+test('workspaceBrief truncates a text quiz total to 300 code points including the ellipsis', (t) => {
+  assert.equal(lastAttempt(t, `lesson: 0001-x\ntotal: "${'🚀'.repeat(350)}"\nwrong: [2]`),
+    `NaN/${'🚀'.repeat(299)}\u2026 on 0001-x`);
+});
+
 test('CLI prints the workspace line after the summary line', () => {
   const { root, vault } = repo();
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root }), cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
@@ -93,6 +146,17 @@ test('CLI prints the workspace line after the summary line', () => {
   assert.equal(lines[0], `research-vault: 2 entries; 1 stale; ${vault} (project)`);
   assert.equal(lines[1], 'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation');
   assert.equal(lines.length, 2);
+});
+
+test('CLI quotes a workspace name that could forge a research-vault line', (t) => {
+  const { root } = repo({ workspace: 'k8s\nresearch-vault: forged' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = realpathSync(root);
+  const vault = join(cwd, 'research');
+  const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd }), cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  assert.equal(r.stdout, `research-vault: 2 entries; 1 stale; ${vault} (project)\n`
+    + 'research-teach "learn/k8s research-vault: forged" [name screened]: 1 record(s) review-due; 1 reference doc(s) with a stale citation\n');
 });
 
 test('CLI outside a bound repo prints the summary line only', () => {
@@ -150,12 +214,12 @@ test('CLI names a checkout whose claims reviewer differs from the plugin running
 });
 
 function sessionFixture(t) {
-  const root = tmpVault('rv-summary-');
+  const root = realpathSync(tmpVault('rv-summary-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, 'repo'); mkdirSync(cwd);
   const home = join(root, 'home'); mkdirSync(home);
   const env = testEnv({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'data') });
-  const run = () => spawnSync(process.execPath, [HOOK], { cwd, env: testEnv(env), input: JSON.stringify({ cwd }), encoding: 'utf8', timeout: 20000 });
+  const run = (dir = cwd, hook = HOOK) => spawnSync(process.execPath, [hook], { cwd: dir, env: testEnv(env), input: JSON.stringify({ cwd: dir }), encoding: 'utf8', timeout: 20000 });
   return { root, cwd, home, env, run };
 }
 
@@ -186,6 +250,81 @@ test('session summary escapes newline escape and format characters in a vault pa
   f.env.RESEARCH_VAULT_PATH = vault;
   const r = f.run();
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, `research-vault: 0 entries; 0 stale; ${join(f.root, 'vault-\\u000a-\\u001b-\\u202e')} (env)\n`);
+  const prefix = join(f.root, 'vault-').replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  assert.equal(r.stdout, `research-vault: 0 entries; 0 stale; "${prefix}\\n-\\u001b-\\u202e" [path escaped] (env)\n`);
   assert.doesNotMatch(r.stdout.slice(0, -1), /[\p{Cc}\p{Cf}]/u);
+});
+
+function bindEmptyVault(cwd, name) {
+  const vault = join(cwd, name);
+  mkdirSync(vault);
+  writeFileSync(join(vault, 'README.md'), '# Fixture vault\n');
+  writeFileSync(join(cwd, '.research-vault.json'), JSON.stringify({ vault: name }) + '\n');
+}
+
+test('session summary quotes a bound vault path containing a combining grapheme joiner', (t) => {
+  const f = sessionFixture(t);
+  bindEmptyVault(f.cwd, 'vault-\u034f');
+  const r = f.run();
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const prefix = join(f.cwd, 'vault-').replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  assert.equal(r.stdout.split('\n')[0], `research-vault: 0 entries; 0 stale; "${prefix}\\u034f" [path escaped] (project)`);
+});
+
+function reviewerCheckout(t, root, name) {
+  const cwd = join(root, name);
+  try { mkdirSync(cwd); } catch (e) {
+    if (!['EPERM', 'EINVAL', 'EILSEQ'].includes(e.code)) throw e;
+    t.skip(`filesystem refused checkout name: ${e.code}`);
+    return;
+  }
+  bindEmptyVault(cwd, 'vault');
+  mkdirSync(join(cwd, 'agents'));
+  writeFileSync(join(cwd, 'agents', 'claims-reviewer.md'), 'another reviewer\n');
+  writeFileSync(join(cwd, 'package.json'), '{"name":"research-vault"}\n');
+  const git = spawnSync('git', ['init', '-q'], { cwd, env: testEnv(), stdio: 'ignore', timeout: 20000 });
+  assert.equal(git.status, 0, git.error);
+  return cwd;
+}
+
+test('CLI quotes both reviewer paths containing line feeds on one line', (t) => {
+  const f = sessionFixture(t);
+  const cwd = reviewerCheckout(t, f.root, 'checkout-\nname');
+  if (!cwd) return;
+  const plugin = join(f.root, 'plugin-\nname');
+  const source = join(dirname(HOOK), '..');
+  for (const path of ['schema', 'bin/lib', 'hooks/session-start.mjs', 'agents/claims-reviewer.md',
+    'skills/research-teach/assets/lesson.css', 'skills/research-teach/assets/quiz.js', 'package.json']) {
+    cpSync(join(source, path), join(plugin, path), { recursive: true });
+  }
+  const r = f.run(cwd, join(plugin, 'hooks', 'session-start.mjs'));
+  assert.equal(r.status, 0, r.error ?? r.stderr);
+  const root = f.root.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  assert.equal(r.stdout.slice(r.stdout.indexOf('\n') + 1),
+    `research-vault: this checkout's claims reviewer differs from the plugin running this session ("${root}/plugin-\\nname" [path escaped]); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir "${root}/checkout-\\nname" [path escaped]).\n`);
+});
+
+test('CLI distinguishes reviewer checkout paths containing a line feed and its literal escape', (t) => {
+  const f = sessionFixture(t);
+  const withBreak = reviewerCheckout(t, f.root, 'checkout-\nname');
+  if (!withBreak) return;
+  const withEscape = reviewerCheckout(t, f.root, 'checkout-\\u000aname');
+  if (!withEscape) return;
+  const notice = (cwd) => {
+    const r = f.run(cwd);
+    assert.equal(r.status, 0, r.error ?? r.stderr);
+    const lines = r.stdout.split('\n');
+    assert.equal(lines.pop(), '', r.stdout);
+    assert.equal(lines.length, 2, r.stdout);
+    return lines[1];
+  };
+  const plugin = join(dirname(HOOK), '..');
+  const checkout = join(f.root, 'checkout-').replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  const breakNotice = notice(withBreak);
+  const escapeNotice = notice(withEscape);
+  assert.equal(breakNotice,
+    `research-vault: this checkout's claims reviewer differs from the plugin running this session (${plugin}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir "${checkout}\\nname" [path escaped]).`);
+  assert.equal(escapeNotice,
+    `research-vault: this checkout's claims reviewer differs from the plugin running this session (${plugin}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir "${checkout}\\\\u000aname" [path escaped]).`);
+  assert.notEqual(breakNotice, escapeNotice);
 });

@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname, basename, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { escapePathControls } from '../bin/lib/containment.ts';
+import { displayPath } from '../bin/lib/containment.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -17,6 +17,7 @@ import { runGit } from '../bin/lib/git.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.ts';
+import { screenName, screenText } from '../bin/lib/screen.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -34,9 +35,15 @@ export function workspaceBrief(wsDir, vaultPath, now, name = basename(wsDir)) {
   const a = idx.attempts.at(-1);
   if (n + m === 0 && !a) return '';
   // Issue 79 D6: a task attempt is named by its summary.
-  const last = !a ? '' : isTaskAttempt(a) ? `; last attempt on ${a.lesson}: ${taskSummary(a)}` : `; last attempt ${a.total - (a.wrong?.length ?? 0)}/${a.total} on ${a.lesson}`;
+  let last = '';
+  if (a) {
+    const lesson = screenText(String(a.lesson));
+    last = isTaskAttempt(a)
+      ? `; last attempt on ${lesson}: ${screenText(taskSummary(a), 4096)}`
+      : `; last attempt ${screenText(a.total - (a.wrong?.length ?? 0))}/${screenText(a.total)} on ${lesson}`;
+  }
   const due = idx.prefs.reminders ? `${n} record(s) review-due; ` : '';
-  return `research-teach ${name}: ${due}${m} reference doc(s) with a stale citation${last}`;
+  return `research-teach ${screenName(name)}: ${due}${m} reference doc(s) with a stale citation${last}`;
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
@@ -48,7 +55,7 @@ export function main() {
       const cwd = resolve(JSON.parse(input || '{}').cwd || process.cwd());
       const { path: vaultPath, source } = resolveVault({ cwd });
       if (hasVaultContent(vaultPath)) {
-        process.stdout.write(`research-vault: ${buildManifest(vaultPath).entries.length} entries; ${listStale(vaultPath).length} stale; ${escapePathControls(vaultPath)} (${source})\n`);
+        process.stdout.write(`research-vault: ${buildManifest(vaultPath).entries.length} entries; ${listStale(vaultPath).length} stale; ${displayPath(vaultPath)} (${source})\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);
         if (hit) {
@@ -61,7 +68,7 @@ export function main() {
             try { top = runGit(['rev-parse', '--show-toplevel'], { cwd }).trim() || root; } catch { /* not a git checkout */ }
             const mine = join(top, 'agents', 'claims-reviewer.md');
             if (JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).name === 'research-vault' && existsSync(mine) && contentHash(readFileSync(mine)) !== reviewerHash())
-              process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${REPO_ROOT}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${top}).\n`);
+              process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${displayPath(REPO_ROOT)}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${displayPath(top)}).\n`);
           } catch { /* not a checkout of this plugin */ }
           const now = new Date();
           for (const ws of findWorkspaces(root, vaultPath)) {
