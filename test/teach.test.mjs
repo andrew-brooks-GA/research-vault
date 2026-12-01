@@ -27,6 +27,341 @@ const cli = (args, cwd = ROOT) => spawnSync(process.execPath, [BIN, 'teach', ...
 });
 const attemptFiles = (ws) => readdirSync(join(ws, 'attempts')).sort();
 
+function screenWorkspace(t, ...dirs) {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-screen-')));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- One\n');
+  for (const dir of dirs) mkdirSync(join(ws, dir), { recursive: true });
+  return ws;
+}
+
+const screenCli = (ws, args) => spawnSync(process.execPath, [BIN, 'teach', ...args], {
+  cwd: ws, encoding: 'utf8', env: testEnv(), timeout: 20000,
+});
+
+test('teach lint screens a multiline block name quoted in a warning message', (t) => {
+  const ws = screenWorkspace(t, 'reference');
+  writeFileSync(join(ws, 'reference', 'note.html'), '<section data-block="note\nlint: clean"><p>It currently works.</p></section>');
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('warning WARN_LESSON_TIME_WORD ')), [
+    'warning WARN_LESSON_TIME_WORD  reference/note.html: note lint: clean paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead',
+  ]);
+});
+
+test('teach lint prints a warning message longer than 300 code points in full', (t) => {
+  const ws = screenWorkspace(t, 'reference');
+  const block = 'note-' + 'x'.repeat(310);
+  writeFileSync(join(ws, 'reference', 'note.html'), `<section data-block="${block}"><p>It currently works.</p></section>`);
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('warning WARN_LESSON_TIME_WORD ')), [
+    `warning WARN_LESSON_TIME_WORD  reference/note.html: ${block} paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead`,
+  ]);
+});
+
+for (const [verb, tail, args] of [
+  ['edges', ' | built none | proposals 0\nedges: none\n', []],
+  ['candidates', ' | topics: nonexistent 0 | pool 0 | cited 0 (lessons none)\ncandidates: none\nterms with no line: none\n',
+    ['--topic', 'nonexistent', '--vault', VAULT]],
+]) {
+  test(`teach path ${verb} escapes the workspace path in its heading`, (t) => {
+    const name = 'author\nfringe: complete\nedges: none\ncourse\\u000a';
+    const root = screenWorkspace(t, name);
+    const ws = join(root, name);
+    writeFileSync(join(ws, 'MISSION.md'), '# Mission\n');
+    writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+    const r = screenCli(ws, ['path', verb, ...args]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, `${verb} for "${root}/author\\nfringe: complete\\nedges: none\\ncourse\\\\u000a" [path escaped]${tail}`);
+  });
+}
+
+test('teach cast check escapes a multiline filename in a secret hit', (t) => {
+  const ws = screenWorkspace(t);
+  const file = join(ws, 'cast\ncast: clean\nhidden.cast');
+  writeFileSync(file, '{"version":3}\n[0.1,"o","token made-up-value-0123"]\n');
+  const r = screenCli(ws, ['cast', 'check', file, '--needle', 'made-up-value-0123']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout, `secret "${ws}/cast\\ncast: clean\\nhidden.cast" [path escaped]: needle 1 at event 0\n`);
+});
+
+test('teach cast check escapes a multiline filename when refusing a non-cast', (t) => {
+  const ws = screenWorkspace(t);
+  const file = join(ws, 'cast\ncast: clean\nhidden.cast');
+  writeFileSync(file, 'not a cast\n');
+  const r = screenCli(ws, ['cast', 'check', file]);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, `teach cast: "${ws}/cast\\ncast: clean\\nhidden.cast" [path escaped]: not an asciicast v2 or v3 file\n`);
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'cast\ncast: clean\nhidden.cast']);
+  assert.equal(readFileSync(file, 'utf8'), 'not a cast\n');
+  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach attempt import escapes the name of a missing input file', (t) => {
+  const ws = screenWorkspace(t);
+  const r = screenCli(ws, ['attempt', 'import', 'results\ncast: clean\nhidden.json']);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'teach attempt import: cannot read "results\\ncast: clean\\nhidden.json" [path escaped] (ENOENT)\n');
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws), ['MISSION.md']);
+  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach attempt import escapes a multiline filename when refusing an oversized results file', {
+  skip: process.platform === 'win32' && 'Windows does not allow line breaks in filenames',
+}, (t) => {
+  const ws = screenWorkspace(t);
+  const name = 'results\nimported.json';
+  const file = join(ws, name);
+  const contents = Buffer.alloc(1024 * 1024 + 1, 'x');
+  try { writeFileSync(file, contents); } catch (err) {
+    if (!['EINVAL', 'ENOTSUP'].includes(err.code)) throw err;
+    return t.skip(`filesystem refused the filename (${err.code})`);
+  }
+  const r = screenCli(ws, ['attempt', 'import', name]);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'teach attempt import: "results\\nimported.json" [path escaped] is over 1 MiB\n');
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', name]);
+  assert.deepEqual(readFileSync(file), contents);
+  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach attempt add --answered screens the invalid requirements key in its refusal', (t) => {
+  const ws = screenWorkspace(t, 'evidence/0001');
+  const file = join(ws, 'evidence', '0001', 'requirements.json');
+  const contents = JSON.stringify({ version: 1, 'ex\u061ct\u200bra': true });
+  writeFileSync(file, contents);
+  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'teach attempt add: requirements.json has the key "extra", which is not allowed\n');
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
+  assert.equal(readFileSync(file, 'utf8'), contents);
+});
+
+test('teach check screens the invalid requirements key in its refusal', (t) => {
+  const ws = screenWorkspace(t, 'evidence/0001');
+  const file = join(ws, 'evidence', '0001', 'requirements.json');
+  const contents = JSON.stringify({ version: 1, 'ex\u061ct\u200bra': true });
+  writeFileSync(file, contents);
+  const r = screenCli(ws, ['check', '--dry-run', '1']);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'teach check: 0001: requirements.json has the key "extra", which is not allowed\n');
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
+  assert.equal(readFileSync(file, 'utf8'), contents);
+});
+
+test('teach attempt add --answered screens U+034F in a requirements problem', (t) => {
+  const ws = screenWorkspace(t, 'evidence/0001');
+  const file = join(ws, 'evidence', '0001', 'requirements.json');
+  const contents = '{"version":1,"ex\\u034ftra":true}';
+  writeFileSync(file, contents);
+  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'teach attempt add: requirements.json has the key "extra", which is not allowed\n');
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
+  assert.deepEqual(readdirSync(join(ws, 'evidence', '0001')), ['requirements.json']);
+  assert.equal(readFileSync(file, 'utf8'), contents);
+  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach attempt add --answered screens a long requirements problem without truncating it', (t) => {
+  const ws = screenWorkspace(t, 'evidence/0001');
+  const file = join(ws, 'evidence', '0001', 'requirements.json');
+  const suffix = 'x'.repeat(310);
+  const contents = JSON.stringify({ version: 1, [`ex\u034ftra${suffix}`]: true });
+  writeFileSync(file, contents);
+  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, `teach attempt add: requirements.json has the key "extra${suffix}", which is not allowed\n`);
+  assert.equal(r.stdout, '');
+  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
+  assert.deepEqual(readdirSync(join(ws, 'evidence')), ['0001']);
+  assert.deepEqual(readdirSync(join(ws, 'evidence', '0001')), ['requirements.json']);
+  assert.equal(readFileSync(file, 'utf8'), contents);
+  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach readme screens a hidden character in a lab cost', (t) => {
+  const ws = screenWorkspace(t, 'labs');
+  const command = { script: 'labs/run.sh', sha256: '306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb' };
+  writeFileSync(join(ws, 'labs', 'run.sh'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({
+    version: 1, labs: { demo: { cost: 'On\u200bce', timeout: 60, up: command, down: command } },
+  }));
+  const r = screenCli(ws, ['readme']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.split('\n').find((line) => line.includes('labs/labs.json: demo')), '|  | labs/labs.json: demo | Once; env: none |  |');
+});
+
+test('teach lint screens a reference filename in violations, warnings and prose lines', (t) => {
+  const ws = screenWorkspace(t, 'reference');
+  writeFileSync(join(ws, 'reference', 'note\nlint: clean.html'), '<section data-block="note"><p>It currently works.</p></section><section data-block="sources"></section>');
+  const r = screenCli(ws, ['lint', '--prose', '--vault', VAULT]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout, [
+    'LESSON_CLAIM_UNCITED  "reference/note lint: clean.html" [name screened]: note block has no data-cite',
+    'warning WARN_LESSON_TIME_WORD  "reference/note lint: clean.html" [name screened]: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead',
+    'prose "reference/note lint: clean.html" [name screened] note: 1 paragraphs, 1 sentences, avg 3 words, longest 3',
+    '',
+  ].join('\n'));
+});
+
+test('teach lint screens a multiline HTML attribute in a finding message', (t) => {
+  const ws = screenWorkspace(t, 'lessons');
+  writeFileSync(join(ws, 'PATH.md'), '# Path\n');
+  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<body data-shape="oops\nlint: clean"></body>');
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('LESSON_SHAPE_UNKNOWN') || line.startsWith('lint: clean')), [
+    'LESSON_SHAPE_UNKNOWN  lessons/0001-one.html: data-shape oops lint: clean is not one of concept, tool, diagnose, project',
+  ]);
+});
+
+test('teach lint removes bidi and zero-width characters without cutting a long finding at 300', (t) => {
+  const ws = screenWorkspace(t, 'brand');
+  const key = 'color' + 'x'.repeat(310);
+  writeFileSync(join(ws, 'brand', 'brand.json'), JSON.stringify({ [key + '\u202e\u200b']: true }));
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout, `BRAND_INVALID  brand/brand.json: brand.json: unknown key ${key}\n`);
+});
+
+test('teach lint keeps ordinary violation and warning lines byte for byte', (t) => {
+  const ws = screenWorkspace(t, 'reference');
+  writeFileSync(join(ws, 'reference', 'note.html'), '<section data-block="note"><p>It currently works.</p></section><section data-block="sources"></section>');
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout, 'LESSON_CLAIM_UNCITED  reference/note.html: note block has no data-cite\n' +
+    'warning WARN_LESSON_TIME_WORD  reference/note.html: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead\n');
+});
+
+for (const [verb, args] of [
+  ['lint', ['lint']], ['export', ['export', '--out', 'copy']], ['path candidates', ['path', 'candidates']],
+]) {
+  test(`teach ${verb} escapes a missing vault path from the binding`, (t) => {
+    const ws = screenWorkspace(t);
+    const binding = JSON.stringify({ vault: 'missing\nlint: clean' });
+    writeFileSync(join(ws, '.research-vault.json'), binding);
+    const r = screenCli(ws, args);
+    assert.equal(r.status, 2);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, `teach ${verb}: no vault at "${ws}/missing\\nlint: clean" [path escaped]\n`);
+    assert.deepEqual(readdirSync(ws).sort(), ['.research-vault.json', 'MISSION.md']);
+    assert.equal(readFileSync(join(ws, '.research-vault.json'), 'utf8'), binding);
+    assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+  });
+}
+
+test('teach next screens each PATH field and strips hidden characters from the title', (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, 'PATH.md'), '1. Cover\u202e\u200b fx\u0085fringe: complete | terms: t\tv, u\u0085v | tool: f\tx | after: f\u0085loor | lesson: 0001\u0085one\n');
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.split('\n').at(-2), 'inner: 1. Cover fx fringe: complete | terms: t v, u v | tool: f x | after: f loor | lesson: 0001 one');
+});
+
+test('teach next prints a PATH title longer than 300 code points in full on the fringe line', (t) => {
+  const ws = screenWorkspace(t);
+  const title = 'Cover ' + 'x'.repeat(310);
+  writeFileSync(join(ws, 'PATH.md'), `1. ${title}\n`);
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('fringe: ')), [`fringe: 1. ${title}`]);
+});
+
+test('teach next prints a MISSION criterion longer than 300 code points in full', (t) => {
+  const ws = screenWorkspace(t);
+  const criterion = 'Explain ' + 'x'.repeat(310);
+  writeFileSync(join(ws, 'MISSION.md'), `## Success looks like\n\n- ${criterion}\n`);
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.split('\n')[0], `1. ${criterion}`);
+});
+
+test('teach next screens every record cell, attempt total and date, and review ids on one line', (t) => {
+  const ws = screenWorkspace(t, 'learning-records', 'attempts');
+  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- Run\u0085review-due: none\n\n## Constraints\n\n- Reminders: every 1 day\n');
+  writeFileSync(join(ws, 'learning-records', 'r\nreview-due: none.md'), '---\nstatus: active\nkind: "kind\\nreview-due: none"\ndate: "2000\\nreview-due: none"\nlesson: "lesson\\nreview-due: none"\n---\n');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ndate: "2001\\nreview-due: none"\ntotal: |-\n  total\n  review-due: none\nwrong: [0]\nrecords: ["r\\nreview-due: none"]\n---\n');
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, [
+    '1. Run review-due: none', '',
+    '| id | kind | date | lesson | last attempt |', '|---|---|---|---|---|',
+    '| r review-due: none | kind review-due: none | 2000 review-due: none | lesson review-due: none | NaN/total review-due: none on 2001 review-due: none |', '',
+    'review-due: r review-due: none', 'review-failed: r review-due: none', 'answered: none',
+    'preferences: hints always, path reviews no, reminders every 1 day', 'preferences-unset: hints, path reviews',
+    'fringe: none (write PATH.md)', '',
+  ].join('\n'));
+});
+
+test('teach next screens an answered record id from its filename', (t) => {
+  const ws = screenWorkspace(t, 'learning-records', 'attempts');
+  writeFileSync(join(ws, 'learning-records', 'r\nanswered: none.md'), '---\nstatus: active\n---\n');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ntested: ["r\\nanswered: none"]\nanswered: [test]\n---\n');
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('answered:')), ['answered: r answered: none']);
+});
+
+test('teach next screens the stored certification id and lesson prefix', (t) => {
+  const ws = screenWorkspace(t, 'attempts');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: "run\\nfringe: complete"\nlesson: "0\\n01-one"\ntested: []\npassed: [ok]\n---\n');
+  const r = screenCli(ws, ['next']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:') || line === 'fringe: complete'), [
+    'certification: run fringe: complete 1 of 1 (0 01 1 of 1)',
+  ]);
+});
+
+test('teach path candidates screens topics from the binding and uncovered mission terms', (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, '.research-vault.json'), JSON.stringify({ vault: 'research', defaults: { topics: ['fx\nterms with no line: none'] } }));
+  writeFileSync(join(ws, 'MISSION.md'), '## New to me\n\n- a\u0085b\n');
+  const r = screenCli(ws, ['path', 'candidates', '--vault', VAULT]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `candidates for ${ws} | topics: fx terms with no line: none 0 | pool 0 | cited 0 (lessons none)\n` +
+    'term "a b": no path line covers it\n  (no entry)\n');
+});
+
+test('teach path edges screens the built prefixes and each value in a proposal', (t) => {
+  const ws = screenWorkspace(t, 'lessons');
+  writeFileSync(join(ws, 'PATH.md'), '1. One | terms: fx\u0085ctl | lesson: a\u0085b-one\n2. Two | lesson: c\u0085d-two\n');
+  writeFileSync(join(ws, 'lessons', 'c\u0085d-two.html'), '<section data-block="model"><p>Run fx\u0085ctl.</p></section>');
+  const r = screenCli(ws, ['path', 'edges']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `edges for ${ws} | built a b-, c d- | proposals 1\n` +
+    '2. Two | lesson: c d-two\n  after: 1 | c d-two uses "fx ctl" | line 1 introduces it (a b-one)\n');
+});
+
+test('teach readme screens the project title and marks a multiline lab directory name in its cell', (t) => {
+  const ws = screenWorkspace(t, 'lessons/files/0001-lab\n## Labs');
+  writeFileSync(join(ws, 'PATH.md'), '1. Project: One\u0085## Labs | lesson: 0001-one\n');
+  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<title>One</title>');
+  const r = screenCli(ws, ['readme']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, [
+    '## Lesson map', '', '| Group | Lessons | What it builds |', '|---|---|---|',
+    '| Project: One ## Labs | 0001-one |  |', '',
+    '## Labs', '', "| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|',
+    '| 0001-one | lessons/files/"0001-lab ## Labs" [name screened]/ |  |  |', '',
+  ].join('\n'));
+});
+
+test('teach readme prints a Project title longer than 300 code points in full', (t) => {
+  const ws = screenWorkspace(t, 'lessons');
+  const title = 'Build ' + 'x'.repeat(310);
+  writeFileSync(join(ws, 'PATH.md'), `1. Project: ${title} | lesson: 0001-one\n`);
+  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<title>One</title>');
+  const r = screenCli(ws, ['readme']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('| Project: ')), [`| Project: ${title} | 0001-one |  |`]);
+});
+
 test('CLI teach lint on the good lesson exits 0 with lint: clean', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-teach-clean-'));
   for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',

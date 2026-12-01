@@ -1191,6 +1191,28 @@ test('teach serve --labs: SIGTERM, SIGHUP and SIGINT during a run leave no proce
   }
 });
 
+test('teach serve --labs marks a multiline reference filename in its startup warning', { timeout: 10000 }, async (t) => {
+  const value = 'made-up-value-0123';
+  const { ws } = labWorkspace({ extra: { env: ['LAB_TOKEN'] } });
+  const vault = fixtureVault(tempDir('rv-labs-vault-'));
+  mkdirSync(join(ws, 'reference'));
+  writeFileSync(join(ws, 'reference', 'note\nwarning: forged.html'), `<p>${value}</p>\n`);
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'research-vault.mjs'), 'teach', 'serve', '--labs', ws, '--vault', vault], {
+    cwd: ws, env: testEnv({ LAB_TOKEN: value }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000, killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill('SIGKILL'); await closed.catch(() => {}); });
+  let stdout = '', stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdout += chunk;
+    if (/^labs: open .*\n/m.test(stdout)) child.kill('SIGTERM');
+  });
+  const [code] = await closed;
+  assert.equal(code, 0, stderr);
+  assert.equal(stderr, 'warning: "reference/note warning: forged.html" [name screened] holds the value of LAB_TOKEN\n');
+});
+
 test('SIGTERM to teach serve --labs runs the Stop sequence before exiting: up\'s own TERM trap runs', async () => {
   const { ws } = runWs({ up: '#!/bin/sh\ntrap \'echo cleaned > cleaned; exit 0\' TERM\necho "pid $$"\nwhile true; do sleep 0.1; done\n' });
   const overrides = { ...ENV, RESEARCH_VAULT_PATH: fixtureVault() };

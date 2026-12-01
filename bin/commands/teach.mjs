@@ -18,15 +18,19 @@ import { hasVerdict } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
-import { assertInsideWorkspaceFolder, isInsideVault, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
-import { screenText } from '../lib/screen.ts';
+import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInsideVault, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { screenName, screenText } from '../lib/screen.ts';
 import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// Keep sentences and longer workspace text readable after screening.
+const WORKSPACE_TEXT_MAX = 4096;
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return 2; };
 const out = (s) => process.stdout.write(s + '\n');
+// Preserve the original spacing of an already visible problem.
+const screenProblem = (s) => escapePathControls(s) === s ? s : screenText(s, WORKSPACE_TEXT_MAX);
 
 // The positional path, else the cwd; either must hold MISSION.md, else null (usage).
 function workspace(pos, checkMission = false) {
@@ -52,7 +56,7 @@ function lint(ws, args) {
     out(`fixed ${fixRecordFrontmatters(ws, files)} record(s)`);
   }
   if (!existsSync(vaultPath)) {
-    process.stderr.write(`teach lint: no vault at ${vaultPath}\n`);
+    process.stderr.write(`teach lint: no vault at ${displayPath(vaultPath)}\n`);
     return 2;
   }
   const schema = loadSchema(REPO_ROOT, { vaultPath });
@@ -63,17 +67,20 @@ function lint(ws, args) {
   });
   const violations = findings.filter((f) => !f.warning);
   if (violations.length === 0) out('lint: clean');
-  else for (const v of violations) out(`${v.code}  ${v.file}: ${v.message}`);
-  for (const w of findings.filter((f) => f.warning)) out(`warning ${w.code}  ${w.file}: ${w.message}`);
+  else for (const v of violations) out(`${v.code}  ${screenName(v.file)}: ${screenText(v.message, WORKSPACE_TEXT_MAX)}`);
+  for (const w of findings.filter((f) => f.warning)) out(`warning ${w.code}  ${screenName(w.file)}: ${screenText(w.message, WORKSPACE_TEXT_MAX)}`);
   // Spec 39: numbers, not findings; the exit code is unchanged.
-  if (args.prose) for (const r of proseMetrics(ws)) out(`prose ${r.file} ${r.block}: ${r.paragraphs} paragraphs, ${r.sentences} sentences, avg ${r.avg} words, longest ${r.longest}`);
+  if (args.prose) for (const r of proseMetrics(ws)) out(`prose ${screenName(r.file)} ${screenText(r.block)}: ${r.paragraphs} paragraphs, ${r.sentences} sentences, avg ${r.avg} words, longest ${r.longest}`);
   return violations.length ? 1 : 0;
 }
 
 // Spec 17 D1: one `fringe:` line per PATH.md line whose prerequisites are all built (the first is the
 // default) and one `inner:` line per built non-review line nothing depends on yet, most recent first.
-const fmt = (l) => `${l.n}. ${l.title}` + [['terms', l.terms.join(', ')], ['tool', l.tool], ['after', l.after.join(', ')], ['lesson', l.lesson]]
-  .filter(([, v]) => v).map(([k, v]) => ` | ${k}: ${v}`).join('');
+const fmt = (l) => `${l.n}. ${screenText(l.title, WORKSPACE_TEXT_MAX)}` +
+  (l.terms.length ? ` | terms: ${l.terms.map((v) => screenText(v)).join(', ')}` : '') +
+  (l.tool ? ` | tool: ${screenText(l.tool)}` : '') +
+  (l.after.length ? ` | after: ${l.after.map((v) => screenText(v)).join(', ')}` : '') +
+  (l.lesson ? ` | lesson: ${screenText(l.lesson)}` : '');
 
 // Issue 66: after `fringe: complete`, the README's state: missing (no regular file), ok (a PASS or MERIT for its
 // current content, by gate status's own rule and ledger) or ungated (none, or no ledger resolves).
@@ -94,22 +101,23 @@ function readmeLine(ws, args) {
 function exportCopy(ws, args) {
   if (typeof args.out !== 'string') return usage();
   const dir = resolve(args.out);
+  const shownDir = displayPath(dir);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
   const refuse = (why) => { process.stderr.write(`teach export: ${why}\n`); return 2; };
-  if (!existsSync(vaultPath)) return refuse(`no vault at ${vaultPath}`);
-  if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return refuse(`--out ${dir} is a symlink`);
-  if (mayBeInside(vaultPath, dir)) return refuse(`--out ${dir} is inside the vault`);
-  for (const d of ['lessons', 'reference', 'assets', 'brand']) if (mayBeInside(join(ws, d), dir)) return refuse(`--out ${dir} is inside the workspace's ${d}/`);
+  if (!existsSync(vaultPath)) return refuse(`no vault at ${displayPath(vaultPath)}`);
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return refuse(`--out ${shownDir} is a symlink`);
+  if (mayBeInside(vaultPath, dir)) return refuse(`--out ${shownDir} is inside the vault`);
+  for (const d of ['lessons', 'reference', 'assets', 'brand']) if (mayBeInside(join(ws, d), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${d}/`);
   const st = statSync(dir, { throwIfNoEntry: false });
-  if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${dir} exists and is not an empty directory`);
+  if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${shownDir} exists and is not an empty directory`);
   const r = exportWorkspace(ws, { vaultPath, entries: buildManifest(vaultPath).entries, skipUngated: args['skip-ungated'] === true });
   if (r.lines.length) out(r.lines.join('\n'));
   if (r.error) process.stderr.write(r.error + '\n');
   if (r.code) return r.code;
   try { writeExport(dir, r.files); } catch (e) {
-    return refuse(`cannot write under ${dir} (${e.code ?? e.message}); removed what this run wrote`);
+    return refuse(`cannot write under ${shownDir} (${e.code ?? displayPath(e.message)}); removed what this run wrote`);
   }
-  out(`wrote ${r.files.size} files to ${dir}`);
+  out(`wrote ${r.files.size} files to ${shownDir}`);
   return 0;
 }
 
@@ -123,10 +131,10 @@ function cast(sub, file, args) {
     const text = readFileSync(file, 'utf8');
     if (sub === 'transcript') { process.stdout.write(escapeHtml(castTranscript(text))); return 0; }
     const hits = scanCast(text, needles);
-    out(hits.length ? hits.map((h) => `secret ${file}: ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}`).join('\n') : 'cast: clean');
+    out(hits.length ? hits.map((h) => `secret ${displayPath(file)}: ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}`).join('\n') : 'cast: clean');
     return hits.length ? 1 : 0;
   } catch (e) {
-    process.stderr.write(`teach cast: ${file}: ${e.code ? `cannot read (${e.code})` : 'not an asciicast v2 or v3 file'}\n`);
+    process.stderr.write(`teach cast: ${displayPath(file)}: ${e.code ? `cannot read (${e.code})` : 'not an asciicast v2 or v3 file'}\n`);
     return 2;
   }
 }
@@ -149,22 +157,22 @@ function next(ws, args) {
   }
   const active = idx.records.filter((r) => r.status === 'active');
   const run = readRun(ws);
-  const ids = (rows) => rows.map((r) => r.id).join(', ') || 'none';
+  const ids = (rows) => (rows.length > 1 || rows[0]?.id) ? rows.map((r) => screenText(r.id)).join(', ') : 'none';
   // Issue 79 D6: a task attempt reads ok, failed or answered, never a score.
-  const last = (a) => (a ? `${a.kind === 'answered' ? 'answered' : a.kind === 'task' ? (a.wrongHere ? 'failed' : 'ok') : `${a.score}/${a.total}`} on ${a.date}` : 'none');
+  const last = (a) => (a ? `${a.kind === 'answered' ? 'answered' : a.kind === 'task' ? (a.wrongHere ? 'failed' : 'ok') : `${a.score}/${screenText(a.total)}`} on ${screenText(a.date)}` : 'none');
   out([
-    ...idx.criteria.map((c, i) => `${i + 1}. ${c}`),
+    ...idx.criteria.map((c, i) => `${i + 1}. ${screenText(c, WORKSPACE_TEXT_MAX)}`),
     '',
     '| id | kind | date | lesson | last attempt |',
     '|---|---|---|---|---|',
-    ...active.map((r) => `| ${r.id} | ${r.kind} | ${r.date} | ${r.lesson ?? ''} | ${last(r.lastAttempt)} |`),
+    ...active.map((r) => `| ${screenText(r.id)} | ${screenText(r.kind)} | ${screenText(r.date)} | ${screenText(r.lesson ?? '')} | ${last(r.lastAttempt)} |`),
     '',
     // Issue 79 D1, D2: review-due only with reminders; the preferences the skill reads, and those to ask for.
     ...(idx.prefs.reminders ? [`review-due: ${ids(active.filter((r) => r.reviewDue))}`] : []),
     `review-failed: ${ids(active.filter((r) => r.reviewFailed))}`,
     `answered: ${ids(active.filter((r) => r.answered))}`,
     // Issue 79 D8: the latest run's grade, derived from its attempts, and the open run.
-    ...certificationRuns(idx.attempts).slice(-1).map((g) => `certification: ${g.id} ${g.ok} of ${g.total} (${g.tasks.map((t) => `${t.lesson.slice(0, 4)} ${t.ok} of ${t.total}`).join(', ')})`),
+    ...certificationRuns(idx.attempts).slice(-1).map((g) => `certification: ${screenText(g.id)} ${g.ok} of ${g.total} (${g.tasks.map((t) => `${screenText(t.lesson.slice(0, 4))} ${t.ok} of ${t.total}`).join(', ')})`),
     ...(run.state ? [openLine(run.state, new Date())] : run.problem ? [`certification: ${run.problem}`] : []),
     `preferences: hints ${idx.prefs.hints}, path reviews ${idx.prefs.pathReviews ? 'yes' : 'no'}, reminders ${
       idx.prefs.reminders ? `every ${idx.prefs.reminders} day${idx.prefs.reminders === 1 ? '' : 's'}` : 'none'}`,
@@ -220,7 +228,7 @@ async function check(words, args, schema) {
   if (run && !run.hints && args.hints === true) return refuse(`hints are held back in certification run ${run.id}`);
   if (lesson && !run) assertInsideWorkspaceFolder(ws, join(ws, 'attempts'));
   const c = await checkWithAnnouncement(ws, nnnn);
-  if (c.problem) return refuse(c.problem);
+  if (c.problem) return refuse(screenProblem(c.problem));
   const { requirements, parsed } = c;
   // The attempt is written before the report, so a write that fails leaves nothing on stdout.
   if (lesson && !run) {
@@ -239,7 +247,7 @@ async function check(words, args, schema) {
 function candidates(ws, args) {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws });
   if (!existsSync(vaultPath)) {
-    process.stderr.write(`teach path candidates: no vault at ${vaultPath}\n`);
+    process.stderr.write(`teach path candidates: no vault at ${displayPath(vaultPath)}\n`);
     return 2;
   }
   const schema = loadSchema(REPO_ROOT, { vaultPath });
@@ -264,11 +272,11 @@ function candidates(ws, args) {
   // Each value from an entry passes screenText (S-11): one line each, no hidden characters.
   const entry = (c, reasons = c.reasons) => `  ${screenText(c.id)} [${screenText(c.type)}] ${screenText(c.title)}${reasons?.length ? ` | ${reasons.join(', ')}` : ''} | ${c.queries.map((q) => screenText(q)).join('; ')}`;
   const lessons = idx.lessons.filter((l) => l.cites.length).map((l) => l.number);
-  const lines = [`candidates for ${ws} | topics: ${r.poolTopics.map(([t, n]) => `${t} ${n}`).join(', ')} | pool ${r.pool} | cited ${r.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
+  const lines = [`candidates for ${displayPath(ws)} | topics: ${r.poolTopics.map(([t, n]) => `${screenText(t)} ${n}`).join(', ')} | pool ${r.pool} | cited ${r.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
   if (!r.groups.length && !r.noLine.length && !r.uncovered.length) lines.push('candidates: none');
   for (const g of r.groups) lines.push(fmt(g.line), ...g.candidates.map((c) => entry(c)));
   if (r.noLine.length) lines.push('no line', ...r.noLine.map((c) => entry(c)));
-  for (const u of r.uncovered) lines.push(`term "${u.term}": no path line covers it`, ...(u.hits.length ? u.hits.map((h) => entry(h, null)) : ['  (no entry)']));
+  for (const u of r.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h) => entry(h, null)) : ['  (no entry)']));
   if (!r.uncovered.length) lines.push('terms with no line: none');
   out(lines.join('\n'));
   return 0;
@@ -293,9 +301,10 @@ function edges(ws) {
   }
   const groups = pathEdges({ lines: path, uses });
   const n = groups.reduce((s, g) => s + g.proposals.length, 0);
-  const lines = [`edges for ${ws} | built ${path.filter((l) => l.lesson).map((l) => l.lesson.slice(0, 4)).join(', ') || 'none'} | proposals ${n}`];
+  const built = path.filter((l) => l.lesson).map((l) => screenText(l.lesson.slice(0, 4)));
+  const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${n}`];
   if (!n) lines.push('edges: none');
-  for (const g of groups) lines.push(fmt(g.line), ...g.proposals.map((p) => `  after: ${p.after} | ${g.line.lesson ?? 'title'} ${p.via} "${p.term}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${p.by.lesson ?? 'untaken'})`));
+  for (const g of groups) lines.push(fmt(g.line), ...g.proposals.map((p) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
   out(lines.join('\n'));
   return 0;
 }
@@ -338,7 +347,7 @@ async function serve(ws, teachSchema, titles, labs, terminal) {
       const file = join(ws, path);
       return isInsideWorkspaceFolder(ws, dirname(file), file) ? [[path.slice(1), readFileSync(file, 'utf8')]] : [];
     });
-    for (const [p, name] of secretHits(pages, manifest, process.env)) process.stderr.write(`warning: ${p} holds the value of ${name}\n`);
+    for (const [p, name] of secretHits(pages, manifest, process.env)) process.stderr.write(`warning: ${screenName(p)} holds the value of ${name}\n`);
   }
   if (terminal && !ptyAvailable('python3')) {
     process.stderr.write('teach serve: --terminal needs python3 with its pty module\n');
@@ -378,7 +387,7 @@ async function serve(ws, teachSchema, titles, labs, terminal) {
   } else {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0)); // exit handler removes the file
   }
-  out(`serving ${ws} at http://127.0.0.1:${port}/`);
+  out(`serving ${displayPath(ws)} at http://127.0.0.1:${port}/`);
   if (labs) out(`labs: open http://127.0.0.1:${port}/labs/open?t=${t}`);
   else if (terminal) out(`terminal: open http://127.0.0.1:${port}/labs/open?t=${t}`);
   await new Promise((ok) => server.on('close', ok));
@@ -436,7 +445,7 @@ export async function run(args) {
     if (args.answered !== undefined) {
       if (!LESSON_ID_RE.test(String(args.lesson))) return usage();
       const { requirements, problems } = readRequirements(ws, args.lesson.slice(0, 4));
-      if (problems.length) { process.stderr.write(`teach attempt add: ${problems[0]}\n`); return 2; }
+      if (problems.length) { process.stderr.write(`teach attempt add: ${screenProblem(problems[0])}\n`); return 2; }
       task = answeredAttempt(requirements, csvList(args.answered));
     }
     const r = writeAttempt(ws, { lesson: args.lesson, answers: args.answers && parseAnswers(args.answers), result: args.result, task, now }, teachSchema);
@@ -451,12 +460,12 @@ export async function run(args) {
     let text;
     try {
       if (statSync(file).size > RESULTS_MAX) {
-        process.stderr.write(`teach attempt import: ${file} is over 1 MiB\n`);
+        process.stderr.write(`teach attempt import: ${displayPath(file)} is over 1 MiB\n`);
         return 2;
       }
       text = readFileSync(file, 'utf8');
     } catch (e) {
-      process.stderr.write(`teach attempt import: cannot read ${file} (${e.code ?? e.message})\n`);
+      process.stderr.write(`teach attempt import: cannot read ${displayPath(file)} (${e.code ?? displayPath(e.message)})\n`);
       return 2;
     }
     const { code, lines } = importAttempts(ws, text, { schema: teachSchema, now });

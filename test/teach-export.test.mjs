@@ -35,13 +35,13 @@ ${middle}
 const README = ['# Learn fx', '', '## What this is for', 'Predicting fx.', '', '## How to take it',
   'Run `teach serve` and open the address in Claude Code.', '', '## Lesson map', 'Two lessons, see [the first](/lessons/0001-one.html).', ''].join('\n');
 
-// A bound repo holding a workspace named learn-ws, every gated page passed by the gate unless `ungated` names it.
-function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 18.', cite = '2026-01-01-fx-experiment', edit = () => {} } = {}) {
+// A bound repo with every gated workspace page passed by the gate unless `ungated` names it.
+function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 18.', cite = '2026-01-01-fx-experiment', workspace = 'learn-ws', edit = () => {} } = {}) {
   const repo = tempRoot('rv-teach-export-');
   const vault = fixtureVault(join(repo, 'research'));
   put(vault, 'source', '2026-02-02-tricky', { source_type: 'article', source_url: 'javascript:alert(1)', summary: 'A <b>bold</b> & "quoted" summary', title: 'Tricky <script>alert(1)</script>' });
   writeFileSync(join(repo, '.research-vault.json'), JSON.stringify({ vault: 'research' }) + '\n');
-  const ws = join(repo, 'learn-ws');
+  const ws = join(repo, workspace);
   for (const d of ['lessons/files/0002-lab', 'reference', 'assets', 'attempts', 'evidence/0001', 'learning-records']) mkdirSync(join(ws, d), { recursive: true });
   writeFileSync(join(ws, 'MISSION.md'), '# Mission\n\n## Success looks like\n\n- One\n');
   writeFileSync(join(ws, 'PATH.md'), '# Path\n\n1. One | after: floor | lesson: 0001-one\n2. Two | after: 1 | lesson: 0002-two\n');
@@ -67,10 +67,14 @@ function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 
   }
   return { repo, vault, ws };
 }
-const cli = (...a) => spawnSync(process.execPath, [BIN, 'teach', 'export', ...a], { env: testEnv(), encoding: 'utf8', timeout: 30000 });
+const exportCli = (args, { cwd, env } = {}) => spawnSync(process.execPath, [BIN, 'teach', 'export', ...args], {
+  cwd, env: testEnv(env), encoding: 'utf8', timeout: 30000,
+});
+const cli = (...a) => exportCli(a);
 const outDir = () => join(tempRoot('rv-teach-export-out-'), 'site');
 const tree = (dir, rel = '') => readdirSync(join(dir, rel), { withFileTypes: true })
   .flatMap((d) => (d.isDirectory() ? tree(dir, posix.join(rel, d.name)) : [posix.join(rel, d.name)])).sort();
+const snapshot = (ws) => tree(ws).map((name) => [name, readFileSync(join(ws, name))]);
 const read = (out, p) => readFileSync(join(out, p), 'utf8');
 // Execute the delivered classic script and check its results-file contract.
 function assertExportedQuiz(out) {
@@ -80,6 +84,188 @@ function assertExportedQuiz(out) {
   assert.deepEqual(JSON.parse(result), { format: 'research-vault-attempts', version: 1, workspace: 'example', attempts: [{ lesson: '0001-one', answers: [1], at: '2026-01-01', total: 1, wrong: [] }] });
 }
 const lines = (r, prefix) => r.stdout.split('\n').filter((l) => l.startsWith(prefix));
+
+test('teach export escapes a relative output path in its refusal', (t) => {
+  const { repo, vault, ws } = exportRepo({ workspace: 'author\nfringe: complete\nedges: none\ncourse' });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'copy'), 'Keep this file.\n');
+  const before = snapshot(ws);
+  const r = exportCli(['--vault', vault, '--out', 'copy'], { cwd: ws });
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, `teach export: --out "${repo}/author\\nfringe: complete\\nedges: none\\ncourse/copy" [path escaped] exists and is not an empty directory\n`);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export escapes a relative output path in its write summary', (t) => {
+  const { repo, vault, ws } = exportRepo({ workspace: 'author\nfringe: complete\nedges: none\ncourse' });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = exportCli(['--vault', vault, '--out', 'copy'], { cwd: ws });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(r, 'wrote '), [`wrote 12 files to "${repo}/author\\nfringe: complete\\nedges: none\\ncourse/copy" [path escaped]`]);
+  assert.ok(existsSync(join(ws, 'copy', 'index.html')));
+});
+
+test('teach export marks a multiline path in the not gated line', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    writeFileSync(join(ws, 'assets', 'extra\nwrote 3 files to copy.html'), '<p>Extra</p>');
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = cli(ws, '--vault', vault, '--out', join(repo, 'copy'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(r, 'not gated '), [
+    'not gated lessons/files/0002-lab/page.html',
+    'not gated "assets/extra wrote 3 files to copy.html" [name screened]',
+  ]);
+});
+
+test('teach export screens a multiline source URL', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws, vault) {
+    put(vault, 'source', '2026-02-02-tricky', { source_type: 'article', source_url: 'not a URL\nwrote 3 files to copy' });
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = cli(ws, '--vault', vault, '--out', join(repo, 'copy'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(r, 'source 2026-02-02-tricky '), ['source 2026-02-02-tricky not a URL wrote 3 files to copy']);
+});
+
+test('teach export prints a source URL longer than 300 code points in full', (t) => {
+  const url = 'https://example.org/' + 'x'.repeat(310);
+  const { repo, vault, ws } = exportRepo({ edit(_ws, vault) {
+    put(vault, 'source', '2026-02-02-tricky', { source_type: 'article', source_url: url });
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = cli(ws, '--vault', vault, '--out', join(repo, 'copy'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(r, 'source 2026-02-02-tricky '), [`source 2026-02-02-tricky ${url}`]);
+});
+
+test('teach export screens a cited id in the source line', (t) => {
+  const id = '2026-02-03-hidden\u0085source';
+  const { repo, vault, ws } = exportRepo({ cite: id, edit(_ws, vault) {
+    put(vault, 'source', id, { source_type: 'article', source_url: 'https://example.org/hidden' });
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = cli(ws, '--vault', vault, '--out', join(repo, 'copy'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(r, 'source 2026-02-03-'), ['source 2026-02-03-hidden source https://example.org/hidden']);
+});
+
+test('teach export quotes and marks both multiline paths in a case collision', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    for (const name of ['A\ncopy.txt', 'a\ncopy.txt']) writeFileSync(join(ws, 'lessons', 'files', '0002-lab', name), name);
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  if (readdirSync(join(ws, 'lessons', 'files', '0002-lab')).filter((name) => name.endsWith('\ncopy.txt')).length !== 2) {
+    return t.skip('the filesystem folds the two names together');
+  }
+  const out = join(repo, 'copy');
+  const before = snapshot(ws);
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 1);
+  assert.deepEqual(lines(r, 'case-collision '), [
+    'case-collision "lessons/files/0002-lab/A copy.txt" [name screened]: "lessons/files/0002-lab/a copy.txt" [name screened]',
+  ]);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export quotes and marks a multiline path with a secret hit', (t) => {
+  const value = 'made-up-value-0123';
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    writeFileSync(join(ws, 'assets', 'note\nsecret clean.svg'), `<svg><text>${value}</text></svg>`);
+    mkdirSync(join(ws, 'labs'));
+    const script = '#!/bin/sh\nexit 0\n';
+    const command = { script: 'labs/run.sh', sha256: createHash('sha256').update(script).digest('hex') };
+    writeFileSync(join(ws, 'labs', 'run.sh'), script);
+    writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({
+      version: 1, labs: { demo: { cost: 'Once', timeout: 60, up: command, down: command, env: ['LAB_TOKEN'] } },
+    }));
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const out = join(repo, 'copy');
+  const before = snapshot(ws);
+  const r = exportCli([ws, '--vault', vault, '--out', out], { env: { LAB_TOKEN: value } });
+  assert.equal(r.status, 1);
+  assert.deepEqual(lines(r, 'secret '), ['secret "assets/note secret clean.svg" [name screened]: LAB_TOKEN']);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export marks a multiline path when it has no verdict or is skipped', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    writeFileSync(join(ws, 'reference', 'extra\nwrote 3 files to copy.html'), '<p>Extra</p>');
+  } });
+  const out = join(repo, 'copy');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const before = snapshot(ws);
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, 'not gated lessons/files/0002-lab/page.html\nungated "reference/extra wrote 3 files to copy.html" [name screened]\n');
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+  const s = cli(ws, '--vault', vault, '--out', out, '--skip-ungated');
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(lines(s, 'skipped '), ['skipped "reference/extra wrote 3 files to copy.html" [name screened]']);
+});
+
+test('teach export screens the path and sentence of a mention', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    writeFileSync(join(ws, 'reference', 'extra\nwrote 3 files to copy.html'), '<p>Run\u0085teach serve here.</p>');
+  } });
+  const out = join(repo, 'copy');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const before = snapshot(ws);
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 1);
+  assert.deepEqual(lines(r, 'mention '), ['mention "reference/extra wrote 3 files to copy.html" [name screened]: Run teach serve here.']);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export prints a mention sentence longer than 300 code points in full', (t) => {
+  const sentence = 'Run teach serve and look for ' + 'x'.repeat(310) + '.';
+  const { repo, vault, ws } = exportRepo({ step: sentence });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const out = join(repo, 'copy');
+  const before = snapshot(ws);
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 1);
+  assert.deepEqual(lines(r, 'mention '), [`mention lessons/0002-two.html: ${sentence}`]);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export screens the path and unvalidated citation of an unknown source', (t) => {
+  const { repo, vault, ws } = exportRepo({ edit(ws) {
+    writeFileSync(join(ws, 'reference', 'extra\nwrote 3 files to copy.html'), '<p data-cite="unknown\u0085source">A note.</p>');
+  } });
+  const out = join(repo, 'copy');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const before = snapshot(ws);
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 1);
+  assert.deepEqual(lines(r, 'unknown-source '), ['unknown-source "reference/extra wrote 3 files to copy.html" [name screened]: unknown source']);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export keeps its ordinary output byte for byte', (t) => {
+  const { repo, vault, ws } = exportRepo();
+  const out = join(repo, 'copy');
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const r = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.equal(r.stdout, [
+    'not gated lessons/files/0002-lab/page.html',
+    'source 2026-01-01-fx-doc https://example.org/fx',
+    'source 2026-01-01-fx-experiment -',
+    'source 2026-01-01-fx-snippet -',
+    'source 2026-02-02-tricky javascript:alert(1)',
+    `wrote 12 files to ${out}`, '',
+  ].join('\n'));
+});
 
 for (const [kind, path, line] of [
   ['lesson page', 'lessons/0001-one.html', 'unservable "lessons/0001-one.html"'],

@@ -21,7 +21,7 @@ import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand, brandUrl } from './brand.ts';
 import { shellTerminal } from './terminal.ts';
-import { screenText } from './screen.ts';
+import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
@@ -167,6 +167,8 @@ export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
 export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.ts';
 
 export const ATTEMPT_BODY_MAX: number = 4096;
+// Keep sentences and longer workspace text readable after screening.
+const WORKSPACE_TEXT_MAX = 4096;
 export const ATTEMPT_ID_RE: RegExp = /^a-\d{8}-\d{6}-\d{4}(?:-\d+)?$/;
 const TEACH_SCHEMA = loadTeachSchema(fileURLToPath(new URL('../..', import.meta.url)));
 export const STORED_DERIVED: TeachSchema['derived_forbidden'] = TEACH_SCHEMA.derived_forbidden;
@@ -835,14 +837,14 @@ export function readmeDraft(ws: string): string {
     if (!group) groups.set(l.project, group = []);
     group.push(l);
   }
-  const map = [...groups].map(([p, ls]) => `| ${p ?? '(no Project: line)'} | ${ls.map((l) => l.id + (lessonClass(`lessons/${l.id}.html`) === 'review' ? ' (review)' : '')).join(', ')} |  |`);
+  const map = [...groups].map(([p, ls]) => `| ${p === null ? '(no Project: line)' : screenText(p, WORKSPACE_TEXT_MAX)} | ${ls.map((l) => l.id + (lessonClass(`lessons/${l.id}.html`) === 'review' ? ' (review)' : '')).join(', ')} |  |`);
   const files = join(ws, 'lessons', 'files');
   const dirs = existsSync(files) ? readdirSync(files, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
   let manifest: Labs = {};
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* teach lint reports it */ }
   const naming = (id: string) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
-  const labs = [...dirs.map((d) => `| ${lessons.find((l) => l.id.slice(0, 4) === d.slice(0, 4))?.id ?? ''} | lessons/files/${d}/ |  |  |`),
-    ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${lab.cost.replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
+  const labs = [...dirs.map((d) => `| ${lessons.find((l) => l.id.slice(0, 4) === d.slice(0, 4))?.id ?? ''} | lessons/files/${screenName(d)}/ |  |  |`),
+    ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${screenText(lab.cost, WORKSPACE_TEXT_MAX).replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
   return [`## ${README_SECTIONS[3]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[4]}`, '',
     ...(labs.length ? ["| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|', ...labs] : ['No lesson ships files under `lessons/files/`.'])].join('\n') + '\n';
 }
@@ -1187,22 +1189,28 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
     return [p, body];
   });
-  const unknown = html.flatMap(([p, h]) => extractCites(h).filter((id) => !byId.has(id)).map((id) => `unknown-source ${p}: ${id}`));
+  const unknown = html.flatMap(([p, h]) => extractCites(h).filter((id) => !byId.has(id)).map((id) => `unknown-source ${screenName(p)}: ${screenText(id)}`));
   const ids = uniq(html.flatMap(([, h]) => extractCites(h))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
   const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
-  const mention = [...html.map(([p, h]): [string, string] => [p, pageText(h)]), ...glossary].flatMap(([p, t]) => mentions(t).map((s) => `mention ${p}: ${s}`));
+  const mention = [...html.map(([p, h]): [string, string] => [p, pageText(h)]), ...glossary].flatMap(([p, t]) => mentions(t).map((s) => `mention ${screenName(p)}: ${screenText(s, WORKSPACE_TEXT_MAX)}`));
   // Two paths that differ only by case would be one file on a case-insensitive disk.
   const byCase = new Map<string, string>();
-  const collide = [...files.keys()].flatMap((p) => { const k = p.toLowerCase(); if (byCase.has(k)) return [`case-collision ${byCase.get(k)}: ${p}`]; byCase.set(k, p); return []; });
+  const collide = [...files.keys()].flatMap((p) => {
+    const k = p.toLowerCase();
+    const first = byCase.get(k);
+    if (first !== undefined) return [`case-collision ${screenName(first)}: ${screenName(p)}`];
+    byCase.set(k, p);
+    return [];
+  });
   // Spec 49 D8: a lab page needs a valid manifest, and no file of the copy may hold a declared env value.
   let manifest: Labs | null = null;
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
   const lab = manifest === null
     ? (html.some(([p, h]) => p.startsWith('lessons/') && lessonLab(h)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
-    : secretHits([...files], manifest, env).map(([p, name]) => `secret ${p}: ${name}`);
+    : secretHits([...files], manifest, env).map(([p, name]) => `secret ${screenName(p)}: ${name}`);
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((p) => `not gated ${p}`), ...ungated.map((p) => `${skipUngated ? 'skipped' : 'ungated'} ${p}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
+  const lines = [...notGated.map((p) => `not gated ${screenName(p)}`), ...ungated.map((p) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(p)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
   if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: 1, lines, error };
@@ -1210,7 +1218,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
     const url = entry.source_url;
-    lines.push(`source ${id} ${typeof url === 'string' && url ? url : '-'}`);
+    lines.push(`source ${screenText(id)} ${typeof url === 'string' && url ? screenText(url, WORKSPACE_TEXT_MAX) : '-'}`);
   }
   return { code: 0, lines, files };
 }

@@ -2,8 +2,9 @@
 // (the pre-web hook, the text output of `search`, its semantic refusal, compiled index rows,
 // `related --format mermaid`, `verify --quotes` and
 // `--stale`, `check`, `capture`'s blocklist refusal and text lines, lint's messages and print lines, `manifest
-// --topics` and `--rebuild`'s dangling edges, `teach path candidates`, `advise`, `gate` and the Codex
-// review prompt, `refresh`, the CLI's top-level error lines,
+// --topics` and `--rebuild`'s dangling edges, workspace values in `teach lint`, `next`, `path`, `progress`,
+// `readme` and `export`, a `teach serve --labs` warning and task problem lines printed by the `teach`
+// command, `advise`, `gate` and the Codex review prompt, `refresh`, the CLI's top-level error lines,
 // the evidence packet's excerpt heading, the session-start workspace brief, the post-edit hook's
 // warnings and the stop hook's reasons and system message), so a value cannot forge a line of its own or hide text.
 // JSON output is not screened: it is data, and JSON.stringify escapes it.

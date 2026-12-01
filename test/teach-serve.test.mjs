@@ -676,6 +676,47 @@ const stopCli = async (child) => {
   child.kill('SIGTERM');
   await once(child, 'exit');
 };
+
+test('teach serve quotes a multiline workspace path on its first stdout line', {
+  skip: process.platform === 'win32' && 'Windows does not allow line breaks in filenames', timeout: 10000,
+}, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-serve-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws = join(root, 'course\nserving x');
+  try { mkdirSync(ws); } catch (err) {
+    if (!['EINVAL', 'ENOTSUP'].includes(err.code)) throw err;
+    return t.skip(`filesystem refused the directory name (${err.code})`);
+  }
+  cpSync(FIX, ws, { recursive: true });
+  const child = spawn(process.execPath, [BIN, 'teach', 'serve', ws], {
+    env: testEnv({ RESEARCH_VAULT_PATH: fixtureVault(join(root, 'vault')) }), stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 8000, killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  const firstLine = new Promise((resolve) => {
+    let stdout = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      stdout += chunk;
+      const lf = stdout.indexOf('\n');
+      if (lf !== -1) resolve(stdout.slice(0, lf + 1));
+    });
+  });
+  try {
+    const line = await Promise.race([firstLine, closed.then(() => undefined)]);
+    assert.notEqual(line, undefined, stderr || 'serve exited before printing a line');
+    const prefix = `serving "${root}/course\\nserving x" [path escaped] at http://127.0.0.1:`;
+    assert.match(line, new RegExp('^' + RegExp.escape(prefix) + '\\d+/\\n$'));
+    child.kill('SIGTERM');
+    const [code] = await closed;
+    assert.equal(code, 0, stderr);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed.catch(() => {});
+  }
+});
+
 // 'connected', or the code of the error that refused the connection.
 const connects = (host, port) => new Promise((resolve) => {
   const s = connect({ host, port });
