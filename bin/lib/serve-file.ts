@@ -64,12 +64,12 @@ export function footnoteCitations(html: string, titles: Titles = {}, sourceHref:
   const after = m ? html.slice(m.index + m[0].length) : '';
   const anchor = /<a\b([^>]*)\bdata-cite\s*=\s*(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/a>/gi;
   const title = (id: string) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
-  const body = before.replace(anchor, (_: string, pre: string, q: string, id: string, post: string) => {
+  const body = before.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
     const n = num(id);
     return `<a${pre}data-cite="${id}"${post} class="cite" href="#src-${escapeHtml(String(id))}" title="${escapeHtml(String(title(id)))}">[${n}]</a>`;
   });
   if (!m) return body;
-  const srcBody = sources.replace(anchor, (_: string, pre: string, q: string, id: string, post: string) => {
+  const srcBody = sources.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
     const n = num(id);
     const hrefOnly = /\bhref\s*=/.test(pre + post) ? '' : ` href="${escapeHtml(String(sourceHref(id)))}"`;
     return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${n}] ${escapeHtml(String(title(id)))}</a>`;

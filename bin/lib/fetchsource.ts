@@ -46,7 +46,7 @@ export function networkAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 function pinnedLookup(address: string, family: number): PinnedLookup {
-  return (hostname: string, options: PinnedLookupOptions, cb?: LookupCallback) => {
+  return (_hostname: string, options: PinnedLookupOptions, cb?: LookupCallback) => {
     const callback = typeof options === 'function' ? options : cb;
     if (!callback) throw new Error('pinnedLookup: expected a callback');
     if (options && options.all) callback(null, [{ address, family }]);

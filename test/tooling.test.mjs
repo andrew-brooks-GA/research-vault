@@ -45,6 +45,8 @@ test('the TypeScript project uses exactly the migration compiler options', () =>
     strict: true,
     noUncheckedIndexedAccess: true,
     exactOptionalPropertyTypes: true,
+    noUnusedLocals: true,
+    noUnusedParameters: true,
     noImplicitReturns: true,
     noFallthroughCasesInSwitch: true,
     isolatedModules: true,

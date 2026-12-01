@@ -254,7 +254,7 @@ function egressRefusal(args: GateArgs, display: string | undefined, refusal: str
   return refusal || null;
 }
 
-function isAcknowledged(cfg: EmbeddingConfig, refusal: string | null): cfg is AcknowledgedEgress {
+function isAcknowledged(_cfg: EmbeddingConfig, refusal: string | null): _cfg is AcknowledgedEgress {
   return refusal === null;
 }
 

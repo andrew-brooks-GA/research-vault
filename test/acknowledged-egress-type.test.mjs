@@ -56,5 +56,5 @@ guardType({
   watchedRenames: new RegExp(String.raw`${egressNames.source}|(?<![\w$])embedTexts`),
   brand: 'acknowledgedEgressBrand',
   privatePredicate: 'isAcknowledged',
-  predicateSignature: /\bfunction\s+isAcknowledged\s*\([^)]*\)\s*:\s*cfg\s+is\s+AcknowledgedEgress\b/,
+  predicateSignature: /\bfunction\s+isAcknowledged\s*\([^)]*\)\s*:\s*_cfg\s+is\s+AcknowledgedEgress\b/,
 }, fixtures);

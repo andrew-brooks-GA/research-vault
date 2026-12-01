@@ -1000,7 +1000,7 @@ export function exportPage(html: string, path: string, { key, index, brand = nul
     `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
   if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
   const up = '../'.repeat(path.split('/').length - 1);
-  return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
+  return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (_m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
     const q = dq === undefined ? "'" : '"';
     const href = dq ?? sq;
     const [, p, tail] = href === undefined ? [] : /^([^?#]*)(.*)$/s.exec(href) ?? [];
@@ -1115,7 +1115,7 @@ const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((s) => s.tr
 
 // Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
 // teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
-const withCastText = (ws: string, p: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (m: string, q: string, src: string) => {
+const withCastText = (ws: string, p: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (m: string, _q: string, src: string) => {
   const t = imageTarget(ws, dirname(join(ws, p)), src);
   if (!t.ok) return m;
   if (t.body === undefined) throw new Error('withCastText: expected the cast body');

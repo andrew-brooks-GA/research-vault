@@ -518,7 +518,7 @@ export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], 
   if (code && links) {
     const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
     out.units = codeUnits(text, code.lang).map((u: ReturnType<typeof codeUnits>[number]) => ({
-      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
+      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((_r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
         const link = links[i];
         if (!link) throw new Error('evidenceFor: expected a link for the code check row');
         return link.declLine === u.declLine;
