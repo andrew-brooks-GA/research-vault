@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
-import { LESSON_ID_RE, attrOf, parseBlocks } from './lesson-format.ts';
+import { HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
@@ -189,7 +189,7 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
   const dir = join(ws, 'lessons');
   if (!isInsideWorkspaceFolder(ws, dir)) return false;
   let names: string[] = [];
-  try { names = readdirSync(dir).filter((f: string) => f.endsWith('.html') && LESSON_ID_RE.test(f.slice(0, -5))); } catch { return false; }
+  try { names = readdirSync(dir).filter((f: string) => f.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(f))); } catch { return false; }
   return names.some((f: string) => {
     const file = join(dir, f);
     try {

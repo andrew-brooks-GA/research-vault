@@ -16,7 +16,7 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
-import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand, brandUrl } from './brand.ts';
@@ -321,7 +321,7 @@ function attemptExists(workspaceDir: string, dir: string, id: string) {
 
 export function nextAttemptId(workspaceDir: string, lesson: string, now: Dated): string {
   const dir = join(workspaceDir, 'attempts');
-  return attemptId(now, lesson.slice(0, 4), (id) => attemptExists(workspaceDir, dir, id));
+  return attemptId(now, lessonNumberOf(lesson), (id) => attemptExists(workspaceDir, dir, id));
 }
 
 // One in-range integer per quiz item: what gradeAttempt accepts, and the import's test of a changed lesson.
@@ -447,7 +447,7 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
   assertInsideWorkspaceFolder(workspaceDir, dir);
   const planned = new Set<string>();
   const plan = checked.map((attempt) => {
-    const base = attemptId(new Date(attempt.at), attempt.lesson.slice(0, 4), () => false);
+    const base = attemptId(new Date(attempt.at), lessonNumberOf(attempt.lesson), () => false);
     if (planned.has(base) || recordedImportAttempt(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
     let items: QuizItem[] = [];
     try { ({ items } = readQuiz(workspaceDir, attempt.lesson)); } catch { items = []; } // no quiz that parses: now -/0
@@ -638,13 +638,13 @@ export function certificationRuns(attempts: readonly Frontmatter[]): Certificati
 
 export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   const lessonsDir = join(workspaceDir, 'lessons');
-  const lessons = listedPages(workspaceDir, lessonsDir, (f) => f.endsWith('.html') && LESSON_ID_RE.test(f.slice(0, -5)))
+  const lessons = listedPages(workspaceDir, lessonsDir, (f) => f.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(f)))
     .map((f): IndexedLesson => {
-      const id = f.slice(0, -5);
+      const id = lessonIdOf(f);
       const html = readFileSync(join(lessonsDir, f), 'utf8');
       let records: unknown[] = [];
       try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
-      return { id, number: id.slice(0, 4), class: id.slice(5).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
+      return { id, number: lessonNumberOf(id), class: id.slice(5).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
     });
   const tests = new Map<string, unknown[]>(lessons.map((l) => [l.id, l.records]));
   const attempts = parsedRows(workspaceDir, 'attempts', ATTEMPT_ID_RE).sort((a, b) => attemptOrder(a.id, b.id));
@@ -687,8 +687,8 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
     };
   });
   const refDir = join(workspaceDir, 'reference');
-  const reference = listedPages(workspaceDir, refDir, (f) => f.endsWith('.html'))
-    .map((f) => ({ slug: f.slice(0, -5), file: `reference/${f}`, cites: extractCites(readFileSync(join(refDir, f), 'utf8')) }));
+  const reference = listedPages(workspaceDir, refDir, (f) => f.endsWith(HTML_EXT))
+    .map((f) => ({ slug: lessonIdOf(f), file: `reference/${f}`, cites: extractCites(readFileSync(join(refDir, f), 'utf8')) }));
   return { criteria: missionCriteria(workspaceDir), prefs, lessons, reference, records, attempts, backlinks };
 }
 
@@ -808,9 +808,9 @@ function readLessonIndex(ws: string, readPage: (path: string) => string | undefi
   const path = readPath(ws);
   const read = (dir: string, isLesson: boolean) => {
     const d = join(ws, dir);
-    return listedPages(ws, d, (f) => f.endsWith('.html') && (!isLesson || LESSON_ID_RE.test(f.slice(0, -5))))
+    return listedPages(ws, d, (f) => f.endsWith(HTML_EXT) && (!isLesson || LESSON_ID_RE.test(lessonIdOf(f))))
       .flatMap((f) => {
-        const id = f.slice(0, -5);
+        const id = lessonIdOf(f);
         const html = readPage(`${dir}/${f}`);
         return html === undefined ? [] : [{ html, entry: { id, title: lessonTitle(html, id), path: `/${dir}/${f}` } }];
       });
@@ -844,7 +844,7 @@ export function readmeDraft(ws: string): string {
   let manifest: Labs = {};
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* teach lint reports it */ }
   const naming = (id: string) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
-  const labs = [...dirs.map((d) => `| ${lessons.find((l) => l.id.slice(0, 4) === d.slice(0, 4))?.id ?? ''} | lessons/files/${screenName(d)}/ |  |  |`),
+  const labs = [...dirs.map((d) => `| ${lessons.find((l) => lessonNumberOf(l.id) === lessonNumberOf(d))?.id ?? ''} | lessons/files/${screenName(d)}/ |  |  |`),
     ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${screenText(lab.cost, WORKSPACE_TEXT_MAX).replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
   return [`## ${README_SECTIONS[3]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[4]}`, '',
     ...(labs.length ? ["| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|', ...labs] : ['No lesson ships files under `lessons/files/`.'])].join('\n') + '\n';

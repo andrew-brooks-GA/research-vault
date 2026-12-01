@@ -491,6 +491,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'block names (with complete, predict, connect and scaffold), MAX_INTRODUCES, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, and WARN_CONNECT_LEAD named'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'FOLLOWUP is the fixed sentence in the followup block', 'You can ask follow-up questions in the terminal.'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'CONNECT_LEAD is the fixed opening sentence in the connect block', 'Type your answer to Claude Code in the terminal, in a few sentences:'],
+  ['bin/lib/lesson-format.ts', 'test/lesson-format.test.mjs', 'the lesson file name test pins the extensionless id and the four-digit number'],
   ['bin/lib/teach.ts', 'skills/research-teach/LESSON-FORMAT.md', "EXPORT_TEXT's two replacements for FOLLOWUP and CONNECT_LEAD and MENTION_RE's three phrases are quoted in the connect rules", 'You can ask your instructor follow-up questions.'],
   ['bin/lib/lesson.ts', 'skills/research-teach/assets/lesson.css', 'the [data-block=...] selectors name the same blocks, complete, predict, connect and scaffold among them, each in the two-column span list', 'data-block'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/assets/lesson.css', 'blockSpans and the stylesheet use the same attribute to identify lesson blocks', 'data-block'],

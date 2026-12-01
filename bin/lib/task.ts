@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseFrontmatter } from './frontmatter.ts';
 import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, isLabText, stopGroup } from './labs.ts';
-import { RECORD_ID_RE, LESSON_ID_RE } from './lesson-format.ts';
+import { RECORD_ID_RE, LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
 import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
@@ -267,9 +267,9 @@ export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'tex
 // The one lessons/NNNN-*.html of a task: { lesson } (its id) or { problem }.
 export function taskLesson(ws: string, lessonNumber: string): LessonResult {
   const dir = join(ws, 'lessons');
-  const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith('.html') && f.startsWith(`${lessonNumber}-`) && LESSON_ID_RE.test(f.slice(0, -5))) : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith(HTML_EXT) && f.startsWith(`${lessonNumber}-`) && LESSON_ID_RE.test(lessonIdOf(f))) : [];
   const [file, second] = files;
-  return file !== undefined && second === undefined ? { lesson: file.slice(0, -5) } : { problem: `${file === undefined ? 'no' : 'more than one'} lessons/${lessonNumber}-*.html` };
+  return file !== undefined && second === undefined ? { lesson: lessonIdOf(file) } : { problem: `${file === undefined ? 'no' : 'more than one'} lessons/${lessonNumber}-*.html` };
 }
 
 // One run of a task's checker read against its file: { requirements, parsed } or { problem }; a problem with the
@@ -377,7 +377,7 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   if (!io?.signals) throw new Error('startRun: expected a signal source');
   const { now, out, err, env = process.env, setup = runSetup, signals } = io;
   const refuse = (why: string): typeof EXIT_ERROR => { err(`teach check: ${why}`); return EXIT_ERROR; };
-  const tasks = nums.map((n: string) => n.padStart(4, '0'));
+  const tasks = nums.map((n: string) => n.padStart(LESSON_NUMBER_DIGITS, '0'));
   const twice = tasks.find((t: string, i: number) => tasks.indexOf(t) !== i);
   if (twice) return refuse(`${twice} is given twice`);
   const whole = (v: unknown, lo: number, hi: number) => (v === null ? null : /^\d+$/.test(String(v)) && isIntegerInRange(Number(v), lo, hi) ? Number(v) : undefined);

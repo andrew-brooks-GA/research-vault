@@ -5,9 +5,16 @@ import { basename, dirname, join } from 'node:path';
 import { isInside } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
+export const HTML_EXT = '.html';
+export const LESSON_NUMBER_DIGITS = 4;
 export const LESSON_ID_RE: RegExp = /^\d{4}-[a-z][a-z0-9-]*$/;
 // A record id has the form of a lesson id by design.
 export const RECORD_ID_RE: RegExp = LESSON_ID_RE;
+
+// A lesson or reference page's file name without its extension.
+export const lessonIdOf = (fileName: string): string => fileName.slice(0, -HTML_EXT.length);
+// The number at the start of a lesson id, lesson file name or folder name under lessons/files/.
+export const lessonNumberOf = (id: string): string => id.slice(0, LESSON_NUMBER_DIGITS);
 
 export const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)];
 
@@ -142,9 +149,9 @@ export const CONNECT_LEAD: string = 'Type your answer to Claude Code in the term
 export function lessonClass(filePath: string): 'reference' | 'review' | 'lesson' | null {
   const parent = basename(dirname(filePath));
   const name = basename(filePath);
-  if (!name.endsWith('.html')) return null;
+  if (!name.endsWith(HTML_EXT)) return null;
   if (parent === 'reference') return 'reference';
-  const id = name.slice(0, -5);
+  const id = lessonIdOf(name);
   if (parent !== 'lessons' || !LESSON_ID_RE.test(id)) return null;
   return /^\d{4}-review-/.test(id) ? 'review' : 'lesson';
 }

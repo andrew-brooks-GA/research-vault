@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, extractCites, imgAttr, lessonBodyAttr, lessonItems, lessonShape, parseQuiz, readPath, uniq } from '../bin/lib/lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, extractCites, imgAttr, lessonBodyAttr, lessonIdOf, lessonItems, lessonNumberOf, lessonShape, parseQuiz, readPath, uniq } from '../bin/lib/lesson-format.ts';
+
+test('lesson file names yield the extensionless id and four-digit number', () => {
+  assert.equal(lessonIdOf('0042-fx-returns.html'), '0042-fx-returns');
+  assert.equal(lessonNumberOf('0042-fx-returns'), '0042');
+  assert.equal(lessonNumberOf('0042-fx-returns.html'), '0042');
+});
 
 test('lessonShape returns null without a body tag', () => {
   assert.equal(lessonShape('<div data-shape="concept"></div>'), null);

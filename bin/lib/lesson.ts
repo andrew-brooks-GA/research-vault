@@ -8,7 +8,7 @@ import type { buildManifest } from './manifest.ts';
 import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { mayBeInside } from './containment.ts';
 import { traverse } from './graph.ts';
-import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq } from './lesson-format.ts';
+import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget } from './serve-file.ts';
 import { validateEntry, missionPrefs } from './teach.ts';
@@ -236,8 +236,8 @@ const bodyAttrList = (html: string, attr: string) => {
 export function introducedTerms(workspaceDir: string, lessonId: string): Set<string> {
   const out = new Set<string>();
   for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    const id = f.slice(0, -5);
-    if (!LESSON_ID_RE.test(id) || id.slice(0, 4) > lessonId.slice(0, 4)) continue;
+    const id = lessonIdOf(f);
+    if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId)) continue;
     for (const t of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'), 'data-introduces')) out.add(t);
   }
   return out;
@@ -247,7 +247,7 @@ export function introducedTerms(workspaceDir: string, lessonId: string): Set<str
 export function trackedTerms(workspaceDir: string): Set<string> {
   const out = new Set(missionFloor(workspaceDir).newTerms ?? []);
   for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    if (!LESSON_ID_RE.test(f.slice(0, -5))) continue;
+    if (!LESSON_ID_RE.test(lessonIdOf(f))) continue;
     for (const t of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'), 'data-introduces')) out.add(t);
   }
   return out;
@@ -301,8 +301,8 @@ const teachesList = (html: string) => (lessonBodyAttr(html, 'data-teaches') ?? '
 export function taughtTools(workspaceDir: string, lessonId: string): Set<string> {
   const out = new Set<string>();
   for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    const id = f.slice(0, -5);
-    if (!LESSON_ID_RE.test(id) || id.slice(0, 4) > lessonId.slice(0, 4)) continue;
+    const id = lessonIdOf(f);
+    if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId)) continue;
     for (const tool of teachesList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'))) out.add(tool);
   }
   return out;
@@ -681,7 +681,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   if (cls === 'lesson') {
     const html = raw;
-    const id = basename(filePath).slice(0, -5);
+    const id = lessonIdOf(basename(filePath));
     const model = blocks.get('model');
     if (model) {
       if (!/\bdata-cite\s*=/i.test(model.html)) add('LESSON_CLAIM_UNCITED', 'model block has no data-cite');
@@ -712,7 +712,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const known = missionKnownTools(ws);
       if (known === null) add('WARN_MISSION_KNOWN_TOOLS_MISSING', 'MISSION.md has no "Known tools" section, so LESSON_TOOL_NOT_INTRODUCED cannot run');
       else {
-        const taught = taughtTools(ws, basename(filePath).slice(0, -5));
+        const taught = taughtTools(ws, lessonIdOf(basename(filePath)));
         for (const [tool, block] of used) {
           if (!known.has(tool) && !taught.has(tool)) add('LESSON_TOOL_NOT_INTRODUCED', `${block} runs ${tool}, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)`);
         }
@@ -722,7 +722,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   // Spec 22 D2: a lesson that declares data-shape postdates the Elements part, so its plan must carry one.
   if (cls === 'lesson' && (fact || shape)) {
-    const evidenceDir = join(ws, 'evidence', basename(filePath).slice(0, 4));
+    const evidenceDir = join(ws, 'evidence', lessonNumberOf(basename(filePath)));
     const plan = join(evidenceDir, 'PLAN.md');
     if (!existsSync(evidenceDir)) add('WARN_EVIDENCE_FOLDER_MISSING', `no evidence/${basename(evidenceDir)}/ folder (lesson predates plan-before-probe)`);
     else if (!existsSync(plan)) add('EVIDENCE_PLAN_MISSING', `evidence/${basename(evidenceDir)}/ has no PLAN.md`);
@@ -734,7 +734,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   // lesson one, and each missing part is a finding. Each problem of the file, and each read that names no file of
   // lessons/ or reference/ and no vault entry, is TASK_REQUIREMENTS_INVALID on the file.
   if (shape === 'project') {
-    const lessonNumber = basename(filePath).slice(0, 4);
+    const lessonNumber = lessonNumberOf(basename(filePath));
     const evidenceFile = (f: string) => join(ws, 'evidence', lessonNumber, f);
     const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((s: string) => !existsSync(evidenceFile(s)));
     const hasFile = existsSync(evidenceFile('requirements.json'));

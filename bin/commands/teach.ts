@@ -11,7 +11,7 @@ import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, createServer, progress, progressText, readmeDraft, exportWorkspace, writeExport, lessonIndex, missionPrefs, taskSummary, previousTaskAttempt, certificationRuns } from '../lib/teach.ts';
-import { LESSON_ID_RE, readPath } from '../lib/lesson-format.ts';
+import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, lessonNumberOf, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
@@ -228,7 +228,7 @@ function next(ws: string, args: Args, now: Date) {
     `review-failed: ${ids(active.filter((r: IndexedRecord) => r.reviewFailed))}`,
     `answered: ${ids(active.filter((r: IndexedRecord) => r.answered))}`,
     // Issue 79 D8: the latest run's grade, derived from its attempts, and the open run.
-    ...certificationRuns(idx.attempts).slice(-1).map((g: ReturnType<typeof certificationRuns>[number]) => `certification: ${screenText(g.id)} ${g.ok} of ${g.total} (${g.tasks.map((t: typeof g.tasks[number]) => `${screenText(tryTextValue(t.lesson)?.slice(0, 4) ?? t.lesson)} ${t.ok} of ${t.total}`).join(', ')})`),
+    ...certificationRuns(idx.attempts).slice(-1).map((g: ReturnType<typeof certificationRuns>[number]) => `certification: ${screenText(g.id)} ${g.ok} of ${g.total} (${g.tasks.map((t: typeof g.tasks[number]) => `${screenText(tryTextValue(t.lesson)?.slice(0, LESSON_NUMBER_DIGITS) ?? t.lesson)} ${t.ok} of ${t.total}`).join(', ')})`),
     ...(run.state ? [openLine(run.state, now)] : run.problem ? [`certification: ${run.problem}`] : []),
     `preferences: hints ${idx.prefs.hints}, path reviews ${idx.prefs.pathReviews ? 'yes' : 'no'}, reminders ${
       idx.prefs.reminders ? `every ${idx.prefs.reminders} day${idx.prefs.reminders === 1 ? '' : 's'}` : 'none'}`,
@@ -272,7 +272,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   if (mode[0] === 'cancel') return cancelRun(ws, io);
   const [number] = nums;
   if (number === undefined) throw new Error('check: expected one task number');
-  const lessonNumber = number.padStart(4, '0');
+  const lessonNumber = number.padStart(LESSON_NUMBER_DIGITS, '0');
   const refuse = (why: string) => { process.stderr.write(`teach check: ${lessonNumber}: ${why}\n`); return EXIT_ERROR; };
   if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${lessonNumber}/ folder`);
   let lesson = null;
@@ -367,7 +367,7 @@ function edges(ws: string) {
   }
   const groups = pathEdges({ lines: path, uses });
   const proposalCount = groups.reduce((s: number, g: typeof groups[number]) => s + g.proposals.length, 0);
-  const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lesson.slice(0, 4))] : []);
+  const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lessonNumberOf(lesson))] : []);
   const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${proposalCount}`];
   if (!proposalCount) lines.push('edges: none');
   for (const g of groups) lines.push(pathLineText(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
@@ -521,7 +521,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     let task;
     if (answered !== undefined) {
       if (!LESSON_ID_RE.test(lesson)) return usage();
-      const { requirements, problems } = readRequirements(ws, lesson.slice(0, 4));
+      const { requirements, problems } = readRequirements(ws, lessonNumberOf(lesson));
       const [problem] = problems;
       if (problem !== undefined) { process.stderr.write(`teach attempt add: ${screenProblem(problem)}\n`); return EXIT_ERROR; }
       if (!requirements.every((r: unknown): r is AnsweredRequirement => isRecord(r) && typeof r.id === 'string' && Array.isArray(r.records) &&
