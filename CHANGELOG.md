@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-75):** role names in `bin/lib/labs.ts` and `bin/lib/task.ts`: the limits in effect are `effectiveLimits` (was `L`), a certification run's start values are `minuteLimit` and `passPercent` (were `M` and `P`), and its state is `runState` (was `s`). A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** `isInsideVault` of `bin/lib/containment.ts` is named `isInside`: most of its callers pass a folder that is no vault. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the plugin's own folder is named `PLUGIN_ROOT` (it was `REPO_ROOT`, and `ROOT` in `bin/lib/capture-operation.ts`), and a parameter or an option that holds that folder is named `pluginRoot` (it was `repoRoot`); `repoRoot` now always means the user's repository. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 6):** the type check now also reports an unused local and an unused parameter (`noUnusedLocals`, `noUnusedParameters` in `tsconfig.json`, the owner's decision for the end of the conversion); seven unused parameters got a leading underscore. Nothing that runs changes.

@@ -535,7 +535,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'test/teach.test.mjs', 'the finished certification grade line includes the stored lesson prefix', /certification: (?:\$\{screenText\(g\.id\)\}|c-20010101-100000) /],
   ['bin/lib/escape.ts', 'test/teach.test.mjs', 'the finished certification grade line checks the unreadable value marker', '(unreadable value)'],
   ['bin/lib/task.ts', 'docs/REFERENCE.md', "endRun's grade line: the code's template and the docs' <ok> form", /grade: (?:\$\{ok\}|<ok>) of (?:\$\{total\}|<total>) requirements/],
-  ['bin/lib/task.ts', 'docs/REFERENCE.md', "endRun's pass line: the code's template and the docs' <P> form", /pass line (?:\$\{s\.pass\}|<P>)%: /],
+  ['bin/lib/task.ts', 'docs/REFERENCE.md', "endRun's pass line: the code's template and the docs' <P> form", /pass line (?:\$\{runState\.pass\}|<P>)%: /],
   ['bin/lib/task.ts', 'docs/REFERENCE.md', "endRun's time line over a limit", 'over the limit of'],
   ['bin/lib/task.ts', 'docs/REFERENCE.md', "the open run's tail, on runLine, the start's refusal and the end's problem line", 'end: ./check --certify; drop: ./check --cancel'],
   ['bin/lib/task.ts', 'docs/REFERENCE.md', "startRun's line for a setup that does not exit 0", 'no run started; scopes already reset:'],

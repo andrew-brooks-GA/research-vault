@@ -167,12 +167,12 @@ export const runSetup = (ws: string, nnnn: string, options?: ProcessOptions | nu
 };
 
 function runGroup(ws: string, nnnn: string, name: 'check.sh' | 'setup.sh', { timeoutMs, env, limits, signals, inherit = false }: GroupOptions): Promise<GroupResult> {
-  const L = { STOP_GRACE, KILL_WAIT, OUTPUT_MAX: LAB_OUTPUT_MAX, ...limits };
+  const effectiveLimits = { STOP_GRACE, KILL_WAIT, OUTPUT_MAX: LAB_OUTPUT_MAX, ...limits };
   const cannot = (e: unknown) => ({ problem: `${name} could not start (${errorCode(e) ?? (isRecord(e) ? e.code ?? e.message : undefined)})` });
   let child: ReturnType<typeof spawn>;
   let group: number | undefined;
   let size = 0, why: string | null = null, code: ExitCode = null, stopping: Promise<boolean> | null = null;
-  const stop = (pgid: number, reason: string | null) => { why ??= reason; return (stopping ??= stopGroup(pgid, L)); };
+  const stop = (pgid: number, reason: string | null) => { why ??= reason; return (stopping ??= stopGroup(pgid, effectiveLimits)); };
   const signalNames: TaskSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const onSignal = signalNames.map((sig: TaskSignal): [TaskSignal, SignalHandler] => [sig, () => {
     why ??= `stopped by ${sig}`;
@@ -203,7 +203,7 @@ function runGroup(ws: string, nnnn: string, name: 'check.sh' | 'setup.sh', { tim
         if (!stream) throw new Error(`runGroup: expected a pipe for ${s}`);
         stream.on('data', (b: Buffer) => {
           if (why) return;
-          if ((size += b.length) > L.OUTPUT_MAX) stop(pgid, 'output past 1 MiB');
+          if ((size += b.length) > effectiveLimits.OUTPUT_MAX) stop(pgid, 'output past 1 MiB');
           else out[s].push(b);
         });
       }
@@ -329,7 +329,7 @@ const runAttempts = (ws: string, dir: string, id: string) => {
     try { return parseFrontmatter(readFileSync(f, 'utf8')).data.certification === id; } catch { return false; }
   });
 };
-const minutesOf = (s: Pick<RunState, 'started'>, now: Date) => (s.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(s.started)) / 60000)) : 0);
+const minutesOf = (runState: Pick<RunState, 'started'>, now: Date) => (runState.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(runState.started)) / 60000)) : 0);
 
 const isRun = (s: unknown): s is RunState => isRecord(s) && Object.keys(s).length === RUN_KEYS.length && RUN_KEYS.every((k: string) => Object.hasOwn(s, k)) && typeof s.id === 'string' && RUN_ID_RE.test(s.id)
   && (s.started === null || (typeof s.started === 'string' && !Number.isNaN(Date.parse(s.started))))
@@ -348,8 +348,8 @@ export function readRun(ws: string): RunResult {
 }
 
 // The last line of a check of a task in an open run, and teach next's line for the open run.
-export const runLine = (s: Pick<RunState, 'id' | 'started' | 'minutes'>, now: Date): string => `certification run ${s.id}: ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}; ${OPEN_TAIL}`;
-export const openLine = (s: Pick<RunState, 'id' | 'started' | 'minutes' | 'tasks' | 'hints'>, now: Date): string => `certification: open ${s.id}, tasks ${s.tasks.join(', ')}, ${minutesOf(s, now)} minutes${s.minutes ? ` of ${s.minutes}` : ''}${s.hints ? '' : ', hints held back'}`;
+export const runLine = (runState: Pick<RunState, 'id' | 'started' | 'minutes'>, now: Date): string => `certification run ${runState.id}: ${minutesOf(runState, now)} minutes${runState.minutes ? ` of ${runState.minutes}` : ''}; ${OPEN_TAIL}`;
+export const openLine = (runState: Pick<RunState, 'id' | 'started' | 'minutes' | 'tasks' | 'hints'>, now: Date): string => `certification: open ${runState.id}, tasks ${runState.tasks.join(', ')}, ${minutesOf(runState, now)} minutes${runState.minutes ? ` of ${runState.minutes}` : ''}${runState.hints ? '' : ', hints held back'}`;
 
 // A task can be in a run: its evidence folder, one lesson file, a valid requirements.json and the three scripts, with
 // setup.sh and check.sh executable. Null, or the problem.
@@ -380,9 +380,9 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   const twice = tasks.find((t: string, i: number) => tasks.indexOf(t) !== i);
   if (twice) return refuse(`${twice} is given twice`);
   const whole = (v: unknown, lo: number, hi: number) => (v === null ? null : /^\d+$/.test(String(v)) && isIntegerInRange(Number(v), lo, hi) ? Number(v) : undefined);
-  const M = whole(minutes, 1, 1440), P = whole(pass, 1, 100);
-  if (M === undefined) return refuse('--minutes must be a whole number from 1 to 1440');
-  if (P === undefined) return refuse('--pass must be a whole number from 1 to 100');
+  const minuteLimit = whole(minutes, 1, 1440), passPercent = whole(pass, 1, 100);
+  if (minuteLimit === undefined) return refuse('--minutes must be a whole number from 1 to 1440');
+  if (passPercent === undefined) return refuse('--pass must be a whole number from 1 to 100');
   for (const t of tasks) {
     const p = taskProblem(ws, t);
     if (p) return refuse(`${t}: ${p}`);
@@ -396,7 +396,7 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   assertInsideWorkspaceFolder(ws, dir);
   let id = base;
   for (let n = 2; runAttempts(ws, dir, id).length > 0; n++) id = `${base}-${n}`;
-  const state: RunState = { id, started: null, tasks, minutes: M, pass: P, hints };
+  const state: RunState = { id, started: null, tasks, minutes: minuteLimit, pass: passPercent, hints };
   try {
     checkRunFile(ws, RUN_FILE);
     writeAtomic(file, JSON.stringify(state) + '\n', { vaultPath: ws, exclusive: true });
@@ -427,8 +427,8 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   out(`certification run ${state.id}: started`);
   out(`tasks: ${tasks.map((t: string) => taskLesson(ws, t).lesson).join(', ')}`);
   out(`requirements: ${tasks.reduce((n: number, t: string) => n + readRequirements(ws, t).requirements.length, 0)}`);
-  if (M) out(`time limit: ${M} minutes`);
-  if (P) out(`pass line: ${P}%`);
+  if (minuteLimit) out(`time limit: ${minuteLimit} minutes`);
+  if (passPercent) out(`pass line: ${passPercent}%`);
   out(`hints: ${hints ? 'not held back' : 'held back'}`);
   out('check a task: ./check <N>');
   out('end and grade: ./check --certify');
@@ -447,12 +447,12 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   const r = readRun(ws);
   if (r.problem) return refuse(r.problem);
   if (!r.state) return refuse(none);
-  const s = r.state;
-  if (s.started === null) return refuse(`certification run ${s.id} has not started: its start did not finish; ./check --cancel removes it`);
+  const runState = r.state;
+  if (runState.started === null) return refuse(`certification run ${runState.id} has not started: its start did not finish; ./check --cancel removes it`);
   const graded: GradedTask[] = [];
-  for (const t of s.tasks) {
+  for (const t of runState.tasks) {
     const l = taskLesson(ws, t);
-    const taskRefusal = (problem: string) => refuse(`${t}: ${problem}; certification run ${s.id} is still open; ${OPEN_TAIL}`);
+    const taskRefusal = (problem: string) => refuse(`${t}: ${problem}; certification run ${runState.id} is still open; ${OPEN_TAIL}`);
     if (l.lesson === undefined) return taskRefusal(l.problem);
     const c = await checker(ws, t, env, signals);
     if ('problem' in c) return taskRefusal(c.problem);
@@ -469,8 +469,8 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   // took that path. startRun has no started while its setups run, so a --cancel and a new --start inside the same
   // second as its start, during its setup, give a state it takes for its own. The upgrade is a workspace lock file
   // created with the exclusive flag.
-  const own = (k: RunKey | null) => k !== null && k.id === s.id && k.started === s.started;
-  const replaced = `certification run ${s.id} was dropped or replaced while it was being checked; nothing recorded`;
+  const own = (k: RunKey | null) => k !== null && k.id === runState.id && k.started === runState.started;
+  const replaced = `certification run ${runState.id} was dropped or replaced while it was being checked; nothing recorded`;
   try {
     checkRunFile(ws, RUN_FILE);
     const k = runKeyIn(file);
@@ -495,9 +495,9 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   const ok = graded.reduce((n: number, g: GradedTask) => n + okOf(g), 0), total = graded.reduce((n: number, g: GradedTask) => n + g.requirements.length, 0);
   for (const g of graded) out(`${g.lesson}: ${okOf(g)} of ${g.requirements.length}`);
   out(`grade: ${ok} of ${total} requirements`);
-  if (s.pass) out(`pass line ${s.pass}%: ${ok * 100 >= s.pass * total ? 'met' : 'not met'}`);
-  const m = minutesOf(s, end);
-  out(`time: ${m} minutes${!s.minutes ? '' : m <= s.minutes ? ` (limit ${s.minutes})` : `, ${m - s.minutes} over the limit of ${s.minutes}`}`);
+  if (runState.pass) out(`pass line ${runState.pass}%: ${ok * 100 >= runState.pass * total ? 'met' : 'not met'}`);
+  const m = minutesOf(runState, end);
+  out(`time: ${m} minutes${!runState.minutes ? '' : m <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${m - runState.minutes} over the limit of ${runState.minutes}`}`);
   const hints = missionPrefs(ws).hints === 'always';
   for (const g of graded) for (const line of [`${g.lesson}:`, ...reportLines(g.requirements, g.parsed, { hints, n: Number(g.nnnn) })]) out(line);
   return 0;

@@ -306,12 +306,12 @@ const groupAlive = (pgid: number) => { try { process.kill(-pgid, 0); return true
 const signalGroup = (pgid: number, sig: NodeJS.Signals) => { try { process.kill(-pgid, sig); } catch { /* the group is gone */ } };
 // D5's Stop sequence on one group: SIGTERM; SIGKILL once STOP_GRACE has passed with the group still there; then at
 // most KILL_WAIT for it to go, polled every 20 ms. True when the group is gone. Every signal goes to the group.
-export async function stopGroup(pgid: number, L: StopLimits): Promise<boolean> {
+export async function stopGroup(pgid: number, effectiveLimits: StopLimits): Promise<boolean> {
   signalGroup(pgid, 'SIGTERM');
-  for (const end = Date.now() + L.STOP_GRACE; groupAlive(pgid) && Date.now() < end;) await sleep(POLL);
+  for (const end = Date.now() + effectiveLimits.STOP_GRACE; groupAlive(pgid) && Date.now() < end;) await sleep(POLL);
   if (!groupAlive(pgid)) return true;
   signalGroup(pgid, 'SIGKILL');
-  for (const end = Date.now() + L.KILL_WAIT; groupAlive(pgid) && Date.now() < end;) await sleep(POLL);
+  for (const end = Date.now() + effectiveLimits.KILL_WAIT; groupAlive(pgid) && Date.now() < end;) await sleep(POLL);
   return !groupAlive(pgid);
 }
 
@@ -335,7 +335,7 @@ function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchRe
 // dropped when `put` is null). At `ms`, or when the job is stopped, its group gets the Stop sequence; when the leader
 // exits first, the rest of its group gets it. Resolves after close, once both streams' final lines are out:
 // { error } or { code, timedOut, stopped (the Stop sequence began before the leader exited), gone }.
-function runScript(job: Job, ws: string, cmd: Command, env: Record<string, string>, ms: number, put: LineEmitter | null, values: string[], L: StopLimits): Promise<ScriptResult> {
+function runScript(job: Job, ws: string, cmd: Command, env: Record<string, string>, ms: number, put: LineEmitter | null, values: string[], effectiveLimits: StopLimits): Promise<ScriptResult> {
   const { child, error } = launch(ws, cmd, env);
   if (error !== undefined) return Promise.resolve({ error });
   // A file that cannot be executed (EACCES, ENOENT) gives no pid and an error event.
@@ -344,7 +344,7 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
   return new Promise((done: (result: ScriptResult) => void) => {
     job.pgid = pgid;
     let timedOut = false, exited = false, stopped = false, code: ScriptExit['code'] = null, finished = false;
-    const halt = () => { if (!exited) stopped = true; return (job.stopping ??= stopGroup(pgid, L)); };
+    const halt = () => { if (!exited) stopped = true; return (job.stopping ??= stopGroup(pgid, effectiveLimits)); };
     job.halt = halt;
     const streams = [child.stdout, child.stderr];
     const lines = streams.map((s: ScriptStream) => {
@@ -379,7 +379,7 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
 // The runner of one `teach serve --labs` server: `post` answers a lab POST that passed checks 1 to 5, `stopAll`
 // runs the Stop sequence on every running group (SIGINT, SIGTERM, SIGHUP), and `killAll` sends SIGKILL to each (exit).
 export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions): LabRunner {
-  const L = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, ...limits };
+  const effectiveLimits = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, ...limits };
   const jobs: Job[] = [];
   let closing = false;
   const reply = (res: LabResponse) => res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
@@ -389,7 +389,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     let sent = 0, over = false;
     return (s: string, own: boolean) => {
       if (over) return;
-      if (!own && (sent += Buffer.byteLength(s) + 1) > L.LAB_OUTPUT_MAX) { over = true; s = 'lab: output over 1 MiB not shown'; }
+      if (!own && (sent += Buffer.byteLength(s) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; s = 'lab: output over 1 MiB not shown'; }
       out(res, s);
     };
   };
@@ -405,15 +405,15 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
       if (verify) return r.timedOut ? 'lab: verify fail (timed out)' : r.stopped ? 'lab: verify fail (stopped)' : r.code === 0 ? 'lab: verify pass' : `lab: verify fail (exit ${r.code})`;
       return r.timedOut ? `lab: timed out after ${lab.timeout} s` : r.stopped ? stoppedLine(r.gone) : `lab: exit ${r.code}`;
     };
-    if (job.action === 'reset') return ending(await runScript(job, ws, lab.down, runEnv, ms, put, values, L));
+    if (job.action === 'reset') return ending(await runScript(job, ws, lab.down, runEnv, ms, put, values, effectiveLimits));
     if (job.action === 'verify') {
       if (!lab.verify) throw new Error('steps: expected a verify script');
-      return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, L), true);
+      return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, effectiveLimits), true);
     }
     let failed = 0;
     for (const [i, c] of (lab.checks ?? []).entries()) {
       if (job.reason) return 'lab: stopped';
-      const r = await runScript(job, ws, c, runEnv, L.CHECK_TIMEOUT, null, values, L);
+      const r = await runScript(job, ws, c, runEnv, effectiveLimits.CHECK_TIMEOUT, null, values, effectiveLimits);
       if (r.error?.startsWith('not started')) return `lab: ${r.error}`;
       if (r.stopped && !r.timedOut) return stoppedLine(r.gone);
       const ok = !r.error && !r.timedOut && r.code === 0;
@@ -423,7 +423,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     if (failed) return `lab: not started, ${failed} check(s) failed`;
     if (job.reason) return 'lab: stopped';
     job.phase = 'up';
-    return ending(await runScript(job, ws, lab.up, runEnv, ms, put, values, L));
+    return ending(await runScript(job, ws, lab.up, runEnv, ms, put, values, effectiveLimits));
   }
 
   // Checks 6 to 13 and taking the slot, in one turn (nothing here awaits before the slot is taken and the first script
