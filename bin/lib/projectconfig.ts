@@ -8,8 +8,8 @@ import { isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 
-const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
-const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;
+export const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
+export const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;
 
 type ReadHooks = {
   existsSync?: (path: string) => boolean;

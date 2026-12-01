@@ -42,6 +42,7 @@ type ServerResult = ReturnType<typeof createServer>;
 type SecretHit = ReturnType<typeof secretHits>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
@@ -419,7 +420,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     process.stderr.write('teach serve: --terminal needs python3 with its pty module\n');
     return EXIT_ERROR;
   }
-  const openToken = labs || terminal ? randomBytes(32).toString('hex') : undefined;
+  const openToken = labs || terminal ? randomBytes(LAB_OPEN_TOKEN_BYTES).toString('hex') : undefined;
   const { server, stopLabs, killLabs, stopShell, killShell }: ServerResult = createServer(ws, { schema: teachSchema, titles, labs, terminal, openToken, log: out });
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void, fail: (reason: unknown) => void) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   const address = server.address();

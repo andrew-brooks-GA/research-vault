@@ -26,6 +26,9 @@ type RankedRow = ManifestRow & SemanticHit;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REFUSAL_TEXT_MAX = 4096;
+const FRESH_UNASSESSABLE_RANK = 2;
+const SEMANTIC_RESULT_DEFAULT_LIMIT = 10;
+const SEMANTIC_SCORE_DECIMAL_PLACES = 2;
 
 export { matchRows };
 
@@ -41,7 +44,7 @@ export function sortRows<Row extends StalenessRow>(rows: readonly Row[], by: unk
     key = (e: Row) => { const i = tiers.indexOf(e.authority_tier); return i < 0 ? tiers.length : i; };
   } else {
     if (now === undefined) throw new Error('sortRows: the fresh sort needs now');
-    key = (e: Row) => { const s = staleness(e, schema, now); return s === false ? 0 : s === null ? 2 : 1; };
+    key = (e: Row) => { const s = staleness(e, schema, now); return s === false ? 0 : s === null ? FRESH_UNASSESSABLE_RANK : 1; };
   }
   return [...rows].sort((a: Row, b: Row) => key(a) - key(b));
 }
@@ -72,7 +75,7 @@ export function searchVault(vaultPath: string, filters: SearchQuery & { body?: s
 }
 
 // Spec 34: the stale multiplier on a semantic score. ponytail: one constant; make it a binding key if vaults disagree.
-export const STALE_WEIGHT: 0.8 = 0.8;
+export const STALE_WEIGHT = 0.8;
 
 // Spec 34: rank the facet-filtered, non-superseded rows by the best cosine over their windows.
 export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress, query: string, filters: SearchQuery & { limit?: unknown }, { fetch, pluginRoot = PLUGIN_ROOT }: { fetch?: NonNullable<Parameters<typeof embedTexts>[2]>['fetch']; pluginRoot?: string | undefined } = {}): Promise<RankedRow[]> {
@@ -105,7 +108,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     const { score, chunk: { index, start, end, total } } = hit;
     ranked.push({ ...e, score: staleness(e, schema, now) ? score * STALE_WEIGHT : score, chunk: { index, start, end, total } });
   }
-  return ranked.sort((a: RankedRow, b: RankedRow) => b.score - a.score).slice(0, Number(filters.limit) || 10);
+  return ranked.sort((a: RankedRow, b: RankedRow) => b.score - a.score).slice(0, Number(filters.limit) || SEMANTIC_RESULT_DEFAULT_LIMIT);
 }
 
 function warnUsageRefusal(error: unknown): void {
@@ -160,7 +163,7 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
   if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
-    rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(2)} #${e.chunk.index}\n`));
+    rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(SEMANTIC_SCORE_DECIMAL_PLACES)} #${e.chunk.index}\n`));
   }
   return EXIT_OK;
 }

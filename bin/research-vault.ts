@@ -3,6 +3,11 @@
 import './lib/node-floor.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 
+// Keep the argv cut local to the entry; R-18 keeps args.ts behind a dynamic import.
+const FIRST_USER_ARG_INDEX = 2;
+// The fallback needs a radix even when the plugin's imports have failed.
+const FALLBACK_HEX_RADIX = 16;
+
 function caughtMessage(value: unknown): unknown {
   return typeof value === 'object' && value !== null && 'message' in value ? value.message : undefined;
 }
@@ -15,7 +20,7 @@ export async function main(): Promise<void> {
 commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust`;
 
   // R-23: flags may come before the command; the command is the first word no flag takes as its value.
-  const argv = process.argv.slice(2);
+  const argv = process.argv.slice(FIRST_USER_ARG_INDEX);
   const at = commandAt(argv);
   const cmd = argv[at];
   if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(EXIT_OK); }
@@ -71,7 +76,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
       : message.replace(/[^\x20-\x7e]/gu, (char: string) => {
         const point = char.codePointAt(0);
         if (point === undefined) throw new Error('main: expected a character to escape');
-        return `\\u{${point.toString(16)}}`;
+        return `\\u{${point.toString(FALLBACK_HEX_RADIX)}}`;
       });
     process.stderr.write(`error: ${text}\n`);
     process.exitCode = EXIT_ERROR;

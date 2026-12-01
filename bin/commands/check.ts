@@ -41,6 +41,7 @@ type GlobMatch = { glob: string; files: ReturnType<typeof expandFiles> };
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep paths, citation values and captured versions readable at their usual lengths.
 const DISPLAY_MAX = 4096;
+const CHECK_STATUS_COLUMN_MIN_WIDTH = 9;
 
 export { checkCitations };
 
@@ -170,7 +171,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
         if (r.status === 'ok' && !r.unverified && !r.candidates) continue;
         const note = r.reason ? screenText(r.reason) : r.unverified ? `${screenText(r.id)}, unverified` : !f.code && r.id ? `${screenText(r.id)}, ${screenText(r.volatility)}` : '';
         const tag = [note, ambiguous(r)].filter(Boolean).join('; ');
-        process.stdout.write(`${r.status.toUpperCase().padEnd(9)} ${where(f, r)}  ${screenText(r.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
+        process.stdout.write(`${r.status.toUpperCase().padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(f, r)}  ${screenText(r.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');

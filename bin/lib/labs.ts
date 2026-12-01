@@ -16,7 +16,7 @@ import { MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
 
 const LAB_ENV_VALUE_MIN = 8;
-const SHEBANG_BYTES = '#!'.length;
+export const SHEBANG_BYTES = '#!'.length;
 export const EXITED_GROUP_PIPE_CLOSE_DELAY_MS = 200;
 
 type Command = { script: string; sha256: string };

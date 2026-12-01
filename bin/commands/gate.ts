@@ -19,6 +19,7 @@ import { JSON_INDENT } from '../lib/units.ts';
 type StagedGate = ReturnType<typeof stagedGates>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
 // Keep packet refusal messages readable at their usual lengths.
 const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
@@ -121,14 +122,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       if (code !== 'DRAFT_CHANGED') throw err;
       const actual = isRecord(err) ? err.actual : undefined;
       if (expect === undefined || typeof actual !== 'string') throw new Error('run: expected both review hashes');
-      process.stderr.write(`gate: ${screenName(file)} or a file beside it changed since gate evidence (review hash ${expect.slice(0, 12).toLowerCase()}, now ${actual.slice(0, 12)}); nothing recorded\n`);
+      process.stderr.write(`gate: ${screenName(file)} or a file beside it changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${actual.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded\n`);
       return EXIT_FAIL;
     }
-    process.stdout.write(`recorded claims ${verdict} for ${screenName(row.file)} @ ${row.sha256.slice(0, 12)}\n`);
+    process.stdout.write(`recorded claims ${verdict} for ${screenName(row.file)} @ ${row.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}\n`);
     return EXIT_OK;
   }
   const status = gateStatus(repoRoot, abs);
   const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
-  process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, 12)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
+  process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
   return args.check && !statusWithMissing.verdict ? EXIT_FAIL : EXIT_OK;
 }
