@@ -10,7 +10,7 @@ import { loadSchema } from './schema.ts';
 import { normalizeUrl, verKey } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
-import { assertInsideVault, isInsideVault } from './containment.ts';
+import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
@@ -257,7 +257,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
     for (const f of ENTRY_FOLDERS) {
       const folder = join(vault, f);
-      if (!isInsideVault(vault, folder)) continue;
+      if (!isInside(vault, folder)) continue;
       let names: string[] = [];
       try { names = fs.readdirSync(folder); } catch {}
       for (const n of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(n)) { try { unlinkInside(vault, join(folder, n)); } catch {} }

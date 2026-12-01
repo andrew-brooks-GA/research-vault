@@ -2,7 +2,7 @@
 // Reads PATH.md after checking that it resolves inside the workspace.
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { isInsideVault } from './containment.ts';
+import { isInside } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 export const LESSON_ID_RE: RegExp = /^\d{4}-[a-z][a-z0-9-]*$/;
@@ -219,7 +219,7 @@ type PathLine = { n: number; title: string; terms: string[]; tool: string | null
 // PATH.md lines: `N. <title> | terms: a, b | tool: x | after: 1, 2 | lesson: <id>`.
 export function readPath(workspaceDir: string): PathLine[] | null {
   const p = join(workspaceDir, 'PATH.md');
-  if (!isInsideVault(workspaceDir, p) || !existsSync(p)) return null;
+  if (!isInside(workspaceDir, p) || !existsSync(p)) return null;
   const lines: PathLine[] = [];
   for (const raw of readFileSync(p, 'utf8').split(/\r?\n/)) {
     const m = /^\s*(\d+)\.\s+([^|]+?)\s*((?:\|[^|]*)*)$/.exec(raw);

@@ -4,7 +4,7 @@
 // lives in the file, never here. Validated against the single schema/taxonomy.json.
 import { existsSync as realExists, lstatSync as realLstat, readFileSync as realRead, writeFileSync as realWrite } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { isInsideVault } from './containment.ts';
+import { isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
 type ReadHooks = {
@@ -78,7 +78,7 @@ export function findProjectConfig(startDir: string, hooks: ReadHooks = {}): { pa
   for (;;) {
     const candidate = join(dir, PROJECT_CONFIG_FILENAME);
     // Configs inherited from above the workspace are still discovered normally.
-    const inside = !ws || !isInsideVault(ws, candidate, undefined, null) || isInsideVault(ws, candidate);
+    const inside = !ws || !isInside(ws, candidate, undefined, null) || isInside(ws, candidate);
     if (inside && exists(candidate)) return { path: candidate, raw: read(candidate, 'utf8') };
     const parent = dirname(dir);
     if (parent === dir) return null;

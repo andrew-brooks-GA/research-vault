@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, writeFileSync, existsSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareVaultLocations, displayPath, escapePathControls, isInsideVault, mayBeInside } from '../bin/lib/containment.ts';
+import { compareVaultLocations, displayPath, escapePathControls, isInside, mayBeInside } from '../bin/lib/containment.ts';
 
 test('escapePathControls escapes default-ignorable path characters as UTF-16 units', () => {
   assert.equal(escapePathControls('a\u034fb\u115fc\ufe0fd\u{e0100}.md'), String.raw`a\u034fb\u115fc\ufe0fd\udb40\udd00.md`);
@@ -50,53 +50,53 @@ test('displayPath preserves ordinary Windows path separators', () => {
 });
 
 test('nested child is inside (win32 + posix)', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault\\sources\\a.md', win32), true);
-  assert.equal(isInsideVault('/home/me/vault', '/home/me/vault/sources/a.md', posix), true);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault\\sources\\a.md', win32), true);
+  assert.equal(isInside('/home/me/vault', '/home/me/vault/sources/a.md', posix), true);
 });
 
 test('vault path itself is inside', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault', win32), true);
-  assert.equal(isInsideVault('/home/me/vault', '/home/me/vault', posix), true);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault', win32), true);
+  assert.equal(isInside('/home/me/vault', '/home/me/vault', posix), true);
 });
 
 test('sibling <parent>-evil is NOT inside (startsWith regression)', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault-evil\\x.md', win32), false);
-  assert.equal(isInsideVault('/home/me/vault', '/home/me/vault-evil/x.md', posix), false);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault-evil\\x.md', win32), false);
+  assert.equal(isInside('/home/me/vault', '/home/me/vault-evil/x.md', posix), false);
 });
 
 test('literal ..foo segment under parent is inside', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', win32.join('C:\\Users\\me\\vault', '..foo', 'x.md'), win32), true);
-  assert.equal(isInsideVault('/home/me/vault', posix.join('/home/me/vault', '..foo', 'x.md'), posix), true);
+  assert.equal(isInside('C:\\Users\\me\\vault', win32.join('C:\\Users\\me\\vault', '..foo', 'x.md'), win32), true);
+  assert.equal(isInside('/home/me/vault', posix.join('/home/me/vault', '..foo', 'x.md'), posix), true);
 });
 
 test('empty/missing child is not inside', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', '', win32), false);
-  assert.equal(isInsideVault('/home/me/vault', undefined, posix), false);
+  assert.equal(isInside('C:\\Users\\me\\vault', '', win32), false);
+  assert.equal(isInside('/home/me/vault', undefined, posix), false);
 });
 
 test('upward escape is not inside', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault\\..\\other\\x.md', win32), false);
-  assert.equal(isInsideVault('/home/me/vault', '/home/me/vault/../other/x.md', posix), false);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'C:\\Users\\me\\vault\\..\\other\\x.md', win32), false);
+  assert.equal(isInside('/home/me/vault', '/home/me/vault/../other/x.md', posix), false);
   // win32 cross-drive: path.win32.relative returns an absolute D:\... path, so the
   // !p.isAbsolute(rel) guard must reject a child on a different drive.
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'D:\\Users\\me\\vault\\x.md', win32), false);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'D:\\Users\\me\\vault\\x.md', win32), false);
 });
 
 // Windows quirks: exercised on any OS via the injected win32 impl; the explicit
 // `null` fs seam forces the lexical path (nodePath === win32 on real Windows).
 test('win32 drive-letter comparison is case-insensitive', () => {
-  assert.equal(isInsideVault('C:\\VAULT', 'c:\\vault\\sources\\a.md', win32, null), true);
-  assert.equal(isInsideVault('c:\\vault', 'C:\\VAULT\\notes\\b.md', win32, null), true);
+  assert.equal(isInside('C:\\VAULT', 'c:\\vault\\sources\\a.md', win32, null), true);
+  assert.equal(isInside('c:\\vault', 'C:\\VAULT\\notes\\b.md', win32, null), true);
 });
 
 test('win32 tolerates mixed separators within a drive', () => {
-  assert.equal(isInsideVault('C:\\Users\\me\\vault', 'C:/Users/me/vault/sources/a.md', win32, null), true);
-  assert.equal(isInsideVault('C:/Users/me/vault', 'C:\\Users\\me\\vault\\x.md', win32, null), true);
+  assert.equal(isInside('C:\\Users\\me\\vault', 'C:/Users/me/vault/sources/a.md', win32, null), true);
+  assert.equal(isInside('C:/Users/me/vault', 'C:\\Users\\me\\vault\\x.md', win32, null), true);
 });
 
 test('win32 UNC child under a drive-letter parent is NOT inside', () => {
   assert.equal(
-    isInsideVault('C:\\Users\\me\\vault', '\\\\server\\share\\vault\\x.md', win32, null),
+    isInside('C:\\Users\\me\\vault', '\\\\server\\share\\vault\\x.md', win32, null),
     false,
   );
 });
@@ -110,9 +110,9 @@ test('symlink escaping the boundary is resolved and rejected', { skip: process.p
   // A link inside the vault that points across the boundary must read as outside.
   const link = join(vault, 'leak');
   symlinkSync(outside, link, 'dir');
-  assert.equal(isInsideVault(vault, join(link, 'x.md'), path), false);
+  assert.equal(isInside(vault, join(link, 'x.md'), path), false);
   // A plain nested child (no symlink) stays inside.
-  assert.equal(isInsideVault(vault, join(vault, 'sources', 'a.md'), path), true);
+  assert.equal(isInside(vault, join(vault, 'sources', 'a.md'), path), true);
 });
 
 test('native resolution checks both paths and refuses a child resolved outside', () => {
@@ -122,8 +122,8 @@ test('native resolution checks both paths and refuses a child resolved outside',
     '/repo/inside': '/resolved/repo/versions.txt',
     '/repo/outside': '/resolved/versions.txt',
   })[p];
-  assert.equal(isInsideVault('/repo', '/repo/inside', posix, fs), true);
-  assert.equal(isInsideVault('/repo', '/repo/outside', posix, fs), false);
+  assert.equal(isInside('/repo', '/repo/inside', posix, fs), true);
+  assert.equal(isInside('/repo', '/repo/outside', posix, fs), false);
 });
 
 test('resolution without a native method uses the longest existing prefix', () => {
@@ -135,8 +135,8 @@ test('resolution without a native method uses the longest existing prefix', () =
       throw Object.assign(new Error(code), { code });
     },
   };
-  assert.equal(isInsideVault('/repo', '/repo/missing/child', posix, fs), true);
-  assert.equal(isInsideVault('/repo', '/repo/versions.txt/child', posix, fs), false);
+  assert.equal(isInside('/repo', '/repo/missing/child', posix, fs), true);
+  assert.equal(isInside('/repo', '/repo/versions.txt/child', posix, fs), false);
 });
 
 test('an overlong tail follows its resolved parent for containment', () => {
@@ -147,8 +147,8 @@ test('an overlong tail follows its resolved parent for containment', () => {
     if (p === '/repo/outside') return '/resolved/outside';
     throw Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG' });
   };
-  assert.equal(isInsideVault('/repo', '/repo/inside/child', posix, fs), true);
-  assert.equal(isInsideVault('/repo', '/repo/outside/child', posix, fs), false);
+  assert.equal(isInside('/repo', '/repo/inside/child', posix, fs), true);
+  assert.equal(isInside('/repo', '/repo/outside/child', posix, fs), false);
 });
 
 test('a child path longer than the filesystem limit is contained', () => {
@@ -156,7 +156,7 @@ test('a child path longer than the filesystem limit is contained', () => {
   const limit = process.platform === 'win32' ? 32767 : 4096;
   const segment = 'd'.repeat(200);
   const child = join(vault, ...Array(Math.ceil(limit / segment.length)).fill(segment));
-  assert.equal(isInsideVault(vault, child), true);
+  assert.equal(isInside(vault, child), true);
 });
 
 test('resolution errors other than missing path components refuse containment', () => {
@@ -168,7 +168,7 @@ test('resolution errors other than missing path components refuse containment', 
           return p;
         },
       };
-      assert.equal(isInsideVault('/repo', '/repo/child', posix, fs), false, code + ' at ' + failing);
+      assert.equal(isInside('/repo', '/repo/child', posix, fs), false, code + ' at ' + failing);
     }
   }
 });
@@ -194,7 +194,7 @@ test('a file link with a parent traversal after a directory link is refused', (t
   if (process.platform === 'win32' && realpathSync.native(file) === realpathSync.native(join(repo, 'x'))) {
     return t.skip('Windows resolves this link to the file inside the repository');
   }
-  assert.equal(isInsideVault(repo, file), false);
+  assert.equal(isInside(repo, file), false);
 });
 
 test('a file link through a directory link inside the vault is accepted', (t) => {
@@ -212,7 +212,7 @@ test('a file link through a directory link inside the vault is accepted', (t) =>
     }
     throw err;
   }
-  assert.equal(isInsideVault(vault, file), true);
+  assert.equal(isInside(vault, file), true);
 });
 
 test('a link loop is refused', (t) => {
@@ -227,7 +227,7 @@ test('a link loop is refused', (t) => {
     }
     throw err;
   }
-  assert.equal(isInsideVault(vault, a), false);
+  assert.equal(isInside(vault, a), false);
   assert.equal(mayBeInside(vault, a), true);
 });
 
@@ -251,7 +251,7 @@ for (const location of ['outside', 'inside']) {
     // Linux, macOS, and Windows native resolution require the file target to
     // exist. The link entry exists, so containment is unknown on each platform.
     assert.throws(() => realpathSync.native(link));
-    assert.equal(isInsideVault(vault, link), false);
+    assert.equal(isInside(vault, link), false);
     assert.equal(mayBeInside(vault, link), true);
   });
 }
@@ -259,7 +259,7 @@ for (const location of ['outside', 'inside']) {
 test('missing children under existing and missing directories are contained', () => {
   const vault = mkdtempSync(join(tmpdir(), 'rv-contain-'));
   for (const child of [join(vault, 'missing.txt'), join(vault, 'missing', 'child.txt')]) {
-    assert.equal(isInsideVault(vault, child), true);
+    assert.equal(isInside(vault, child), true);
     assert.equal(mayBeInside(vault, child), true);
   }
 });
@@ -274,7 +274,7 @@ test('an existing entry whose resolution fails leaves containment unknown', () =
         },
         lstatSync() { return {}; },
       };
-      assert.equal(isInsideVault('/repo', '/repo/child', posix, fs), false, code + ' at ' + failing);
+      assert.equal(isInside('/repo', '/repo/child', posix, fs), false, code + ' at ' + failing);
       assert.equal(mayBeInside('/repo', '/repo/child', posix, fs), true, code + ' at ' + failing);
     }
   }
@@ -288,7 +288,7 @@ test('an overlong entry path reported by both operations uses its resolved paren
     },
     lstatSync() { throw Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG' }); },
   };
-  assert.equal(isInsideVault('/repo', '/repo/child', posix, fs), true);
+  assert.equal(isInside('/repo', '/repo/child', posix, fs), true);
   assert.equal(mayBeInside('/repo', '/repo/child', posix, fs), true);
 });
 
@@ -300,7 +300,7 @@ test('an entry that cannot be inspected leaves containment unknown', () => {
     },
     lstatSync() { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
   };
-  assert.equal(isInsideVault('/repo', '/repo/child', posix, fs), false);
+  assert.equal(isInside('/repo', '/repo/child', posix, fs), false);
   assert.equal(mayBeInside('/repo', '/repo/child', posix, fs), true);
 });
 
@@ -321,15 +321,15 @@ test('native resolution uses the on-disk spelling on a case-insensitive director
   t.diagnostic(`canonical ${otherName} => ${canonical}`);
   assert.equal(path.basename(canonical), 'MixedCase');
   assert.equal(canonical, realpathSync.native(parent));
-  assert.equal(isInsideVault(otherName, child), true);
+  assert.equal(isInside(otherName, child), true);
 });
 
 test('resolved Windows paths that differ in case are outside each other', () => {
   const fs = { realpathSync: (p) => p };
   const parent = 'C:\\Resolved\\Vault';
   const child = 'C:\\Resolved\\vault';
-  assert.equal(isInsideVault(parent, child, win32, fs), false);
-  assert.equal(isInsideVault(child, parent, win32, fs), false);
+  assert.equal(isInside(parent, child, win32, fs), false);
+  assert.equal(isInside(child, parent, win32, fs), false);
   assert.equal(mayBeInside(parent, child, win32, fs), true);
 });
 
@@ -348,7 +348,7 @@ test('a differently cased missing parent may contain a destination on disk', (t)
   const parent = join(root, 'assets');
   const child = join(root, 'Assets', 'x');
   assert.equal(mayBeInside(parent, child, p, fs), true);
-  assert.equal(isInsideVault(parent, child), false);
+  assert.equal(isInside(parent, child), false);
 });
 
 test('win32 lexical comparison includes a differently cased missing parent', () => {
@@ -362,7 +362,7 @@ test('win32 lexical comparison includes a differently cased missing parent', () 
   const parent = win32.join(root, 'assets');
   const child = win32.join(root, 'Assets', 'x');
   assert.equal(mayBeInside(parent, child, win32, fs), true);
-  assert.equal(isInsideVault(parent, child, win32, fs), false);
+  assert.equal(isInside(parent, child, win32, fs), false);
 });
 
 test('distinct on-disk sibling directories with different casing are outside each other', (t) => {
@@ -376,14 +376,14 @@ test('distinct on-disk sibling directories with different casing are outside eac
     if (err.code === 'EEXIST') return t.skip('temp directory is case-insensitive');
     throw err;
   }
-  assert.equal(isInsideVault(parent, sibling), false);
-  assert.equal(isInsideVault(sibling, parent), false);
+  assert.equal(isInside(parent, sibling), false);
+  assert.equal(isInside(sibling, parent), false);
 });
 
 test('a filesystem root contains an existing child', () => {
   const child = realpathSync.native(tmpdir());
   const { root } = path.parse(child);
-  assert.equal(isInsideVault(root, child), true);
+  assert.equal(isInside(root, child), true);
 });
 
 test('vault location equality normalizes parent segments before following directory links', (t) => {

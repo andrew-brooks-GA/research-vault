@@ -10,7 +10,7 @@ import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, isLa
 import { RECORD_ID_RE, LESSON_ID_RE } from './lesson-format.ts';
 import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
-import { assertInsideWorkspaceFolder, isInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
+import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
 
 type Problem = { problem: string };
@@ -303,7 +303,7 @@ function checkRunFile(ws: string, name: typeof RUN_FILE | typeof ENDING_FILE) {
   const file = join(ws, name);
   try {
     const entry = lstatSync(file, { throwIfNoEntry: false });
-    if ((!entry || entry.isFile()) && isInsideVault(ws, file)) return entry;
+    if ((!entry || entry.isFile()) && isInside(ws, file)) return entry;
   } catch { /* refuse an unreadable workspace state name */ }
   throw Object.assign(new Error(`${name}: cannot use as a regular workspace state file. Remove it by hand.`), { code: VAULT_PATH_OUTSIDE });
 }

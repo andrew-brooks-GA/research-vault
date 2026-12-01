@@ -55,7 +55,7 @@ export function compareContainment(parent: string | null | undefined, child: str
 }
 
 // Use when an operation requires known containment.
-export function isInsideVault(parent: string | null | undefined, child: string | null | undefined, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean {
+export function isInside(parent: string | null | undefined, child: string | null | undefined, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean {
   return compareContainment(parent, child, p, fs) === true;
 }
 
@@ -71,7 +71,7 @@ export function isInsideWorkspaceFolder(workspace: string, folder: string, targe
     // On a case-sensitive volume, a link to a differently spelled sibling is refused.
     try { if (!nodeFs.lstatSync(folder).isDirectory()) return false; } catch { return false; }
   }
-  return target === folder || isInsideVault(realFolder, target);
+  return target === folder || isInside(realFolder, target);
 }
 
 export const VAULT_PATH_OUTSIDE: 'VAULT_PATH_OUTSIDE' = 'VAULT_PATH_OUTSIDE';
@@ -107,9 +107,9 @@ export function assertInsideWorkspaceFolder(workspace: string, folder: string, t
   };
   if (!isInsideWorkspaceFolder(workspace, folder) || !missingOr(folder, 'isDirectory')) refuse(name);
   if (target === folder) return;
-  if (!isInsideWorkspaceFolder(workspace, folder, target) || !isInsideVault(folder, nodePath.dirname(target))
+  if (!isInsideWorkspaceFolder(workspace, folder, target) || !isInside(folder, nodePath.dirname(target))
       || (regular && !missingOr(target, 'isFile'))) {
-    const rel = isInsideVault(folder, target, nodePath, null) ? nodePath.relative(folder, target) : '';
+    const rel = isInside(folder, target, nodePath, null) ? nodePath.relative(folder, target) : '';
     refuse(name + rel.split(nodePath.sep).join('/'));
   }
 }
@@ -117,7 +117,7 @@ export function assertInsideWorkspaceFolder(workspace: string, folder: string, t
 export function assertInsideVault(vaultPath: string, path: string): void {
   const rel = nodePath.relative(vaultPath, path);
   // Rename and removal also modify the directory holding the name.
-  if (!isInsideVault(vaultPath, path) || (rel && !isInsideVault(vaultPath, nodePath.dirname(path)))) {
+  if (!isInside(vaultPath, path) || (rel && !isInside(vaultPath, nodePath.dirname(path)))) {
     throw Object.assign(new Error(`${rel || '.'}: path is outside the vault or cannot be resolved`), { code: VAULT_PATH_OUTSIDE });
   }
 }

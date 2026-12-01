@@ -11,7 +11,7 @@ import { writeEntry } from './fsutil.ts';
 import { loadTeachSchema } from './schema.ts';
 import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
-import { assertInsideWorkspaceFolder, escapePathControls, isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
+import { assertInsideWorkspaceFolder, escapePathControls, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
@@ -192,7 +192,7 @@ function listedPages(ws: string, dir: string, nameMatches: (name: string) => boo
   return readdirSync(dir).sort().filter((f) => {
     if (!nameMatches(f)) return false;
     const file = join(dir, f);
-    return isInsideVault(dir, file) && statSync(file, { throwIfNoEntry: false })?.isFile();
+    return isInside(dir, file) && statSync(file, { throwIfNoEntry: false })?.isFile();
   });
 }
 
@@ -514,7 +514,7 @@ export function fixRecordFrontmatters(workspaceDir: string, files: readonly stri
 
 function missionCriteria(workspaceDir: string) {
   const p = join(workspaceDir, 'MISSION.md');
-  if (!isInsideVault(workspaceDir, p) || !existsSync(p)) return [];
+  if (!isInside(workspaceDir, p) || !existsSync(p)) return [];
   const out = [];
   let inSection = false;
   for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
@@ -546,7 +546,7 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
   const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
   const invalid: string[] = [];
   let inSection = false;
-  (isInsideVault(workspaceDir, p) && existsSync(p) ? readFileSync(p, 'utf8').split(/\r?\n/) : []).forEach((line, i) => {
+  (isInside(workspaceDir, p) && existsSync(p) ? readFileSync(p, 'utf8').split(/\r?\n/) : []).forEach((line, i) => {
     if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+constraints\b/i.test(line); return; }
     const text = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line)?.[1];
     if (!text) return;
@@ -573,13 +573,13 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
 
 function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
   const dir = join(ws, folder);
-  if (!isInsideVault(ws, dir)) return [];
+  if (!isInside(ws, dir)) return [];
   const rows = [];
   for (const f of mdFiles(dir)) {
     const id = f.slice(0, -3);
     if (nameRe && !nameRe.test(id)) continue;
     const file = join(dir, f);
-    if (!isInsideVault(ws, file)) continue;
+    if (!isInside(ws, file)) continue;
     try {
       const row = { id, ...parseFrontmatter(readFileSync(file, 'utf8')).data };
       row.id = id;
@@ -918,7 +918,7 @@ export function markdownHtml(md: string): string {
 function readmeText(ws: string) {
   const readme = join(ws, 'README.md');
   try {
-    if (lstatSync(readme).isFile() && isInsideVault(ws, readme)) return readFileSync(readme, 'utf8');
+    if (lstatSync(readme).isFile() && isInside(ws, readme)) return readFileSync(readme, 'utf8');
   } catch { /* absent or unreadable: the page has no README */ }
   return null;
 }
@@ -1069,7 +1069,7 @@ function walk(ws: string, root: string, rel: string, refused: string[]): string[
     if (d.name.startsWith('.')) return [];
     const child = `${rel}/${d.name}`;
     if (d.isDirectory()) return walk(ws, root, child, refused);
-    if (!isInsideVault(root, join(ws, child))) { refused.push(child); return []; }
+    if (!isInside(root, join(ws, child))) { refused.push(child); return []; }
     return [child];
   });
 }
@@ -1131,7 +1131,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
     const file = join(ws, name);
     try {
-      if (lstatSync(file, { throwIfNoEntry: false }) && !isInsideVault(ws, file)) refused.push(name);
+      if (lstatSync(file, { throwIfNoEntry: false }) && !isInside(ws, file)) refused.push(name);
     } catch { refused.push(name); }
   }
   if (refused.length) return unservableExport(refused);
@@ -1232,7 +1232,7 @@ export function writeExport(dir: string, files: Iterable<readonly [string, Serve
     mkdirSync(dir, { recursive: true });
     for (const [p, body] of files) {
       const dest = join(dir, p);
-      if (!isInsideVault(dir, dest)) throw new Error(`${p} would be written outside ${dir}`);
+      if (!isInside(dir, dest)) throw new Error(`${p} would be written outside ${dir}`);
       const sub = mkdirSync(dirname(dest), { recursive: true });
       if (sub) made.push(sub);
       writeFileSync(dest, body, { flag: 'wx' });

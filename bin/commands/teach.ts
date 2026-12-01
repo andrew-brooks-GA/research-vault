@@ -19,7 +19,7 @@ import { hasVerdict } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
-import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInsideVault, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -54,7 +54,7 @@ const screenProblem = (s: string) => escapePathControls(s) === s ? s : screenTex
 function workspace(pos: string | undefined, checkMission: boolean = false): string | null {
   const ws = pos ? resolve(pos) : process.cwd();
   const mission = join(ws, 'MISSION.md');
-  return (!checkMission || isInsideVault(ws, mission)) && existsSync(mission) ? ws : null;
+  return (!checkMission || isInside(ws, mission)) && existsSync(mission) ? ws : null;
 }
 
 function parseAnswers(list: string): number[] {
@@ -137,7 +137,7 @@ const fmt = (l: PathLine) => `${l.n}. ${screenText(l.title, WORKSPACE_TEXT_MAX)}
 // current content, by gate status's own rule and ledger) or ungated (none, or no ledger resolves).
 function readmeLine(ws: string, args: Args) {
   const file = join(ws, 'README.md');
-  if (!isInsideVault(ws, file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return 'readme: missing';
+  if (!isInside(ws, file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return 'readme: missing';
   try {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
     return hasVerdict(file, vaultPath, ws) ? 'readme: ok' : 'readme: ungated';
@@ -394,7 +394,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     try {
       if (realpathSync.native(root) === root) {
         const stat = lstatSync(file, { throwIfNoEntry: false });
-        if ((!stat || stat.isFile()) && isInsideVault(root, file)) return stat;
+        if ((!stat || stat.isFile()) && isInside(root, file)) return stat;
       }
     } catch { /* refuse an unavailable workspace state path */ }
     throw invalidState();

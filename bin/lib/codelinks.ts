@@ -15,7 +15,7 @@ import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
-import { isInsideVault } from './containment.ts';
+import { isInside } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
@@ -101,7 +101,7 @@ export function codeFiles(cfg: { vault?: string | undefined; code?: Pick<CodeCon
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   const vault = resolve(root, cfg.vault);
-  if (!isInsideVault(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
+  if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
   return expandFiles(cfg.code.globs, root);
 }
 
@@ -200,7 +200,7 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
   for (const [key, { file, pattern }] of Object.entries(cfg?.code?.versions ?? {})) {
     if (!isRelativeInside(file)) throw new Error(`versions.${key}: ${file} must be relative and contain no .. segment`);
     const path = resolve(repoRoot, file);
-    if (!isInsideVault(repoRoot, path)) throw new Error(`versions.${key}: ${file} resolves outside the repository`);
+    if (!isInside(repoRoot, path)) throw new Error(`versions.${key}: ${file} resolves outside the repository`);
     let text;
     try { text = readFileSync(path, 'utf8'); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
     const m = pattern.exec(text);

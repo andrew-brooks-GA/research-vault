@@ -3,7 +3,7 @@ import type { Dirent } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, sep, relative } from 'node:path';
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
-import { assertInsideVault, isInsideVault, escapePathControls } from './containment.ts';
+import { assertInsideVault, isInside, escapePathControls } from './containment.ts';
 import { errorCode } from './unknowns.ts';
 import { assertFieldShapes } from './validate.ts';
 import type { ShapedFields } from './validate.ts';
@@ -24,7 +24,7 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
     const dir = join(vaultPath, folder);
     const stat = lstatSync(dir, { throwIfNoEntry: false });
     if (!stat) continue;
-    if (stat.isSymbolicLink() && !isInsideVault(vaultPath, dir)) {
+    if (stat.isSymbolicLink() && !isInside(vaultPath, dir)) {
       onSkippedLink?.(dir);
       continue;
     }
@@ -33,7 +33,7 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
     for (const entry of entries) {
       if (!entry.name.endsWith('.md') || entry.name === 'INDEX.md') continue;
       const abs = join(dir, entry.name);
-      if (entry.isSymbolicLink() && !isInsideVault(vaultPath, abs)) {
+      if (entry.isSymbolicLink() && !isInside(vaultPath, abs)) {
         onSkippedLink?.(abs);
         continue;
       }

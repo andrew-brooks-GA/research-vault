@@ -17,7 +17,7 @@ import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
-import { assertInsideVault, compareContainment, isInsideVault } from './containment.ts';
+import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
@@ -91,7 +91,7 @@ export function contentHash(data: string | Buffer): string { return sha256Hex(da
 export function ledgerRoot(abs: string, vaultPath: string, opts?: ConfigReadOptions): string | null {
   if (compareContainment(vaultPath, abs, undefined, null)) assertInsideVault(vaultPath, abs);
   const cfg = findProjectConfig(dirname(abs), opts);
-  return cfg ? dirname(cfg.path) : isInsideVault(vaultPath, abs) ? resolve(vaultPath) : null;
+  return cfg ? dirname(cfg.path) : isInside(vaultPath, abs) ? resolve(vaultPath) : null;
 }
 
 export function ledgerKey(repoRoot: string, filePath: string): string {
@@ -313,7 +313,7 @@ function taskPath(page: string): string | null {
   if (!nnnn || basename(dirname(abs)) !== 'lessons') return null;
   const ws = workspaceOf(abs);
   const file = join(ws, 'evidence', nnnn, 'requirements.json');
-  return isInsideVault(ws, file) ? file : null;
+  return isInside(ws, file) ? file : null;
 }
 
 // The files beside a page whose bytes or absence its verdict reads, present or not: the images under the folders

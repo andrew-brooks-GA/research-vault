@@ -1,7 +1,7 @@
 // Static workspace files and the navigation, citations and lab steps rendered on their pages.
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
-import { isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
+import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { extractCites } from './lesson-format.ts';
 import { lessonLab, readLabs } from './labs.ts';
@@ -110,11 +110,11 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
   // Check the URL's own folder before following its links.
   const allowed = glossary || STATIC_DIRS.some((d: string) => {
     const folder = join(workspaceDir, d);
-    return relative(folder, target) !== '' && isInsideVault(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
+    return relative(folder, target) !== '' && isInside(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
   });
   if (!allowed) return { status: 404 };
   try {
-    if (glossary && (!lstatSync(target).isFile() || !isInsideVault(workspaceDir, target))) return { status: 404 };
+    if (glossary && (!lstatSync(target).isFile() || !isInside(workspaceDir, target))) return { status: 404 };
     if (!statSync(target).isFile()) return { status: 404 };
     if (!bytes) return { status: 200 };
     const body = readFileSync(target);

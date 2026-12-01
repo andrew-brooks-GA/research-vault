@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { isInsideVault } from '../bin/lib/containment.ts';
+import { isInside } from '../bin/lib/containment.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
@@ -57,7 +57,7 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
     const hit = findProjectConfig(cwd);
     const project = hit ? dirname(hit.path) : cwd;
     const vault = resolveVault({ cwd }).path;
-    if (paths.some((p: string) => !isInsideVault(project, p) && !isInsideVault(vault, p))) throw new Error('edited path escapes project and vault');
+    if (paths.some((p: string) => !isInside(project, p) && !isInside(vault, p))) throw new Error('edited path escapes project and vault');
     payloads = paths.map((file_path: string) => ({ ...evt, cwd, tool_name: 'Write', tool_input: { file_path } }));
   }
   for (const payload of payloads) {

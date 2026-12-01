@@ -6,7 +6,7 @@ import { entryNote, codeNote, moc, graphSettings } from '../lib/obsidianview.ts'
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.ts';
 import { resolveVault } from '../lib/resolve.ts';
-import { assertInsideVault, escapePathControls, isInsideVault, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { assertInsideVault, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { textFlag } from '../lib/args.ts';
@@ -21,7 +21,7 @@ type CodeNote = NonNullable<Parameters<typeof moc>[1]>[number] & {
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function outputAtOwnPlace(vaultPath: string, out: string) {
-  if (!isInsideVault(vaultPath, out, undefined, null)) return false;
+  if (!isInside(vaultPath, out, undefined, null)) return false;
   let path = resolve(vaultPath);
   for (const segment of relative(path, resolve(out)).split(sep)) {
     path = join(path, segment);
@@ -58,7 +58,7 @@ function codeNotes(vaultPath: string, schema: ReturnType<typeof loadSchema>): Co
 
 export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { now = new Date() }: { now?: Date | undefined } = {}): { entries: number; code: number; out: string } {
   const out = join(vaultPath, outDir);
-  if (!isInsideVault(vaultPath, out)) throw new Error(`obsidian refused: --out must be inside the vault (got ${escapePathControls(outDir)})`);
+  if (!isInside(vaultPath, out)) throw new Error(`obsidian refused: --out must be inside the vault (got ${escapePathControls(outDir)})`);
   if (resolve(out) === resolve(vaultPath)) throw new Error('obsidian refused: --out must not be the vault root');
   for (const f of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, f), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${f}`);
   if (!outputAtOwnPlace(vaultPath, out)) throw Object.assign(new Error(`obsidian refused: --out must be a directory and must not be or pass through a link (got ${escapePathControls(outDir)})`), { code: VAULT_PATH_OUTSIDE });

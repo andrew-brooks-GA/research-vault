@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
-import { isInsideVault } from '../bin/lib/containment.ts';
+import { isInside } from '../bin/lib/containment.ts';
 import { fixVault, lintAndReport } from '../bin/lib/lintrules.ts';
 import { expandFiles } from '../bin/lib/files.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
@@ -108,7 +108,7 @@ export function main(): void {
       const editedPath = isRecord(toolInput) ? toolInput.file_path : undefined;
       if (typeof editedPath !== 'string' || !editedPath) process.exit(0);
       const { path: vaultPath } = resolveVault({ cwd });
-      const inVault = isInsideVault(vaultPath, editedPath);
+      const inVault = isInside(vaultPath, editedPath);
       let ctx = '';
       if (inVault) {
         const { fixed } = fixVault(vaultPath, PLUGIN_ROOT);
@@ -120,7 +120,7 @@ export function main(): void {
           for (const findings of [violations, warnings]) {
             const label = findings === warnings ? 'warning ' : '';
             for (const { code, file, msg } of findings) {
-              if (extname(file) === '.md' && isInsideVault(file, editedFile) && isInsideVault(editedFile, file)) {
+              if (extname(file) === '.md' && isInside(file, editedFile) && isInside(editedFile, file)) {
                 lines.push(`research-vault: ${label}${screenText(code)}  ${screenText(file, OUTPUT_TEXT_MAX)}: ${screenText(msg, OUTPUT_TEXT_MAX)}`);
               }
             }

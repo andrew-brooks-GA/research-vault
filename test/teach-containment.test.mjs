@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { testEnv } from './helpers.mjs';
 import { readBrand } from '../bin/lib/brand.ts';
-import { isInsideVault } from '../bin/lib/containment.ts';
+import { isInside } from '../bin/lib/containment.ts';
 import { hasVerdict, ledgerRoot, referencedImages, taskFile } from '../bin/lib/gate.ts';
 import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';
@@ -131,7 +131,7 @@ test('serve and export refuse an outside file link in assets/', async (t) => {
   const target = join(dir, 'marker.txt');
   mkdirSync(dir);
   if (!link(t, join(f.outside, 'marker.txt'), target)) return;
-  assert.equal(isInsideVault(dir, target), false);
+  assert.equal(isInside(dir, target), false);
   assert.deepEqual(serveFile(f.ws, '/assets/marker.txt'), { status: 404 });
   assert.deepEqual(await fetchPath(await listen(t, f.ws), '/assets/marker.txt'), { status: 404, text: 'not found\n' });
   assertExportRefused(f, 'assets/marker.txt');

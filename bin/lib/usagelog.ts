@@ -3,7 +3,7 @@
 // .gitignore, pruned by SKIP_DIRS and never walked as an entry folder. Readers: the #6 report.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { assertInsideVault, isInsideVault } from './containment.ts';
+import { assertInsideVault, isInside } from './containment.ts';
 
 export const USAGE_LOG: string = join('_index', 'usage.jsonl');
 
@@ -21,5 +21,5 @@ export function appendUsage(vaultPath: string, event: object, now: unknown): voi
 export function readUsage(vaultPath: string): unknown[] {
   const p = join(vaultPath, USAGE_LOG);
   // A line that is not JSON is skipped (spec 30), as the claims ledger's reader skips one.
-  return isInsideVault(vaultPath, p) && existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).flatMap((l: string): unknown[] => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
+  return isInside(vaultPath, p) && existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).flatMap((l: string): unknown[] => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
 }

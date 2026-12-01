@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
-import { isInsideVault, isInsideWorkspaceFolder } from './containment.ts';
+import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { LESSON_ID_RE, attrOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
@@ -71,8 +71,8 @@ function scriptProblem(ws: string, path: unknown) {
   if (path.split('/').some((s: string) => s === '' || s.startsWith('.'))) return 'has an empty segment or one starting with .';
   const root = LAB_ROOTS.find((r: string) => path.startsWith(r));
   if (!root) return `is not under ${LAB_ROOTS.join(', ')}`;
-  if (!isInsideVault(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
-  if (!isInsideVault(join(ws, root), join(ws, path))) return `resolves outside ${root}`;
+  if (!isInside(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
+  if (!isInside(join(ws, root), join(ws, path))) return `resolves outside ${root}`;
   const st = lstatSync(join(ws, path), { throwIfNoEntry: false });
   if (!st?.isFile()) return st?.isSymbolicLink() ? 'is a symlink' : 'is not a regular file';
   return null;
@@ -85,10 +85,10 @@ export function readLabs(ws: string): Manifest {
   const problems: string[] = [];
   const fail: () => never = () => { throw Object.assign(new Error(problems.join('\n')), { code: 'LAB_MANIFEST_INVALID', problems }); };
   const outside: () => never = () => { problems.push(`${LAB_MANIFEST} is not a regular file inside the workspace`); fail(); };
-  if (!isInsideVault(ws, dirname(file))) outside();
+  if (!isInside(ws, dirname(file))) outside();
   const st = lstatSync(file, { throwIfNoEntry: false });
   if (!st) return { version: 1, labs: {} };
-  if (!st.isFile() || !isInsideVault(ws, file)) outside();
+  if (!st.isFile() || !isInside(ws, file)) outside();
   let raw: string, doc: unknown;
   try { raw = readFileSync(file, 'utf8'); } catch { problems.push(`${LAB_MANIFEST} cannot be read`); fail(); }
   try { doc = parseJson(raw); } catch { problems.push(`${LAB_MANIFEST} is not JSON`); fail(); }
