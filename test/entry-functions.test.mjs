@@ -25,6 +25,7 @@ const jsonLine = (value) => JSON.stringify(value) + '\n';
 const contextLine = (hookEventName, additionalContext) => jsonLine({ hookSpecificOutput: { hookEventName, additionalContext } });
 
 const cases = [
+  ['bin/research-vault.mjs', () => ({ args: ['--help'], stdout: /^research-vault <command> \[options\]\n/ }), 'bin/research-vault.ts'],
   ['hooks/session-start.mjs', (root, cwd) => {
     const vault = entryVault(root);
     return {

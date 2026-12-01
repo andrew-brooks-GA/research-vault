@@ -54,9 +54,10 @@ test('the CLI escapes non-ASCII and control code points when its error screen ca
   const cwd = tmpVault('rv-error-fallback-');
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const preload = join(cwd, 'no-error-screen.mjs');
+  const source = new URL('../bin/research-vault.ts', import.meta.url);
   writeFileSync(preload, `import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier, context, next) {
-  if (context.parentURL === ${JSON.stringify(pathToFileURL(CLI).href)} && specifier === './lib/screen.ts') {
+  if (context.parentURL === ${JSON.stringify(source.href)} && specifier === './lib/screen.ts') {
     throw new Error('error screen unavailable');
   }
   return next(specifier, context);

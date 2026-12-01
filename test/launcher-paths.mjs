@@ -4,12 +4,12 @@ export const javascriptFiles = new Map([
   ['scripts/run-tests.mjs', null],
   ['scripts/coverage.mjs', null],
   ...[
+    'bin/research-vault.mjs',
     'hooks/post-tool-use.mjs',
     'hooks/session-start.mjs',
     'hooks/pre-web.mjs',
     'hooks/stop-gate.mjs',
     'hooks/codex.mjs',
-    'bin/research-vault.mjs',
     'scripts/deps.mjs',
     'scripts/check-encoding.mjs',
     'scripts/check-agentsmd-drift.mjs',

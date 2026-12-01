@@ -53,7 +53,7 @@ Known limits:
 
 - **The Obsidian view and code globs.** `obsidian` builds a code note for each file the binding's `code.globs` match. A glob that leaves the repository makes it read files outside the repository and place their notes outside the view's `code/` folder; the per-destination check above still refuses a note outside the output directory. Keep `code.globs` inside the repository, and review `code.globs` in a binding from a repository you did not write.
 
-A hook that starts through a launcher turns on Node's compile cache. Node then writes compiled code of the plugin's own files into `research-vault/compile-cache` in the operating system's cache folder (`$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows). The launcher creates that folder for your user only. It is outside every vault and holds no vault content. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off. A hook that cannot use the folder runs without it.
+A hook or the CLI that starts through a launcher turns on Node's compile cache. Node then writes compiled code of the plugin's own files into `research-vault/compile-cache` in the operating system's cache folder (`$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows). The launcher creates that folder for your user only. It is outside every vault and holds no vault content. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn the cache off. A hook or the CLI that cannot use the folder runs without it.
 
 ## Lesson server (`teach serve`)
 

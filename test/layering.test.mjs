@@ -171,7 +171,7 @@ test('the graph has import edges from library code, commands, hooks and scripts'
   assert.equal(missing.length, 0, ['No import edges from:', ...missing].join('\n'));
 });
 
-test('the CLI entry is the only graph file in bin outside bin/lib and bin/commands', () => {
+test('the CLI entry and its launcher are the only graph files in bin outside bin/lib and bin/commands', () => {
   const files = [...nodes].filter((file) => inGraph(file) && isOtherBinFile(file));
-  assert.deepEqual(files.map((file) => file.replace(/\.ts$/, '.mjs')), ['bin/research-vault.mjs']);
+  assert.deepEqual(files.sort(), ['bin/research-vault.mjs', 'bin/research-vault.ts']);
 });

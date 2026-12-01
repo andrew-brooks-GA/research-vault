@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build, context } from '../scripts/deps.ts';
@@ -10,6 +10,7 @@ import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { javascriptFiles } from './launcher-paths.mjs';
 
 const floorModule = 'bin/lib/node-floor.mjs';
+const cliLauncher = 'bin/research-vault.mjs';
 const codexLauncher = 'hooks/codex.mjs';
 const preWebLauncher = 'hooks/pre-web.mjs';
 const postToolUseLauncher = 'hooks/post-tool-use.mjs';
@@ -189,7 +190,7 @@ test('testEnv disables the compile cache by default and lets a child opt back in
   assert.equal(Object.hasOwn(testEnv({ NODE_DISABLE_COMPILE_CACHE: undefined }), 'NODE_DISABLE_COMPILE_CACHE'), false);
 });
 
-function hookProcess(t, name, args, setup) {
+function launcherProcess(t, name, args, setup) {
   const temp = tmpVault(`rv-${name}-launcher-`);
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const home = join(temp, 'home');
@@ -204,8 +205,8 @@ function hookProcess(t, name, args, setup) {
   return {
     temp, cacheRoot,
     cacheListings: () => cacheRoots.map(dir => readdirSync(dir).sort()),
-    run(launcher, overrides = {}) {
-      const result = spawnSync(process.execPath, [launcher, ...args], {
+    run(launcher, overrides = {}, { shim = false } = {}) {
+      const result = spawnSync(shim ? launcher : process.execPath, shim ? args : [launcher, ...args], {
         cwd: temp, encoding: 'utf8', input: JSON.stringify(event), timeout: 20000,
         env: testEnv({
           HOME: home, USERPROFILE: home, XDG_CACHE_HOME: xdg, LOCALAPPDATA: local,
@@ -219,7 +220,7 @@ function hookProcess(t, name, args, setup) {
 }
 
 function codexProcess(t) {
-  return hookProcess(t, 'codex', ['PostToolUse'], temp => ({ event: { cwd: temp } }));
+  return launcherProcess(t, 'codex', ['PostToolUse'], temp => ({ event: { cwd: temp } }));
 }
 
 const codexPostToolUse = {
@@ -246,17 +247,17 @@ test('the Codex launcher leaves cache and home listings unchanged under testEnv'
 
 function copyLauncherUnderNodeModules(temp, launcher) {
   const plugin = join(temp, 'node_modules', 'research-vault');
-  const hooks = join(plugin, 'hooks');
-  mkdirSync(hooks, { recursive: true });
+  const file = join(plugin, launcher);
+  mkdirSync(dirname(file), { recursive: true });
   mkdirSync(join(plugin, 'bin', 'lib'), { recursive: true });
-  for (const file of [launcher, floorModule, 'package.json']) {
-    copyFileSync(join(REPO_ROOT, file), join(plugin, file));
+  for (const relative of [launcher, floorModule, 'package.json']) {
+    copyFileSync(join(REPO_ROOT, relative), join(plugin, relative));
   }
   writeFileSync(join(plugin, javascriptFiles.get(launcher)), `import { writeFileSync } from 'node:fs';
 writeFileSync(new URL('./loaded', import.meta.url), 'loaded');
 export function main() {}
 `);
-  return { file: join(plugin, launcher), marker: join(hooks, 'loaded') };
+  return { file, marker: join(dirname(file), 'loaded') };
 }
 
 test('the Codex launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
@@ -273,7 +274,7 @@ test('the Codex launcher under node_modules refuses before it loads TypeScript o
 });
 
 function preWebProcess(t) {
-  return hookProcess(t, 'pre-web', [], temp => {
+  return launcherProcess(t, 'pre-web', [], temp => {
     const vault = join(temp, 'vault');
     put(vault, 'note', '2026-01-01-launcher', { title: 'Launcher cache fixture', volatility: 'volatile' });
     return {
@@ -319,7 +320,7 @@ test('the pre-web launcher under node_modules refuses before it loads TypeScript
 });
 
 function postToolUseProcess(t) {
-  return hookProcess(t, 'post-tool-use', [], temp => {
+  return launcherProcess(t, 'post-tool-use', [], temp => {
     const vault = join(temp, 'vault');
     const id = put(vault, 'note', '2026-01-01-launcher');
     const entry = join(vault, 'notes', `${id}.md`);
@@ -369,7 +370,7 @@ test('the PostToolUse launcher under node_modules refuses before it loads TypeSc
 });
 
 function stopGateProcess(t) {
-  return hookProcess(t, 'stop-gate', [], temp => {
+  return launcherProcess(t, 'stop-gate', [], temp => {
     const vault = join(temp, 'vault');
     put(vault, 'note', '2026-01-01-launcher');
     writeFileSync(join(temp, '.research-vault.json'), JSON.stringify({ vault: 'vault', gates: { globs: ['draft.md'] } }));
@@ -417,7 +418,7 @@ test('the stop-gate launcher under node_modules refuses before it loads TypeScri
 });
 
 function sessionStartProcess(t) {
-  const fixture = hookProcess(t, 'session-start', [], temp => {
+  const fixture = launcherProcess(t, 'session-start', [], temp => {
     const vault = join(temp, 'vault');
     put(vault, 'note', '2026-01-01-launcher', { volatility: 'volatile' });
     return { event: { cwd: temp }, env: { RESEARCH_VAULT_PATH: vault } };
@@ -477,20 +478,87 @@ test('the SessionStart launcher refuses Node 24.11.1 without stdout or a cache',
   assert.deepEqual(cacheListings(), before);
 });
 
-// Guard hook launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher, sessionStartLauncher]) {
+function cliProcess(t) {
+  return launcherProcess(t, 'cli', ['--help'], temp => {
+    const vault = join(temp, 'vault');
+    put(vault, 'note', '2026-01-01-launcher');
+    return { env: { RESEARCH_VAULT_PATH: vault } };
+  });
+}
+
+function assertCLIHelp({ status, stdout, stderr }) {
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout.split('\n', 1)[0], 'research-vault <command> [options]');
+  assert.equal(stderr, '');
+}
+
+test('the CLI launcher persists a private compile cache when cache writes are enabled', (t) => {
+  const { run, cacheRoot } = cliProcess(t);
+  assertCLIHelp(run(join(REPO_ROOT, cliLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }));
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
+  assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test('the CLI launcher leaves cache and home listings unchanged under testEnv', (t) => {
+  const { run, cacheListings } = cliProcess(t);
+  const before = cacheListings();
+  assertCLIHelp(run(join(REPO_ROOT, cliLauncher)));
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the CLI launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = cliProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, cliLauncher);
+  const before = cacheListings();
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
+  });
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the CLI launcher refuses Node 24.11.1 without stdout or a cache', (t) => {
+  const { temp, run, cacheListings } = cliProcess(t);
+  const preload = join(temp, 'old-node.mjs');
+  writeFileSync(preload, "Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '24.11.1' } });\n");
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, cliLauncher), {
+    NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+    NODE_DISABLE_COMPILE_CACHE: undefined,
+  }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: Node.js 24.12.0 or newer is required (this is 24.11.1)\n',
+  });
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the shell shim starts the CLI and prints help', { skip: windows && 'requires a POSIX shell' }, (t) => {
+  const { run } = cliProcess(t);
+  assertCLIHelp(run(join(REPO_ROOT, 'bin/research-vault'), {}, { shim: true }));
+});
+
+// Guard launchers against added logic and loading TypeScript before the floor check and cache setup.
+for (const file of [cliLauncher, codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher, sessionStartLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');
-    const source = basename(javascriptFiles.get(file));
+    const source = JSON.stringify('./' + basename(javascriptFiles.get(file)));
+    const cli = file === cliLauncher;
     const shape = text => JSON.parse(JSON.stringify(
-      parse(text, { ecmaVersion: 2020, sourceType: 'module', allowHashBang: true }),
+      parse(text, { ecmaVersion: cli ? 2022 : 2020, sourceType: 'module', allowHashBang: true }),
       (key, value) => ['start', 'end', 'raw'].includes(key) ? undefined : value,
     ));
-    const expected = `import { launch } from ${JSON.stringify('../' + floorModule)};
+    const expected = `import { launch } from ${JSON.stringify(cli ? './lib/node-floor.mjs' : '../' + floorModule)};
 launch(import.meta.url, true);
-import(${JSON.stringify('./' + source)}).then(({ main }) => { main(); });
-`;
+` + (cli ? `const { main } = await import(${source});
+await main();
+` : `import(${source}).then(({ main }) => { main(); });
+`);
     assert.deepEqual(shape(readFileSync(join(REPO_ROOT, file), 'utf8')), shape(expected));
   });
 }

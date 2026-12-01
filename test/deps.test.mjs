@@ -38,7 +38,7 @@ test('source scan: every COUPLINGS literal is still in both files (spec 14)', ()
 const SAMPLES = [
   ['.github/workflows/ci.yml', '      - run: npm run coverage', 'npm', 'npm:coverage'],
   ['bin/commands/x.mjs', "import { listStale } from '../lib/stale.ts';", 'import', 'bin/lib/stale.ts'],
-  ['bin/research-vault.mjs', "  init: () => import('./commands/init.mjs'),", 'import', 'bin/commands/init.mjs'],
+  ['bin/research-vault.ts', "  init: () => import('./commands/init.ts'),", 'import', 'bin/commands/init.ts'],
   ['bin/lib/x.mjs', "import taxonomy from '../../schema/taxonomy.json' with { type: 'json' };", 'import', 'schema/taxonomy.json'],
   ['test/x.test.mjs', "import { build } from '../scripts/deps.ts';", 'tests', 'scripts/deps.ts'],
   ['bin/lib/x.mjs', "JSON.parse(readFileSync(join(repoRoot, 'schema', 'taxonomy.json'), 'utf8'))", 'reads', 'schema/taxonomy.json'],
@@ -219,7 +219,7 @@ function cliFixture(t, sources) {
 
 test('an agent without a frontmatter name is indexed under the undefined string', { timeout: 30000 }, async (t) => {
   const { context } = await cliFixture(t, {
-    'bin/research-vault.mjs': '',
+    'bin/research-vault.ts': '',
     'agents/fixture.md': '# Agent',
   });
   assert.deepEqual(context().names, { undefined: { kind: 'invokes-agent', file: 'agents/fixture.md' } });
@@ -227,7 +227,7 @@ test('an agent without a frontmatter name is indexed under the undefined string'
 
 test('a skill without a frontmatter name is indexed under the undefined string', { timeout: 30000 }, async (t) => {
   const { context } = await cliFixture(t, {
-    'bin/research-vault.mjs': '',
+    'bin/research-vault.ts': '',
     'skills/fixture/SKILL.md': '# Skill',
   });
   assert.deepEqual(context().names, { undefined: { kind: 'invokes-skill', file: 'skills/fixture/SKILL.md' } });
@@ -246,7 +246,7 @@ test('a CLI command dispatches to the TypeScript file in the entry map', { timeo
 
 test('a documented option read by a TypeScript command is accepted', { timeout: 30000 }, async (t) => {
   const { build, context } = await cliFixture(t, {
-    'bin/research-vault.mjs': "  related: () => import('./commands/related.ts'),",
+    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
     'bin/commands/related.ts': 'const depth = args.depth;',
     'docs/commands.md': '`research-vault related --depth 2`',
   });
@@ -260,7 +260,7 @@ test('a documented option read by a TypeScript command is accepted', { timeout: 
 
 test('a documented option read only through textFlag is accepted', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.mjs': "  related: () => import('./commands/related.ts'),",
+    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
     'bin/commands/related.ts': "const query = textFlag(args, 'query');",
     'docs/commands.md': '`research-vault related --query example`',
   });
@@ -272,7 +272,7 @@ test('a documented option read only through textFlag is accepted', { timeout: 30
 
 test('a documented option passed only to join is reported as broken', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.mjs': "  related: () => import('./commands/related.ts'),",
+    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
     'bin/commands/related.ts': "const out = join(args, 'out');",
     'docs/commands.md': '`research-vault related --out example`',
   });
@@ -284,7 +284,7 @@ test('a documented option passed only to join is reported as broken', { timeout:
 
 test('an args.ts comment does not make --ts a known option', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.mjs': "  related: () => import('./commands/related.mjs'),",
+    'bin/research-vault.ts': "  related: () => import('./commands/related.mjs'),",
     'bin/commands/related.mjs': '// See args.ts for argument parsing.',
     'docs/commands.md': '`research-vault related --ts`',
   });
