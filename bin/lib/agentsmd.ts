@@ -19,13 +19,13 @@ type AgentsMdSchema = {
 };
 
 export function generateAgentsMd(schema: AgentsMdSchema): string {
-  const t = schema.taxonomy;
-  const vols = Object.entries(t.volatility)
+  const taxonomy = schema.taxonomy;
+  const vols = Object.entries(taxonomy.volatility)
     .map(([k, v]: [string, Volatility]) => `| \`${k}\` | ${v.description} | ${v.refresh_after_days === 0 ? 'always re-check' : v.refresh_after_days + ' days'} |`)
     .join('\n');
-  const stages = Object.entries(t.stage_by_folder)
+  const stages = Object.entries(taxonomy.stage_by_folder)
     .map(([f, e]: [string, FolderStage]) => `| \`${f}/\` | ${e.allowed.join(', ')} | ${e.default} |`).join('\n');
-  const types = Object.entries(t.artifact_purpose)
+  const types = Object.entries(taxonomy.artifact_purpose)
     .map(([f, p]: [string, string]) => `- \`${f}/\` — ${p}`).join('\n');
   const ef = schema.fields.edge_fields;
   const intendedOn = (f: string) => schema.fields.common.includes(f) ? 'any'
@@ -74,7 +74,7 @@ A monolithic report markdown file with no atomic entries is **non-conforming**, 
 
 ## 3. Domains
 Broad research areas (controlled). Specific tech (e.g. kubernetes, vcluster, istio) goes in freeform \`topics:\`, never here.
-${t.domain.map((d: string) => `- ${d}`).join('\n')}
+${taxonomy.domain.map((d: string) => `- ${d}`).join('\n')}
 
 ## 4. Derived fields (NEVER stored)
 - \`id\` ← filename without \`.md\`

@@ -47,12 +47,12 @@ function contained(root: string, path: string) {
 function safePath(root: string, name: string) {
   const path = resolve(root, name);
   if (!contained(root, path) || clean(relative(root, path)) !== name) throw new Error(`unsafe installation path: ${name}`);
-  let p = path;
-  while (p !== root) {
-    if (existsSync(p) || (() => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } })()) {
-      if (lstatSync(p).isSymbolicLink()) throw new Error(`installation path is a symlink: ${p}`);
+  let ancestor = path;
+  while (ancestor !== root) {
+    if (existsSync(ancestor) || (() => { try { return lstatSync(ancestor).isSymbolicLink(); } catch { return false; } })()) {
+      if (lstatSync(ancestor).isSymbolicLink()) throw new Error(`installation path is a symlink: ${ancestor}`);
     }
-    p = dirname(p);
+    ancestor = dirname(ancestor);
   }
   return path;
 }
@@ -68,15 +68,15 @@ function sourceFiles(root: string, name: string): string[] {
 function readManifest(root: string): Manifest | null {
   const path = safePath(root, MANIFEST);
   if (!existsSync(path)) return null;
-  const m = parseJson(readFileSync(path, 'utf8'));
-  if (!isRecord(m) || m.format !== 1 || m.host !== 'codex' || !isRecord(m.files)) throw new Error('invalid Codex installation manifest');
-  const { files } = m;
+  const manifest = parseJson(readFileSync(path, 'utf8'));
+  if (!isRecord(manifest) || manifest.format !== 1 || manifest.host !== 'codex' || !isRecord(manifest.files)) throw new Error('invalid Codex installation manifest');
+  const { files } = manifest;
   for (const [name, hash] of Object.entries(files)) {
     if (typeof hash !== 'string' || !/^([a-f0-9]{64})$/.test(hash) || ![`${PAYLOAD}/`, '.agents/skills/', '.codex/agents/', '.codex/hooks.json', '.research-vault-host/codex/run.mjs'].some((p: string) => name.startsWith(p))) throw new Error('invalid owned installation file');
     safePath(root, name);
   }
   // Keep the stored metadata and any extra fields for status and the lock recheck.
-  return { ...m, files };
+  return { ...manifest, files };
 }
 
 function generatedWorkflow(text: string, launcher: string) {
@@ -184,15 +184,15 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
     }
     if (action === 'install') next.files.set(MANIFEST, Buffer.from(json({ format: 1, host: 'codex', version: next.version, model: next.model, effort: next.effort, withoutHooks: next.withoutHooks, files: Object.fromEntries([...next.files].map(([n, b]: [string, Buffer]) => [n, sha(b)])) })));
     for (const name of names) {
-      const p = safePath(root, name), body = next.files.get(name);
-      if (body === undefined) { if (existsSync(p)) rmSync(p); }
+      const target = safePath(root, name), body = next.files.get(name);
+      if (body === undefined) { if (existsSync(target)) rmSync(target); }
       else {
-        mkdirSync(dirname(p), { recursive: true });
-        const temp = `${p}.rv-install-${process.pid}`;
+        mkdirSync(dirname(target), { recursive: true });
+        const temp = `${target}.rv-install-${process.pid}`;
         const tempFd = openSync(temp, 'wx'); // Do not remove a pre-existing, unowned temp file on EEXIST.
         try {
           try { writeFileSync(tempFd, body); } finally { closeSync(tempFd); }
-          renameSync(temp, p);
+          renameSync(temp, target);
         } finally { if (existsSync(temp)) rmSync(temp); }
       }
     }

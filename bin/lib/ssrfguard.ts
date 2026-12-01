@@ -38,23 +38,23 @@ export function isPublicAddress(ip: string): boolean {
 }
 
 export function assertSafeUrl(url: ConstructorParameters<typeof URL>[0]): URL {
-  const u = new URL(url);
-  if (u.protocol !== 'https:') throw new Error(`refused non-https url: ${u.protocol}//`);
+  const parsedUrl = new URL(url);
+  if (parsedUrl.protocol !== 'https:') throw new Error(`refused non-https url: ${parsedUrl.protocol}//`);
   // Reject numeric/alt-encoded hostnames that are not clean canonical IP literals.
   // A bracketed [..] host is IPv6; otherwise if the host parses as a single integer,
   // is octal/hex, or "looks numeric" but net.isIP rejects it, refuse it.
-  let host = u.hostname;
+  let host = parsedUrl.hostname;
   if (host.startsWith('[') && host.endsWith(']')) {
     const inner = host.slice(1, -1);
     if (net.isIPv6(inner) && !isPublicAddress(inner)) throw new Error(`refused non-public host: ${host}`);
-    return u;
+    return parsedUrl;
   }
   const looksNumeric = /^[0-9.]+$/.test(host) || /^0x/i.test(host) || /^\d+$/.test(host);
   if (looksNumeric && net.isIPv4(host) === false) {
     throw new Error(`refused non-canonical numeric host: ${host}`);
   }
   if (net.isIPv4(host) && !isPublicAddress(host)) throw new Error(`refused non-public host: ${host}`);
-  return u;
+  return parsedUrl;
 }
 
 export async function resolveSafe(host: string, opts: ResolveOptions = {}): Promise<LookupAddress[]> {

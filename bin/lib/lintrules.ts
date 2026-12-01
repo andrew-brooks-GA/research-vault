@@ -71,27 +71,27 @@ function ownValue<T>(map: Readonly<Record<string, T>>, value: unknown) {
 // stored as `"'Tool: X'"`. The parser used to keep single quotes as literal text, and any
 // rewrite then double-quoted the whole value. Returns the unwrapped value, or null. The inner
 // text must be a valid single-quoted body (every `'` doubled), so `'a' and 'b'` is left alone.
-export function unwrapQuoteArtifact(v: unknown): string | null {
-  if (typeof v !== 'string' || v.length < 2 || v[0] !== "'" || v.at(-1) !== "'") return null;
-  const inner = v.slice(1, -1);
+export function unwrapQuoteArtifact(scalar: unknown): string | null {
+  if (typeof scalar !== 'string' || scalar.length < 2 || scalar[0] !== "'" || scalar.at(-1) !== "'") return null;
+  const inner = scalar.slice(1, -1);
   return /^(?:[^']|'')*$/.test(inner) ? inner.replace(/''/g, "'") : null;
 }
 
 // Every string scalar in an entry with a setter, so lint and fix walk the same set.
 function* stringSlots(data: Record<string, unknown>): Generator<StringSlot, void, unknown> {
-  for (const [k, v] of Object.entries(data)) {
-    if (typeof v === 'string') yield { field: k, get: () => data[k], set: (x: string) => { data[k] = x; } };
-    else if (isArray(v)) {
-      for (let i = 0; i < v.length; i++) {
-        const item = v[i];
-        if (typeof item === 'string') yield { field: `${k}[${i}]`, get: () => v[i], set: (x: string) => { v[i] = x; } };
+  for (const [field, value] of Object.entries(data)) {
+    if (typeof value === 'string') yield { field: field, get: () => data[field], set: (x: string) => { data[field] = x; } };
+    else if (isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (typeof item === 'string') yield { field: `${field}[${i}]`, get: () => value[i], set: (x: string) => { value[i] = x; } };
         else if (item && typeof item === 'object')
           for (const ik of Object.keys(item)) if (typeof Reflect.get(item, ik) === 'string')
-            yield { field: `${k}[${i}].${ik}`, get: (): unknown => Reflect.get(item, ik), set: (x: string) => { Reflect.set(item, ik, x); } };
+            yield { field: `${field}[${i}].${ik}`, get: (): unknown => Reflect.get(item, ik), set: (x: string) => { Reflect.set(item, ik, x); } };
       }
-    } else if (isRecord(v)) {
-      for (const ik of Object.keys(v)) if (typeof v[ik] === 'string')
-        yield { field: `${k}.${ik}`, get: () => v[ik], set: (x: string) => { v[ik] = x; } };
+    } else if (isRecord(value)) {
+      for (const ik of Object.keys(value)) if (typeof value[ik] === 'string')
+        yield { field: `${field}.${ik}`, get: () => value[ik], set: (x: string) => { value[ik] = x; } };
     }
   }
 }

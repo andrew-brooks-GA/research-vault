@@ -208,21 +208,21 @@ function validateCode(code: unknown, vault: string | undefined): CodeConfig {
 // Parse + validate raw JSON against the taxonomy. Throws on malformed JSON or bad values.
 // The returned object carries `code` only when the block is present; every consumer tests it.
 // Spec 34: the embedding endpoint block `{ url, model?, chunk?, overlap? }`.
-function validateEmbedding(e: unknown) {
+function validateEmbedding(embedding: unknown) {
   const bad = (m: string) => new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding.${m}`);
-  if (!isRecord(e)) throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding must be an object`);
-  let u; try { if (typeof e.url === 'string') u = new URL(e.url); } catch { /* reported below */ }
-  if (typeof e.url !== 'string' || !u || !['http:', 'https:'].includes(u.protocol)) throw bad('url must be an http or https URL');
-  if (e.model !== undefined && typeof e.model !== 'string') throw bad('model must be a string');
+  if (!isRecord(embedding)) throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding must be an object`);
+  let parsedUrl; try { if (typeof embedding.url === 'string') parsedUrl = new URL(embedding.url); } catch { /* reported below */ }
+  if (typeof embedding.url !== 'string' || !parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) throw bad('url must be an http or https URL');
+  if (embedding.model !== undefined && typeof embedding.model !== 'string') throw bad('model must be a string');
   const integer = (k: 'chunk' | 'overlap', fallback: number) => {
-    const value = e[k];
+    const value = embedding[k];
     if (value === undefined) return fallback;
     if (typeof value !== 'number' || !Number.isInteger(value)) throw bad(`${k} must be an integer`);
     return value;
   };
   const chunk = integer('chunk', 800), overlap = integer('overlap', 100);
   if (chunk < 1 || overlap < 0 || overlap >= chunk) throw bad('chunk must be at least 1 and overlap at least 0 and below chunk');
-  return { url: e.url, model: e.model, chunk, overlap };
+  return { url: embedding.url, model: embedding.model, chunk, overlap };
 }
 
 function parseBinding(raw: string) {

@@ -73,7 +73,7 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
     // Redirect Locations are already resolved against the previous URL. The supplied
     // check applies the same matching rules here as it does to the declared URL.
     checkUrl?.(url);
-    const u = assertSafeUrl(url);
+    const safeUrl = assertSafeUrl(url);
     let req: RequestHandle | undefined;
     let settled = false;
     const done = <T>(fn: (v: T) => void) => (v: T) => {
@@ -86,8 +86,8 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
     const fail = done(reject);
     const abort = () => { fail(signal.reason); req?.destroy(); };
     signal.addEventListener('abort', abort, { once: true });
-    const literal = literalAddress(u.hostname);
-    const resolved = literal ? Promise.resolve([literal]) : resolveSafe(u.hostname, { lookup });
+    const literal = literalAddress(safeUrl.hostname);
+    const resolved = literal ? Promise.resolve([literal]) : resolveSafe(safeUrl.hostname, { lookup });
     resolved.then((addrs: Awaited<ReturnType<typeof resolveSafe>>) => {
       if (settled) return; // DNS may finish after the deadline.
       const [addr] = addrs;
@@ -95,15 +95,15 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
       const { address, family } = addr;
       const hop = req = request({
         protocol: 'https:',
-        hostname: u.hostname,
-        port: u.port || 443,
-        path: u.pathname + u.search,
+        hostname: safeUrl.hostname,
+        port: safeUrl.port || 443,
+        path: safeUrl.pathname + safeUrl.search,
         method: 'GET',
         agent: false,
-        servername: u.hostname,
+        servername: safeUrl.hostname,
         lookup: pinnedLookup(address, family),
         timeout: TIMEOUT_MS,
-        headers: { Host: u.hostname, 'User-Agent': 'research-vault-refresh', Accept: '*/*' },
+        headers: { Host: safeUrl.hostname, 'User-Agent': 'research-vault-refresh', Accept: '*/*' },
       }, (res: Response) => {
         res.on('error', fail);
         const status = res.statusCode;

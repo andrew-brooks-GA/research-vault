@@ -127,8 +127,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   const { path: resolvedPath, source } = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolve(resolvedPath);
-  const r = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
-  if (!r.created) { process.stderr.write(r.reason + '\n'); return 1; }
+  const initialization = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
+  if (!initialization.created) { process.stderr.write(initialization.reason + '\n'); return 1; }
   const home: string | undefined = process.env.HOME || process.env.USERPROFILE || undefined;
   const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:

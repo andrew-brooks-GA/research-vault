@@ -12,29 +12,29 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const r = advise(vaultPath, PLUGIN_ROOT, { now: now.toISOString().slice(0, 10) });
-  if (args.json) { process.stdout.write(JSON.stringify(r, null, 2) + '\n'); return 0; }
+  const report = advise(vaultPath, PLUGIN_ROOT, { now: now.toISOString().slice(0, 10) });
+  if (args.json) { process.stdout.write(JSON.stringify(report, null, 2) + '\n'); return 0; }
   // Text lines: each value from an entry or the usage log passes screenText (S-11); --json is data.
-  const t = (v: unknown) => screenText(v);
-  const section = (label: string, ids: readonly string[]) => process.stdout.write(`${label} (${ids.length}): ${ids.length ? ids.map(t).join(', ') : '\u2014'}\n`);
-  process.stdout.write(`stale (${r.stale.length}): ${r.stale.length ? r.stale.map((s: AdviseReport['stale'][number]) => t(s.id)).join(', ') : '\u2014'}\n`);
-  process.stdout.write(`stale evidence (${r.staleEvidence.length})\n`);
-  const w = Math.max(0, ...r.staleEvidence.map((d: AdviseReport['staleEvidence'][number]) => t(d.id).length));
-  for (const d of r.staleEvidence) for (const v of d.via) process.stdout.write(`  ${t(d.id).padEnd(w)} <- ${v.reason} ${t(v.id)}  via ${v.path.map(t).join(' -> ')}\n`);
-  section('orphans', r.orphans);
-  section('sources without notes', r.sourcesWithoutNotes);
-  section('unverified sources (captured, never independently checked)', r.unverifiedSources);
-  section('notes/synthesis without a summary', r.missingSummaries);
-  section('stub bodies (scaffold or empty, no prose)', r.stubBodies);
-  section('aliasable topics', r.aliasable);
-  section('quote residue (baked-in \\" — see upgrade notes)', r.quoteResidue);
-  process.stdout.write(`open questions over ${OPEN_QUESTION_DAYS} days (${r.openQuestions.length}): ${r.openQuestions.length ? r.openQuestions.map((q: AdviseReport['openQuestions'][number]) => `${t(q.id)} (${t(q.state)}, ${q.ageDays}d)`).join(', ') : '\u2014'}\n`);
-  process.stdout.write(`supersede suspects (${r.supersedeSuspects.length}): ${r.supersedeSuspects.length ? r.supersedeSuspects.map((p: AdviseReport['supersedeSuspects'][number]) => `${t(p.older)} -> ${t(p.newer)} (${p.by})`).join(', ') : '\u2014'}\n`);
-  process.stdout.write(`near duplicates (${r.nearDuplicates.length}): ${r.nearDuplicates.length ? r.nearDuplicates.map((p: AdviseReport['nearDuplicates'][number]) => `${t(p.older)} -> ${t(p.newer)} (${p.by})`).join(', ') : '\u2014'}\n`);
-  const u = r.usage, topics = Object.entries(u.topics);
-  process.stdout.write(`usage (${u.entries.length}): ${u.entries.length ? u.entries.map((e: AdviseReport['usage']['entries'][number]) => `${t(e.id)} (surfaced ${e.surfaced}, cited ${e.cited})`).join(', ') : '\u2014'}\n`);
-  process.stdout.write(`topics queried (${topics.length}): ${topics.length ? topics.map(([k, c]: [string, AdviseReport['usage']['topics'][string]]) => `${t(k)} (${c.queried} queried, ${c.noMatch} no-match)`).join(', ') : '\u2014'}\n`);
-  section('cold sources under a queried topic', u.cold.queried);
-  section('cold sources never queried', u.cold.unqueried);
+  const displayText = (v: unknown) => screenText(v);
+  const section = (label: string, ids: readonly string[]) => process.stdout.write(`${label} (${ids.length}): ${ids.length ? ids.map(displayText).join(', ') : '\u2014'}\n`);
+  process.stdout.write(`stale (${report.stale.length}): ${report.stale.length ? report.stale.map((s: AdviseReport['stale'][number]) => displayText(s.id)).join(', ') : '\u2014'}\n`);
+  process.stdout.write(`stale evidence (${report.staleEvidence.length})\n`);
+  const idWidth = Math.max(0, ...report.staleEvidence.map((d: AdviseReport['staleEvidence'][number]) => displayText(d.id).length));
+  for (const d of report.staleEvidence) for (const v of d.via) process.stdout.write(`  ${displayText(d.id).padEnd(idWidth)} <- ${v.reason} ${displayText(v.id)}  via ${v.path.map(displayText).join(' -> ')}\n`);
+  section('orphans', report.orphans);
+  section('sources without notes', report.sourcesWithoutNotes);
+  section('unverified sources (captured, never independently checked)', report.unverifiedSources);
+  section('notes/synthesis without a summary', report.missingSummaries);
+  section('stub bodies (scaffold or empty, no prose)', report.stubBodies);
+  section('aliasable topics', report.aliasable);
+  section('quote residue (baked-in \\" — see upgrade notes)', report.quoteResidue);
+  process.stdout.write(`open questions over ${OPEN_QUESTION_DAYS} days (${report.openQuestions.length}): ${report.openQuestions.length ? report.openQuestions.map((q: AdviseReport['openQuestions'][number]) => `${displayText(q.id)} (${displayText(q.state)}, ${q.ageDays}d)`).join(', ') : '\u2014'}\n`);
+  process.stdout.write(`supersede suspects (${report.supersedeSuspects.length}): ${report.supersedeSuspects.length ? report.supersedeSuspects.map((p: AdviseReport['supersedeSuspects'][number]) => `${displayText(p.older)} -> ${displayText(p.newer)} (${p.by})`).join(', ') : '\u2014'}\n`);
+  process.stdout.write(`near duplicates (${report.nearDuplicates.length}): ${report.nearDuplicates.length ? report.nearDuplicates.map((p: AdviseReport['nearDuplicates'][number]) => `${displayText(p.older)} -> ${displayText(p.newer)} (${p.by})`).join(', ') : '\u2014'}\n`);
+  const usage = report.usage, topics = Object.entries(usage.topics);
+  process.stdout.write(`usage (${usage.entries.length}): ${usage.entries.length ? usage.entries.map((e: AdviseReport['usage']['entries'][number]) => `${displayText(e.id)} (surfaced ${e.surfaced}, cited ${e.cited})`).join(', ') : '\u2014'}\n`);
+  process.stdout.write(`topics queried (${topics.length}): ${topics.length ? topics.map(([k, c]: [string, AdviseReport['usage']['topics'][string]]) => `${displayText(k)} (${c.queried} queried, ${c.noMatch} no-match)`).join(', ') : '\u2014'}\n`);
+  section('cold sources under a queried topic', usage.cold.queried);
+  section('cold sources never queried', usage.cold.unqueried);
   return 0;
 }

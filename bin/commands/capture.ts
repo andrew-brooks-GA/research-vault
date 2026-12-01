@@ -126,16 +126,16 @@ export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: Ingest
         // The body stored is the page's text, by the extractor `capture --fill` uses (spec 52); the hash is the bytes'.
         const content = cliOpts.storeBody ? extractText(body, new URL(read || url).pathname) ?? '' : '';
         specs[index] = { type: 'source', title: titleOf(body.toString('utf8'), url), url, contentBytes: body, content, storeBody: cliOpts.storeBody };
-      } catch (e) {
-        if (isRecord(e) && errorCode(e) === SOURCE_BLOCKED) {
-          const block = e.block;
+      } catch (caught) {
+        if (isRecord(caught) && errorCode(caught) === SOURCE_BLOCKED) {
+          const block = caught.block;
           if (!isRecord(block) || typeof block.pattern !== 'string' ||
               (block.scope !== 'url' && block.scope !== 'domain') || typeof block.reason !== 'string')
             throw new Error('ingest: expected a block on a blocked-source rejection');
           const { pattern, scope, reason } = block;
           errors.push({ index, error: `${blockedSourceMessage({ pattern, scope, reason }, screenText)}; --force captures anyway` });
         } else {
-          errors.push({ index, error: `fetch failed: ${errorMessage(e)}` });
+          errors.push({ index, error: `fetch failed: ${errorMessage(caught)}` });
         }
       }
     }
@@ -186,11 +186,11 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       mkdirSync(folder, { recursive: true });
       try {
         writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
-      } catch (e) {
-        if (errorCode(e) !== 'EEXIST') throw e;
+      } catch (writeError) {
+        if (errorCode(writeError) !== 'EEXIST') throw writeError;
         try {
           const raced = prepareEntry(vaultPath, { ...specToOpts(prep.spec, cliOpts), now: prep.data.created }, context);
-          if (!raced.dedup) throw e;
+          if (!raced.dedup) throw writeError;
           if (raced.dedup.ambiguous) throw new Error(`${raced.dedup.reason} (existing: ${raced.dedup.id})`);
           skipped.push({ index: prep.index, id: raced.dedup.id, reason: raced.dedup.reason });
         } catch (error) {
@@ -268,7 +268,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const cfBuf = contentFile ? readFileSync(contentFile) : null;
   const defaultTopics = defaults.topics;
   const bodyFile = textFlag(args, 'body-file');
-  const r = captureEntry(vaultPath, {
+  const captureOutcome = captureEntry(vaultPath, {
     type: textFlag(args, 'type'), title: textFlag(args, 'title'), url: textFlag(args, 'url'), sourceType: textFlag(args, 'source-type'),
     subjectName: textFlag(args, 'subject-name'), subjectVersion: textFlag(args, 'subject-version'), series: textFlag(args, 'series'),
     domain: textFlag(args, 'domain') ?? defaults.domain,
@@ -287,12 +287,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     body: bodyFile ? readFileSync(bodyFile, 'utf8') : undefined,
     now,
   }, { now: clock });
-  if (r.dedup) {
-    const how = r.dedup.ambiguous ? 'ambiguous' : 'duplicate';
+  if (captureOutcome.dedup) {
+    const how = captureOutcome.dedup.ambiguous ? 'ambiguous' : 'duplicate';
     // The existing entry's id comes from its file name and passes screenText (S-11).
-    process.stdout.write(`${how} of ${screenText(r.dedup.id)} (${r.dedup.reason}); run verify instead.\n`);
+    process.stdout.write(`${how} of ${screenText(captureOutcome.dedup.id)} (${captureOutcome.dedup.reason}); run verify instead.\n`);
     return 1;
   }
-  process.stdout.write(`created ${displayPath(r.path)}\n`);
+  process.stdout.write(`created ${displayPath(captureOutcome.path)}\n`);
   return 0;
 }

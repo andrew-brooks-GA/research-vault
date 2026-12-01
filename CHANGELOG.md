@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-75):** the one-letter names with a long scope in the other 37 code files have role names (88 bindings, for example `manifest`, `entry`, `parsedUrl`, `paths`, `traversal`, `reviewDueCount`). After this, no binding under `bin/`, `hooks/` and `scripts/` has a one-character name with a scope of more than ten lines, at module level, or as a parameter of a function declaration. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names with a long scope in `bin/lib/gate.ts`, `bin/lib/advise.ts`, `bin/lib/frontmatter.ts` and `bin/lib/capture-operation.ts` have role names (33 bindings, for example `manifest`, `traversal`, `headerIndex`, `fieldValue`, `receipt`). A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names with a long scope in `bin/lib/task.ts`, `bin/lib/labs.ts` and `bin/lib/brand.ts` have role names (22 bindings, for example `requirement`, `setupStatus`, `commandEntry`, `footerFields`). A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names with a long scope in `bin/lib/teach.ts` and `bin/commands/teach.ts` have role names (31 bindings, for example `attempt`, `regrade`, `lineIndex`, `dividerNumber`, `served`). A rename: nothing that runs changes.

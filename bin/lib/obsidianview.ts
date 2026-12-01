@@ -33,31 +33,31 @@ function isAllowedTagValue(schema: ReturnType<typeof loadSchema>, field: string,
   return typeof value === 'string' && /^[\p{L}\p{N}_-]+$/u.test(value) && isAllowedValue(schema, field, value);
 }
 
-function tags(e: Entry, schema: ReturnType<typeof loadSchema>, now: Date) {
-  const s = tryTextValue(e.volatility) === undefined ? null : staleness(e, schema, now);
+function tags(entry: Entry, schema: ReturnType<typeof loadSchema>, now: Date) {
+  const stale = tryTextValue(entry.volatility) === undefined ? null : staleness(entry, schema, now);
   const out = [];
-  if (isAllowedTagValue(schema, 'artifact_type', e.type)) out.push(`type/${e.type}`);
-  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.status, e.status)) out.push(`status/${e.status}`);
-  for (const d of e.domain) if (isAllowedTagValue(schema, CONTROLLED_FIELDS.domain, d)) out.push(`domain/${d}`);
-  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.volatility, e.volatility)) out.push(`volatility/${e.volatility}`);
-  out.push(`freshness/${s === null ? 'unassessed' : s ? 'stale' : 'fresh'}`);
-  out.push(...[...new Set(e.topics.map(topicTag).filter(Boolean))].sort().map((t: string | undefined) => `topic/${t}`));
+  if (isAllowedTagValue(schema, 'artifact_type', entry.type)) out.push(`type/${entry.type}`);
+  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.status, entry.status)) out.push(`status/${entry.status}`);
+  for (const d of entry.domain) if (isAllowedTagValue(schema, CONTROLLED_FIELDS.domain, d)) out.push(`domain/${d}`);
+  if (isAllowedTagValue(schema, CONTROLLED_FIELDS.volatility, entry.volatility)) out.push(`volatility/${entry.volatility}`);
+  out.push(`freshness/${stale === null ? 'unassessed' : stale ? 'stale' : 'fresh'}`);
+  out.push(...[...new Set(entry.topics.map(topicTag).filter(Boolean))].sort().map((t: string | undefined) => `topic/${t}`));
   return out;
 }
 
 // `now` must be a Date: staleness subtracts dates numerically and a string would mark everything fresh.
-export function entryNote(manifest: EntryNoteManifest, e: Entry, { schema, now }: EntryNoteOptions): string {
-  const byRel = Object.groupBy(manifest.edges.filter((x: ManifestEdge) => x.from === e.id), (x: ManifestEdge) => textValue(x.rel));
+export function entryNote(manifest: EntryNoteManifest, entry: Entry, { schema, now }: EntryNoteOptions): string {
+  const byRel = Object.groupBy(manifest.edges.filter((x: ManifestEdge) => x.from === entry.id), (x: ManifestEdge) => textValue(x.rel));
   // Ids, types and code symbols are strings from the vault or the code: own keys only (S-13).
-  const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : [];
-  const type = textValue(e.type);
+  const back = Object.hasOwn(manifest.backlinks, entry.id) ? manifest.backlinks[entry.id] : [];
+  const type = textValue(entry.type);
   const folder = Object.entries(FOLDER).find(([t]: [string, string]) => t === type)?.[1];
-  const id = markdownText(textValue(e.id));
+  const id = markdownText(textValue(entry.id));
   const out = [
-    '---', 'tags:', ...tags(e, schema, now).map((t: string) => `  - ${t}`), '---',
-    `# ${markdownText(textValue(e.title || e.id))}`, '',
+    '---', 'tags:', ...tags(entry, schema, now).map((t: string) => `  - ${t}`), '---',
+    `# ${markdownText(textValue(entry.title || entry.id))}`, '',
     `_Derived Obsidian view — do not edit. Canonical: ${folder}/${id}.md. Freshness as of ${now.toISOString().slice(0, 10)}; regenerate to refresh._`, '',
-    `- type: ${markdownText(type)}`, `- status: ${markdownText(textValue(e.status))}`, `- verified: ${markdownText(textValue(e.last_verified || 'never'))}`, '',
+    `- type: ${markdownText(type)}`, `- status: ${markdownText(textValue(entry.status))}`, `- verified: ${markdownText(textValue(entry.last_verified || 'never'))}`, '',
   ];
   if (Object.keys(byRel).length) {
     out.push('## Links', '');

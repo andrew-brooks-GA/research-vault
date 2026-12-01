@@ -46,10 +46,10 @@ type CodeLinkRow = CodeLinkRowFields & CodeLinkStatus;
 const hashComment = /^\s*#(.*)$/;
 // `//`, `///`, `//!`, and the `/*`, `/**` and ` *` lines of a block.
 const slashComment = /^\s*(?:\/\/[/!]?|\/\*\*?|\*)(.*)$/;
-const N = '[A-Za-z_$][\\w$]*';
+const identifierPattern = '[A-Za-z_$][\\w$]*';
 // function/class/const/let/var/interface/type/enum at column 0, with export/default/async/abstract/declare
 // prefixes, and the CommonJS `module.exports.X =` / `exports.X =` forms.
-const jsDecl = new RegExp(`^(?:export\\s+(?:default\\s+)?)?(?:declare\\s+)?(?:async\\s+)?(?:abstract\\s+)?(?:function\\*?\\s+(${N})|class\\s+(${N})|(?:const|let|var)\\s+(${N})\\s*[=:]|interface\\s+(${N})|type\\s+(${N})\\s*[=<]|enum\\s+(${N})|namespace\\s+(${N}))|^(?:module\\.)?exports\\.(${N})\\s*=`);
+const jsDecl = new RegExp(`^(?:export\\s+(?:default\\s+)?)?(?:declare\\s+)?(?:async\\s+)?(?:abstract\\s+)?(?:function\\*?\\s+(${identifierPattern})|class\\s+(${identifierPattern})|(?:const|let|var)\\s+(${identifierPattern})\\s*[=:]|interface\\s+(${identifierPattern})|type\\s+(${identifierPattern})\\s*[=<]|enum\\s+(${identifierPattern})|namespace\\s+(${identifierPattern}))|^(?:module\\.)?exports\\.(${identifierPattern})\\s*=`);
 const jsLike = { comment: slashComment, decl: jsDecl };
 // A function definition with a return type (`static int f(`), `#define X`, and struct/enum/union/class/typedef.
 const cDecl = /^#define\s+([A-Za-z_]\w*)|^(?:typedef\s+)?(?:struct|enum|union|class)\s+([A-Za-z_]\w*)|^(?!(?:if|for|while|switch|return|else)\b)(?:(?:static|inline|extern|const|unsigned|signed|virtual|constexpr|struct|enum)\s+)*[A-Za-z_][\w:<>]*[\s*&]+(?!(?:if|for|while|switch|return)\b)([A-Za-z_][\w:~]*)\s*\(/;
@@ -114,19 +114,19 @@ const symbolOf = (lang: CodeLanguage, line: string): string | null => lang.decl.
 export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCodeLink[] {
   const lines = text.split('\n');
   const out: ExtractedCodeLink[] = [];
-  lines.forEach((line: string, i: number) => {
+  lines.forEach((line: string, commentIndex: number) => {
     const comment = lang.comment.exec(line)?.[1];
     const links = comment === undefined ? [] : [...comment.matchAll(LINK_RE)];
     if (!links.length) return;
-    let j = i + 1;
-    let next = lines[j];
-    while (next !== undefined && (isBlank(next) || isComment(lang, next))) next = lines[++j];
+    let nextIndex = commentIndex + 1;
+    let next = lines[nextIndex];
+    while (next !== undefined && (isBlank(next) || isComment(lang, next))) next = lines[++nextIndex];
     const symbol = next === undefined ? null : symbolOf(lang, next);
     for (const m of links) {
       const id = m[1];
       if (id === undefined) throw new Error('extractCodeLinks: expected a link id');
-      out.push({ line: i + 1, id, key: m[2] ?? null, version: m[3]?.replace(/[.,;:)]+$/, '') ?? null,
-        ...(symbol !== null ? { symbol, declLine: j + 1 } : { symbol, declLine: null }) });
+      out.push({ line: commentIndex + 1, id, key: m[2] ?? null, version: m[3]?.replace(/[.,;:)]+$/, '') ?? null,
+        ...(symbol !== null ? { symbol, declLine: nextIndex + 1 } : { symbol, declLine: null }) });
     }
   });
   return out;
@@ -135,20 +135,20 @@ export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCod
 // First line of the comment block above a declaration (1-based): up over comment and blank lines,
 // then past any leading blanks.
 function blockStart(lines: readonly string[], lang: CodeLanguage, declLine: number): number {
-  let s = declLine;
-  while (s > 1) {
-    const line = lines[s - 2];
+  let start = declLine;
+  while (start > 1) {
+    const line = lines[start - 2];
     if (line === undefined) throw new Error('blockStart: expected a line of the text');
     if (!isBlank(line) && !isComment(lang, line)) break;
-    s--;
+    start--;
   }
-  while (s < declLine) {
-    const line = lines[s - 1];
+  while (start < declLine) {
+    const line = lines[start - 1];
     if (line === undefined) throw new Error('blockStart: expected a line before the declaration');
     if (!isBlank(line)) break;
-    s++;
+    start++;
   }
-  return s;
+  return start;
 }
 
 // The unit's line range, trailing blank lines trimmed.
@@ -216,18 +216,18 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
 // a volatile entry, which is always stale.
 export function checkCodeLinks(links: readonly CodeLink[], entries: readonly CodeLinkEntry[], schema: CodeLinkSchema, versions: Readonly<Versions>, now: string | number | Date): CodeLinkRow[] {
   const byId = new Map(entries.map((e: CodeLinkEntry): [string, CodeLinkEntry] => [e.id, e]));
-  return links.map((l: CodeLink): CodeLinkRow => {
-    const row: CodeLinkRowFields = { type: 'id', value: l.id, symbol: l.symbol, line: l.line, key: l.key, version: l.version };
-    const entry = byId.get(l.id);
+  return links.map((link: CodeLink): CodeLinkRow => {
+    const row: CodeLinkRowFields = { type: 'id', value: link.id, symbol: link.symbol, line: link.line, key: link.key, version: link.version };
+    const entry = byId.get(link.id);
     if (!entry) return { ...row, status: 'uncovered' };
     row.id = entry.id;
     row.volatility = entry.volatility;
-    if (!l.symbol) return { ...row, status: 'unattached' };
+    if (!link.symbol) return { ...row, status: 'unattached' };
     const stale = (reason: string): CodeLinkRow => ({ ...row, status: 'stale', reason });
     if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
-    if (l.key !== null) {
-      if (!Object.hasOwn(versions, l.key)) return stale(`no key ${l.key} in code.versions`); // a pin key may be `constructor` (S-13)
-      if (versions[l.key] !== l.version) return stale(`${l.key} ${l.version} -> ${versions[l.key]}`);
+    if (link.key !== null) {
+      if (!Object.hasOwn(versions, link.key)) return stale(`no key ${link.key} in code.versions`); // a pin key may be `constructor` (S-13)
+      if (versions[link.key] !== link.version) return stale(`${link.key} ${link.version} -> ${versions[link.key]}`);
       const volatility = typeof entry.volatility === 'symbol' ? entry.volatility : String(entry.volatility);
       if (schema.taxonomy.volatility[volatility]?.refresh_after_days === 0) return stale('time');
       return { ...row, status: 'ok' };

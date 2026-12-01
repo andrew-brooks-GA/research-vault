@@ -884,11 +884,11 @@ function documents(file: string, text: string, ctx: Pick<Context, 'topDirs' | 'r
 // Code regions: inline spans and fenced lines in markdown, lines (minus the key) in YAML, string
 // values in JSON. Running prose is never an invocation.
 function codeRegions(file: string, text: string) {
-  const e = extensionOf(file);
+  const fileExtension = extensionOf(file);
   // A JSON string is code when it is a command line; titles and descriptions are prose.
-  if (e === '.json') return [...text.matchAll(/"((?:\$|node)\s(?:[^"\\]|\\.)*)"/g)]
+  if (fileExtension === '.json') return [...text.matchAll(/"((?:\$|node)\s(?:[^"\\]|\\.)*)"/g)]
     .map(([, line]: RegExpMatchArray) => required(line, 'codeRegions: expected a JSON command'));
-  if (e === '.yml') return text.split('\n').map((l: string) => l.replace(/^\s*(?:-\s*)?[\w-]+:\s*/, ''));
+  if (fileExtension === '.yml') return text.split('\n').map((l: string) => l.replace(/^\s*(?:-\s*)?[\w-]+:\s*/, ''));
   const out: string[] = [];
   const prose = text.replace(/^[ \t]*```[^\n]*\n([\s\S]*?)^[ \t]*```/gm, (_: string, body: string) => { out.push(...body.split('\n')); return ''; });
   out.push(...[...prose.matchAll(/`([^`\n]+)`/g)].map(([, span]: RegExpMatchArray) => required(span, 'codeRegions: expected inline code')));
@@ -899,9 +899,9 @@ function codeRegions(file: string, text: string) {
 // `.ts`), after an optional `$`, `node` and path, or a bare command word.
 const CLI_RE = /^(?:\$\s+)?(?:node\s+)?(?:"?[^\s"]*\/)?research-vault(?:\.(?:mjs|ts)"?)?\s+(\S+)(.*)$/;
 function invocation(region: string, ctx: Pick<Context, 'commands'>): [string, string] | null {
-  const m = region.trim().match(CLI_RE);
-  if (m) {
-    const [, command, options] = m;
+  const cliMatch = region.trim().match(CLI_RE);
+  if (cliMatch) {
+    const [, command, options] = cliMatch;
     const cmd = required(command, 'invocation: expected a command name');
     return /^[<[-]/.test(cmd) ? null : [cmd, required(options, 'invocation: expected command arguments')]; // <command>, [options] and --help are not command words
   }
@@ -912,21 +912,21 @@ function invocation(region: string, ctx: Pick<Context, 'commands'>): [string, st
 
 // Every edge one file contributes. Exported so test/deps.test.mjs can feed it one syntax at a time.
 export function extract(file: string, text: string, ctx: Omit<Context, 'commandFiles' | 'scripts'> = context()): ExtractedEdge[] {
-  const e = extensionOf(file), edges: ExtractedEdge[] = [];
+  const fileExtension = extensionOf(file), edges: ExtractedEdge[] = [];
   const add = (kind: ExtractedEdgeKind, to: string) => edges.push({ from: file, kind, to });
   if (UNSCANNED.has(file)) return edges;
   if (isCodeFile(file)) {
     for (const to of imports(file, text)) add(file.startsWith('test/') ? 'tests' : 'import', to);
-    if (e !== '.js') for (const to of reads(text, ctx)) add('reads', to);
+    if (fileExtension !== '.js') for (const to of reads(text, ctx)) add('reads', to);
     return edges;
   }
   if (file === 'hooks/hooks.json') {
     for (const [, path] of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"\s]+)/g)) add('registers', required(path, 'extract: expected a hook path'));
     return edges;
   }
-  if (!['.md', '.yml', '.json'].includes(e) && file !== 'bin/research-vault') return edges;
+  if (!['.md', '.yml', '.json'].includes(fileExtension) && file !== 'bin/research-vault') return edges;
   for (const to of documents(file, text, ctx)) add('documents', to);
-  if (e === '.md') {
+  if (fileExtension === '.md') {
     const names = [...text.matchAll(/research-vault:([a-z-]+)/g)].map(([, name]: RegExpMatchArray) => required(name, 'extract: expected an agent name'));
     names.push(...[...text.matchAll(/`\/?(research-[a-z-]+)`/g)]
       .map(([, name]: RegExpMatchArray) => required(name, 'extract: expected a skill or command name')).filter((n: string) => n !== 'research-vault'));
@@ -935,7 +935,7 @@ export function extract(file: string, text: string, ctx: Omit<Context, 'commandF
       target ? add(target.kind, target.file) : add('invokes-unknown', n);
     }
   }
-  if (e === '.md' || e === '.yml') for (const m of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${m[1] ?? m[2]}`);
+  if (fileExtension === '.md' || fileExtension === '.yml') for (const m of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${m[1] ?? m[2]}`);
   for (const region of codeRegions(file, text)) {
     const hit = invocation(region, ctx);
     if (!hit) continue;

@@ -70,16 +70,16 @@ export function checkProjectVault(vault: string, binding: string, {
   readConfig = () => configuredVaultPath({ env, platform, home }),
 }: ProjectVaultOptions = {}): ProjectVaultVerdict {
   const choices = [() => env.RESEARCH_VAULT_PATH, readConfig, () => defaultVaultPath({ env, platform, home })];
-  const p = pathFor(platform);
+  const platformPath = pathFor(platform);
   const outside = 'a vault outside its repository that is not one of your own';
-  if (p.isAbsolute(vault) && /^[\\/]{2}/.test(vault)) {
+  if (platformPath.isAbsolute(vault) && /^[\\/]{2}/.test(vault)) {
     // Comparing these spellings must not open a network share or a device.
-    const bound = p.normalize(vault);
+    const bound = platformPath.normalize(vault);
     const comparable = (value: string) => platform === 'win32' ? value.toLowerCase() : value;
     for (const readChoice of choices) {
       const value = readChoice();
       if (typeof value !== 'string' || !value) continue;
-      const choice = p.normalize(value);
+      const choice = platformPath.normalize(value);
       if (comparable(choice) === comparable(bound)) return { path: choice };
     }
     return { reason: outside };

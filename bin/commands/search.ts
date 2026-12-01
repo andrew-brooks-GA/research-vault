@@ -44,9 +44,9 @@ export function sortRows<Row extends StalenessRow>(rows: readonly Row[], by: unk
 }
 
 // The text line's suffix: the tier or `no tier`, then `fresh` or `stale` when the volatility window is known.
-export function annotate(e: StalenessRow, schema: Parameters<typeof staleness>[1], now: Date): string {
-  const s = staleness(e, schema, now);
-  return `(${textValue(e.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
+export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>[1], now: Date): string {
+  const s = staleness(row, schema, now);
+  return `(${textValue(row.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
 }
 
 export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {

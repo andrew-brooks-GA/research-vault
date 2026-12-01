@@ -144,8 +144,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write(`verify: ${r.action}\n`);
     return 0;
   }
-  const r = applyVerification(vaultPath, { id, method: textFlag(args, 'method'), result: textFlag(args, 'result'), byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy: textFlag(args, 'superseded-by'), succession: !!args.succession, clock });
-  process.stdout.write(`verify: ${r.action}\n`);
-  if (r.action === 'version-succeeded') process.stdout.write(`Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "..." --subject-version <new> --series <same-series>\n`);
+  const verification = applyVerification(vaultPath, { id, method: textFlag(args, 'method'), result: textFlag(args, 'result'), byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy: textFlag(args, 'superseded-by'), succession: !!args.succession, clock });
+  process.stdout.write(`verify: ${verification.action}\n`);
+  if (verification.action === 'version-succeeded') process.stdout.write(`Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "..." --subject-version <new> --series <same-series>\n`);
   return 0;
 }

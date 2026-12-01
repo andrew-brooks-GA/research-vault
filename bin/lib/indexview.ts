@@ -11,11 +11,11 @@ type IndexManifest = { entries: readonly IndexRow[] };
 
 const INDEX_TEXT_MAX = 4096;
 
-function row(e: IndexRow): string {
-  const id = markdownListText(screenText(textValue(e.id), INDEX_TEXT_MAX));
-  const title = e.title ? markdownText(screenText(textValue(e.title), INDEX_TEXT_MAX)) : '(untitled)';
-  const status = markdownText(screenText(textValue(e.status), INDEX_TEXT_MAX));
-  const verified = markdownText(screenText(textValue(e.last_verified || 'never'), INDEX_TEXT_MAX));
+function row(entry: IndexRow): string {
+  const id = markdownListText(screenText(textValue(entry.id), INDEX_TEXT_MAX));
+  const title = entry.title ? markdownText(screenText(textValue(entry.title), INDEX_TEXT_MAX)) : '(untitled)';
+  const status = markdownText(screenText(textValue(entry.status), INDEX_TEXT_MAX));
+  const verified = markdownText(screenText(textValue(entry.last_verified || 'never'), INDEX_TEXT_MAX));
   return `- ${id} — ${title} [${status}] (verified ${verified})`;
 }
 export function rootIndex(manifest: IndexManifest): string {
@@ -32,7 +32,7 @@ export function folderIndex(manifest: IndexManifest, type: PropertyKey): string 
 export { FOLDER };
 
 export function compileVault(vaultPath: string, now?: unknown): { entries: number } {
-  const m = buildManifest(vaultPath, now);
+  const manifest = buildManifest(vaultPath, now);
   const out = join(vaultPath, '_index');
   assertInsideVault(vaultPath, out);
   mkdirSync(out, { recursive: true });
@@ -41,7 +41,7 @@ export function compileVault(vaultPath: string, now?: unknown): { entries: numbe
     assertInsideVault(vaultPath, path);
     writeFileSync(path, text, 'utf8');
   };
-  write('INDEX.md', rootIndex(m));
-  for (const [type, folder] of Object.entries(FOLDER)) write(`${folder}.md`, folderIndex(m, type));
-  return { entries: m.entries.length };
+  write('INDEX.md', rootIndex(manifest));
+  for (const [type, folder] of Object.entries(FOLDER)) write(`${folder}.md`, folderIndex(manifest, type));
+  return { entries: manifest.entries.length };
 }

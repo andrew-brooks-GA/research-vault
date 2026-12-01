@@ -128,20 +128,20 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
     const workspace = resolve(cwd);
     const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]: [string, string | undefined]) => !k.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
     const launcherArgs = takeLauncherEnv(pythonEnv);
-    let c: ReturnType<typeof spawn>;
+    let shellProcess: ReturnType<typeof spawn>;
     try {
-      c = spawn(python, ['-I', '-c', HELPER, workspace, ...launcherArgs, '--', ...shell], { cwd: PYTHON_CWD, env: pythonEnv, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
+      shellProcess = spawn(python, ['-I', '-c', HELPER, workspace, ...launcherArgs, '--', ...shell], { cwd: PYTHON_CWD, env: pythonEnv, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
     } catch {
       endStreams();
       return;
     }
-    const { stdin, stdout } = c;
-    const sizePipe = c.stdio[3];
+    const { stdin, stdout } = shellProcess;
+    const sizePipe = shellProcess.stdio[3];
     if (!stdin || !stdout || !sizePipe || !('write' in sizePipe)) throw new Error('shellTerminal: expected stdin, stdout and a writable size pipe');
-    child = c;
+    child = shellProcess;
     shellInput = stdin;
     shellSizePipe = sizePipe;
-    c.on('error', () => {}); // a spawn failure: 'close' follows
+    shellProcess.on('error', () => {}); // a spawn failure: 'close' follows
     stdin.on('error', () => {});
     sizePipe.on('error', () => {});
     stdout.on('data', (d: Buffer) => {
@@ -153,8 +153,8 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
       }
     });
     // 'close', not 'exit': the last output has been read.
-    c.on('close', () => {
-      if (child === c) {
+    shellProcess.on('close', () => {
+      if (child === shellProcess) {
         child = null;
         shellInput = null;
         shellSizePipe = null;

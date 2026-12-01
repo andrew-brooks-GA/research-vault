@@ -42,8 +42,8 @@ function isWebFetchable(sourceUrl: string): boolean {
   }
 }
 
-function hasSourceUrl(e: ManifestEntry): e is SourceEntry {
-  return typeof e.source_url === 'string' && e.source_url !== '';
+function hasSourceUrl(entry: ManifestEntry): entry is SourceEntry {
+  return typeof entry.source_url === 'string' && entry.source_url !== '';
 }
 
 function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
@@ -64,26 +64,26 @@ export async function refreshVault(vaultPath: string, opts: RefreshOptions = {})
   const targets = opts.targets || gather(vaultPath, opts);
   const checkUrl = sourceBlockCheck(loadBlocklist(vaultPath));
   const results: RefreshResult[] = [];
-  for (const e of targets) {
-    const path = join(vaultPath, TYPE_FOLDER.source, `${e.id}.md`);
+  for (const target of targets) {
+    const path = join(vaultPath, TYPE_FOLDER.source, `${target.id}.md`);
     let outcome: RefreshResult;
     try {
       if (!opts.targets) {
         // The manifest has already normalized this URL for indexing.
         const declared = readEntry(path, { vaultPath }).data.source_url;
-        if (declared !== e.source_url) checkUrl(declared);
+        if (declared !== target.source_url) checkUrl(declared);
       }
-      const { status, hash } = await fetch(e.source_url, { checkUrl });
-      if (status !== undefined && status >= 400) outcome = { id: e.id, result: 'unreachable', detail: `http ${status}` };
-      else if (hash === e.content_hash) outcome = { id: e.id, result: 'confirmed' };
+      const { status, hash } = await fetch(target.source_url, { checkUrl });
+      if (status !== undefined && status >= 400) outcome = { id: target.id, result: 'unreachable', detail: `http ${status}` };
+      else if (hash === target.content_hash) outcome = { id: target.id, result: 'confirmed' };
       // storedBody: whether the entry holds text to diff against (spec 27); read for changed results only.
-      else outcome = { id: e.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(path).body) };
+      else outcome = { id: target.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(path).body) };
     } catch (err) {
       if (err === null || err === undefined) throw new Error('refreshVault: expected a thrown value');
       const code = errorCode(err);
       const message = isRecord(err) ? err.message : undefined;
       const detail = code === SOURCE_BLOCKED ? screenText(message) : message;
-      outcome = { id: e.id, result: 'unreachable', detail };
+      outcome = { id: target.id, result: 'unreachable', detail };
     }
     results.push(outcome);
   }

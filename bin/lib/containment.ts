@@ -12,15 +12,15 @@ type FileSystem = {
 
 // Resolve the longest existing prefix of `target`, keeping the missing tail
 // lexical. An existing entry whose resolution fails leaves containment unknown.
-function realResolve(target: string, p: PathOperations, fs: FileSystem): { path: string; prefix: string } | null {
-  const resolved = p.resolve(target);
+function realResolve(target: string, paths: PathOperations, fs: FileSystem): { path: string; prefix: string } | null {
+  const resolved = paths.resolve(target);
   const tail: string[] = [];
   const inspectEntry = typeof fs.lstatSync === 'function';
   let cur = resolved;
   for (;;) {
     try {
       const real = fs.realpathSync.native ? fs.realpathSync.native(cur) : fs.realpathSync(cur);
-      return { path: tail.length ? p.join(real, ...tail) : real, prefix: real };
+      return { path: tail.length ? paths.join(real, ...tail) : real, prefix: real };
     } catch (err) {
       let code = errorCode(err);
       if (inspectEntry) {
@@ -32,31 +32,31 @@ function realResolve(target: string, p: PathOperations, fs: FileSystem): { path:
         }
       }
       if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG') return null;
-      const parent = p.dirname(cur);
+      const parent = paths.dirname(cur);
       if (parent === cur) return inspectEntry ? null : { path: resolved, prefix: resolved };
-      tail.unshift(p.basename(cur));
+      tail.unshift(paths.basename(cur));
       cur = parent;
     }
   }
 }
 
 // Return null for unknown containment. With no filesystem, use lexical paths.
-export function compareContainment(parent: string | null | undefined, child: string | null | undefined, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean | null {
+export function compareContainment(parent: string | null | undefined, child: string | null | undefined, paths: PathOperations = nodePath, fs: FileSystem | null = paths === nodePath ? nodeFs : null): boolean | null {
   if (!parent || !child) return null;
-  const par = fs ? realResolve(parent, p, fs)?.path : p.resolve(parent);
-  const chi = fs ? realResolve(child, p, fs)?.path : p.resolve(child);
+  const par = fs ? realResolve(parent, paths, fs)?.path : paths.resolve(parent);
+  const chi = fs ? realResolve(child, paths, fs)?.path : paths.resolve(child);
   if (par === undefined || chi === undefined) return null;
   if (fs) {
-    const prefix = par.endsWith(p.sep) ? par : par + p.sep;
+    const prefix = par.endsWith(paths.sep) ? par : par + paths.sep;
     return chi === par || chi.startsWith(prefix);
   }
-  const rel = p.relative(par, chi);
-  return rel === '' || (rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel));
+  const rel = paths.relative(par, chi);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + paths.sep) && !paths.isAbsolute(rel));
 }
 
 // Use when an operation requires known containment.
-export function isInside(parent: string | null | undefined, child: string | null | undefined, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean {
-  return compareContainment(parent, child, p, fs) === true;
+export function isInside(parent: string | null | undefined, child: string | null | undefined, paths: PathOperations = nodePath, fs: FileSystem | null = paths === nodePath ? nodeFs : null): boolean {
+  return compareContainment(parent, child, paths, fs) === true;
 }
 
 // An allowlisted folder must resolve to its own place under the workspace.
@@ -124,10 +124,10 @@ export function assertInsideVault(vaultPath: string, path: string): void {
 
 // Compare canonical locations, including missing paths with a known directory prefix.
 // Return null when resolution could not establish a location.
-export function compareVaultLocations(a: unknown, b: unknown, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean | null {
-  if (typeof a !== 'string' || !a || typeof b !== 'string' || !b || !fs) return false;
-  const first = realResolve(a, p, fs);
-  const second = realResolve(b, p, fs);
+export function compareVaultLocations(firstPath: unknown, secondPath: unknown, paths: PathOperations = nodePath, fs: FileSystem | null = paths === nodePath ? nodeFs : null): boolean | null {
+  if (typeof firstPath !== 'string' || !firstPath || typeof secondPath !== 'string' || !secondPath || !fs) return false;
+  const first = realResolve(firstPath, paths, fs);
+  const second = realResolve(secondPath, paths, fs);
   if (!first || !second) return null;
   if (first.path !== second.path) return false;
   try {
@@ -140,7 +140,7 @@ export function compareVaultLocations(a: unknown, b: unknown, p: PathOperations 
 }
 
 // Use when an operation requires known separation.
-export function mayBeInside(parent: string | null | undefined, child: string | null | undefined, p: PathOperations = nodePath, fs: FileSystem | null = p === nodePath ? nodeFs : null): boolean {
-  return compareContainment(parent, child, p, fs) !== false
-    || (fs != null && compareContainment(parent, child, p, null) === true);
+export function mayBeInside(parent: string | null | undefined, child: string | null | undefined, paths: PathOperations = nodePath, fs: FileSystem | null = paths === nodePath ? nodeFs : null): boolean {
+  return compareContainment(parent, child, paths, fs) !== false
+    || (fs != null && compareContainment(parent, child, paths, null) === true);
 }

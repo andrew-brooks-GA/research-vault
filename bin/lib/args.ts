@@ -84,18 +84,18 @@ export function parseArgs(argv: readonly string[], at: number = commandAt(argv))
   const out: ParsedArgs = { _: [cmd] };
   let err: string | undefined;
   const args = rest.map((w: string, i: number) => (/^-[^-]/.test(w) ? `\0${i}` : w));
-  for (const t of parseTokens({ args, options: table, strict: false, allowPositionals: true, tokens: true }).tokens) {
-    if (t.kind === 'positional') out._.push(back(t.value));
-    else if (t.kind !== 'option') continue; // the option terminator
-    else if (!Object.hasOwn(table, t.name)) err ??= `unknown option --${t.name}`;
-    else if (table[t.name]?.type === 'boolean') {
-      if (t.value !== undefined) err ??= `option --${t.name} takes no value`;
-      else out[t.name] = true;
-    } else if (t.value === undefined || (!t.inlineValue && t.value.startsWith('--'))) {
-      err ??= `option --${t.name} needs a value`;
-      if (t.value === '--help') out.help = true; // the word it took is an option of its own
+  for (const token of parseTokens({ args, options: table, strict: false, allowPositionals: true, tokens: true }).tokens) {
+    if (token.kind === 'positional') out._.push(back(token.value));
+    else if (token.kind !== 'option') continue; // the option terminator
+    else if (!Object.hasOwn(table, token.name)) err ??= `unknown option --${token.name}`;
+    else if (table[token.name]?.type === 'boolean') {
+      if (token.value !== undefined) err ??= `option --${token.name} takes no value`;
+      else out[token.name] = true;
+    } else if (token.value === undefined || (!token.inlineValue && token.value.startsWith('--'))) {
+      err ??= `option --${token.name} needs a value`;
+      if (token.value === '--help') out.help = true; // the word it took is an option of its own
     // A flag given more than once whose values all count: an array, in order.
-    } else out[t.name] = t.name === 'needle' ? [...(out.needle ?? []), back(t.value)] : back(t.value);
+    } else out[token.name] = token.name === 'needle' ? [...(out.needle ?? []), back(token.value)] : back(token.value);
   }
   if (err && !wantsHelp(out)) throw new Error(err);
   return out;

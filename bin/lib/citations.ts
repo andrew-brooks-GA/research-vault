@@ -56,11 +56,11 @@ function splitCode(text: string) {
       if (closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length) fence = null;
       continue;
     }
-    const m = FENCE_OPEN.exec(line)?.[0];
+    const match = FENCE_OPEN.exec(line)?.[0];
     // A backtick fence's info string cannot contain a backtick; that line is an inline span.
-    if (m !== undefined) {
-      const opening = m.trimStart();
-      if (!(opening[0] === '`' && line.slice(m.length).includes('`'))) {
+    if (match !== undefined) {
+      const opening = match.trimStart();
+      if (!(opening[0] === '`' && line.slice(match.length).includes('`'))) {
         fence = opening;
         code.push(line);
         prose.push('');
@@ -121,17 +121,17 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
     if (staleness(entry, schema, new Date(now))) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;
   };
-  return citations.map((c: Citation): CitationRow => {
-    if (c.type !== 'url') {
-      const entry = byId.get(c.value);
-      return entry ? rowFor(c, entry) : { type: c.type, value: c.value, status: 'uncovered' };
+  return citations.map((citation: Citation): CitationRow => {
+    if (citation.type !== 'url') {
+      const entry = byId.get(citation.value);
+      return entry ? rowFor(citation, entry) : { type: citation.type, value: citation.value, status: 'uncovered' };
     }
     let norm = null;
-    try { norm = normalizeUrl(c.value); } catch { norm = null; }
+    try { norm = normalizeUrl(citation.value); } catch { norm = null; }
     const all = (norm && byUrl.get(norm)) || [];
-    if (!all.length) return { type: c.type, value: c.value, status: 'uncovered' };
+    if (!all.length) return { type: citation.type, value: citation.value, status: 'uncovered' };
     const active = all.filter((e: CitationEntry) => e.status !== 'superseded');
-    const rows = (active.length ? active : all).sort((a: CitationEntry, b: CitationEntry) => a.id.localeCompare(b.id)).map((e: CitationEntry) => rowFor(c, e));
+    const rows = (active.length ? active : all).sort((a: CitationEntry, b: CitationEntry) => a.id.localeCompare(b.id)).map((e: CitationEntry) => rowFor(citation, e));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
     return active.length > 1 ? { ...best, candidates: rows.map((r: CoveredRow) => r.id) } : best;
   });

@@ -73,10 +73,10 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   return out;
 }
 
-export function reasonLine(m: MissingGate): string {
-  const file = screenName(m.file);
-  if (m.sha256) return `- ${file}: ${m.missing ? `${m.missing} cited id${m.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
-  return `- ${file}:${m.line} ${screenText(m.symbol)}: pinned ${screenText(m.key)}=${screenText(m.version, OUTPUT_TEXT_MAX)}, declared ${screenText(m.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(m.id)} and move the pin, or capture the new version and replace the id`;
+export function reasonLine(finding: MissingGate): string {
+  const file = screenName(finding.file);
+  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }
 
 // Session start from the transcript's birth time. A filesystem without birth time reports

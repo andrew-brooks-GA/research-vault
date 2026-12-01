@@ -28,27 +28,27 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
 export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir)): string {
   const idx = teachIndex(wsDir, { now });
-  const n = idx.records.filter((r) => r.reviewDue).length;
+  const reviewDueCount = idx.records.filter((r) => r.reviewDue).length;
   const entries = buildManifest(vaultPath, now).entries;
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
-  const m = idx.reference.filter((d) => {
+  const staleReferenceCount = idx.reference.filter((d) => {
     const cites = [...d.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, d.file), 'utf8'))];
     return checkCitations(cites, entries, schema, now).some((r) => r.status === 'stale');
   }).length;
-  const a = idx.attempts.at(-1);
-  if (n + m === 0 && !a) return '';
+  const lastAttempt = idx.attempts.at(-1);
+  if (reviewDueCount + staleReferenceCount === 0 && !lastAttempt) return '';
   // Issue 79 D6: a task attempt is named by its summary.
   let last = '';
-  if (a) {
-    const lesson = screenText(String(a.lesson));
-    const wrong = a.wrong;
+  if (lastAttempt) {
+    const lesson = screenText(String(lastAttempt.lesson));
+    const wrong = lastAttempt.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
-    last = isTaskAttempt(a)
-      ? `; last attempt on ${lesson}: ${screenText(taskSummary(a), 4096)}`
-      : `; last attempt ${screenText(Number(a.total) - Number(length ?? 0))}/${screenText(a.total)} on ${lesson}`;
+    last = isTaskAttempt(lastAttempt)
+      ? `; last attempt on ${lesson}: ${screenText(taskSummary(lastAttempt), 4096)}`
+      : `; last attempt ${screenText(Number(lastAttempt.total) - Number(length ?? 0))}/${screenText(lastAttempt.total)} on ${lesson}`;
   }
-  const due = idx.prefs.reminders ? `${n} record(s) review-due; ` : '';
-  return `research-teach ${screenName(name)}: ${due}${m} reference doc(s) with a stale citation${last}`;
+  const due = idx.prefs.reminders ? `${reviewDueCount} record(s) review-due; ` : '';
+  return `research-teach ${screenName(name)}: ${due}${staleReferenceCount} reference doc(s) with a stale citation${last}`;
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.

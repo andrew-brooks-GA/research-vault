@@ -56,18 +56,18 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
   const want = new Set(entries.map((e: { id: string }) => e.id));
   const plan: PacketItem[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const e = readEntry(abs);
-    if (!want.has(e.id)) continue;
+    const entry = readEntry(abs);
+    if (!want.has(entry.id)) continue;
     // The packet keeps the vault's layout, so a type with no entry folder (`constructor` too, S-13) refuses it before any write.
-    const type = String(e.data.type);
-    if (!hasTypeFolder(type)) throw new Error(`no packet: ${e.id} has type ${screenText(e.data.type)}, which is no entry type`);
-    const item: PacketItem = { abs, e, typeFolder: TYPE_FOLDER[type], lines: null };
-    if (e.data.type === 'source') {
-      const rows = (e.data.verifications || []).filter((v: Record<string, unknown>) => v.method === 'quote-matched').map((v: Record<string, unknown>) => LINE_ROW.exec(`${v.notes || ''}`)).filter((m: RegExpExecArray | null) => m !== null);
-      const bodyHash = sha256Hex(e.body).slice(0, 8);
+    const type = String(entry.data.type);
+    if (!hasTypeFolder(type)) throw new Error(`no packet: ${entry.id} has type ${screenText(entry.data.type)}, which is no entry type`);
+    const item: PacketItem = { abs, e: entry, typeFolder: TYPE_FOLDER[type], lines: null };
+    if (entry.data.type === 'source') {
+      const rows = (entry.data.verifications || []).filter((v: Record<string, unknown>) => v.method === 'quote-matched').map((v: Record<string, unknown>) => LINE_ROW.exec(`${v.notes || ''}`)).filter((m: RegExpExecArray | null) => m !== null);
+      const bodyHash = sha256Hex(entry.body).slice(0, 8);
       const other = rows.find((m: RegExpExecArray) => m[3] !== runKey || m[2] !== bodyHash);
-      if (other) throw new Error(`no packet: ${e.id} has a quote row ${other[3] !== runKey ? `of ${other[3] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
-      if (rows.length && Buffer.byteLength(e.body) > PACKET_SMALL_BYTES) item.lines = rows.map((m: RegExpExecArray) => {
+      if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other[3] !== runKey ? `of ${other[3] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
+      if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map((m: RegExpExecArray) => {
         const line = m[1];
         if (line === undefined) throw new Error('buildPacket: expected a quote line capture');
         return Number(line);
@@ -84,21 +84,21 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     if (stat) created.push({ path, remove, stat });
   };
   try {
-    for (const { abs, e, typeFolder, lines } of plan) {
+    for (const { abs, e: entry, typeFolder, lines } of plan) {
       const folder = join(out, typeFolder);
       assertInsideVault(out, folder);
       makePacketFolder(folder, remember);
-      const to = join(folder, `${e.id}.md`);
+      const to = join(folder, `${entry.id}.md`);
       if (!lines) {
         assertInsideVault(out, to);
         copyFileSync(abs, to, constants.COPYFILE_EXCL);
         remember(to, unlinkSync);
         continue;
       }
-      const body = e.body.split('\n');
+      const body = entry.body.split('\n');
       const keep = new Set<number>();
       for (const at of lines) for (let k = Math.max(1, at - AROUND); k <= Math.min(body.length, at + AROUND); k++) keep.add(k);
-      const cut = [`# ${screenText(textValue(e.data.title))}`, '', `Excerpt of the stored page text: the lines within ${AROUND} of a quote this run checked, each with its line number in the stored body. The rest is left out, so this excerpt cannot show that the page lacks something.`, ''];
+      const cut = [`# ${screenText(textValue(entry.data.title))}`, '', `Excerpt of the stored page text: the lines within ${AROUND} of a quote this run checked, each with its line number in the stored body. The rest is left out, so this excerpt cannot show that the page lacks something.`, ''];
       let last = 0;
       for (const k of [...keep].sort((a: number, b: number) => a - b)) {
         if (last && k > last + 1) cut.push('[...]');
@@ -107,7 +107,7 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
         cut.push(`L${k}: ${row}`);
         last = k;
       }
-      writeEntry(to, e.data, cut.join('\n') + '\n', fieldOrder(schema, 'source'), out, { exclusive: true });
+      writeEntry(to, entry.data, cut.join('\n') + '\n', fieldOrder(schema, 'source'), out, { exclusive: true });
       remember(to, unlinkSync);
       excerpted++;
     }

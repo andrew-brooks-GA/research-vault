@@ -29,14 +29,14 @@ export function traverse(manifest: Manifest, startId: string, { depth = 1, direc
   const distance = new Map([[startId, 0]]);
   const parents: Record<string, string> = {}; Object.setPrototypeOf(parents, null); // keyed by ids from entries (S-13)
   let frontier = [startId];
-  for (let d = 1; d <= depth && frontier.length; d++) {
+  for (let hop = 1; hop <= depth && frontier.length; hop++) {
     const next = [];
     for (const cur of frontier) {
       if (!rows.has(cur)) continue; // dangling id: a node, never expanded
       for (const e of incident.get(cur) ?? []) {
         const nb = e.from === cur && direction !== 'in' ? e.to : e.to === cur && direction !== 'out' ? e.from : null;
         if (nb === null || distance.has(nb)) continue;
-        distance.set(nb, d); parents[nb] = cur; next.push(nb);
+        distance.set(nb, hop); parents[nb] = cur; next.push(nb);
       }
     }
     frontier = next;

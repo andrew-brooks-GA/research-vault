@@ -19,11 +19,11 @@ const SPAN = /<!--|<(script|style|template|svg|noscript)\b/gi;
 // Comments and the elements whose content is not text. An unclosed one ends the text there.
 // A loop, not one regex: every pattern here must stay linear on a hostile page of 5 MiB.
 function dropSpans(html: string) {
-  let out = '', at = 0, m;
+  let out = '', at = 0, match;
   SPAN.lastIndex = 0;
-  while ((m = SPAN.exec(html))) {
-    out += html.slice(at, m.index);
-    const close = m[1] ? new RegExp(`</${m[1]}\\s*>`, 'gi') : /-->/g;
+  while ((match = SPAN.exec(html))) {
+    out += html.slice(at, match.index);
+    const close = match[1] ? new RegExp(`</${match[1]}\\s*>`, 'gi') : /-->/g;
     close.lastIndex = SPAN.lastIndex;
     if (!close.exec(html)) return out;
     at = SPAN.lastIndex = close.lastIndex;
@@ -32,16 +32,16 @@ function dropSpans(html: string) {
 }
 
 export function htmlToText(html: string): string {
-  const s = dropSpans(html);
+  const visibleHtml = dropSpans(html);
   const fold = (part: string) => entities(part.replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<\/(?:td|th)\s*>/gi, ' ').replace(/<[^<>]*>/g, ''))
     .split('\n').map((l: string) => l.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n');
   // Line breaks in HTML source mean nothing outside pre: fold them, so a paragraph is one line of text. A pre keeps
   // its lines and indentation. Past the last </pre> there is no pre to find, so that tail is not searched for one.
-  const last = s.toLowerCase().lastIndexOf('</pre');
-  const end = last < 0 ? 0 : s.indexOf('>', last) + 1 || s.length;
-  return (s.slice(0, end).split(/(<pre\b[\s\S]*?<\/pre\s*>)/gi).map((part: string, i: number) => i % 2
+  const last = visibleHtml.toLowerCase().lastIndexOf('</pre');
+  const end = last < 0 ? 0 : visibleHtml.indexOf('>', last) + 1 || visibleHtml.length;
+  return (visibleHtml.slice(0, end).split(/(<pre\b[\s\S]*?<\/pre\s*>)/gi).map((part: string, i: number) => i % 2
     ? `\n${entities(part.replace(/<[^<>]*>/g, '')).replace(/[ \t]+$/gm, '')}\n`
-    : fold(part)).join('') + fold(s.slice(end))).replace(/\n{3,}/g, '\n\n').trim() + '\n';
+    : fold(part)).join('') + fold(visibleHtml.slice(end))).replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 
 // Markdown as a reader sees it: a link is its text; emphasis marks, code marks and backslash escapes go.

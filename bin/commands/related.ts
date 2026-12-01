@@ -33,21 +33,21 @@ const DIRECTIONS: Direction[] = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
 export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now }: RelatedOptions = {}): RelatedResult {
-  const m = buildManifest(vaultPath, now);
-  const rows = new Map(m.entries.map((r: ManifestEntry): [string, ManifestEntry] => [r.id, r]));
+  const manifest = buildManifest(vaultPath, now);
+  const rows = new Map(manifest.entries.map((r: ManifestEntry): [string, ManifestEntry] => [r.id, r]));
   if (id === undefined || !rows.has(id)) throw new Error(`not found: ${id}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
-  const forward = [...new Set(m.edges.filter((x: Edge) => x.from === id).map((x: Edge) => x.to))].sort();
-  const t = traverse(m, id, { depth, direction, rels });
-  const nodes = t.nodes.map((n: TraversalNode) => {
+  const forward = [...new Set(manifest.edges.filter((x: Edge) => x.from === id).map((x: Edge) => x.to))].sort();
+  const traversal = traverse(manifest, id, { depth, direction, rels });
+  const nodes = traversal.nodes.map((n: TraversalNode) => {
     const r = rows.get(n.id);
     if (!r) return n;
     const { id: _id, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by } = r;
     return { id: n.id, distance: n.distance, type, title, status, volatility, last_verified, summary, stage, state, confidence, outcome, authority_tier, authority_basis, subject, series, superseded_by };
   });
-  const backlinks = Object.hasOwn(m.backlinks, id) ? m.backlinks[id] : [];
+  const backlinks = Object.hasOwn(manifest.backlinks, id) ? manifest.backlinks[id] : [];
   if (backlinks === undefined) throw new Error('relatedTo: expected an own backlink value');
-  return { id, depth, direction, forward, backlinks, nodes, edges: t.edges };
+  return { id, depth, direction, forward, backlinks, nodes, edges: traversal.edges };
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
@@ -73,12 +73,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const id = args._[1];
-  const r = relatedTo(vaultPath, id, opts);
+  const neighborhood = relatedTo(vaultPath, id, opts);
   // Mermaid is text: ids and relations from entries pass screenText (S-11). The default JSON is data,
   // escaped by JSON.stringify, and not screened.
   if (args.format === 'mermaid') {
-    const lines = ['graph TD', ...(r.edges.length ? r.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
+    const lines = ['graph TD', ...(neighborhood.edges.length ? neighborhood.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
     process.stdout.write(lines.join('\n') + '\n');
-  } else process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+  } else process.stdout.write(JSON.stringify(neighborhood, null, 2) + '\n');
   return 0;
 }

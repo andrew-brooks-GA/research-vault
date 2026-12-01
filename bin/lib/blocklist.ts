@@ -18,10 +18,10 @@ function isBlockRow(row: unknown): row is BlockRow {
 }
 
 export function loadBlocklist(vaultPath: string): BlockRow[] {
-  const p = join(vaultPath, BLOCKLIST);
-  if (!existsSync(p)) return [];
+  const blocklistPath = join(vaultPath, BLOCKLIST);
+  if (!existsSync(blocklistPath)) return [];
   let rows: unknown;
-  try { rows = parseJson(readFileSync(p, 'utf8')); } catch (e) {
+  try { rows = parseJson(readFileSync(blocklistPath, 'utf8')); } catch (e) {
     if (!(e instanceof Error)) throw e;
     throw new Error(`invalid meta/source-blocklist.json: ${e.message}`);
   }

@@ -80,10 +80,10 @@ export function reviewRequest({ draft, role = 'claims-reviewer', vault, extra = 
   if (role === 'claims-reviewer') {
     const root = ledgerRoot(file, vaultPath);
     if (!root) throw new Error('review draft must be in a bound project or vault');
-    const c = codeLang(root, file);
+    const language = codeLang(root, file);
     const day = now.toISOString().slice(0, 10);
-    if (c) {
-      const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), c.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), readVersions(c.cfg, root), day);
+    if (language) {
+      const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), language.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), readVersions(language.cfg, root), day);
       if (rows.some((r: { status: string }) => r.status !== 'ok')) throw new Error('code evidence is not clean; run check --check');
     } else {
       const rows = checkCitations(extractCitations(bytes.toString()), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), day);
@@ -93,7 +93,7 @@ export function reviewRequest({ draft, role = 'claims-reviewer', vault, extra = 
     if (!changed.length) throw new Error('no changed units; check the existing gate status instead');
     if (changed.some((unit: string) => !isPlainName(unit))) throw new Error('review draft has a changed unit whose name cannot be printed as it is; give it a plain name');
     units = changed;
-    const data = evidenceFor(file, vaultPath, { extra, changed, code: c && { lang: c.lang, versions: readVersions(c.cfg, root) }, now });
+    const data = evidenceFor(file, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, root) }, now });
     if (data.uncovered?.length) throw new Error('review evidence is uncovered');
     if (data.entries.some((e: { stale: boolean; status: unknown }) => e.stale || e.status === 'superseded')) throw new Error('review evidence is stale or superseded; verify it first');
     if (data.units?.some((u: { status: string }) => !['ok', 'prose'].includes(u.status))) throw new Error('code evidence is not clean; run check --check');

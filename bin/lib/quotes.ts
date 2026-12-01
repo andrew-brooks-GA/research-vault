@@ -40,18 +40,18 @@ const soft = (s: unknown) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'
 // A quote may run over adjacent lines with no blank line between them, joined by one space, so a
 // sentence that a hard-wrapped file breaks over lines is found (issue 77). A hit is [first line, last line].
 // Each line is tried with only as many of the next lines as the quote needs.
-const hitsIn = (lines: readonly string[], q: string) => lines.flatMap((l: string, i: number): [number, number][] => {
-  let t = l, j = i;
-  for (let next; l && (next = lines[j + 1]) && t.length < l.length + q.length; j++) t += ' ' + next;
-  const x = t.indexOf(q);
-  if (x < 0 || x >= l.length) return [];
-  let end = l.length, k = i;
-  while (end < x + q.length) {
-    const next = lines[++k];
+const hitsIn = (lines: readonly string[], quote: string) => lines.flatMap((line: string, startIndex: number): [number, number][] => {
+  let joinedText = line, joinIndex = startIndex;
+  for (let next; line && (next = lines[joinIndex + 1]) && joinedText.length < line.length + quote.length; joinIndex++) joinedText += ' ' + next;
+  const offset = joinedText.indexOf(quote);
+  if (offset < 0 || offset >= line.length) return [];
+  let end = line.length, endIndex = startIndex;
+  while (end < offset + quote.length) {
+    const next = lines[++endIndex];
     if (next === undefined) throw new Error('hitsIn: expected the next matched line');
     end += 1 + next.length;
   }
-  return [[i + 1, k + 1]];
+  return [[startIndex + 1, endIndex + 1]];
 });
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - 3), to + 2).filter((l: string) => l.trim()).join(' / '), 900);
@@ -67,16 +67,16 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   buildManifest(vaultPath, clock);
   const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(String(id)) || !existsSync(path)) throw new Error(`not a source entry of this vault: ${id}`);
-  const e = readEntry(path);
-  if (e.data.type !== 'source') throw new Error(`not a source entry of this vault: ${id}`);
+  const entry = readEntry(path);
+  if (entry.data.type !== 'source') throw new Error(`not a source entry of this vault: ${id}`);
   if (!Array.isArray(quotes)) throw new Error('--quotes takes a file holding a JSON array of quotes');
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || clock.toISOString().slice(0, 10);
-  const stored = bodyText(e.body).length >= MIN_BODY_CHARS;
-  const bodyLines = e.body.split('\n');
+  const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
+  const bodyLines = entry.body.split('\n');
   const softBody = bodyLines.map(soft);
-  const bodyHash = sha256Hex(e.body).slice(0, 8);
+  const bodyHash = sha256Hex(entry.body).slice(0, 8);
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
   if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
@@ -85,15 +85,15 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   const readPage = async (fetch: QuoteFetch): Promise<Page> => {
     if (page) return page;
     const blocklist = loadBlocklist(vaultPath);
-    const sourceUrl = e.data.source_url;
+    const sourceUrl = entry.data.source_url;
     const hit = matchBlock(blocklist, sourceUrl) || matchBlock(blocklist, rawFileUrl(sourceUrl));
     if (sourceUrl === undefined) return (page = { error: 'no fetchable source_url' });
-    let u;
-    try { u = new URL(sourceUrl); } catch { return (page = { error: 'no fetchable source_url' }); }
+    let parsedUrl;
+    try { parsedUrl = new URL(sourceUrl); } catch { return (page = { error: 'no fetchable source_url' }); }
     if (hit) return (page = blocked(hit));
-    if (u.protocol !== 'https:') return (page = { error: 'source_url is not https' });
-    let r;
-    try { r = await fetch(sourceUrl, { checkUrl: sourceBlockCheck(blocklist) }); }
+    if (parsedUrl.protocol !== 'https:') return (page = { error: 'source_url is not https' });
+    let response;
+    try { response = await fetch(sourceUrl, { checkUrl: sourceBlockCheck(blocklist) }); }
     catch (err) {
       if (err == null) throw new Error('checkQuotes: expected a non-null fetch rejection');
       if (errorCode(err) === SOURCE_BLOCKED) {
@@ -104,17 +104,17 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
       const message = err instanceof Error || isRecord(err) ? err.message : undefined;
       return (page = { error: `page unreachable: ${screenText(message)}` });
     }
-    const status = r.status;
+    const status = response.status;
     if (status !== undefined && status >= 400) return (page = { error: `page unreachable: http ${status}` });
-    const body = r.body;
+    const body = response.body;
     if (body == null) throw new Error('checkQuotes: expected a successful fetch body');
-    const text = extractText(body, new URL(r.url || sourceUrl).pathname);
+    const text = extractText(body, new URL(response.url || sourceUrl).pathname);
     if (text == null) return (page = { error: 'the page gave no text' });
     const lines = text.split('\n');
     return (page = { lines, soft: lines.map(soft) });
   };
 
-  const rows = e.data.verifications || [];
+  const rows = entry.data.verifications || [];
   const have = new Set(rows.filter((v: Verification) => v.method === 'quote-matched').map((v: Verification) => /^[0-9a-f]{8}/.exec(`${v.notes || ''}`)?.[0]));
   const added: Verification[] = [];
   const out: QuoteResult[] = [];
@@ -145,10 +145,10 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context: around(src, first[0], first[1]) });
   }
   if (added.length) {
-    e.data.verifications = [...rows, ...added];
+    entry.data.verifications = [...rows, ...added];
     // Only a quote found on the page as fetched now says the page still reads so.
-    if (added.some((r: Verification) => r.result === 'confirmed')) e.data.updated = now;
-    writeEntry(path, e.data, e.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
+    if (added.some((r: Verification) => r.result === 'confirmed')) entry.data.updated = now;
+    writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   }
   return out;

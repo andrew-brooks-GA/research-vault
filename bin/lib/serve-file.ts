@@ -55,26 +55,26 @@ export const CONTENT_TYPES: Record<string, string> = {
 // `sourceHref(id)` is the href given a sources-block anchor that has none (`teach export` points it at sources.html).
 export function footnoteCitations(html: string, titles: Titles = {}, sourceHref: SourceHref = (id: string) => `#src-${id}`): string {
   const srcRe = /(<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>)([\s\S]*?)(<\/section>|<\/div>)/i;
-  const m = srcRe.exec(html);
-  const sources = m ? m[3] : '';
+  const sourcesMatch = srcRe.exec(html);
+  const sources = sourcesMatch ? sourcesMatch[3] : '';
   if (sources === undefined) throw new Error('footnoteCitations: expected sources contents');
-  const order = m ? extractCites(sources) : [];
+  const order = sourcesMatch ? extractCites(sources) : [];
   const num = (id: string) => { let i = order.indexOf(id); if (i === -1) { order.push(id); i = order.length - 1; } return i + 1; };
-  const before = m ? html.slice(0, m.index) : html;
-  const after = m ? html.slice(m.index + m[0].length) : '';
+  const before = sourcesMatch ? html.slice(0, sourcesMatch.index) : html;
+  const after = sourcesMatch ? html.slice(sourcesMatch.index + sourcesMatch[0].length) : '';
   const anchor = /<a\b([^>]*)\bdata-cite\s*=\s*(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/a>/gi;
   const title = (id: string) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
   const body = before.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
     const n = num(id);
     return `<a${pre}data-cite="${id}"${post} class="cite" href="#src-${escapeHtml(String(id))}" title="${escapeHtml(String(title(id)))}">[${n}]</a>`;
   });
-  if (!m) return body;
+  if (!sourcesMatch) return body;
   const srcBody = sources.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
     const n = num(id);
     const hrefOnly = /\bhref\s*=/.test(pre + post) ? '' : ` href="${escapeHtml(String(sourceHref(id)))}"`;
     return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${n}] ${escapeHtml(String(title(id)))}</a>`;
   });
-  const [, opening, , , closing] = m;
+  const [, opening, , , closing] = sourcesMatch;
   if (opening === undefined || closing === undefined) throw new Error('footnoteCitations: expected sources block tags');
   return body + opening + srcBody + closing + after;
 }
@@ -88,15 +88,15 @@ export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from t
 // cookie (`lab: 'live'`) the opening tag gains data-lab-live, and data-lab-verify when the lab has one, which the
 // widget's buttons need. Else nothing.
 function withLabSteps(ws: string, html: string, mode: LabMode | undefined): string {
-  const l = lessonLab(html);
-  if (!l?.id) return html;
+  const lessonBlock = lessonLab(html);
+  if (!lessonBlock?.id) return html;
   let labs: Labs;
   try { ({ labs } = readLabs(ws)); } catch { return html; }
-  const entry = Object.entries(labs).find(([id]: [string, Labs[string]]) => id === l.id);
+  const entry = Object.entries(labs).find(([id]: [string, Labs[string]]) => id === lessonBlock.id);
   if (!entry) return html;
   const [, lab] = entry;
   const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
-  return html.slice(0, l.start - 1) + live + '>' + labStepsHtml(lab) + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(l.start);
+  return html.slice(0, lessonBlock.start - 1) + live + '>' + labStepsHtml(lab) + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(lessonBlock.start);
 }
 
 // The resolved file to serve for a URL path, or a status: 400 undecodable, 404 anything not allowlisted.

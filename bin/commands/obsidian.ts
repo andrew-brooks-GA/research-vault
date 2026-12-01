@@ -63,14 +63,14 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
   for (const f of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, f), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${f}`);
   if (!outputAtOwnPlace(vaultPath, out)) throw Object.assign(new Error(`obsidian refused: --out must be a directory and must not be or pass through a link (got ${escapePathControls(outDir)})`), { code: VAULT_PATH_OUTSIDE });
   for (const f of ENTRY_FOLDERS) if (mayBeInside(out, join(vaultPath, f))) throw new Error(`obsidian refused: canonical folder ${f} must not be inside --out`);
-  const m = buildManifest(vaultPath, now);
+  const manifest = buildManifest(vaultPath, now);
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   assertInsideOutput(vaultPath, out, out);
   mkdirSync(out, { recursive: true });
-  for (const e of m.entries) {
+  for (const e of manifest.entries) {
     const p = join(out, `${e.id}.md`);
     assertInsideOutput(vaultPath, out, p);
-    writeFileSync(p, entryNote(m, e, { schema, now }), 'utf8');
+    writeFileSync(p, entryNote(manifest, e, { schema, now }), 'utf8');
   }
   const code = codeNotes(vaultPath, schema);
   for (const c of code) {
@@ -81,7 +81,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
     writeFileSync(p, codeNote(c.file, c.links), 'utf8');
   }
   assertInsideOutput(vaultPath, out, join(out, 'MOC.md'));
-  writeFileSync(join(out, 'MOC.md'), moc(m, code), 'utf8');
+  writeFileSync(join(out, 'MOC.md'), moc(manifest, code), 'utf8');
   const graph = join(out, '.obsidian', 'graph.json');
   assertInsideOutput(vaultPath, out, graph);
   if (!existsSync(graph)) {
@@ -90,7 +90,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
     assertInsideOutput(vaultPath, out, graph);
     writeFileSync(graph, JSON.stringify(graphSettings(), null, 2) + '\n', 'utf8');
   }
-  return { entries: m.entries.length, code: code.length, out: outDir };
+  return { entries: manifest.entries.length, code: code.length, out: outDir };
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {

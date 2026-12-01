@@ -75,27 +75,27 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const extra = csvList(args.extra);
     // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
     const { reviewHash } = draftState(repoRoot, abs);
-    const c = codeLang(repoRoot, abs);
+    const language = codeLang(repoRoot, abs);
     // With --changed, a Markdown draft's list holds only the citations in the changed units (evidenceFor).
     const changed = args.changed ? changedUnits(repoRoot, abs) : null;
-    const r = evidenceFor(abs, vaultPath, { extra, changed, code: c && { lang: c.lang, versions: readVersions(c.cfg, repoRoot) }, now });
+    const evidence = evidenceFor(abs, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
     // An evidence packet for a run's own synthesis (spec 54 item 5): built before anything is printed, or not at all.
     let packet = null;
     const packetDir = textFlag(args, 'packet');
     if (packetDir) {
       const runKey = textFlag(args, 'run');
-      try { packet = buildPacket(vaultPath, r.entries, resolve(cwd, packetDir), runKey, PLUGIN_ROOT, now); } catch (err) {
+      try { packet = buildPacket(vaultPath, evidence.entries, resolve(cwd, packetDir), runKey, PLUGIN_ROOT, now); } catch (err) {
         const message = err instanceof Error || isRecord(err) ? err.message : undefined;
         process.stderr.write(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}\n`);
         return 1;
       }
     }
     if (args.json) {
-      process.stdout.write(JSON.stringify({ ...r, ...(changed && { changed }), ...(packet && { packet }), reviewHash }, null, 2) + '\n');
+      process.stdout.write(JSON.stringify({ ...evidence, ...(changed && { changed }), ...(packet && { packet }), reviewHash }, null, 2) + '\n');
       return 0;
     }
-    let out = renderEvidence(r);
-    if (changed) out += renderChangedUnits(repoRoot, abs, changed, r.units);
+    let out = renderEvidence(evidence);
+    if (changed) out += renderChangedUnits(repoRoot, abs, changed, evidence.units);
     if (packet) out += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
     out += `review hash: ${reviewHash}\n`;
     process.stdout.write(out);
@@ -126,7 +126,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return 0;
   }
   const status = gateStatus(repoRoot, abs);
-  const s = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
-  process.stdout.write(`${screenName(s.file)}: ${label(s)} @ ${s.sha256.slice(0, 12)}${s.units?.length && !(s.units.length === 1 && s.units[0] === 'all') ? ` (changed units: ${s.units.map(screenName).join(', ')})` : ''}\n`);
-  return args.check && !s.verdict ? 1 : 0;
+  const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
+  process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, 12)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
+  return args.check && !statusWithMissing.verdict ? 1 : 0;
 }

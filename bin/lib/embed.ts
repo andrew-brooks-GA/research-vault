@@ -210,11 +210,11 @@ export async function embedTexts(cfg: AcknowledgedEgress, texts: readonly string
   return vectors;
 }
 
-export function cosine(a: readonly number[], b: readonly number[]): number {
-  if (a.length !== b.length) throw new Error('cosine: vectors differ in length');
+export function cosine(left: readonly number[], right: readonly number[]): number {
+  if (left.length !== right.length) throw new Error('cosine: vectors differ in length');
   let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) {
-    const av = a[i], bv = b[i];
+  for (let i = 0; i < left.length; i++) {
+    const av = left[i], bv = right[i];
     if (av === undefined || bv === undefined) throw new Error('cosine: expected a number at every index');
     dot += av * bv; na += av * av; nb += bv * bv;
   }
