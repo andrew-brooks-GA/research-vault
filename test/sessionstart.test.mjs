@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv } from './helpers.mjs';
 import { runInit } from '../bin/commands/init.ts';
-import { workspaceBrief } from '../hooks/session-start.mjs';
+import { workspaceBrief } from '../hooks/session-start.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'session-start.mjs');
 const NOW = new Date(); // the CLI reads the real clock, so the fixture dates hang off it too
@@ -293,7 +293,7 @@ test('CLI quotes both reviewer paths containing line feeds on one line', (t) => 
   if (!cwd) return;
   const plugin = join(f.root, 'plugin-\nname');
   const source = join(dirname(HOOK), '..');
-  for (const path of ['schema', 'bin/lib', 'hooks/session-start.mjs', 'agents/claims-reviewer.md',
+  for (const path of ['schema', 'bin/lib', 'hooks/session-start.mjs', 'hooks/session-start.ts', 'agents/claims-reviewer.md',
     'skills/research-teach/assets/lesson.css', 'skills/research-teach/assets/quiz.js', 'package.json']) {
     cpSync(join(source, path), join(plugin, path), { recursive: true });
   }

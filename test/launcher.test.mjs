@@ -14,6 +14,7 @@ const codexLauncher = 'hooks/codex.mjs';
 const preWebLauncher = 'hooks/pre-web.mjs';
 const postToolUseLauncher = 'hooks/post-tool-use.mjs';
 const stopGateLauncher = 'hooks/stop-gate.mjs';
+const sessionStartLauncher = 'hooks/session-start.mjs';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 
@@ -415,8 +416,69 @@ test('the stop-gate launcher under node_modules refuses before it loads TypeScri
   assert.deepEqual(cacheListings(), before);
 });
 
+function sessionStartProcess(t) {
+  const fixture = hookProcess(t, 'session-start', [], temp => {
+    const vault = join(temp, 'vault');
+    put(vault, 'note', '2026-01-01-launcher', { volatility: 'volatile' });
+    return { event: { cwd: temp }, env: { RESEARCH_VAULT_PATH: vault } };
+  });
+  return {
+    ...fixture,
+    output: {
+      status: 0,
+      stdout: `research-vault: 1 entries; 1 stale; ${join(fixture.temp, 'vault')} (env)\n`,
+      stderr: '',
+    },
+  };
+}
+
+test('the SessionStart launcher persists a private compile cache when cache writes are enabled', (t) => {
+  const { run, cacheRoot, output } = sessionStartProcess(t);
+  assert.deepEqual(run(join(REPO_ROOT, sessionStartLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), output);
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
+  assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test('the SessionStart launcher leaves cache and home listings unchanged under testEnv', (t) => {
+  const { run, cacheListings, output } = sessionStartProcess(t);
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, sessionStartLauncher)), output);
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the SessionStart launcher under node_modules refuses before it loads TypeScript or creates a cache', (t) => {
+  const { temp, run, cacheListings } = sessionStartProcess(t);
+  const { file, marker } = copyLauncherUnderNodeModules(temp, sessionStartLauncher);
+  const before = cacheListings();
+  assert.deepEqual(run(file, { NODE_DISABLE_COMPILE_CACHE: undefined }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: install as a plugin or git clone, not through npm (node_modules).\n',
+  });
+  assert.equal(existsSync(marker), false, 'TypeScript module was loaded');
+  assert.deepEqual(cacheListings(), before);
+});
+
+test('the SessionStart launcher refuses Node 24.11.1 without stdout or a cache', (t) => {
+  const { temp, run, cacheListings } = sessionStartProcess(t);
+  const preload = join(temp, 'old-node.mjs');
+  writeFileSync(preload, "Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '24.11.1' } });\n");
+  const before = cacheListings();
+  assert.deepEqual(run(join(REPO_ROOT, sessionStartLauncher), {
+    NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+    NODE_DISABLE_COMPILE_CACHE: undefined,
+  }), {
+    status: 1,
+    stdout: '',
+    stderr: 'research-vault: Node.js 24.12.0 or newer is required (this is 24.11.1)\n',
+  });
+  assert.deepEqual(cacheListings(), before);
+});
+
 // Guard hook launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher]) {
+for (const file of [codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher, sessionStartLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');

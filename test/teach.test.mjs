@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
-import { workspaceBrief } from '../hooks/session-start.mjs';
+import { workspaceBrief } from '../hooks/session-start.ts';
 import { footnoteCitations, progress, progressHtml, progressText, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

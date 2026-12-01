@@ -31,7 +31,7 @@ const cases = [
       event: { cwd }, env: { RESEARCH_VAULT_PATH: vault },
       stdout: `research-vault: 1 entries; 1 stale; ${vault} (env)\n`,
     };
-  }],
+  }, 'hooks/session-start.ts'],
   ['hooks/pre-web.mjs', (root, cwd) => ({
     event: { cwd, tool_name: 'WebSearch', tool_input: { query: 'Entry point fixture' } },
     env: { RESEARCH_VAULT_PATH: entryVault(root) },

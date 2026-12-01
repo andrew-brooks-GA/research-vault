@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 6):** `hooks/session-start.mjs` becomes `hooks/session-start.ts` behind a launcher at the old path, the last hook to move: every hook now starts through a launcher that refuses a Node older than 24.12.0 and a copy under `node_modules`, and turns on Node's compile cache. What the hook prints is unchanged.
 - **Changed (spec 56, stage 6):** `bin/lib/lesson.mjs` becomes `bin/lib/lesson.ts`. Types only; it exports the type `Finding`. Its importer, the dependency rows, six test files and one line of `skills/research-teach/LESSON-FORMAT.md` name the new path.
 - **Fixed:** `teach lint` and `teach path edges` no longer end with an engine error for a quiz item whose `why` is not a list (issue #123): such a `why` gives no text to the page's prose, and lint reports the item with `QUIZ_WHY_MISSING` as it does for a missing explanation. A `complete` block whose withheld mark stands only inside an attribute's value gets `LESSON_COMPLETE_NOT_WORKED` where lint ended with an engine error.
 - **Fixed:** the session-start hook reads the clock once and hands that moment to every count it prints (it read it up to four times, so a session started at midnight UTC could count stale entries for one day and review-due records for the next). It reads its event and the checkout's `package.json` as unknown JSON; what it prints for any event is unchanged.
