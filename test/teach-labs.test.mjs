@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { createServer, labStepsHtml, readmeDraft } from '../bin/lib/teach.ts';
 import { readLabs, labPin, lessonLab, lineRedactor, secretHits, isLabText } from '../bin/lib/labs.ts';
-import { lintWorkspace } from '../bin/lib/lesson.mjs';
+import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
@@ -631,7 +631,7 @@ function functionBody(source, name) {
 // Guard the serve-path process boundary and checked launch sites: exercising a finite set of
 // requests cannot establish that no other branch imports or starts a process, or bypasses a check.
 test('source scan: serve-path process imports, call sites and launch options stay confined', () => {
-  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/terminal.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.mjs', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.mjs', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
+  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/terminal.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.mjs', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));

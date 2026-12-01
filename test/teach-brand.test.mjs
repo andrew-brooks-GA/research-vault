@@ -17,7 +17,7 @@ import { createServer, exportWorkspace } from '../bin/lib/teach.ts';
 import { readBrand, withBrand, BRAND_TOKENS } from '../bin/lib/brand.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
-import { lintWorkspace } from '../bin/lib/lesson.mjs';
+import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { neighbours, pathPosition } from '../skills/research-teach/assets/quiz.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

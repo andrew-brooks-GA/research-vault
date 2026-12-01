@@ -13,7 +13,7 @@ import { exportPage, lessonIndex } from '../bin/lib/teach.ts';
 import {
   lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
   lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
-} from '../bin/lib/lesson.mjs';
+} from '../bin/lib/lesson.ts';
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');
 const NOW = '2026-10-26';

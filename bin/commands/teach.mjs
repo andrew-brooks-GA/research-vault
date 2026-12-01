@@ -20,7 +20,7 @@ import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
 import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInsideVault, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { screenName, screenText } from '../lib/screen.ts';
-import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.mjs';
+import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep sentences and longer workspace text readable after screening.

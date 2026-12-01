@@ -12,7 +12,7 @@ import { recordVerdict } from '../bin/lib/gate.ts';
 import { lessonIndex, serveFile, navHtml, extractCites, MENTION_RE, exportWorkspace } from '../bin/lib/teach.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { createHash } from 'node:crypto';
-import { CONNECT_LEAD } from '../bin/lib/lesson.mjs';
+import { CONNECT_LEAD } from '../bin/lib/lesson.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');

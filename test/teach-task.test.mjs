@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { readRequirements, parseChecker, checkTask, runChecker, runSetup } from '../bin/lib/task.ts';
 import { teachIndex, progress, progressHtml, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
-import { lintWorkspace } from '../bin/lib/lesson.mjs';
+import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';

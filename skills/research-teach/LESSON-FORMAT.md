@@ -42,7 +42,7 @@ A step whose commands need a folder names the workspace folder once, in prose. T
 
 ## Shapes
 
-A lesson declares its shape with `data-shape` on the `<body>`. The frame is the same on every page: `prereq` (optional), `mission`, the shape's middle, `sources`, `followup`. Only the middle varies, and `bin/lib/lesson.mjs` reads it from one table, `SHAPES`:
+A lesson declares its shape with `data-shape` on the `<body>`. The frame is the same on every page: `prereq` (optional), `mission`, the shape's middle, `sources`, `followup`. Only the middle varies, and `bin/lib/lesson.ts` reads it from one table, `SHAPES`:
 
 | Shape | The win | Middle blocks, in order | The retrieval it must contain |
 |---|---|---|---|

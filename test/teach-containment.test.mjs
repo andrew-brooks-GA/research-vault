@@ -14,7 +14,7 @@ import { isInsideVault } from '../bin/lib/containment.ts';
 import { hasVerdict, ledgerRoot, referencedImages, taskFile } from '../bin/lib/gate.ts';
 import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';
-import { imageTarget } from '../bin/lib/lesson.mjs';
+import { imageTarget } from '../bin/lib/lesson.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import * as teach from '../bin/lib/teach.ts';
