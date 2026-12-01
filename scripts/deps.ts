@@ -521,7 +521,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', "next's answered: line, which section 4 names", 'answered:'],
   ['bin/commands/teach.ts', 'docs/REFERENCE.md', "teach attempt add's --answered flag and its all value", '--answered'],
   ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'the skill records an answer with teach attempt add --answered', '--answered'],
-  ['bin/lib/teach.ts', 'docs/REFERENCE.md', "taskSummary's answered form: the code's template and the docs' <ids> form", /answered (?:\$\{a\.answered|<ids>)/],
+  ['bin/lib/teach.ts', 'docs/REFERENCE.md', "taskSummary's answered form: the code's template and the docs' <ids> form", /answered (?:\$\{attempt\.answered|<ids>)/],
   ['bin/lib/teach.ts', 'docs/REFERENCE.md', "taskSummary's certification form: the code's template and the docs' <ok> form", /certification (?:\$\{passed\.length\}|<ok>) of /],
   ['bin/lib/teach.ts', 'docs/REFERENCE.md', "taskSummary's not reached part, also teach check's word for an unreached requirement", 'not reached'],
   ['bin/lib/task.ts', 'schema/teach.schema.json', "checkAttempt's and answeredAttempt's fields are the attempt fields the schema orders", 'unreached'],

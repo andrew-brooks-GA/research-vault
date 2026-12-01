@@ -162,16 +162,16 @@ function exportCopy(ws: string, args: Args, now: Date) {
   for (const d of ['lessons', 'reference', 'assets', 'brand']) if (mayBeInside(join(ws, d), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${d}/`);
   const st = statSync(dir, { throwIfNoEntry: false });
   if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${shownDir} exists and is not an empty directory`);
-  const r: ExportResult = exportWorkspace(ws, { vaultPath, entries: buildManifest(vaultPath, now).entries, skipUngated: args['skip-ungated'] === true, now });
-  if (r.lines.length) out(r.lines.join('\n'));
-  if (r.code) {
-    if (r.error) process.stderr.write(r.error + '\n');
-    return r.code;
+  const exported: ExportResult = exportWorkspace(ws, { vaultPath, entries: buildManifest(vaultPath, now).entries, skipUngated: args['skip-ungated'] === true, now });
+  if (exported.lines.length) out(exported.lines.join('\n'));
+  if (exported.code) {
+    if (exported.error) process.stderr.write(exported.error + '\n');
+    return exported.code;
   }
-  try { writeExport(dir, r.files); } catch (e) {
+  try { writeExport(dir, exported.files); } catch (e) {
     return refuse(`cannot write under ${shownDir} (${readError(e)}); removed what this run wrote`);
   }
-  out(`wrote ${r.files.size} files to ${shownDir}`);
+  out(`wrote ${exported.files.size} files to ${shownDir}`);
   return 0;
 }
 
@@ -285,9 +285,9 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const run = open.state?.tasks.includes(lessonNumber) ? open.state : null;
   if (run && !run.hints && args.hints === true) return refuse(`hints are held back in certification run ${run.id}`);
   if (lesson && !run) assertInsideWorkspaceFolder(ws, join(ws, 'attempts'));
-  const c: CheckedTask = await checkWithAnnouncement(ws, lessonNumber);
-  if ('problem' in c) return refuse(screenProblem(c.problem));
-  const { requirements, parsed } = c;
+  const checked: CheckedTask = await checkWithAnnouncement(ws, lessonNumber);
+  if ('problem' in checked) return refuse(screenProblem(checked.problem));
+  const { requirements, parsed } = checked;
   // The attempt is written before the report, so a write that fails leaves nothing on stdout.
   if (lesson && !run) {
     const task = checkAttempt(requirements, parsed);
@@ -330,19 +330,19 @@ function candidates(ws: string, args: Args, now: Date) {
     const p = join(vaultPath, folder, `${id}.md`);
     return entryPaths.has(p) && existsSync(p) ? readFileSync(p, 'utf8') : '';
   };
-  const r = pathCandidates({
+  const matches = pathCandidates({
     lines: readPath(ws) ?? [], floor: missionFloor(ws), topics, manifest, readBody, aliases: schema.taxonomy.topic_aliases,
     cites: [...idx.lessons.flatMap((l: typeof idx.lessons[number]) => l.cites), ...idx.reference.flatMap((d: typeof idx.reference[number]) => d.cites)],
   });
   // Each value from an entry passes screenText (S-11): one line each, no hidden characters.
   const entry = (c: Candidate, reasons: Candidate['reasons'] | null = c.reasons) => `  ${screenText(c.id)} [${screenText(c.type)}] ${screenText(c.title)}${reasons?.length ? ` | ${reasons.join(', ')}` : ''} | ${c.queries.map((q: string) => screenText(q)).join('; ')}`;
   const lessons = idx.lessons.filter((l: typeof idx.lessons[number]) => l.cites.length).map((l: typeof idx.lessons[number]) => l.number);
-  const lines = [`candidates for ${displayPath(ws)} | topics: ${r.poolTopics.map(([t, n]: Candidates['poolTopics'][number]) => `${screenText(t)} ${n}`).join(', ')} | pool ${r.pool} | cited ${r.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
-  if (!r.groups.length && !r.noLine.length && !r.uncovered.length) lines.push('candidates: none');
-  for (const g of r.groups) lines.push(pathLineText(g.line), ...g.candidates.map((c: Candidates['groups'][number]['candidates'][number]) => entry(c)));
-  if (r.noLine.length) lines.push('no line', ...r.noLine.map((c: Candidates['noLine'][number]) => entry(c)));
-  for (const u of r.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h: Candidates['uncovered'][number]['hits'][number]) => entry(h, null)) : ['  (no entry)']));
-  if (!r.uncovered.length) lines.push('terms with no line: none');
+  const lines = [`candidates for ${displayPath(ws)} | topics: ${matches.poolTopics.map(([t, n]: Candidates['poolTopics'][number]) => `${screenText(t)} ${n}`).join(', ')} | pool ${matches.pool} | cited ${matches.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
+  if (!matches.groups.length && !matches.noLine.length && !matches.uncovered.length) lines.push('candidates: none');
+  for (const g of matches.groups) lines.push(pathLineText(g.line), ...g.candidates.map((c: Candidates['groups'][number]['candidates'][number]) => entry(c)));
+  if (matches.noLine.length) lines.push('no line', ...matches.noLine.map((c: Candidates['noLine'][number]) => entry(c)));
+  for (const u of matches.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h: Candidates['uncovered'][number]['hits'][number]) => entry(h, null)) : ['  (no entry)']));
+  if (!matches.uncovered.length) lines.push('terms with no line: none');
   out(lines.join('\n'));
   return 0;
 }
@@ -365,10 +365,10 @@ function edges(ws: string) {
     }
   }
   const groups = pathEdges({ lines: path, uses });
-  const n = groups.reduce((s: number, g: typeof groups[number]) => s + g.proposals.length, 0);
+  const proposalCount = groups.reduce((s: number, g: typeof groups[number]) => s + g.proposals.length, 0);
   const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lesson.slice(0, 4))] : []);
-  const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${n}`];
-  if (!n) lines.push('edges: none');
+  const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${proposalCount}`];
+  if (!proposalCount) lines.push('edges: none');
   for (const g of groups) lines.push(pathLineText(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
   out(lines.join('\n'));
   return 0;
@@ -527,8 +527,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
         r.records.every((id: unknown) => typeof id === 'string'))) throw new Error('run: expected validated task requirements');
       task = answeredAttempt(requirements, csvList(answered));
     }
-    const r = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now }, teachSchema);
-    out(`recorded ${r.id}: ${task ? taskSummary(task) : r.result ?? `${r.score}/${r.total}`}`);
+    const attempt = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now }, teachSchema);
+    out(`recorded ${attempt.id}: ${task ? taskSummary(task) : attempt.result ?? `${attempt.score}/${attempt.total}`}`);
     return 0;
   }
   // Spec 48 D4: the results file of an exported copy; reject an oversized file before parsing.

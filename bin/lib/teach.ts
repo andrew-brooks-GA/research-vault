@@ -391,9 +391,9 @@ const sameList = (xs: readonly unknown[], ys: unknown) => Array.isArray(ys) && y
 // The storage key and `workspace` field of an exported copy: the workspace directory's name through slugify.
 export const workspaceKey = (workspaceDir: string): string => slugify(basename(resolve(workspaceDir)), { hashEmpty: false });
 
-function attemptProblems(workspaceDir: string, a: unknown, now: Date, checked: ImportAttempt[]) {
-  if (!keysAre(a, ['lesson', 'answers', 'at', 'total', 'wrong'])) return ['keys must be exactly lesson, answers, at, total, wrong'];
-  const { lesson, answers, at, total, wrong } = a;
+function attemptProblems(workspaceDir: string, attempt: unknown, now: Date, checked: ImportAttempt[]) {
+  if (!keysAre(attempt, ['lesson', 'answers', 'at', 'total', 'wrong'])) return ['keys must be exactly lesson, answers, at, total, wrong'];
+  const { lesson, answers, at, total, wrong } = attempt;
   const out = [];
   const lessonId = typeof lesson === 'string' && LESSON_ID_RE.test(lesson);
   if (!lessonId) out.push(`lesson ${show(lesson)} is not a lesson id`);
@@ -445,18 +445,18 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
   const dir = join(workspaceDir, 'attempts');
   assertInsideWorkspaceFolder(workspaceDir, dir);
   const planned = new Set<string>();
-  const plan = checked.map((a) => {
-    const base = attemptId(new Date(a.at), a.lesson.slice(0, 4), () => false);
+  const plan = checked.map((attempt) => {
+    const base = attemptId(new Date(attempt.at), attempt.lesson.slice(0, 4), () => false);
     if (planned.has(base) || recordedImportAttempt(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
     let items: QuizItem[] = [];
-    try { ({ items } = readQuiz(workspaceDir, a.lesson)); } catch { items = []; } // no quiz that parses: now -/0
-    const g = items.length && fits(items, a.answers) ? gradeQuiz(items, a.answers) : null;
-    if (!g || g.total !== a.total || !sameList(g.wrong, a.wrong)) {
-      const was = typeof a.total === 'number' && Number.isInteger(a.total) && Array.isArray(a.wrong) ? a.total - a.wrong.length : null;
-      return { changed: true, line: `changed ${a.lesson}: browser ${show(was)}/${show(a.total)}, now ${g ? g.total - g.wrong.length : '-'}/${items.length}` };
+    try { ({ items } = readQuiz(workspaceDir, attempt.lesson)); } catch { items = []; } // no quiz that parses: now -/0
+    const regrade = items.length && fits(items, attempt.answers) ? gradeQuiz(items, attempt.answers) : null;
+    if (!regrade || regrade.total !== attempt.total || !sameList(regrade.wrong, attempt.wrong)) {
+      const was = typeof attempt.total === 'number' && Number.isInteger(attempt.total) && Array.isArray(attempt.wrong) ? attempt.total - attempt.wrong.length : null;
+      return { changed: true, line: `changed ${attempt.lesson}: browser ${show(was)}/${show(attempt.total)}, now ${regrade ? regrade.total - regrade.wrong.length : '-'}/${items.length}` };
     }
     planned.add(base);
-    return { a };
+    return { a: attempt };
   });
   const lines = plan.map(({ a, line }) => {
     if (!a) return line;
@@ -513,11 +513,11 @@ export function fixRecordFrontmatters(workspaceDir: string, files: readonly stri
 }
 
 function missionCriteria(workspaceDir: string) {
-  const p = join(workspaceDir, 'MISSION.md');
-  if (!isInside(workspaceDir, p) || !existsSync(p)) return [];
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return [];
   const out = [];
   let inSection = false;
-  for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+success looks like\b/i.test(line); continue; }
     const m = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
     if (m) {
@@ -541,12 +541,12 @@ const PREFS: Preference[] = [
 ];
 
 export function missionPrefs(workspaceDir: string): MissionPrefs {
-  const p = join(workspaceDir, 'MISSION.md');
+  const missionFile = join(workspaceDir, 'MISSION.md');
   const seen = new Set<PreferenceName>();
   const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
   const invalid: string[] = [];
   let inSection = false;
-  (isInside(workspaceDir, p) && existsSync(p) ? readFileSync(p, 'utf8').split(/\r?\n/) : []).forEach((line, i) => {
+  (isInside(workspaceDir, missionFile) && existsSync(missionFile) ? readFileSync(missionFile, 'utf8').split(/\r?\n/) : []).forEach((line, lineIndex) => {
     if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+constraints\b/i.test(line); return; }
     const text = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line)?.[1];
     if (!text) return;
@@ -556,8 +556,8 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
     if (!pref) return;
     const [name, label, read, forms] = pref;
     const value = text.startsWith(`${label}:`) ? read(text.slice(label.length + 1).trim()) : undefined;
-    if (seen.has(name)) invalid.push(`line ${i + 1}: a second ${label}: bullet is not read`);
-    else if (value === undefined) invalid.push(`line ${i + 1}: ${show(text)} is not ${forms}`);
+    if (seen.has(name)) invalid.push(`line ${lineIndex + 1}: a second ${label}: bullet is not read`);
+    else if (value === undefined) invalid.push(`line ${lineIndex + 1}: ${show(text)} is not ${forms}`);
     else got[name] = value;
     seen.add(name);
   });
@@ -575,10 +575,10 @@ function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
   const dir = join(ws, folder);
   if (!isInside(ws, dir)) return [];
   const rows = [];
-  for (const f of mdFiles(dir)) {
-    const id = f.slice(0, -3);
+  for (const filename of mdFiles(dir)) {
+    const id = filename.slice(0, -3);
     if (nameRe && !nameRe.test(id)) continue;
-    const file = join(dir, f);
+    const file = join(dir, filename);
     if (!isInside(ws, file)) continue;
     try {
       const row = { id, ...parseFrontmatter(readFileSync(file, 'utf8')).data };
@@ -590,14 +590,14 @@ function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
 }
 
 // Chronological attempt order: the base id, then the collision suffix as a number (none = 1).
-export function attemptOrder(a: unknown, b: unknown): number {
+export function attemptOrder(leftId: unknown, rightId: unknown): number {
   const key = (id: unknown): [string, number] => {
     const m = /^(.*-\d{4})(?:-(\d+))?$/.exec(`${id}`);
     const base = m?.[1];
     if (!m || base === undefined) throw new Error('attemptOrder: expected an id with a four-digit lesson number');
     return [base, Number(m[2] ?? 1)];
   };
-  const [ab, an] = key(a), [bb, bn] = key(b);
+  const [ab, an] = key(leftId), [bb, bn] = key(rightId);
   return ab < bb ? -1 : ab > bb ? 1 : an - bn;
 }
 
@@ -610,10 +610,10 @@ export function previousTaskAttempt(ws: string, lesson: unknown): (StoredRow & T
 // Issue 79 D5, D6: an attempt with a `tested` list is a task attempt, and every view prints it as this text.
 const listOf = (a: Frontmatter, k: string): unknown[] => (Array.isArray(a[k]) ? a[k] : []);
 export const isTaskAttempt = (a: Frontmatter): a is TaskAttempt => Array.isArray(a.tested);
-export function taskSummary(a: Frontmatter): string {
-  if (Array.isArray(a.answered)) return `answered ${a.answered.join(', ')}`;
-  const passed = listOf(a, 'passed'), failed = listOf(a, 'failed'), unreached = listOf(a, 'unreached');
-  if (a.certification) return `certification ${passed.length} of ${passed.length + failed.length + unreached.length}`;
+export function taskSummary(attempt: Frontmatter): string {
+  if (Array.isArray(attempt.answered)) return `answered ${attempt.answered.join(', ')}`;
+  const passed = listOf(attempt, 'passed'), failed = listOf(attempt, 'failed'), unreached = listOf(attempt, 'unreached');
+  if (attempt.certification) return `certification ${passed.length} of ${passed.length + failed.length + unreached.length}`;
   const lists: [string, unknown[]][] = [['ok', passed], ['failed', failed], ['not reached', unreached]];
   return lists.filter(([, l]) => l.length).map(([w, l]) => `${w} ${l.join(', ')}`).join('; ');
 }
@@ -660,27 +660,27 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   // Issue 79 D2: review-due only when the mission asks for reminders, every N days.
   const prefs = missionPrefs(workspaceDir);
   const cutoff = prefs.reminders ? isoDate(new Date(now.getTime() - prefs.reminders * DAY_MS)) : null;
-  const records = parsedRows(workspaceDir, 'learning-records').map((r): IndexedRecord => {
-    const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(r.id);
+  const records = parsedRows(workspaceDir, 'learning-records').map((record): IndexedRecord => {
+    const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(record.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.
     const testedIn = (lesson: unknown) => {
       const key = typeof lesson === 'symbol' ? lesson : `${lesson}`;
-      return typeof key === 'string' && tests.get(key)?.includes(r.id);
+      return typeof key === 'string' && tests.get(key)?.includes(record.id);
     };
-    const last = attempts.filter((a) => (isTaskAttempt(a) ? a.tested.includes(r.id) : wrongIn(a) || testedIn(a.lesson))).at(-1);
+    const last = attempts.filter((a) => (isTaskAttempt(a) ? a.tested.includes(record.id) : wrongIn(a) || testedIn(a.lesson))).at(-1);
     const wrong = last?.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
     const lastAttempt: IndexedRecord['lastAttempt'] = last
       ? { id: last.id, date: last.date, score: Number(last.total) - Number(length ?? 0), total: last.total, wrongHere: wrongIn(last),
         kind: Array.isArray(last.answered) ? 'answered' : isTaskAttempt(last) ? 'task' : 'quiz' }
       : null;
-    const active = r.status === 'active';
+    const active = record.status === 'active';
     return {
-      ...r,
-      evidence: (typeof r.id === 'string' ? backlinkMap.get(r.id) : undefined) ?? [],
+      ...record,
+      evidence: (typeof record.id === 'string' ? backlinkMap.get(record.id) : undefined) ?? [],
       lastAttempt,
       // Due when written before the spacing cutoff and not attempted since that cutoff.
-      reviewDue: cutoff !== null && active && String(r.date) < cutoff && !(lastAttempt && String(lastAttempt.date) >= cutoff),
+      reviewDue: cutoff !== null && active && String(record.date) < cutoff && !(lastAttempt && String(lastAttempt.date) >= cutoff),
       reviewFailed: active && lastAttempt?.wrongHere === true,
       answered: active && lastAttempt?.kind === 'answered',
     };
@@ -759,26 +759,26 @@ const itemNumber = (i: unknown) => {
 };
 
 // S-18: every workspace value goes through screenText, uncut, as progressHtml escapes it: none can add a line or hide text.
-export function progressText(p: ProgressView<ScoreView>): string {
+export function progressText(view: ProgressView<ScoreView>): string {
   const s = (v: unknown) => screenText(v, Infinity);
   const lines = ['| lesson | attempts | first | latest | best |', '|---|---|---|---|---|'];
-  for (const l of p.lessons) lines.push(`| ${s(l.id)} | ${l.attempts.length} | ${s(fmtCell(l, l.first))} | ${s(fmtCell(l, l.latest))} | ${s(fmtCell(l, l.best))} |`);
-  lines.push('', `attempts: ${p.attempts}`, `records: ${p.records.active} active (${s(Object.entries(p.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')) || 'none'})`,
-    ...(p.reviewDue ? [`review-due: ${s(p.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${s(p.reviewFailed.join(', ')) || 'none'}`);
+  for (const l of view.lessons) lines.push(`| ${s(l.id)} | ${l.attempts.length} | ${s(fmtCell(l, l.first))} | ${s(fmtCell(l, l.latest))} | ${s(fmtCell(l, l.best))} |`);
+  lines.push('', `attempts: ${view.attempts}`, `records: ${view.records.active} active (${s(Object.entries(view.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')) || 'none'})`,
+    ...(view.reviewDue ? [`review-due: ${s(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${s(view.reviewFailed.join(', ')) || 'none'}`);
   return lines.join('\n') + '\n';
 }
 
-export function progressHtml(p: ProgressView<TimelineAttempt>): string {
+export function progressHtml(view: ProgressView<TimelineAttempt>): string {
   const cell = (l: { kind?: 'task' | undefined }, a: ScoreView | null | undefined) => (a ? `<td><b>${escapeHtml(String(scoreOf(a)))}</b> <small>${escapeHtml(String(a.date))}</small></td>` : l.kind === 'task' ? '<td></td>' : '<td>none</td>');
-  const rows = p.lessons.map((l) => `<tr><td><a href="/lessons/${escapeHtml(String(l.id))}.html">${escapeHtml(String(l.title))}</a></td><td>${l.attempts.length}</td>${cell(l, l.first)}${cell(l, l.latest)}${cell(l, l.best)}</tr>`).join('');
-  const timeline = p.lessons.flatMap((l) => l.attempts.map((a) => ({ ...a, lesson: l.title, lid: l.id })))
+  const rows = view.lessons.map((l) => `<tr><td><a href="/lessons/${escapeHtml(String(l.id))}.html">${escapeHtml(String(l.title))}</a></td><td>${l.attempts.length}</td>${cell(l, l.first)}${cell(l, l.latest)}${cell(l, l.best)}</tr>`).join('');
+  const timeline = view.lessons.flatMap((l) => l.attempts.map((a) => ({ ...a, lesson: l.title, lid: l.id })))
     .sort((a, b) => timelineOrder(a.id, b.id))
     .map((a) => `<li><small>${escapeHtml(String(a.date))}</small> <a href="/lessons/${escapeHtml(String(a.lid))}.html">${escapeHtml(String(a.lesson))}</a>: <b>${escapeHtml(String(scoreOf(a)))}</b>${a.summary === undefined && a.wrong.length && !a.result ? ` <small>(missed item${a.wrong.length > 1 ? 's' : ''} ${escapeHtml(String(a.wrong.map(itemNumber).join(', ')))})</small>` : ''}</li>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}<h1>Progress</h1>
 <section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>${rows}</tbody></table>
-<p>${p.attempts} attempt${p.attempts === 1 ? '' : 's'}; ${p.records.active} active learning record${p.records.active === 1 ? '' : 's'}${Object.keys(p.records.byKind).length ? ` (${escapeHtml(String(Object.entries(p.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')))})` : ''}.${p.reviewDue ? ` Review due: ${escapeHtml(String(p.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(p.reviewFailed.join(', ') || 'none'))}.</p></section>
+<p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')))})` : ''}.${view.reviewDue ? ` Review due: ${escapeHtml(String(view.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
 <section data-block="timeline"><ol class="timeline">${timeline || '<li>No attempts yet.</li>'}</ol></section>
 </body></html>
 `;
@@ -855,21 +855,21 @@ export function readmeDraft(ws: string): string {
 // character (a browser drops a leading one, so \x01javascript: would run); any other stays text.
 const INLINE_RE = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)/g;
 const linkable = (href: string) => !/[\x00-\x1f\x7f]/.test(href) && (/^https?:/i.test(href) || !/^[a-z][a-z0-9+.-]*:/i.test(href));
-function mdInline(s: string): string {
-  let out = '', i = 0;
-  for (const m of s.matchAll(INLINE_RE)) {
-    const { index } = m;
-    const [match, code, text, href] = m;
+function mdInline(source: string): string {
+  let out = '', offset = 0;
+  for (const inlineMatch of source.matchAll(INLINE_RE)) {
+    const { index } = inlineMatch;
+    const [match, code, text, href] = inlineMatch;
     if (index === undefined || match === undefined) throw new Error('mdInline: expected a match and its index');
-    out += escapeHtml(s.slice(i, index));
+    out += escapeHtml(source.slice(offset, index));
     if (code !== undefined) out += `<code>${escapeHtml(code)}</code>`;
     else {
       if (href === undefined || text === undefined) throw new Error('mdInline: expected link text and href');
       out += linkable(href) ? `<a href="${escapeHtml(href)}">${mdInline(text)}</a>` : escapeHtml(match);
     }
-    i = index + match.length;
+    offset = index + match.length;
   }
-  return out + escapeHtml(s.slice(i));
+  return out + escapeHtml(source.slice(offset));
 }
 const FENCE_RE = /^\s*```/;
 const ITEM_RE = /^\s*-\s/;
@@ -878,25 +878,25 @@ export function markdownHtml(md: string): string {
   const lines = md.split(/\r?\n/);
   const out = [];
   let para: string[] = [];
-  for (let i = 0, line; (line = lines[i]) !== undefined; i++) {
-    const h = HEADING_RE.exec(line);
-    const table = /^\s*\|/.test(line) && TABLE_SEP_RE.test(lines[i + 1] ?? '');
-    if (line.trim() && !FENCE_RE.test(line) && !h && !ITEM_RE.test(line) && !table) { para.push(line.trim()); continue; }
+  for (let lineIndex = 0, line; (line = lines[lineIndex]) !== undefined; lineIndex++) {
+    const headingMatch = HEADING_RE.exec(line);
+    const table = /^\s*\|/.test(line) && TABLE_SEP_RE.test(lines[lineIndex + 1] ?? '');
+    if (line.trim() && !FENCE_RE.test(line) && !headingMatch && !ITEM_RE.test(line) && !table) { para.push(line.trim()); continue; }
     if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
     para = [];
     const run = (re: RegExp) => {
       const r = [];
-      for (let row; (row = lines[i]) !== undefined && re.test(row); i++) r.push(row);
-      i--;
+      for (let row; (row = lines[lineIndex]) !== undefined && re.test(row); lineIndex++) r.push(row);
+      lineIndex--;
       return r;
     };
     if (FENCE_RE.test(line)) {
       const body = [];
-      for (let row; (row = lines[++i]) !== undefined && !FENCE_RE.test(row);) body.push(row);
+      for (let row; (row = lines[++lineIndex]) !== undefined && !FENCE_RE.test(row);) body.push(row);
       out.push(`<pre><code>${escapeHtml(body.join('\n'))}</code></pre>`);
-    } else if (h) {
+    } else if (headingMatch) {
       const marks = /^#+/.exec(line)?.[0];
-      const [, heading] = h;
+      const [, heading] = headingMatch;
       if (marks === undefined || heading === undefined) throw new Error('markdownHtml: expected heading marks and text');
       out.push(`<h${marks.length}>${mdInline(heading)}</h${marks.length}>`);
     } else if (ITEM_RE.test(line)) {
@@ -942,16 +942,16 @@ export function withDividers(index: DividedIndex, brand: Brand): DividedIndex {
   return { ...index, pages };
 }
 const indexItem = (e: PageRow & { shape?: string | null }) => `<li><a href="${escapeHtml(e.path)}">${escapeHtml(e.title)}</a>${e.shape ? ` <span class="lesson-shape">${escapeHtml(e.shape)}</span>` : ''} <small>${escapeHtml(e.id)}</small></li>`;
-// D2: divider k's page over withDividers' index, or null when there is none: the bar, the image, the group's title, its lessons.
-export function dividerHtml(index: DividedIndex, k: number, brand: Brand): string | null {
-  const r = index.pages && lessonRuns(index.lessons).filter((x): x is LessonRun & { project: string } => x.project !== null)[k - 1];
-  if (!r) return null;
+// D2: divider dividerNumber's page over withDividers' index, or null when there is none: the bar, the image, the group's title, its lessons.
+export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: Brand): string | null {
+  const run = index.pages && lessonRuns(index.lessons).filter((x): x is LessonRun & { project: string } => x.project !== null)[dividerNumber - 1];
+  if (!run) return null;
   if (!brand?.dividers) throw new Error('dividerHtml: expected brand dividers for a divider page');
-  const title = escapeHtml(r.project);
+  const title = escapeHtml(run.project);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/assets/lesson.css"></head>
-<body>${navHtml(index, `divider-${k}`)}<figure class="brand-divider"><img src="${escapeHtml(brandUrl(brand.dividers.image))}" alt="${escapeHtml(brand.dividers.alt ?? '')}"></figure><h1>${title}</h1>
-<section data-block="index"><ol class="lesson-index">${r.lessons.map(indexItem).join('')}</ol></section>
+<body>${navHtml(index, `divider-${dividerNumber}`)}<figure class="brand-divider"><img src="${escapeHtml(brandUrl(brand.dividers.image))}" alt="${escapeHtml(brand.dividers.alt ?? '')}"></figure><h1>${title}</h1>
+<section data-block="index"><ol class="lesson-index">${run.lessons.map(indexItem).join('')}</ol></section>
 </body></html>
 `;
 }
@@ -959,8 +959,8 @@ export function dividerHtml(index: DividedIndex, k: number, brand: Brand): strin
 export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws) }: IndexOptions = {}): string {
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
-  let k = 0;
-  const heading = (p: string) => (index.pages ? `<h2><a href="/dividers/${++k}.html">${escapeHtml(p)}</a></h2>` : `<h2>${escapeHtml(p)}</h2>`);
+  let dividerNumber = 0;
+  const heading = (p: string) => (index.pages ? `<h2><a href="/dividers/${++dividerNumber}.html">${escapeHtml(p)}</a></h2>` : `<h2>${escapeHtml(p)}</h2>`);
   const lessonHtml = lessonRuns(lessons).map((r) => `${r.project ? heading(r.project) : ''}<ol class="lesson-index">${r.lessons.map(indexItem).join('')}</ol>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
@@ -1098,12 +1098,12 @@ const NBSP = /&nbsp;|&#160;|&#x0*a0;/gi;
 // Only the last element whose data-block is sources, and only when it closes (matched by depth, as parseBlocks does);
 // an earlier one, or an unclosed one, is checked like any other text.
 function withoutSources(html: string) {
-  const m = [...html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>/gi)].at(-1);
-  if (!m) return html;
-  const [match] = m;
-  if (m.index === undefined || match === undefined) throw new Error('withoutSources: expected a sources tag and its index');
-  const start = m.index + match.length;
-  const re = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'gi');
+  const sourcesTag = [...html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>/gi)].at(-1);
+  if (!sourcesTag) return html;
+  const [match] = sourcesTag;
+  if (sourcesTag.index === undefined || match === undefined) throw new Error('withoutSources: expected a sources tag and its index');
+  const start = sourcesTag.index + match.length;
+  const re = new RegExp(`<(/?)${sourcesTag[1]}\\b[^>]*>`, 'gi');
   re.lastIndex = start;
   for (let depth = 1, t; (t = re.exec(html));) if ((depth += t[1] ? -1 : 1) === 0) return html.slice(0, start) + ' ' + html.slice(t.index);
   return html;
@@ -1371,11 +1371,11 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     if (req.method !== 'GET') return send(req, res, 405, 'method not allowed\n');
     const url = req.url;
     if (url === undefined) throw new Error('openLabs: expected the HTTP request URL');
-    const q = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
-    const ts = q.getAll('t');
+    const query = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
+    const ts = query.getAll('t');
     if (ts.length !== 1 || !same(ts[0], openToken)) return send(req, res, 403, 'forbidden\n');
     session ??= randomBytes(32).toString('hex');
-    const next = q.get('next') ?? '';
+    const next = query.get('next') ?? '';
     const [, termPage, lesson] = /^(\/term)?\/lessons\/([^/]+)\.html$/.exec(next) ?? [];
     res.writeHead(303, {
       Location: lesson && LESSON_ID_RE.test(lesson) && (terminal || !termPage) ? next : '/',
@@ -1488,15 +1488,15 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     }
     if (path === '/progress') return send(req, res, 200, branded(progressHtml(progress(ws, { now: clock() }))), 'text/html; charset=utf-8');
     if (path === '/progress.json') return send(req, res, 200, JSON.stringify(progress(ws, { now: clock() })), 'application/json');
-    const k = /^\/dividers\/([1-9]\d*)\.html$/.exec(path)?.[1];
-    const d = k && divided();
-    const divider = d && dividerHtml(d.index, Number(k), d.brand);
+    const dividerNumber = /^\/dividers\/([1-9]\d*)\.html$/.exec(path)?.[1];
+    const brandedIndex = dividerNumber && divided();
+    const divider = brandedIndex && dividerHtml(brandedIndex.index, Number(dividerNumber), brandedIndex.brand);
     if (divider) return send(req, res, 200, branded(divider), 'text/html; charset=utf-8');
-    const f = serveFile(ws, path, { titles, lab: labs ? (hasCookie(req, port) ? 'live' : 'open') : undefined });
-    if (f.status !== 200) return send(req, res, f.status, f.status === 400 ? 'bad request\n' : 'not found\n');
-    if (f.type === undefined) throw new Error('createServer: expected the type of a served file');
-    const body = f.body;
-    send(req, res, 200, f.type.startsWith('text/html') ? branded(body.toString('utf8')) : body, f.type); // HEAD: node:http drops the body itself
+    const served = serveFile(ws, path, { titles, lab: labs ? (hasCookie(req, port) ? 'live' : 'open') : undefined });
+    if (served.status !== 200) return send(req, res, served.status, served.status === 400 ? 'bad request\n' : 'not found\n');
+    if (served.type === undefined) throw new Error('createServer: expected the type of a served file');
+    const body = served.body;
+    send(req, res, 200, served.type.startsWith('text/html') ? branded(body.toString('utf8')) : body, served.type); // HEAD: node:http drops the body itself
   });
   return { server, stopLabs: runner?.stopAll, killLabs: runner?.killAll, stopShell: term?.stopShell, killShell: term?.killShell };
 }
