@@ -1150,3 +1150,216 @@ test('cast lint checks a replay after an apostrophe in an unquoted attribute', (
   assert.deepEqual(lint(),
     [{ code: 'LESSON_CAST_MISSING', file: rel, message: 'replay 1: data-cast ../assets/missing.cast is no file under assets/ that teach serve returns', warning: false }]);
 });
+
+test('parseLesson keeps the empty value of a quoted href', () => {
+  assert.deepEqual(parseLesson('<a href=""></a><a href=unquoted></a>').links, ['']);
+});
+
+test('a glossary link strips the query before reading the fragment', (t) => {
+  const { html, save, lint } = editLesson(t, 'reference/good.html');
+  save(html + '<a href="../GLOSSARY.md#term?v=1">Glossary</a>');
+  assert.deepEqual(lint(), []);
+});
+
+test('lessonUses omits a string why from prose', () => {
+  const html = '<script data-quiz type="application/json">{"items":[{"options":[],"why":"xy"}]}</script>';
+  assert.deepEqual(lessonUses(html, ['xy', 'x y']), []);
+});
+
+test('lessonUses finds a term only in a quiz explanation list', () => {
+  const html = '<script data-quiz type="application/json">{"items":[{"q":"Which is right?","options":["42","13","49"],"why":["Use multiplication.","This adds.","This squares."]}]}</script>';
+  assert.deepEqual(lessonUses(html, ['multiplication']), ['multiplication']);
+});
+
+test('quiz lint requires every option to be non-empty text', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('["42", "13", "49"]', '["42", " ", "49"]'));
+  assert.deepEqual(codes(lint()), ['QUIZ_OPTION_COUNT']);
+  save(html.replace('["42", "13", "49"]', '["42", 13, "49"]'));
+  assert.deepEqual(codes(lint()), ['QUIZ_OPTION_COUNT']);
+});
+
+test('quiz lint rejects a correct index equal to the option count', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('"correct": 0', '"correct": 3'));
+  assert.deepEqual(codes(lint()), ['QUIZ_CORRECT_RANGE']);
+});
+
+test('missionFloor strips backticks from a known term', (t) => {
+  const dir = labWs({ 'MISSION.md': '## Known terms\n- `Function`\n' });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(missionFloor(dir).knownTerms, new Set(['function']));
+});
+
+const numericQuizWhy = (html) => html.replace(/"why": \["Seven times six is 42\."[^\n]*\]/, '"why": 1');
+
+test('lintLesson reports the quiz item whose why is a number', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(numericQuizWhy(html));
+  assert.deepEqual(lint(), [
+    { code: 'QUIZ_WHY_MISSING', file: 'lessons/0001-good.html', message: 'item 0 needs one non-empty why per option', warning: false },
+  ]);
+});
+
+test('lessonUses reads quiz prose when an item has a numeric why', () => {
+  const html = numericQuizWhy(readFileSync(join(FIX, 'lessons', '0001-good.html'), 'utf8'));
+  assert.deepEqual(lessonUses(html, ['adds six to the value', 'seven times six', 'sextuple']), ['adds six to the value']);
+});
+
+test('CLI teach lint names the quiz item with a numeric why and exits 1', { timeout: 20000 }, (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0001-good.html');
+  rmSync(join(ws, 'lessons', '0002-bad.html'));
+  rmSync(join(ws, 'learning-records', '0003-legacy-frontmatter.md'));
+  save(numericQuizWhy(html));
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'lint', '--vault', VAULT, ws], {
+    cwd: ws, encoding: 'utf8', timeout: 15000, env: testEnv({ RESEARCH_VAULT_PATH: undefined }),
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('QUIZ_WHY_MISSING')),
+    ['QUIZ_WHY_MISSING  lessons/0001-good.html: item 0 needs one non-empty why per option']);
+});
+
+test('CLI teach path edges exits 0 when a built lesson has a numeric why', { timeout: 20000 }, (t) => {
+  const { ws, html, save } = editLesson(t, 'lessons/0001-good.html');
+  save(numericQuizWhy(html));
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'path', 'edges', ws], {
+    cwd: ws, encoding: 'utf8', timeout: 15000, env: testEnv({ RESEARCH_VAULT_PATH: undefined }),
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0);
+});
+
+test('lintLesson reports a complete block with the withheld mark only inside an attribute', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  save(html.replace('<pre><code>$ fxctl <mark aria-label="withheld">____</mark> 7</code></pre>',
+    `<pre><span title="<mark aria-label='withheld'>___</mark>">x</span></pre>`));
+  assert.deepEqual(lint(), [{
+    code: 'LESSON_COMPLETE_NOT_WORKED', file: 'lessons/0004-tool-fxctl.html',
+    message: 'complete block has no <pre> command with <mark aria-label="withheld">', warning: false,
+  }]);
+});
+
+test('lintStore uses an array-valued type as its folder key', (t) => {
+  const dir = labWs({
+    'learning-records/0001-own.md': '---\ntype: [learning-record]\n---\n',
+    'learning-records/0002-other.md': '---\ntype: [attempt]\n---\n',
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(lintStore(dir, ctxFor(dir)).filter((f) => f.code === 'TYPE_FOLDER'), [
+    { code: 'TYPE_FOLDER', file: 'learning-records/0002-other.md', message: 'type attempt in folder learning-records', warning: false },
+  ]);
+});
+
+test('lintStore ignores an inherited constructor folder', (t) => {
+  const dir = labWs({ 'learning-records/0001-constructor.md': '---\ntype: constructor\n---\n' });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const withInheritedFolder = { ...teachSchema, taxonomy: { ...teachSchema.taxonomy,
+    type_folder: Object.create({ constructor: 'learning-records' }),
+  } };
+  const findings = lintStore(dir, ctxFor(dir, { teachSchema: withInheritedFolder }));
+  assert.deepEqual(findings.filter((f) => f.code === 'TYPE_FOLDER').map((f) => f.file), ['learning-records/0001-constructor.md']);
+});
+
+test('lintStore reports the frontmatter parser message', (t) => {
+  const dir = labWs({ 'learning-records/0001-broken.md': '---\ntitle: Unclosed\n' });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const findings = lintStore(dir, ctxFor(dir));
+  assert.equal(findings.find((f) => f.code === 'PARSE')?.message, 'missing or malformed frontmatter');
+});
+
+test('a checked task matches the requirement text across whitespace', (t) => {
+  const dir = checkedTask();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  editTask(dir, 'evidence/0001/requirements.json', 'holds the word hello.', 'holds  the word hello.');
+  assert.deepEqual(lintFile(dir, TASK_LESSON), []);
+});
+
+test('lintLesson matches an introduced term to a mixed-case definition', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('<dfn>fx</dfn>', '<dfn>Fx</dfn>'));
+  assert.deepEqual(lint(), []);
+});
+
+test('a checker assignment with a file redirect warns even without a command word', (t) => {
+  const dir = checkedTask();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'evidence', '0001', 'check.sh'), 'DEST=>out\n');
+  assert.deepEqual(lintFile(dir, TASK_LESSON), [
+    { code: 'WARN_TASK_CHECK_MUTATES', file: TASK_LESSON, message: 'check.sh line 1: >', warning: true },
+  ]);
+});
+
+test('a README evidence link keeps its target before the query and fragment', (t) => {
+  const dir = labWs({
+    'README.md': '[Plan](evidence?v=1#top)\n',
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(lintWorkspace(dir, ctxFor(dir)).filter((f) => f.code === 'WARN_README_EVIDENCE_LINK'), [
+    { code: 'WARN_README_EVIDENCE_LINK', file: 'README.md', message: 'links evidence?v=1#top, which is under evidence/ and for the author', warning: true },
+  ]);
+});
+
+test('README section names match case-insensitively', (t) => {
+  const dir = labWs({
+    'README.md': '## what this is for\n## Before you start\n## How to take it\n## Lesson map\n## Labs\n',
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(lintWorkspace(dir, ctxFor(dir)), []);
+});
+
+test('SVG overflow uses the numeric prefix of a label position', (t) => {
+  const dir = labWs({
+    'reference/figure.html': '<figure><svg viewBox="0 0 20 30" role="img" aria-label="A figure">' +
+      '<text x="10px" y="10" font-size="14" fill="currentColor">ab</text></svg></figure>',
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(lintFile(dir, 'reference/figure.html').filter((f) => f.code === 'WARN_FIGURE_TEXT_OVERFLOW'), [
+    { code: 'WARN_FIGURE_TEXT_OVERFLOW', file: 'reference/figure.html', warning: true,
+      message: 'figure 1: 1 label(s) estimated wider than the shape holding them ("ab"); widen the box, shorten the label or break the line' },
+  ]);
+});
+
+test('an uncovered term hit keeps its manifest type and non-null title', () => {
+  const result = pathCandidates({
+    lines: [], floor: { knownTerms: null, newTerms: new Set(['odd']) }, cites: [], topics: ['fx'],
+    manifest: { entries: [{ id: 'a', type: false, title: 0, topics: ['fx'], summary: 'odd' }], edges: [] },
+  });
+  assert.deepEqual(result.uncovered, [
+    { term: 'odd', hits: [{ id: 'a', type: false, title: 0, queries: ['search --topic fx --text "odd"'] }] },
+  ]);
+});
+
+test('pathCandidates expands topic aliases in the pool', () => {
+  const result = pathCandidates({
+    lines: [], floor: { knownTerms: null, newTerms: null }, cites: [], topics: ['short'],
+    aliases: { short: 'canonical' },
+    manifest: { entries: [{ id: 'a', topics: ['short'] }], edges: [] },
+  });
+  assert.deepEqual(result.poolTopics, [['canonical', 1]]);
+});
+
+test('pathCandidates uses the first pool topic for a term query', () => {
+  const result = pathCandidates({
+    lines: [], floor: { knownTerms: null, newTerms: new Set(['needle']) }, cites: [], topics: ['alpha', 'beta'],
+    manifest: { entries: [{ id: 'a', title: 'Needle', topics: ['beta', 'alpha'] }], edges: [] },
+  });
+  assert.deepEqual(result.uncovered[0].hits[0].queries, ['search --topic alpha --text "needle"']);
+});
+
+test('pathCandidates keeps all pool topics for an entry', () => {
+  const result = pathCandidates({
+    lines: [], floor: { knownTerms: null, newTerms: null }, cites: [], topics: ['alpha', 'beta'],
+    manifest: { entries: [{ id: 'a', topics: ['alpha', 'beta'] }], edges: [] },
+  });
+  assert.deepEqual(result.noLine[0].queries, ['search --topic alpha', 'search --topic beta']);
+});
+
+test('pathCandidates merges uncited and linked reasons for an entry', () => {
+  const result = pathCandidates({
+    lines: [], floor: { knownTerms: null, newTerms: null }, cites: ['source'], topics: ['alpha'],
+    manifest: { entries: [{ id: 'source', topics: [] }, { id: 'note', type: 'note', topics: ['alpha'] }],
+      edges: [{ from: 'note', rel: 'sources', to: 'source' }] },
+  });
+  assert.deepEqual(result.noLine[0].reasons, ['uncited', 'linked']);
+});

@@ -50,13 +50,18 @@ const textOf = (s) => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 export const TIME_WORDS = ['currently', 'recently', 'nowadays', 'at the moment', 'as of now', 'as of today'];
 const listDir = (dir, ext) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(ext)).sort() : []);
 
+function captured(value, where) {
+  if (value === undefined) throw new Error(`${where}: expected a capture`);
+  return value;
+}
+
 export function parseLesson(html) {
   const blocks = parseBlocks(html);
   return {
     blocks,
     quiz: parseQuiz(blocks.get('quiz')?.html ?? html),
     cites: extractCites(html),
-    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m) => m[2]),
+    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m) => captured(m[2], 'parseLesson')),
   };
 }
 
@@ -65,13 +70,16 @@ const slug = (s) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').re
 
 function linkResolves(ws, fromDir, href) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href === '') return true;
-  const [pathPart, frag] = href.split('?')[0].split('#');
+  const [url] = href.split('?');
+  if (url === undefined) throw new Error('linkResolves: expected the URL before the query');
+  const [pathPart, frag] = url.split('#');
+  if (pathPart === undefined) throw new Error('linkResolves: expected the path before the fragment');
   const target = resolve(fromDir, pathPart);
   if (target === join(ws, 'GLOSSARY.md')) {
     if (!existsSync(target)) return false;
     if (!frag) return true;
     const text = readFileSync(target, 'utf8');
-    return [...text.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].some((m) => slug(m[1]) === frag) ||
+    return [...text.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].some((m) => slug(captured(m[1], 'linkResolves')) === frag) ||
       new RegExp(`\\bid\\s*=\\s*["']${escapeRegExp(frag)}["']`).test(text);
   }
   const parent = dirname(target);
@@ -79,17 +87,24 @@ function linkResolves(ws, fromDir, href) {
   return existsSync(target);
 }
 
+function hasQuizOptions(item) {
+  return isRecord(item) && Array.isArray(item.options);
+}
+
 function quizFindings(quiz, cls, ws, add) {
-  if (quiz.error) { add('QUIZ_JSON_INVALID', quiz.error); return; }
+  if (quiz.error !== undefined) { add('QUIZ_JSON_INVALID', quiz.error); return; }
   const { items } = quiz;
   if (items.length < QUIZ_MIN_ITEMS) add('QUIZ_TOO_FEW', `quiz has ${items.length} item(s), need at least ${QUIZ_MIN_ITEMS}`);
   items.forEach((it, i) => {
-    const n = it.options.length;
-    const optionsOk = (n === 3 || n === 4) && it.options.every((o) => typeof o === 'string' && o.trim());
+    if (!hasQuizOptions(it)) throw new Error('quizFindings: expected an item with an options array');
+    const options = it.options;
+    const correct = it.correct;
+    const n = options.length;
+    const optionsOk = (n === 3 || n === 4) && options.every((o) => typeof o === 'string') && options.every((o) => o.trim());
     if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${i} has ${n} option(s), need 3 or 4 non-empty strings`);
-    if (!(Number.isInteger(it.correct) && it.correct >= 0 && it.correct < n)) add('QUIZ_CORRECT_RANGE', `item ${i} correct ${JSON.stringify(it.correct)} is not an option index`);
+    if (!(typeof correct === 'number' && Number.isInteger(correct) && correct >= 0 && correct < n)) add('QUIZ_CORRECT_RANGE', `item ${i} correct ${JSON.stringify(correct)} is not an option index`);
     if (optionsOk) {
-      const spread = answerLengthSpread(it);
+      const spread = answerLengthSpread({ options });
       if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${i} answer length spread ${spread.toFixed(2)} (max ${QUIZ_SPREAD_MAX})`);
     }
     if (!(Array.isArray(it.why) && it.why.length === n && it.why.every((w) => typeof w === 'string' && w.trim()))) {
@@ -142,7 +157,7 @@ function missionList(workspaceDir, headingRe) {
   for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = headingRe.test(line); if (inSection) found = true; continue; }
     const m = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
-    if (m) out.add(m[1].replace(/`/g, '').toLowerCase());
+    if (m) out.add(captured(m[1], 'missionList').replace(/`/g, '').toLowerCase());
   }
   return found ? out : null;
 }
@@ -157,7 +172,7 @@ export function missionFloor(workspaceDir) {
 
 const bodyAttrList = (html, attr) => {
   const m = new RegExp(`<body\\b[^>]*\\b${attr}\\s*=\\s*(["'])([^"']*)\\1`, 'i').exec(html);
-  return m ? m[2].split(',').map((t) => t.trim().toLowerCase()).filter(Boolean) : [];
+  return m ? captured(m[2], 'bodyAttrList').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean) : [];
 };
 
 // Terms declared by `data-introduces` on every lesson numbered at or below `lessonId`.
@@ -191,8 +206,14 @@ function proseOf(blocks, quiz, noCode = false) {
     const html = b.html.replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<script\b[\s\S]*?<\/script>/gi, ' ');
     text += ' ' + textOf(noCode ? html.replace(/<code\b[\s\S]*?<\/code>/gi, ' ') : html);
   }
-  const predict = blocks.has('predict') ? parseQuiz(blocks.get('predict').html).items ?? [] : [];
-  for (const it of [...predict, ...(quiz.items ?? [])]) text += ' ' + [it.q, ...(it.options ?? []), ...(it.why ?? [])].join(' ');
+  const predict = blocks.get('predict');
+  const items = predict ? parseQuiz(predict.html).items ?? [] : [];
+  for (const it of [...items, ...(quiz.items ?? [])]) {
+    if (!hasQuizOptions(it)) throw new Error('proseOf: expected an item with an options array');
+    const why = it.why;
+    const explanations = Array.isArray(why) ? why : [];
+    text += ' ' + [it.q, ...(it.options ?? []), ...explanations].join(' ');
+  }
   return text;
 }
 
@@ -211,7 +232,7 @@ export function missionKnownTools(workspaceDir) {
   for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
     const m = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
-    if (m) out.add(m[1].toLowerCase());
+    if (m) out.add(captured(m[1], 'missionKnownTools').toLowerCase());
   }
   return found ? out : null;
 }
@@ -231,7 +252,7 @@ export function taughtTools(workspaceDir, lessonId) {
 }
 
 const preLines = (html) => [...html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)]
-  .flatMap((pre) => unescapeHtml(pre[1].replace(/<[^>]*>/g, '')).split('\n').map((l) => l.trim()));
+  .flatMap((pre) => unescapeHtml(captured(pre[1], 'preLines').replace(/<[^>]*>/g, '')).split('\n').map((l) => l.trim()));
 // The commands an example block runs: its `$ ` lines, without the prompt.
 const exampleCommands = (blocks) => preLines(blocks.get('example')?.html ?? '').filter((l) => l.startsWith('$ ')).map((l) => l.slice(2).trim());
 
@@ -258,10 +279,10 @@ export function commandTools(blocks) {
 }
 
 // Spec 22 D1: the complete block's command, its withheld part as a wildcard, must be one the example ran.
-function completeFindings(blocks, add) {
-  const pre = [...blocks.get('complete').html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].find((m) => WITHHELD.test(m[1]));
-  if (!pre) { add('LESSON_COMPLETE_NOT_WORKED', 'complete block has no <pre> command with <mark aria-label="withheld">'); return; }
-  const line = unescapeHtml(pre[1].replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((l) => l.trim()).find((l) => l.includes('\0'));
+function completeFindings(complete, blocks, add) {
+  const pre = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((m) => captured(m[1], 'completeFindings')).find((html) => WITHHELD.test(html));
+  const line = unescapeHtml((pre ?? '').replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((l) => l.trim()).find((l) => l.includes('\0'));
+  if (line === undefined) { add('LESSON_COMPLETE_NOT_WORKED', 'complete block has no <pre> command with <mark aria-label="withheld">'); return; }
   const cmd = line.replace(/^\$ /, '');
   const re = new RegExp(`^${cmd.split('\0').map(escapeRegExp).join('.+')}$`);
   if (!exampleCommands(blocks).some((c) => re.test(c))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
@@ -271,7 +292,12 @@ function completeFindings(blocks, add) {
 // A label's size is the nearest font-size attribute on the <text> or an ancestor; none is unknown and warns.
 // Issue #56: a float wraps only the content after it, so a pair puts its figure first; a paragraph-first pair is advisory.
 function pairFindings(html, add) {
-  const late = [...html.matchAll(/<div\b[^>]*\bclass\s*=\s*(["'])pair\1[^>]*>([\s\S]*?)<\/div>/gi)].filter((m) => { const p = m[2].search(/<p\b/i); const f = m[2].search(/<figure\b/i); return p !== -1 && f !== -1 && p < f; }).length;
+  const late = [...html.matchAll(/<div\b[^>]*\bclass\s*=\s*(["'])pair\1[^>]*>([\s\S]*?)<\/div>/gi)].filter((m) => {
+    const inner = captured(m[2], 'pairFindings');
+    const p = inner.search(/<p\b/i);
+    const f = inner.search(/<figure\b/i);
+    return p !== -1 && f !== -1 && p < f;
+  }).length;
   if (late) add('WARN_PAIR_FIGURE_LAST', `${late} pair(s) put the paragraph before the figure; put the figure first so the text wraps around it on a wide screen`);
 }
 
@@ -279,7 +305,9 @@ function pairFindings(html, add) {
 function figureFindings(html, add, branded) {
   [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((f) => [...f[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg, i) => {
     const [, attrs, inner] = svg;
+    if (attrs === undefined || inner === undefined) throw new Error('figureFindings: expected SVG attributes and contents');
     const at = (a, name) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(a)?.[2];
+    const float = (s) => s === undefined ? NaN : parseFloat(s);
     const n = `figure ${i + 1}`;
     if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${n}: <svg> has a width or height attribute; size it from viewBox alone`);
     const vbw = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[2]);
@@ -291,12 +319,16 @@ function figureFindings(html, add, branded) {
     const overflow = [];
     let nofill = 0;
     // ponytail: text width is estimated as characters x font size x 0.5 (an average sans-serif advance; 0.55 flagged a label that fits), no font metrics; a real measure needs a renderer.
-    const rects = [...inner.matchAll(/<rect\b([^>]*)>/gi)].map((r) => ({ x: parseFloat(at(r[1], 'x')) || 0, y: parseFloat(at(r[1], 'y')) || 0, w: parseFloat(at(r[1], 'width')), h: parseFloat(at(r[1], 'height')) })).filter((r) => r.w > 0 && r.h > 0);
+    const rects = [...inner.matchAll(/<rect\b([^>]*)>/gi)].map((r) => {
+      const a = captured(r[1], 'figureFindings');
+      return { x: float(at(a, 'x')) || 0, y: float(at(a, 'y')) || 0, w: float(at(a, 'width')), h: float(at(a, 'height')) };
+    }).filter((r) => r.w > 0 && r.h > 0);
     const stack = [attrs];
     for (const t of inner.matchAll(/<(\/?)([a-z][\w:-]*)\b([^>]*?)(\/?)>/gi)) {
       const [, close, tag, a, self] = t;
       if (close) { stack.pop(); continue; }
-      for (const c of a.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(c[2]);
+      if (tag === undefined || a === undefined) throw new Error('figureFindings: expected an SVG tag and attributes');
+      for (const c of a.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[2], 'figureFindings'));
       if (tag.toLowerCase() === 'text') {
         if (![a, ...stack].some((x) => at(x, 'fill') !== undefined)) nofill++;
         const size = [a, ...stack.slice().reverse()].map((x) => at(x, 'font-size')).find((x) => x !== undefined);
@@ -305,7 +337,7 @@ function figureFindings(html, add, branded) {
         const label = unescapeHtml(textOf(inner.slice(t.index, end === -1 ? undefined : end)));
         if (label.length > FIGURE_LABEL_MAX) long.push(label.length);
         else {
-          const tx = parseFloat(at(a, 'x')); const ty = parseFloat(at(a, 'y')); const fs = parseFloat(size);
+          const tx = float(at(a, 'x')); const ty = float(at(a, 'y')); const fs = float(size);
           if (Number.isFinite(tx) && Number.isFinite(ty) && Number.isFinite(fs)) {
             const w = label.length * fs * 0.5;
             const anchor = [a, ...stack.slice().reverse()].map((x) => at(x, 'text-anchor')).find((x) => x !== undefined);
@@ -336,7 +368,8 @@ function figureFindings(html, add, branded) {
 function imageFindings(html, blocks, ws, fromDir, add) {
   const figures = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].map((f) => ({ at: f.index, end: f.index + f[0].length, cap: /<figcaption\b/i.test(f[0]) }));
   [...html.matchAll(/<img\b([^>]*)>/gi)].forEach((m, i) => {
-    const at = (name) => imgAttr(m[1], name);
+    const attrs = captured(m[1], 'imageFindings');
+    const at = (name) => imgAttr(attrs, name);
     const n = `image ${i + 1}`;
     if (!at('alt')?.trim()) add('LESSON_IMG_NO_ALT', `${n}: <img> has an empty or missing alt; describe what is visible`);
     if (!figures.some((f) => f.at < m.index && m.index < f.end && f.cap)) add('LESSON_IMG_NO_CAPTION', `${n}: no <figcaption> in the <figure> holding the <img>`);
@@ -368,6 +401,7 @@ function castFindings(html, ws, fromDir, add) {
     if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${n}: no <pre> transcript right after the element naming ${cast}`);
     const t = imageTarget(ws, fromDir, cast);
     if (!t.ok || !t.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${n}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
+    if (t.body === undefined) throw new Error('castFindings: expected the served cast body');
     let hits;
     try { hits = scanCast(t.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${n}: ${t.path} is not an asciicast v2 or v3 file`); continue; }
     for (const h of hits) add('LESSON_CAST_SECRET', `${n}: ${t.path} matches ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}; record it again with the value masked`);
@@ -392,19 +426,27 @@ const blankQuotes = (line) => line.replace(/"[^"]*"|'[^']*'/g, '""');
 function checkMutates(line) {
   for (const seg of blankQuotes(line).split(/\|\|?|&&|;/)) {
     const words = seg.trim().split(/\s+/).filter((w) => w && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
-    while (['sudo', 'timeout', 'time', 'if', '!', 'then', 'do', 'else'].includes(words[0])) {
+    while (words[0] !== undefined && ['sudo', 'timeout', 'time', 'if', '!', 'then', 'do', 'else'].includes(words[0])) {
       if (words.shift() !== 'timeout') continue;
-      while (words[0]?.startsWith('-')) if (['-s', '-k', '--signal', '--kill-after'].includes(words.shift())) words.shift();
+      while (words[0]?.startsWith('-')) {
+        const flag = words.shift();
+        if (flag !== undefined && ['-s', '-k', '--signal', '--kill-after'].includes(flag)) words.shift();
+      }
       words.shift(); // the duration
     }
     const [word, ...rest] = words;
-    if (Object.hasOwn(TASK_READ_ONLY, word)) {
-      const i = rest.findIndex((w, j) => !w.startsWith('-') && !TASK_VALUE_FLAGS.includes(rest[j - 1]));
-      if (i < 0 || !TASK_READ_ONLY[word].some((v) => v === rest.slice(i, i + v.split(' ').length).join(' '))) return word;
+    const allowed = word !== undefined && Object.hasOwn(TASK_READ_ONLY, word) ? TASK_READ_ONLY[word] : undefined;
+    if (allowed) {
+      const i = rest.findIndex((w, j) => {
+        const prev = rest[j - 1];
+        return !w.startsWith('-') && (prev === undefined || !TASK_VALUE_FLAGS.includes(prev));
+      });
+      if (i < 0 || !allowed.some((v) => v === rest.slice(i, i + v.split(' ').length).join(' '))) return word;
     }
-    if (TASK_DENY.includes(word)) return word;
+    if (word !== undefined && TASK_DENY.includes(word)) return word;
     if (/>>?(?!&|>|\s*\/dev\/null\b)/.test(seg)) return '>';
   }
+  return undefined;
 }
 
 // Issue 60: with the binding's `lab` block, each `.sh` under labs/, evidence/ and lessons/ is on the lab when a
@@ -417,7 +459,7 @@ function lintLab(ws, lab) {
   const findings = [];
   for (const d of ['labs', 'evidence', 'lessons']) {
     if (!existsSync(join(ws, d))) continue;
-    for (const rel of readdirSync(join(ws, d), { recursive: true }).filter((f) => f.endsWith('.sh') && statSync(join(ws, d, f), { throwIfNoEntry: false })?.isFile()).sort()) {
+    for (const rel of readdirSync(join(ws, d), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.sh') && statSync(join(ws, d, f), { throwIfNoEntry: false })?.isFile()).sort()) {
       const file = `${d}/${rel.split(/[\\/]/).join('/')}`;
       const lines = readFileSync(join(ws, file), 'utf8').split(/\r?\n/).map((l, i) => [i + 1, l]).filter(([, l]) => l.trim() && !l.trim().startsWith('#'));
       if (lines.some(([, l]) => !/^\s*echo\b/.test(l) && lab.uses.some((u) => l.includes(u)))) continue;
@@ -474,12 +516,15 @@ function labSectionFindings(ws, raw, blocks, shape, entries, add) {
   let labs;
   try { ({ labs } = readLabs(ws)); } catch { return; } // LAB_MANIFEST_INVALID says why
   const l = lessonLab(raw);
-  if (!l.id) return add('LAB_UNKNOWN', 'lab section has no data-lab');
-  if (!Object.hasOwn(labs, l.id)) return add('LAB_UNKNOWN', `data-lab ${l.id} is not in ${LAB_MANIFEST}`);
-  const pin = labPin(l.id, labs[l.id]);
+  if (l === null) throw new Error('labSectionFindings: expected a lab section');
+  if (!l.id) { add('LAB_UNKNOWN', 'lab section has no data-lab'); return; }
+  if (!Object.hasOwn(labs, l.id)) { add('LAB_UNKNOWN', `data-lab ${l.id} is not in ${LAB_MANIFEST}`); return; }
+  const lab = labs[l.id];
+  if (lab === undefined) throw new Error('labSectionFindings: expected an own lab entry');
+  const pin = labPin(l.id, lab);
   if (l.pin === null) add('LAB_PIN_STALE', `lab section has no lab-pin element; the lab's pin is ${pin}`);
   else if (l.pin !== pin) add('LAB_PIN_STALE', `the stored pin is ${l.pin}; the lab's pin is ${pin}`);
-  if (shape === 'project' && !labs[l.id].verify) add('LAB_VERIFY_MISSING', `lab ${l.id} has no verify; a project lesson's lab needs one`);
+  if (shape === 'project' && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${l.id} has no verify; a project lesson's lab needs one`);
 }
 
 export function lintLesson(filePath, ctx) {
@@ -500,14 +545,18 @@ export function lintLesson(filePath, ctx) {
   const shape = cls === 'lesson' ? (lessonShape(raw) ?? '') : '';
   const shaped = Object.hasOwn(SHAPES, shape);
   if (shape && !shaped) add('LESSON_SHAPE_UNKNOWN', `data-shape ${shape} is not one of ${Object.keys(SHAPES).join(', ')}`);
-  const required = shaped ? [...FRAME, ...SHAPES[shape]] : shape ? FRAME : UNSHAPED[cls];
+  const middle = shaped ? SHAPES[shape] : undefined;
+  if (shaped && middle === undefined) throw new Error('lintLesson: expected blocks for an own shape');
+  const required = middle ? [...FRAME, ...middle] : shape ? FRAME : UNSHAPED[cls];
   for (const b of required) if (!blocks.has(b)) add('LESSON_SHAPE_BLOCK_MISSING', `missing block: ${b}${shape ? ` (shape ${shape})` : ''}`);
   const teaches = teachesList(raw);
   if (shaped && (shape === 'tool') !== (teaches.length > 0)) add('LESSON_SHAPE_MISMATCH', shape === 'tool' ? 'shape tool needs data-teaches naming the tool it teaches' : `shape ${shape} carries data-teaches; only a tool lesson does`);
-  if (blocks.has('complete')) completeFindings(blocks, add);
-  if (blocks.has('predict')) {
-    const pq = parseQuiz(blocks.get('predict').html);
-    if (!/<pre\b/i.test(blocks.get('predict').html) || pq.error || pq.items.length !== 1) add('LESSON_PREDICT_INVALID', `predict block needs one <pre> output and a data-quiz with one item${pq.error ? ` (${pq.error})` : ''}`);
+  const complete = blocks.get('complete');
+  if (complete) completeFindings(complete, blocks, add);
+  const predict = blocks.get('predict');
+  if (predict) {
+    const pq = parseQuiz(predict.html);
+    if (!/<pre\b/i.test(predict.html) || pq.error !== undefined || pq.items.length !== 1) add('LESSON_PREDICT_INVALID', `predict block needs one <pre> output and a data-quiz with one item${pq.error ? ` (${pq.error})` : ''}`);
   }
   const followup = blocks.get('followup');
   if (followup && !textOf(followup.html).includes(FOLLOWUP)) add('LESSON_FOLLOWUP_MISSING', `followup block lacks: ${FOLLOWUP}`);
@@ -517,7 +566,8 @@ export function lintLesson(filePath, ctx) {
   const fact = blocks.get('fact');
   if (fact) {
     [...fact.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m, i) => {
-      if (!/<a\b[^>]*\bdata-cite\s*=/i.test(m[1])) add('LESSON_CLAIM_UNCITED', `fact paragraph ${i} has no data-cite: ${textOf(m[1]).slice(0, 60)}`);
+      const para = captured(m[1], 'lintLesson');
+      if (!/<a\b[^>]*\bdata-cite\s*=/i.test(para)) add('LESSON_CLAIM_UNCITED', `fact paragraph ${i} has no data-cite: ${textOf(para).slice(0, 60)}`);
     });
   }
   const note = blocks.get('note');
@@ -527,7 +577,7 @@ export function lintLesson(filePath, ctx) {
   for (const [name, b] of blocks) {
     if (name === 'sources') continue;
     [...b.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m, i) => {
-      const text = textOf(m[1].replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' '));
+      const text = textOf(captured(m[1], 'lintLesson').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' '));
       const hit = TIME_WORDS.find((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, 'iu').test(text));
       if (hit) add('WARN_LESSON_TIME_WORD', `${name} paragraph ${i} says "${hit}": ${text.slice(0, 60)}; take a version or date from the cited entry instead`);
     });
@@ -542,15 +592,17 @@ export function lintLesson(filePath, ctx) {
   for (const [name, b] of blocks) {
     if (name === 'sources') continue;
     for (const m of b.html.matchAll(/<a\b[^>]*\bdata-cite\s*=\s*(["'])([^"']+)\1[^>]*>\s*\[(\d+)\]\s*<\/a>/gi)) {
-      const pos = order.indexOf(m[2]) + 1;
-      if (Number(m[3]) !== pos) add('LESSON_CITE_NUMBER', `data-cite ${m[2]} is numbered [${m[3]}] but is ${pos ? `source ${pos}` : 'not'} in the sources list`);
+      const cite = captured(m[2], 'lintLesson');
+      const n = captured(m[3], 'lintLesson');
+      const pos = order.indexOf(cite) + 1;
+      if (Number(n) !== pos) add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${n}] but is ${pos ? `source ${pos}` : 'not'} in the sources list`);
     }
   }
   figureFindings(raw, add, !!ctx.brand);
   if (ctx.brand) {
     // Spec 50 D7: a colour literal in a style attribute or in a <style> element's declaration blocks (not its selectors).
-    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((m) => m[2])
-      .concat([...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].flatMap((m) => [...m[1].matchAll(/\{([^{}]*)\}/g)].map((d) => d[1])));
+    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((m) => captured(m[2], 'lintLesson'))
+      .concat([...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].flatMap((m) => [...captured(m[1], 'lintLesson').matchAll(/\{([^{}]*)\}/g)].map((d) => captured(d[1], 'lintLesson'))));
     const colours = new Set(css.flatMap((s) => s.match(/(?<!&)#[0-9a-f]{3,8}(?![\w-])|\b(?:rgb|hsl)a?\([^)]*\)/gi) ?? []));
     for (const col of colours) add('BRAND_OFF_PALETTE', `colour ${col} in a style attribute or <style> element; use a var(--token) the brand sets`);
     if (cls !== 'reference' && ctx.brand.brand?.voice) {
@@ -582,7 +634,7 @@ export function lintLesson(filePath, ctx) {
     }
     const introduces = bodyAttrList(html, 'data-introduces');
     if (introduces.length > MAX_INTRODUCES) add('LESSON_INTRODUCES_TOO_MANY', `data-introduces names ${introduces.length} terms (max ${MAX_INTRODUCES})`);
-    const dfns = [...html.matchAll(/<dfn\b[^>]*>([\s\S]*?)<\/dfn>/gi)].map((m) => textOf(m[1]).toLowerCase());
+    const dfns = [...html.matchAll(/<dfn\b[^>]*>([\s\S]*?)<\/dfn>/gi)].map((m) => textOf(captured(m[1], 'lintLesson')).toLowerCase());
     for (const t of introduces) if (!dfns.includes(t)) add('LESSON_DFN_MISSING', `data-introduces names ${t} but no <dfn>${t}</dfn> defines it`);
     const floor = missionFloor(ws);
     if (floor.newTerms !== null || floor.knownTerms !== null) {
@@ -642,9 +694,12 @@ export function lintLesson(filePath, ctx) {
         const step = unescapeHtml((blocks.get('step')?.html ?? '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ');
         // With problems, `requirements` holds only the entries whose id, text and read are valid; each still gets both checks.
         for (const r of requirements) {
-          if (!step.includes(r.text.replace(/\s+/g, ' '))) add('LESSON_TASK_INCOMPLETE', `step does not hold the text of requirement ${r.id}`);
-          const named = !r.read.includes('/') && ['lessons', 'reference'].some((d) => statSync(join(ws, d, r.read), { throwIfNoEntry: false })?.isFile());
-          if (!named && !ctx.entries.some((e) => e.id === r.read)) onFile(`requirement ${r.id}: read ${r.read} names no file of lessons/ or reference/ and no vault entry`);
+          if (!isRecord(r)) throw new Error('lintLesson: expected a usable requirement');
+          const { id, text, read } = r;
+          if (typeof id !== 'string' || typeof text !== 'string' || typeof read !== 'string') throw new Error('lintLesson: expected requirement id, text and read');
+          if (!step.includes(text.replace(/\s+/g, ' '))) add('LESSON_TASK_INCOMPLETE', `step does not hold the text of requirement ${id}`);
+          const named = !read.includes('/') && ['lessons', 'reference'].some((d) => statSync(join(ws, d, read), { throwIfNoEntry: false })?.isFile());
+          if (!named && !ctx.entries.some((e) => e.id === read)) onFile(`requirement ${id}: read ${read} names no file of lessons/ or reference/ and no vault entry`);
         }
       }
     }
@@ -676,16 +731,24 @@ export function lintStore(workspaceDir, ctx) {
         continue;
       }
       let data;
-      try { ({ data } = parseFrontmatter(raw)); } catch (e) { add('PARSE', e.message); continue; }
-      for (const { code, message } of validateEntry(data, teachSchema)) add(code, message);
+      try { ({ data } = parseFrontmatter(raw)); } catch (e) {
+        if (!(e instanceof Error)) throw new Error('lintStore: expected a frontmatter parse error');
+        add('PARSE', e.message);
+        continue;
+      }
+      for (const { code, message } of validateEntry(data, teachSchema)) {
+        if (code === undefined) throw new Error('lintStore: expected a validation finding code');
+        add(code, message);
+      }
       const folders = teachSchema.taxonomy.type_folder;
-      const want = Object.hasOwn(folders, data.type) ? folders[data.type] : undefined; // own key only (S-13)
+      const typeKey = String(data.type);
+      const want = Object.hasOwn(folders, typeKey) ? folders[typeKey] : undefined; // own key only (S-13)
       if (data.type && want !== folder) add('TYPE_FOLDER', `type ${data.type} in folder ${folder}`);
-      for (const f of Object.keys(target)) {
+      for (const [f, resolves] of Object.entries(target)) {
         const val = data[f];
         if (val === undefined || val === null || val === '') continue;
         for (const ref of Array.isArray(val) ? val : [val]) {
-          if (!target[f](String(ref))) add('DANGLING_REF', `${f} -> missing id ${ref}`);
+          if (!resolves(String(ref))) add('DANGLING_REF', `${f} -> missing id ${ref}`);
         }
       }
       if (data.type === 'learning-record') {
@@ -707,7 +770,10 @@ export function pathFringe(lines) {
   const fringe = lines.filter((l) => !l.lesson && l.after.every((a) => a === 'floor' || taken.has(a)));
   const items = lines.filter((l) => l.lesson && !isReview(l) && !isProject(l));
   const needed = new Set(items.flatMap((l) => l.after));
-  const inner = items.filter((l) => !needed.has(String(l.n))).sort((a, b) => (a.lesson < b.lesson ? 1 : -1));
+  const inner = items.filter((l) => !needed.has(String(l.n))).sort((a, b) => {
+    if (a.lesson === null || b.lesson === null) throw new Error('pathFringe: expected built lessons');
+    return a.lesson < b.lesson ? 1 : -1;
+  });
   return { fringe, inner };
 }
 
@@ -735,10 +801,13 @@ export function lintPath(lines) {
       const loop = stack.slice(stack.indexOf(n));
       const k = loop.indexOf(Math.min(...loop));
       const rot = [...loop.slice(k), ...loop.slice(0, k)];
-      return add('PATH_AFTER_CYCLE', `lines ${[...rot, rot[0]].join(' -> ')} form an after: cycle`);
+      add('PATH_AFTER_CYCLE', `lines ${[...rot, rot[0]].join(' -> ')} form an after: cycle`);
+      return;
     }
     state.set(n, 'gray');
-    for (const a of byN.get(String(n)).after) if (byN.has(a)) walk(Number(a), [...stack, n]);
+    const line = byN.get(String(n));
+    if (!line) throw new Error('lintPath: expected a path line for the number being visited');
+    for (const a of line.after) if (byN.has(a)) walk(Number(a), [...stack, n]);
     state.set(n, 'black');
   };
   for (const l of lines) walk(l.n, []);
@@ -758,11 +827,21 @@ export function lessonUses(html, terms) {
 export function pathEdges({ lines, uses }) {
   const byN = new Map(lines.map((l) => [String(l.n), l]));
   const introducer = new Map();
-  for (const l of lines) for (const t of [...l.terms, ...(l.tool ? [l.tool] : [])]) if (!introducer.has(t) || introducer.get(t).n > l.n) introducer.set(t, l);
+  for (const l of lines) for (const t of [...l.terms, ...(l.tool ? [l.tool] : [])]) {
+    const previous = introducer.get(t);
+    if (!previous || previous.n > l.n) introducer.set(t, l);
+  }
   const reach = (l) => {
     const seen = new Set();
     const stack = [...l.after];
-    while (stack.length) { const a = stack.pop(); if (seen.has(a) || !byN.has(a)) continue; seen.add(a); stack.push(...byN.get(a).after); }
+    while (stack.length) {
+      const a = stack.pop();
+      if (a === undefined || seen.has(a)) continue;
+      const next = byN.get(a);
+      if (!next) continue;
+      seen.add(a);
+      stack.push(...next.after);
+    }
     return seen;
   };
   const out = [];
@@ -795,8 +874,15 @@ export function lintPathTerms(lines, newTerms) {
 // (pool entries only are read). Candidates come from the vault's own filters (matchRows) and traverse.
 export const topicSlug = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 export function pathCandidates({ lines, floor, cites, manifest, topics, aliases = {}, readBody = () => '' }) {
-  const expand = (t) => (Object.hasOwn(aliases, t) ? aliases[t] : t); // S-13: a topic is not an Object.prototype member
+  const expand = (t) => {
+    const key = String(t);
+    return Object.hasOwn(aliases, key) ? aliases[key] : t; // S-13: a topic is not an Object.prototype member
+  };
   const rows = manifest.entries.filter((e) => e.status !== 'superseded');
+  // Topic and text filters do not need domain.
+  const searchable = (entries) => entries.map((row) => ({
+    row, domain: [], topics: row.topics, title: row.title, summary: row.summary,
+  }));
   const vocab = new Map();
   for (const e of rows) for (const t of e.topics.map(expand)) vocab.set(t, (vocab.get(t) ?? 0) + 1);
   const missionTerms = uniq([...(floor.knownTerms ?? []), ...(floor.newTerms ?? [])]);
@@ -804,23 +890,41 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   // Pool topics: the given ones, plus a term's slug (or its plural) when the vocabulary has it.
   const poolTopics = uniq([...topics.map(expand), ...terms.map(topicSlug).flatMap((s) => [s, `${s}s`]).filter((s) => vocab.has(s))]);
   const pool = new Map(); // id -> { row, topics }
-  for (const t of poolTopics) for (const e of matchRows(rows, { topic: t }, aliases)) (pool.get(e.id) ?? pool.set(e.id, { row: e, topics: [] }).get(e.id)).topics.push(t);
+  const searchRows = searchable(rows);
+  for (const t of poolTopics) for (const { row: e } of matchRows(searchRows, { topic: t }, aliases)) {
+    let entry = pool.get(e.id);
+    if (!entry) pool.set(e.id, entry = { row: e, topics: [] });
+    entry.topics.push(t);
+  }
   const poolRows = [...pool.values()].map((p) => p.row);
+  const searchPool = searchable(poolRows);
   // Term hits: term -> Map(id -> queries), each query in the CLI's own words so the author can rerun it.
-  const query = (id, flag, needle) => `search --topic ${pool.get(id).topics[0]} ${flag} "${needle}"`;
+  const query = (id, flag, needle) => {
+    const entry = pool.get(id);
+    if (!entry) throw new Error('pathCandidates: expected the row of a candidate');
+    return `search --topic ${entry.topics[0]} ${flag} "${needle}"`;
+  };
   const hits = new Map(); // term -> Map(id -> [{ q, body }])
   for (const t of terms) {
     const m = new Map();
-    const add = (id, q, body) => (m.get(id) ?? m.set(id, []).get(id)).push({ q, body });
-    for (const e of matchRows(poolRows, { text: t }, aliases)) add(e.id, query(e.id, '--text', t), false);
+    const add = (id, q, body) => {
+      let queries = m.get(id);
+      if (!queries) m.set(id, queries = []);
+      queries.push({ q, body });
+    };
+    for (const { row: e } of matchRows(searchPool, { text: t }, aliases)) add(e.id, query(e.id, '--text', t), false);
     const s = topicSlug(t);
-    if (s !== t) for (const e of matchRows(poolRows, { text: s }, aliases)) add(e.id, query(e.id, '--text', s), false);
+    if (s !== t) for (const { row: e } of matchRows(searchPool, { text: s }, aliases)) add(e.id, query(e.id, '--text', s), false);
     for (const e of poolRows) if (String(readBody(e.id)).toLowerCase().includes(t)) add(e.id, query(e.id, '--body', t), true);
     hits.set(t, m);
   }
   const cited = new Set(cites);
   const cands = new Map(); // id -> { row, reasons, queries }
-  const cand = (row) => cands.get(row.id) ?? cands.set(row.id, { row, reasons: [], queries: [] }).get(row.id);
+  const cand = (row) => {
+    let c = cands.get(row.id);
+    if (!c) cands.set(row.id, c = { row, reasons: [], queries: [] });
+    return c;
+  };
   for (const { row, topics: ts } of pool.values()) {
     if (cited.has(row.id)) continue;
     const c = cand(row);
@@ -840,8 +944,10 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   // Grouping: a candidate follows the line one of whose terms it is a --text hit for (title, topics and
   // summary; body hits are evidence, not grouping), the line's terms: before a mission term in its title
   // before its tool: (the tool is often the product's name), the highest-numbered line among equals.
-  const lineTerms = (l) => [[0, l.terms], [1, missionTerms.filter((t) => topicSlug(l.title).includes(topicSlug(t)))], [2, l.tool ? [l.tool] : []]]
-    .flatMap(([rank, ts]) => ts.map((t) => [rank, t]));
+  const lineTerms = (l) => {
+    const ranked = [[0, l.terms], [1, missionTerms.filter((t) => topicSlug(l.title).includes(topicSlug(t)))], [2, l.tool ? [l.tool] : []]];
+    return ranked.flatMap(([rank, ts]) => ts.map((t) => [rank, t]));
+  };
   const groups = new Map(lines.map((l) => [l.n, []]));
   const noLine = [];
   for (const c of [...cands.values()].sort((a, b) => a.row.id.localeCompare(b.row.id))) {
@@ -853,18 +959,31 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
       }
     }
     const out = { id: c.row.id, type: c.row.type, title: c.row.title ?? c.row.id, reasons: uniq(c.reasons), queries: uniq([...c.queries, ...(best?.qs ?? [])]) };
-    if (best) groups.get(best.line.n).push(out); else noLine.push(out);
+    if (best) {
+      const candidates = groups.get(best.line.n);
+      if (!candidates) throw new Error('pathCandidates: expected a group for the best line');
+      candidates.push(out);
+    } else noLine.push(out);
   }
   // Uncovered mission terms: every New to me term, and a Known term only when the pool holds an entry for it
   // (the Floor needs no lesson; an entry on a known term that no line teaches is still worth a look).
   const covered = (t) => lines.some((l) => l.terms.includes(t) || l.tool === t || topicSlug(l.title).includes(topicSlug(t)));
   const known = new Set(floor.knownTerms ?? []);
   const uncovered = missionTerms.filter((t) => !covered(t) && (!known.has(t) || hits.get(t)?.size)).map((t) => ({
-    term: t, hits: [...(hits.get(t) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([id, hs]) => { const r = pool.get(id).row; return { id, type: r.type, title: r.title ?? id, queries: uniq(hs.map((h) => h.q)) }; }),
+    term: t, hits: [...(hits.get(t) ?? [])].sort(([a], [b]) => a.localeCompare(b)).map(([id, hs]) => {
+      const entry = pool.get(id);
+      if (!entry) throw new Error('pathCandidates: expected the term hit in the pool');
+      const r = entry.row;
+      return { id, type: r.type, title: r.title ?? id, queries: uniq(hs.map((h) => h.q)) };
+    }),
   }));
   return {
     poolTopics: poolTopics.map((t) => [t, vocab.get(t) ?? 0]), pool: pool.size, cited: [...cited],
-    groups: lines.filter((l) => groups.get(l.n).length).map((l) => ({ line: l, candidates: groups.get(l.n) })), noLine, uncovered,
+    groups: lines.flatMap((l) => {
+      const candidates = groups.get(l.n);
+      if (!candidates) throw new Error('pathCandidates: expected a group for each path line');
+      return candidates.length ? [{ line: l, candidates }] : [];
+    }), noLine, uncovered,
   };
 }
 
@@ -877,10 +996,11 @@ export function proseMetrics(workspaceDir) {
     for (const f of listDir(join(workspaceDir, d), '.html')) {
       const { blocks } = parseLesson(readFileSync(join(workspaceDir, d, f), 'utf8'));
       for (const block of PROSE_BLOCKS) {
-        if (!blocks.has(block)) continue;
-        const paras = [...blocks.get(block).html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
-          .map((m) => textOf(m[1].replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')));
-        const sentences = paras.flatMap((t) => [...t.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((m) => m[1].trim()));
+        const b = blocks.get(block);
+        if (!b) continue;
+        const paras = [...b.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+          .map((m) => textOf(captured(m[1], 'proseMetrics').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')));
+        const sentences = paras.flatMap((t) => [...t.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((m) => captured(m[1], 'proseMetrics').trim()));
         const counts = sentences.map((x) => x.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length);
         const words = counts.reduce((a, b) => a + b, 0);
         rows.push({ file: `${d}/${f}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * 10) / 10 : 0, longest: counts.length ? Math.max(...counts) : 0 });
@@ -906,13 +1026,15 @@ function lintReadme(ws, ctx) {
   }
   const ids = new Set(ctx.entries.map((e) => e.id));
   for (const c of extractCitations(text)) if (c.type === 'id' && ids.has(c.value)) add('WARN_README_EVIDENCE_LINK', `cites the vault entry ${c.value}, which is for the author`);
-  for (const href of new Set([...prose.replace(SPAN_RE, ' ').matchAll(/\]\(\s*<?([^)\s>]+)/g)].map((m) => m[1]))) {
+  for (const href of new Set([...prose.replace(SPAN_RE, ' ').matchAll(/\]\(\s*<?([^)\s>]+)/g)].map((m) => captured(m[1], 'lintReadme')))) {
     if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#')) continue;
-    const target = resolve(ws, href.split(/[?#]/)[0]);
+    const [pathPart] = href.split(/[?#]/);
+    if (pathPart === undefined) throw new Error('lintReadme: expected the link path');
+    const target = resolve(ws, pathPart);
     if (mayBeInside(join(ws, 'evidence'), target)) add('WARN_README_EVIDENCE_LINK', `links ${href}, which is under evidence/ and for the author`);
     else if (ctx.vaultPath && mayBeInside(ctx.vaultPath, target)) add('WARN_README_EVIDENCE_LINK', `links ${href}, which is in the vault and for the author`);
   }
-  const heads = new Set([...text.matchAll(/^##\s+(.+?)\s*#*\s*$/gm)].map((m) => m[1].toLowerCase()));
+  const heads = new Set([...text.matchAll(/^##\s+(.+?)\s*#*\s*$/gm)].map((m) => captured(m[1], 'lintReadme').toLowerCase()));
   for (const s of README_SECTIONS) if (!heads.has(s.toLowerCase())) add('WARN_README_SECTION_MISSING', `no "## ${s}" section (README-FORMAT.md)`);
   return findings;
 }
@@ -932,11 +1054,15 @@ function lintBrand(ws, { brand, problems }) {
   }
   if (brand.logo && !brand.logo.alt) add('BRAND_ALT_MISSING', 'logo has no non-empty alt; set logo.alt to the text the logo shows');
   if (brand.dividers && !brand.dividers.alt) add('BRAND_ALT_MISSING', 'dividers has no non-empty alt; set dividers.alt to the text the image shows');
-  for (const scheme of ['light', 'dark']) {
+  const schemes = ['light', 'dark'];
+  for (const scheme of schemes) {
     const v = { ...BRAND_DEFAULTS[scheme], ...brand.color?.[scheme] };
     for (const [fg, bg] of CONTRAST_PAIRS) {
-      const r = contrast(v[fg], v[bg]);
-      if (r < 4.5) add('BRAND_CONTRAST', `${scheme}: ${fg} ${v[fg]} on ${bg} ${v[bg]} is ${r.toFixed(2)}:1, under 4.5:1`);
+      const foreground = v[fg];
+      const background = v[bg];
+      if (foreground === undefined || background === undefined) throw new Error('lintBrand: expected foreground and background colours');
+      const r = contrast(foreground, background);
+      if (r < 4.5) add('BRAND_CONTRAST', `${scheme}: ${fg} ${foreground} on ${bg} ${background} is ${r.toFixed(2)}:1, under 4.5:1`);
     }
   }
   return findings;
