@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, renameSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Server } from 'node:http';
 import { connect } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
@@ -348,6 +348,131 @@ const AT = '2026-10-26T20:57:00.690Z';
 const importCli = (file, ws) => spawnSync(process.execPath, [BIN, 'teach', 'attempt', 'import', file, ws], { env: testEnv(), encoding: 'utf8' });
 const files = (ws) => (existsSync(join(ws, 'attempts')) ? readdirSync(join(ws, 'attempts')).sort() : []);
 const resultsAt = (ws, name, text) => { const f = join(dirname(ws), name); writeFileSync(f, text); return f; };
+
+function importReadFixture(t) {
+  const ws = realpathSync(importWorkspace());
+  t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
+  const file = join(dirname(ws), 'results.json');
+  return {
+    file, ws,
+    read: (...nodeArgs) => spawnSync(process.execPath, [...nodeArgs, BIN, 'teach', 'attempt', 'import', file, ws], {
+      cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 5000,
+    }),
+    snapshot: () => readdirSync(ws, { recursive: true, withFileTypes: true })
+      .map((entry) => {
+        const path = join(entry.parentPath, entry.name);
+        return [path, entry.isDirectory() ? null : readFileSync(path)];
+      }).sort(([a], [b]) => a.localeCompare(b)),
+  };
+}
+
+function paddedResults(bytes) {
+  const json = resultsFile('learn-ws', [{ lesson: '0001-one', answers: [0, 0], at: '2020-01-02T03:04:05.000Z', total: 2, wrong: [1] }]);
+  return ' '.repeat(bytes - Buffer.byteLength(json)) + json;
+}
+
+function traceResultsReads(file) {
+  const preload = join(dirname(file), 'short-reads.mjs');
+  const trace = join(dirname(file), 'results-reads.json');
+  // Cap reads of this file so a regular file cannot satisfy the CLI's full read in one call.
+  writeFileSync(preload, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { openSync, readSync, closeSync, writeFileSync } = fs;
+    const resultsFds = new Set();
+    const record = { opens: 0, bytesRead: 0, closes: 0 };
+    fs.openSync = (path, ...args) => {
+      const fd = openSync(path, ...args);
+      if (path === ${JSON.stringify(file)}) {
+        resultsFds.add(fd);
+        record.opens++;
+      }
+      return fd;
+    };
+    fs.readSync = (fd, ...args) => {
+      if (!resultsFds.has(fd)) return readSync(fd, ...args);
+      const [buffer, offset, length, position] = args;
+      const n = readSync(fd, buffer, offset, Math.min(length, 524288), position);
+      record.bytesRead += n;
+      return n;
+    };
+    fs.closeSync = (fd) => {
+      closeSync(fd);
+      if (resultsFds.delete(fd)) record.closes++;
+    };
+    syncBuiltinESMExports();
+    process.once('exit', () => writeFileSync(${JSON.stringify(trace)}, JSON.stringify(record)));
+  `);
+  return { preload: pathToFileURL(preload).href, trace };
+}
+
+test('teach attempt import records results from exactly 1 MiB across short reads', (t) => {
+  const { file, ws, read } = importReadFixture(t);
+  writeFileSync(file, paddedResults(1_048_576));
+  const { preload } = traceResultsReads(file);
+  const r = read('--import', preload);
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'recorded a-20200102-030405-0001: 1/2\n', '']);
+  assert.deepEqual(files(ws), ['a-20200102-030405-0001.md']);
+});
+
+test('teach attempt import refuses a results file one byte over 1 MiB without writing', (t) => {
+  const { file, read, snapshot } = importReadFixture(t);
+  writeFileSync(file, paddedResults(1_048_577));
+  const before = snapshot();
+  const r = read();
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: ${file} is over 1 MiB\n`]);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('teach attempt import opens a 3 MiB results file once, reads 1 MiB plus one byte and closes it before refusing it without writing', (t) => {
+  const { file, read, snapshot } = importReadFixture(t);
+  writeFileSync(file, paddedResults(3 * 1024 * 1024));
+  const { preload, trace } = traceResultsReads(file);
+  const before = snapshot();
+  const r = read('--import', preload);
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: ${file} is over 1 MiB\n`]);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(JSON.parse(readFileSync(trace, 'utf8')), { opens: 1, bytesRead: 1_048_577, closes: 1 });
+});
+
+test('teach attempt import reports EISDIR for a results directory without writing', (t) => {
+  const { file, read, snapshot } = importReadFixture(t);
+  mkdirSync(file);
+  const before = snapshot();
+  const r = read();
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (EISDIR)\n`]);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('teach attempt import reports EACCES for an oversized unreadable file without writing', {
+  skip: process.getuid === undefined || process.getuid() === 0,
+}, (t) => {
+  const { file, read, snapshot } = importReadFixture(t);
+  writeFileSync(file, ' '.repeat(1024 * 1024 + 1));
+  chmodSync(file, 0);
+  const before = snapshot();
+  const r = read();
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (EACCES)\n`]);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('teach attempt import refuses a FIFO with no writer without waiting or writing', (t) => {
+  const { file, read, snapshot } = importReadFixture(t);
+  const fifo = spawnSync('mkfifo', [file], { env: testEnv(), encoding: 'utf8', timeout: 5000 });
+  if (fifo.error?.code === 'ENOENT') { t.skip('mkfifo is unavailable'); return; }
+  assert.ifError(fifo.error);
+  assert.equal(fifo.status, 0, fifo.stderr);
+  const before = snapshot();
+  const r = read();
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (not a regular file)\n`]);
+  assert.deepEqual(snapshot(), before);
+});
 
 function collisionWorkspace(t, taskFields = '') {
   const ws = realpathSync(importWorkspace());

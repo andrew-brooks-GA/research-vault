@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
 import { workspaceBrief } from '../hooks/session-start.ts';
@@ -95,6 +95,17 @@ test('teach cast check escapes a multiline filename when refusing a non-cast', (
   assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'cast\ncast: clean\nhidden.cast']);
   assert.equal(readFileSync(file, 'utf8'), 'not a cast\n');
   assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
+});
+
+test('teach cast check refuses an empty needle before trying to read the cast', (t) => {
+  const ws = screenWorkspace(t);
+  const mission = join(ws, 'MISSION.md');
+  const before = readFileSync(mission);
+  const r = screenCli(ws, ['cast', 'check', join(ws, 'missing.cast'), '--needle=']);
+  assert.ifError(r.error);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', USAGE]);
+  assert.deepEqual(readdirSync(ws), ['MISSION.md']);
+  assert.deepEqual(readFileSync(mission), before);
 });
 
 test('teach attempt import escapes the name of a missing input file', (t) => {
@@ -315,6 +326,28 @@ test('teach next screens the stored certification id and lesson prefix', (t) => 
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:') || line === 'fringe: complete'), [
     'certification: run fringe: complete 1 of 1 (0 01 1 of 1)',
+  ]);
+});
+
+test('teach next prints the lesson prefix of a finished certification when the lesson is a YAML number', (t) => {
+  const ws = screenWorkspace(t, 'attempts');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: c-20010101-100000\nlesson: 12\ntested: []\npassed: [ok]\n---\n');
+  const r = screenCli(ws, ['next']);
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:')), [
+    'certification: c-20010101-100000 1 of 1 (12 1 of 1)',
+  ]);
+});
+
+test('teach next marks an unreadable lesson in a finished certification', (t) => {
+  const ws = screenWorkspace(t, 'attempts');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: c-20010101-100000\nlesson:\n  - toString: disabled\ntested: []\npassed: [ok]\n---\n');
+  const r = screenCli(ws, ['next']);
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:')), [
+    'certification: c-20010101-100000 1 of 1 ((unreadable value) 1 of 1)',
   ]);
 });
 
@@ -603,6 +636,75 @@ const FRINGE = 'fringe: 4. The sextuple, named | terms: sextuple | after: 1\nfri
 
 const PREFS = 'preferences: hints always, path reviews yes, reminders every 21 days\n';
 
+function runWithMovingClock(root, ws, args) {
+  const clock = join(root, 'clock.mjs');
+  const log = join(root, 'reads');
+  writeFileSync(clock, `
+    import { appendFileSync } from 'node:fs';
+    const NativeDate = Date;
+    const first = NativeDate.parse('2026-01-22T00:00:00.000Z');
+    let reads = 0;
+    function now() {
+      appendFileSync(${JSON.stringify(log)}, 'read\\n');
+      return first + reads++ * 86400000;
+    }
+    function ClockDate(...args) {
+      if (!new.target) return new NativeDate(now()).toString();
+      return new NativeDate(...(args.length ? args : [now()]));
+    }
+    Object.setPrototypeOf(ClockDate, NativeDate);
+    ClockDate.prototype = NativeDate.prototype;
+    ClockDate.now = now;
+    globalThis.Date = ClockDate;
+  `);
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(clock).href, BIN, 'teach', ...args, '--vault', VAULT], {
+    cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 5000,
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  return { r, log };
+}
+
+function nextWithMovingClock(t, open) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-clock-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws = join(root, 'course');
+  cpSync(FIX, ws, { recursive: true });
+  if (open) writeFileSync(join(ws, '.teach-certify.json'), JSON.stringify({
+    id: 'c-20260121-235500', started: '2026-01-21T23:55:00.000Z', tasks: ['0001'],
+    minutes: 10, pass: null, hints: true,
+  }));
+  return runWithMovingClock(root, ws, ['next']);
+}
+
+for (const [verb, flags] of [
+  ['lint', []],
+  ['path candidates', ['--topic', 'fx']],
+  ['progress', []],
+  ['export', ['--out', 'site', '--skip-ungated']],
+]) {
+  test(`teach ${verb} reads the clock once`, (t) => {
+    const ws = screenWorkspace(t);
+    const { log } = runWithMovingClock(ws, ws, [...verb.split(' '), ...flags]);
+    assert.equal(readFileSync(log, 'utf8'), 'read\n');
+  });
+}
+
+for (const open of [false, true]) {
+  test(`teach next reads the clock once ${open ? 'with' : 'without'} an open certification run`, (t) => {
+    const { log } = nextWithMovingClock(t, open);
+    assert.equal(readFileSync(log, 'utf8'), 'read\n');
+  });
+}
+
+test('teach next measures review due dates and open certification minutes from the same moment', (t) => {
+  const { r } = nextWithMovingClock(t, true);
+  assert.deepEqual(r.stdout.split('\n').filter((line) => /^(review-due|certification):/.test(line)), [
+    'review-due: none',
+    'certification: open c-20260121-235500, tasks 0001, 5 minutes of 10',
+  ]);
+});
+
 test('CLI teach next prints criteria, the records table and the review lines', () => {
   const ws = copyFixture();
   const head = '1. Predict what fx prints for a given input\n2. Run fx on a new input and check the prediction\n\n' +
@@ -726,6 +828,22 @@ test('CLI teach path candidates skips an outside entry body', t => {
   assert.equal(r.stderr, '');
   assert.match(r.stdout, /\[source\] Local candidate/);
   assert.doesNotMatch(r.stdout, /term "function"/);
+});
+
+test('teach path candidates reads the entry body when its type is a one-element source list', (t) => {
+  const ws = screenWorkspace(t, 'vault/sources');
+  const vault = join(ws, 'vault');
+  writeFileSync(join(ws, 'MISSION.md'), '## Floor\n\n### New to me\n\n- telescope\n');
+  writeFileSync(join(vault, 'sources', '2026-01-02-local-doc.md'),
+    '---\ntype: [source]\ntitle: Local candidate\ntopics: [astronomy]\n---\nA telescope is in the body.\n');
+  const r = screenCli(ws, ['path', 'candidates', '--topic', 'astronomy', '--vault', vault]);
+  assert.ifError(r.error);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').slice(-3), [
+    'term "telescope": no path line covers it',
+    '  2026-01-02-local-doc [source] Local candidate | search --topic astronomy --body "telescope"',
+    '',
+  ]);
 });
 
 test('CLI teach path edges: none on the fixture, proposals once line 2 no longer reaches line 1, the PATH.md-less state (spec 19)', () => {
