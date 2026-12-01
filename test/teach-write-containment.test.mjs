@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { run as runTeach } from '../bin/commands/teach.mjs';
+import { run as runTeach } from '../bin/commands/teach.ts';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { cancelRun, endRun, ENDING_FILE, readRun, RUN_FILE, startRun } from '../bin/lib/task.ts';

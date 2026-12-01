@@ -36,7 +36,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
     export: () => import('./commands/export.ts'),
     check: () => import('./commands/check.ts'),
     gate: () => import('./commands/gate.ts'),
-    teach: () => import('./commands/teach.mjs'),
+    teach: () => import('./commands/teach.ts'),
     embed: () => import('./commands/embed.ts'),
   };
   const load = Object.hasOwn(commands, cmd) && commands[cmd];

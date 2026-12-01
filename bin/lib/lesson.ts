@@ -1,5 +1,5 @@
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
-// workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.mjs.
+// workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';

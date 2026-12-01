@@ -1,5 +1,5 @@
 // research-teach workspace store: learning records, attempts and the derived index.
-// Pure logic over a workspace directory; the verbs live in bin/commands/teach.mjs.
+// Pure logic over a workspace directory; the verbs live in bin/commands/teach.ts.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, lstatSync, realpathSync, rmSync, openSync, closeSync } from 'node:fs';
 import { join, resolve, basename, dirname } from 'node:path';
 import http from 'node:http';
