@@ -5,6 +5,7 @@ import { mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
@@ -19,7 +20,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       includeBodies: !!args['include-bodies'],
       ackDataEgress: !!args['ack-data-egress'],
       chunk: textFlag(args, 'chunk'), overlap: textFlag(args, 'overlap'), freshOnly: !!args['fresh-only'],
-      minAuthority: textFlag(args, 'min-authority'), now: textFlag(args, 'now') || now.toISOString().slice(0, 10),
+      minAuthority: textFlag(args, 'min-authority'), now: textFlag(args, 'now') || isoDay(now),
     });
   } catch (e) {
     if (!(e instanceof Error)) throw e;

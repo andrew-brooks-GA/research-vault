@@ -15,6 +15,7 @@ import { parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK } from '../lib/exit-codes.ts';
+import { isoDay, ISO_DAY_LENGTH } from '../lib/time.ts';
 
 type VerificationOptions = {
   id: string;
@@ -50,7 +51,7 @@ export function applyVerification(vaultPath: VaultRoot, opts: VerificationOption
   buildManifest(vaultPath, clock);
   const pluginRoot = opts.pluginRoot || PLUGIN_ROOT;
   const schema = loadSchema(pluginRoot, { vaultPath });
-  const now = opts.now || clock.toISOString().slice(0, 10);
+  const now = opts.now || isoDay(clock);
   const abs = findEntry(vaultPath, opts.id);
   const entry = readEntry(abs);
 
@@ -100,7 +101,7 @@ export function answerQuestion(vaultPath: VaultRoot, opts: AnswerOptions): { act
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
   const schema = loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath });
-  const now = opts.now || clock.toISOString().slice(0, 10);
+  const now = opts.now || isoDay(clock);
   const abs = findEntry(vaultPath, opts.id);
   const entry = readEntry(abs);
   if (entry.data.type !== 'question') throw new Error(`not a question: ${opts.id}`);
@@ -118,7 +119,7 @@ export function answerQuestion(vaultPath: VaultRoot, opts: AnswerOptions): { act
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const clock = !args.stale && args.id && args.quotes ? undefined : new Date();
-  const now = clock?.toISOString().slice(0, 10);
+  const now = clock?.toISOString().slice(0, ISO_DAY_LENGTH);
   const resolved = resolveVault({ flag: textFlag(args, 'vault') ?? null });
   const vaultPath = resolved.path;
   const id = textFlag(args, 'id');

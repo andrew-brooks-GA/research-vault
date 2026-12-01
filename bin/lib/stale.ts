@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from './schema.ts';
 import { buildManifest } from './manifest.ts';
 import { tryTextValue } from './escape.ts';
+import { isoDay } from './time.ts';
 
 type StalenessEntry = { volatility?: unknown; last_verified?: unknown };
 type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refresh_after_days: number }>> } };
@@ -36,7 +37,7 @@ export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: D
 
 export function listStale(vaultPath: string, opts: StaleOptions = {}): StaleRow[] {
   const schema = loadSchema(opts.pluginRoot || PLUGIN_ROOT);
-  const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
+  const now = new Date(opts.now || isoDay(new Date()));
   const out: StaleRow[] = [];
   for (const e of (opts.manifest || buildManifest(vaultPath, now)).entries) {
     const s = staleness(e, schema, now);

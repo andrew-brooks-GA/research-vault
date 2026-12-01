@@ -12,6 +12,7 @@ import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
+import { isoDay } from './time.ts';
 
 type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'hash'> & {
   status?: number | undefined;
@@ -60,7 +61,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   const entry = readEntry(path);
   if (entry.data.type !== 'source') return refused('not a source entry of this vault');
   if (entry.data.status !== 'active') return refused('not active');
-  const now = opts.now || clock.toISOString().slice(0, 10);
+  const now = opts.now || isoDay(clock);
   const rows = entry.data.verifications || [];
   const lastFill = rows.findLast(v => isFill(v) || (typeof v.notes === 'string' && v.notes.startsWith('discarded:')));
   const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });

@@ -14,6 +14,7 @@ import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
+import { isoDay } from './time.ts';
 
 type FetchResult = { status?: number | undefined; body?: Buffer | null | undefined; url?: string | undefined };
 type QuoteFetch = (url: string, options: { checkUrl: (url: string) => void }) => FetchResult | PromiseLike<FetchResult>;
@@ -72,7 +73,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   if (!Array.isArray(quotes)) throw new Error('--quotes takes a file holding a JSON array of quotes');
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
-  const now = opts.now || clock.toISOString().slice(0, 10);
+  const now = opts.now || isoDay(clock);
   const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
   const bodyLines = entry.body.split('\n');
   const softBody = bodyLines.map(soft);

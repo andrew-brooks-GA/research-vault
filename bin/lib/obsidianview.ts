@@ -5,6 +5,7 @@ import { isEntryId } from './ids.ts';
 import { CONTROLLED_FIELDS, isAllowedValue } from './validate.ts';
 import type { buildManifest } from './manifest.ts';
 import type { loadSchema } from './schema.ts';
+import { isoDay } from './time.ts';
 
 type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
@@ -56,7 +57,7 @@ export function entryNote(manifest: EntryNoteManifest, entry: Entry, { schema, n
   const out = [
     '---', 'tags:', ...tags(entry, schema, now).map((t: string) => `  - ${t}`), '---',
     `# ${markdownText(textValue(entry.title || entry.id))}`, '',
-    `_Derived Obsidian view — do not edit. Canonical: ${folder}/${id}.md. Freshness as of ${now.toISOString().slice(0, 10)}; regenerate to refresh._`, '',
+    `_Derived Obsidian view — do not edit. Canonical: ${folder}/${id}.md. Freshness as of ${isoDay(now)}; regenerate to refresh._`, '',
     `- type: ${markdownText(type)}`, `- status: ${markdownText(textValue(entry.status))}`, `- verified: ${markdownText(textValue(entry.last_verified || 'never'))}`, '',
   ];
   if (Object.keys(byRel).length) {

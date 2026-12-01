@@ -14,6 +14,7 @@ import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
+import { isoDay } from './time.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
 type RenderedEntry = Extract<ReturnType<typeof prepareEntry>, { dedup: null }> & { text: string };
@@ -277,7 +278,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     event('locked', { lock, key });
     let rendered;
     if (!receipt) {
-      const date = opts.now || clock.toISOString().slice(0, 10);
+      const date = opts.now || isoDay(clock);
       let prepared;
       try { prepared = prepare(vault, loaded.inputs, date, opts, clock); }
       catch (e) {

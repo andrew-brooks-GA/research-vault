@@ -15,6 +15,7 @@ import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { AcknowledgedEgress } from '../lib/embed.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
 type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown };
@@ -65,7 +66,7 @@ export function searchVault(vaultPath: string, filters: SearchQuery & { body?: s
     }
     rows = rows.filter((e: ManifestRow) => (bodyById.get(e.id) || '').includes(needle));
   }
-  if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || new Date().toISOString().slice(0, 10)));
+  if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || isoDay(new Date())));
   return rows;
 }
 
@@ -95,7 +96,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     const previous = best.get(r.id);
     if (previous === undefined || s > previous.score) best.set(r.id, { score: s, chunk: r.chunk });
   }
-  const now = new Date(filters.now || new Date().toISOString().slice(0, 10));
+  const now = new Date(filters.now || isoDay(new Date()));
   const ranked: RankedRow[] = [];
   for (const e of rows) {
     const hit = best.get(e.id);
@@ -114,7 +115,7 @@ function warnUsageRefusal(error: unknown): void {
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const usageNow = new Date();
-  const now = textFlag(args, 'now') || usageNow.toISOString().slice(0, 10);
+  const now = textFlag(args, 'now') || isoDay(usageNow);
   if (args.semantic !== undefined) return runSemantic(args, now, usageNow);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const text = textFlag(args, 'text');

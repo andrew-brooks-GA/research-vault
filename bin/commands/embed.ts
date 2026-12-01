@@ -10,6 +10,7 @@ import { textFlag } from '../lib/args.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type ExportRecord = ReturnType<typeof buildExport>[number];
@@ -23,7 +24,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const { cfg, display } = gate;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const superseded = new Set(buildManifest(vaultPath, now).entries.filter((e: ManifestEntry) => e.status === 'superseded').map((e: ManifestEntry) => e.id));
-  const windows = buildExport(vaultPath, { scope: Object.keys(TYPE_FOLDER), includeBodies: true, ackDataEgress: true, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, now: now.toISOString().slice(0, 10) }).filter((r: ExportRecord) => !superseded.has(r.meta.id));
+  const windows = buildExport(vaultPath, { scope: Object.keys(TYPE_FOLDER), includeBodies: true, ackDataEgress: true, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, now: isoDay(now) }).filter((r: ExportRecord) => !superseded.has(r.meta.id));
   const entries = new Set(windows.map((w: ExportRecord) => w.meta.id)).size;
   const fetch = typeof args.fetch === 'function' ? args.fetch : undefined;
   const lines: string[] = [];

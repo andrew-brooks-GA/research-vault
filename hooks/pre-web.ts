@@ -17,6 +17,7 @@ import type { ShapedFields } from '../bin/lib/validate.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
+import { isoDay } from '../bin/lib/time.ts';
 
 type WebInput = { query?: unknown; prompt?: unknown; url?: unknown };
 type WebOptions = { now?: Date; text?: boolean };
@@ -37,7 +38,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   const terms = termsOf(text).slice(0, 12);
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
   const min = terms.length >= 3 ? 2 : 1;
-  const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? opts.now.toISOString().slice(0, 10) : undefined;
+  const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? isoDay(opts.now) : undefined;
   const stale = new Set(listStale(vaultPath, { now }).map((s: { id: string }) => s.id));
   const hits: WebHit[] = [];
   const urlHits: WebEntry[] = [];

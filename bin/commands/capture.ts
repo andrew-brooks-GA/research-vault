@@ -20,6 +20,7 @@ import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 type CaptureOptions = Parameters<typeof prepareEntry>[1];
 type CaptureContext = NonNullable<Parameters<typeof prepareEntry>[2]>;
@@ -257,7 +258,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return ['filled', 'kept', 'discarded'].includes(r.result) ? EXIT_OK : EXIT_FAIL;
   }
   const clock = new Date();
-  const now = clock.toISOString().slice(0, 10);
+  const now = isoDay(clock);
   if (batch) {
     const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now, clock };
     const r = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json') ? await ingest(vaultPath, batch, o) : runBatch(vaultPath, batch, o);

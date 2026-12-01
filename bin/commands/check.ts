@@ -21,6 +21,7 @@ import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import type { ExitCode } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 type ProseRow = ReturnType<typeof checkCitations>[number];
 type CodeRow = ReturnType<typeof checkCodeLinks>[number];
@@ -138,7 +139,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     const { id, data } = readEntry(abs, { vaultPath });
     if (isUnverifiedSource(data)) unverified.add(id);
   }
-  const now = textFlag(args, 'now') || clock.toISOString().slice(0, 10);
+  const now = textFlag(args, 'now') || isoDay(clock);
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
   const matched = patterns.map((glob: string) => ({ glob, files: expandFiles([glob], base) }));

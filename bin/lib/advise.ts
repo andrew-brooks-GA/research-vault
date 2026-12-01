@@ -10,6 +10,7 @@ import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
 import { tryTextValue } from './escape.ts';
 import { isRecord } from './unknowns.ts';
+import { isoDay } from './time.ts';
 
 type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
@@ -204,7 +205,7 @@ type AdviseReport = {
 };
 
 export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
-  const date = new Date(now || new Date().toISOString().slice(0, 10));
+  const date = new Date(now || isoDay(new Date()));
   const manifest = buildManifest(vaultPath, date);
   const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;

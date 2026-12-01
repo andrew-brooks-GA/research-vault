@@ -8,6 +8,7 @@ import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
+import { isoDay } from './time.ts';
 
 type MatchRow = {
   type?: unknown;
@@ -132,7 +133,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
   }
   // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
   const sortedBacklinks = Object.fromEntries([...backlinks].sort(([a]: [string, Set<string>], [b]: [string, Set<string>]) => a < b ? -1 : Number(a > b)).map(([k, from]: [string, Set<string>]): [string, string[]] => [k, [...from].sort()]));
-  return { generated: now.toISOString().slice(0, 10), entries, edges, backlinks: sortedBacklinks };
+  return { generated: isoDay(now), entries, edges, backlinks: sortedBacklinks };
 }
 
 // Edges whose `to` names no entry: what lint reports as DANGLING_REF, for the command that writes.

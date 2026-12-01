@@ -22,6 +22,7 @@ import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkC
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import { isoDay } from './time.ts';
 
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
@@ -485,7 +486,7 @@ export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], 
   const links = code ? extractCodeLinks(text, code.lang) : null;
   const sections = !code && !pageBlocks(text, draftPath).size ? mdUnits(text) : null;
   const cites: Citation[] = [...(links ? links.map((l: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
-  const day = now.toISOString().slice(0, 10);
+  const day = isoDay(now);
   const schema = loadSchema(PLUGIN_ROOT);
   const hit = new Map<string, ManifestEntry>();
   const uncovered: Citation[] = [];
@@ -657,7 +658,7 @@ export function missingEvidence(repoRoot: string, filePath: string, vaultPath: s
     if (codeLang(repoRoot, abs)) return 0;
     const text = (content ?? readFileSync(abs)).toString('utf8');
     const cites = changedCites(text, !pageBlocks(text, abs).size ? mdUnits(text) : [], units?.length ? units : null);
-    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), now.toISOString().slice(0, 10));
+    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), isoDay(now));
     return new Set(rows.filter((r: ReturnType<typeof checkCitations>[number]) => r.status === 'uncovered' && r.type === 'id').map((r: ReturnType<typeof checkCitations>[number]) => r.value)).size;
   } catch { return 0; }
 }

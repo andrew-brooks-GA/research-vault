@@ -22,6 +22,7 @@ import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } fr
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
+import { isoDay } from '../bin/lib/time.ts';
 
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type CitationConfig = {
@@ -135,7 +136,7 @@ export function main(): void {
           const { path: repoVault } = resolveVault({ cwd: repoRoot });
           const { config } = hit;
           const cfg = { ...config, references: { globs: checkedGlobs(config.references.globs) }, gates: { globs: checkedGlobs(config.gates.globs) } };
-          ctx = citationWarnings(editedPath, repoRoot, repoVault, cfg, now.toISOString().slice(0, 10), now);
+          ctx = citationWarnings(editedPath, repoRoot, repoVault, cfg, isoDay(now), now);
         }
       }
       if (ctx) {

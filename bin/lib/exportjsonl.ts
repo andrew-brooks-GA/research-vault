@@ -5,6 +5,7 @@ import { walkEntries, readEntry } from './fsutil.ts';
 import { lastVerified } from './manifest.ts';
 import { loadSchema } from './schema.ts';
 import { staleness } from './stale.ts';
+import { isoDay } from './time.ts';
 
 type ExportOptions = {
   scope?: readonly string[] | null | undefined;
@@ -56,7 +57,7 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
   const schema = opts.freshOnly || opts.minAuthority ? loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }) : null;
   const tiers: readonly unknown[] = schema?.taxonomy.authority_tier ?? [];
   if (opts.minAuthority && !tiers.includes(opts.minAuthority)) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
-  const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
+  const now = new Date(opts.now || isoDay(new Date()));
   const records: ExportRecord[] = [];
   for (const abs of walkEntries(vaultPath)) {
     const { id, data, body } = readEntry(abs);

@@ -11,6 +11,7 @@ import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { ISO_DAY_LENGTH } from '../lib/time.ts';
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type SourceEntry = ManifestEntry & { source_url: string };
@@ -56,7 +57,7 @@ function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
     if (e.type !== 'source' || !hasSourceUrl(e)) throw new Error(`not a fetchable source: ${opts.id}`);
     return [e];
   }
-  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, 10) ?? opts.now }).map((s: ReturnType<typeof listStale>[number]) => s.id));
+  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, ISO_DAY_LENGTH) ?? opts.now }).map((s: ReturnType<typeof listStale>[number]) => s.id));
   return manifest.entries.filter((e: ManifestEntry): e is SourceEntry => e.type === 'source' && hasSourceUrl(e) && isWebFetchable(e.source_url) && staleIds.has(e.id));
 }
 

@@ -16,6 +16,7 @@ import { loadSchema } from './schema.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
+import { isoDay } from './time.ts';
 
 type ReviewOptions = {
   draft: string;
@@ -81,7 +82,7 @@ export function reviewRequest({ draft, role = 'claims-reviewer', vault, extra = 
     const root = ledgerRoot(file, vaultPath);
     if (!root) throw new Error('review draft must be in a bound project or vault');
     const language = codeLang(root, file);
-    const day = now.toISOString().slice(0, 10);
+    const day = isoDay(now);
     if (language) {
       const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), language.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), readVersions(language.cfg, root), day);
       if (rows.some((r: { status: string }) => r.status !== 'ok')) throw new Error('code evidence is not clean; run check --check');

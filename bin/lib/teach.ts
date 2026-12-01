@@ -25,6 +25,7 @@ import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
+import { ISO_DAY_LENGTH, isoDay } from './time.ts';
 
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
 type Frontmatter = Record<string, unknown>;
@@ -179,7 +180,6 @@ export const TEACH_CONTROLLED_FIELDS: Record<ControlledField, ControlledField> =
 export const ENUM_CODES: Record<ControlledField, string> & Partial<Record<string, string>> = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENUM_TYPE' };
 
 const DAY_MS = 86400000;
-const isoDate = (d: Dated) => d.toISOString().slice(0, 10);
 const empty = (v: unknown) => v === undefined || v === null || v === '';
 const order = (schema: TeachSchema, type: string) => {
   const fields = Object.hasOwn(schema.by_type, type) ? schema.by_type[type] : [];
@@ -250,7 +250,7 @@ export function writeRecord(workspaceDir: string, { title, kind, lesson, body, n
   const dir = join(workspaceDir, 'learning-records');
   const id = nextRecordId(workspaceDir, slugify(title ?? ''));
   if (!RECORD_ID_RE.test(id)) throw new Error(`title gives no valid record id: ${id} (the slug must start with a letter)`);
-  const data = { title, type: 'learning-record', date: isoDate(now), status: 'active', ...(lesson ? { lesson } : {}), kind };
+  const data = { title, type: 'learning-record', date: isoDay(now), status: 'active', ...(lesson ? { lesson } : {}), kind };
   assertValid(data, schema);
   assertInsideWorkspaceFolder(workspaceDir, dir);
   mkdirSync(dir, { recursive: true });
@@ -303,7 +303,7 @@ const quizItem = (it: unknown): it is QuizItem => isRecord(it) && Array.isArray(
 
 export function idTimestamp(now: Dated): string {
   const s = now.toISOString();
-  return `${s.slice(0, 10).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}`;
+  return `${s.slice(0, ISO_DAY_LENGTH).replaceAll('-', '')}-${s.slice(11, 19).replaceAll(':', '')}`;
 }
 
 export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
@@ -362,7 +362,7 @@ export function writeAttempt(workspaceDir: string, { lesson, answers, result, ta
   if (!LESSON_ID_RE.test(String(lesson))) throw Object.assign(new Error(`invalid lesson id: ${lesson}`), { code: 'INVALID_LESSON_ID' });
   const file = lessonFile(workspaceDir, lesson);
   if (!file || !existsSync(file)) throw Object.assign(new Error(`no lesson: ${lesson}`), { code: 'LESSON_NOT_FOUND' });
-  const data = { type: 'attempt', date: isoDate(now), lesson, ...(task ?? gradeAttempt(workspaceDir, lesson, answers, result)) };
+  const data = { type: 'attempt', date: isoDay(now), lesson, ...(task ?? gradeAttempt(workspaceDir, lesson, answers, result)) };
   const { total, wrong } = data;
   assertValid(data, schema);
   const dir = join(workspaceDir, 'attempts');
@@ -484,7 +484,7 @@ function recordFrontmatterFix(workspaceDir: string, file: string) {
   const data: Frontmatter = {
     title: empty(old.title) ? (/^#\s+(.+?)\s*$/m.exec(text)?.[1] ?? slug) : old.title,
     type: 'learning-record',
-    date: isoDate(lstatSync(path).mtime),
+    date: isoDay(lstatSync(path).mtime),
     status: 'active',
     kind: 'understanding',
   };
@@ -660,7 +660,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
 
   // Issue 79 D2: review-due only when the mission asks for reminders, every N days.
   const prefs = missionPrefs(workspaceDir);
-  const cutoff = prefs.reminders ? isoDate(new Date(now.getTime() - prefs.reminders * DAY_MS)) : null;
+  const cutoff = prefs.reminders ? isoDay(new Date(now.getTime() - prefs.reminders * DAY_MS)) : null;
   const records = parsedRows(workspaceDir, 'learning-records').map((record): IndexedRecord => {
     const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(record.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.

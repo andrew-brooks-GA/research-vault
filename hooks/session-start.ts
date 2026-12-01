@@ -20,6 +20,7 @@ import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
+import { isoDay } from '../bin/lib/time.ts';
 
 type CitationInput = Parameters<typeof checkCitations>[0][number];
 
@@ -67,7 +68,7 @@ export function main(): void {
       if (hasVaultContent(vaultPath)) {
         const now = new Date();
         // Preserve listStale's UTC day cutoff while retaining the full timestamp for citations.
-        const today = now.toISOString().slice(0, 10);
+        const today = isoDay(now);
         process.stdout.write(`research-vault: ${buildManifest(vaultPath, now).entries.length} entries; ${listStale(vaultPath, { now: today }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);

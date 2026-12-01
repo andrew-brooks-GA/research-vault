@@ -5,6 +5,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK } from '../lib/exit-codes.ts';
+import { isoDay } from '../lib/time.ts';
 
 type AdviseReport = ReturnType<typeof advise>;
 
@@ -13,7 +14,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const report = advise(vaultPath, PLUGIN_ROOT, { now: now.toISOString().slice(0, 10) });
+  const report = advise(vaultPath, PLUGIN_ROOT, { now: isoDay(now) });
   if (args.json) { process.stdout.write(JSON.stringify(report, null, 2) + '\n'); return EXIT_OK; }
   // Text lines: each value from an entry or the usage log passes screenText (S-11); --json is data.
   const displayText = (v: unknown) => screenText(v);

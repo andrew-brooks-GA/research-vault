@@ -12,6 +12,7 @@ import { assertControlledValues } from './validate.ts';
 import { csvList } from './args.ts';
 import { loadBlocklist, matchBlock } from './blocklist.ts';
 import { screenText } from './screen.ts';
+import { isoDay } from './time.ts';
 
 type EntryType = keyof typeof TYPE_FOLDER;
 type CaptureOptions = Readonly<Record<string, unknown>> & { pluginRoot?: string | undefined };
@@ -108,7 +109,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   const pluginRoot = opts.pluginRoot || PLUGIN_ROOT;
   const schema = loadSchema(pluginRoot, { vaultPath });
   const clock = ctx.now === undefined ? new Date() : ctx.now;
-  const now = opts.now || clock.toISOString().slice(0, 10);
+  const now = opts.now || isoDay(clock);
   const type = opts.type;
   if (!hasTypeFolder(type)) throw new Error(`invalid type: ${type}`);
   const folder = TYPE_FOLDER[type];
