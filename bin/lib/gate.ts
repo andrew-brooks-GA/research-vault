@@ -82,7 +82,7 @@ export function reviewerHash(): string | null { return existsSync(REVIEWER_FILE)
 const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
 // A row counts for a file while its verdict passes and the reviewer that gave it is the one
 // installed; a row written before the reviewer field keeps standing.
-const counts = (r: LedgerRow, file: string, reviewer: string | null) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
+const isPassingRow = (r: LedgerRow, file: string, reviewer: string | null) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
@@ -111,7 +111,7 @@ export function mdUnits(text: string): MarkdownUnit[] {
   const lines = text.split(/\r?\n/);
   const out: MarkdownUnit[] = [];
   let fence = false, table = false, cur: UnitStart | null = null, rows: MarkdownUnit[] = [];
-  const uniq = (name: string) => { while (out.some((u: MarkdownUnit) => u.unit === name) || rows.some((u: MarkdownUnit) => u.unit === name)) name += '#'; return name; };
+  const freeUnitName = (name: string) => { while (out.some((u: MarkdownUnit) => u.unit === name) || rows.some((u: MarkdownUnit) => u.unit === name)) name += '#'; return name; };
   const close = (end: number) => {
     // Trailing blank lines belong to no section.
     while (cur && end >= cur.start) {
@@ -133,7 +133,7 @@ export function mdUnits(text: string): MarkdownUnit[] {
       if (pipe && table) {
         const cell = line.split(/(?<!\\)\|/)[1];
         if (cell === undefined) throw new Error('mdUnits: expected a table cell');
-        rows.push({ unit: uniq(`${cur.unit}/${slugOf(cell)}`), start: i + 1, end: i + 1, row: true });
+        rows.push({ unit: freeUnitName(`${cur.unit}/${slugOf(cell)}`), start: i + 1, end: i + 1, row: true });
       }
       else table = pipe && TABLE_SEP_RE.test(line) && /^\s*\|/.test(lines[i - 1] ?? '');
       return;
@@ -142,7 +142,7 @@ export function mdUnits(text: string): MarkdownUnit[] {
     table = false;
     const heading = m[1];
     if (heading === undefined) throw new Error('mdUnits: expected a heading capture');
-    cur = { unit: uniq(`sec:${slugOf(heading)}`), start: i + 1 };
+    cur = { unit: freeUnitName(`sec:${slugOf(heading)}`), start: i + 1 };
   });
   close(lines.length);
   return out.some((u: MarkdownUnit) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
@@ -358,7 +358,7 @@ function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, u
   const file = ledgerKey(repoRoot, filePath);
   const covered = new Set<unknown>();
   for (const r of ledgerRows(repoRoot)) {
-    if (!counts(r, file, reviewer)) continue;
+    if (!isPassingRow(r, file, reviewer)) continue;
     const hashes = r.units;
     // Array values can also cover a hash. A string's enumerable values are single characters.
     if (isRecord(hashes) || Array.isArray(hashes)) {
@@ -415,7 +415,7 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
   const reviewer = reviewerHash();
-  const hit = rows.findLast((r: LedgerRow) => counts(r, file, reviewer) && r.sha256 === sha256);
+  const hit = rows.findLast((r: LedgerRow) => isPassingRow(r, file, reviewer) && r.sha256 === sha256);
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
@@ -427,7 +427,7 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
     const reviewerChanged = rows.some((r: LedgerRow) => r.event === 'claims' && r.file === file && passing(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }) };
   }
-  const last = rows.findLast((r: LedgerRow) => counts(r, file, reviewer) && r.units);
+  const last = rows.findLast((r: LedgerRow) => isPassingRow(r, file, reviewer) && r.units);
   return { file, sha256, verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [] };
 }
 

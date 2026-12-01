@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 // maps (verifications), one nested map (subject), and top-level block scalars (| and >).
 // Double-quoted scalars decode \n, \r, \\, and \" escapes.
 
-const FM = /^﻿?---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+const FRONTMATTER_RE = /^﻿?---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const BLOCK_HEADER = /^([|>])(?:([1-9])([-+])?|([-+])([1-9])?)?$/;
 
 // Raw source lines per top-level key, recorded by the parser so a rewrite can leave keys it
@@ -89,9 +89,9 @@ function parseNestedScalar(raw: string, line: string) {
 // Read a block scalar (| literal, > folded) whose header sits on lines[i]. Returns the value
 // and the index of the first line after the block.
 function parseBlockScalar(lines: string[], i: number, header: RegExpExecArray) {
-  const [, style, ind1, chompA, chompB, ind2] = header;
-  const chomp = chompA || chompB || '';
-  const explicit = ind1 || ind2;
+  const [, style, indentFirst, chompFirst, chompSecond, indentSecond] = header;
+  const chomp = chompFirst || chompSecond || '';
+  const explicit = indentFirst || indentSecond;
   const body = [];
   let j = i + 1;
   let indent = explicit ? Number(explicit) : null;
@@ -139,7 +139,7 @@ function keyOf(key: string) {
 }
 
 export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedValue>; body: string } {
-  const m = FM.exec(text.replace(/\r\n/g, '\n'));
+  const m = FRONTMATTER_RE.exec(text.replace(/\r\n/g, '\n'));
   if (!m) throw new Error('missing or malformed frontmatter');
   const [, fm, body] = m;
   if (fm === undefined || body === undefined) throw new Error('parseFrontmatter: expected frontmatter and body captures');

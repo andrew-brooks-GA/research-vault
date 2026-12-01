@@ -41,12 +41,12 @@ export type VaultResolution = { path: VaultRoot; source: 'flag' | 'project' | 'e
 const PLUGIN_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUTSIDE_PROJECT_VAULT: 'ERR_OUTSIDE_PROJECT_VAULT' = 'ERR_OUTSIDE_PROJECT_VAULT';
 
-function pj(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
+function pathFor(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
 
 function isVaultPath(value: unknown): value is VaultRoot { return typeof value === 'string' && value !== ''; }
 
 export function defaultVaultPath({ platform, home, env }: ConfigLocation): string {
-  const p = pj(platform);
+  const p = pathFor(platform);
   if (platform === 'win32') return p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'research-vault');
   if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'research-vault');
   return p.join(env.XDG_DATA_HOME || p.join(home, '.local', 'share'), 'research-vault');
@@ -54,7 +54,7 @@ export function defaultVaultPath({ platform, home, env }: ConfigLocation): strin
 
 export { configPath } from './trust.ts';
 
-function readConfigPath(ctx: ConfigLocation): string | null {
+function configuredVaultPath(ctx: ConfigLocation): string | null {
   const p = configPath(ctx);
   if (!existsSync(p)) return null;
   try {
@@ -67,10 +67,10 @@ function readConfigPath(ctx: ConfigLocation): string | null {
 
 export function checkProjectVault(vault: string, binding: string, {
   env = process.env, platform = process.platform, home = homedir(), fs = nodeFs,
-  readConfig = () => readConfigPath({ env, platform, home }),
+  readConfig = () => configuredVaultPath({ env, platform, home }),
 }: ProjectVaultOptions = {}): ProjectVaultVerdict {
   const choices = [() => env.RESEARCH_VAULT_PATH, readConfig, () => defaultVaultPath({ env, platform, home })];
-  const p = pj(platform);
+  const p = pathFor(platform);
   const outside = 'a vault outside its repository that is not one of your own';
   if (p.isAbsolute(vault) && /^[\\/]{2}/.test(vault)) {
     // Comparing these spellings must not open a network share or a device.
@@ -112,7 +112,7 @@ export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
     home: opts.home ?? homedir(),
     cwd: opts.cwd ?? process.cwd(),
   };
-  const readConfig = opts.readConfig ?? (() => readConfigPath(ctx));
+  const readConfig = opts.readConfig ?? (() => configuredVaultPath(ctx));
   const readProjectConfig = opts.readProjectConfig ?? (() => {
     const hit = loadProjectConfig(ctx.cwd, { schema: loadSchema(PLUGIN_ROOT), workspaceDir: opts.workspaceDir });
     return hit ? { ...hit.config, path: hit.path } : null;
