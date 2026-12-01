@@ -35,6 +35,15 @@ type QuoteResult = { n?: unknown } & (
 );
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const QUOTE_CONTEXT_LINES = 2;
+const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
+const QUOTE_CONTEXT_CHARS_MAX = 900;
+const QUOTE_HASH_HEX_DIGITS = 8;
+const BODY_HASH_HEX_DIGITS = 8;
+const QUOTE_WORDS_MIN = 4;
+const QUOTE_CHARS_MIN = 20;
+// Caps the quoted excerpt in the note at 300 UTF-16 code units, excluding the prefix.
+const QUOTE_NOTE_EXCERPT_MAX = 300;
 // The only differences a match ignores: white space, quote marks, dash forms and code marks. A lane
 // that read a raw Markdown file quotes `flag` with its backticks; the text stored for that file has
 // none (spec 52 stores Markdown as a reader sees it), and a rendered page has none either.
@@ -56,7 +65,7 @@ const hitsIn = (lines: readonly string[], quote: string) => lines.flatMap((line:
   return [[startIndex + 1, endIndex + 1]];
 });
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
-const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - 3), to + 2).filter((l: string) => l.trim()).join(' / '), 900);
+const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((l: string) => l.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
 // Is each quote on one line of a source's text, or over adjacent lines with no blank line between
 // them (spec 53 point 3; issue 77)? A quote found adds one
@@ -78,7 +87,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
   const bodyLines = entry.body.split('\n');
   const softBody = bodyLines.map(soft);
-  const bodyHash = sha256Hex(entry.body).slice(0, 8);
+  const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
   if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
@@ -125,7 +134,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     const quote = soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
     const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
     const words = quote ? quote.split(' ').length : 0;
-    if (words < 4 || quote.length < 20) { out.push({ ...base, found: false, refused: true, reason: `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` }); continue; }
+    if (words < QUOTE_WORDS_MIN || quote.length < QUOTE_CHARS_MIN) { out.push({ ...base, found: false, refused: true, reason: `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` }); continue; }
     let hits = stored ? hitsIn(softBody, quote) : [];
     let foundIn: 'body' | 'page' = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
     if (!hits.length && fetch) {
@@ -136,13 +145,13 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     const first = hits[0];
     if (!first) { out.push({ ...base, found: false, reason }); continue; }
     const lines = hits.map((h: [number, number]) => h[0]);
-    const qh = sha256Hex(quote).slice(0, 8);
+    const qh = sha256Hex(quote).slice(0, QUOTE_HASH_HEX_DIGITS);
     const rowAdded = !have.has(qh);
     if (rowAdded) {
       have.add(qh);
       added.push({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method: 'quote-matched',
         result: foundIn === 'body' ? 'inconclusive' : 'confirmed',
-        notes: `${qh}${foundIn === 'body' ? ` L${first[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, 300)}` });
+        notes: `${qh}${foundIn === 'body' ? ` L${first[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, QUOTE_NOTE_EXCERPT_MAX)}` });
     }
     out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context: around(src, first[0], first[1]) });
   }

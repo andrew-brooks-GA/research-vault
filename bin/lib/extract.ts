@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib';
-import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
+import { DECIMAL_RADIX, HEX_RADIX, KIB, MIB } from './units.ts';
 
 // Page text for a source's body (spec 52): one extractor for `capture --fill` and a URL-list ingest.
 const BLOCK = 'p|div|section|article|header|footer|main|aside|nav|h[1-6]|li|ul|ol|dl|dt|dd|tr|table|thead|tbody|pre|blockquote|br|hr|figure|figcaption|details|summary|title';
@@ -9,10 +9,14 @@ const ENT = new Map(Object.entries({
   times: '×', rarr: '→', larr: '←', deg: '°',
 }));
 
+const HEX_ENTITY_PREFIX_LENGTH = 2;
+const UNICODE_CODE_POINT_MAX = 0x10ffff;
+const PRE_SPLIT_STRIDE = 2;
+
 const entities = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m: string, e: string) => {
   if (!e.startsWith('#')) return ENT.get(e.toLowerCase()) ?? m;
-  const cp = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(2), HEX_RADIX) : parseInt(e.slice(1), DECIMAL_RADIX);
-  return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+  const cp = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(HEX_ENTITY_PREFIX_LENGTH), HEX_RADIX) : parseInt(e.slice(1), DECIMAL_RADIX);
+  return cp > 0 && cp <= UNICODE_CODE_POINT_MAX ? String.fromCodePoint(cp) : m;
 });
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
 const SPAN = /<!--|<(script|style|template|svg|noscript)\b/gi;
@@ -40,7 +44,7 @@ export function htmlToText(html: string): string {
   // its lines and indentation. Past the last </pre> there is no pre to find, so that tail is not searched for one.
   const last = visibleHtml.toLowerCase().lastIndexOf('</pre');
   const end = last < 0 ? 0 : visibleHtml.indexOf('>', last) + 1 || visibleHtml.length;
-  return (visibleHtml.slice(0, end).split(/(<pre\b[\s\S]*?<\/pre\s*>)/gi).map((part: string, i: number) => i % 2
+  return (visibleHtml.slice(0, end).split(/(<pre\b[\s\S]*?<\/pre\s*>)/gi).map((part: string, i: number) => i % PRE_SPLIT_STRIDE
     ? `\n${entities(part.replace(/<[^<>]*>/g, '')).replace(/[ \t]+$/gm, '')}\n`
     : fold(part)).join('') + fold(visibleHtml.slice(end))).replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
@@ -59,13 +63,17 @@ export function mdToText(md: string): string {
 
 const MAX_UNZIPPED_MIB = 16;
 const MAX_UNZIPPED = MAX_UNZIPPED_MIB * MIB; // a gzip body past this is refused, not inflated
+const GZIP_MAGIC_FIRST = 0x1f;
+const GZIP_MAGIC_SECOND = 0x8b;
+const HTML_SNIFF_KIB = 2;
+const HTML_SNIFF_BYTES = HTML_SNIFF_KIB * KIB;
 
 // The text of fetched or saved bytes, or null when they are binary. `path` ending in .md picks the Markdown rule.
 export function extractText(bytes: Buffer, path: string = ''): string | null {
   let buf = bytes;
-  if (buf[0] === 0x1f && buf[1] === 0x8b) { try { buf = gunzipSync(buf, { maxOutputLength: MAX_UNZIPPED }); } catch { return null; } }
+  if (buf[0] === GZIP_MAGIC_FIRST && buf[1] === GZIP_MAGIC_SECOND) { try { buf = gunzipSync(buf, { maxOutputLength: MAX_UNZIPPED }); } catch { return null; } }
   if (buf.includes(0)) return null;
-  const head = buf.subarray(0, 2048).toString('latin1').toLowerCase();
+  const head = buf.subarray(0, HTML_SNIFF_BYTES).toString('latin1').toLowerCase();
   if (/<!doctype html|<html[\s>]|<head[\s>]|<body[\s>]/.test(head)) {
     const charset = /<meta[^>]+charset=["']?([\w-]+)/.exec(head)?.[1];
     let html;

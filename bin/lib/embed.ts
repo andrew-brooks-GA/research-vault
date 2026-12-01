@@ -51,6 +51,7 @@ export const EMBEDDING_INDEX_INVALID: 'EMBEDDING_INDEX_INVALID' = 'EMBEDDING_IND
 export const EMBEDDING_TIMEOUT_MS: number = 120000;
 const EMBEDDING_MAX_MIB = 64;
 const READS_PER_YIELD = 1024;
+const RESPONSE_BUFFER_GROWTH_FACTOR = 2;
 export const EMBEDDING_MAX_BYTES: number = EMBEDDING_MAX_MIB * MIB;
 
 export function parseUrl(address: string | undefined): URL | null {
@@ -127,7 +128,7 @@ async function readBody(reader: ReadableStreamDefaultReader<unknown>, maxBytes: 
     const end = size + value.byteLength;
     if (end > maxBytes) throw sizeError(maxBytes);
     if (end > bytes.length) {
-      const grown = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(end, bytes.length * 2)));
+      const grown = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(end, bytes.length * RESPONSE_BUFFER_GROWTH_FACTOR)));
       bytes.copy(grown, 0, 0, size);
       bytes = grown;
     }

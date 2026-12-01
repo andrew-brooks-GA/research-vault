@@ -25,6 +25,7 @@ import { isoDay } from '../bin/lib/time.ts';
 type CitationInput = Parameters<typeof checkCitations>[0][number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const TASK_SUMMARY_DISPLAY_MAX = 4096;
 
 // name defaults to the workspace folder name; the CLI passes the path relative to the project root.
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
@@ -46,7 +47,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
     const wrong = lastAttempt.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
     last = isTaskAttempt(lastAttempt)
-      ? `; last attempt on ${lesson}: ${screenText(taskSummary(lastAttempt), 4096)}`
+      ? `; last attempt on ${lesson}: ${screenText(taskSummary(lastAttempt), TASK_SUMMARY_DISPLAY_MAX)}`
       : `; last attempt ${screenText(Number(lastAttempt.total) - Number(length ?? 0))}/${screenText(lastAttempt.total)} on ${lesson}`;
   }
   const due = idx.prefs.reminders ? `${reviewDueCount} record(s) review-due; ` : '';

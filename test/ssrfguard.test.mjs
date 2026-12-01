@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { isPublicAddress, assertSafeUrl, resolveSafe } from '../bin/lib/ssrfguard.ts';
 
+const GUARD_URL = new URL('../bin/lib/ssrfguard.ts', import.meta.url);
 const REJECT_V4 = [
   '0.0.0.0', '0.255.255.255',
   '10.0.0.1',
@@ -55,6 +57,65 @@ test('isPublicAddress rejects every non-global IPv6 range (incl IPv4-mapped)', (
 
 test('isPublicAddress accepts global unicast IPv6', () => {
   for (const ip of ACCEPT_V6) assert.equal(isPublicAddress(ip), true, `should accept ${ip}`);
+});
+
+for (const [subnet, ip] of [
+  ['0.0.0.0/8', '1.0.0.0'],
+  ['10.0.0.0/8', '11.0.0.0'],
+  ['100.64.0.0/10', '100.63.255.255'],
+  ['127.0.0.0/8', '126.255.255.255'],
+  ['169.254.0.0/16', '169.255.0.0'],
+  ['172.16.0.0/12', '172.15.255.255'],
+  ['192.0.0.0/24', '192.0.1.0'],
+  ['192.0.2.0/24', '192.0.3.0'],
+  ['192.88.99.0/24', '192.88.98.255'],
+  ['192.168.0.0/16', '192.169.0.0'],
+  ['198.18.0.0/15', '198.20.0.0'],
+  ['198.51.100.0/24', '198.51.101.0'],
+  ['203.0.113.0/24', '203.0.112.255'],
+  ['224.0.0.0/4', '223.255.255.255'],
+  ['2001::/23', '2001:200::'],
+  ['2001:db8::/32', '2001:db9::'],
+  ['2002::/16', '2003::'],
+]) {
+  test(`isPublicAddress accepts ${ip} just outside ${subnet}`, () => {
+    assert.equal(isPublicAddress(ip), true);
+  });
+}
+
+test('isPublicAddress rejects an interior address of 192.88.99.0/24', () => {
+  assert.equal(isPublicAddress('192.88.99.1'), false);
+});
+
+test('isPublicAddress accepts the first address of 2000::/3', () => {
+  assert.equal(isPublicAddress('2000::'), true);
+});
+
+test('isPublicAddress rejects the address immediately below 2000::/3', () => {
+  assert.equal(isPublicAddress('1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), false);
+});
+
+test('the 240.0.0.0/4 subnet excludes the address immediately below it', async (t) => {
+  // The adjacent multicast subnet also rejects this address. Omit it to isolate the 240.0.0.0/4 boundary.
+  const addSubnet = net.BlockList.prototype.addSubnet;
+  t.mock.method(net.BlockList.prototype, 'addSubnet', function (network, ...args) {
+    if (network !== '224.0.0.0') addSubnet.call(this, network, ...args);
+  });
+  const guard = await import(`${GUARD_URL}?withoutMulticast`);
+  assert.equal(guard.isPublicAddress('239.255.255.255'), true);
+});
+
+test('the guard registers the exact subnets and prefix lengths in order', async (t) => {
+  const addSubnet = t.mock.method(net.BlockList.prototype, 'addSubnet');
+  await import(`${GUARD_URL}?registrationOrder`);
+  assert.deepEqual(addSubnet.mock.calls.map((call) => call.arguments), [
+    ['0.0.0.0', 8, 'ipv4'], ['10.0.0.0', 8, 'ipv4'], ['100.64.0.0', 10, 'ipv4'], ['127.0.0.0', 8, 'ipv4'],
+    ['169.254.0.0', 16, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.0.0.0', 24, 'ipv4'], ['192.0.2.0', 24, 'ipv4'],
+    ['192.88.99.0', 24, 'ipv4'], ['192.168.0.0', 16, 'ipv4'], ['198.18.0.0', 15, 'ipv4'], ['198.51.100.0', 24, 'ipv4'],
+    ['203.0.113.0', 24, 'ipv4'], ['224.0.0.0', 4, 'ipv4'], ['240.0.0.0', 4, 'ipv4'],
+    ['2000::', 3, 'ipv6'], ['2001::', 23, 'ipv6'], ['2001:db8::', 32, 'ipv6'],
+    ['2002::', 16, 'ipv6'], ['3fff::', 20, 'ipv6'],
+  ]);
 });
 
 test('isPublicAddress rejects the first address of 3fff::/20', () => {

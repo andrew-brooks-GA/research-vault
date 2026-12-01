@@ -25,6 +25,10 @@ type WebEntry = ReturnType<typeof readEntry> & { data: ShapedFields };
 type WebHit = { e: WebEntry; score: number };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const QUERY_TERMS_MAX = 12;
+const MULTI_MATCH_QUERY_TERMS_MIN = 3;
+const MULTI_MATCH_SCORE_MIN = 2;
+const QUERY_HITS_MAX = 5;
 
 export function vaultContext(vaultPath: string, toolName: unknown, toolInput: WebInput = {}, opts: WebOptions = {}): string {
   // The URL key capture uses (normalizeUrl): host and scheme case and tracking parameters do not count, path and query case do.
@@ -35,9 +39,9 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   try { block = url ? matchBlock(loadBlocklist(vaultPath), toolInput.url) : null; } catch { /* lint reports the list */ }
   const withBlock = (rest: string) => [block && `research-vault: this URL is on the vault's source blocklist (${screenText(block.pattern)}, ${screenText(block.scope)}): ${screenText(block.reason)}.`, rest].filter(Boolean).join('\n');
   const text = [toolInput.query, toolInput.prompt, toolInput.url].filter(Boolean).join(' ');
-  const terms = termsOf(text).slice(0, 12);
+  const terms = termsOf(text).slice(0, QUERY_TERMS_MAX);
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
-  const min = terms.length >= 3 ? 2 : 1;
+  const min = terms.length >= MULTI_MATCH_QUERY_TERMS_MIN ? MULTI_MATCH_SCORE_MIN : 1;
   const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? isoDay(opts.now) : undefined;
   const stale = new Set(listStale(vaultPath, { now }).map((s: { id: string }) => s.id));
   const hits: WebHit[] = [];
@@ -53,7 +57,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   }
   hits.sort((a: WebHit, b: WebHit) => b.score - a.score);
   const line = (e: WebEntry) => `- ${screenText(e.id)} [${screenText(e.data.type)}${stale.has(e.id) ? ', STALE' : ''}] ${screenText(e.data.title)}`;
-  const top = hits.slice(0, 5);
+  const top = hits.slice(0, QUERY_HITS_MAX);
   // The usage log (spec 29): what was asked, what was surfaced. Free text only behind usage.text.
   urlHits.sort((a: WebEntry, b: WebEntry) => a.id.localeCompare(b.id));
   const ids = urlHits.length ? urlHits.map((e: WebEntry) => e.id) : top.map((h: WebHit) => h.e.id);

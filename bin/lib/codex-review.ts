@@ -16,10 +16,12 @@ import { loadSchema } from './schema.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { isoDay } from './time.ts';
+import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { JSON_INDENT, MIB } from './units.ts';
 
 const MAX_BUFFER_MIB = 16;
+const REVIEW_TIMEOUT_DEFAULT_MINUTES = 3;
+const REVIEW_TIMEOUT_DEFAULT_MS = REVIEW_TIMEOUT_DEFAULT_MINUTES * MS_PER_MINUTE;
 
 type ReviewOptions = {
   draft: string;
@@ -120,7 +122,7 @@ export function runCodexReview(options: RunReviewOptions, { spawn = spawnSync }:
       '-m', request.model, '-c', `model_reasoning_effort=${JSON.stringify(request.effort)}`, '-c', 'project_doc_max_bytes=0', '-c', 'web_search="disabled"',
       ...'hooks plugins apps memories image_generation browser_use computer_use'.split(' ').flatMap((f: string) => ['--disable', f]),
       '--json', ...request.images.flatMap((p: string) => ['--image', p]), '-'];
-    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout: options.timeout ?? 180000, maxBuffer: MAX_BUFFER_MIB * MIB });
+    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout: options.timeout ?? REVIEW_TIMEOUT_DEFAULT_MS, maxBuffer: MAX_BUFFER_MIB * MIB });
     if (result.error || result.status !== 0) throw new Error(`Codex review failed: ${result.error?.message || result.stderr || `exit ${result.status}`}`);
     const events = result.stdout.split('\n').filter(Boolean).map(parseJson).filter(isRecord);
     if (events.some((e: Record<string, unknown>) => e.type === 'turn.failed' || e.type === 'error')) throw new Error('Codex review returned an error');

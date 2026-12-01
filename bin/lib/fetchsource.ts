@@ -43,6 +43,8 @@ const MAX_BODY_MIB = 5;
 const MAX_BODY = MAX_BODY_MIB * MIB;
 const TIMEOUT_MS = 15000;
 const TOTAL_TIMEOUT_MS = 60000;
+const HTTPS_PORT_DEFAULT = 443;
+const REDIRECTS_DEFAULT_MAX = 3;
 
 export function networkAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.RESEARCH_VAULT_ALLOW_NETWORK === '1';
@@ -99,7 +101,7 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
       const hop = req = request({
         protocol: 'https:',
         hostname: safeUrl.hostname,
-        port: safeUrl.port || 443,
+        port: safeUrl.port || HTTPS_PORT_DEFAULT,
         path: safeUrl.pathname + safeUrl.search,
         method: 'GET',
         agent: false,
@@ -139,13 +141,15 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
 
 // A file view on a code host is read as the raw file (spec 52 S15): the page as addressed is the
 // site's frame, not the file. One host; add a row when a run meets another.
+const GITHUB_BLOB_REPO_GROUP = 2;
+const GITHUB_BLOB_REF_PATH_GROUP = 3;
 export function rawFileUrl<T>(url: T): T | string {
   if (!url) return url;
   let u;
   try { u = new URL(url); } catch { return url; }
   // The parsed path has its `..` segments resolved, so the file read is in the repo the address names.
   const m = u.protocol === 'https:' && u.hostname === 'github.com' && !u.port && !u.username && /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(u.pathname);
-  return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : url;
+  return m ? `https://raw.githubusercontent.com/${m[1]}/${m[GITHUB_BLOB_REPO_GROUP]}/${m[GITHUB_BLOB_REF_PATH_GROUP]}` : url;
 }
 
 // The result's `url` is the address read: the last redirect's, or the raw file's for a file view.
@@ -154,7 +158,7 @@ export async function fetchSource(url: string, opts: FetchOptions): Promise<Fetc
   if (checkUrl !== null && typeof checkUrl !== 'function') throw new Error('fetchSource: expected checkUrl (a function or null)');
   const request = opts.request || https.request;
   const lookup = opts.lookup;
-  let maxRedirects = opts.maxRedirects ?? 3;
+  let maxRedirects = opts.maxRedirects ?? REDIRECTS_DEFAULT_MAX;
   const controller = new AbortController();
   const totalTimeoutMs = opts.totalTimeoutMs ?? TOTAL_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(new Error(`fetch deadline exceeded (${totalTimeoutMs} ms)`)), totalTimeoutMs);

@@ -10,9 +10,13 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { MIB } from '../bin/lib/units.ts';
+import { MS_PER_SECOND } from '../bin/lib/time.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HANDLERS = { SessionStart: 'session-start.mjs', PreToolUse: 'pre-web.mjs', PostToolUse: 'post-tool-use.mjs', Stop: 'stop-gate.mjs' };
+const HOOK_BUDGET_SECONDS = 25;
+const HOOK_BUDGET_MS = HOOK_BUDGET_SECONDS * MS_PER_SECOND;
+const HOOK_EVENT_ARG = 2;
 
 function eventCwd(cwd: unknown): string {
   return resolve(typeof cwd === 'string' && cwd ? cwd : process.cwd());
@@ -62,7 +66,7 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
     payloads = paths.map((file_path: string) => ({ ...evt, cwd, tool_name: 'Write', tool_input: { file_path } }));
   }
   for (const payload of payloads) {
-    const remaining = 25000 - (now() - start);
+    const remaining = HOOK_BUDGET_MS - (now() - start);
     if (remaining <= 0) throw new Error('hook time budget exhausted; run lint/check explicitly');
     const output = call(file, payload, remaining);
     if (!output) continue;
@@ -94,7 +98,7 @@ export function main(): void {
   try {
     const evt = parseJson(readFileSync(0, 'utf8') || '{}');
     if (!isRecord(evt)) throw new Error('hook input is not a JSON object');
-    console.log(JSON.stringify(adaptCodex(process.argv[2] || evt.hook_event_name, evt)));
+    console.log(JSON.stringify(adaptCodex(process.argv[HOOK_EVENT_ARG] || evt.hook_event_name, evt)));
   } catch (err) {
     const message = err instanceof Error || isRecord(err) ? err.message : undefined;
     console.log(JSON.stringify({ systemMessage: `research-vault Codex hook skipped: ${message}` }));

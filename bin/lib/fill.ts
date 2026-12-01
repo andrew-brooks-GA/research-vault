@@ -38,7 +38,7 @@ type FillResult = { id: unknown } & (
 );
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const FILL_MAX_BYTES: 300000 = 300000;
+export const FILL_MAX_BYTES: number = 300000;
 export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
 const FILE_TYPES = /\.(html?|txt|md)$/i;
 const isFill = (v: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${v.notes || ''}`);

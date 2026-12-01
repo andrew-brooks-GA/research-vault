@@ -7,33 +7,40 @@ type ResolveOptions = {
   lookup?: ((host: string) => LookupResult | PromiseLike<LookupResult>) | undefined;
 };
 
+const IPV4_VERSION = 4;
+const IPV6_VERSION = 6;
+
 // RFC 6890 IPv4 special-purpose ranges (non-global).
 const v4Special = new net.BlockList();
-for (const [network, prefix] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
-  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
-  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
-  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
-] satisfies [string, number][]) v4Special.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of Object.entries({
+  '0.0.0.0': 8, '10.0.0.0': 8, '100.64.0.0': 10, '127.0.0.0': 8,
+  '169.254.0.0': 16, '172.16.0.0': 12, '192.0.0.0': 24, '192.0.2.0': 24,
+  '192.88.99.0': 24, '192.168.0.0': 16, '198.18.0.0': 15, '198.51.100.0': 24,
+  '203.0.113.0': 24, '224.0.0.0': 4, '240.0.0.0': 4,
+})) v4Special.addSubnet(network, prefix, 'ipv4');
 
 // ALLOWLIST posture: a legitimate public IPv6 target is global unicast 2000::/3.
 // Everything outside is rejected, which closes ALL embedded-IPv4 variants at once
 // (::ffff:a.b.c.d, ::ffff:0:a.b.c.d, ::a.b.c.d are in ::/8, outside 2000::/3), plus
 // ::, ::1, fc00::/7 ULA, fe80::/10 link-local, ff00::/8 multicast, 64:ff9b::/96 NAT64.
 const v6Global = new net.BlockList();
-v6Global.addSubnet('2000::', 3, 'ipv6');
+for (const [network, prefix] of Object.entries({
+  '2000::': 3,
+})) v6Global.addSubnet(network, prefix, 'ipv6');
 // Special-purpose ranges that live inside 2000::/3. Note 2001:db8::/32 (documentation)
 // is OUTSIDE 2001::/23, so it needs its own subnet.
 const v6Special = new net.BlockList();
-v6Special.addSubnet('2001::', 23, 'ipv6'); // IETF protocol assignments (incl. Teredo 2001::/32)
-v6Special.addSubnet('2001:db8::', 32, 'ipv6'); // documentation
-v6Special.addSubnet('2002::', 16, 'ipv6'); // 6to4
-v6Special.addSubnet('3fff::', 20, 'ipv6'); // documentation (RFC 9637)
+for (const [network, prefix] of Object.entries({
+  '2001::': 23, // IETF protocol assignments (incl. Teredo 2001::/32)
+  '2001:db8::': 32, // documentation
+  '2002::': 16, // 6to4
+  '3fff::': 20, // documentation (RFC 9637)
+})) v6Special.addSubnet(network, prefix, 'ipv6');
 
 export function isPublicAddress(ip: string): boolean {
   const v = net.isIP(ip);
-  if (v === 4) return !v4Special.check(ip);
-  if (v === 6) return v6Global.check(ip, 'ipv6') && !v6Special.check(ip, 'ipv6');
+  if (v === IPV4_VERSION) return !v4Special.check(ip);
+  if (v === IPV6_VERSION) return v6Global.check(ip, 'ipv6') && !v6Special.check(ip, 'ipv6');
   return false;
 }
 
