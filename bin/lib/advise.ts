@@ -10,7 +10,7 @@ import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
 import { tryTextValue } from './escape.ts';
 import { isRecord } from './unknowns.ts';
-import { isoDay } from './time.ts';
+import { isoDay, MS_PER_DAY } from './time.ts';
 
 type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
@@ -109,7 +109,7 @@ export const OPEN_QUESTION_DAYS: 60 = 60;
 function listOpenQuestions(manifest: Manifest, now: Date) {
   return manifest.entries
     .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
-    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / 86400000) }))
+    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / MS_PER_DAY) }))
     .filter(q => q.ageDays > OPEN_QUESTION_DAYS);
 }
 

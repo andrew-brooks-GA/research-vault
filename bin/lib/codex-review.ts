@@ -17,6 +17,9 @@ import { isPlainName } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { isoDay } from './time.ts';
+import { JSON_INDENT, MIB } from './units.ts';
+
+const MAX_BUFFER_MIB = 16;
 
 type ReviewOptions = {
   draft: string;
@@ -117,7 +120,7 @@ export function runCodexReview(options: RunReviewOptions, { spawn = spawnSync }:
       '-m', request.model, '-c', `model_reasoning_effort=${JSON.stringify(request.effort)}`, '-c', 'project_doc_max_bytes=0', '-c', 'web_search="disabled"',
       ...'hooks plugins apps memories image_generation browser_use computer_use'.split(' ').flatMap((f: string) => ['--disable', f]),
       '--json', ...request.images.flatMap((p: string) => ['--image', p]), '-'];
-    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout: options.timeout ?? 180000, maxBuffer: 16 * 1024 * 1024 });
+    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout: options.timeout ?? 180000, maxBuffer: MAX_BUFFER_MIB * MIB });
     if (result.error || result.status !== 0) throw new Error(`Codex review failed: ${result.error?.message || result.stderr || `exit ${result.status}`}`);
     const events = result.stdout.split('\n').filter(Boolean).map(parseJson).filter(isRecord);
     if (events.some((e: Record<string, unknown>) => e.type === 'turn.failed' || e.type === 'error')) throw new Error('Codex review returned an error');
@@ -136,7 +139,7 @@ export function runCodexReview(options: RunReviewOptions, { spawn = spawnSync }:
     const report: ReviewReport = { format: 1, host: 'codex', mechanism: 'fresh-cli-read-only', configuredModel: request.model, configuredEffort: request.effort,
       actualModel: null, role: request.role, draft: request.file, draftHash: request.draftHash, policyHash: request.policyHash, units: request.units, dependencies: request.dependencies, verdict, response,
       limitation: 'Host read-only sandbox; file visibility and read-only tool use are instructed, not an enforced Claude tool allowlist. No claims ledger row is written.' };
-    writeFileSync(out, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(out, JSON.stringify(report, null, JSON_INDENT) + '\n', { flag: 'wx' });
     return report;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }

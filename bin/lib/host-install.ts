@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord, parseJson } from './unknowns.ts';
+import { JSON_INDENT } from './units.ts';
 
 type InstallationOptions = {
   packageRoot?: string | undefined;
@@ -35,7 +36,7 @@ const MANIFEST = '.research-vault-host/codex-install.json';
 const PAYLOAD = '.research-vault-host/codex/package';
 const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
-const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
+const json = (value: unknown) => JSON.stringify(value, null, JSON_INDENT) + '\n';
 export const shellQuote = (s: unknown): string => `'${String(s).replaceAll("'", "'\\''")}'`;
 const clean = (s: string) => s.replace(/\\/g, '/');
 

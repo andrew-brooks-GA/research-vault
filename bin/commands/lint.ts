@@ -6,6 +6,7 @@ import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { ScreenedLine } from '../lib/screen.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Use a larger limit than the screen default so ordinary paths and messages print in full.
@@ -29,7 +30,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   const { violations, warnings } = lintAndReport(vaultPath, { check: !!args.check, now });
   if (args.json) {
-    process.stdout.write(JSON.stringify({ violations, warnings }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ violations, warnings }, null, JSON_INDENT) + '\n');
   } else {
     if (violations.length === 0) process.stdout.write('lint: clean\n');
     else for (const v of violations) process.stdout.write(findingLine(screenText(v.code), screenText(v.file, FINDING_TEXT_MAX), screenText(v.msg, FINDING_TEXT_MAX)));

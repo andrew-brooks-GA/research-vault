@@ -9,6 +9,7 @@ import { isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
+import { JSON_INDENT } from './units.ts';
 
 type MatchRow = {
   type?: unknown;
@@ -181,7 +182,7 @@ function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readon
   const path = join(vaultPath, '.vault-manifest.json');
   assertInsideVault(vaultPath, path);
   refuseShrink(vaultPath, path, manifest);
-  const text = JSON.stringify(manifest, null, 2);
+  const text = JSON.stringify(manifest, null, JSON_INDENT);
   writeAtomic(path, text, { vaultPath });
 }
 

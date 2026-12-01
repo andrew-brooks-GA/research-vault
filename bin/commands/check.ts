@@ -22,6 +22,7 @@ import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import type { ExitCode } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type ProseRow = ReturnType<typeof checkCitations>[number];
 type CodeRow = ReturnType<typeof checkCodeLinks>[number];
@@ -76,7 +77,7 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
   if (format === 'json') {
     const rows = perFile.flatMap((f: FileReport) => f.rows.map((r: Row) => ({ file: f.file, ...r })));
     const skipped = perFile.flatMap((f: FileReport) => (f.skipped ?? []).map((s: NonNullable<FileReport['skipped']>[number]) => ({ file: f.file, ...s })));
-    return JSON.stringify({ generated: now, summary, rows, skipped, ...(versions && { versions }) }, null, 2);
+    return JSON.stringify({ generated: now, summary, rows, skipped, ...(versions && { versions }) }, null, JSON_INDENT);
   }
   const lines = [
     `# research-vault check report (${now})`,

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
+import { JSON_INDENT } from './units.ts';
 
 type ConfigLocation = { platform: NodeJS.Platform; home: string; env: NodeJS.ProcessEnv };
 type OptionalHomeConfigLocation = Omit<ConfigLocation, 'home'> & { home: string | undefined };
@@ -105,7 +106,7 @@ function writeRecord(bindings: BindingRow[], options: LocationOptions) {
   try {
     const fd = openSync(temporary, 'wx', 0o600);
     created = true;
-    try { writeFileSync(fd, JSON.stringify({ version: 1, bindings }, null, 2) + '\n'); }
+    try { writeFileSync(fd, JSON.stringify({ version: 1, bindings }, null, JSON_INDENT) + '\n'); }
     finally { closeSync(fd); }
     check();
     renameSync(temporary, destination);

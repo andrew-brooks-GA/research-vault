@@ -26,7 +26,8 @@ import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
-import { ISO_DAY_LENGTH, isoDay } from './time.ts';
+import { ISO_DAY_LENGTH, isoDay, MS_PER_DAY } from './time.ts';
+import { MIB } from './units.ts';
 
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
 type Frontmatter = Record<string, unknown>;
@@ -180,7 +181,6 @@ export const STORED_DERIVED: TeachSchema['derived_forbidden'] = TEACH_SCHEMA.der
 export const TEACH_CONTROLLED_FIELDS: Record<ControlledField, ControlledField> = { status: 'status', kind: 'kind', type: 'type' };
 export const ENUM_CODES: Record<ControlledField, string> & Partial<Record<string, string>> = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENUM_TYPE' };
 
-const DAY_MS = 86400000;
 const empty = (v: unknown) => v === undefined || v === null || v === '';
 const order = (schema: TeachSchema, type: string) => {
   const fields = Object.hasOwn(schema.by_type, type) ? schema.by_type[type] : [];
@@ -385,7 +385,7 @@ export function writeAttempt(workspaceDir: string, { lesson, answers, result, ta
 }
 
 // Spec 48 D4: `teach attempt import` of the results file quiz.js's resultsFile builds in an exported copy.
-export const RESULTS_MAX: number = 1024 * 1024;
+export const RESULTS_MAX: number = MIB;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const keysAre = (o: unknown, keys: readonly string[]): o is Frontmatter => isRecord(o) &&
   Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
@@ -661,7 +661,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
 
   // Issue 79 D2: review-due only when the mission asks for reminders, every N days.
   const prefs = missionPrefs(workspaceDir);
-  const cutoff = prefs.reminders ? isoDay(new Date(now.getTime() - prefs.reminders * DAY_MS)) : null;
+  const cutoff = prefs.reminders ? isoDay(new Date(now.getTime() - prefs.reminders * MS_PER_DAY)) : null;
   const records = parsedRows(workspaceDir, 'learning-records').map((record): IndexedRecord => {
     const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(record.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.

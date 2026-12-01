@@ -7,6 +7,10 @@ import { parse, resolve } from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { HTTP } from './http-status.ts';
+import { KIB, MIB } from './units.ts';
+
+const KEPT_MAX_KIB = 256;
+const UNSENT_MAX_MIB = 4;
 
 const PYTHON_CWD = parse(fileURLToPath(import.meta.url)).root;
 
@@ -72,9 +76,9 @@ os.close(fd)
 if not reaped: os.waitpid(pid, 0)
 `;
 
-export const KEPT_MAX: number = 256 * 1024;
-export const UNSENT_MAX: number = 4 * 1024 * 1024;
-export const PENDING_INPUT_MAX: number = 1024 * 1024;
+export const KEPT_MAX: number = KEPT_MAX_KIB * KIB;
+export const UNSENT_MAX: number = UNSENT_MAX_MIB * MIB;
+export const PENDING_INPUT_MAX: number = MIB;
 
 // CPython reads these during path initialization even in isolated mode.
 function takeLauncherEnv(env: NodeJS.ProcessEnv): string[] {

@@ -14,6 +14,7 @@ import { screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type StagedGate = ReturnType<typeof stagedGates>[number];
 
@@ -92,7 +93,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       }
     }
     if (args.json) {
-      process.stdout.write(JSON.stringify({ ...evidence, ...(changed && { changed }), ...(packet && { packet }), reviewHash }, null, 2) + '\n');
+      process.stdout.write(JSON.stringify({ ...evidence, ...(changed && { changed }), ...(packet && { packet }), reviewHash }, null, JSON_INDENT) + '\n');
       return EXIT_OK;
     }
     let out = renderEvidence(evidence);

@@ -8,6 +8,7 @@ import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
 import { compareContainment, compareVaultLocations, mayBeInside } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from './units.ts';
 
 type ConfigLocation = Parameters<typeof configPath>[0];
 type FileSystem = Parameters<typeof compareContainment>[3];
@@ -139,8 +140,8 @@ export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
     const location = binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, (ch: string) => {
       const codePoint = ch.codePointAt(0);
       if (codePoint === undefined) throw new Error('resolveVault: expected a character in the binding path');
-      const hex = codePoint.toString(16);
-      return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+      const hex = codePoint.toString(HEX_RADIX);
+      return hex.length > UNICODE_ESCAPE_DIGITS ? `\\u{${hex}}` : `\\u${hex.padStart(UNICODE_ESCAPE_DIGITS, '0')}`;
     });
     const remedy = verdict.alreadyChosen ? 'Pass --vault to the command.'
       : 'Set RESEARCH_VAULT_PATH to that folder or pass --vault to the command.';

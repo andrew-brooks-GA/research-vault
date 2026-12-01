@@ -9,6 +9,8 @@ import { networkAllowed } from './fetchsource.ts';
 import { loadProjectConfig } from './projectconfig.ts';
 import { loadSchema } from './schema.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
+import { MS_PER_SECOND } from './time.ts';
+import { MIB } from './units.ts';
 
 type EmbeddingConfig = NonNullable<NonNullable<ReturnType<typeof loadProjectConfig>>['config']['embedding']>;
 // The gate checks the network opt-in, --ack-data-egress and destination approval.
@@ -47,8 +49,9 @@ export const INDEX: string = join('_index', 'embeddings.jsonl');
 export const EMBEDDING_REQUEST_FAILED: 'EMBEDDING_REQUEST_FAILED' = 'EMBEDDING_REQUEST_FAILED';
 export const EMBEDDING_INDEX_INVALID: 'EMBEDDING_INDEX_INVALID' = 'EMBEDDING_INDEX_INVALID';
 export const EMBEDDING_TIMEOUT_MS: number = 120000;
-const MIB = 1024 * 1024;
-export const EMBEDDING_MAX_BYTES: number = 64 * MIB;
+const EMBEDDING_MAX_MIB = 64;
+const READS_PER_YIELD = 1024;
+export const EMBEDDING_MAX_BYTES: number = EMBEDDING_MAX_MIB * MIB;
 
 export function parseUrl(address: string | undefined): URL | null {
   if (address === undefined) return null;
@@ -131,7 +134,7 @@ async function readBody(reader: ReadableStreamDefaultReader<unknown>, maxBytes: 
     bytes.set(value, size);
     size = end;
     // Keep a stream of immediately available chunks from starving the deadline timer.
-    if (++reads % 1024 === 0) await yieldToTimers();
+    if (++reads % READS_PER_YIELD === 0) await yieldToTimers();
   }
 }
 
@@ -167,7 +170,7 @@ export async function embedTexts(cfg: AcknowledgedEgress, texts: readonly string
   const body = JSON.stringify({ input: texts, model: cfg.model });
   const controller = new AbortController();
   const expiresAt = performance.now() + timeoutMs;
-  const timeoutError = () => requestError(`embedding endpoint timed out after ${timeoutMs / 1000} s`);
+  const timeoutError = () => requestError(`embedding endpoint timed out after ${timeoutMs / MS_PER_SECOND} s`);
   const checkDeadline = () => {
     if (performance.now() >= expiresAt) {
       controller.abort();

@@ -6,6 +6,7 @@ import type { LookupFunction } from 'node:net';
 import { sha256Tagged } from './hash.ts';
 import { assertSafeUrl, resolveSafe } from './ssrfguard.ts';
 import { HTTP_REDIRECT_MIN, HTTP_ERROR_MIN } from './http-status.ts';
+import { MIB } from './units.ts';
 
 type LookupCallback = Parameters<LookupFunction>[2];
 type PinnedLookupOptions = LookupOptions | (LookupCallback & { all?: unknown });
@@ -38,7 +39,8 @@ type FetchedBody = { status: number | undefined; hash: string; body: Buffer };
 type HopResult = (FetchedBody & { redirect?: undefined }) | { redirect: string; fromHttps: true };
 type FetchResult = FetchedBody & { url: string };
 
-const MAX_BODY = 5 * 1024 * 1024;
+const MAX_BODY_MIB = 5;
+const MAX_BODY = MAX_BODY_MIB * MIB;
 const TIMEOUT_MS = 15000;
 const TOTAL_TIMEOUT_MS = 60000;
 

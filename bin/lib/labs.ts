@@ -12,6 +12,8 @@ import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
 import { HTTP } from './http-status.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
+import { MS_PER_SECOND } from './time.ts';
+import { MIB } from './units.ts';
 
 type Command = { script: string; sha256: string };
 type Check = Command & { message: string };
@@ -235,7 +237,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
 export const STOP_GRACE: number = 5000;
 export const KILL_WAIT: number = 2000;
 export const CHECK_TIMEOUT: number = 10000;
-export const LAB_OUTPUT_MAX: number = 1024 * 1024;
+export const LAB_OUTPUT_MAX: number = MIB;
 export const LAB_LINE_MAX: number = 65536;
 const POLL = 20;
 // D5: the names a script gets from the server's environment, when set, besides the lab's own `env` names.
@@ -400,7 +402,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
   };
 
   async function steps(job: Job, lab: Lab, res: LabResponse, put: LineEmitter, values: string[], runEnv: Record<string, string>) {
-    const ms = lab.timeout * 1000;
+    const ms = lab.timeout * MS_PER_SECOND;
     const ending = (r: ScriptResult, verify?: boolean) => {
       if (r.error) return `lab: ${r.error}`;
       if (verify) return r.timedOut ? 'lab: verify fail (timed out)' : r.stopped ? 'lab: verify fail (stopped)' : r.code === 0 ? 'lab: verify pass' : `lab: verify fail (exit ${r.code})`;

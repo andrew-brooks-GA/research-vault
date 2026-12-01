@@ -15,6 +15,7 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
+import { JSON_INDENT } from './units.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
 type RenderedEntry = Extract<ReturnType<typeof prepareEntry>, { dedup: null }> & { text: string };
@@ -69,7 +70,7 @@ function canonical(value: unknown): unknown {
 const digest = (value: Record<string, unknown>): string => sha256Tagged(JSON.stringify(canonical(value)));
 const retryableIO = (e: unknown): boolean => ['EINTR', 'EBUSY', 'EAGAIN'].includes(errorCode(e) ?? '');
 function atomicJson(vault: string, path: string, value: object): void {
-  writeAtomic(path, JSON.stringify(value, null, 2) + '\n', { vaultPath: vault, mode: 0o600 });
+  writeAtomic(path, JSON.stringify(value, null, JSON_INDENT) + '\n', { vaultPath: vault, mode: 0o600 });
 }
 function unlinkInside(vault: string, path: string): void {
   assertInsideVault(vault, path);

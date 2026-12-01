@@ -13,6 +13,7 @@ import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 import { ISO_DAY_LENGTH } from '../lib/time.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type SourceEntry = ManifestEntry & { source_url: string };
@@ -109,7 +110,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return EXIT_OK;
   }
   const results = await refreshVault(vaultPath, { id, commandNow: now, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
-  if (args.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return EXIT_OK; }
+  if (args.json) { process.stdout.write(JSON.stringify(results, null, JSON_INDENT) + '\n'); return EXIT_OK; }
   for (const r of results) process.stdout.write(`${r.result}  ${screenText(r.id)}${r.detail ? '  (' + screenText(r.detail, DISPLAY_MAX) + ')' : ''}\n`);
   return EXIT_OK;
 }

@@ -6,6 +6,7 @@ import { existsSync as realExists, lstatSync as realLstat, readFileSync as realR
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
+import { JSON_INDENT } from './units.ts';
 
 type ReadHooks = {
   existsSync?: (path: string) => boolean;
@@ -336,7 +337,7 @@ export function scaffoldProjectConfig(dir: string, opts: ScaffoldOptions, hooks:
   if (opts.codeLinks?.length) body.code = { globs: opts.codeLinks, languages: {}, versions: {} };
   parseProjectConfig(JSON.stringify(body), opts.schema);
   try {
-    write(target, JSON.stringify(body, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    write(target, JSON.stringify(body, null, JSON_INDENT) + '\n', { encoding: 'utf8', flag: 'wx' });
   } catch (e) {
     if (errorCode(e) === 'EEXIST') throw new Error(alreadyExists);
     throw e;

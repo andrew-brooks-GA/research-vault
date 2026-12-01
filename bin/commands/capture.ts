@@ -22,6 +22,7 @@ import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type CaptureOptions = Parameters<typeof prepareEntry>[1];
 type CaptureContext = NonNullable<Parameters<typeof prepareEntry>[2]>;
@@ -239,7 +240,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const selected = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
     // The operation uses its own clock for the lock, entries and manifest.
     const result = captureOperation(selected.path, batch, operationId, { ackDataEgress: !!args['ack-data-egress'] });
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    process.stdout.write(JSON.stringify(result, null, JSON_INDENT) + '\n');
     return result.errors.length || result.operation?.phase !== 'complete' ? EXIT_FAIL : EXIT_OK;
   }
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
@@ -263,7 +264,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (batch) {
     const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now, clock };
     const r = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json') ? await ingest(vaultPath, batch, o) : runBatch(vaultPath, batch, o);
-    process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+    process.stdout.write(JSON.stringify(r, null, JSON_INDENT) + '\n');
     return r.errors.length ? EXIT_FAIL : EXIT_OK;
   }
   const defaults = captureDefaults(cwd);

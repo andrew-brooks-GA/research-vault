@@ -13,6 +13,7 @@ import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_ERROR } from './exit-codes.ts';
+import { MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 
 type Problem = { problem: string };
 type Requirement = { id: string; text: string; read: string; records: string[] };
@@ -196,7 +197,7 @@ function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh
   if (why !== null) stop(pgid, why);
   return new Promise((done: (result: GroupResult) => void) => {
     const out: { stdout: Buffer[]; stderr: Buffer[] } = { stdout: [], stderr: [] };
-    const timer = timeoutMs === null ? null : setTimeout(() => stop(pgid, `ran past ${timeoutMs / 1000} seconds`), timeoutMs);
+    const timer = timeoutMs === null ? null : setTimeout(() => stop(pgid, `ran past ${timeoutMs / MS_PER_SECOND} seconds`), timeoutMs);
     if (!inherit) {
       const streams: ('stdout' | 'stderr')[] = ['stdout', 'stderr'];
       for (const s of streams) {
@@ -282,7 +283,7 @@ export async function checkTask(ws: string, lessonNumber: string, options?: Chec
   if (problem !== undefined) return { problem };
   if (!requirements.every(requirementShape)) throw new Error('checkTask: expected validated requirements');
   try { err(`check: evidence/${lessonNumber}/check.sh`); } catch { /* The announcement is best effort. */ }
-  const run = await runner(ws, lessonNumber, { timeoutMs: timeout * 1000, env, signals });
+  const run = await runner(ws, lessonNumber, { timeoutMs: timeout * MS_PER_SECOND, env, signals });
   if ('problem' in run) return run;
   const parsed = parseChecker(requirements, run);
   if (!('problem' in parsed)) return { requirements, parsed };
@@ -330,7 +331,7 @@ const runAttempts = (ws: string, dir: string, id: string) => {
     try { return parseFrontmatter(readFileSync(f, 'utf8')).data.certification === id; } catch { return false; }
   });
 };
-const minutesOf = (runState: Pick<RunState, 'started'>, now: Date) => (runState.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(runState.started)) / 60000)) : 0);
+const minutesOf = (runState: Pick<RunState, 'started'>, now: Date) => (runState.started ? Math.max(0, Math.floor((now.getTime() - Date.parse(runState.started)) / MS_PER_MINUTE)) : 0);
 
 const isRun = (s: unknown): s is RunState => isRecord(s) && Object.keys(s).length === RUN_KEYS.length && RUN_KEYS.every((k: string) => Object.hasOwn(s, k)) && typeof s.id === 'string' && RUN_ID_RE.test(s.id)
   && (s.started === null || (typeof s.started === 'string' && !Number.isNaN(Date.parse(s.started))))

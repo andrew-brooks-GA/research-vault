@@ -16,6 +16,7 @@ import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK } from '../lib/exit-codes.ts';
 import { isoDay, ISO_DAY_LENGTH } from '../lib/time.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type VerificationOptions = {
   id: string;
@@ -125,7 +126,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const id = textFlag(args, 'id');
   if (args.stale || !id) {
     const stale = listStale(vaultPath, { now });
-    if (args.json) process.stdout.write(JSON.stringify(stale, null, 2) + '\n');
+    if (args.json) process.stdout.write(JSON.stringify(stale, null, JSON_INDENT) + '\n');
     // A text line's values from entries pass screenText (S-11); --json is data.
     else stale.forEach((s: ReturnType<typeof listStale>[number]) => process.stdout.write(`${screenText(s.id)}  ${screenText(s.volatility)}  ${'reason' in s ? s.reason : s.ageDays + 'd'}\n`));
     return EXIT_OK;

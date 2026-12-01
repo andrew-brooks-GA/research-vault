@@ -9,6 +9,7 @@ import { isInside } from '../bin/lib/containment.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { MIB } from '../bin/lib/units.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HANDLERS = { SessionStart: 'session-start.mjs', PreToolUse: 'pre-web.mjs', PostToolUse: 'post-tool-use.mjs', Stop: 'stop-gate.mjs' };
@@ -46,7 +47,7 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
   const messages: string[] = [], context: string[] = [];
   const start = now();
   const call = invoke ?? ((file: string, payload: HookPayload, timeout: number) => {
-    const result = spawnSync(process.execPath, [file, ...(event === 'Dependencies' ? ['--hook'] : [])], { input: JSON.stringify(payload), encoding: 'utf8', cwd, timeout, maxBuffer: 1024 * 1024 });
+    const result = spawnSync(process.execPath, [file, ...(event === 'Dependencies' ? ['--hook'] : [])], { input: JSON.stringify(payload), encoding: 'utf8', cwd, timeout, maxBuffer: MIB });
     if (result.error || result.status !== 0) throw new Error(result.error?.message || result.stderr || 'hook handler failed');
     return result.stdout.trim();
   });

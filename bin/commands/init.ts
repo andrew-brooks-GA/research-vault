@@ -15,6 +15,7 @@ import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type InitOptions = {
   vaultPath: VaultRoot;
@@ -140,7 +141,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write('Default pointer not written: no home folder is set (HOME or USERPROFILE).\n');
   } else if (args['set-default'] || !existsSync(cfg)) {
     mkdirSync(dirname(cfg), { recursive: true });
-    writeFileSync(cfg, JSON.stringify({ vaultPath }, null, 2), 'utf8');
+    writeFileSync(cfg, JSON.stringify({ vaultPath }, null, JSON_INDENT), 'utf8');
     process.stdout.write(`Initialized vault at ${vaultPath} (resolved via ${source}); set as default.\n`);
   } else {
     process.stdout.write(`Initialized vault at ${vaultPath} (resolved via ${source}). Default pointer unchanged (use --set-default to repoint).\n`);

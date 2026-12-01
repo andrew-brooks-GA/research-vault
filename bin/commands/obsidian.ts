@@ -13,6 +13,7 @@ import { textFlag } from '../lib/args.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK } from '../lib/exit-codes.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type CodeNote = NonNullable<Parameters<typeof moc>[1]>[number] & {
   file: string;
@@ -89,7 +90,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
     assertInsideOutput(vaultPath, out, dirname(graph));
     mkdirSync(dirname(graph), { recursive: true });
     assertInsideOutput(vaultPath, out, graph);
-    writeFileSync(graph, JSON.stringify(graphSettings(), null, 2) + '\n', 'utf8');
+    writeFileSync(graph, JSON.stringify(graphSettings(), null, JSON_INDENT) + '\n', 'utf8');
   }
   return { entries: manifest.entries.length, code: code.length, out: outDir };
 }

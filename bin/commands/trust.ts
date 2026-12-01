@@ -8,6 +8,7 @@ import { bindingIdentity, bindingSnapshot, acknowledgeBinding, isBindingAcknowle
 import { errorCode, parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from '../lib/units.ts';
 
 type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
   stdin?: (NodeJS.ReadableStream & { isTTY?: boolean }) | undefined;
@@ -18,7 +19,7 @@ type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const WIDTH = 76;
-const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (c: string) => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (c: string) => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0')}`);
 
 export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, ask, ...options }: TrustOptions = {}): Promise<number> {
   const now = new Date();

@@ -1,4 +1,5 @@
 import { gunzipSync } from 'node:zlib';
+import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
 
 // Page text for a source's body (spec 52): one extractor for `capture --fill` and a URL-list ingest.
 const BLOCK = 'p|div|section|article|header|footer|main|aside|nav|h[1-6]|li|ul|ol|dl|dt|dd|tr|table|thead|tbody|pre|blockquote|br|hr|figure|figcaption|details|summary|title';
@@ -10,7 +11,7 @@ const ENT = new Map(Object.entries({
 
 const entities = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m: string, e: string) => {
   if (!e.startsWith('#')) return ENT.get(e.toLowerCase()) ?? m;
-  const cp = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  const cp = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(2), HEX_RADIX) : parseInt(e.slice(1), DECIMAL_RADIX);
   return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
 });
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
@@ -56,7 +57,8 @@ export function mdToText(md: string): string {
     .replace(/\u0000(\d+)\u0000/g, (m: string, i: string) => i.length > 1 && i.startsWith('0') ? m : kept[Number(i)] ?? m);
 }
 
-const MAX_UNZIPPED = 16 * 1024 * 1024; // a gzip body past this is refused, not inflated
+const MAX_UNZIPPED_MIB = 16;
+const MAX_UNZIPPED = MAX_UNZIPPED_MIB * MIB; // a gzip body past this is refused, not inflated
 
 // The text of fetched or saved bytes, or null when they are binary. `path` ending in .md picks the Markdown rule.
 export function extractText(bytes: Buffer, path: string = ''): string | null {

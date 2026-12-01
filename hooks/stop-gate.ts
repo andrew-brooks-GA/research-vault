@@ -15,6 +15,7 @@ import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/c
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
+import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
 type StopConfig = NonNullable<Parameters<typeof gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
 type GateStatus = ReturnType<typeof gateStatus>;
@@ -32,7 +33,8 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
 const OUTPUT_TEXT_MAX = 4096;
 
-export const TWELVE_HOURS: number = 12 * 60 * 60 * 1000;
+const CHANGE_WINDOW_HOURS = 12;
+export const TWELVE_HOURS: number = CHANGE_WINDOW_HOURS * MS_PER_HOUR;
 
 // A tracked file with no working-tree change is not "changed this session" whatever its mtime says:
 // a worktree, a clone or a checkout rewrites every file. Empty porcelain output means tracked and clean

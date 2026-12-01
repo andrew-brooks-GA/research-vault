@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from './schema.ts';
 import { buildManifest } from './manifest.ts';
 import { tryTextValue } from './escape.ts';
-import { isoDay } from './time.ts';
+import { isoDay, MS_PER_DAY } from './time.ts';
 
 type StalenessEntry = { volatility?: unknown; last_verified?: unknown };
 type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refresh_after_days: number }>> } };
@@ -31,7 +31,7 @@ export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: D
   // Verification dates are shape-checked only at the row level. Let Date coerce the value.
   const verified: unknown = Reflect.construct(Date, [entry.last_verified]);
   if (!(verified instanceof Date)) throw new Error('staleness: expected a verification Date');
-  const ageDays = (now.getTime() - verified.getTime()) / 86400000;
+  const ageDays = (now.getTime() - verified.getTime()) / MS_PER_DAY;
   return ageDays > win ? { ageDays: Math.round(ageDays) } : false;
 }
 

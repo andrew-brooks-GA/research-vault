@@ -8,6 +8,7 @@ import { csvList } from '../lib/args.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_ERROR } from '../lib/exit-codes.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type TraverseOptions = NonNullable<Parameters<typeof traverse>[2]>;
 type Direction = NonNullable<TraverseOptions['direction']>;
@@ -80,6 +81,6 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args.format === 'mermaid') {
     const lines = ['graph TD', ...(neighborhood.edges.length ? neighborhood.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
     process.stdout.write(lines.join('\n') + '\n');
-  } else process.stdout.write(JSON.stringify(neighborhood, null, 2) + '\n');
+  } else process.stdout.write(JSON.stringify(neighborhood, null, JSON_INDENT) + '\n');
   return EXIT_OK;
 }

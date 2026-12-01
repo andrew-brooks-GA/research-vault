@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { errorCode, isRecord as isObj, parseJson } from './unknowns.ts';
+import { HEX_RADIX } from './units.ts';
 
 type Brand = {
   name?: string;
@@ -38,7 +39,7 @@ const luminance = (hex: string) => {
   const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, (d: string) => d + d).slice(1) : hex.slice(1);
   const channels: [number, number][] = [[0, 0.2126], [2, 0.7152], [4, 0.0722]];
   return channels.reduce((s: number, [i, weight]: [number, number]) => {
-    const c = parseInt(h.slice(i, i + 2), 16) / 255;
+    const c = parseInt(h.slice(i, i + 2), HEX_RADIX) / 255;
     return s + (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4) * weight;
   }, 0);
 };

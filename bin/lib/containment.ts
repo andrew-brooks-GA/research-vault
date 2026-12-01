@@ -1,6 +1,7 @@
 import nodePath from 'node:path';
 import nodeFs from 'node:fs';
 import { errorCode } from './unknowns.ts';
+import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from './units.ts';
 
 type PathOperations = Pick<typeof nodePath, 'resolve' | 'join' | 'dirname' | 'basename' | 'sep' | 'relative' | 'isAbsolute'>;
 type Realpath = (path: string) => string;
@@ -82,7 +83,7 @@ const ESCAPED_PATH_MARKER = ' [path escaped]';
 export function escapePathControls(path: string): string {
   // Escape supplementary matches as two JSON-compatible UTF-16 escapes.
   return path.replace(PATH_CONTROLS_RE, (ch: string) =>
-    ch.split('').map((unit: string) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+    ch.split('').map((unit: string) => `\\u${unit.charCodeAt(0).toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0')}`).join(''));
 }
 
 // Quote paths containing hidden characters or a literal \u followed by four hex digits,

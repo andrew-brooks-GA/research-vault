@@ -16,6 +16,7 @@ import type { parseArgs } from '../lib/args.ts';
 import type { AcknowledgedEgress } from '../lib/embed.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
+import { JSON_INDENT } from '../lib/units.ts';
 
 type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
 type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown };
@@ -129,7 +130,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     appendUsage(vaultPath, { kind: 'queried', via: 'search', type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: ManifestRow) => e.id), text: cfg?.usage?.text === true && text ? text : undefined }, usageNow);
   } catch (e) { warnUsageRefusal(e); }
   // --json is data (JSON.stringify escapes it); a text line's values from entries pass screenText (S-11).
-  if (args.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+  if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: ManifestRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}${e.status === 'superseded' ? ` (superseded by ${screenText(e.superseded_by)})` : ''}\n`));
@@ -156,7 +157,7 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
     const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.usage;
     appendUsage(vaultPath, { kind: 'queried', via: 'search', semantic: true, type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: RankedRow) => e.id), text: usage?.text === true ? semantic : undefined }, usageNow);
   } catch (e) { warnUsageRefusal(e); }
-  if (args.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+  if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(2)} #${e.chunk.index}\n`));
