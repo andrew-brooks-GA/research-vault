@@ -85,6 +85,8 @@ export const LANGS: Record<string, CodeLanguage> = {
 
 // Group 1 the id, group 2 a key of code.versions, group 3 the pinned version.
 export const LINK_RE: RegExp = new RegExp(`(${ID_RE.source})(?:@([a-z][a-z0-9-]*)=(\\S+))?`, 'g');
+const PIN_KEY_GROUP = 2;
+const PIN_VERSION_GROUP = 3;
 const PIN_RE = new RegExp(`(${ID_RE.source}@[a-z][a-z0-9-]*)=\\S+`, 'g');
 
 // Project row over shipped row; a file with neither is a configuration error, not a file of rows.
@@ -125,19 +127,21 @@ export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCod
     for (const m of links) {
       const id = m[1];
       if (id === undefined) throw new Error('extractCodeLinks: expected a link id');
-      out.push({ line: commentIndex + 1, id, key: m[2] ?? null, version: m[3]?.replace(/[.,;:)]+$/, '') ?? null,
+      out.push({ line: commentIndex + 1, id, key: m[PIN_KEY_GROUP] ?? null, version: m[PIN_VERSION_GROUP]?.replace(/[.,;:)]+$/, '') ?? null,
         ...(symbol !== null ? { symbol, declLine: nextIndex + 1 } : { symbol, declLine: null }) });
     }
   });
   return out;
 }
 
+const PREVIOUS_LINE_OFFSET = 2;
+
 // First line of the comment block above a declaration (1-based): up over comment and blank lines,
 // then past any leading blanks.
 function blockStart(lines: readonly string[], lang: CodeLanguage, declLine: number): number {
   let start = declLine;
   while (start > 1) {
-    const line = lines[start - 2];
+    const line = lines[start - PREVIOUS_LINE_OFFSET];
     if (line === undefined) throw new Error('blockStart: expected a line of the text');
     if (!isBlank(line) && !isComment(lang, line)) break;
     start--;

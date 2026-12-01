@@ -7,6 +7,8 @@ import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 
+const TRUST_RECORD_MODE = 0o600;
+
 type ConfigLocation = { platform: NodeJS.Platform; home: string; env: NodeJS.ProcessEnv };
 type OptionalHomeConfigLocation = Omit<ConfigLocation, 'home'> & { home: string | undefined };
 type LocationOptions = { [K in keyof ConfigLocation]?: ConfigLocation[K] | undefined };
@@ -104,7 +106,7 @@ function writeRecord(bindings: BindingRow[], options: LocationOptions) {
   const temporary = path.join(folder, `.trusted-bindings-${randomUUID()}.tmp`);
   let created = false;
   try {
-    const fd = openSync(temporary, 'wx', 0o600);
+    const fd = openSync(temporary, 'wx', TRUST_RECORD_MODE);
     created = true;
     try { writeFileSync(fd, JSON.stringify({ version: 1, bindings }, null, JSON_INDENT) + '\n'); }
     finally { closeSync(fd); }

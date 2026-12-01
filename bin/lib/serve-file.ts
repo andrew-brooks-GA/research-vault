@@ -48,6 +48,8 @@ export const CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 };
 
+const SOURCES_CONTENT_GROUP = 3;
+
 // Citations as the learner sees them: every `<a data-cite="ID">` outside the sources block becomes a
 // numbered footnote `[n]` (its position in the sources list, as an unserved page's authored [n] is; an id
 // the list lacks numbers after it) carrying the entry's title, and the sources block's
@@ -57,7 +59,7 @@ export const CONTENT_TYPES: Record<string, string> = {
 export function footnoteCitations(html: string, titles: Titles = {}, sourceHref: SourceHref = (id: string) => `#src-${id}`): string {
   const srcRe = /(<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>)([\s\S]*?)(<\/section>|<\/div>)/i;
   const sourcesMatch = srcRe.exec(html);
-  const sources = sourcesMatch ? sourcesMatch[3] : '';
+  const sources = sourcesMatch ? sourcesMatch[SOURCES_CONTENT_GROUP] : '';
   if (sources === undefined) throw new Error('footnoteCitations: expected sources contents');
   const order = sourcesMatch ? extractCites(sources) : [];
   const num = (id: string) => { let i = order.indexOf(id); if (i === -1) { order.push(id); i = order.length - 1; } return i + 1; };

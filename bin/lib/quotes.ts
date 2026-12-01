@@ -9,7 +9,7 @@ import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
-import { RUN_KEY } from './packet.ts';
+import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
@@ -39,7 +39,6 @@ const QUOTE_CONTEXT_LINES = 2;
 const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
-const BODY_HASH_HEX_DIGITS = 8;
 const QUOTE_WORDS_MIN = 4;
 const QUOTE_CHARS_MIN = 20;
 // Caps the quoted excerpt in the note at 300 UTF-16 code units, excluding the prefix.

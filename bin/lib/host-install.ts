@@ -35,6 +35,9 @@ export const PACKAGE_ROOT: string = resolve(dirname(fileURLToPath(import.meta.ur
 const MANIFEST = '.research-vault-host/codex-install.json';
 const PAYLOAD = '.research-vault-host/codex/package';
 const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
+const FRONTMATTER_OPEN_LENGTH = 4;
+const FRONTMATTER_CLOSE_LENGTH = 5;
+const COMMAND_EXTENSION_LENGTH = 3;
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const json = (value: unknown) => JSON.stringify(value, null, JSON_INDENT) + '\n';
 export const shellQuote = (s: unknown): string => `'${String(s).replaceAll("'", "'\\''")}'`;
@@ -102,7 +105,7 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
   text = text.replace(/Agent tool, `subagent_type: research-vault:lesson-reader`, no `model`, not a fork/g,
     'fresh Codex CLI review using `host review codex --role lesson-reader --draft <path> --out <new-report.json>`');
   text = text.replaceAll('research-vault:claims-reviewer', 'research-vault-claims-reviewer').replaceAll('research-vault:lesson-reader', 'research-vault-lesson-reader');
-  const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 4) + 5 : 0;
+  const end = text.startsWith('---\n') ? text.indexOf('\n---\n', FRONTMATTER_OPEN_LENGTH) + FRONTMATTER_CLOSE_LENGTH : 0;
   return (text.slice(0, end) + '\n## Codex adapter\n\n' +
     `Run CLI commands with \`node ${shellQuote(launcher)}\` from the bound project. This launcher checks the installed package before execution. Read the resolved vault's AGENTS.md before writing entries.\n\n` +
     'Use the available Codex question dialog, or ask one conversational question at a time when none exists. AskUserQuestion below describes the Claude interface, not a required Codex tool. Use sequential orchestration when Workflow is unavailable. Before any web research, explicitly search the vault: hosted web searches may not trigger local hooks.\n\n' +
@@ -129,7 +132,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
     else files.set(destination, text);
   }
   for (const name of source.filter((n: string) => /^commands\/[^/]+\.md$/.test(n))) {
-    const task = name.slice('commands/'.length, -3);
+    const task = name.slice('commands/'.length, -COMMAND_EXTENSION_LENGTH);
     let body = readFileSync(join(packageRoot, name), 'utf8');
     body = body.replace(/^---\n/, `---\nname: ${task}\n`);
     files.set(`.agents/skills/${task}/SKILL.md`, Buffer.from(generatedSkill(body, project, launcher, model, effort)));

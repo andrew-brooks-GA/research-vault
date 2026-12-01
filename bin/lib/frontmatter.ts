@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
+export const QUOTED_SCALAR_MIN_LENGTH = 2;
+
 // Minimal YAML-subset parser/serializer for vault entry frontmatter.
 // Supported: plain, double-quoted and single-quoted scalars (each may carry a trailing
 // ` # comment`), flow sequences [a, "b, c"], block sequences of scalars, block sequence of
@@ -70,8 +72,8 @@ function parseScalar(raw: string): Scalar {
   if (scalarText.startsWith('[') && scalarText.endsWith(']')) {
     return splitFlow(scalarText.slice(1, -1)).filter((x: string) => stripComment(x.trim()) !== '').map((x: string) => parseScalar(x));
   }
-  if (scalarText.length >= 2 && scalarText.startsWith('"') && scalarText.endsWith('"')) return scalarText.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, c: string) => c === 'n' ? '\n' : c === 'r' ? '\r' : c);
-  if (scalarText.length >= 2 && scalarText.startsWith("'") && scalarText.endsWith("'")) return scalarText.slice(1, -1).replace(/''/g, "'");
+  if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith('"') && scalarText.endsWith('"')) return scalarText.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, c: string) => c === 'n' ? '\n' : c === 'r' ? '\r' : c);
+  if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith("'") && scalarText.endsWith("'")) return scalarText.slice(1, -1).replace(/''/g, "'");
   if (scalarText === 'true') return true;
   if (scalarText === 'false') return false;
   if (/^-?\d+$/.test(scalarText)) return Number(scalarText);

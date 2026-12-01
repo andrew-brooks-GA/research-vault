@@ -1,9 +1,9 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { walkEntries, readEntry, FOLDER_TYPE, writeAtomic } from './fsutil.ts';
+import { walkEntries, readEntry, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
 import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
-import { serializeFrontmatter } from './frontmatter.ts';
+import { serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
 import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
@@ -72,7 +72,7 @@ function ownValue<T>(map: Readonly<Record<string, T>>, value: unknown) {
 // rewrite then double-quoted the whole value. Returns the unwrapped value, or null. The inner
 // text must be a valid single-quoted body (every `'` doubled), so `'a' and 'b'` is left alone.
 export function unwrapQuoteArtifact(scalar: unknown): string | null {
-  if (typeof scalar !== 'string' || scalar.length < 2 || scalar[0] !== "'" || scalar.at(-1) !== "'") return null;
+  if (typeof scalar !== 'string' || scalar.length < QUOTED_SCALAR_MIN_LENGTH || scalar[0] !== "'" || scalar.at(-1) !== "'") return null;
   const inner = scalar.slice(1, -1);
   return /^(?:[^']|'')*$/.test(inner) ? inner.replace(/''/g, "'") : null;
 }
@@ -131,7 +131,7 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
       try { readEntry(abs, { vaultPath }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); }
       continue;
     }
-    if (raw.charCodeAt(0) === 0xFEFF) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
+    if (raw.charCodeAt(0) === UTF16_BOM) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
     if (/\r/.test(raw)) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');
     if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw)) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
 

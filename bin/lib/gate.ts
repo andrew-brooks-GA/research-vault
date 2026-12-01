@@ -70,6 +70,8 @@ type RenderEvidenceInput = {
 };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const UNIT_SLUG_MAX_CHARS = 40;
+const UNIT_SUFFIX_START = 2;
 
 export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
 export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
@@ -107,7 +109,7 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
 // that row only; the header and separator stay in the section.
 export const HEADING_RE: RegExp = /^#{1,6}\s+(.+?)\s*#*\s*$/;
 export const TABLE_SEP_RE: RegExp = /^\s*\|[\s:|-]*-[\s:|-]*$/;
-const slugOf = (s: string) => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'untitled';
+const slugOf = (s: string) => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, UNIT_SLUG_MAX_CHARS) || 'untitled';
 export function mdUnits(text: string): MarkdownUnit[] {
   const lines = text.split(/\r?\n/);
   const out: MarkdownUnit[] = [];
@@ -189,7 +191,7 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
   // Reserve real names before assigning suffixes: note#2 can itself be a real name.
   // rest is the residual; __proto__ cannot be assigned as an own property of units.
   const unique = (base: string, repeated: boolean = false) => {
-    let name = repeated ? base + '#2' : base, n = repeated ? 3 : 2;
+    let name = repeated ? base + `#${UNIT_SUFFIX_START}` : base, n = repeated ? UNIT_SUFFIX_START + 1 : UNIT_SUFFIX_START;
     while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + n++;
     return name;
   };
@@ -442,7 +444,7 @@ export function hasVerdict(file: string, vaultPath: string, workspaceDir?: strin
   } catch { return false; }
 }
 
-export const MIN_BODY_CHARS: 200 = 200;
+export const MIN_BODY_CHARS = 200;
 const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
 // Body text after the first `# ` title line, trimmed.

@@ -10,7 +10,10 @@ import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
 import { tryTextValue } from './escape.ts';
 import { isRecord } from './unknowns.ts';
-import { isoDay, MS_PER_DAY } from './time.ts';
+import { isoDay, ISO_DAY_LENGTH, MS_PER_DAY } from './time.ts';
+
+const NEAR_DUPLICATE_MAJORITY_FACTOR = 2;
+const NEAR_DUPLICATE_TITLE_TERMS_MIN = 2;
 
 type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
@@ -102,14 +105,14 @@ function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
   return out;
 }
 
-export const OPEN_QUESTION_DAYS: 60 = 60;
+export const OPEN_QUESTION_DAYS = 60;
 
 // Active questions not yet answered, older than the threshold by their id's date prefix (a
 // manifest row carries no creation date).
 function listOpenQuestions(manifest: Manifest, now: Date) {
   return manifest.entries
     .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
-    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / MS_PER_DAY) }))
+    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, ISO_DAY_LENGTH)).getTime()) / MS_PER_DAY) }))
     .filter(q => q.ageDays > OPEN_QUESTION_DAYS);
 }
 
@@ -141,14 +144,14 @@ function listNearDuplicates(manifest: Manifest) {
     try { url = new URL(String(e.source_url)); } catch { /* unparsable: no url signal */ }
     return { id: e.id, source_url: e.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(e.title) };
   });
-  const most = (shared: number, a: readonly string[], b: readonly string[]) => shared * 2 > Math.max(a.length, b.length);
+  const most = (shared: number, a: readonly string[], b: readonly string[]) => shared * NEAR_DUPLICATE_MAJORITY_FACTOR > Math.max(a.length, b.length);
   const out: { older: string; newer: string; by: 'url' | 'title' }[] = [];
   for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.source_url && a.source_url === b.source_url) continue;
     const segs = a.segs.filter(s => b.segs.includes(s)).length;
     const terms = a.terms.filter(t => b.terms.includes(t)).length;
     const by = a.host && a.host === b.host && a.segs.length && b.segs.length && most(segs, a.segs, b.segs) ? 'url'
-      : terms >= 2 && most(terms, a.terms, b.terms) ? 'title' : null;
+      : terms >= NEAR_DUPLICATE_TITLE_TERMS_MIN && most(terms, a.terms, b.terms) ? 'title' : null;
     if (by) out.push({ older: a.id, newer: b.id, by });
   }
   return out;

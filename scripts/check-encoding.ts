@@ -2,6 +2,12 @@ import { readFileSync } from "node:fs";
 import { runGit } from "../bin/lib/git.ts";
 import { EXIT_FAIL } from "../bin/lib/exit-codes.ts";
 
+const UTF8_BOM_FIRST_BYTE = 0xEF;
+const UTF8_BOM_SECOND_BYTE = 0xBB;
+const UTF8_BOM_THIRD_BYTE = 0xBF;
+const UTF8_BOM_THIRD_INDEX = 2;
+const ASCII_CR = 0x0d;
+
 const files = runGit(["ls-files", "--eol", "-z"], { timeout: 0, stderr: "inherit" }).split("\0").filter(Boolean).flatMap((record) => {
   const tab = record.indexOf("\t");
   const info = record.slice(0, tab);
@@ -14,8 +20,8 @@ for (const f of files) {
   let bytes: Buffer;
   try { bytes = readFileSync(f); } catch { continue; }
   if (bytes.includes(0x00)) continue;
-  if (bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) { console.error("BOM: " + f); bad++; }
-  if (bytes.includes(0x0d)) { console.error("CRLF: " + f); bad++; }
+  if (bytes[0] === UTF8_BOM_FIRST_BYTE && bytes[1] === UTF8_BOM_SECOND_BYTE && bytes[UTF8_BOM_THIRD_INDEX] === UTF8_BOM_THIRD_BYTE) { console.error("BOM: " + f); bad++; }
+  if (bytes.includes(ASCII_CR)) { console.error("CRLF: " + f); bad++; }
   if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(bytes.toString("utf8"))) { console.error("MOJIBAKE: " + f); bad++; }
 }
 if (bad) { console.error(`encoding gate: ${bad} issue(s)`); process.exit(EXIT_FAIL); }

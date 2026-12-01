@@ -1,5 +1,7 @@
 import { parseArgs as parseTokens } from 'node:util';
 
+const LONG_OPTION_PREFIX_LENGTH = 2;
+
 type OptionNames = [strings: string, booleans: string];
 type Option = { type: 'string' | 'boolean' };
 type ParsedArgs = {
@@ -55,7 +57,7 @@ export function commandAt(argv: readonly string[]): number {
   for (const [i, tok] of entries) {
     if (tok === '--') return i + 1 < argv.length ? i + 1 : -1;
     if (!tok.startsWith('--')) return i;
-    if (!tok.includes('=') && VALUED.has(tok.slice(2))) entries.next();
+    if (!tok.includes('=') && VALUED.has(tok.slice(LONG_OPTION_PREFIX_LENGTH))) entries.next();
   }
   return -1;
 }

@@ -192,6 +192,22 @@ test('obsidian seeds .obsidian/graph.json once and never overwrites it', () => {
   assert.equal(readFileSync(p, 'utf8'), '{"search":"mine"}', 'a user-edited graph.json is kept');
 });
 
+test('obsidian seeds graph colour groups with the configured colours in order', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  obsidianView(dir);
+
+  const graph = JSON.parse(readFileSync(join(dir, '_obsidian', '.obsidian', 'graph.json'), 'utf8'));
+  assert.deepEqual(graph.colorGroups, [
+    { query: 'tag:#freshness/stale', color: { a: 1, rgb: 0xe74c3c } },
+    { query: 'tag:#type/code', color: { a: 1, rgb: 0xff9f43 } },
+    { query: 'tag:#type/snippet', color: { a: 1, rgb: 0x9b59b6 } },
+    { query: 'tag:#type/note', color: { a: 1, rgb: 0x2ecc71 } },
+    { query: 'tag:#type/experiment', color: { a: 1, rgb: 0xf1c40f } },
+    { query: 'tag:#type/source', color: { a: 1, rgb: 0x4c8bf5 } },
+  ]);
+});
+
 function viewFixture(t, bound = false) {
   const repo = bound ? codeRepo() : null;
   const root = realpathSync(repo?.root ?? tmpVault('rv-view-links-'));

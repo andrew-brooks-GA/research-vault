@@ -19,7 +19,7 @@ const BREAK_RE = /[\t\n\v\f\r\u0085\u2028\u2029]/g;
 const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 // The combined expression omits `g`, so its tests do not carry lastIndex between calls.
 const UNSCREENED_RE = new RegExp(`${BREAK_RE.source}|${HIDDEN_RE.source}`, 'u');
-export const SCREEN_MAX: 300 = 300;
+export const SCREEN_MAX = 300;
 
 // A ScreenedLine comes from screenText and contains no line breaks, controls,
 // format characters or default-ignorable characters.

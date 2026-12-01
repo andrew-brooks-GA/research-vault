@@ -8,6 +8,9 @@ import { isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 
+const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
+const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;
+
 type ReadHooks = {
   existsSync?: (path: string) => boolean;
   readFileSync?: (path: string, encoding: 'utf8') => string;
@@ -221,7 +224,7 @@ function validateEmbedding(embedding: unknown) {
     if (typeof value !== 'number' || !Number.isInteger(value)) throw bad(`${k} must be an integer`);
     return value;
   };
-  const chunk = integer('chunk', 800), overlap = integer('overlap', 100);
+  const chunk = integer('chunk', EMBEDDING_CHUNK_DEFAULT_CHARS), overlap = integer('overlap', EMBEDDING_OVERLAP_DEFAULT_CHARS);
   if (chunk < 1 || overlap < 0 || overlap >= chunk) throw bad('chunk must be at least 1 and overlap at least 0 and below chunk');
   return { url: embedding.url, model: embedding.model, chunk, overlap };
 }

@@ -3,7 +3,11 @@
 
 import { isRecord, parseJson } from './unknowns.ts';
 
+const ASCIICAST_V2 = 2;
+const ASCIICAST_V3 = 3;
+
 type CastEvent = [number, string, string, ...unknown[]];
+const CAST_EVENT_DATA_INDEX = 2;
 type CastHit = { kind: string; at: number | 'header' };
 type CastTest = [string, (text: string) => number];
 
@@ -33,7 +37,7 @@ export function parseCast(text: string): { header: Record<string, unknown>; even
   const parsed = parseJson(lines[0] ?? '');
   const header = isRecord(parsed) ? parsed : undefined;
   const version = header?.version;
-  if (!header || (version !== 2 && version !== 3)) throw new Error(`asciicast version ${version} (expected 2 or 3)`);
+  if (!header || (version !== ASCIICAST_V2 && version !== ASCIICAST_V3)) throw new Error(`asciicast version ${version} (expected 2 or 3)`);
   const isEvent = (value: unknown): value is CastEvent => {
     const e: unknown[] = Array.isArray(value) ? value : [];
     const [time, code, data] = e;
@@ -82,6 +86,6 @@ export function scanCast(text: string, needles: readonly string[] = []): CastHit
 // The output events as plain text for a <pre>: escape sequences removed, CRLF a line break, other control characters
 // dropped. ponytail: a line overwritten after a bare CR shows both texts run together; render a terminal if that bites.
 export function castTranscript(text: string): string {
-  return parseCast(text).events.filter((e: CastEvent) => e[1] === 'o').map((e: CastEvent) => e[2]).join('')
+  return parseCast(text).events.filter((e: CastEvent) => e[1] === 'o').map((e: CastEvent) => e[CAST_EVENT_DATA_INDEX]).join('')
     .replace(ESCAPES, '').replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 }

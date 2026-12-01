@@ -8,6 +8,10 @@ import { errorCode } from './unknowns.ts';
 import { assertFieldShapes } from './validate.ts';
 import type { ShapedFields } from './validate.ts';
 
+export const UTF16_BOM = 0xFEFF;
+const ENTRY_FOLDER_FROM_END = 2;
+const FILE_PERMISSIONS_MASK = 0o7777;
+
 type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined };
 type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean };
 type ShapedEntry = Entry & { data: ShapedFields };
@@ -54,13 +58,13 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
       assertInsideVault(dirname(folderPath), absPath);
     }
     const raw = readFileSync(absPath, 'utf8');
-    const hasBom = raw.charCodeAt(0) === 0xFEFF;
+    const hasBom = raw.charCodeAt(0) === UTF16_BOM;
     const hasCrlf = /\r/.test(raw);
     phase = 'ENTRY_PARSE';
     const { data, body } = parseFrontmatter(raw);
     if (validateShapes) assertFieldShapes(data);
     const parts = absPath.split(sep);
-    const folder = parts[parts.length - 2];
+    const folder = parts[parts.length - ENTRY_FOLDER_FROM_END];
     const id = parts.slice(-1).join('').replace(/\.md$/, '');
     return { id, folder, data, body, hasBom, hasCrlf };
   } catch (cause) {
@@ -121,7 +125,7 @@ export function writeAtomic(path: string, text: string, { exclusive = false, vau
     // Opening separately lets cleanup cover a partial/failed write without deleting an existing file.
     if (!exclusive && mode === undefined) {
       const destination = lstatSync(path, { throwIfNoEntry: false });
-      if (destination?.isFile()) mode = destination.mode & 0o7777;
+      if (destination?.isFile()) mode = destination.mode & FILE_PERMISSIONS_MASK;
     }
     const fd = openSync(tmp, 'wx', mode);
     created = true;

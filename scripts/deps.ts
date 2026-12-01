@@ -131,6 +131,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/screen.ts', 'test/screened-line-type.test.mjs', 'the source scan confines the ScreenedLine predicate to the screen module', 'ScreenedLine'],
   ['bin/lib/indexview.ts', 'test/indexview.test.mjs', 'the direct index tests pin the generated header and row format', 'Generated, derived view'],
   ['bin/lib/obsidianview.ts', 'test/obsidian.test.mjs', 'the entry note tests pin the YAML tag format and the note and map title lines', 'tags:'],
+  ['bin/lib/obsidianview.ts', 'test/obsidian.test.mjs', 'the seeded graph test pins the RGB values and query order', '0xe74c3c'],
   ['bin/lib/obsidianview.ts', 'schema/taxonomy.json', 'entry type tags use the artifact type vocabulary', 'artifact_type'],
   ['bin/lib/obsidianview.ts', 'docs/REFERENCE.md', 'the Obsidian command documents the entry tag families', 'volatility/'],
   ['bin/lib/resolve.ts', 'README.md', 'acknowledgement permits the bound vault anywhere', /research-vault(?:\.mjs"?)? trust/],
@@ -912,6 +913,8 @@ function invocation(region: string, ctx: Pick<Context, 'commands'>): [string, st
   return ctx.commands.includes(cmd) ? [cmd, rest.join(' ')] : null;
 }
 
+const NPM_TEST_GROUP = 2;
+
 // Every edge one file contributes. Exported so test/deps.test.mjs can feed it one syntax at a time.
 export function extract(file: string, text: string, ctx: Omit<Context, 'commandFiles' | 'scripts'> = context()): ExtractedEdge[] {
   const fileExtension = extensionOf(file), edges: ExtractedEdge[] = [];
@@ -937,7 +940,7 @@ export function extract(file: string, text: string, ctx: Omit<Context, 'commandF
       target ? add(target.kind, target.file) : add('invokes-unknown', n);
     }
   }
-  if (fileExtension === '.md' || fileExtension === '.yml') for (const m of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${m[1] ?? m[2]}`);
+  if (fileExtension === '.md' || fileExtension === '.yml') for (const m of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${m[1] ?? m[NPM_TEST_GROUP]}`);
   for (const region of codeRegions(file, text)) {
     const hit = invocation(region, ctx);
     if (!hit) continue;
@@ -1030,9 +1033,11 @@ function printOrder() {
   return EXIT_OK;
 }
 
+const CLI_ARG_INDEX = 2;
+
 // Entry point for this script, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
-  const arg = process.argv[2];
+  const arg = process.argv[CLI_ARG_INDEX];
   if (arg === '--hook') {
     let input = '';
     process.stdin.on('data', (d: Buffer | string) => input += d);

@@ -20,10 +20,13 @@ type Remove = (path: string) => void;
 
 export const RUN_KEY: RegExp = /^run-[A-Za-z0-9]{6,}$/;
 // As in the prototype measured in spec 54 (T9): a source of 8,000 bytes or less is copied whole.
-export const PACKET_SMALL_BYTES: 8000 = 8000;
+export const PACKET_SMALL_BYTES = 8000;
 const AROUND = 3;
 // A `quote-matched` row for a quote found in a stored body: `<quote hash 8> L<line>@<body hash 8>[ <run key>]: <quote>`.
 const LINE_ROW = /^[0-9a-f]{8} L(\d+)@([0-9a-f]{8})(?: (run-[A-Za-z0-9]+))?: /;
+export const BODY_HASH_HEX_DIGITS = 8;
+const QUOTE_BODY_HASH_GROUP = 2;
+const QUOTE_RUN_KEY_GROUP = 3;
 const hasTypeFolder = (type: string): type is keyof typeof TYPE_FOLDER => Object.hasOwn(TYPE_FOLDER, type);
 
 // Recursive mkdir can create some parents before failing.
@@ -64,9 +67,9 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     const item: PacketItem = { abs, e: entry, typeFolder: TYPE_FOLDER[type], lines: null };
     if (entry.data.type === 'source') {
       const rows = (entry.data.verifications || []).filter((v: Record<string, unknown>) => v.method === 'quote-matched').map((v: Record<string, unknown>) => LINE_ROW.exec(`${v.notes || ''}`)).filter((m: RegExpExecArray | null) => m !== null);
-      const bodyHash = sha256Hex(entry.body).slice(0, 8);
-      const other = rows.find((m: RegExpExecArray) => m[3] !== runKey || m[2] !== bodyHash);
-      if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other[3] !== runKey ? `of ${other[3] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
+      const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
+      const other = rows.find((m: RegExpExecArray) => m[QUOTE_RUN_KEY_GROUP] !== runKey || m[QUOTE_BODY_HASH_GROUP] !== bodyHash);
+      if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other[QUOTE_RUN_KEY_GROUP] !== runKey ? `of ${other[QUOTE_RUN_KEY_GROUP] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
       if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map((m: RegExpExecArray) => {
         const line = m[1];
         if (line === undefined) throw new Error('buildPacket: expected a quote line capture');
