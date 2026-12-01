@@ -2,6 +2,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { listStale } from '../lib/stale.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
+import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { join } from 'node:path';
 import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
@@ -76,7 +77,7 @@ export async function refreshVault(vaultPath: string, opts: RefreshOptions = {})
         if (declared !== target.source_url) checkUrl(declared);
       }
       const { status, hash } = await fetch(target.source_url, { checkUrl });
-      if (status !== undefined && status >= 400) outcome = { id: target.id, result: 'unreachable', detail: `http ${status}` };
+      if (status !== undefined && status >= HTTP_ERROR_MIN) outcome = { id: target.id, result: 'unreachable', detail: `http ${status}` };
       else if (hash === target.content_hash) outcome = { id: target.id, result: 'confirmed' };
       // storedBody: whether the entry holds text to diff against (spec 27); read for changed results only.
       else outcome = { id: target.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(path).body) };

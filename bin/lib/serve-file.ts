@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
+import { HTTP } from './http-status.ts';
 import { extractCites } from './lesson-format.ts';
 import { lessonLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
@@ -17,9 +18,9 @@ type LabStep = { script: string };
 type LabSteps = { cost: string; up: LabStep; down: LabStep; verify?: LabStep | undefined };
 type Labs = ReturnType<typeof readLabs>['labs'];
 type ServeOptions = { titles?: Titles | undefined; sourceHref?: SourceHref | undefined; bytes?: boolean | undefined; lab?: LabMode | undefined };
-type ServeResult = { status: 400 | 404; body?: never; type?: never } |
-  { status: 200; body?: never; type?: never } |
-  { status: 200; body: string | Buffer; type: string };
+type ServeResult = { status: typeof HTTP.badRequest | typeof HTTP.notFound; body?: never; type?: never } |
+  { status: typeof HTTP.ok; body?: never; type?: never } |
+  { status: typeof HTTP.ok; body: string | Buffer; type: string };
 type ImageOptions = { bytes?: boolean | undefined; dirs?: readonly string[] | undefined };
 type ImageResult = { path: string; ok: false; body: null } | { path: string; ok: true; body: string | Buffer | undefined };
 
@@ -103,8 +104,8 @@ function withLabSteps(ws: string, html: string, mode: LabMode | undefined): stri
 // `lab` is 'open' or 'live' under teach serve --labs (withLabSteps), else undefined.
 export function serveFile(workspaceDir: string, urlPath: string, { titles, sourceHref, bytes = true, lab }: ServeOptions = {}): ServeResult {
   let decoded: string;
-  try { decoded = decodeURIComponent(urlPath); } catch { return { status: 400 }; }
-  if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((seg: string) => seg.startsWith('.'))) return { status: 404 };
+  try { decoded = decodeURIComponent(urlPath); } catch { return { status: HTTP.badRequest }; }
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((seg: string) => seg.startsWith('.'))) return { status: HTTP.notFound };
   const target = join(workspaceDir, decoded);
   const glossary = target === join(workspaceDir, 'GLOSSARY.md');
   // Check the URL's own folder before following its links.
@@ -112,11 +113,11 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
     const folder = join(workspaceDir, d);
     return relative(folder, target) !== '' && isInside(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
   });
-  if (!allowed) return { status: 404 };
+  if (!allowed) return { status: HTTP.notFound };
   try {
-    if (glossary && (!lstatSync(target).isFile() || !isInside(workspaceDir, target))) return { status: 404 };
-    if (!statSync(target).isFile()) return { status: 404 };
-    if (!bytes) return { status: 200 };
+    if (glossary && (!lstatSync(target).isFile() || !isInside(workspaceDir, target))) return { status: HTTP.notFound };
+    if (!statSync(target).isFile()) return { status: HTTP.notFound };
+    if (!bytes) return { status: HTTP.ok };
     const body = readFileSync(target);
     const isPage = /\.html$/i.test(target) && (decoded.startsWith('/lessons/') || decoded.startsWith('/reference/'));
     const text = isPage && decoded.startsWith('/lessons/') ? withLabSteps(workspaceDir, body.toString('utf8'), lab) : isPage ? body.toString('utf8') : null;
@@ -124,9 +125,9 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
     if (/\.html$/i.test(target)) {
       out = withNav(out.toString('utf8'));
     }
-    return { status: 200, body: out, type: CONTENT_TYPES[extname(target).toLowerCase()] ?? 'application/octet-stream' };
+    return { status: HTTP.ok, body: out, type: CONTENT_TYPES[extname(target).toLowerCase()] ?? 'application/octet-stream' };
   } catch {
-    return { status: 404 };
+    return { status: HTTP.notFound };
   }
 }
 
@@ -139,6 +140,6 @@ export function imageTarget(ws: string, fromDir: string, src: string, { bytes = 
   const raw = relative(ws, src.startsWith('/') ? join(ws, path) : resolve(fromDir, path)).split(sep).join('/');
   let decoded: string;
   try { decoded = decodeURIComponent(raw); } catch { return { path: '', ok: false, body: null }; }
-  const served: ServeResult = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: 404 };
-  return served.status === 200 ? { path: decoded, ok: true, body: served.body } : { path: decoded, ok: false, body: null };
+  const served: ServeResult = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: HTTP.notFound };
+  return served.status === HTTP.ok ? { path: decoded, ok: true, body: served.body } : { path: decoded, ok: false, body: null };
 }

@@ -16,6 +16,7 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { CONTENT_TYPES, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
+import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE, WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { readLabs, lessonLab, labRunner, secretHits, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
@@ -1137,7 +1138,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   if (refused.length) return unservableExport(refused);
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((p) => p.includes('/')), ws));
-  const found = paths.filter((p) => serveFile(ws, urlOf(p), { bytes: false }).status === 200);
+  const found = paths.filter((p) => serveFile(ws, urlOf(p), { bytes: false }).status === HTTP.ok);
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
   for (const p of found) {
     // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
@@ -1178,7 +1179,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   if (![...files.keys()].some((p) => p.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
   let glossaryBody;
-  if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === 200) {
+  if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok) {
     glossaryBody = serveFile(ws, '/GLOSSARY.md').body;
     if (glossaryBody === undefined) refused.push('GLOSSARY.md');
     else files.set('GLOSSARY.md', glossaryBody);
@@ -1253,7 +1254,7 @@ function readBody(req: IncomingMessage, res: ServerResponse, max: number, done: 
     size += c.length;
     if (size > max) {
       req.removeAllListeners('data').removeAllListeners('end').pause();
-      return send(req, res, 403, 'forbidden\n', undefined, true);
+      return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, true);
     }
     chunks.push(c);
   });
@@ -1269,28 +1270,28 @@ function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: st
   const length = req.headers['content-length'];
   if (req.headers.origin !== origin || !/^application\/json(;\s*charset=utf-8)?$/i.test(String(type ?? '')) ||
       (length !== undefined && !(Number(length) <= ATTEMPT_BODY_MAX))) {
-    return send(req, res, 403, 'forbidden\n', undefined, true);
+    return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, true);
   }
   readBody(req, res, ATTEMPT_BODY_MAX, (text) => {
     let body;
-    try { body = parseJson(text); } catch { return send(req, res, 400, 'malformed JSON\n'); }
+    try { body = parseJson(text); } catch { return send(req, res, HTTP.badRequest, 'malformed JSON\n'); }
     if (!isRecord(body) || typeof body.lesson !== 'string' || !Array.isArray(body.answers)) {
-      return send(req, res, 400, 'body must be {"lesson": "<id>", "answers": [integers]}\n');
+      return send(req, res, HTTP.badRequest, 'body must be {"lesson": "<id>", "answers": [integers]}\n');
     }
     try {
       const at = now();
       if (!workspaceRoot || realWorkspaceLocation(workspaceDir) !== workspaceRoot) {
-        return send(req, res, 500, '.: workspace location changed or cannot be resolved\n');
+        return send(req, res, HTTP.internalServerError, '.: workspace location changed or cannot be resolved\n');
       }
       if (schema === undefined) throw new Error('postAttempt: expected a teach schema');
       const { id, score, total, wrong } = writeAttempt(workspaceDir, { lesson: body.lesson, answers: body.answers, now: at }, schema);
-      send(req, res, 200, JSON.stringify({ id, score, total, wrong }), 'application/json');
+      send(req, res, HTTP.ok, JSON.stringify({ id, score, total, wrong }), 'application/json');
     } catch (e) {
       // A malformed quiz or a failed write is the server's problem; nothing was written on a 400.
       const code = errorCode(e);
       const clientError = code === 'INVALID_LESSON_ID' || code === 'LESSON_NOT_FOUND' || code === 'INVALID_ANSWERS';
       const message = isRecord(e) ? e.message : undefined;
-      send(req, res, clientError ? 400 : 500, `${message}\n`);
+      send(req, res, clientError ? HTTP.badRequest : HTTP.internalServerError, `${message}\n`);
     }
   });
 }
@@ -1369,16 +1370,16 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
   // A wrong or missing t is 403 and sets no cookie; next is used only when it is /lessons/<lesson id>.html, or under
   // terminal /term/lessons/<lesson id>.html.
   const openLabs = (req: IncomingMessage, res: ServerResponse, port: number) => {
-    if (req.method !== 'GET') return send(req, res, 405, 'method not allowed\n');
+    if (req.method !== 'GET') return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n');
     const url = req.url;
     if (url === undefined) throw new Error('openLabs: expected the HTTP request URL');
     const query = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
     const ts = query.getAll('t');
-    if (ts.length !== 1 || !same(ts[0], openToken)) return send(req, res, 403, 'forbidden\n');
+    if (ts.length !== 1 || !same(ts[0], openToken)) return send(req, res, HTTP.forbidden, 'forbidden\n');
     session ??= randomBytes(32).toString('hex');
     const next = query.get('next') ?? '';
     const [, termPage, lesson] = /^(\/term)?\/lessons\/([^/]+)\.html$/.exec(next) ?? [];
-    res.writeHead(303, {
+    res.writeHead(HTTP.seeOther, {
       Location: lesson && LESSON_ID_RE.test(lesson) && (terminal || !termPage) ? next : '/',
       'Set-Cookie': `${labCookie(port)}=${session}; HttpOnly; SameSite=Strict; Path=/`,
       'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
@@ -1391,11 +1392,11 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     const length = req.headers['content-length'];
     if (req.headers.origin !== `http://127.0.0.1:${port}` || !/^application\/json(;\s*charset=utf-8)?$/i.test(String(type ?? '')) ||
         (length !== undefined && !(Number(length) <= max))) {
-      send(req, res, 403, 'forbidden\n', undefined, true);
+      send(req, res, HTTP.forbidden, 'forbidden\n', undefined, true);
       return true;
     }
     if (!hasCookie(req, port)) {
-      send(req, res, 403, noCookie, undefined, true);
+      send(req, res, HTTP.forbidden, noCookie, undefined, true);
       return true;
     }
     return false;
@@ -1406,7 +1407,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     readBody(req, res, LAB_BODY_MAX, (text) => {
       let body = null;
       try { body = parseJson(text); } catch { /* the 400 below */ }
-      if (!keysAre(body, ['lab']) || typeof body.lab !== 'string' || !LAB_ID_RE.test(body.lab)) return send(req, res, 400, 'body must be {"lab": "<id>"}\n');
+      if (!keysAre(body, ['lab']) || typeof body.lab !== 'string' || !LAB_ID_RE.test(body.lab)) return send(req, res, HTTP.badRequest, 'body must be {"lab": "<id>"}\n');
       const refused = runner.post(action, body.lab, res);
       if (!refused) return;
       log(`lab ${body.lab} ${action}: ${refused[0]} ${refused[1]}`);
@@ -1420,16 +1421,16 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
       let body = null;
       try { body = parseJson(text); } catch { /* the 400 below */ }
       if (route === 'input') {
-        if (!keysAre(body, ['data']) || typeof body.data !== 'string') return send(req, res, 400, 'body must be {"data": "<text>"}\n');
+        if (!keysAre(body, ['data']) || typeof body.data !== 'string') return send(req, res, HTTP.badRequest, 'body must be {"data": "<text>"}\n');
         const accepted = term.input(body.data);
-        if (accepted === 'full') return send(req, res, 503, 'terminal input not accepted: the shell is not reading\n');
-        return accepted ? send(req, res, 200, 'ok\n') : send(req, res, 409, 'terminal not running\n');
+        if (accepted === 'full') return send(req, res, HTTP.serviceUnavailable, 'terminal input not accepted: the shell is not reading\n');
+        return accepted ? send(req, res, HTTP.ok, 'ok\n') : send(req, res, HTTP.conflict, 'terminal not running\n');
       }
       if (!keysAre(body, ['rows', 'cols']) || !isIntegerInRange(body.rows, 1, 500) || !isIntegerInRange(body.cols, 1, 1000)) {
-        return send(req, res, 400, 'body must be {"rows": <1 to 500>, "cols": <1 to 1000>}\n');
+        return send(req, res, HTTP.badRequest, 'body must be {"rows": <1 to 500>, "cols": <1 to 1000>}\n');
       }
       term.resize(body.rows, body.cols);
-      send(req, res, 200, 'ok\n');
+      send(req, res, HTTP.ok, 'ok\n');
     });
   };
   // requireHostHeader off: a missing Host gets our 403, not node:http's own 400.
@@ -1444,7 +1445,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     }
     const isBodyless = req.method === 'GET' || req.method === 'HEAD';
-    if (req.headers.host !== base) return send(req, res, 403, 'forbidden\n', undefined, !isBodyless);
+    if (req.headers.host !== base) return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, !isBodyless);
     const url = req.url;
     if (url === undefined) throw new Error('createServer: expected the HTTP request URL');
     const query = url.indexOf('?');
@@ -1457,23 +1458,23 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
       const routes: Record<string, unknown> = { '/term/input': 'input', '/term/resize': 'resize' };
       const route = routes[path];
       if (term && route) return postTerm(term, req, res, route, port);
-      return send(req, res, 404, 'not found\n', undefined, true);
+      return send(req, res, HTTP.notFound, 'not found\n', undefined, true);
     }
-    if (!isBodyless) return send(req, res, 405, 'method not allowed\n', undefined, true);
+    if (!isBodyless) return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n', undefined, true);
     if ((labs || terminal) && path === '/labs/open') return openLabs(req, res, port);
     if (term && path === '/term/stream') {
-      if (req.method !== 'GET') return send(req, res, 405, 'method not allowed\n');
-      return hasCookie(req, port) ? term.stream(res) : send(req, res, 403, NO_TERM_COOKIE);
+      if (req.method !== 'GET') return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n');
+      return hasCookie(req, port) ? term.stream(res) : send(req, res, HTTP.forbidden, NO_TERM_COOKIE);
     }
     if (terminal && path.startsWith('/term/lessons/')) {
-      if (!hasCookie(req, port)) return send(req, res, 403, NO_TERM_COOKIE);
+      if (!hasCookie(req, port)) return send(req, res, HTTP.forbidden, NO_TERM_COOKIE);
       const id = /^\/term\/lessons\/([^/]+)\.html$/.exec(path)?.[1];
       const page = terminalLessonPage(ws, id);
-      return page === null ? send(req, res, 404, 'not found\n') : send(req, res, 200, page, 'text/html; charset=utf-8');
+      return page === null ? send(req, res, HTTP.notFound, 'not found\n') : send(req, res, HTTP.ok, page, 'text/html; charset=utf-8');
     }
     if (terminal && path.startsWith('/terminal/')) {
       const name = path.slice('/terminal/'.length);
-      return Object.hasOwn(TERMINAL_FILES, name) ? send(req, res, 200, readFileSync(join(TERMINAL_DIR, name)), TERMINAL_FILES[name]) : send(req, res, 404, 'not found\n');
+      return Object.hasOwn(TERMINAL_FILES, name) ? send(req, res, HTTP.ok, readFileSync(join(TERMINAL_DIR, name)), TERMINAL_FILES[name]) : send(req, res, HTTP.notFound, 'not found\n');
     }
     // Spec 50 D4: every HTML reply carries the brand, read on each request; with none, or an invalid one, the page as it is.
     const branded = (html: string) => {
@@ -1482,22 +1483,22 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     };
     // Spec 51 D4: with the brand's dividers, /lessons.json's lessons is the reading order, divider pages included.
     const divided = () => { const { brand } = readBrand(ws); return { brand, index: withDividers(lessonIndex(ws), brand) }; };
-    if (path === '/') return send(req, res, 200, branded(indexHtml(ws, { index: divided().index })), 'text/html; charset=utf-8');
+    if (path === '/') return send(req, res, HTTP.ok, branded(indexHtml(ws, { index: divided().index })), 'text/html; charset=utf-8');
     if (path === '/lessons.json') {
       const { pages, ...index } = divided().index;
-      return send(req, res, 200, JSON.stringify(pages ? { ...index, lessons: pages } : index), 'application/json');
+      return send(req, res, HTTP.ok, JSON.stringify(pages ? { ...index, lessons: pages } : index), 'application/json');
     }
-    if (path === '/progress') return send(req, res, 200, branded(progressHtml(progress(ws, { now: clock() }))), 'text/html; charset=utf-8');
-    if (path === '/progress.json') return send(req, res, 200, JSON.stringify(progress(ws, { now: clock() })), 'application/json');
+    if (path === '/progress') return send(req, res, HTTP.ok, branded(progressHtml(progress(ws, { now: clock() }))), 'text/html; charset=utf-8');
+    if (path === '/progress.json') return send(req, res, HTTP.ok, JSON.stringify(progress(ws, { now: clock() })), 'application/json');
     const dividerNumber = /^\/dividers\/([1-9]\d*)\.html$/.exec(path)?.[1];
     const brandedIndex = dividerNumber && divided();
     const divider = brandedIndex && dividerHtml(brandedIndex.index, Number(dividerNumber), brandedIndex.brand);
-    if (divider) return send(req, res, 200, branded(divider), 'text/html; charset=utf-8');
+    if (divider) return send(req, res, HTTP.ok, branded(divider), 'text/html; charset=utf-8');
     const served = serveFile(ws, path, { titles, lab: labs ? (hasCookie(req, port) ? 'live' : 'open') : undefined });
-    if (served.status !== 200) return send(req, res, served.status, served.status === 400 ? 'bad request\n' : 'not found\n');
+    if (served.status !== HTTP.ok) return send(req, res, served.status, served.status === HTTP.badRequest ? 'bad request\n' : 'not found\n');
     if (served.type === undefined) throw new Error('createServer: expected the type of a served file');
     const body = served.body;
-    send(req, res, 200, served.type.startsWith('text/html') ? branded(body.toString('utf8')) : body, served.type); // HEAD: node:http drops the body itself
+    send(req, res, HTTP.ok, served.type.startsWith('text/html') ? branded(body.toString('utf8')) : body, served.type); // HEAD: node:http drops the body itself
   });
   return { server, stopLabs: runner?.stopAll, killLabs: runner?.killAll, stopShell: term?.stopShell, killShell: term?.killShell };
 }

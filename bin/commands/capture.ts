@@ -8,6 +8,7 @@ import { writeEntry } from '../lib/fsutil.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
+import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { prepareEntry } from '../lib/capture-entry.ts';
@@ -124,7 +125,7 @@ export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: Ingest
     for (const [index, url] of urls.entries()) {
       try {
         const { status, body, url: read } = await fetch(url, { checkUrl });
-        if (Number(status) >= 400) throw new Error(`http ${status}`);
+        if (Number(status) >= HTTP_ERROR_MIN) throw new Error(`http ${status}`);
         // The body stored is the page's text, by the extractor `capture --fill` uses (spec 52); the hash is the bytes'.
         const content = cliOpts.storeBody ? extractText(body, new URL(read || url).pathname) ?? '' : '';
         specs[index] = { type: 'source', title: titleOf(body.toString('utf8'), url), url, contentBytes: body, content, storeBody: cliOpts.storeBody };

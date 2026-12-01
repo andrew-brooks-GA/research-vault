@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-74):** HTTP statuses come from one table with keys, `HTTP` in the new `bin/lib/http-status.ts` (with `HTTP_REDIRECT_MIN` and `HTTP_ERROR_MIN`), in the teach server, the labs, the static-file reader, the terminal and the fetch clients. Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** the parts of a lesson id have names in `bin/lib/lesson-format.ts`: `HTML_EXT`, `LESSON_NUMBER_DIGITS`, `lessonIdOf(fileName)` and `lessonNumberOf(id)`; `labs`, `lesson`, `task`, `teach` and the teach command use them where they cut `.html` or took the first four characters. Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** the UTC day of a date is cut in one place: `isoDay(date)` in the new `bin/lib/time.ts` (with `ISO_DAY_LENGTH`), which is the `isoDate` of `bin/lib/teach.ts` moved and renamed; 28 places that wrote `toISOString().slice(0, 10)` call it. Nothing that runs changes.
 - **Changed (spec 56, stage 7, R-74):** the program's exit statuses have names: `EXIT_OK` (0), `EXIT_FAIL` (1, the command ran and the answer is no) and `EXIT_ERROR` (2, the command could not do the work), with the type `ExitCode`, in the new `bin/lib/exit-codes.ts`; the commands, the hooks and the scripts use them. No status changes. A child process's status and the protocol of a task's `check.sh` stay numbers.

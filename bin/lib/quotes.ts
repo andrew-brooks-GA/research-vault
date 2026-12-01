@@ -6,6 +6,7 @@ import { loadSchema, fieldOrder } from './schema.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
+import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { RUN_KEY } from './packet.ts';
@@ -106,7 +107,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
       return (page = { error: `page unreachable: ${screenText(message)}` });
     }
     const status = response.status;
-    if (status !== undefined && status >= 400) return (page = { error: `page unreachable: http ${status}` });
+    if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `page unreachable: http ${status}` });
     const body = response.body;
     if (body == null) throw new Error('checkQuotes: expected a successful fetch body');
     const text = extractText(body, new URL(response.url || sourceUrl).pathname);

@@ -10,6 +10,7 @@ import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
+import { HTTP } from './http-status.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 type Command = { script: string; sha256: string };
@@ -20,7 +21,7 @@ type Manifest = { version: 1; labs: Labs };
 type LessonLab = { id: string | null; pin: string | null; start: number; html: string };
 type LabAction = 'run' | 'stop' | 'reset' | 'verify';
 type Env = Record<string, unknown>;
-type Refusal = [404 | 409 | 500, string];
+type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
 type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
 type RunnerLimits = StopLimits & { CHECK_TIMEOUT: number; LAB_OUTPUT_MAX: number };
 type LineEmitter = (line: string, own: boolean) => void;
@@ -37,7 +38,7 @@ type Job = {
 };
 type LabResponse = Pick<ServerResponse, 'writeHead' | 'write' | 'end' | 'on' | 'destroyed' | 'writableEnded' | 'writableFinished'>;
 type RunnerOptions = { env: Env; log: (line: string) => void; limits?: Partial<RunnerLimits> | undefined };
-type PostRefusal = Refusal | [503, string];
+type PostRefusal = Refusal | [typeof HTTP.serviceUnavailable, string];
 type LabRunner = {
   post: (action: LabAction, id: string, res: LabResponse) => PostRefusal | undefined;
   stopAll: () => Promise<boolean[]>;
@@ -206,28 +207,28 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
 // Check 13's set: the lab's running run (any phase) and verify; Reset's down cannot be stopped from the page.
 const stoppable = (j: Pick<Job, 'id' | 'action'>, id: string) => j.id === id && j.action !== 'reset';
 const stoppedLine = (gone: boolean) => `lab: stopped${gone ? '' : ' (processes remain)'}`;
-export function labRefusal(ws: string, action: LabAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [200, Lab] | Refusal {
+export function labRefusal(ws: string, action: LabAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
   let labs: Labs;
-  try { ({ labs } = readLabs(ws)); } catch { return [500, 'labs/labs.json is invalid; run teach lint']; }
+  try { ({ labs } = readLabs(ws)); } catch { return [HTTP.internalServerError, 'labs/labs.json is invalid; run teach lint']; }
   const lab = Object.hasOwn(labs, id) ? labs[id] : undefined;
-  if (!lab) return [404, 'no lab'];
-  if (action === 'verify' && !lab.verify) return [404, 'no verify'];
-  if (action === 'stop') return jobs.some((j: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(j, id)) ? [200, lab] : [409, 'not running'];
-  if (!lessonStoresPin(ws, id, labPin(id, lab))) return [409, "no lesson stores this lab's current pin"];
+  if (!lab) return [HTTP.notFound, 'no lab'];
+  if (action === 'verify' && !lab.verify) return [HTTP.notFound, 'no verify'];
+  if (action === 'stop') return jobs.some((j: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(j, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
+  if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const c of actionScripts(lab, action)) {
     if (c === undefined) throw new Error('labRefusal: expected an action script');
     let actual = null;
     try { actual = sha256Hex(readFileSync(join(ws, c.script))); } catch { /* unreadable: a mismatch */ }
-    if (actual !== c.sha256) return [409, `pin mismatch: ${c.script}`];
+    if (actual !== c.sha256) return [HTTP.conflict, `pin mismatch: ${c.script}`];
   }
   for (const name of lab.env ?? []) {
     const v = env[name];
-    if (typeof v !== 'string' || v.length < 8 || /[\r\n]/.test(v)) return [409, `env ${name} is unset, shorter than 8 characters or multi-line`];
+    if (typeof v !== 'string' || v.length < 8 || /[\r\n]/.test(v)) return [HTTP.conflict, `env ${name} is unset, shorter than 8 characters or multi-line`];
   }
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
   const busy = jobs.find((j: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && j.id === id && j.action === 'run' && j.phase === 'up'));
-  if (busy) return [409, `busy: ${busy.id} ${busy.action}`];
-  return [200, lab];
+  if (busy) return [HTTP.conflict, `busy: ${busy.id} ${busy.action}`];
+  return [HTTP.ok, lab];
 }
 
 // D5 limits, in milliseconds and bytes; createServer's `limits` option replaces any of them (tests pass smaller ones).
@@ -382,7 +383,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
   const effectiveLimits = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, ...limits };
   const jobs: Job[] = [];
   let closing = false;
-  const reply = (res: LabResponse) => res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+  const reply = (res: LabResponse) => res.writeHead(HTTP.ok, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
   const out = (res: LabResponse, s: string) => { if (!res.destroyed && !res.writableEnded) res.write(`${s}\n`); };
   // At most LAB_OUTPUT_MAX bytes of script output per reply, then one line; the rest is read and dropped.
   const capped = (res: LabResponse) => {
@@ -429,9 +430,9 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
   // Checks 6 to 13 and taking the slot, in one turn (nothing here awaits before the slot is taken and the first script
   // spawned). [status, body] of a refusal, or undefined when this function has taken the reply.
   function post(action: LabAction, id: string, res: LabResponse): PostRefusal | undefined {
-    if (closing) return [503, 'the server is stopping'];
+    if (closing) return [HTTP.serviceUnavailable, 'the server is stopping'];
     const [status, lab] = labRefusal(ws, action, id, env, jobs);
-    if (status !== 200) return [status, lab];
+    if (status !== HTTP.ok) return [status, lab];
     reply(res);
     if (action === 'stop') {
       Promise.all(jobs.filter((j: Job) => stoppable(j, id)).map((j: Job) => stopJob(j, 'stopped'))).then((gone: boolean[]) => {

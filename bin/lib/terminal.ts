@@ -6,6 +6,7 @@ import type { ServerResponse } from 'node:http';
 import { parse, resolve } from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { HTTP } from './http-status.ts';
 
 const PYTHON_CWD = parse(fileURLToPath(import.meta.url)).root;
 
@@ -166,7 +167,7 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
   const group = (sig: 'SIGHUP' | 'SIGKILL') => { if (child?.pid) try { process.kill(-child.pid, sig); } catch { /* gone */ } };
   return {
     stream(res: ServerResponse) {
-      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(HTTP.ok, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.flushHeaders();
       streams.add(res);
       res.on('close', () => streams.delete(res));

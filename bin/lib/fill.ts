@@ -6,6 +6,7 @@ import { loadSchema, fieldOrder } from './schema.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
+import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { sha256Tagged } from './hash.ts';
@@ -117,7 +118,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
       return { id, result: 'unreachable', reason: message };
     }
     const status = response.status;
-    if (status !== undefined && status >= 400) return { id, result: 'unreachable', reason: `http ${status}` };
+    if (status !== undefined && status >= HTTP_ERROR_MIN) return { id, result: 'unreachable', reason: `http ${status}` };
     const read = response.url || sourceUrl;
     if (read !== sourceUrl) {
       fetchedFrom = read;

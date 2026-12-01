@@ -5,6 +5,7 @@ import type { LookupOptions } from 'node:dns';
 import type { LookupFunction } from 'node:net';
 import { sha256Tagged } from './hash.ts';
 import { assertSafeUrl, resolveSafe } from './ssrfguard.ts';
+import { HTTP_REDIRECT_MIN, HTTP_ERROR_MIN } from './http-status.ts';
 
 type LookupCallback = Parameters<LookupFunction>[2];
 type PinnedLookupOptions = LookupOptions | (LookupCallback & { all?: unknown });
@@ -107,7 +108,7 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
       }, (res: Response) => {
         res.on('error', fail);
         const status = res.statusCode;
-        if (status !== undefined && status >= 300 && status < 400 && res.headers.location) {
+        if (status !== undefined && status >= HTTP_REDIRECT_MIN && status < HTTP_ERROR_MIN && res.headers.location) {
           try {
             ok({ redirect: new URL(res.headers.location, url).toString(), fromHttps: true });
           } catch {
