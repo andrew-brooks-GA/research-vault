@@ -118,10 +118,10 @@ const UNSHAPED = {
 };
 const WITHHELD = /<mark\b[^>]*\baria-label\s*=\s*(["'])withheld\1[^>]*>[\s\S]*?<\/mark>/i;
 
-const textOf = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const textOf = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 // Spec 37: the time-relative phrases teach lint warns on (LESSON-FORMAT.md, Prose).
 export const TIME_WORDS: string[] = ['currently', 'recently', 'nowadays', 'at the moment', 'as of now', 'as of today'];
-const listDir = (dir: string, ext: string) => (existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith(ext)).sort() : []);
+const listDir = (dir: string, ext: string) => (existsSync(dir) ? readdirSync(dir).filter((fileName: string) => fileName.endsWith(ext)).sort() : []);
 
 function captured(value: string | undefined, where: string): string {
   if (value === undefined) throw new Error(`${where}: expected a capture`);
@@ -135,12 +135,12 @@ export function parseLesson(html: string): ParsedLesson {
     blocks,
     quiz: parseQuiz(blocks.get('quiz')?.html ?? html),
     cites: extractCites(html),
-    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m: RegExpExecArray) => captured(m[HREF_VALUE_GROUP], 'parseLesson')),
+    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((match: RegExpExecArray) => captured(match[HREF_VALUE_GROUP], 'parseLesson')),
   };
 }
 
 // GitHub-style heading slug: lowercase, punctuation other than hyphens dropped, spaces to hyphens.
-const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-');
+const slug = (heading: string) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-');
 
 function linkResolves(ws: string, fromDir: string, href: string) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href === '') return true;
@@ -153,7 +153,7 @@ function linkResolves(ws: string, fromDir: string, href: string) {
     if (!existsSync(target)) return false;
     if (!frag) return true;
     const text = readFileSync(target, 'utf8');
-    return [...text.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].some((m: RegExpExecArray) => slug(captured(m[1], 'linkResolves')) === frag) ||
+    return [...text.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].some((match: RegExpExecArray) => slug(captured(match[1], 'linkResolves')) === frag) ||
       new RegExp(`\\bid\\s*=\\s*["']${escapeRegExp(frag)}["']`).test(text);
   }
   const parent = dirname(target);
@@ -174,14 +174,14 @@ function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: Add
     const options: unknown[] = it.options;
     const correct = it.correct;
     const optionCount = options.length;
-    const optionsOk = (optionCount === QUIZ_OPTIONS_MIN || optionCount === QUIZ_OPTIONS_MAX) && options.every((o: unknown) => typeof o === 'string') && options.every((o: string) => o.trim());
+    const optionsOk = (optionCount === QUIZ_OPTIONS_MIN || optionCount === QUIZ_OPTIONS_MAX) && options.every((option: unknown) => typeof option === 'string') && options.every((option: string) => option.trim());
     if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${itemIndex} has ${optionCount} option(s), need ${QUIZ_OPTIONS_MIN} or ${QUIZ_OPTIONS_MAX} non-empty strings`);
     if (!(typeof correct === 'number' && Number.isInteger(correct) && correct >= 0 && correct < optionCount)) add('QUIZ_CORRECT_RANGE', `item ${itemIndex} correct ${JSON.stringify(correct)} is not an option index`);
     if (optionsOk) {
       const spread = answerLengthSpread({ options });
       if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${itemIndex} answer length spread ${spread.toFixed(QUIZ_SPREAD_DECIMALS)} (max ${QUIZ_SPREAD_MAX})`);
     }
-    if (!(Array.isArray(it.why) && it.why.length === optionCount && it.why.every((w: unknown) => typeof w === 'string' && w.trim()))) {
+    if (!(Array.isArray(it.why) && it.why.length === optionCount && it.why.every((explanation: unknown) => typeof explanation === 'string' && explanation.trim()))) {
       add('QUIZ_WHY_MISSING', `item ${itemIndex} needs one non-empty why per option`);
     }
     if (cls === 'review') {
@@ -202,8 +202,8 @@ function quizScriptOffsets(html: string) {
 }
 
 function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddFinding) {
-  const quiz = spans.find((b: BlockSpan) => b.name === 'quiz');
-  const predict = spans.find((b: BlockSpan) => b.name === 'predict');
+  const quiz = spans.find((block: BlockSpan) => block.name === 'quiz');
+  const predict = spans.find((block: BlockSpan) => block.name === 'predict');
   if (!quiz && !predict) return;
   const offsets = quizScriptOffsets(html);
   const inside = (offset: number, block: BlockSpan | undefined) => block && block.start <= offset && offset < block.end;
@@ -230,8 +230,8 @@ function missionList(workspaceDir: string, headingRe: RegExp) {
   const out = new Set<string>();
   for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = headingRe.test(line); if (inSection) found = true; continue; }
-    const m = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
-    if (m) out.add(captured(m[1], 'missionList').replace(/`/g, '').toLowerCase());
+    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
+    if (match) out.add(captured(match[1], 'missionList').replace(/`/g, '').toLowerCase());
   }
   return found ? out : null;
 }
@@ -246,17 +246,17 @@ export function missionFloor(workspaceDir: string): MissionFloor {
 
 const BODY_ATTR_VALUE_GROUP = 2;
 const bodyAttrList = (html: string, attr: string) => {
-  const m = new RegExp(`<body\\b[^>]*\\b${attr}\\s*=\\s*(["'])([^"']*)\\1`, 'i').exec(html);
-  return m ? captured(m[BODY_ATTR_VALUE_GROUP], 'bodyAttrList').split(',').map((t: string) => t.trim().toLowerCase()).filter(Boolean) : [];
+  const match = new RegExp(`<body\\b[^>]*\\b${attr}\\s*=\\s*(["'])([^"']*)\\1`, 'i').exec(html);
+  return match ? captured(match[BODY_ATTR_VALUE_GROUP], 'bodyAttrList').split(',').map((term: string) => term.trim().toLowerCase()).filter(Boolean) : [];
 };
 
 // Terms declared by `data-introduces` on every lesson numbered at or below `lessonId`.
 export function introducedTerms(workspaceDir: string, lessonId: string): Set<string> {
   const out = new Set<string>();
-  for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    const id = lessonIdOf(f);
+  for (const lessonFile of listDir(join(workspaceDir, 'lessons'), '.html')) {
+    const id = lessonIdOf(lessonFile);
     if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId)) continue;
-    for (const t of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'), 'data-introduces')) out.add(t);
+    for (const term of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', lessonFile), 'utf8'), 'data-introduces')) out.add(term);
   }
   return out;
 }
@@ -264,9 +264,9 @@ export function introducedTerms(workspaceDir: string, lessonId: string): Set<str
 // Every term the workspace tracks: the Floor's "New to me" plus every lesson's data-introduces.
 export function trackedTerms(workspaceDir: string): Set<string> {
   const out = new Set(missionFloor(workspaceDir).newTerms ?? []);
-  for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    if (!LESSON_ID_RE.test(lessonIdOf(f))) continue;
-    for (const t of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'), 'data-introduces')) out.add(t);
+  for (const lessonFile of listDir(join(workspaceDir, 'lessons'), '.html')) {
+    if (!LESSON_ID_RE.test(lessonIdOf(lessonFile))) continue;
+    for (const term of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', lessonFile), 'utf8'), 'data-introduces')) out.add(term);
   }
   return out;
 }
@@ -276,9 +276,9 @@ export function trackedTerms(workspaceDir: string): Set<string> {
 // With `noCode` (BRAND_VOICE, spec 50 D7) <code> elements are removed too.
 function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false) {
   let text = '';
-  for (const [name, b] of blocks) {
+  for (const [name, block] of blocks) {
     if (name === 'sources' || name === 'followup') continue;
-    const html = b.html.replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<script\b[\s\S]*?<\/script>/gi, ' ');
+    const html = block.html.replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<script\b[\s\S]*?<\/script>/gi, ' ');
     text += ' ' + textOf(noCode ? html.replace(/<code\b[\s\S]*?<\/code>/gi, ' ') : html);
   }
   const predict = blocks.get('predict');
@@ -292,9 +292,9 @@ function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false) {
   return text;
 }
 
-const termRe = (t: string, flags: string = 'iu') => new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(t)}(?![\\p{L}\\p{N}_-])`, flags);
+const termRe = (term: string, flags: string = 'iu') => new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(term)}(?![\\p{L}\\p{N}_-])`, flags);
 
-const unescapeHtml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const unescapeHtml = (escaped: string) => escaped.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
 // Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
 // null when the section is absent, so the caller can tell "no tools" from "no section".
@@ -306,30 +306,30 @@ export function missionKnownTools(workspaceDir: string): Set<string> | null {
   const out = new Set<string>();
   for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
-    const m = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
-    if (m) out.add(captured(m[1], 'missionKnownTools').toLowerCase());
+    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
+    if (match) out.add(captured(match[1], 'missionKnownTools').toLowerCase());
   }
   return found ? out : null;
 }
 
-const teachesList = (html: string) => (lessonBodyAttr(html, 'data-teaches') ?? '').split(',').map((t: string) => t.trim().toLowerCase()).filter(Boolean);
+const teachesList = (html: string) => (lessonBodyAttr(html, 'data-teaches') ?? '').split(',').map((tool: string) => tool.trim().toLowerCase()).filter(Boolean);
 
 // Tools declared by `data-teaches="a,b"` on the <body> of every lesson numbered at or below `lessonId`.
 // A lesson may use the tool it teaches; later lessons inherit it.
 export function taughtTools(workspaceDir: string, lessonId: string): Set<string> {
   const out = new Set<string>();
-  for (const f of listDir(join(workspaceDir, 'lessons'), '.html')) {
-    const id = lessonIdOf(f);
+  for (const lessonFile of listDir(join(workspaceDir, 'lessons'), '.html')) {
+    const id = lessonIdOf(lessonFile);
     if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId)) continue;
-    for (const tool of teachesList(readFileSync(join(workspaceDir, 'lessons', f), 'utf8'))) out.add(tool);
+    for (const tool of teachesList(readFileSync(join(workspaceDir, 'lessons', lessonFile), 'utf8'))) out.add(tool);
   }
   return out;
 }
 
 const preLines = (html: string) => [...html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)]
-  .flatMap((pre: RegExpExecArray) => unescapeHtml(captured(pre[1], 'preLines').replace(/<[^>]*>/g, '')).split('\n').map((l: string) => l.trim()));
+  .flatMap((pre: RegExpExecArray) => unescapeHtml(captured(pre[1], 'preLines').replace(/<[^>]*>/g, '')).split('\n').map((line: string) => line.trim()));
 // The commands an example block runs: its `$ ` lines, without the prompt.
-const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((l: string) => l.startsWith('$ ')).map((l: string) => l.slice(EXAMPLE_PROMPT_LENGTH).trim());
+const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((line: string) => line.startsWith('$ ')).map((line: string) => line.slice(EXAMPLE_PROMPT_LENGTH).trim());
 
 // The tools a lesson's commands invoke, as a Map of tool -> block name. In `example`, a command is a <pre>
 // line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command. One tool per
@@ -340,10 +340,10 @@ export function commandTools(blocks: Blocks): Map<string, string> {
   for (const name of ['example', 'step']) {
     const block = blocks.get(name);
     if (!block) continue;
-    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((l: string) => l && !l.startsWith('#'));
+    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((stepLine: string) => stepLine && !stepLine.startsWith('#'));
     for (const line of lines) {
       for (const seg of line.split(/\s\|\s|\s&&\s|\s;\s/)) {
-        const words = seg.trim().split(/\s+/).filter((w: string) => w && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+        const words = seg.trim().split(/\s+/).filter((word: string) => word && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
         if (words[0] === './check') continue;
         const tool = words[0]?.replace(/^\.\//, '').toLowerCase();
         if (tool && /^[a-z0-9._-]+$/.test(tool) && !tools.has(tool)) tools.set(tool, name);
@@ -355,12 +355,12 @@ export function commandTools(blocks: Blocks): Map<string, string> {
 
 // Spec 22 D1: the complete block's command, its withheld part as a wildcard, must be one the example ran.
 function completeFindings(complete: Block, blocks: Blocks, add: AddFinding) {
-  const pre = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((m: RegExpExecArray) => captured(m[1], 'completeFindings')).find((html: string) => WITHHELD.test(html));
-  const line = unescapeHtml((pre ?? '').replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((l: string) => l.trim()).find((l: string) => l.includes('\0'));
+  const pre = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((match: RegExpExecArray) => captured(match[1], 'completeFindings')).find((html: string) => WITHHELD.test(html));
+  const line = unescapeHtml((pre ?? '').replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((commandLine: string) => commandLine.trim()).find((commandLine: string) => commandLine.includes('\0'));
   if (line === undefined) { add('LESSON_COMPLETE_NOT_WORKED', 'complete block has no <pre> command with <mark aria-label="withheld">'); return; }
   const cmd = line.replace(/^\$ /, '');
   const re = new RegExp(`^${cmd.split('\0').map(escapeRegExp).join('.+')}$`);
-  if (!exampleCommands(blocks).some((c: string) => re.test(c))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
+  if (!exampleCommands(blocks).some((command: string) => re.test(command))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
 }
 
 const PAIR_CONTENT_GROUP = 2;
@@ -368,11 +368,11 @@ const PAIR_CONTENT_GROUP = 2;
 // A label's size is the nearest font-size attribute on the <text> or an ancestor; none is unknown and warns.
 // Issue #56: a float wraps only the content after it, so a pair puts its figure first; a paragraph-first pair is advisory.
 function pairFindings(html: string, add: AddFinding) {
-  const late = [...html.matchAll(/<div\b[^>]*\bclass\s*=\s*(["'])pair\1[^>]*>([\s\S]*?)<\/div>/gi)].filter((m: RegExpExecArray) => {
-    const inner = captured(m[PAIR_CONTENT_GROUP], 'pairFindings');
-    const p = inner.search(/<p\b/i);
-    const f = inner.search(/<figure\b/i);
-    return p !== -1 && f !== -1 && p < f;
+  const late = [...html.matchAll(/<div\b[^>]*\bclass\s*=\s*(["'])pair\1[^>]*>([\s\S]*?)<\/div>/gi)].filter((match: RegExpExecArray) => {
+    const inner = captured(match[PAIR_CONTENT_GROUP], 'pairFindings');
+    const paragraphAt = inner.search(/<p\b/i);
+    const figureAt = inner.search(/<figure\b/i);
+    return paragraphAt !== -1 && figureAt !== -1 && paragraphAt < figureAt;
   }).length;
   if (late) add('WARN_PAIR_FIGURE_LAST', `${late} pair(s) put the paragraph before the figure; put the figure first so the text wraps around it on a wide screen`);
 }
@@ -382,11 +382,11 @@ const VIEWBOX_WIDTH_PART = 2;
 const SVG_PAINT_VALUE_GROUP = 2;
 // With a brand/ folder (spec 50 D7) a figure colour is the error BRAND_OFF_PALETTE in place of WARN_FIGURE_COLOR.
 function figureFindings(html: string, add: AddFinding, branded: boolean) {
-  [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((f: RegExpExecArray) => [...f[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg: RegExpExecArray, figureIndex: number) => {
+  [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((figureMatch: RegExpExecArray) => [...figureMatch[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg: RegExpExecArray, figureIndex: number) => {
     const [, attrs, inner] = svg;
     if (attrs === undefined || inner === undefined) throw new Error('figureFindings: expected SVG attributes and contents');
-    const at = (a: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(a)?.[SVG_ATTR_VALUE_GROUP];
-    const float = (s: string | undefined) => s === undefined ? NaN : parseFloat(s);
+    const at = (attributes: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(attributes)?.[SVG_ATTR_VALUE_GROUP];
+    const float = (literal: string | undefined) => literal === undefined ? NaN : parseFloat(literal);
     const figurePrefix = `figure ${figureIndex + 1}`;
     if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${figurePrefix}: <svg> has a width or height attribute; size it from viewBox alone`);
     const viewBoxWidth = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[VIEWBOX_WIDTH_PART]);
@@ -398,19 +398,19 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
     const overflow = [];
     let nofill = 0;
     // ponytail: text width is estimated as characters x font size x 0.5 (an average sans-serif advance; 0.55 flagged a label that fits), no font metrics; a real measure needs a renderer.
-    const rects = [...inner.matchAll(/<rect\b([^>]*)>/gi)].map((r: RegExpExecArray) => {
-      const a = captured(r[1], 'figureFindings');
-      return { x: float(at(a, 'x')) || 0, y: float(at(a, 'y')) || 0, w: float(at(a, 'width')), h: float(at(a, 'height')) };
-    }).filter((r: FigureRect) => r.w > 0 && r.h > 0);
+    const rects = [...inner.matchAll(/<rect\b([^>]*)>/gi)].map((rectMatch: RegExpExecArray) => {
+      const rectAttrs = captured(rectMatch[1], 'figureFindings');
+      return { x: float(at(rectAttrs, 'x')) || 0, y: float(at(rectAttrs, 'y')) || 0, w: float(at(rectAttrs, 'width')), h: float(at(rectAttrs, 'height')) };
+    }).filter((rect: FigureRect) => rect.w > 0 && rect.h > 0);
     const stack = [attrs];
     for (const tagMatch of inner.matchAll(/<(\/?)([a-z][\w:-]*)\b([^>]*?)(\/?)>/gi)) {
       const [, close, tag, tagAttrs, self] = tagMatch;
       if (close) { stack.pop(); continue; }
       if (tag === undefined || tagAttrs === undefined) throw new Error('figureFindings: expected an SVG tag and attributes');
-      for (const c of tagAttrs.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[SVG_PAINT_VALUE_GROUP], 'figureFindings'));
+      for (const paintMatch of tagAttrs.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(paintMatch[SVG_PAINT_VALUE_GROUP], 'figureFindings'));
       if (tag.toLowerCase() === 'text') {
-        if (![tagAttrs, ...stack].some((x: string) => at(x, 'fill') !== undefined)) nofill++;
-        const size = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'font-size')).find((x: string | undefined) => x !== undefined);
+        if (![tagAttrs, ...stack].some((fillAttrs: string) => at(fillAttrs, 'fill') !== undefined)) nofill++;
+        const size = [tagAttrs, ...stack.slice().reverse()].map((sizeAttrs: string) => at(sizeAttrs, 'font-size')).find((sizeValue: string | undefined) => sizeValue !== undefined);
         if (size === undefined || !(parseFloat(size) >= FIGURE_LABEL_MIN)) small.push(size ?? 'unknown');
         const end = inner.indexOf('</text>', tagMatch.index);
         const label = unescapeHtml(textOf(inner.slice(tagMatch.index, end === -1 ? undefined : end)));
@@ -418,23 +418,23 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
         else {
           const textX = float(at(tagAttrs, 'x')); const textY = float(at(tagAttrs, 'y')); const fontSize = float(size);
           if (Number.isFinite(textX) && Number.isFinite(textY) && Number.isFinite(fontSize)) {
-            const w = label.length * fontSize * FIGURE_LABEL_ADVANCE_RATIO;
-            const anchor = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'text-anchor')).find((x: string | undefined) => x !== undefined);
-            const left = anchor === 'middle' ? textX - w / CENTERED_LABEL_DIVISOR : anchor === 'end' ? textX - w : textX;
-            const box = rects.find((r: FigureRect) => textX >= r.x && textX <= r.x + r.w && textY >= r.y && textY <= r.y + r.h);
+            const labelWidth = label.length * fontSize * FIGURE_LABEL_ADVANCE_RATIO;
+            const anchor = [tagAttrs, ...stack.slice().reverse()].map((anchorAttrs: string) => at(anchorAttrs, 'text-anchor')).find((anchorValue: string | undefined) => anchorValue !== undefined);
+            const left = anchor === 'middle' ? textX - labelWidth / CENTERED_LABEL_DIVISOR : anchor === 'end' ? textX - labelWidth : textX;
+            const box = rects.find((rect: FigureRect) => textX >= rect.x && textX <= rect.x + rect.w && textY >= rect.y && textY <= rect.y + rect.h);
             const [lo, hi]: [number, number] = box ? [box.x + FIGURE_BOX_LABEL_INSET, box.x + box.w - FIGURE_BOX_LABEL_INSET] : [0, viewBoxWidth];
-            if (left < lo || left + w > hi) overflow.push(label);
+            if (left < lo || left + labelWidth > hi) overflow.push(label);
           }
         }
       }
       if (!self) stack.push(tagAttrs);
     }
-    for (const c of [at(attrs, 'fill'), at(attrs, 'stroke')]) if (c !== undefined) colors.add(c);
-    const bad = [...colors].filter((c: string) => !/^\s*(currentColor|none|var\(--muted\))\s*$/i.test(c));
+    for (const rootPaint of [at(attrs, 'fill'), at(attrs, 'stroke')]) if (rootPaint !== undefined) colors.add(rootPaint);
+    const bad = [...colors].filter((paint: string) => !/^\s*(currentColor|none|var\(--muted\))\s*$/i.test(paint));
     if (bad.length) add(branded ? 'BRAND_OFF_PALETTE' : 'WARN_FIGURE_COLOR', `${figurePrefix}: fill or stroke ${bad.join(', ')}; use currentColor, none or var(--muted)`);
     if (nofill) add('WARN_FIGURE_TEXT_NO_FILL', `${figurePrefix}: ${nofill} label(s) with no fill on the <text> or an ancestor in the <svg>; set fill="currentColor" so the label follows the theme`);
     if (small.length) add('WARN_FIGURE_LABEL_SMALL', `${figurePrefix}: ${small.length} label(s) under ${FIGURE_LABEL_MIN} units or of unknown size (${[...new Set(small)].join(', ')})`);
-    if (overflow.length) add('WARN_FIGURE_TEXT_OVERFLOW', `${figurePrefix}: ${overflow.length} label(s) estimated wider than the shape holding them (${overflow.map((l: string) => `"${l}"`).join(', ')}); widen the box, shorten the label or break the line`);
+    if (overflow.length) add('WARN_FIGURE_TEXT_OVERFLOW', `${figurePrefix}: ${overflow.length} label(s) estimated wider than the shape holding them (${overflow.map((label: string) => `"${label}"`).join(', ')}); widen the box, shorten the label or break the line`);
     if (long.length) add('WARN_FIGURE_LABEL_LONG', `${figurePrefix}: ${long.length} label(s) over ${FIGURE_LABEL_MAX} characters (longest ${Math.max(...long)}); a label names, the paragraph explains`);
   });
 }
@@ -445,19 +445,19 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
 // ponytail: the block is found by its html containing the tag text, so an identical <img> tag in a cited and an uncited block is silent;
 // a commented-out <figcaption> counts as a caption. Upgrade to offsets from parseBlocks and a comment strip if either bites.
 function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string, add: AddFinding) {
-  const figures = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].map((f: RegExpExecArray) => ({ at: f.index, end: f.index + f[0].length, cap: /<figcaption\b/i.test(f[0]) }));
+  const figures = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].map((match: RegExpExecArray) => ({ at: match.index, end: match.index + match[0].length, cap: /<figcaption\b/i.test(match[0]) }));
   [...html.matchAll(/<img\b([^>]*)>/gi)].forEach((imageMatch: RegExpExecArray, imageIndex: number) => {
     const attrs = captured(imageMatch[1], 'imageFindings');
     const at = (name: string) => imgAttr(attrs, name);
     const imagePrefix = `image ${imageIndex + 1}`;
     if (!at('alt')?.trim()) add('LESSON_IMG_NO_ALT', `${imagePrefix}: <img> has an empty or missing alt; describe what is visible`);
-    if (!figures.some((f: { at: number; end: number; cap: boolean }) => f.at < imageMatch.index && imageMatch.index < f.end && f.cap)) add('LESSON_IMG_NO_CAPTION', `${imagePrefix}: no <figcaption> in the <figure> holding the <img>`);
+    if (!figures.some((figure: { at: number; end: number; cap: boolean }) => figure.at < imageMatch.index && imageMatch.index < figure.end && figure.cap)) add('LESSON_IMG_NO_CAPTION', `${imagePrefix}: no <figcaption> in the <figure> holding the <img>`);
     const src = at('src') ?? '';
     const target = imageTarget(ws, fromDir, src, { bytes: false });
     let served = target.ok;
     if (served) try { accessSync(join(ws, target.path), constants.R_OK); } catch { served = false; } // teach serve answers 404 for a file it cannot read
     if (!served) add('LESSON_IMG_MISSING', `${imagePrefix}: src ${src} is no file under lessons/, reference/ or assets/ that teach serve returns`);
-    if (![...blocks.values()].some((b: Block) => b.html.includes(imageMatch[0]) && /\bdata-cite\s*=/i.test(b.html))) add('WARN_IMG_UNCITED', `${imagePrefix}: no data-cite in the block holding the <img>`);
+    if (![...blocks.values()].some((block: Block) => block.html.includes(imageMatch[0]) && /\bdata-cite\s*=/i.test(block.html))) add('WARN_IMG_UNCITED', `${imagePrefix}: no data-cite in the block holding the <img>`);
   });
 }
 
@@ -483,7 +483,7 @@ function castFindings(html: string, ws: string, fromDir: string, add: AddFinding
     if (castTarget.body === undefined) throw new Error('castFindings: expected the served cast body');
     let hits;
     try { hits = scanCast(castTarget.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${replayPrefix}: ${castTarget.path} is not an asciicast v2 or v3 file`); continue; }
-    for (const h of hits) add('LESSON_CAST_SECRET', `${replayPrefix}: ${castTarget.path} matches ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}; record it again with the value masked`);
+    for (const hit of hits) add('LESSON_CAST_SECRET', `${replayPrefix}: ${castTarget.path} matches ${hit.kind} at ${hit.at === 'header' ? 'the header' : `event ${hit.at}`}; record it again with the value masked`);
   }
 }
 
@@ -504,7 +504,7 @@ const TASK_VALUE_FLAGS = ['-n', '--namespace', '--context', '--kubeconfig', '--h
 const blankQuotes = (line: string) => line.replace(/"[^"]*"|'[^']*'/g, '""');
 function checkMutates(line: string): string | undefined {
   for (const seg of blankQuotes(line).split(/\|\|?|&&|;/)) {
-    const words = seg.trim().split(/\s+/).filter((w: string) => w && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+    const words = seg.trim().split(/\s+/).filter((token: string) => token && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
     while (words[0] !== undefined && ['sudo', 'timeout', 'time', 'if', '!', 'then', 'do', 'else'].includes(words[0])) {
       if (words.shift() !== 'timeout') continue;
       while (words[0]?.startsWith('-')) {
@@ -516,11 +516,11 @@ function checkMutates(line: string): string | undefined {
     const [word, ...rest] = words;
     const allowed = word !== undefined && Object.hasOwn(TASK_READ_ONLY, word) ? TASK_READ_ONLY[word] : undefined;
     if (allowed) {
-      const i = rest.findIndex((w: string, j: number) => {
+      const i = rest.findIndex((argument: string, j: number) => {
         const prev = rest[j - 1];
-        return !w.startsWith('-') && (prev === undefined || !TASK_VALUE_FLAGS.includes(prev));
+        return !argument.startsWith('-') && (prev === undefined || !TASK_VALUE_FLAGS.includes(prev));
       });
-      if (i < 0 || !allowed.some((v: string) => v === rest.slice(i, i + v.split(' ').length).join(' '))) return word;
+      if (i < 0 || !allowed.some((verb: string) => verb === rest.slice(i, i + verb.split(' ').length).join(' '))) return word;
     }
     if (word !== undefined && TASK_DENY.includes(word)) return word;
     if (/>>?(?!&|>|\s*\/dev\/null\b)/.test(seg)) return '>';
@@ -538,11 +538,11 @@ function lintLab(ws: string, lab: LabConfig): Finding[] {
   const findings: Finding[] = [];
   for (const dir of ['labs', 'evidence', 'lessons']) {
     if (!existsSync(join(ws, dir))) continue;
-    for (const rel of readdirSync(join(ws, dir), { recursive: true, encoding: 'utf8' }).filter((f: string) => f.endsWith('.sh') && statSync(join(ws, dir, f), { throwIfNoEntry: false })?.isFile()).sort()) {
+    for (const rel of readdirSync(join(ws, dir), { recursive: true, encoding: 'utf8' }).filter((relPath: string) => relPath.endsWith('.sh') && statSync(join(ws, dir, relPath), { throwIfNoEntry: false })?.isFile()).sort()) {
       const file = `${dir}/${rel.split(/[\\/]/).join('/')}`;
-      const lines = readFileSync(join(ws, file), 'utf8').split(/\r?\n/).map((l: string, i: number): [number, string] => [i + 1, l]).filter(([, l]: [number, string]) => l.trim() && !l.trim().startsWith('#'));
-      if (lines.some(([, l]: [number, string]) => !/^\s*echo\b/.test(l) && lab.uses.some((u: string) => l.includes(u)))) continue;
-      const hit = lines.flatMap(([n, l]: [number, string]) => lab.bypass.filter((b: string) => blankQuotes(l).includes(b)).map((b: string): [number, string] => [n, b]))[0];
+      const lines = readFileSync(join(ws, file), 'utf8').split(/\r?\n/).map((rawLine: string, i: number): [number, string] => [i + 1, rawLine]).filter(([, numberedLine]: [number, string]) => numberedLine.trim() && !numberedLine.trim().startsWith('#'));
+      if (lines.some(([, scriptLine]: [number, string]) => !/^\s*echo\b/.test(scriptLine) && lab.uses.some((use: string) => scriptLine.includes(use)))) continue;
+      const hit = lines.flatMap(([lineNumber, bypassLine]: [number, string]) => lab.bypass.filter((marker: string) => blankQuotes(bypassLine).includes(marker)).map((marker: string): [number, string] => [lineNumber, marker]))[0];
       if (!hit) continue;
       const lessonNumber = file.match(/^(?:evidence\/|lessons\/files\/)(\d{4})[\/-]/)?.[1];
       const plan = lessonNumber && join(ws, 'evidence', lessonNumber, 'PLAN.md');
@@ -559,23 +559,23 @@ function lintLabManifest(ws: string): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: LAB_MANIFEST, message, warning: false });
   let labs;
-  try { ({ labs } = readLabs(ws)); } catch (e) {
-    const problems: unknown[] = errorCode(e) === 'LAB_MANIFEST_INVALID' && isRecord(e) && Array.isArray(e.problems)
-      ? e.problems : [e instanceof Error ? e.message : String(e)];
+  try { ({ labs } = readLabs(ws)); } catch (caught) {
+    const problems: unknown[] = errorCode(caught) === 'LAB_MANIFEST_INVALID' && isRecord(caught) && Array.isArray(caught.problems)
+      ? caught.problems : [caught instanceof Error ? caught.message : String(caught)];
     for (const problem of problems) if (typeof problem === 'string') add('LAB_MANIFEST_INVALID', problem);
     return findings;
   }
   const seen = new Set<string>();
   for (const lab of Object.values(labs)) {
-    for (const c of [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : [])]) {
-      if (seen.has(`${c.script}\0${c.sha256}`)) continue;
-      seen.add(`${c.script}\0${c.sha256}`);
+    for (const scriptPin of [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : [])]) {
+      if (seen.has(`${scriptPin.script}\0${scriptPin.sha256}`)) continue;
+      seen.add(`${scriptPin.script}\0${scriptPin.sha256}`);
       let bytes;
-      try { bytes = readFileSync(join(ws, c.script)); } catch { add('LAB_HASH_MISMATCH', `${c.script} cannot be read`); continue; }
-      if (!(statSync(join(ws, c.script)).mode & OWNER_EXECUTE)) add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} has no owner executable bit`);
-      if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} does not start with #!`);
+      try { bytes = readFileSync(join(ws, scriptPin.script)); } catch { add('LAB_HASH_MISMATCH', `${scriptPin.script} cannot be read`); continue; }
+      if (!(statSync(join(ws, scriptPin.script)).mode & OWNER_EXECUTE)) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} has no owner executable bit`);
+      if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} does not start with #!`);
       const actual = sha256Hex(bytes);
-      if (actual !== c.sha256) add('LAB_HASH_MISMATCH', `${c.script} changed: read the change, then copy sha256 ${actual} into labs.json`);
+      if (actual !== scriptPin.sha256) add('LAB_HASH_MISMATCH', `${scriptPin.script} changed: read the change, then copy sha256 ${actual} into labs.json`);
     }
   }
   return findings;
@@ -587,11 +587,11 @@ const LAB_OPEN_RE = /<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])lab\1[^>]*>/
 function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: string, entries: LintContext['entries'], add: AddFinding) {
   const opens = (raw.match(new RegExp(LAB_OPEN_RE.source, 'gi')) ?? []).length;
   if (opens > 1) add('LAB_SECTION_DUPLICATE', `${opens} opening tags whose data-block is lab; a lesson has one lab section`);
-  if ([...raw.matchAll(/<!--[\s\S]*?-->/g)].some((m: RegExpExecArray) => LAB_OPEN_RE.test(m[0]))) add('LAB_SECTION_DUPLICATE', 'a lab section inside an HTML comment');
+  if ([...raw.matchAll(/<!--[\s\S]*?-->/g)].some((match: RegExpExecArray) => LAB_OPEN_RE.test(match[0]))) add('LAB_SECTION_DUPLICATE', 'a lab section inside an HTML comment');
   const section = blocks.get('lab');
   if (!section) return;
   if (!/<pre\b/i.test(section.html)) add('LAB_OUTPUT_MISSING', "lab section has no <pre> of the author's run");
-  if (!extractCites(section.html).some((c: string) => entries.find((e: LintContext['entries'][number]) => e.id === c)?.type === 'experiment')) add('LAB_OUTPUT_MISSING', 'lab section cites no experiment entry');
+  if (!extractCites(section.html).some((cite: string) => entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type === 'experiment')) add('LAB_OUTPUT_MISSING', 'lab section cites no experiment entry');
   let labs;
   try { ({ labs } = readLabs(ws)); } catch { return; } // LAB_MANIFEST_INVALID says why
   const labRef = lessonLab(raw);
@@ -630,7 +630,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const middle = shaped ? SHAPES[shape] : undefined;
   if (shaped && middle === undefined) throw new Error('lintLesson: expected blocks for an own shape');
   const required = middle ? [...FRAME, ...middle] : shape ? FRAME : UNSHAPED[cls];
-  for (const b of required) if (!blocks.has(b)) add('LESSON_SHAPE_BLOCK_MISSING', `missing block: ${b}${shape ? ` (shape ${shape})` : ''}`);
+  for (const blockName of required) if (!blocks.has(blockName)) add('LESSON_SHAPE_BLOCK_MISSING', `missing block: ${blockName}${shape ? ` (shape ${shape})` : ''}`);
   const teaches = teachesList(raw);
   if (shaped && (shape === 'tool') !== (teaches.length > 0)) add('LESSON_SHAPE_MISMATCH', shape === 'tool' ? 'shape tool needs data-teaches naming the tool it teaches' : `shape ${shape} carries data-teaches; only a tool lesson does`);
   const complete = blocks.get('complete');
@@ -647,8 +647,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   const fact = blocks.get('fact');
   if (fact) {
-    [...fact.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m: RegExpExecArray, i: number) => {
-      const para = captured(m[1], 'lintLesson');
+    [...fact.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((factMatch: RegExpExecArray, i: number) => {
+      const para = captured(factMatch[1], 'lintLesson');
       if (!/<a\b[^>]*\bdata-cite\s*=/i.test(para)) add('LESSON_CLAIM_UNCITED', `fact paragraph ${i} has no data-cite: ${textOf(para).slice(0, FINDING_EXCERPT_MAX_CHARS)}`);
     });
   }
@@ -656,36 +656,36 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (cls === 'reference' && note && !/\bdata-cite\s*=/i.test(note.attrs)) add('LESSON_CLAIM_UNCITED', 'note block has no data-cite');
   // Spec 37: a time-relative word asserts currency the vault already carries as last_verified. Advisory;
   // a quoted source sentence may hold one. <pre> and <code> are excluded; one warning per paragraph.
-  for (const [name, b] of blocks) {
+  for (const [name, proseBlock] of blocks) {
     if (name === 'sources') continue;
-    [...b.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m: RegExpExecArray, i: number) => {
-      const text = textOf(captured(m[1], 'lintLesson').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' '));
-      const hit = TIME_WORDS.find((w: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, 'iu').test(text));
+    [...proseBlock.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((proseMatch: RegExpExecArray, i: number) => {
+      const text = textOf(captured(proseMatch[1], 'lintLesson').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' '));
+      const hit = TIME_WORDS.find((timeWord: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${timeWord}(?![\\p{L}\\p{N}])`, 'iu').test(text));
       if (hit) add('WARN_LESSON_TIME_WORD', `${name} paragraph ${i} says "${hit}": ${text.slice(0, FINDING_EXCERPT_MAX_CHARS)}; take a version or date from the cited entry instead`);
     });
   }
 
   // Stale and superseded entries resolve; freshness is the claims gate's job.
-  for (const r of checkCitations(cites.map((value: string) => ({ type: 'id', value })), ctx.entries, ctx.schema, ctx.now)) {
-    if (r.status === 'uncovered') add('LESSON_CITE_UNRESOLVED', `data-cite ${r.value} has no vault entry`);
+  for (const citationCheck of checkCitations(cites.map((value: string) => ({ type: 'id', value })), ctx.entries, ctx.schema, ctx.now)) {
+    if (citationCheck.status === 'uncovered') add('LESSON_CITE_UNRESOLVED', `data-cite ${citationCheck.value} has no vault entry`);
   }
   // Spec 22 D6.3: an authored [n] is the cited id's position in the sources list, as teach serve numbers it.
   const order = extractCites(blocks.get('sources')?.html ?? '');
-  for (const [name, b] of blocks) {
+  for (const [name, citedBlock] of blocks) {
     if (name === 'sources') continue;
-    for (const m of b.html.matchAll(/<a\b[^>]*\bdata-cite\s*=\s*(["'])([^"']+)\1[^>]*>\s*\[(\d+)\]\s*<\/a>/gi)) {
-      const cite = captured(m[SOURCE_LINK_CITE_GROUP], 'lintLesson');
-      const n = captured(m[SOURCE_LINK_NUMBER_GROUP], 'lintLesson');
+    for (const sourceMatch of citedBlock.html.matchAll(/<a\b[^>]*\bdata-cite\s*=\s*(["'])([^"']+)\1[^>]*>\s*\[(\d+)\]\s*<\/a>/gi)) {
+      const cite = captured(sourceMatch[SOURCE_LINK_CITE_GROUP], 'lintLesson');
+      const sourceNumber = captured(sourceMatch[SOURCE_LINK_NUMBER_GROUP], 'lintLesson');
       const pos = order.indexOf(cite) + 1;
-      if (Number(n) !== pos) add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${n}] but is ${pos ? `source ${pos}` : 'not'} in the sources list`);
+      if (Number(sourceNumber) !== pos) add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${sourceNumber}] but is ${pos ? `source ${pos}` : 'not'} in the sources list`);
     }
   }
   figureFindings(raw, add, !!ctx.brand);
   if (ctx.brand) {
     // Spec 50 D7: a colour literal in a style attribute or in a <style> element's declaration blocks (not its selectors).
-    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((m: RegExpExecArray) => captured(m[STYLE_VALUE_GROUP], 'lintLesson'))
-      .concat([...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].flatMap((m: RegExpExecArray) => [...captured(m[1], 'lintLesson').matchAll(/\{([^{}]*)\}/g)].map((d: RegExpExecArray) => captured(d[1], 'lintLesson'))));
-    const colours = new Set(css.flatMap((s: string) => s.match(/(?<!&)#[0-9a-f]{3,8}(?![\w-])|\b(?:rgb|hsl)a?\([^)]*\)/gi) ?? []));
+    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((attributeMatch: RegExpExecArray) => captured(attributeMatch[STYLE_VALUE_GROUP], 'lintLesson'))
+      .concat([...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].flatMap((styleMatch: RegExpExecArray) => [...captured(styleMatch[1], 'lintLesson').matchAll(/\{([^{}]*)\}/g)].map((declarationMatch: RegExpExecArray) => captured(declarationMatch[1], 'lintLesson'))));
+    const colours = new Set(css.flatMap((style: string) => style.match(/(?<!&)#[0-9a-f]{3,8}(?![\w-])|\b(?:rgb|hsl)a?\([^)]*\)/gi) ?? []));
     for (const col of colours) add('BRAND_OFF_PALETTE', `colour ${col} in a style attribute or <style> element; use a var(--token) the brand sets`);
     if (cls !== 'reference' && ctx.brand.brand?.voice) {
       const prose = proseOf(blocks, quiz, true);
@@ -711,25 +711,25 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     if (model) {
       if (!/\bdata-cite\s*=/i.test(model.html)) add('LESSON_CLAIM_UNCITED', 'model block has no data-cite');
       if (!/<figure\b/i.test(model.html) && !/\bdata-no-figure\b/i.test(model.attrs)) add('LESSON_MODEL_NO_FIGURE', 'model block has no <figure> (add a diagram, or data-no-figure with a reason in PLAN.md)');
-      const types = new Set(extractCites(model.html).map((c: string) => ctx.entries.find((e: LintContext['entries'][number]) => e.id === c)?.type).filter(Boolean));
-      if (types.size && [...types].every((t: unknown) => t === 'experiment' || t === 'snippet')) add('WARN_MODEL_LAB_ONLY', 'model block cites only experiment or snippet entries; a model is a "the docs say" claim, cite a source or note');
+      const types = new Set(extractCites(model.html).map((cite: string) => ctx.entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type).filter(Boolean));
+      if (types.size && [...types].every((entryType: unknown) => entryType === 'experiment' || entryType === 'snippet')) add('WARN_MODEL_LAB_ONLY', 'model block cites only experiment or snippet entries; a model is a "the docs say" claim, cite a source or note');
     }
     const introduces = bodyAttrList(html, 'data-introduces');
     if (introduces.length > MAX_INTRODUCES) add('LESSON_INTRODUCES_TOO_MANY', `data-introduces names ${introduces.length} terms (max ${MAX_INTRODUCES})`);
-    const dfns = [...html.matchAll(/<dfn\b[^>]*>([\s\S]*?)<\/dfn>/gi)].map((m: RegExpExecArray) => textOf(captured(m[1], 'lintLesson')).toLowerCase());
-    for (const t of introduces) if (!dfns.includes(t)) add('LESSON_DFN_MISSING', `data-introduces names ${t} but no <dfn>${t}</dfn> defines it`);
+    const dfns = [...html.matchAll(/<dfn\b[^>]*>([\s\S]*?)<\/dfn>/gi)].map((definitionMatch: RegExpExecArray) => textOf(captured(definitionMatch[1], 'lintLesson')).toLowerCase());
+    for (const introducedTerm of introduces) if (!dfns.includes(introducedTerm)) add('LESSON_DFN_MISSING', `data-introduces names ${introducedTerm} but no <dfn>${introducedTerm}</dfn> defines it`);
     const floor = missionFloor(ws);
     if (floor.newTerms !== null || floor.knownTerms !== null) {
       const allowed = new Set([...(floor.knownTerms ?? []), ...introducedTerms(ws, id)]);
       const prose = proseOf(blocks, quiz);
-      for (const t of trackedTerms(ws)) {
-        if (!allowed.has(t) && termRe(t).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${t}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms`);
+      for (const trackedTerm of trackedTerms(ws)) {
+        if (!allowed.has(trackedTerm) && termRe(trackedTerm).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${trackedTerm}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms`);
       }
     }
     const path = readPath(ws);
-    const line = path?.find((l: PathLine) => l.lesson === id);
+    const line = path?.find((pathLine: PathLine) => pathLine.lesson === id);
     if (line) {
-      const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x: string) => b.includes(x));
+      const same = (firstTerms: readonly string[], secondTerms: readonly string[]) => firstTerms.length === secondTerms.length && firstTerms.every((term: string) => secondTerms.includes(term));
       if (!same(line.terms, introduces) || (line.tool ?? null) !== (teaches[0] ?? null)) add('LESSON_PATH_MISMATCH', `PATH.md line ${line.n} says terms: ${line.terms.join(', ') || 'none'}; tool: ${line.tool ?? 'none'}, the lesson declares data-introduces ${introduces.join(', ') || 'none'}; data-teaches ${teaches.join(', ') || 'none'}`);
     }
     const used = commandTools(blocks);
@@ -760,34 +760,34 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   // lessons/ or reference/ and no vault entry, is TASK_REQUIREMENTS_INVALID on the file.
   if (shape === 'project') {
     const lessonNumber = lessonNumberOf(basename(filePath));
-    const evidenceFile = (f: string) => join(ws, 'evidence', lessonNumber, f);
-    const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((s: string) => !existsSync(evidenceFile(s)));
+    const evidenceFile = (fileName: string) => join(ws, 'evidence', lessonNumber, fileName);
+    const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((scriptName: string) => !existsSync(evidenceFile(scriptName)));
     const hasFile = existsSync(evidenceFile('requirements.json'));
-    const lines = preLines(blocks.get('step')?.html ?? '').filter((l: string) => l && !l.startsWith('#'));
-    if (scripts.length < CHECKED_TASK_SCRIPT_COUNT || hasFile || lines.some((l: string) => l.startsWith('./check '))) {
-      for (const s of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${s} is missing`);
+    const lines = preLines(blocks.get('step')?.html ?? '').filter((stepLine: string) => stepLine && !stepLine.startsWith('#'));
+    if (scripts.length < CHECKED_TASK_SCRIPT_COUNT || hasFile || lines.some((stepLine: string) => stepLine.startsWith('./check '))) {
+      for (const missingScript of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${missingScript} is missing`);
       if (!hasFile) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/requirements.json is missing`);
-      if (!lines.some((l: string) => Number(/^\.\/check (\d{1,4})$/.exec(l)?.[1]) === Number(lessonNumber))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(lessonNumber)}`);
-      if (!order.some((c: string) => ctx.entries.find((e: LintContext['entries'][number]) => e.id === c)?.type === 'experiment')) add('LESSON_TASK_INCOMPLETE', 'sources cites no experiment');
+      if (!lines.some((stepLine: string) => Number(/^\.\/check (\d{1,4})$/.exec(stepLine)?.[1]) === Number(lessonNumber))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(lessonNumber)}`);
+      if (!order.some((cite: string) => ctx.entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type === 'experiment')) add('LESSON_TASK_INCOMPLETE', 'sources cites no experiment');
       if (hasFile) {
         const { requirements, problems } = readRequirements(ws, lessonNumber);
         const onFile = (message: string) => findings.push({ code: 'TASK_REQUIREMENTS_INVALID', file: `evidence/${lessonNumber}/requirements.json`, message, warning: false });
         problems.forEach(onFile);
         const step = unescapeHtml((blocks.get('step')?.html ?? '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ');
         // With problems, `requirements` holds only the entries whose id, text and read are valid; each still gets both checks.
-        for (const r of requirements) {
-          if (!isRecord(r)) throw new Error('lintLesson: expected a usable requirement');
-          const { id, text, read } = r;
+        for (const requirement of requirements) {
+          if (!isRecord(requirement)) throw new Error('lintLesson: expected a usable requirement');
+          const { id, text, read } = requirement;
           if (typeof id !== 'string' || typeof text !== 'string' || typeof read !== 'string') throw new Error('lintLesson: expected requirement id, text and read');
           if (!step.includes(text.replace(/\s+/g, ' '))) add('LESSON_TASK_INCOMPLETE', `step does not hold the text of requirement ${id}`);
-          const named = !read.includes('/') && ['lessons', 'reference'].some((d: string) => statSync(join(ws, d, read), { throwIfNoEntry: false })?.isFile());
-          if (!named && !ctx.entries.some((e: LintContext['entries'][number]) => e.id === read)) onFile(`requirement ${id}: read ${read} names no file of lessons/ or reference/ and no vault entry`);
+          const named = !read.includes('/') && ['lessons', 'reference'].some((folder: string) => statSync(join(ws, folder, read), { throwIfNoEntry: false })?.isFile());
+          if (!named && !ctx.entries.some((entry: LintContext['entries'][number]) => entry.id === read)) onFile(`requirement ${id}: read ${read} names no file of lessons/ or reference/ and no vault entry`);
         }
       }
     }
     const check = join(ws, 'evidence', lessonNumber, 'check.sh');
-    if (existsSync(check)) readFileSync(check, 'utf8').split(/\r?\n/).forEach((l: string, i: number) => {
-      const word = l.trim() && !l.trim().startsWith('#') && checkMutates(l);
+    if (existsSync(check)) readFileSync(check, 'utf8').split(/\r?\n/).forEach((checkLine: string, i: number) => {
+      const word = checkLine.trim() && !checkLine.trim().startsWith('#') && checkMutates(checkLine);
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);
     });
   }
@@ -813,9 +813,9 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
         continue;
       }
       let data;
-      try { ({ data } = parseFrontmatter(raw)); } catch (e) {
-        if (!(e instanceof Error)) throw new Error('lintStore: expected a frontmatter parse error');
-        add('PARSE', e.message);
+      try { ({ data } = parseFrontmatter(raw)); } catch (caught) {
+        if (!(caught instanceof Error)) throw new Error('lintStore: expected a frontmatter parse error');
+        add('PARSE', caught.message);
         continue;
       }
       for (const { code, message } of validateEntry(data, teachSchema)) {
@@ -826,11 +826,11 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
       const typeKey = String(data.type);
       const want = Object.hasOwn(folders, typeKey) ? folders[typeKey] : undefined; // own key only (S-13)
       if (data.type && want !== folder) add('TYPE_FOLDER', `type ${data.type} in folder ${folder}`);
-      for (const [f, resolves] of Object.entries(target)) {
-        const val = data[f];
+      for (const [refField, resolves] of Object.entries(target)) {
+        const val = data[refField];
         if (val === undefined || val === null || val === '') continue;
         for (const ref of Array.isArray(val) ? val : [val]) {
-          if (!resolves(String(ref))) add('DANGLING_REF', `${f} -> missing id ${ref}`);
+          if (!resolves(String(ref))) add('DANGLING_REF', `${refField} -> missing id ${ref}`);
         }
       }
       if (data.type === 'learning-record') {
@@ -846,15 +846,15 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
 // are all `floor` or a taken line's number, file order (the first is the default). `inner`: every taken
 // line whose lesson is not a review and that no other such line names in after:, most recently built first.
 // Spec 22 D3: a `Project:` line counts as a review here, so a built project keeps the lines it names inner.
-const isReview = (l: Pick<PathLine, 'lesson'>) => /^\d{4}-review-/.test(l.lesson ?? '');
+const isReview = (line: Pick<PathLine, 'lesson'>) => /^\d{4}-review-/.test(line.lesson ?? '');
 export function pathFringe(lines: readonly PathLine[]): { fringe: PathLine[]; inner: PathLine[] } {
-  const taken = new Set(lines.filter((l: PathLine) => l.lesson).map((l: PathLine) => String(l.n)));
-  const fringe = lines.filter((l: PathLine) => !l.lesson && l.after.every((a: string) => a === 'floor' || taken.has(a)));
-  const items = lines.filter((l: PathLine) => l.lesson && !isReview(l) && !isProject(l));
-  const needed = new Set(items.flatMap((l: PathLine) => l.after));
-  const inner = items.filter((l: PathLine) => !needed.has(String(l.n))).sort((a: PathLine, b: PathLine) => {
-    if (a.lesson === null || b.lesson === null) throw new Error('pathFringe: expected built lessons');
-    return a.lesson < b.lesson ? 1 : -1;
+  const taken = new Set(lines.filter((pathLine: PathLine) => pathLine.lesson).map((pathLine: PathLine) => String(pathLine.n)));
+  const fringe = lines.filter((pathLine: PathLine) => !pathLine.lesson && pathLine.after.every((prerequisite: string) => prerequisite === 'floor' || taken.has(prerequisite)));
+  const items = lines.filter((pathLine: PathLine) => pathLine.lesson && !isReview(pathLine) && !isProject(pathLine));
+  const needed = new Set(items.flatMap((pathLine: PathLine) => pathLine.after));
+  const inner = items.filter((pathLine: PathLine) => !needed.has(String(pathLine.n))).sort((left: PathLine, right: PathLine) => {
+    if (left.lesson === null || right.lesson === null) throw new Error('pathFringe: expected built lessons');
+    return left.lesson < right.lesson ? 1 : -1;
   });
   return { fringe, inner };
 }
@@ -865,15 +865,15 @@ export function pathFringe(lines: readonly PathLine[]): { fringe: PathLine[]; in
 export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>[]): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: 'PATH.md', message, warning: false });
-  const byN = new Map(lines.map((l: Pick<PathLine, 'n' | 'title' | 'after'>) => [String(l.n), l]));
-  for (const l of lines) {
-    const named = l.after.filter((a: string) => a !== 'floor').length;
-    if (isProject(l) && named < PROJECT_PREREQUISITES_MIN) add('PATH_PROJECT_AFTER', `line ${l.n} is a Project: line whose after: names ${named} line(s); a project integrates at least two`);
-    for (const a of l.after) {
-      if (a === 'floor') continue;
-      if (!byN.has(a)) add('PATH_AFTER_FORWARD', `line ${l.n} after: ${a} names no line`);
-      else if (Number(a) === l.n) add('PATH_AFTER_FORWARD', `line ${l.n} after: ${a} names itself`);
-      else if (Number(a) > l.n) add('PATH_AFTER_FORWARD', `line ${l.n} after: ${a} names a later line`);
+  const byN = new Map(lines.map((pathLine: Pick<PathLine, 'n' | 'title' | 'after'>) => [String(pathLine.n), pathLine]));
+  for (const pathLine of lines) {
+    const named = pathLine.after.filter((prerequisite: string) => prerequisite !== 'floor').length;
+    if (isProject(pathLine) && named < PROJECT_PREREQUISITES_MIN) add('PATH_PROJECT_AFTER', `line ${pathLine.n} is a Project: line whose after: names ${named} line(s); a project integrates at least two`);
+    for (const prerequisite of pathLine.after) {
+      if (prerequisite === 'floor') continue;
+      if (!byN.has(prerequisite)) add('PATH_AFTER_FORWARD', `line ${pathLine.n} after: ${prerequisite} names no line`);
+      else if (Number(prerequisite) === pathLine.n) add('PATH_AFTER_FORWARD', `line ${pathLine.n} after: ${prerequisite} names itself`);
+      else if (Number(prerequisite) > pathLine.n) add('PATH_AFTER_FORWARD', `line ${pathLine.n} after: ${prerequisite} names a later line`);
     }
   }
   const state = new Map<number, 'gray' | 'black'>(); // 'gray' on the stack, 'black' done; a gray hit is one simple cycle
@@ -881,18 +881,18 @@ export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>
     if (state.get(lineNumber) === 'black') return;
     if (state.get(lineNumber) === 'gray') {
       const loop = stack.slice(stack.indexOf(lineNumber));
-      const k = loop.indexOf(Math.min(...loop));
-      const rot = [...loop.slice(k), ...loop.slice(0, k)];
+      const cycleStart = loop.indexOf(Math.min(...loop));
+      const rot = [...loop.slice(cycleStart), ...loop.slice(0, cycleStart)];
       add('PATH_AFTER_CYCLE', `lines ${[...rot, rot[0]].join(' -> ')} form an after: cycle`);
       return;
     }
     state.set(lineNumber, 'gray');
     const line = byN.get(String(lineNumber));
     if (!line) throw new Error('lintPath: expected a path line for the number being visited');
-    for (const a of line.after) if (byN.has(a)) walk(Number(a), [...stack, lineNumber]);
+    for (const prerequisite of line.after) if (byN.has(prerequisite)) walk(Number(prerequisite), [...stack, lineNumber]);
     state.set(lineNumber, 'black');
   };
-  for (const l of lines) walk(l.n, []);
+  for (const pathLine of lines) walk(pathLine.n, []);
   return findings;
 }
 
@@ -900,28 +900,28 @@ export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>
 export function lessonUses(html: string, terms: Iterable<string>): string[] {
   const { blocks, quiz } = parseLesson(html);
   const prose = proseOf(blocks, quiz);
-  return [...new Set(terms)].filter((t: string) => termRe(t).test(prose));
+  return [...new Set(terms)].filter((term: string) => termRe(term).test(prose));
 }
 
 // Spec 19 D3. `uses` maps a line number to [{ term, via }] (via: uses | runs | names). One proposal per
 // (line, introducer line, term) when the introducer is an earlier line the line's after: does not reach.
 // Spec 22 D3: no proposals for a `Project:` line; it uses every term it integrates.
 export function pathEdges({ lines, uses }: { lines: readonly PathLine[]; uses: ReadonlyMap<number, readonly PathUse[]> }): PathEdgeGroup[] {
-  const byN = new Map(lines.map((l: PathLine) => [String(l.n), l]));
+  const byN = new Map(lines.map((pathLine: PathLine) => [String(pathLine.n), pathLine]));
   const introducer = new Map<string, PathLine>();
-  for (const l of lines) for (const t of [...l.terms, ...(l.tool ? [l.tool] : [])]) {
-    const previous = introducer.get(t);
-    if (!previous || previous.n > l.n) introducer.set(t, l);
+  for (const sourceLine of lines) for (const introducedTerm of [...sourceLine.terms, ...(sourceLine.tool ? [sourceLine.tool] : [])]) {
+    const previous = introducer.get(introducedTerm);
+    if (!previous || previous.n > sourceLine.n) introducer.set(introducedTerm, sourceLine);
   }
   const reach = (line: PathLine) => {
     const seen = new Set<string>();
     const stack = [...line.after];
     while (stack.length) {
-      const a = stack.pop();
-      if (a === undefined || seen.has(a)) continue;
-      const next = byN.get(a);
+      const prerequisite = stack.pop();
+      if (prerequisite === undefined || seen.has(prerequisite)) continue;
+      const next = byN.get(prerequisite);
       if (!next) continue;
-      seen.add(a);
+      seen.add(prerequisite);
       stack.push(...next.after);
     }
     return seen;
@@ -932,11 +932,11 @@ export function pathEdges({ lines, uses }: { lines: readonly PathLine[]; uses: R
     const reachable = reach(line);
     const proposals: PathProposal[] = [];
     for (const { term, via } of uses.get(line.n) ?? []) {
-      const y = introducer.get(term);
-      if (!y || y.n >= line.n || reachable.has(String(y.n)) || proposals.some((p: PathProposal) => p.term === term)) continue;
-      proposals.push({ after: y.n, term, via, by: y });
+      const introducingLine = introducer.get(term);
+      if (!introducingLine || introducingLine.n >= line.n || reachable.has(String(introducingLine.n)) || proposals.some((proposal: PathProposal) => proposal.term === term)) continue;
+      proposals.push({ after: introducingLine.n, term, via, by: introducingLine });
     }
-    if (proposals.length) out.push({ line: line, proposals: proposals.sort((a: PathProposal, b: PathProposal) => a.after - b.after || (a.term < b.term ? -1 : a.term > b.term ? 1 : 0)) });
+    if (proposals.length) out.push({ line: line, proposals: proposals.sort((left: PathProposal, right: PathProposal) => left.after - right.after || (left.term < right.term ? -1 : left.term > right.term ? 1 : 0)) });
   }
   return out;
 }
@@ -944,41 +944,41 @@ export function pathEdges({ lines, uses }: { lines: readonly PathLine[]; uses: R
 // Spec 20 D5. One advisory per `New to me` term that no line's terms: names; the term becomes a
 // violation only when a lesson uses it (LESSON_TERM_NOT_INTRODUCED). Known terms need no lesson.
 export function lintPathTerms(lines: readonly Pick<PathLine, 'terms'>[], newTerms: Iterable<string>): Finding[] {
-  const planned = new Set(lines.flatMap((l: Pick<PathLine, 'terms'>) => l.terms));
-  return [...newTerms].filter((t: string) => !planned.has(t)).map((t: string) => ({
+  const planned = new Set(lines.flatMap((line: Pick<PathLine, 'terms'>) => line.terms));
+  return [...newTerms].filter((term: string) => !planned.has(term)).map((term: string) => ({
     code: 'WARN_PATH_TERM_UNPLANNED', file: 'PATH.md', warning: true,
-    message: `New to me term "${t}" is on no line's terms: (PATH-FORMAT: every New to me term appears on a line); teach path candidates lists the vault's entries for it`,
+    message: `New to me term "${term}" is on no line's terms: (PATH-FORMAT: every New to me term appears on a line); teach path candidates lists the vault's entries for it`,
   }));
 }
 
 // Spec 20 D2-D3: `teach path candidates`, pure over readPath's lines, missionFloor's sets, the cited ids,
 // the manifest, the topic list and the taxonomy's topic_aliases; `readBody(id)` returns an entry's body
 // (pool entries only are read). Candidates come from the vault's own filters (matchRows) and traverse.
-export const topicSlug = (s: unknown): string => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+export const topicSlug = (topic: unknown): string => String(topic).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 export function pathCandidates({ lines, floor, cites, manifest, topics, aliases = {}, readBody = () => '' }: CandidateOptions): Candidates {
-  const expand = (t: unknown) => {
-    const key = String(t);
-    return Object.hasOwn(aliases, key) ? aliases[key] : t; // S-13: a topic is not an Object.prototype member
+  const expand = (topic: unknown) => {
+    const key = String(topic);
+    return Object.hasOwn(aliases, key) ? aliases[key] : topic; // S-13: a topic is not an Object.prototype member
   };
-  const rows = manifest.entries.filter((e: CandidateEntry) => e.status !== 'superseded');
+  const rows = manifest.entries.filter((row: CandidateEntry) => row.status !== 'superseded');
   // Topic and text filters do not need domain.
   const searchable = (entries: readonly CandidateEntry[]) => entries.map((row: CandidateEntry) => ({
     row, domain: [], topics: row.topics, title: row.title, summary: row.summary,
   }));
   const vocab = new Map<unknown, number>();
-  for (const e of rows) for (const t of e.topics.map(expand)) vocab.set(t, (vocab.get(t) ?? 0) + 1);
+  for (const row of rows) for (const topic of row.topics.map(expand)) vocab.set(topic, (vocab.get(topic) ?? 0) + 1);
   const missionTerms = uniq([...(floor.knownTerms ?? []), ...(floor.newTerms ?? [])]);
-  const terms = uniq([...missionTerms, ...lines.flatMap((l: PathLine) => [...l.terms, ...(l.tool ? [l.tool] : [])])]);
+  const terms = uniq([...missionTerms, ...lines.flatMap((pathLine: PathLine) => [...pathLine.terms, ...(pathLine.tool ? [pathLine.tool] : [])])]);
   // Pool topics: the given ones, plus a term's slug (or its plural) when the vocabulary has it.
-  const poolTopics = uniq([...topics.map(expand), ...terms.map(topicSlug).flatMap((s: string) => [s, `${s}s`]).filter((s: string) => vocab.has(s))]);
+  const poolTopics = uniq([...topics.map(expand), ...terms.map(topicSlug).flatMap((termSlug: string) => [termSlug, `${termSlug}s`]).filter((topic: string) => vocab.has(topic))]);
   const pool = new Map<string, { row: CandidateEntry; topics: unknown[] }>(); // id -> { row, topics }
   const searchRows = searchable(rows);
-  for (const t of poolTopics) for (const { row: e } of matchRows(searchRows, { topic: t }, aliases)) {
-    let entry = pool.get(e.id);
-    if (!entry) pool.set(e.id, entry = { row: e, topics: [] });
-    entry.topics.push(t);
+  for (const topic of poolTopics) for (const { row: matchedEntry } of matchRows(searchRows, { topic: topic }, aliases)) {
+    let entry = pool.get(matchedEntry.id);
+    if (!entry) pool.set(matchedEntry.id, entry = { row: matchedEntry, topics: [] });
+    entry.topics.push(topic);
   }
-  const poolRows = [...pool.values()].map((p: { row: CandidateEntry }) => p.row);
+  const poolRows = [...pool.values()].map((poolRecord: { row: CandidateEntry }) => poolRecord.row);
   const searchPool = searchable(poolRows);
   // Term hits: term -> Map(id -> queries), each query in the CLI's own words so the author can rerun it.
   const query = (id: string, flag: '--text' | '--body', needle: string) => {
@@ -989,55 +989,55 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   const hits = new Map<string, Map<string, QueryHit[]>>(); // term -> Map(id -> [{ q, body }])
   for (const term of terms) {
     const termHits = new Map<string, QueryHit[]>();
-    const add = (id: string, q: string, body: boolean) => {
+    const add = (id: string, queryText: string, body: boolean) => {
       let queries = termHits.get(id);
       if (!queries) termHits.set(id, queries = []);
-      queries.push({ q, body });
+      queries.push({ q: queryText, body });
     };
-    for (const { row: e } of matchRows(searchPool, { text: term }, aliases)) add(e.id, query(e.id, '--text', term), false);
+    for (const { row: matchedEntry } of matchRows(searchPool, { text: term }, aliases)) add(matchedEntry.id, query(matchedEntry.id, '--text', term), false);
     const termSlug = topicSlug(term);
-    if (termSlug !== term) for (const { row: e } of matchRows(searchPool, { text: termSlug }, aliases)) add(e.id, query(e.id, '--text', termSlug), false);
-    for (const e of poolRows) if (String(readBody(e.id)).toLowerCase().includes(term)) add(e.id, query(e.id, '--body', term), true);
+    if (termSlug !== term) for (const { row: matchedEntry } of matchRows(searchPool, { text: termSlug }, aliases)) add(matchedEntry.id, query(matchedEntry.id, '--text', termSlug), false);
+    for (const poolRow of poolRows) if (String(readBody(poolRow.id)).toLowerCase().includes(term)) add(poolRow.id, query(poolRow.id, '--body', term), true);
     hits.set(term, termHits);
   }
   const cited = new Set(cites);
   const cands = new Map<string, { row: CandidateEntry; reasons: CandidateReason[]; queries: string[] }>(); // id -> { row, reasons, queries }
   const cand = (row: CandidateEntry) => {
-    let c = cands.get(row.id);
-    if (!c) cands.set(row.id, c = { row, reasons: [], queries: [] });
-    return c;
+    let storedCandidate = cands.get(row.id);
+    if (!storedCandidate) cands.set(row.id, storedCandidate = { row, reasons: [], queries: [] });
+    return storedCandidate;
   };
   for (const { row, topics: ts } of pool.values()) {
     if (cited.has(row.id)) continue;
-    const c = cand(row);
-    c.reasons.push('uncited');
-    c.queries.push(...ts.map((t: unknown) => `search --topic ${t}`));
+    const uncitedCandidate = cand(row);
+    uncitedCandidate.reasons.push('uncited');
+    uncitedCandidate.queries.push(...ts.map((topic: unknown) => `search --topic ${topic}`));
   }
-  const byId = new Map(rows.map((r: CandidateEntry) => [r.id, r]));
-  for (const c of cites) {
-    for (const n of traverse(manifest, c, { depth: CANDIDATE_LINK_DEPTH, direction: 'both' }).nodes) {
-      const r = byId.get(n.id);
-      if (!r || n.distance === 0 || cited.has(n.id) || (r.type !== 'note' && r.type !== 'synthesis')) continue;
-      const k = cand(r);
-      k.reasons.push('linked');
-      k.queries.push(`related ${c} --depth ${CANDIDATE_LINK_DEPTH}`);
+  const byId = new Map(rows.map((row: CandidateEntry) => [row.id, row]));
+  for (const citedId of cites) {
+    for (const reachedNode of traverse(manifest, citedId, { depth: CANDIDATE_LINK_DEPTH, direction: 'both' }).nodes) {
+      const linkedEntry = byId.get(reachedNode.id);
+      if (!linkedEntry || reachedNode.distance === 0 || cited.has(reachedNode.id) || (linkedEntry.type !== 'note' && linkedEntry.type !== 'synthesis')) continue;
+      const linkedCandidate = cand(linkedEntry);
+      linkedCandidate.reasons.push('linked');
+      linkedCandidate.queries.push(`related ${citedId} --depth ${CANDIDATE_LINK_DEPTH}`);
     }
   }
   // Grouping: a candidate follows the line one of whose terms it is a --text hit for (title, topics and
   // summary; body hits are evidence, not grouping), the line's terms: before a mission term in its title
   // before its tool: (the tool is often the product's name), the highest-numbered line among equals.
-  const lineTerms = (l: PathLine): [number, string][] => {
-    const ranked: [number, string[]][] = [[0, l.terms], [1, missionTerms.filter((t: string) => topicSlug(l.title).includes(topicSlug(t)))], [TOOL_TERM_RANK, l.tool ? [l.tool] : []]];
-    return ranked.flatMap(([rank, ts]: [number, string[]]) => ts.map((t: string): [number, string] => [rank, t]));
+  const lineTerms = (pathLine: PathLine): [number, string][] => {
+    const ranked: [number, string[]][] = [[0, pathLine.terms], [1, missionTerms.filter((missionTerm: string) => topicSlug(pathLine.title).includes(topicSlug(missionTerm)))], [TOOL_TERM_RANK, pathLine.tool ? [pathLine.tool] : []]];
+    return ranked.flatMap(([rank, ts]: [number, string[]]) => ts.map((rankedTerm: string): [number, string] => [rank, rankedTerm]));
   };
-  const groups = new Map<number, Candidate[]>(lines.map((l: PathLine) => [l.n, []]));
+  const groups = new Map<number, Candidate[]>(lines.map((pathLine: PathLine) => [pathLine.n, []]));
   const noLine = [];
-  for (const candidate of [...cands.values()].sort((a: { row: CandidateEntry }, b: { row: CandidateEntry }) => a.row.id.localeCompare(b.row.id))) {
+  for (const candidate of [...cands.values()].sort((left: { row: CandidateEntry }, right: { row: CandidateEntry }) => left.row.id.localeCompare(right.row.id))) {
     let best: { line: PathLine; rank: number; qs: string[] } | null = null;
-    for (const l of lines) {
-      for (const [rank, t] of lineTerms(l)) {
-        const qs = (hits.get(t)?.get(candidate.row.id) ?? []).filter((h: QueryHit) => !h.body).map((h: QueryHit) => h.q);
-        if (qs.length && (!best || rank < best.rank || (rank === best.rank && l.n > best.line.n))) best = { line: l, rank, qs };
+    for (const pathLine of lines) {
+      for (const [rank, rankedTerm] of lineTerms(pathLine)) {
+        const qs = (hits.get(rankedTerm)?.get(candidate.row.id) ?? []).filter((hit: QueryHit) => !hit.body).map((hit: QueryHit) => hit.q);
+        if (qs.length && (!best || rank < best.rank || (rank === best.rank && pathLine.n > best.line.n))) best = { line: pathLine, rank, qs };
       }
     }
     const out = { id: candidate.row.id, type: candidate.row.type, title: candidate.row.title ?? candidate.row.id, reasons: uniq(candidate.reasons), queries: uniq([...candidate.queries, ...(best?.qs ?? [])]) };
@@ -1049,22 +1049,22 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   }
   // Uncovered mission terms: every New to me term, and a Known term only when the pool holds an entry for it
   // (the Floor needs no lesson; an entry on a known term that no line teaches is still worth a look).
-  const covered = (t: string) => lines.some((l: PathLine) => l.terms.includes(t) || l.tool === t || topicSlug(l.title).includes(topicSlug(t)));
+  const covered = (term: string) => lines.some((pathLine: PathLine) => pathLine.terms.includes(term) || pathLine.tool === term || topicSlug(pathLine.title).includes(topicSlug(term)));
   const known = new Set(floor.knownTerms ?? []);
-  const uncovered = missionTerms.filter((t: string) => !covered(t) && (!known.has(t) || hits.get(t)?.size)).map((t: string) => ({
-    term: t, hits: [...(hits.get(t) ?? [])].sort(([a]: [string, QueryHit[]], [b]: [string, QueryHit[]]) => a.localeCompare(b)).map(([id, hs]: [string, QueryHit[]]) => {
+  const uncovered = missionTerms.filter((term: string) => !covered(term) && (!known.has(term) || hits.get(term)?.size)).map((uncoveredTerm: string) => ({
+    term: uncoveredTerm, hits: [...(hits.get(uncoveredTerm) ?? [])].sort(([leftId]: [string, QueryHit[]], [rightId]: [string, QueryHit[]]) => leftId.localeCompare(rightId)).map(([id, hs]: [string, QueryHit[]]) => {
       const entry = pool.get(id);
       if (!entry) throw new Error('pathCandidates: expected the term hit in the pool');
-      const r = entry.row;
-      return { id, type: r.type, title: r.title ?? id, queries: uniq(hs.map((h: QueryHit) => h.q)) };
+      const hitEntry = entry.row;
+      return { id, type: hitEntry.type, title: hitEntry.title ?? id, queries: uniq(hs.map((hit: QueryHit) => hit.q)) };
     }),
   }));
   return {
-    poolTopics: poolTopics.map((t: unknown) => [t, vocab.get(t) ?? 0]), pool: pool.size, cited: [...cited],
-    groups: lines.flatMap((l: PathLine) => {
-      const candidates = groups.get(l.n);
+    poolTopics: poolTopics.map((topic: unknown) => [topic, vocab.get(topic) ?? 0]), pool: pool.size, cited: [...cited],
+    groups: lines.flatMap((pathLine: PathLine) => {
+      const candidates = groups.get(pathLine.n);
       if (!candidates) throw new Error('pathCandidates: expected a group for each path line');
-      return candidates.length ? [{ line: l, candidates }] : [];
+      return candidates.length ? [{ line: pathLine, candidates }] : [];
     }), noLine, uncovered,
   };
 }
@@ -1078,13 +1078,13 @@ export function proseMetrics(workspaceDir: string): ProseMetric[] {
     for (const file of listDir(join(workspaceDir, dir), '.html')) {
       const { blocks } = parseLesson(readFileSync(join(workspaceDir, dir, file), 'utf8'));
       for (const block of PROSE_BLOCKS) {
-        const b = blocks.get(block);
-        if (!b) continue;
-        const paras = [...b.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
-          .map((m: RegExpExecArray) => textOf(captured(m[1], 'proseMetrics').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')));
-        const sentences = paras.flatMap((t: string) => [...t.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((m: RegExpExecArray) => captured(m[1], 'proseMetrics').trim()));
-        const counts = sentences.map((x: string) => x.split(/\s+/).filter((w: string) => /[\p{L}\p{N}]/u.test(w)).length);
-        const words = counts.reduce((a: number, b: number) => a + b, 0);
+        const section = blocks.get(block);
+        if (!section) continue;
+        const paras = [...section.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+          .map((paragraphMatch: RegExpExecArray) => textOf(captured(paragraphMatch[1], 'proseMetrics').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')));
+        const sentences = paras.flatMap((paragraph: string) => [...paragraph.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((sentenceMatch: RegExpExecArray) => captured(sentenceMatch[1], 'proseMetrics').trim()));
+        const counts = sentences.map((sentence: string) => sentence.split(/\s+/).filter((word: string) => /[\p{L}\p{N}]/u.test(word)).length);
+        const words = counts.reduce((total: number, count: number) => total + count, 0);
         rows.push({ file: `${dir}/${file}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * PROSE_AVERAGE_ROUNDING_SCALE) / PROSE_AVERAGE_ROUNDING_SCALE : 0, longest: counts.length ? Math.max(...counts) : 0 });
       }
     }
@@ -1103,12 +1103,12 @@ function lintReadme(ws: string, ctx: Pick<LintContext, 'entries' | 'vaultPath'>)
   const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1/gm, ' ');
   const known = new Set(missionFloor(ws).knownTerms ?? []);
   const words = prose.replace(/\]\([^)]*\)/g, ']');
-  for (const t of trackedTerms(ws)) {
-    if (!known.has(t) && termRe(t).test(words)) add('README_TERM_NOT_INTRODUCED', `uses the term "${t}", which is New to me or a lesson's data-introduces and not among the Floor's known terms`);
+  for (const term of trackedTerms(ws)) {
+    if (!known.has(term) && termRe(term).test(words)) add('README_TERM_NOT_INTRODUCED', `uses the term "${term}", which is New to me or a lesson's data-introduces and not among the Floor's known terms`);
   }
-  const ids = new Set(ctx.entries.map((e: LintContext['entries'][number]) => e.id));
-  for (const c of extractCitations(text)) if (c.type === 'id' && ids.has(c.value)) add('WARN_README_EVIDENCE_LINK', `cites the vault entry ${c.value}, which is for the author`);
-  for (const href of new Set([...prose.replace(SPAN_RE, ' ').matchAll(/\]\(\s*<?([^)\s>]+)/g)].map((m: RegExpExecArray) => captured(m[1], 'lintReadme')))) {
+  const ids = new Set(ctx.entries.map((entry: LintContext['entries'][number]) => entry.id));
+  for (const citation of extractCitations(text)) if (citation.type === 'id' && ids.has(citation.value)) add('WARN_README_EVIDENCE_LINK', `cites the vault entry ${citation.value}, which is for the author`);
+  for (const href of new Set([...prose.replace(SPAN_RE, ' ').matchAll(/\]\(\s*<?([^)\s>]+)/g)].map((linkMatch: RegExpExecArray) => captured(linkMatch[1], 'lintReadme')))) {
     if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#')) continue;
     const [pathPart] = href.split(/[?#]/);
     if (pathPart === undefined) throw new Error('lintReadme: expected the link path');
@@ -1116,8 +1116,8 @@ function lintReadme(ws: string, ctx: Pick<LintContext, 'entries' | 'vaultPath'>)
     if (mayBeInside(join(ws, 'evidence'), target)) add('WARN_README_EVIDENCE_LINK', `links ${href}, which is under evidence/ and for the author`);
     else if (ctx.vaultPath && mayBeInside(ctx.vaultPath, target)) add('WARN_README_EVIDENCE_LINK', `links ${href}, which is in the vault and for the author`);
   }
-  const heads = new Set([...text.matchAll(/^##\s+(.+?)\s*#*\s*$/gm)].map((m: RegExpExecArray) => captured(m[1], 'lintReadme').toLowerCase()));
-  for (const s of README_SECTIONS) if (!heads.has(s.toLowerCase())) add('WARN_README_SECTION_MISSING', `no "## ${s}" section (README-FORMAT.md)`);
+  const heads = new Set([...text.matchAll(/^##\s+(.+?)\s*#*\s*$/gm)].map((headingMatch: RegExpExecArray) => captured(headingMatch[1], 'lintReadme').toLowerCase()));
+  for (const section of README_SECTIONS) if (!heads.has(section.toLowerCase())) add('WARN_README_SECTION_MISSING', `no "## ${section}" section (README-FORMAT.md)`);
   return findings;
 }
 
@@ -1129,22 +1129,22 @@ const CONTRAST_PAIRS: [string, string][] = [['--ink', '--bg'], ['--ink', '--card
 function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: 'brand/brand.json', message, warning: false });
-  for (const p of problems) add(p.code, p.message);
+  for (const problem of problems) add(problem.code, problem.message);
   if (!brand) return findings;
-  for (const [key, f] of [['logo.light', brand.logo?.light], ['logo.dark', brand.logo?.dark], ['favicon', brand.favicon], ['dividers.image', brand.dividers?.image]] satisfies [string, string | undefined][]) {
-    if (f !== undefined && !statSync(join(ws, 'brand', f), { throwIfNoEntry: false })?.isFile()) add('BRAND_FILE_MISSING', `${key}: brand/${f} is not a regular file`);
+  for (const [key, assetPath] of [['logo.light', brand.logo?.light], ['logo.dark', brand.logo?.dark], ['favicon', brand.favicon], ['dividers.image', brand.dividers?.image]] satisfies [string, string | undefined][]) {
+    if (assetPath !== undefined && !statSync(join(ws, 'brand', assetPath), { throwIfNoEntry: false })?.isFile()) add('BRAND_FILE_MISSING', `${key}: brand/${assetPath} is not a regular file`);
   }
   if (brand.logo && !brand.logo.alt) add('BRAND_ALT_MISSING', 'logo has no non-empty alt; set logo.alt to the text the logo shows');
   if (brand.dividers && !brand.dividers.alt) add('BRAND_ALT_MISSING', 'dividers has no non-empty alt; set dividers.alt to the text the image shows');
   const schemes: ('light' | 'dark')[] = ['light', 'dark'];
   for (const scheme of schemes) {
-    const v = { ...BRAND_DEFAULTS[scheme], ...brand.color?.[scheme] };
+    const colors = { ...BRAND_DEFAULTS[scheme], ...brand.color?.[scheme] };
     for (const [fg, bg] of CONTRAST_PAIRS) {
-      const foreground = v[fg];
-      const background = v[bg];
+      const foreground = colors[fg];
+      const background = colors[bg];
       if (foreground === undefined || background === undefined) throw new Error('lintBrand: expected foreground and background colours');
-      const r = contrast(foreground, background);
-      if (r < CONTRAST_MIN) add('BRAND_CONTRAST', `${scheme}: ${fg} ${foreground} on ${bg} ${background} is ${r.toFixed(CONTRAST_DECIMALS)}:1, under ${CONTRAST_MIN}:1`);
+      const ratio = contrast(foreground, background);
+      if (ratio < CONTRAST_MIN) add('BRAND_CONTRAST', `${scheme}: ${fg} ${foreground} on ${bg} ${background} is ${ratio.toFixed(CONTRAST_DECIMALS)}:1, under ${CONTRAST_MIN}:1`);
     }
   }
   return findings;
@@ -1154,8 +1154,8 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   // Spec 50 D7: the brand is read once, and only a workspace with a brand/ folder gets the BRAND_ codes.
   const brand = existsSync(join(workspaceDir, 'brand')) ? readBrand(workspaceDir) : null;
   const workspaceContext = { ...ctx, workspaceDir, brand };
-  const findings = ['lessons', 'reference'].flatMap((d: string) =>
-    listDir(join(workspaceDir, d), '.html').flatMap((f: string) => lintLesson(join(workspaceDir, d, f), workspaceContext)));
+  const findings = ['lessons', 'reference'].flatMap((folder: string) =>
+    listDir(join(workspaceDir, folder), '.html').flatMap((fileName: string) => lintLesson(join(workspaceDir, folder, fileName), workspaceContext)));
   if (brand) findings.push(...lintBrand(workspaceDir, brand));
   findings.push(...lintStore(workspaceDir, workspaceContext));
   // Issue 79 D1: a preference bullet that is not read.
@@ -1163,8 +1163,8 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   findings.push(...lintLabManifest(workspaceDir));
   // Issue 65 (spec 47 D1): a player file in assets/ must be the pinned release's.
   for (const [name, want] of Object.entries(PLAYER_FILES)) {
-    const p = join(workspaceDir, 'assets', name);
-    const got = existsSync(p) ? sha256Hex(readFileSync(p)) : want;
+    const playerFile = join(workspaceDir, 'assets', name);
+    const got = existsSync(playerFile) ? sha256Hex(readFileSync(playerFile)) : want;
     if (got !== want) findings.push({ code: 'LESSON_CAST_PLAYER_HASH', file: `assets/${name}`, message: `sha256 ${got} is not the pinned asciinema-player ${PLAYER_VERSION} value ${want}`, warning: false });
   }
   if (workspaceContext.lab) findings.push(...lintLab(workspaceDir, workspaceContext.lab));
@@ -1177,5 +1177,5 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   } else if (listDir(join(workspaceDir, 'lessons'), '.html').length) {
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
-  return findings.sort((a: Finding, b: Finding) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+  return findings.sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
 }

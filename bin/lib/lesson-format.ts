@@ -16,7 +16,7 @@ export const lessonIdOf = (fileName: string): string => fileName.slice(0, -HTML_
 // The number at the start of a lesson id, lesson file name or folder name under lessons/files/.
 export const lessonNumberOf = (id: string): string => id.slice(0, LESSON_NUMBER_DIGITS);
 
-export const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)];
+export const uniq = <Value>(xs: Iterable<Value>): Value[] => [...new Set(xs)];
 
 // HTML extraction (regex; lessons are static HTML written by the skill).
 // A slash separates names, but belongs to an unquoted value. Quotes open a value only after
@@ -126,8 +126,8 @@ export function lessonShape(html: string): string | null {
 }
 
 export function extractQuizJson(html: string): string | null {
-  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    const [, attrs, json] = m;
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const [, attrs, json] = match;
     if (attrs === undefined || json === undefined) throw new Error('extractQuizJson: expected script attributes and contents');
     if (/\bdata-quiz\b/i.test(attrs) && /\btype\s*=\s*["']application\/json["']/i.test(attrs)) return json;
   }
@@ -136,8 +136,8 @@ export function extractQuizJson(html: string): string | null {
 
 const CITE_VALUE_GROUP = 2;
 export function extractCites(html: string): string[] {
-  return uniq([...html.matchAll(/\bdata-cite\s*=\s*(["'])(.*?)\1/g)].map((m: RegExpMatchArray) => {
-    const cite = m[CITE_VALUE_GROUP];
+  return uniq([...html.matchAll(/\bdata-cite\s*=\s*(["'])(.*?)\1/g)].map((match: RegExpMatchArray) => {
+    const cite = match[CITE_VALUE_GROUP];
     if (cite === undefined) throw new Error('extractCites: expected a citation value');
     return cite;
   }));
@@ -182,9 +182,9 @@ export function blockSpans(html: string): BlockSpan[] {
     re.lastIndex = start;
     let depth = 1;
     let end = html.length;
-    for (let t; (t = re.exec(html));) {
-      depth += t[1] ? -1 : 1;
-      if (depth === 0) { end = t.index; break; }
+    for (let tagMatch; (tagMatch = re.exec(html));) {
+      depth += tagMatch[1] ? -1 : 1;
+      if (depth === 0) { end = tagMatch.index; break; }
     }
     blocks.push({ name, attrs, html: html.slice(start, end), start, end });
   }
@@ -197,9 +197,9 @@ export function parseQuiz(html: string): QuizResult {
   const json = extractQuizJson(html);
   if (json === null) return { error: 'no quiz data block' };
   let quiz: unknown;
-  try { quiz = parseJson(json); } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    return { error: `quiz JSON does not parse: ${e.message}` };
+  try { quiz = parseJson(json); } catch (caught) {
+    if (!(caught instanceof Error)) throw caught;
+    return { error: `quiz JSON does not parse: ${caught.message}` };
   }
   if (!isRecord(quiz) || !Array.isArray(quiz.items)) return { error: 'quiz JSON has no items array' };
   const items: unknown[] = quiz.items;
@@ -214,7 +214,7 @@ export function parseQuiz(html: string): QuizResult {
 export function lessonItems(html: string): QuizResult {
   const blocks = parseBlocks(html);
   const parts = [blocks.get('predict')?.html, blocks.get('quiz')?.html ?? (blocks.has('predict') ? undefined : html)]
-    .filter((h: string | undefined) => h !== undefined).map(parseQuiz);
+    .filter((markup: string | undefined) => markup !== undefined).map(parseQuiz);
   const items: unknown[][] = [];
   for (const part of parts) {
     if (part.error !== undefined) return part;
@@ -236,16 +236,16 @@ export function readPath(workspaceDir: string): PathLine[] | null {
     const [, , title, fields] = lineMatch;
     if (title === undefined || fields === undefined) throw new Error('readPath: expected a title and fields');
     const line: PathLine = { n: Number(lineMatch[1]), title: title.trim(), terms: [], tool: null, after: [], lesson: null };
-    for (const part of fields.split('|').map((x: string) => x.trim()).filter(Boolean)) {
+    for (const part of fields.split('|').map((rawField: string) => rawField.trim()).filter(Boolean)) {
       const fieldMatch = /^([a-z]+):\s*(.*)$/i.exec(part);
       if (!fieldMatch) continue;
       const [, field, value] = fieldMatch;
       if (field === undefined || value === undefined) throw new Error('readPath: expected a field name and value');
       const key = field.toLowerCase();
-      const vals = value.split(',').map((x: string) => x.trim()).filter(Boolean);
-      if (key === 'terms') line.terms = vals.map((x: string) => x.toLowerCase());
+      const vals = value.split(',').map((rawName: string) => rawName.trim()).filter(Boolean);
+      if (key === 'terms') line.terms = vals.map((term: string) => term.toLowerCase());
       else if (key === 'tool') line.tool = (vals[0] ?? '').toLowerCase() || null;
-      else if (key === 'after') line.after = vals.map((x: string) => x.toLowerCase());
+      else if (key === 'after') line.after = vals.map((prerequisite: string) => prerequisite.toLowerCase());
       else if (key === 'lesson') line.lesson = vals[0] ?? null;
     }
     lines.push(line);
@@ -257,7 +257,7 @@ export function readPath(workspaceDir: string): PathLine[] | null {
 const IMG_ATTR_VALUE_GROUP = 2;
 export const imgAttr = (attrs: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(attrs)?.[IMG_ATTR_VALUE_GROUP];
 
-export const isProject = (l: { title: string }): boolean => /^project:/i.test(l.title);
+export const isProject = (line: { title: string }): boolean => /^project:/i.test(line.title);
 
 // README-FORMAT.md's five section headings, in order.
 export const README_SECTIONS: readonly [string, string, string, string, string] = ['What this is for', 'Before you start', 'How to take it', 'Lesson map', 'Labs'];

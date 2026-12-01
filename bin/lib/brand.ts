@@ -38,7 +38,7 @@ const TOKEN_ALIAS_HOPS_MAX = 8;
 // D2: the tokens a brand may set are the custom properties of lesson.css's first :root block.
 const CSS = readFileSync(new URL('../../skills/research-teach/assets/lesson.css', import.meta.url), 'utf8');
 const ROOT_BLOCK = CSS.slice(CSS.indexOf(':root {'), CSS.indexOf('}', CSS.indexOf(':root {')));
-export const BRAND_TOKENS: string[] = [...ROOT_BLOCK.matchAll(/--[a-z0-9-]+(?=\s*:)/g)].map((m: RegExpMatchArray) => m[0]);
+export const BRAND_TOKENS: string[] = [...ROOT_BLOCK.matchAll(/--[a-z0-9-]+(?=\s*:)/g)].map((match: RegExpMatchArray) => match[0]);
 // D7: lesson.css's own value of each token in light (that block) and in dark (its :root[data-theme="dark"] rule).
 const values = (block: string): Record<string, string> => Object.fromEntries([...block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map(([, key, value]: RegExpMatchArray): [string, string] => {
   if (key === undefined || value === undefined) throw new Error('values: expected a property and value');
@@ -48,20 +48,20 @@ const DARK_AT = CSS.indexOf(':root[data-theme="dark"] {');
 export const BRAND_DEFAULTS: { light: Record<string, string>; dark: Record<string, string> } = { light: values(ROOT_BLOCK), dark: values(CSS.slice(DARK_AT, CSS.indexOf('}', DARK_AT))) };
 // D7 and WCAG 2.2: the contrast ratio (L1 + 0.05) / (L2 + 0.05) of two #rgb or #rrggbb colours, L the relative luminance.
 const luminance = (hex: string) => {
-  const hexDigits = hex.length === SHORT_HEX_LENGTH ? hex.replace(/[0-9a-f]/gi, (d: string) => d + d).slice(1) : hex.slice(1);
+  const hexDigits = hex.length === SHORT_HEX_LENGTH ? hex.replace(/[0-9a-f]/gi, (digit: string) => digit + digit).slice(1) : hex.slice(1);
   const channels = {
     red: { offset: 0, weight: 0.2126 },
     green: { offset: 2, weight: 0.7152 },
     blue: { offset: 4, weight: 0.0722 },
   };
-  return Object.values(channels).reduce((s: number, { offset, weight }) => {
-    const c = parseInt(hexDigits.slice(offset, offset + HEX_CHANNEL_DIGITS), HEX_RADIX) / RGB_CHANNEL_MAX;
-    return s + (c <= SRGB_LINEAR_THRESHOLD ? c / SRGB_LINEAR_DIVISOR : ((c + SRGB_TRANSFER_OFFSET) / SRGB_TRANSFER_SCALE) ** SRGB_TRANSFER_EXPONENT) * weight;
+  return Object.values(channels).reduce((weightedSum: number, { offset, weight }) => {
+    const channel = parseInt(hexDigits.slice(offset, offset + HEX_CHANNEL_DIGITS), HEX_RADIX) / RGB_CHANNEL_MAX;
+    return weightedSum + (channel <= SRGB_LINEAR_THRESHOLD ? channel / SRGB_LINEAR_DIVISOR : ((channel + SRGB_TRANSFER_OFFSET) / SRGB_TRANSFER_SCALE) ** SRGB_TRANSFER_EXPONENT) * weight;
   }, 0);
 };
-export const contrast = (a: string, b: string): number => {
-  const x = luminance(a), y = luminance(b);
-  const [l1, l2]: [number, number] = x < y ? [y, x] : [x, y];
+export const contrast = (firstColour: string, secondColour: string): number => {
+  const firstLuminance = luminance(firstColour), secondLuminance = luminance(secondColour);
+  const [l1, l2]: [number, number] = firstLuminance < secondLuminance ? [secondLuminance, firstLuminance] : [firstLuminance, secondLuminance];
   return (l1 + CONTRAST_LUMINANCE_OFFSET) / (l2 + CONTRAST_LUMINANCE_OFFSET);
 };
 
@@ -69,10 +69,10 @@ const KEYS = ['name', 'logo', 'favicon', 'color', 'font', 'footer', 'audience', 
 const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const REF_RE = /^\{([^{}]+)\}$/;
 const NAME_RE = /^[A-Za-z0-9 -]*[A-Za-z0-9][A-Za-z0-9 -]*$/;
-const isPath = (p: unknown): p is string => typeof p === 'string' && p.split('/').every((s: string) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(s));
-const isHex = (c: unknown): c is string => typeof c === 'string' && HEX_RE.test(c);
-const isFamily = (f: unknown): f is string => typeof f === 'string' && f.split(',').every((n: string) => NAME_RE.test(n));
-export const brandUrl = (p: string): string => '/brand/' + p.split('/').map(encodeURIComponent).join('/');
+const isPath = (assetPath: unknown): assetPath is string => typeof assetPath === 'string' && assetPath.split('/').every((segment: string) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(segment));
+const isHex = (hexColour: unknown): hexColour is string => typeof hexColour === 'string' && HEX_RE.test(hexColour);
+const isFamily = (families: unknown): families is string => typeof families === 'string' && families.split(',').every((familyName: string) => NAME_RE.test(familyName));
+export const brandUrl = (assetPath: string): string => '/brand/' + assetPath.split('/').map(encodeURIComponent).join('/');
 
 // D6: `{a.b.c}` is the `$value` at that dotted path of the tokens file; a `$value` that is itself `{...}` is an alias,
 // followed at most eight times. Returns { value } or { problem }.
@@ -82,7 +82,7 @@ function lookup(tokens: unknown, ref: string): TokenResult {
     if (hops > TOKEN_ALIAS_HOPS_MAX) return { problem: `${ref}: more than eight aliases` };
     if (!tokens) return { problem: `${ref}: no tokens file` };
     let node: unknown = tokens;
-    for (const k of tokenValue.slice(1, -1).split('.')) node = isObj(node) && Object.hasOwn(node, k) ? node[k] : undefined;
+    for (const segment of tokenValue.slice(1, -1).split('.')) node = isObj(node) && Object.hasOwn(node, segment) ? node[segment] : undefined;
     if (!isObj(node) || !Object.hasOwn(node, '$value')) return { problem: `${tokenValue} is not a token of the tokens file` };
     tokenValue = node.$value;
   }
@@ -104,30 +104,30 @@ export function readBrand(ws: string): BrandResult {
   try {
     if (!lstatSync(dir, { throwIfNoEntry: false })) return { brand: null, problems: [] };
     doc = read('brand.json');
-  } catch (e) {
-    bad(`brand/brand.json is ${errorCode(e) === 'ENOENT' ? 'missing' : 'not JSON'}`);
+  } catch (caught) {
+    bad(`brand/brand.json is ${errorCode(caught) === 'ENOENT' ? 'missing' : 'not JSON'}`);
     return { brand: null, problems };
   }
-  const keys = (v: unknown, where: string, allowed: string[]): v is Record<string, unknown> => {
-    if (!isObj(v)) return bad(`${where} must be an object`);
-    for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${where}: unknown key ${k}`);
+  const keys = (section: unknown, where: string, allowed: string[]): section is Record<string, unknown> => {
+    if (!isObj(section)) return bad(`${where} must be an object`);
+    for (const key of Object.keys(section)) if (!allowed.includes(key)) bad(`${where}: unknown key ${key}`);
     return true;
   };
-  const str = (v: unknown, where: string) => typeof v === 'string' || bad(`${where} must be a string`);
-  const path = (v: unknown, where: string): v is string => isPath(v) || bad(`${where} must be a path under brand/ whose segments are [A-Za-z0-9._-], none starting with .`);
+  const str = (field: unknown, where: string) => typeof field === 'string' || bad(`${where} must be a string`);
+  const path = (asset: unknown, where: string): asset is string => isPath(asset) || bad(`${where} must be a path under brand/ whose segments are [A-Za-z0-9._-], none starting with .`);
   if (!keys(doc, 'brand.json', KEYS)) return { brand: null, problems };
   let tokens: unknown = null;
   if (doc.tokens !== undefined && path(doc.tokens, 'tokens')) {
     try { tokens = read(doc.tokens); } catch { bad(`tokens: brand/${doc.tokens} is not a JSON file`); }
   }
   // A value written as a {reference} is looked up, then `fromTokens` turns the token's $value into the form `ok` takes.
-  const value = (v: unknown, where: string, ok: (v: unknown) => v is string, what: string, fromTokens: (x: unknown) => unknown) => {
-    if (typeof v === 'string' && REF_RE.test(v)) {
-      const r = lookup(tokens, v);
-      if (r.problem) return bad(`${where}: ${r.problem}`);
-      v = fromTokens(r.value);
+  const value = (candidate: unknown, where: string, ok: (checkedValue: unknown) => checkedValue is string, what: string, fromTokens: (tokenValue: unknown) => unknown) => {
+    if (typeof candidate === 'string' && REF_RE.test(candidate)) {
+      const lookupOutcome = lookup(tokens, candidate);
+      if (lookupOutcome.problem) return bad(`${where}: ${lookupOutcome.problem}`);
+      candidate = fromTokens(lookupOutcome.value);
     }
-    return ok(v) ? v : bad(`${where} must be ${what}`);
+    return ok(candidate) ? candidate : bad(`${where} must be ${what}`);
   };
   const out = { ...doc };
   const validate = (out: Record<string, unknown>): out is Brand => {
@@ -146,26 +146,26 @@ export function readBrand(ws: string): BrandResult {
     if (doc.color !== undefined && keys(doc.color, 'color', ['light', 'dark'])) {
       const color: Record<string, unknown> = out.color = {};
       for (const scheme of ['light', 'dark']) {
-        const m = doc.color[scheme];
-        if (m === undefined || !keys(m, `color.${scheme}`, Object.keys(m ?? {}))) continue;
+        const schemeColors = doc.color[scheme];
+        if (schemeColors === undefined || !keys(schemeColors, `color.${scheme}`, Object.keys(schemeColors ?? {}))) continue;
         const colors: Record<string, string | false> = color[scheme] = {};
-        for (const [t, v] of Object.entries(m)) {
-          if (!BRAND_TOKENS.includes(t)) bad(`color.${scheme}: ${t} is not a token of lesson.css`, 'BRAND_TOKEN_UNKNOWN');
-          colors[t] = value(v, `color.${scheme}.${t}`, isHex, '#rgb, #rrggbb or a {reference}', (x: unknown) => (isObj(x) ? x.hex : x));
+        for (const [cssToken, setting] of Object.entries(schemeColors)) {
+          if (!BRAND_TOKENS.includes(cssToken)) bad(`color.${scheme}: ${cssToken} is not a token of lesson.css`, 'BRAND_TOKEN_UNKNOWN');
+          colors[cssToken] = value(setting, `color.${scheme}.${cssToken}`, isHex, '#rgb, #rrggbb or a {reference}', (colorToken: unknown) => (isObj(colorToken) ? colorToken.hex : colorToken));
         }
       }
     }
     if (doc.font !== undefined && keys(doc.font, 'font', ['body', 'code'])) {
       const font: Record<string, string | false> = out.font = {};
-      for (const k of ['body', 'code']) {
-        if (doc.font[k] === undefined) continue;
-        font[k] = value(doc.font[k], `font.${k}`, isFamily, 'comma-separated names of letters, digits, spaces and hyphens, or a {reference}',
-          (x: unknown) => (Array.isArray(x) && x.every((s: unknown) => typeof s === 'string') ? x.join(', ') : x));
+      for (const slot of ['body', 'code']) {
+        if (doc.font[slot] === undefined) continue;
+        font[slot] = value(doc.font[slot], `font.${slot}`, isFamily, 'comma-separated names of letters, digits, spaces and hyphens, or a {reference}',
+          (fontToken: unknown) => (Array.isArray(fontToken) && fontToken.every((family: unknown) => typeof family === 'string') ? fontToken.join(', ') : fontToken));
       }
     }
     const classification = isObj(doc.footer) ? doc.footer.classification : undefined;
     if (doc.footer !== undefined && keys(doc.footer, 'footer', ['classification', 'copyright'])) {
-      if (classification !== undefined && typeof classification !== 'string' && !(isObj(classification) && Object.values(classification).every((v: unknown) => typeof v === 'string'))) {
+      if (classification !== undefined && typeof classification !== 'string' && !(isObj(classification) && Object.values(classification).every((label: unknown) => typeof label === 'string'))) {
         bad('footer.classification must be a string or an object of audience to string');
       }
       if (doc.footer.copyright !== undefined) str(doc.footer.copyright, 'footer.copyright');
@@ -175,8 +175,8 @@ export function readBrand(ws: string): BrandResult {
       bad(doc.audience === undefined ? 'audience is not set, and footer.classification is by audience' : `audience ${JSON.stringify(doc.audience)} is not a key of footer.classification`);
     } else if (!isObj(classification) && doc.audience !== undefined) bad('audience needs a footer.classification by audience');
     if (doc.voice !== undefined && keys(doc.voice, 'voice', ['avoid'])) {
-      const ok = Array.isArray(doc.voice.avoid) && doc.voice.avoid.every((a: unknown) => isObj(a) && typeof a.term === 'string' && a.term !== '' &&
-        Object.keys(a).every((k: string) => k === 'term' || (k === 'use' && typeof a.use === 'string')));
+      const ok = Array.isArray(doc.voice.avoid) && doc.voice.avoid.every((rule: unknown) => isObj(rule) && typeof rule.term === 'string' && rule.term !== '' &&
+        Object.keys(rule).every((key: string) => key === 'term' || (key === 'use' && typeof rule.use === 'string')));
       if (!ok) bad('voice.avoid must be a list of { "term": string, "use": string (optional) }');
     }
     return problems.length === 0;
@@ -186,7 +186,7 @@ export function readBrand(ws: string): BrandResult {
 
 // D2 and D3: the one <style>: the colours in lesson.css's three selector blocks, the fonts, and the slot rules.
 const darkRule = (sel: string, body: string) => `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"])${sel} { ${body} } }\n:root[data-theme="dark"]${sel} { ${body} }\n`;
-const decls = (o: Record<string, string> = {}) => Object.entries(o).map(([k, v]: [string, string]) => `${k}: ${v};`).join(' ');
+const decls = (properties: Record<string, string> = {}) => Object.entries(properties).map(([property, value]: [string, string]) => `${property}: ${value};`).join(' ');
 export function brandCss(brand: Brand): string {
   let css = '';
   const light = decls(brand.color?.light);
@@ -210,7 +210,7 @@ export function withBrand(html: string, brand: Brand | null, { position = null, 
   if (!brand) return html;
   const pageBrand = brand;
   const head = (pageBrand.favicon ? `<link rel="icon" href="${escapeHtml(brandUrl(pageBrand.favicon))}">` : '') + `<style>\n${brandCss(pageBrand)}</style>`;
-  const img = (f: string, cls: string) => `<img class="${cls}" src="${escapeHtml(brandUrl(f))}" alt="${escapeHtml(pageBrand.logo?.alt ?? '')}">`;
+  const img = (logoFile: string, cls: string) => `<img class="${cls}" src="${escapeHtml(brandUrl(logoFile))}" alt="${escapeHtml(pageBrand.logo?.alt ?? '')}">`;
   const logo = pageBrand.logo ? `<a href="/">${img(pageBrand.logo.light, 'brand-logo-light')}${pageBrand.logo.dark ? img(pageBrand.logo.dark, 'brand-logo-dark') : ''}</a>` : '';
   const name = pageBrand.name !== undefined ? `<span class="brand-name">${escapeHtml(pageBrand.name)}</span>` : '';
   const header = logo || name ? `<header class="brand-header">${logo}${name}</header>` : '';
@@ -218,10 +218,10 @@ export function withBrand(html: string, brand: Brand | null, { position = null, 
   const classification = typeof footerFields.classification === 'string' ? footerFields.classification : footerFields.classification?.[String(pageBrand.audience)];
   const spans = [classification, footerFields.copyright?.replaceAll('{year}', String(year)), position && `lesson ${position[0]} of ${position[1]}`];
   const footer = classification !== undefined || footerFields.copyright !== undefined
-    ? `<footer class="brand-footer">${spans.filter((s: string | null | undefined) => typeof s === 'string').map((s: string) => `<span>${escapeHtml(s)}</span>`).join(' ')}</footer>` : '';
-  let out = html.replace(/<\/head>/i, (m: string) => head + m);
+    ? `<footer class="brand-footer">${spans.filter((spanText: string | null | undefined) => typeof spanText === 'string').map((spanText: string) => `<span>${escapeHtml(spanText)}</span>`).join(' ')}</footer>` : '';
+  let out = html.replace(/<\/head>/i, (headEnd: string) => head + headEnd);
   const nav = /<nav class="lesson-nav">[\s\S]*?<\/nav>/.exec(out);
-  out = nav ? out.slice(0, nav.index + nav[0].length) + header + out.slice(nav.index + nav[0].length) : out.replace(/<body\b[^>]*>/i, (m: string) => m + header);
+  out = nav ? out.slice(0, nav.index + nav[0].length) + header + out.slice(nav.index + nav[0].length) : out.replace(/<body\b[^>]*>/i, (bodyStart: string) => bodyStart + header);
   const bodyEnd = out.toLowerCase().lastIndexOf('</body>');
   return bodyEnd === -1 ? out : out.slice(0, bodyEnd) + footer + out.slice(bodyEnd);
 }
