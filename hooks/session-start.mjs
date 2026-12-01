@@ -18,6 +18,7 @@ import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
+import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -26,7 +27,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export function workspaceBrief(wsDir, vaultPath, now, name = basename(wsDir)) {
   const idx = teachIndex(wsDir, { now });
   const n = idx.records.filter((r) => r.reviewDue).length;
-  const entries = buildManifest(vaultPath).entries;
+  const entries = buildManifest(vaultPath, now).entries;
   const schema = loadSchema(REPO_ROOT, { vaultPath });
   const m = idx.reference.filter((d) => {
     const cites = [...d.cites.map((value) => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, d.file), 'utf8'))];
@@ -38,9 +39,11 @@ export function workspaceBrief(wsDir, vaultPath, now, name = basename(wsDir)) {
   let last = '';
   if (a) {
     const lesson = screenText(String(a.lesson));
+    const wrong = a.wrong;
+    const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
     last = isTaskAttempt(a)
       ? `; last attempt on ${lesson}: ${screenText(taskSummary(a), 4096)}`
-      : `; last attempt ${screenText(a.total - (a.wrong?.length ?? 0))}/${screenText(a.total)} on ${lesson}`;
+      : `; last attempt ${screenText(Number(a.total) - Number(length ?? 0))}/${screenText(a.total)} on ${lesson}`;
   }
   const due = idx.prefs.reminders ? `${n} record(s) review-due; ` : '';
   return `research-teach ${screenName(name)}: ${due}${m} reference doc(s) with a stale citation${last}`;
@@ -52,10 +55,17 @@ export function main() {
   process.stdin.on('data', d => input += d);
   process.stdin.on('end', () => {
     try {
-      const cwd = resolve(JSON.parse(input || '{}').cwd || process.cwd());
+      const event = parseJson(input || '{}');
+      if (event === null) process.exit(0);
+      const requestedCwd = (isRecord(event) && event.cwd) || process.cwd();
+      if (typeof requestedCwd !== 'string') process.exit(0);
+      const cwd = resolve(requestedCwd);
       const { path: vaultPath, source } = resolveVault({ cwd });
       if (hasVaultContent(vaultPath)) {
-        process.stdout.write(`research-vault: ${buildManifest(vaultPath).entries.length} entries; ${listStale(vaultPath).length} stale; ${displayPath(vaultPath)} (${source})\n`);
+        const now = new Date();
+        // Preserve listStale's UTC day cutoff while retaining the full timestamp for citations.
+        const today = now.toISOString().slice(0, 10);
+        process.stdout.write(`research-vault: ${buildManifest(vaultPath, now).entries.length} entries; ${listStale(vaultPath, { now: today }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);
         if (hit) {
@@ -67,10 +77,10 @@ export function main() {
             let top = root;
             try { top = runGit(['rev-parse', '--show-toplevel'], { cwd }).trim() || root; } catch { /* not a git checkout */ }
             const mine = join(top, 'agents', 'claims-reviewer.md');
-            if (JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')).name === 'research-vault' && existsSync(mine) && contentHash(readFileSync(mine)) !== reviewerHash())
+            const pkg = parseJson(readFileSync(join(top, 'package.json'), 'utf8'));
+            if (isRecord(pkg) && pkg.name === 'research-vault' && existsSync(mine) && contentHash(readFileSync(mine)) !== reviewerHash())
               process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${displayPath(REPO_ROOT)}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${displayPath(top)}).\n`);
           } catch { /* not a checkout of this plugin */ }
-          const now = new Date();
           for (const ws of findWorkspaces(root, vaultPath)) {
             try {
               const line = workspaceBrief(ws, vaultPath, now, relative(root, ws) || basename(ws));
