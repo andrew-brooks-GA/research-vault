@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,6 +253,8 @@ for (const rule of [
   'typescript/no-unsafe-call',
   'typescript/no-unsafe-return',
   'typescript/no-unsafe-argument',
+  'no-magic-numbers',
+  'id-match',
 ]) {
   test(`the linter reports ${rule} as an error`, () => {
     const setting = lintConfig().rules[rule];
@@ -335,6 +337,59 @@ function runLint(project, tools, ...paths) {
     timeout: 5000,
   });
 }
+
+function runConfiguredLint(t, source) {
+  const project = lintProject(t, [], realpathSync(tmpdir()));
+  copyFileSync(new URL('.oxlintrc.json', tooling), join(project, 'tooling', '.oxlintrc.json'));
+  const file = 'sample.ts';
+  writeFileSync(join(project, file), source);
+  const result = runLint(project, fileURLToPath(tooling), file);
+  assert.ifError(result.error);
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+test('the configured linter reports an unnamed number in an expression', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, 'export const f = (x: number) => x * 7;\n');
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(no-magic-numbers\): No magic number: 7\b/);
+});
+
+test('the configured linter allows -1, 0, 1, named constants, property values and numeric types', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export const values = (value: number) => [value * -1, value * 0, value * 1];
+export const LIMIT = 7;
+export const settings = { size: 7 };
+export type Seven = 7;
+export type Third = [string, boolean, number][2];
+`);
+  assert.equal(status, 0, output);
+});
+
+test('the configured linter reports an unnamed numeric array index', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, 'export const read = (m: number[]) => m[2];\n');
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(no-magic-numbers\): No magic number: 2\b/);
+});
+
+test('the configured linter reports a snake_case declaration', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, 'const snake_case = 1;\n');
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(id-match\): Identifier 'snake_case'/);
+});
+
+test('the configured linter allows the chosen identifier forms, property keys and destructured names', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export const camelCase = 1;
+export const PascalCase = 1;
+export const UPPER_CASE = 1;
+export const _leading = 1;
+export const _ = 1;
+export const object = { snake_key: 1 };
+const values = { snake_name: 1 };
+export const { snake_name } = values;
+`);
+  assert.equal(status, 0, output);
+});
 
 test('the lint launcher gives the install hint first when both the tools and a default folder are missing', { timeout: 10000 }, (t) => {
   const project = lintProject(t, ["bin", "scripts"]);

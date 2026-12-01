@@ -18,6 +18,9 @@
     "typescript/no-unsafe-member-access": "error",
     "typescript/no-unsafe-call": "error",
     "typescript/no-unsafe-return": "error",
-    "typescript/no-unsafe-argument": "error"
+    "typescript/no-unsafe-argument": "error",
+    // Name numbers other than -1, 0 and 1 and use camelCase, PascalCase or UPPER_CASE identifiers.
+    "no-magic-numbers": ["error", { "ignore": [-1, 0, 1], "ignoreTypeIndexes": true, "ignoreNumericLiteralTypes": true }],
+    "id-match": ["error", "^(_?[a-z][a-zA-Z0-9]*|[A-Z][A-Z0-9_]*|[A-Z][a-zA-Z0-9]*|_)$", { "properties": false, "onlyDeclarations": true, "ignoreDestructuring": true }]
   }
 }
