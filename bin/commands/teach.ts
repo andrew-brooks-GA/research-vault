@@ -127,7 +127,7 @@ function lint(ws: string, args: Args, now: Date) {
 
 // Spec 17 D1: one `fringe:` line per PATH.md line whose prerequisites are all built (the first is the
 // default) and one `inner:` line per built non-review line nothing depends on yet, most recent first.
-const fmt = (l: PathLine) => `${l.n}. ${screenText(l.title, WORKSPACE_TEXT_MAX)}` +
+const pathLineText = (l: PathLine) => `${l.n}. ${screenText(l.title, WORKSPACE_TEXT_MAX)}` +
   (l.terms.length ? ` | terms: ${l.terms.map((v: string) => screenText(v)).join(', ')}` : '') +
   (l.tool ? ` | tool: ${screenText(l.tool)}` : '') +
   (l.after.length ? ` | after: ${l.after.map((v: string) => screenText(v)).join(', ')}` : '') +
@@ -199,9 +199,9 @@ function pathLines(ws: string, args: Args) {
   if (path === null) return ['fringe: none (write PATH.md)'];
   const { fringe, inner } = pathFringe(path);
   const head = path.every((l: PathLine) => l.lesson) ? ['fringe: complete', readmeLine(ws, args)]
-    : fringe.length ? fringe.map((l: PathLine) => `fringe: ${fmt(l)}`)
+    : fringe.length ? fringe.map((l: PathLine) => `fringe: ${pathLineText(l)}`)
       : ['fringe: none (every untaken line waits on an untaken or unknown line; run teach lint)'];
-  return [...head, ...(inner.length ? inner.map((l: PathLine) => `inner: ${fmt(l)}`) : ['inner: none'])];
+  return [...head, ...(inner.length ? inner.map((l: PathLine) => `inner: ${pathLineText(l)}`) : ['inner: none'])];
 }
 
 function next(ws: string, args: Args, now: Date) {
@@ -245,7 +245,7 @@ function next(ws: string, args: Args, now: Date) {
 // there is none. D8: `--start <N>... [--minutes <M>] [--pass <P>] [--no-hints]`, `--certify` and `--cancel` start, end
 // and drop a certification run; a check of a task in an open run records nothing and ends with the run's line.
 const RUN_ONLY = ['minutes', 'pass', 'no-hints'];
-const checkWithAnnouncement = (ws: string, nnnn: string, env?: NodeJS.ProcessEnv) => checkTask(ws, nnnn, {
+const checkWithAnnouncement = (ws: string, lessonNumber: string, env?: NodeJS.ProcessEnv) => checkTask(ws, lessonNumber, {
   // Accessing the stream initializes POSIX pipes as nonblocking before writing directly to the descriptor.
   err: (line: string) => writeFileSync(process.stderr.fd, line + '\n'),
   ...(env === undefined ? {} : { env }),
@@ -271,21 +271,21 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   if (mode[0] === 'cancel') return cancelRun(ws, io);
   const [number] = nums;
   if (number === undefined) throw new Error('check: expected one task number');
-  const nnnn = number.padStart(4, '0');
-  const refuse = (why: string) => { process.stderr.write(`teach check: ${nnnn}: ${why}\n`); return 2; };
-  if (!statSync(join(ws, 'evidence', nnnn), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${nnnn}/ folder`);
+  const lessonNumber = number.padStart(4, '0');
+  const refuse = (why: string) => { process.stderr.write(`teach check: ${lessonNumber}: ${why}\n`); return 2; };
+  if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${lessonNumber}/ folder`);
   let lesson = null;
   if (args['dry-run'] !== true) {
-    const l = taskLesson(ws, nnnn);
+    const l = taskLesson(ws, lessonNumber);
     if (l.problem !== undefined) return refuse(l.problem);
     lesson = l.lesson;
   }
   const open: RunResult = readRun(ws);
   if (open.problem) return refuse(open.problem);
-  const run = open.state?.tasks.includes(nnnn) ? open.state : null;
+  const run = open.state?.tasks.includes(lessonNumber) ? open.state : null;
   if (run && !run.hints && args.hints === true) return refuse(`hints are held back in certification run ${run.id}`);
   if (lesson && !run) assertInsideWorkspaceFolder(ws, join(ws, 'attempts'));
-  const c: CheckedTask = await checkWithAnnouncement(ws, nnnn);
+  const c: CheckedTask = await checkWithAnnouncement(ws, lessonNumber);
   if ('problem' in c) return refuse(screenProblem(c.problem));
   const { requirements, parsed } = c;
   // The attempt is written before the report, so a write that fails leaves nothing on stdout.
@@ -299,7 +299,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const held = run?.hints === false;
   const hints = !held && (args.hints === true || missionPrefs(ws).hints === 'always');
   // The elapsed minutes include the time spent in the checker.
-  out([...reportLines(requirements, parsed, { hints, n: Number(nnnn), ask: !held }), ...(run ? [runLine(run, new Date())] : [])].join('\n'));
+  out([...reportLines(requirements, parsed, { hints, n: Number(lessonNumber), ask: !held }), ...(run ? [runLine(run, new Date())] : [])].join('\n'));
   return parsed.failed.length || parsed.unreached.length ? 1 : 0;
 }
 
@@ -339,7 +339,7 @@ function candidates(ws: string, args: Args, now: Date) {
   const lessons = idx.lessons.filter((l: typeof idx.lessons[number]) => l.cites.length).map((l: typeof idx.lessons[number]) => l.number);
   const lines = [`candidates for ${displayPath(ws)} | topics: ${r.poolTopics.map(([t, n]: Candidates['poolTopics'][number]) => `${screenText(t)} ${n}`).join(', ')} | pool ${r.pool} | cited ${r.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
   if (!r.groups.length && !r.noLine.length && !r.uncovered.length) lines.push('candidates: none');
-  for (const g of r.groups) lines.push(fmt(g.line), ...g.candidates.map((c: Candidates['groups'][number]['candidates'][number]) => entry(c)));
+  for (const g of r.groups) lines.push(pathLineText(g.line), ...g.candidates.map((c: Candidates['groups'][number]['candidates'][number]) => entry(c)));
   if (r.noLine.length) lines.push('no line', ...r.noLine.map((c: Candidates['noLine'][number]) => entry(c)));
   for (const u of r.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h: Candidates['uncovered'][number]['hits'][number]) => entry(h, null)) : ['  (no entry)']));
   if (!r.uncovered.length) lines.push('terms with no line: none');
@@ -369,7 +369,7 @@ function edges(ws: string) {
   const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lesson.slice(0, 4))] : []);
   const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${n}`];
   if (!n) lines.push('edges: none');
-  for (const g of groups) lines.push(fmt(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
+  for (const g of groups) lines.push(pathLineText(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
   out(lines.join('\n'));
   return 0;
 }
@@ -379,7 +379,7 @@ function edges(ws: string) {
 // that holds a declared env value gets one warning line. D5: with --labs, SIGINT, SIGTERM and SIGHUP run the Stop
 // sequence on every running lab group before exiting (a second signal exits at once), and exit sends each SIGKILL.
 // Spec 50 D4: an invalid brand/brand.json gets one line at start, and the pages are served unbranded. Plan 2026-11-18
-// browser terminal D1 and D2: --terminal needs python3 with its pty module, else exit 2; it makes t as --labs does and,
+// browser terminal D1 and D2: --terminal needs python3 with its pty module, else exit 2; it makes openToken as --labs does and,
 // without --labs, prints the terminal: open line in place of the labs: open one; SIGINT, SIGTERM and SIGHUP send SIGHUP
 // to the shell's helper group before exiting, and exit sends it SIGKILL.
 async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Record<string, unknown>>, labs: boolean, terminal: boolean): Promise<number> {
@@ -418,8 +418,8 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     process.stderr.write('teach serve: --terminal needs python3 with its pty module\n');
     return 2;
   }
-  const t = labs || terminal ? randomBytes(32).toString('hex') : undefined;
-  const { server, stopLabs, killLabs, stopShell, killShell }: ServerResult = createServer(ws, { schema: teachSchema, titles, labs, terminal, t, log: out });
+  const openToken = labs || terminal ? randomBytes(32).toString('hex') : undefined;
+  const { server, stopLabs, killLabs, stopShell, killShell }: ServerResult = createServer(ws, { schema: teachSchema, titles, labs, terminal, openToken, log: out });
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void, fail: (reason: unknown) => void) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('serve: expected a TCP listener');
@@ -456,8 +456,8 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0)); // exit handler removes the file
   }
   out(`serving ${displayPath(ws)} at http://127.0.0.1:${port}/`);
-  if (labs) out(`labs: open http://127.0.0.1:${port}/labs/open?t=${t}`);
-  else if (terminal) out(`terminal: open http://127.0.0.1:${port}/labs/open?t=${t}`);
+  if (labs) out(`labs: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
+  else if (terminal) out(`terminal: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void) => server.on('close', ok));
   return 0;
 }

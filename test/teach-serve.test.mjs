@@ -36,7 +36,7 @@ for (const [mode, options, helpers] of [
   test(`createServer ${mode}`, { timeout: 5000 }, (t) => {
     const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-server-')));
     t.after(() => rmSync(ws, { recursive: true, force: true }));
-    const result = createServer(ws, { schema: SCHEMA, t: 'a'.repeat(64), ...options });
+    const result = createServer(ws, { schema: SCHEMA, openToken: 'a'.repeat(64), ...options });
     const names = ['stopLabs', 'killLabs', 'stopShell', 'killShell'];
     assert.ok(result.server instanceof Server);
     assert.deepEqual(Object.keys(result).sort(), ['killLabs', 'killShell', 'server', 'stopLabs', 'stopShell']);

@@ -148,7 +148,7 @@ type ServeOptions = {
   titles?: NonNullable<Parameters<typeof serveFile>[2]>['titles'];
   labs?: boolean | undefined;
   terminal?: boolean | undefined;
-  t?: string | undefined;
+  openToken?: string | undefined;
   env?: ShellOptions['env'];
   log?: RunnerOptions['log'] | undefined;
   limits?: RunnerOptions['limits'];
@@ -1341,23 +1341,23 @@ function serverPort(server: Server) {
 
 // `teach serve` (spec 12 "Serving and recording"). Order matters: Host before anything;
 // for POST, Origin, Content-Type and Content-Length before a byte of the body is read.
-// Spec 49 D4, under teach serve --labs only (`labs`). `t` is the lab address value, 64 hex characters, which the
-// caller prints; every GET /labs/open?t=<t> for the life of the server sets the lab cookie to one session value, made at
+// Spec 49 D4, under teach serve --labs only (`labs`). `openToken` is the lab address value, 64 hex characters, which the
+// caller prints; every GET /labs/open?t=<openToken> for the life of the server sets the lab cookie to one session value, made at
 // the first. Under labs every response forbids framing. `env` is the
 // environment check 11 reads, the scripts' environment comes from and redaction takes its values from; `log` gets one
 // line per lab request that passes check 5; `limits` replaces labs.mjs's STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT or
-// LAB_OUTPUT_MAX. t and the session value are never written to a page, a response body or a log line. Under labs
+// LAB_OUTPUT_MAX. openToken and the session value are never written to a page, a response body or a log line. Under labs
 // the result includes stopLabs (the Stop sequence on every running group) and killLabs (SIGKILL to each) for the
 // caller's signal and exit handlers.
-// Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): t, the lab address and the
+// Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): openToken, the lab address and the
 // cookie as under labs; the three /term/ routes on one shell (terminal.mjs), started as `python` running `shell` from
 // the workspace root; framing only by a page of this server. The result includes stopShell and killShell.
-export function createServer(workspaceDir: string, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, t, env = process.env, log = () => {}, limits,
+export function createServer(workspaceDir: string, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, openToken, env = process.env, log = () => {}, limits,
   shell = env.SHELL ? [env.SHELL, '-l'] : ['/bin/bash', '-l'], python = 'python3' }: ServeOptions = {}): ServeResult {
   const ws = resolve(workspaceDir);
   const workspaceRoot = realWorkspaceLocation(ws);
   const clock = typeof now === 'function' ? now : () => now;
-  if ((labs || terminal) && !/^[0-9a-f]{64}$/.test(t ?? '')) throw new Error('teach serve --labs or --terminal needs a lab address value of 64 hex characters');
+  if ((labs || terminal) && !/^[0-9a-f]{64}$/.test(openToken ?? '')) throw new Error('teach serve --labs or --terminal needs a lab address value of 64 hex characters');
   let session: string | null = null;
   const runner = labs ? labRunner(ws, { env, log, limits }) : null;
   const term = terminal ? shellTerminal(ws, { shell, python, env }) : null;
@@ -1373,7 +1373,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     if (url === undefined) throw new Error('openLabs: expected the HTTP request URL');
     const q = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
     const ts = q.getAll('t');
-    if (ts.length !== 1 || !same(ts[0], t)) return send(req, res, 403, 'forbidden\n');
+    if (ts.length !== 1 || !same(ts[0], openToken)) return send(req, res, 403, 'forbidden\n');
     session ??= randomBytes(32).toString('hex');
     const next = q.get('next') ?? '';
     const [, termPage, lesson] = /^(\/term)?\/lessons\/([^/]+)\.html$/.exec(next) ?? [];

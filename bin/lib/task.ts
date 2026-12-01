@@ -36,7 +36,7 @@ type CheckedTask = { requirements: Requirement[]; parsed: ParsedCheck };
 type CheckOptions = {
   err: LineWriter;
   env?: NodeJS.ProcessEnv;
-  runner?: (ws: string, nnnn: string, options: RunEnvironment & { timeoutMs: number }) =>
+  runner?: (ws: string, lessonNumber: string, options: RunEnvironment & { timeoutMs: number }) =>
     CheckerOutput | Problem | Promise<CheckerOutput | Problem>;
   signals?: SignalSource;
 };
@@ -55,10 +55,10 @@ type LineWriter = (line: string) => void;
 type RunWriters = { out: LineWriter; err: LineWriter };
 type RunIO = RunWriters & Partial<RunEnvironment> & { now: () => Date };
 type StartIO = RunIO & {
-  setup?: (ws: string, nnnn: string, options: RunEnvironment) => SetupResult | Promise<SetupResult>;
+  setup?: (ws: string, lessonNumber: string, options: RunEnvironment) => SetupResult | Promise<SetupResult>;
 };
 type EndIO = RunIO & {
-  checker?: (ws: string, nnnn: string, env: NodeJS.ProcessEnv, signals: SignalSource) =>
+  checker?: (ws: string, lessonNumber: string, env: NodeJS.ProcessEnv, signals: SignalSource) =>
     CheckedTask | Problem | Promise<CheckedTask | Problem>;
 };
 type GradedTask = CheckedTask & { nnnn: string; lesson: string };
@@ -73,10 +73,10 @@ const requirementShape = (r: unknown): r is Requirement => isRecord(r) && typeof
 // evidence/NNNN/requirements.json: { timeout (seconds), requirements, problems }. With any problem, the timeout is 60
 // and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
 // and text; a value the file holds that broke its rule is printed through show.
-export function readRequirements(ws: string, nnnn: string): RequirementsResult {
+export function readRequirements(ws: string, lessonNumber: string): RequirementsResult {
   const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: 60, requirements, problems });
-  const file = join(ws, 'evidence', nnnn, 'requirements.json');
-  if (!existsSync(file)) return fail([`evidence/${nnnn}/requirements.json is missing`]);
+  const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
+  if (!existsSync(file)) return fail([`evidence/${lessonNumber}/requirements.json is missing`]);
   let doc: unknown;
   try { doc = parseJson(readFileSync(file, 'utf8')); } catch { return fail(['requirements.json is not JSON']); }
   if (!isRecord(doc)) return fail(['requirements.json is not a JSON object']);
@@ -151,22 +151,22 @@ export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], {
 // with `env`. At most OUTPUT_MAX bytes of output are kept. Its group gets the Stop sequence at the timeout, at the
 // output cap, when the leader exits, and on SIGINT, SIGTERM or SIGHUP. Resolves after close with { code, stdout,
 // stderr } (code is the signal name when a signal ended it), or { problem }.
-export const runChecker = (ws: string, nnnn: string, options?: CheckerOptions | null): Promise<GroupResult> => {
+export const runChecker = (ws: string, lessonNumber: string, options?: CheckerOptions | null): Promise<GroupResult> => {
   if (!options?.signals) throw new Error('runChecker: expected a signal source');
   const { timeoutMs, env = process.env, limits = {}, signals } = options;
-  return runGroup(ws, nnnn, 'check.sh', { timeoutMs, env, limits, signals });
+  return runGroup(ws, lessonNumber, 'check.sh', { timeoutMs, env, limits, signals });
 };
 
 // D8: evidence/NNNN/setup.sh the same way, with no timeout and its output straight to the terminal. Only SIGINT,
 // SIGTERM and SIGHUP stop its group: what it leaves running in the background when it exits (a port-forward) stays, as
 // when the learner runs it by hand. Resolves with { code } or { problem }.
-export const runSetup = (ws: string, nnnn: string, options?: ProcessOptions | null): Promise<SetupResult> => {
+export const runSetup = (ws: string, lessonNumber: string, options?: ProcessOptions | null): Promise<SetupResult> => {
   if (!options?.signals) throw new Error('runSetup: expected a signal source');
   const { env = process.env, limits = {}, signals } = options;
-  return runGroup(ws, nnnn, 'setup.sh', { timeoutMs: null, env, limits, signals, inherit: true });
+  return runGroup(ws, lessonNumber, 'setup.sh', { timeoutMs: null, env, limits, signals, inherit: true });
 };
 
-function runGroup(ws: string, nnnn: string, name: 'check.sh' | 'setup.sh', { timeoutMs, env, limits, signals, inherit = false }: GroupOptions): Promise<GroupResult> {
+function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh', { timeoutMs, env, limits, signals, inherit = false }: GroupOptions): Promise<GroupResult> {
   const effectiveLimits = { STOP_GRACE, KILL_WAIT, OUTPUT_MAX: LAB_OUTPUT_MAX, ...limits };
   const cannot = (e: unknown) => ({ problem: `${name} could not start (${errorCode(e) ?? (isRecord(e) ? e.code ?? e.message : undefined)})` });
   let child: ReturnType<typeof spawn>;
@@ -180,7 +180,7 @@ function runGroup(ws: string, nnnn: string, name: 'check.sh' | 'setup.sh', { tim
   }]);
   for (const [sig, f] of onSignal) signals.on(sig, f);
   try {
-    child = spawn(join(ws, 'evidence', nnnn, name), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', inherit ? 'inherit' : 'pipe', inherit ? 'inherit' : 'pipe'] });
+    child = spawn(join(ws, 'evidence', lessonNumber, name), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', inherit ? 'inherit' : 'pipe', inherit ? 'inherit' : 'pipe'] });
   } catch (e) {
     for (const [sig, f] of onSignal) signals.off(sig, f);
     return Promise.resolve(cannot(e));
@@ -264,24 +264,24 @@ export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'tex
 }
 
 // The one lessons/NNNN-*.html of a task: { lesson } (its id) or { problem }.
-export function taskLesson(ws: string, nnnn: string): LessonResult {
+export function taskLesson(ws: string, lessonNumber: string): LessonResult {
   const dir = join(ws, 'lessons');
-  const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith('.html') && f.startsWith(`${nnnn}-`) && LESSON_ID_RE.test(f.slice(0, -5))) : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith('.html') && f.startsWith(`${lessonNumber}-`) && LESSON_ID_RE.test(f.slice(0, -5))) : [];
   const [file, second] = files;
-  return file !== undefined && second === undefined ? { lesson: file.slice(0, -5) } : { problem: `${file === undefined ? 'no' : 'more than one'} lessons/${nnnn}-*.html` };
+  return file !== undefined && second === undefined ? { lesson: file.slice(0, -5) } : { problem: `${file === undefined ? 'no' : 'more than one'} lessons/${lessonNumber}-*.html` };
 }
 
 // One run of a task's checker read against its file: { requirements, parsed } or { problem }; a problem with the
 // checker's output carries its last non-empty stderr line.
-export async function checkTask(ws: string, nnnn: string, options?: CheckOptions | null): Promise<CheckedTask | Problem> {
+export async function checkTask(ws: string, lessonNumber: string, options?: CheckOptions | null): Promise<CheckedTask | Problem> {
   if (!options?.signals) throw new Error('checkTask: expected a signal source');
   const { err, env = process.env, runner = runChecker, signals } = options;
-  const { timeout, requirements, problems } = readRequirements(ws, nnnn);
+  const { timeout, requirements, problems } = readRequirements(ws, lessonNumber);
   const [problem] = problems;
   if (problem !== undefined) return { problem };
   if (!requirements.every(requirementShape)) throw new Error('checkTask: expected validated requirements');
-  try { err(`check: evidence/${nnnn}/check.sh`); } catch { /* The announcement is best effort. */ }
-  const run = await runner(ws, nnnn, { timeoutMs: timeout * 1000, env, signals });
+  try { err(`check: evidence/${lessonNumber}/check.sh`); } catch { /* The announcement is best effort. */ }
+  const run = await runner(ws, lessonNumber, { timeoutMs: timeout * 1000, env, signals });
   if ('problem' in run) return run;
   const parsed = parseChecker(requirements, run);
   if (!('problem' in parsed)) return { requirements, parsed };
@@ -353,17 +353,17 @@ export const openLine = (runState: Pick<RunState, 'id' | 'started' | 'minutes' |
 
 // A task can be in a run: its evidence folder, one lesson file, a valid requirements.json and the three scripts, with
 // setup.sh and check.sh executable. Null, or the problem.
-function taskProblem(ws: string, nnnn: string) {
-  if (!statSync(join(ws, 'evidence', nnnn), { throwIfNoEntry: false })?.isDirectory()) return `no evidence/${nnnn}/ folder`;
-  const l = taskLesson(ws, nnnn);
+function taskProblem(ws: string, lessonNumber: string) {
+  if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return `no evidence/${lessonNumber}/ folder`;
+  const l = taskLesson(ws, lessonNumber);
   if (l.problem) return l.problem;
-  const { problems } = readRequirements(ws, nnnn);
+  const { problems } = readRequirements(ws, lessonNumber);
   const [problem] = problems;
   if (problem !== undefined) return problem;
   for (const name of ['setup.sh', 'check.sh', 'solution.sh']) {
-    const f = join(ws, 'evidence', nnnn, name);
-    if (!statSync(f, { throwIfNoEntry: false })?.isFile()) return `evidence/${nnnn}/${name} is missing`;
-    if (name !== 'solution.sh') try { accessSync(f, constants.X_OK); } catch { return `evidence/${nnnn}/${name} is not executable`; }
+    const f = join(ws, 'evidence', lessonNumber, name);
+    if (!statSync(f, { throwIfNoEntry: false })?.isFile()) return `evidence/${lessonNumber}/${name} is missing`;
+    if (name !== 'solution.sh') try { accessSync(f, constants.X_OK); } catch { return `evidence/${lessonNumber}/${name} is not executable`; }
   }
   return null;
 }

@@ -163,7 +163,7 @@ const FAILED = [
   'not reached b-text: The file teach-0001/b.txt holds the word hello.',
 ];
 const SOLVED = ['ok a-exists: The file teach-0001/a.txt exists.', 'ok b-exists: The file teach-0001/b.txt exists.', 'ok b-text: The file teach-0001/b.txt holds the word hello.'];
-const CHECK_LINE = (nnnn = '0001') => `check: evidence/${nnnn}/check.sh\n`;
+const CHECK_LINE = (lessonNumber = '0001') => `check: evidence/${lessonNumber}/check.sh\n`;
 const SHELL_TEST = { skip: process.platform === 'win32' && 'requires executable shell scripts' };
 
 function markCheckerStart(ws, nnnn) {

@@ -367,8 +367,8 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
     const float = (s: string | undefined) => s === undefined ? NaN : parseFloat(s);
     const n = `figure ${i + 1}`;
     if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${n}: <svg> has a width or height attribute; size it from viewBox alone`);
-    const vbw = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[2]);
-    if (vbw > FIGURE_VIEWBOX_MAX) add('WARN_FIGURE_VIEWBOX_WIDE', `${n}: viewBox width ${vbw} (max ${FIGURE_VIEWBOX_MAX})`);
+    const viewBoxWidth = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[2]);
+    if (viewBoxWidth > FIGURE_VIEWBOX_MAX) add('WARN_FIGURE_VIEWBOX_WIDE', `${n}: viewBox width ${viewBoxWidth} (max ${FIGURE_VIEWBOX_MAX})`);
     if (!/\srole\s*=\s*(["'])img\1/i.test(attrs) || !at(attrs, 'aria-label')?.trim()) add('WARN_FIGURE_NO_ALT', `${n}: <svg> needs role="img" and an aria-label`);
     const colors = new Set<string>();
     const small = [];
@@ -394,13 +394,13 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
         const label = unescapeHtml(textOf(inner.slice(t.index, end === -1 ? undefined : end)));
         if (label.length > FIGURE_LABEL_MAX) long.push(label.length);
         else {
-          const tx = float(at(a, 'x')); const ty = float(at(a, 'y')); const fs = float(size);
-          if (Number.isFinite(tx) && Number.isFinite(ty) && Number.isFinite(fs)) {
-            const w = label.length * fs * 0.5;
+          const textX = float(at(a, 'x')); const textY = float(at(a, 'y')); const fontSize = float(size);
+          if (Number.isFinite(textX) && Number.isFinite(textY) && Number.isFinite(fontSize)) {
+            const w = label.length * fontSize * 0.5;
             const anchor = [a, ...stack.slice().reverse()].map((x: string) => at(x, 'text-anchor')).find((x: string | undefined) => x !== undefined);
-            const left = anchor === 'middle' ? tx - w / 2 : anchor === 'end' ? tx - w : tx;
-            const box = rects.find((r: FigureRect) => tx >= r.x && tx <= r.x + r.w && ty >= r.y && ty <= r.y + r.h);
-            const [lo, hi]: [number, number] = box ? [box.x + 4, box.x + box.w - 4] : [0, vbw];
+            const left = anchor === 'middle' ? textX - w / 2 : anchor === 'end' ? textX - w : textX;
+            const box = rects.find((r: FigureRect) => textX >= r.x && textX <= r.x + r.w && textY >= r.y && textY <= r.y + r.h);
+            const [lo, hi]: [number, number] = box ? [box.x + 4, box.x + box.w - 4] : [0, viewBoxWidth];
             if (left < lo || left + w > hi) overflow.push(label);
           }
         }
@@ -522,8 +522,8 @@ function lintLab(ws: string, lab: LabConfig): Finding[] {
       if (lines.some(([, l]: [number, string]) => !/^\s*echo\b/.test(l) && lab.uses.some((u: string) => l.includes(u)))) continue;
       const hit = lines.flatMap(([n, l]: [number, string]) => lab.bypass.filter((b: string) => blankQuotes(l).includes(b)).map((b: string): [number, string] => [n, b]))[0];
       if (!hit) continue;
-      const nnnn = file.match(/^(?:evidence\/|lessons\/files\/)(\d{4})[\/-]/)?.[1];
-      const plan = nnnn && join(ws, 'evidence', nnnn, 'PLAN.md');
+      const lessonNumber = file.match(/^(?:evidence\/|lessons\/files\/)(\d{4})[\/-]/)?.[1];
+      const plan = lessonNumber && join(ws, 'evidence', lessonNumber, 'PLAN.md');
       if (plan && existsSync(plan) && /^own environment:[ \t]*\S/m.test(readFileSync(plan, 'utf8'))) continue;
       findings.push({ code: 'WARN_LAB_BYPASSED', file, message: `line ${hit[0]}: ${hit[1]}; the binding's lab is ${lab.docs[0]}`, warning: true });
     }
@@ -722,11 +722,11 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   // Spec 22 D2: a lesson that declares data-shape postdates the Elements part, so its plan must carry one.
   if (cls === 'lesson' && (fact || shape)) {
-    const ev = join(ws, 'evidence', basename(filePath).slice(0, 4));
-    const plan = join(ev, 'PLAN.md');
-    if (!existsSync(ev)) add('WARN_EVIDENCE_FOLDER_MISSING', `no evidence/${basename(ev)}/ folder (lesson predates plan-before-probe)`);
-    else if (!existsSync(plan)) add('EVIDENCE_PLAN_MISSING', `evidence/${basename(ev)}/ has no PLAN.md`);
-    else if (shape && !/^#{1,6}\s+elements\b/im.test(readFileSync(plan, 'utf8'))) add('LESSON_PLAN_NO_ELEMENTS', `evidence/${basename(ev)}/PLAN.md has no Elements part`);
+    const evidenceDir = join(ws, 'evidence', basename(filePath).slice(0, 4));
+    const plan = join(evidenceDir, 'PLAN.md');
+    if (!existsSync(evidenceDir)) add('WARN_EVIDENCE_FOLDER_MISSING', `no evidence/${basename(evidenceDir)}/ folder (lesson predates plan-before-probe)`);
+    else if (!existsSync(plan)) add('EVIDENCE_PLAN_MISSING', `evidence/${basename(evidenceDir)}/ has no PLAN.md`);
+    else if (shape && !/^#{1,6}\s+elements\b/im.test(readFileSync(plan, 'utf8'))) add('LESSON_PLAN_NO_ELEMENTS', `evidence/${basename(evidenceDir)}/PLAN.md has no Elements part`);
   }
   // Issue 79 D9 (after issue 3, spec 46 D4): a checked task is three scripts and requirements.json under evidence/NNNN/,
   // a step line `./check N` (N this lesson's number, with or without leading zeros), the text of each requirement in
@@ -734,19 +734,19 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   // lesson one, and each missing part is a finding. Each problem of the file, and each read that names no file of
   // lessons/ or reference/ and no vault entry, is TASK_REQUIREMENTS_INVALID on the file.
   if (shape === 'project') {
-    const nnnn = basename(filePath).slice(0, 4);
-    const ev = (f: string) => join(ws, 'evidence', nnnn, f);
-    const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((s: string) => !existsSync(ev(s)));
-    const hasFile = existsSync(ev('requirements.json'));
+    const lessonNumber = basename(filePath).slice(0, 4);
+    const evidenceFile = (f: string) => join(ws, 'evidence', lessonNumber, f);
+    const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((s: string) => !existsSync(evidenceFile(s)));
+    const hasFile = existsSync(evidenceFile('requirements.json'));
     const lines = preLines(blocks.get('step')?.html ?? '').filter((l: string) => l && !l.startsWith('#'));
     if (scripts.length < 3 || hasFile || lines.some((l: string) => l.startsWith('./check '))) {
-      for (const s of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${nnnn}/${s} is missing`);
-      if (!hasFile) add('LESSON_TASK_INCOMPLETE', `evidence/${nnnn}/requirements.json is missing`);
-      if (!lines.some((l: string) => Number(/^\.\/check (\d{1,4})$/.exec(l)?.[1]) === Number(nnnn))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(nnnn)}`);
+      for (const s of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${s} is missing`);
+      if (!hasFile) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/requirements.json is missing`);
+      if (!lines.some((l: string) => Number(/^\.\/check (\d{1,4})$/.exec(l)?.[1]) === Number(lessonNumber))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(lessonNumber)}`);
       if (!order.some((c: string) => ctx.entries.find((e: LintContext['entries'][number]) => e.id === c)?.type === 'experiment')) add('LESSON_TASK_INCOMPLETE', 'sources cites no experiment');
       if (hasFile) {
-        const { requirements, problems } = readRequirements(ws, nnnn);
-        const onFile = (message: string) => findings.push({ code: 'TASK_REQUIREMENTS_INVALID', file: `evidence/${nnnn}/requirements.json`, message, warning: false });
+        const { requirements, problems } = readRequirements(ws, lessonNumber);
+        const onFile = (message: string) => findings.push({ code: 'TASK_REQUIREMENTS_INVALID', file: `evidence/${lessonNumber}/requirements.json`, message, warning: false });
         problems.forEach(onFile);
         const step = unescapeHtml((blocks.get('step')?.html ?? '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ');
         // With problems, `requirements` holds only the entries whose id, text and read are valid; each still gets both checks.
@@ -760,7 +760,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
         }
       }
     }
-    const check = join(ws, 'evidence', nnnn, 'check.sh');
+    const check = join(ws, 'evidence', lessonNumber, 'check.sh');
     if (existsSync(check)) readFileSync(check, 'utf8').split(/\r?\n/).forEach((l: string, i: number) => {
       const word = l.trim() && !l.trim().startsWith('#') && checkMutates(l);
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);

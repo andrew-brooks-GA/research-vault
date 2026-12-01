@@ -96,7 +96,7 @@ for (const [kind, body] of [['null', 'null'], ['a number', '3'], ['text', '"demo
     const { ws } = labWorkspace();
     const token = newT();
     const logs = [];
-    const { server, port, stopLabs } = await start(ws, { labs: true, t: token, env: {}, log: (line) => logs.push(line) });
+    const { server, port, stopLabs } = await start(ws, { labs: true, openToken: token, env: {}, log: (line) => logs.push(line) });
     t.after(async () => { await stopLabs(); server.closeAllConnections(); server.close(); });
     const { cookie } = await openLab(port, token);
     const { status, text } = await post(port, 'run', body, { cookie, signal: AbortSignal.timeout(3000) });
@@ -109,7 +109,7 @@ for (const [kind, body] of [['null', 'null'], ['a number', '3'], ['text', '"demo
 test('spec 49 test 3 (a): a lab id not in the manifest is 404 no lab, and nothing runs', async () => {
   const { ws } = labWorkspace();
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const { cookie } = await openLab(port, t);
     const r = await post(port, 'run', { lab: 'nope' }, { cookie });
@@ -124,7 +124,7 @@ test('spec 49 test 3 (b): up.sh with one byte changed is 409 pin mismatch, and n
   const { ws } = labWorkspace();
   writeFileSync(join(ws, 'lessons/files/0001-lab/up.sh'), '#!/bin/sh\necho Up > up-ran\n', { mode: 0o755 });
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const { cookie } = await openLab(port, t);
     const r = await post(port, 'run', { lab: 'demo' }, { cookie });
@@ -138,7 +138,7 @@ test('spec 49 test 3 (b): up.sh with one byte changed is 409 pin mismatch, and n
 test('spec 49 test 3 (c): another port as Origin, with the lab cookie, is 403, and nothing runs', async () => {
   const { ws } = labWorkspace();
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const { cookie } = await openLab(port, t);
     const r = await post(port, 'run', { lab: 'demo' }, { cookie, origin: `http://127.0.0.1:${port + 1}` });
@@ -153,7 +153,7 @@ test('spec 49 test 3 (c): another port as Origin, with the lab cookie, is 403, a
 test('the lab address: 303 with the exact cookie, reusable for the life of the server with one session value; a wrong t and next kept on the server', async () => {
   const { ws } = labWorkspace();
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const status = async (path) => (await req(port, { path })).status;
     assert.equal((await req(port, { method: 'HEAD', path: `/labs/open?t=${t}` })).status, 405, 'HEAD');
@@ -195,7 +195,7 @@ test('under --labs every response forbids framing; without --labs no response ca
   const probes = (port) => [req(port, { path: '/' }), req(port, { path: '/lessons/0001-lab.html' }), req(port, { path: '/nope' }),
     req(port, { path: '/', headers: { Host: 'localhost' } }), req(port, { path: `/labs/open?t=${t}` }), post(port, 'run', { lab: 'demo' })];
   for (const labs of [true, false]) {
-    const { server, port } = await start(ws, labs ? { labs, t, env: {} } : {});
+    const { server, port } = await start(ws, labs ? { labs, openToken: t, env: {} } : {});
     try {
       for (const r of await Promise.all(probes(port))) {
         assert.deepEqual(frame(r), labs ? ['DENY', "frame-ancestors 'none'"] : [undefined, undefined], `${labs} ${r.status}`);
@@ -207,7 +207,7 @@ test('under --labs every response forbids framing; without --labs no response ca
 test('cookie, body and pin-reader edge cases (security review B8)', async () => {
   const { ws, entry } = labWorkspace();
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const { cookie } = await openLab(port, t);
     const session = cookie.split('=')[1];
@@ -248,7 +248,7 @@ test('without --labs every lab path is as before: POST 404 not found, /labs/open
     assert.ok(page.text.includes('<p>The author ran:</p>') && !page.text.includes('lab-open'));
   } finally { server.close(); }
   assert.throws(() => createServer(ws, { schema: SCHEMA, labs: true }), /64 hex/);
-  assert.throws(() => createServer(ws, { schema: SCHEMA, labs: true, t: 'short' }), /64 hex/);
+  assert.throws(() => createServer(ws, { schema: SCHEMA, labs: true, openToken: 'short' }), /64 hex/);
 });
 
 test('lab POSTs refused before the runner start no script and log no action', { timeout: 15000 }, async () => {
@@ -258,7 +258,7 @@ test('lab POSTs refused before the runner start no script and log no action', { 
   writeLesson(ws, '0001-lab', 'demo', sha(JSON.stringify(['demo', entry])));
   const logs = [];
   const t = newT();
-  const { server, port, stopLabs } = await start(ws, { labs: true, t, log: (line) => logs.push(line) });
+  const { server, port, stopLabs } = await start(ws, { labs: true, openToken: t, log: (line) => logs.push(line) });
   try {
     const { cookie } = await openLab(port, t);
     const headers = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json', Cookie: cookie };
@@ -305,7 +305,7 @@ test('every refusal of checks 1 to 11 and 13, in order, with its status and body
   const env = { LAB_TOKEN: 'abc' };
   const logs = [];
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env, log: (s) => logs.push(s) });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env, log: (s) => logs.push(s) });
   try {
     const { cookie } = await openLab(port, t);
     const session = cookie.split('=')[1];
@@ -367,7 +367,7 @@ test('every refusal of checks 1 to 11 and 13, in order, with its status and body
 test('the lab section on a served lesson: the steps; under --labs the lab-open line without the cookie; never t or the session', async () => {
   const { ws, entry } = labWorkspace({ extra: { env: ['LAB_TOKEN'] } });
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const plain = await req(port, { path: '/lessons/0001-lab.html' });
     const steps = `<p class="lab-cost">${entry.cost}</p><p>The author ran:</p><pre>lessons/files/0001-lab/up.sh</pre><pre>lessons/files/0001-lab/down.sh</pre>`;
@@ -523,7 +523,7 @@ test('lab POST bodies accept a 40-character id and refuse a 41-character id', { 
   const path = join(ws, 'labs', 'labs.json');
   const manifest = readFileSync(path);
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const { cookie } = await openLab(port, t);
     const valid = await post(port, 'run', { lab: 'a'.repeat(40) }, { cookie });
@@ -669,10 +669,10 @@ test('source scan: serve-path process imports, call sites and launch options sta
   }
   const task = read('bin/lib/task.ts');
   const group = functionBody(task, 'runGroup');
-  assert.match(group, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*['"]evidence['"]\s*,\s*nnnn\s*,\s*name\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
+  assert.match(group, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*['"]evidence['"]\s*,\s*lessonNumber\s*,\s*name\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
   assert.equal([...group.matchAll(/\binherit\s*\?\s*['"]inherit['"]\s*:\s*['"]pipe['"]/g)].length, 2);
   assert.equal(count(task, 'runGroup'), 3);
-  assert.deepEqual([...task.matchAll(/\brunGroup\s*\(\s*ws\s*,\s*nnnn\s*,\s*['"]([^'"]+)['"]/g)].map((m) => m[1]), ['check.sh', 'setup.sh']);
+  assert.deepEqual([...task.matchAll(/\brunGroup\s*\(\s*ws\s*,\s*lessonNumber\s*,\s*['"]([^'"]+)['"]/g)].map((m) => m[1]), ['check.sh', 'setup.sh']);
   const terminal = read('bin/lib/terminal.ts');
   assert.equal(count(functionBody(terminal, 'ptyAvailable'), 'spawnSync'), 1);
   for (const name of ['ptyAvailable', 'startShell']) {
@@ -722,7 +722,7 @@ function runWs({ up, down = '#!/bin/sh\nexit 0\n', verify, checks = [], env, tim
 async function labServer(ws, { env = ENV, limits = FAST } = {}) {
   const t = newT();
   const logs = [];
-  const { server, port, stopLabs } = await start(ws, { labs: true, t, env, limits, log: (s) => logs.push(s) });
+  const { server, port, stopLabs } = await start(ws, { labs: true, openToken: t, env, limits, log: (s) => logs.push(s) });
   const { cookie } = await openLab(port, t);
   const base = `http://127.0.0.1:${port}`;
   const act = (action, signal) => fetch(`${base}/lab/${action}`, { method: 'POST', signal, headers: { Origin: base, 'Content-Type': 'application/json', Cookie: cookie }, body: '{"lab":"demo"}' });
@@ -1275,7 +1275,7 @@ test('t and the lab cookie go through timingSafeEqual when the lengths match; an
   tc.after(() => { crypto.timingSafeEqual = original; syncBuiltinESMExports(); });
   const { ws } = labWorkspace();
   const t = newT();
-  const { server, port } = await start(ws, { labs: true, t, env: {} });
+  const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   tc.after(() => { server.closeAllConnections(); server.close(); });
   const limit = () => AbortSignal.timeout(5000);
   const calls = async (send) => { seen.length = 0; const r = await send(); return [r.status, r.headers?.['set-cookie'], seen.splice(0)]; };

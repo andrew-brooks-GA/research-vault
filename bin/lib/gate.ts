@@ -309,10 +309,10 @@ export function taskFile(page: string): string | null {
 // The requirements file path a lesson page's step unit reads, present or not; null for a page that has none.
 function taskPath(page: string): string | null {
   const abs = resolve(page);
-  const nnnn = /^(\d{4})-.*\.html$/.exec(basename(abs))?.[1];
-  if (!nnnn || basename(dirname(abs)) !== 'lessons') return null;
+  const lessonNumber = /^(\d{4})-.*\.html$/.exec(basename(abs))?.[1];
+  if (!lessonNumber || basename(dirname(abs)) !== 'lessons') return null;
   const ws = workspaceOf(abs);
-  const file = join(ws, 'evidence', nnnn, 'requirements.json');
+  const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
   return isInside(ws, file) ? file : null;
 }
 

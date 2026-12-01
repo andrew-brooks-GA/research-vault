@@ -502,7 +502,7 @@ test('the terminal wrapper refuses lessons in a linked lessons directory', async
   writeFileSync(join(dir, name), '<title>Fixture</title>');
   writeFileSync(join(outside, name), '<title>Fixture</title>');
   const token = 'a'.repeat(64);
-  const port = await listen(t, ws, { terminal: true, t: token });
+  const port = await listen(t, ws, { terminal: true, openToken: token });
   const base = `http://127.0.0.1:${port}`;
   const opened = await fetch(`${base}/labs/open?t=${token}`, { redirect: 'manual' });
   assert.equal(opened.status, 303);

@@ -66,7 +66,7 @@ const openCookie = async (port, t) => (await req(port, { path: `/labs/open?t=${t
 for (const [kind, body] of [['a number', '3'], ['text', '"echo untouched"']]) {
   test(`POST /term/input rejects ${kind} and leaves the shell stopped`, { timeout: 5000 }, async () => {
     const token = newT();
-    const { port } = await start(workspace(), { terminal: true, t: token });
+    const { port } = await start(workspace(), { terminal: true, openToken: token });
     const cookie = await openCookie(port, token);
     const { status, text } = await post(port, 'input', body, { cookie });
     assert.deepEqual([status, text], [400, 'body must be {"data": "<text>"}\n']);
@@ -149,9 +149,9 @@ test('shell output matches after a plain CRLF and rejects echoed commands', () =
 });
 
 test('without --terminal the three routes are 404, as at 15e6685', { skip }, async () => {
-  for (const opts of [{}, { labs: true, t: newT(), env: {} }]) {
+  for (const opts of [{}, { labs: true, openToken: newT(), env: {} }]) {
     const { port } = await start(workspace(), opts);
-    const cookie = opts.t && await openCookie(port, opts.t);
+    const cookie = opts.openToken && await openCookie(port, opts.openToken);
     const got = [await req(port, { path: '/term/stream', headers: { Cookie: cookie } }),
       await post(port, 'input', { data: 'x' }, { cookie }), await post(port, 'resize', { rows: 2, cols: 2 }, { cookie })];
     assert.deepEqual(got.map((r) => [r.status, r.text]), Array(3).fill([404, 'not found\n']), JSON.stringify(opts));
@@ -163,7 +163,7 @@ test('the framing headers: SAMEORIGIN and self with --terminal, with or without 
   for (const [opts, want] of [[{ terminal: true }, ['SAMEORIGIN', "frame-ancestors 'self'"]], [{ terminal: true, labs: true }, ['SAMEORIGIN', "frame-ancestors 'self'"]],
     [{ labs: true }, ['DENY', "frame-ancestors 'none'"]]]) {
     const t = newT();
-    const { port } = await start(workspace(), { ...opts, t, env: {} });
+    const { port } = await start(workspace(), { ...opts, openToken: t, env: {} });
     for (const r of [await req(port, { path: '/' }), await req(port, { path: '/nope' }), await req(port, { path: '/', headers: { Host: 'localhost' } }),
       await req(port, { path: `/labs/open?t=${t}` }), await req(port, { path: '/term/stream' })]) {
       assert.deepEqual(frame(r), want, `${JSON.stringify(opts)} ${r.status}`);
@@ -173,7 +173,7 @@ test('the framing headers: SAMEORIGIN and self with --terminal, with or without 
 
 test('--terminal alone makes the lab address work; next may be /term/lessons/<lesson id>.html only under --terminal', { skip }, async () => {
   const t = newT();
-  const { port } = await start(workspace(), { terminal: true, t });
+  const { port } = await start(workspace(), { terminal: true, openToken: t });
   const r = await req(port, { path: `/labs/open?t=${t}&next=/term/lessons/0001-intro.html` });
   assert.equal(r.status, 303);
   assert.equal(r.headers.location, '/term/lessons/0001-intro.html');
@@ -183,7 +183,7 @@ test('--terminal alone makes the lab address work; next may be /term/lessons/<le
     assert.equal((await req(port, { path: `/labs/open?t=${t}&next=${encodeURIComponent(next)}` })).headers.location, '/', next);
   }
   assert.equal((await req(port, { path: `/labs/open?t=${newT()}` })).status, 403, 'a wrong t');
-  const labsOnly = await start(workspace(), { labs: true, t, env: {} });
+  const labsOnly = await start(workspace(), { labs: true, openToken: t, env: {} });
   assert.equal((await req(labsOnly.port, { path: `/labs/open?t=${t}&next=/term/lessons/0001-intro.html` })).headers.location, '/', '--labs alone');
   assert.throws(() => createServer(workspace(), { schema: SCHEMA, terminal: true }), /64 hex/);
 });
@@ -198,7 +198,7 @@ before(async () => {
   if (skip) return;
   const t = newT();
   ws = workspace();
-  ({ port } = await start(ws, { terminal: true, t, env: testEnv({ CLAUDE_TERM_TEST: 'agent' }) }));
+  ({ port } = await start(ws, { terminal: true, openToken: t, env: testEnv({ CLAUDE_TERM_TEST: 'agent' }) }));
   cookie = await openCookie(port, t);
 });
 
@@ -364,7 +364,7 @@ test('a shell that exits while a background job holds the terminal open still en
 
 test('a shell no page has sized starts at 24 by 80', { skip }, async () => {
   const t = newT();
-  const { port } = await start(workspace(), { terminal: true, t });
+  const { port } = await start(workspace(), { terminal: true, openToken: t });
   const cookie = await openCookie(port, t);
   const s = await openStream(port, cookie);
   assert.equal((await post(port, 'input', { data: 'stty size\n' }, { cookie })).status, 200);
@@ -421,7 +421,7 @@ test('a resize after the first shell exits sets the new shell size', { skip, tim
 
 test('past 256 KiB of output, a new stream replays at most 262144 bytes, starting right after a newline', { skip }, async () => {
   const t = newT();
-  const { port } = await start(workspace(), { terminal: true, t });
+  const { port } = await start(workspace(), { terminal: true, openToken: t });
   const cookie = await openCookie(port, t);
   const s = await openStream(port, cookie);
   const r = await post(port, 'input', { data: 'seq 1 60000; echo "seq""-done"\n' }, { cookie });
@@ -442,7 +442,7 @@ test('past 256 KiB of output, a new stream replays at most 262144 bytes, startin
 
 test('a stream that is not read is cut once its unsent output passes 4 MiB: it aborts, with no clean end', { skip }, async () => {
   const t = newT();
-  const { port } = await start(workspace(), { terminal: true, t });
+  const { port } = await start(workspace(), { terminal: true, openToken: t });
   const cookie = await openCookie(port, t);
   const watch = await openStream(port, cookie);
   const events = [];
@@ -466,7 +466,7 @@ test('a stream that is not read is cut once its unsent output passes 4 MiB: it a
 
 test('with --labs and --terminal, one GET /labs/open sets one cookie that both a lab POST and GET /term/stream accept', { skip }, async () => {
   const t = newT();
-  const { port } = await start(workspace(), { labs: true, terminal: true, t });
+  const { port } = await start(workspace(), { labs: true, terminal: true, openToken: t });
   const open = await req(port, { path: `/labs/open?t=${t}` });
   assert.equal(open.headers['set-cookie'].length, 1);
   const cookie = open.headers['set-cookie'][0].split(';')[0];
@@ -504,7 +504,7 @@ test('both Python starts refuse the workspace directory and launcher variables',
 
   const helper = join(dir, 'helper');
   const t = newT();
-  const { port } = await start(ws, { terminal: true, t, env: testEnv({ ...overrides, RV_TERM_PYTHON_START: helper }) });
+  const { port } = await start(ws, { terminal: true, openToken: t, env: testEnv({ ...overrides, RV_TERM_PYTHON_START: helper }) });
   const s = await openStream(port, await openCookie(port, t));
   assert.equal(s.status, 200);
   await until(() => s.ended, 'the stand-in Python helper to exit');
@@ -535,7 +535,7 @@ test('the helper refuses Python environment settings and the shell receives them
   const ws = workspace();
   const t = newT();
   const pythonEnv = { PYTHONHOME: join(ws, 'absent-home'), PYTHONPATH: ws, PYTHONSTARTUP: join(ws, 'absent-startup.py') };
-  const { port } = await start(ws, { terminal: true, t, env: testEnv(pythonEnv) });
+  const { port } = await start(ws, { terminal: true, openToken: t, env: testEnv(pythonEnv) });
   const cookie = await openCookie(port, t);
   const s = await openStream(port, cookie);
   assert.equal(s.status, 200);
@@ -553,7 +553,7 @@ test('the shell receives PYTHONEXECUTABLE and omits __PYVENV_LAUNCHER__', { skip
     __PYVENV_LAUNCHER__: join(ws, 'launcher=value'),
   };
   const shell = ['/bin/sh', '-c', 'printf "%s\\n" "$PYTHONEXECUTABLE" "${__PYVENV_LAUNCHER__+set}"'];
-  const { port } = await start(ws, { terminal: true, t, shell, env: testEnv(launcherEnv) });
+  const { port } = await start(ws, { terminal: true, openToken: t, shell, env: testEnv(launcherEnv) });
   const s = await openStream(port, await openCookie(port, t));
   assert.equal(s.status, 200);
   await until(() => s.ended, 'the shell to exit');
@@ -563,7 +563,7 @@ test('the shell receives PYTHONEXECUTABLE and omits __PYVENV_LAUNCHER__', { skip
 test('a throwing Python start ends the stream and leaves the server answering', async () => {
   const t = newT();
   // Node rejects a NUL in the executable name before creating a child.
-  const { port } = await start(workspace(), { terminal: true, t, python: 'python\0' });
+  const { port } = await start(workspace(), { terminal: true, openToken: t, python: 'python\0' });
   const cookie = await openCookie(port, t);
   for (let attempt = 0; attempt < 2; attempt++) {
     const s = await openStream(port, cookie);
@@ -587,7 +587,7 @@ test('a missing workspace refuses the shell start, ends the stream and leaves no
   writeFileSync(python, '#!/bin/sh\nprintf "%s\\n" "$$" > "$RV_TERM_HELPER_PID_FILE"\nexec python3 "$@"\n', { mode: 0o700 });
   const t = newT();
   const shell = ['/bin/sh', '-c', 'echo "shell""-started"'];
-  const { port } = await start(join(dir, 'absent-workspace'), { terminal: true, t, shell, python, env: testEnv({ RV_TERM_HELPER_PID_FILE: pidFile }) });
+  const { port } = await start(join(dir, 'absent-workspace'), { terminal: true, openToken: t, shell, python, env: testEnv({ RV_TERM_HELPER_PID_FILE: pidFile }) });
   const cookie = await openCookie(port, t);
   const s = await openStream(port, cookie);
   await until(() => s.ended, 'the refused shell stream to end');
@@ -677,7 +677,7 @@ test('a shell that never reads accepts only a bounded number of input bytes', { 
 test('POST /term/input drops full-queue input with 503 and accepts input with 200 after the shell reads', { skip, timeout: 15000 }, async (t) => {
   const ws = workspace();
   const token = newT();
-  const { port } = await start(ws, { terminal: true, t: token, shell: reader('raw', true) });
+  const { port } = await start(ws, { terminal: true, openToken: token, shell: reader('raw', true) });
   const cookie = await openCookie(port, token);
   const s = await openStream(port, cookie);
   t.after(() => { servers.find(({ server }) => server.address()?.port === port).killShell(); s.close(); });
@@ -799,8 +799,8 @@ test('/terminal/<file> sends each file of the terminal folder with its type, wit
   const types = { 'terminal.mjs': js, 'xterm.mjs': js, 'addon-fit.mjs': js, 'terminal.css': css, 'xterm.css': css, 'LICENSE-xterm': txt, 'LICENSE-addon-fit': txt };
   assert.deepEqual(readdirSync(TERM_DIR).sort(), Object.keys(types).sort(), 'the folder holds these files');
   const t = newT();
-  const on = await start(workspace(), { terminal: true, t });
-  const off = await start(workspace(), { labs: true, t, env: {} });
+  const on = await start(workspace(), { terminal: true, openToken: t });
+  const off = await start(workspace(), { labs: true, openToken: t, env: {} });
   for (const [f, type] of Object.entries(types)) {
     const r = await req(on.port, { path: `/terminal/${f}` });
     assert.deepEqual([r.status, r.headers['content-type'], Buffer.from(r.text).equals(readFileSync(join(TERM_DIR, f)))], [200, type, true], f);
@@ -816,7 +816,7 @@ test('/term/lessons/<lesson id>.html: with the cookie, the page framing /lessons
   mkdirSync(join(ws, 'lessons'), { recursive: true });
   writeFileSync(join(ws, 'lessons', '0001-intro.html'), '<!doctype html><title>Intro</title>\n');
   const t = newT();
-  const { port } = await start(ws, { terminal: true, t });
+  const { port } = await start(ws, { terminal: true, openToken: t });
   const cookie = await openCookie(port, t);
   const r = await req(port, { path: '/term/lessons/0001-intro.html', headers: { Cookie: cookie } });
   assert.deepEqual([r.status, r.headers['content-type']], [200, 'text/html; charset=utf-8']);
@@ -832,7 +832,7 @@ test('/term/lessons/<lesson id>.html: with the cookie, the page framing /lessons
   for (const p of ['/term/lessons/0002-none.html', '/term/lessons/x.html', '/term/lessons/0001-intro', '/term/lessons/../MISSION.md', '/term/lessons/0001-intro.html/x']) {
     assert.equal((await req(port, { path: p, headers: { Cookie: cookie } })).status, 404, p);
   }
-  const labs = await start(ws, { labs: true, t, env: {} });
+  const labs = await start(ws, { labs: true, openToken: t, env: {} });
   const labsCookie = await openCookie(labs.port, t);
   assert.equal((await req(labs.port, { path: '/term/lessons/0001-intro.html', headers: { Cookie: labsCookie } })).status, 404, 'without --terminal');
 });
