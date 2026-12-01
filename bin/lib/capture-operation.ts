@@ -83,10 +83,10 @@ const indexedFailure = (e: unknown, index: number): IndexedFailure => ({ index, 
 function isIterable(value: unknown): value is Iterable<unknown> {
   return typeof value === 'string' || (value !== null && (typeof value === 'object' || typeof value === 'function') && Symbol.iterator in value && typeof value[Symbol.iterator] === 'function');
 }
-function failuresOf(e: unknown): Iterable<unknown> {
-  const failures = (isRecord(e) && e.failures) || [e];
+function failuresOf(caught: unknown): Iterable<unknown> {
+  const failures = (isRecord(caught) && caught.failures) || [caught];
   // Rethrow the original value if its failures cannot be iterated.
-  if (!isIterable(failures)) throw e;
+  if (!isIterable(failures)) throw caught;
   return failures;
 }
 function loadPlan(planPath: string, opts: OperationOptions): { inputs: PlanInput[]; inputDigest: string } {
@@ -130,11 +130,11 @@ function render(vault: string, item: PlanInput, date: unknown, opts: OperationOp
 }
 // A source entry at the planned source's URL and version, and whether it may stand for the planned one. prepare() reuses
 // a source by these rules, and a replay checks a reused source again by them (issue 72 item 5).
-function sameSource(e: SourceCandidate, planned: RenderedEntry, plannedUrl?: string | null): boolean {
-  if (e.data.type !== 'source' || e.data.source_url === undefined) return false;
+function sameSource(candidate: SourceCandidate, planned: RenderedEntry, plannedUrl?: string | null): boolean {
+  if (candidate.data.type !== 'source' || candidate.data.source_url === undefined) return false;
   let existingUrl;
-  try { existingUrl = normalizeUrl(e.data.source_url); } catch { return false; }
-  const subject = e.data.subject;
+  try { existingUrl = normalizeUrl(candidate.data.source_url); } catch { return false; }
+  const subject = candidate.data.subject;
   return existingUrl === (plannedUrl ?? normalizeUrl(planned.data.source_url ?? '')) && verKey(subject && 'version' in subject ? subject.version : undefined) === verKey(planned.data.subject?.version);
 }
 const suitable = (e: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => e.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== e.data.content_hash) && !(spec.storeBody && planned.body !== e.body);
@@ -182,13 +182,13 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
   if (failures.length) throw { failures, results };
   return { results, rendered };
 }
-function validReceipt(r: unknown, key: string, vault: string, count: number): asserts r is Receipt {
-  if (!isRecord(r) || r.schemaVersion !== 1 || r.operationId !== key || r.vault !== vault || !/^\d{4}-\d{2}-\d{2}$/.test(String(r.created)) ||
-    !['prepared', 'writing', 'needs-repair', 'complete'].some((phase: string) => phase === r.phase) || !['pending', 'complete', 'failed'].some((state: string) => state === r.manifest) || !Array.isArray(r.results) || r.results.length !== count) throw new Error('invalid receipt identity or structure');
-  if (!Array.isArray(r.errors) || !/^sha256:[a-f0-9]{64}$/.test(String(r.inputDigest || '')) || !/^sha256:[a-f0-9]{64}$/.test(String(r.schemaDigest || ''))) throw new Error('inconsistent receipt state');
-  const rows: unknown[] = r.results;
+function validReceipt(receipt: unknown, key: string, vault: string, count: number): asserts receipt is Receipt {
+  if (!isRecord(receipt) || receipt.schemaVersion !== 1 || receipt.operationId !== key || receipt.vault !== vault || !/^\d{4}-\d{2}-\d{2}$/.test(String(receipt.created)) ||
+    !['prepared', 'writing', 'needs-repair', 'complete'].some((phase: string) => phase === receipt.phase) || !['pending', 'complete', 'failed'].some((state: string) => state === receipt.manifest) || !Array.isArray(receipt.results) || receipt.results.length !== count) throw new Error('invalid receipt identity or structure');
+  if (!Array.isArray(receipt.errors) || !/^sha256:[a-f0-9]{64}$/.test(String(receipt.inputDigest || '')) || !/^sha256:[a-f0-9]{64}$/.test(String(receipt.schemaDigest || ''))) throw new Error('inconsistent receipt state');
+  const rows: unknown[] = receipt.results;
   if (!rows.every(isRecord)) throw new Error('invalid receipt result');
-  if (r.phase === 'complete' && (r.manifest !== 'complete' || rows.some((row: Record<string, unknown>) => row.state !== 'created' && row.state !== 'reused'))) throw new Error('inconsistent receipt state');
+  if (receipt.phase === 'complete' && (receipt.manifest !== 'complete' || rows.some((row: Record<string, unknown>) => row.state !== 'created' && row.state !== 'reused'))) throw new Error('inconsistent receipt state');
   for (const [i, row] of rows.entries()) {
     if (row.index !== i || !['pending', 'created', 'reused', 'conflict', 'failed'].some((state: string) => state === row.state) || typeof row.id !== 'string' || !Object.values(TYPE_FOLDER).some((f: string) => row.path === `${f}/${row.id}.md`) || /[/\\]/.test(row.id) || !/^sha256:[a-f0-9]{64}$/.test(String(row.fingerprint))) throw new Error('invalid receipt result');
     if (row.reuseOf === undefined) continue;

@@ -124,25 +124,25 @@ export function mdUnits(text: string): MarkdownUnit[] {
     out.push(...rows);
     cur = null; rows = [];
   };
-  lines.forEach((line: string, i: number) => {
+  lines.forEach((line: string, lineIndex: number) => {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const m = !fence && HEADING_RE.exec(line);
-    if (!m) {
-      if (!cur) cur = { unit: 'sec:preamble', start: i + 1 };
+    const headingMatch = !fence && HEADING_RE.exec(line);
+    if (!headingMatch) {
+      if (!cur) cur = { unit: 'sec:preamble', start: lineIndex + 1 };
       const pipe = !fence && /^\s*\|/.test(line);
       if (pipe && table) {
         const cell = line.split(/(?<!\\)\|/)[1];
         if (cell === undefined) throw new Error('mdUnits: expected a table cell');
-        rows.push({ unit: freeUnitName(`${cur.unit}/${slugOf(cell)}`), start: i + 1, end: i + 1, row: true });
+        rows.push({ unit: freeUnitName(`${cur.unit}/${slugOf(cell)}`), start: lineIndex + 1, end: lineIndex + 1, row: true });
       }
-      else table = pipe && TABLE_SEP_RE.test(line) && /^\s*\|/.test(lines[i - 1] ?? '');
+      else table = pipe && TABLE_SEP_RE.test(line) && /^\s*\|/.test(lines[lineIndex - 1] ?? '');
       return;
     }
-    close(i);
+    close(lineIndex);
     table = false;
-    const heading = m[1];
+    const heading = headingMatch[1];
     if (heading === undefined) throw new Error('mdUnits: expected a heading capture');
-    cur = { unit: freeUnitName(`sec:${slugOf(heading)}`), start: i + 1 };
+    cur = { unit: freeUnitName(`sec:${slugOf(heading)}`), start: lineIndex + 1 };
   });
   close(lines.length);
   return out.some((u: MarkdownUnit) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
@@ -261,24 +261,24 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
   const ws = workspaceOf(abs);
   const figs = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)];
   const refs: ImageRef[] = [];
-  for (const m of html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)) {
-    const attrs = m[1];
+  for (const tagMatch of html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)) {
+    const attrs = tagMatch[1];
     if (attrs === undefined) throw new Error('imageRefs: expected tag attributes');
     const src = imgAttr(attrs, 'src');
     if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
-    const fig = figs.find((f: RegExpExecArray) => f.index < m.index && m.index < f.index + f[0].length);
-    const t = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
-    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(t.path.replace(/\/.*/s, '')))) continue;
-    const file = join(ws, t.path);
-    const ok = t.ok && (scripts || IMAGE_EXTS.has(extname(t.path).toLowerCase()));
+    const fig = figs.find((f: RegExpExecArray) => f.index < tagMatch.index && tagMatch.index < f.index + f[0].length);
+    const target = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
+    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(target.path.replace(/\/.*/s, '')))) continue;
+    const file = join(ws, target.path);
+    const ok = target.ok && (scripts || IMAGE_EXTS.has(extname(target.path).toLowerCase()));
     let body = null;
     if (ok && bytes) try { body = readFileSync(file); } catch { /* unreadable: the image counts as missing */ }
     let shipped = false;
     if (scripts && body) {
-      const asset = join(PLUGIN_ROOT, 'skills', 'research-teach', t.path);
+      const asset = join(PLUGIN_ROOT, 'skills', 'research-teach', target.path);
       try { shipped = body.equals(readFileSync(asset)); } catch { /* not a shipped asset */ }
     }
-    refs.push({ shipped, src, markup: fig ? fig[0] : m[0], path: t.path, file, ok: ok && (!bytes || body !== null), body });
+    refs.push({ shipped, src, markup: fig ? fig[0] : tagMatch[0], path: target.path, file, ok: ok && (!bytes || body !== null), body });
   }
   return refs;
 }

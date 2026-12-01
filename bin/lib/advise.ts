@@ -67,8 +67,8 @@ function listQuoteResidue(vaultPath: string) {
 
 // Notes/syntheses whose evidence chain (sources/contributing_ids, transitively) reaches a stale
 // or superseded entry. The dependent's own staleness is reported under `stale`, not here.
-function listStaleEvidence(m: Manifest, schema: Schema, now: Date) {
-  const rows = new Map(m.entries.map(e => [e.id, e]));
+function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
+  const rows = new Map(manifest.entries.map(e => [e.id, e]));
   const assessed = new Map<string, StaleEvidenceReason | null>();
   const reasonFor = (id: string) => {
     if (!assessed.has(id)) {
@@ -79,24 +79,24 @@ function listStaleEvidence(m: Manifest, schema: Schema, now: Date) {
     return assessed.get(id);
   };
   const out = [];
-  for (const e of m.entries) {
-    if (!(e.type === 'note' || e.type === 'synthesis') || e.status !== 'active') continue;
-    const t = traverse(m, e.id, { direction: 'out', depth: Infinity, rels: DEPENDENCY_RELS });
+  for (const entry of manifest.entries) {
+    if (!(entry.type === 'note' || entry.type === 'synthesis') || entry.status !== 'active') continue;
+    const traversal = traverse(manifest, entry.id, { direction: 'out', depth: Infinity, rels: DEPENDENCY_RELS });
     const via = [];
-    for (const n of t.nodes) {
-      if (n.distance === 0 || n.missing) continue; // dangling refs are lint's job
-      const reason = reasonFor(n.id);
+    for (const node of traversal.nodes) {
+      if (node.distance === 0 || node.missing) continue; // dangling refs are lint's job
+      const reason = reasonFor(node.id);
       if (!reason) continue;
-      const path = [n.id];
-      for (let child = n.id; child !== e.id;) {
-        const parent = t.parents[child];
+      const path = [node.id];
+      for (let child = node.id; child !== entry.id;) {
+        const parent = traversal.parents[child];
         if (parent === undefined) throw new Error('listStaleEvidence: expected a traversal parent');
         path.unshift(parent);
         child = parent;
       }
-      via.push({ id: n.id, reason, path });
+      via.push({ id: node.id, reason, path });
     }
-    if (via.length) out.push({ id: e.id, via: via.sort((a, b) => a.id.localeCompare(b.id)) });
+    if (via.length) out.push({ id: entry.id, via: via.sort((a, b) => a.id.localeCompare(b.id)) });
   }
   return out;
 }
@@ -105,8 +105,8 @@ export const OPEN_QUESTION_DAYS: 60 = 60;
 
 // Active questions not yet answered, older than the threshold by their id's date prefix (a
 // manifest row carries no creation date).
-function listOpenQuestions(m: Manifest, now: Date) {
-  return m.entries
+function listOpenQuestions(manifest: Manifest, now: Date) {
+  return manifest.entries
     .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
     .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, 10)).getTime()) / 86400000) }))
     .filter(q => q.ageDays > OPEN_QUESTION_DAYS);
@@ -116,8 +116,8 @@ function listOpenQuestions(m: Manifest, now: Date) {
 // claim the same thing twice: the same source_url (capture's own dedup key) or the same subject
 // name. Siblings at different versions are the succession the verify skill prescribes.
 // ponytail: O(n²) pair scan; index rows by url and subject name if a vault grows past tens of thousands.
-function listSupersedeSuspects(m: { entries: readonly SupersedeRow[] }) {
-  const live = m.entries.filter(e => e.status !== 'superseded');
+function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
+  const live = manifest.entries.filter(e => e.status !== 'superseded');
   const out: { older: string; newer: string; by: 'source_url-unversioned' | 'source_url' | 'subject' }[] = [];
   for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
     if (a.type !== b.type) continue;
@@ -134,8 +134,8 @@ function listSupersedeSuspects(m: { entries: readonly SupersedeRow[] }) {
 // Pairs of live sources at different normalised URLs that look like one page captured twice: the
 // same host with more than half of the longer path's segments shared, or titles sharing at least
 // two terms and more than half of the longer title's terms. Equal URLs belong to supersedeSuspects.
-function listNearDuplicates(m: Manifest) {
-  const live = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded').map(e => {
+function listNearDuplicates(manifest: Manifest) {
+  const live = manifest.entries.filter(e => e.type === 'source' && e.status !== 'superseded').map(e => {
     let url: URL | null = null;
     try { url = new URL(String(e.source_url)); } catch { /* unparsable: no url signal */ }
     return { id: e.id, source_url: e.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(e.title) };
@@ -157,7 +157,7 @@ function listNearDuplicates(m: Manifest) {
 // surfaced it and a `cited` event cited it; per logged `topic` the query and no-match counts; and
 // the live sources never cited, split by whether one of their topics was ever queried.
 // Ids and topics come from the log, so the counters are Maps: `__proto__` or `constructor` is a name like any other (S-13).
-function listUsage(vaultPath: string, m: Manifest) {
+function listUsage(vaultPath: string, manifest: Manifest) {
   const surfaced = new Map<string, number>(), cited = new Map<string, number>(), topics = new Map<string, TopicUsage>();
   // Count by text key so a logged number still matches a text id.
   const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
@@ -180,8 +180,8 @@ function listUsage(vaultPath: string, m: Manifest) {
       }
     } else if (kind === 'cited' && ev.id) count(cited, String(ev.id));
   }
-  const entries = m.entries.filter(e => surfaced.has(e.id) || cited.has(e.id)).map(e => ({ id: e.id, surfaced: surfaced.get(e.id) ?? 0, cited: cited.get(e.id) ?? 0 })).sort((a, b) => a.id.localeCompare(b.id));
-  const cold = m.entries.filter(e => e.type === 'source' && e.status !== 'superseded' && !cited.has(e.id));
+  const entries = manifest.entries.filter(e => surfaced.has(e.id) || cited.has(e.id)).map(e => ({ id: e.id, surfaced: surfaced.get(e.id) ?? 0, cited: cited.get(e.id) ?? 0 })).sort((a, b) => a.id.localeCompare(b.id));
+  const cold = manifest.entries.filter(e => e.type === 'source' && e.status !== 'superseded' && !cited.has(e.id));
   const asked = (e: ManifestEntry) => e.topics.some(t => typeof t === 'string' && topics.has(t));
   // fromEntries defines each topic as an own key, `__proto__` too.
   return { entries, topics: Object.fromEntries(topics), cold: { queried: cold.filter(asked).map(e => e.id), unqueried: cold.filter(e => !asked(e)).map(e => e.id) } };
@@ -205,31 +205,31 @@ type AdviseReport = {
 
 export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
   const date = new Date(now || new Date().toISOString().slice(0, 10));
-  const m = buildManifest(vaultPath, date);
+  const manifest = buildManifest(vaultPath, date);
   const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
-  const noteSources = new Set(m.entries.filter(e => e.type === 'note').flatMap(e => e.sources));
+  const noteSources = new Set(manifest.entries.filter(e => e.type === 'note').flatMap(e => e.sources));
   // Orphan = no backlinks and no outgoing edge of any rel (incl. superseded_by).
-  const outgoing = new Set(m.edges.map(e => e.from));
+  const outgoing = new Set(manifest.edges.map(e => e.from));
   return {
-    stale: listStale(vaultPath, { pluginRoot, now: date, manifest: m }),
-    staleEvidence: listStaleEvidence(m, schema, date),
-    orphans: m.entries.filter(e => {
-      const back = Object.hasOwn(m.backlinks, e.id) ? m.backlinks[e.id] : undefined;
+    stale: listStale(vaultPath, { pluginRoot, now: date, manifest: manifest }),
+    staleEvidence: listStaleEvidence(manifest, schema, date),
+    orphans: manifest.entries.filter(e => {
+      const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : undefined;
       return !(back !== undefined && back.length) && !outgoing.has(e.id);
     }).map(e => e.id),
-    sourcesWithoutNotes: m.entries.filter(e => e.type === 'source' && !noteSources.has(e.id)).map(e => e.id),
+    sourcesWithoutNotes: manifest.entries.filter(e => e.type === 'source' && !noteSources.has(e.id)).map(e => e.id),
     unverifiedSources: listUnverifiedSources(vaultPath),
-    missingSummaries: m.entries.filter(e => (e.type === 'note' || e.type === 'synthesis') && !(e.summary && e.summary.trim())).map(e => e.id),
+    missingSummaries: manifest.entries.filter(e => (e.type === 'note' || e.type === 'synthesis') && !(e.summary && e.summary.trim())).map(e => e.id),
     stubBodies: listStubBodies(vaultPath),
-    aliasable: m.entries.filter(e => e.topics.some(t => {
+    aliasable: manifest.entries.filter(e => e.topics.some(t => {
       const key = tryTextValue(t);
       return key !== undefined && Object.hasOwn(aliases, key);
     })).map(e => e.id),
     quoteResidue: listQuoteResidue(vaultPath),
-    openQuestions: listOpenQuestions(m, date),
-    supersedeSuspects: listSupersedeSuspects(m),
-    nearDuplicates: listNearDuplicates(m),
-    usage: listUsage(vaultPath, m),
+    openQuestions: listOpenQuestions(manifest, date),
+    supersedeSuspects: listSupersedeSuspects(manifest),
+    nearDuplicates: listNearDuplicates(manifest),
+    usage: listUsage(vaultPath, manifest),
   };
 }

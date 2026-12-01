@@ -24,58 +24,58 @@ type FrontmatterData<T> = {
 
 // Drop a trailing YAML comment: `#` preceded by whitespace (or at the start), outside quotes.
 // A quote only opens a quoted scalar at a token start, so `it's` stays plain text.
-function stripComment(s: string) {
-  let q = null;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (q) {
-      if (q === '"' && c === '\\') { i++; continue; }
-      if (c === q) {
-        if (q === "'" && s[i + 1] === "'") { i++; continue; }
-        q = null;
+function stripComment(text: string) {
+  let quote = null;
+  for (let offset = 0; offset < text.length; offset++) {
+    const char = text[offset];
+    if (quote) {
+      if (quote === '"' && char === '\\') { offset++; continue; }
+      if (char === quote) {
+        if (quote === "'" && text[offset + 1] === "'") { offset++; continue; }
+        quote = null;
       }
       continue;
     }
-    if ((c === '"' || c === "'") && (i === 0 || /[\s,[]/.test(s.charAt(i - 1)))) { q = c; continue; }
-    if (c === '#' && (i === 0 || /\s/.test(s.charAt(i - 1)))) return s.slice(0, i).trimEnd();
+    if ((char === '"' || char === "'") && (offset === 0 || /[\s,[]/.test(text.charAt(offset - 1)))) { quote = char; continue; }
+    if (char === '#' && (offset === 0 || /\s/.test(text.charAt(offset - 1)))) return text.slice(0, offset).trimEnd();
   }
-  return s;
+  return text;
 }
 
 // Split a flow-sequence body on top-level commas, ignoring commas inside quotes.
-function splitFlow(s: string) {
+function splitFlow(flowBody: string) {
   const out = [];
-  let q = null, start = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (q) {
-      if (q === '"' && c === '\\') { i++; continue; }
-      if (c === q) {
-        if (q === "'" && s[i + 1] === "'") { i++; continue; }
-        q = null;
+  let quote = null, start = 0;
+  for (let offset = 0; offset < flowBody.length; offset++) {
+    const char = flowBody[offset];
+    if (quote) {
+      if (quote === '"' && char === '\\') { offset++; continue; }
+      if (char === quote) {
+        if (quote === "'" && flowBody[offset + 1] === "'") { offset++; continue; }
+        quote = null;
       }
       continue;
     }
-    if ((c === '"' || c === "'") && /^\s*$/.test(s.slice(start, i))) { q = c; continue; }
-    if (c === ',') { out.push(s.slice(start, i)); start = i + 1; }
+    if ((char === '"' || char === "'") && /^\s*$/.test(flowBody.slice(start, offset))) { quote = char; continue; }
+    if (char === ',') { out.push(flowBody.slice(start, offset)); start = offset + 1; }
   }
-  out.push(s.slice(start));
+  out.push(flowBody.slice(start));
   return out;
 }
 
 function parseScalar(raw: string): Scalar {
-  const s = stripComment(raw.trim());
-  if (s === '') return '';
-  if (s === '[]') return [];
-  if (s.startsWith('[') && s.endsWith(']')) {
-    return splitFlow(s.slice(1, -1)).filter((x: string) => stripComment(x.trim()) !== '').map((x: string) => parseScalar(x));
+  const scalarText = stripComment(raw.trim());
+  if (scalarText === '') return '';
+  if (scalarText === '[]') return [];
+  if (scalarText.startsWith('[') && scalarText.endsWith(']')) {
+    return splitFlow(scalarText.slice(1, -1)).filter((x: string) => stripComment(x.trim()) !== '').map((x: string) => parseScalar(x));
   }
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, c: string) => c === 'n' ? '\n' : c === 'r' ? '\r' : c);
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (/^-?\d+$/.test(s)) return Number(s);
-  return s;
+  if (scalarText.length >= 2 && scalarText.startsWith('"') && scalarText.endsWith('"')) return scalarText.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, c: string) => c === 'n' ? '\n' : c === 'r' ? '\r' : c);
+  if (scalarText.length >= 2 && scalarText.startsWith("'") && scalarText.endsWith("'")) return scalarText.slice(1, -1).replace(/''/g, "'");
+  if (scalarText === 'true') return true;
+  if (scalarText === 'false') return false;
+  if (/^-?\d+$/.test(scalarText)) return Number(scalarText);
+  return scalarText;
 }
 
 // Nested values (subject, verifications items) are single-line scalars only. A block-scalar
@@ -86,16 +86,16 @@ function parseNestedScalar(raw: string, line: string) {
   return parseScalar(raw);
 }
 
-// Read a block scalar (| literal, > folded) whose header sits on lines[i]. Returns the value
+// Read a block scalar (| literal, > folded) whose header sits on lines[headerIndex]. Returns the value
 // and the index of the first line after the block.
-function parseBlockScalar(lines: string[], i: number, header: RegExpExecArray) {
+function parseBlockScalar(lines: string[], headerIndex: number, header: RegExpExecArray) {
   const [, style, indentFirst, chompFirst, chompSecond, indentSecond] = header;
   const chomp = chompFirst || chompSecond || '';
   const explicit = indentFirst || indentSecond;
   const body = [];
-  let j = i + 1;
+  let lineIndex = headerIndex + 1;
   let indent = explicit ? Number(explicit) : null;
-  for (let line; (line = lines[j]) !== undefined; j++) {
+  for (let line; (line = lines[lineIndex]) !== undefined; lineIndex++) {
     const l = line.replace(/\r$/, '');
     if (l.trim() === '') { body.push(''); continue; }
     const lead = l.length - l.trimStart().length;
@@ -105,7 +105,7 @@ function parseBlockScalar(lines: string[], i: number, header: RegExpExecArray) {
   }
   let trailing = 0;
   while (body.length && body[body.length - 1] === '') { body.pop(); trailing++; }
-  const consumed = j;
+  const consumed = lineIndex;
   let text;
   if (style === '|') {
     text = body.join('\n');
@@ -139,44 +139,44 @@ function keyOf(key: string) {
 }
 
 export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedValue>; body: string } {
-  const m = FRONTMATTER_RE.exec(text.replace(/\r\n/g, '\n'));
-  if (!m) throw new Error('missing or malformed frontmatter');
-  const [, fm, body] = m;
+  const match = FRONTMATTER_RE.exec(text.replace(/\r\n/g, '\n'));
+  if (!match) throw new Error('missing or malformed frontmatter');
+  const [, fm, body] = match;
   if (fm === undefined || body === undefined) throw new Error('parseFrontmatter: expected frontmatter and body captures');
   const lines = fm.split('\n');
   const data: FrontmatterData<ParsedValue> = {};
   const raw: RawFrontmatter<ParsedValue> = {};
   let lastLines = null;
-  let i = 0;
+  let lineIndex = 0;
   let line;
-  while ((line = lines[i]) !== undefined) {
+  while ((line = lines[lineIndex]) !== undefined) {
     if (line.trim() === '') {
       if (lastLines) lastLines.push(line);
-      i++; continue;
+      lineIndex++; continue;
     }
     const top = /^([A-Za-z_][\w]*):([\s\S]*)$/.exec(line);
     if (!top) throw new Error(`unparseable frontmatter line: ${line}`);
     const [, topKey, topValue] = top;
     if (topKey === undefined || topValue === undefined) throw new Error('parseFrontmatter: expected top-level key and value captures');
     const key = keyOf(topKey);
-    const start = i;
+    const start = lineIndex;
     const rest = stripComment(topValue.trim());
     const header = BLOCK_HEADER.exec(rest);
     let value: ParsedValue;
     if (header) {
-      const r = parseBlockScalar(lines, i, header);
+      const r = parseBlockScalar(lines, lineIndex, header);
       value = r.value;
-      i = r.next;
+      lineIndex = r.next;
     } else if (rest !== '') {
       value = parseScalar(rest);
-      i++;
+      lineIndex++;
     } else {
-      const next = lines[i + 1] ?? '';
+      const next = lines[lineIndex + 1] ?? '';
       if (/^\s+-\s/.test(next)) {
         const seq = [];
-        i++;
+        lineIndex++;
         let item;
-        while ((item = lines[i]) !== undefined) {
+        while ((item = lines[lineIndex]) !== undefined) {
           const marker = /^\s+-\s?([\s\S]*)$/.exec(item);
           if (!marker) break;
           const [, itemFirst] = marker;
@@ -187,64 +187,64 @@ export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedVa
             const [, itemKey, itemValue] = kv;
             if (itemKey === undefined || itemValue === undefined) throw new Error('parseFrontmatter: expected sequence key and value captures');
             obj[keyOf(itemKey)] = parseNestedScalar(itemValue, item);
-            i++;
+            lineIndex++;
             let field;
-            while ((field = lines[i]) !== undefined) {
+            while ((field = lines[lineIndex]) !== undefined) {
               const kv2 = /^\s{4,}([A-Za-z_][\w]*):([\s\S]*)$/.exec(field);
               if (!kv2) break;
               const [, fieldKey, fieldValue] = kv2;
               if (fieldKey === undefined || fieldValue === undefined) throw new Error('parseFrontmatter: expected sequence field key and value captures');
               obj[keyOf(fieldKey)] = parseNestedScalar(fieldValue, field);
-              i++;
+              lineIndex++;
             }
             seq.push(obj);
           } else {
             seq.push(parseScalar(itemFirst));
-            i++;
+            lineIndex++;
           }
         }
         value = seq;
       } else {
         const obj: ScalarMap = {};
-        i++;
+        lineIndex++;
         let field;
-        while ((field = lines[i]) !== undefined) {
+        while ((field = lines[lineIndex]) !== undefined) {
           const kv = /^\s+([A-Za-z_][\w]*):([\s\S]*)$/.exec(field);
           if (!kv) break;
           const [, fieldKey, fieldValue] = kv;
           if (fieldKey === undefined || fieldValue === undefined) throw new Error('parseFrontmatter: expected nested key and value captures');
           obj[keyOf(fieldKey)] = parseNestedScalar(fieldValue, field);
-          i++;
+          lineIndex++;
         }
-        value = i === start + 1 ? '' : obj;
+        value = lineIndex === start + 1 ? '' : obj;
       }
     }
     data[key] = value;
-    lastLines = lines.slice(start, i);
+    lastLines = lines.slice(start, lineIndex);
     raw[key] = { lines: lastLines, value: structuredClone(value) };
   }
   Object.defineProperty(data, RAW, { value: raw, enumerable: false });
   return { data, body };
 }
 
-function emitScalar(v: unknown, flow: boolean = false): string {
-  if (Array.isArray(v)) return `[${v.map((x: unknown) => emitScalar(x, true)).join(', ')}]`;
-  if (typeof v === 'string') {
-    if (v === '' || /[:#"\n\r]|^\s|\s$/.test(v) || (flow && /,|[\s[]'/.test(v)) || /^['[|>]/.test(v) ||
-        v === 'true' || v === 'false' || /^-?\d+$/.test(v)) {
-      return `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"`;
+function emitScalar(value: unknown, flow: boolean = false): string {
+  if (Array.isArray(value)) return `[${value.map((x: unknown) => emitScalar(x, true)).join(', ')}]`;
+  if (typeof value === 'string') {
+    if (value === '' || /[:#"\n\r]|^\s|\s$/.test(value) || (flow && /,|[\s[]'/.test(value)) || /^['[|>]/.test(value) ||
+        value === 'true' || value === 'false' || /^-?\d+$/.test(value)) {
+      return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"`;
     }
-    return v;
+    return value;
   }
-  return String(v);
+  return String(value);
 }
 
 // Keep the existing block form for top-level multiline strings unless CRs or whitespace-only
 // lines would be lost. Chomping follows the trailing newlines; an indentation indicator is
 // added when the first content line itself starts with a space.
-function emitBlock(key: string, v: string) {
-  const chomp = !v.endsWith('\n') ? '-' : (v.endsWith('\n\n') || v === '\n') ? '+' : '';
-  const content = chomp === '-' ? v : v.slice(0, -1);
+function emitBlock(key: string, text: string) {
+  const chomp = !text.endsWith('\n') ? '-' : (text.endsWith('\n\n') || text === '\n') ? '+' : '';
+  const content = chomp === '-' ? text : text.slice(0, -1);
   const firstText = content.split('\n').find((l: string) => l !== '') ?? '';
   const indicator = /^\s/.test(firstText) ? '2' : '';
   const out = [`${key}: |${indicator}${chomp}`];
@@ -252,9 +252,9 @@ function emitBlock(key: string, v: string) {
   return out;
 }
 
-function hasCarriageReturn(v: unknown): unknown {
-  if (typeof v === 'string') return v.includes('\r');
-  return v && typeof v === 'object' && Object.values(v).some(hasCarriageReturn);
+function hasCarriageReturn(value: unknown): unknown {
+  if (typeof value === 'string') return value.includes('\r');
+  return value && typeof value === 'object' && Object.values(value).some(hasCarriageReturn);
 }
 
 // `preserve` (default on) re-emits the original source lines of any top-level key whose value
@@ -283,15 +283,15 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
   }
   const out = ['---'];
   for (const key of keys) {
-    const v = data[key];
+    const fieldValue = data[key];
     const saved = raw && Object.hasOwn(raw, key) ? raw[key] : undefined;
     // CRs inside raw block values are content; final normalization would erase them.
-    if (saved && isDeepStrictEqual(v, saved.value) &&
-        !(saved.lines.some((l: string) => l.includes('\r')) && hasCarriageReturn(v))) {
+    if (saved && isDeepStrictEqual(fieldValue, saved.value) &&
+        !(saved.lines.some((l: string) => l.includes('\r')) && hasCarriageReturn(fieldValue))) {
       out.push(...saved.lines);
-    } else if (Array.isArray(v) && v.some((item: unknown) => isMap(item) || Array.isArray(item))) {
+    } else if (Array.isArray(fieldValue) && fieldValue.some((item: unknown) => isMap(item) || Array.isArray(item))) {
       out.push(`${key}:`);
-      for (const item of v) {
+      for (const item of fieldValue) {
         if (!isMap(item)) {
           out.push(`  - ${emitScalar(item)}`);
           continue;
@@ -302,13 +302,13 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
         out.push(`  - ${firstKey}: ${emitScalar(firstValue)}`);
         for (const [k, value] of rest) out.push(`    ${k}: ${emitScalar(value)}`);
       }
-    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+    } else if (fieldValue && typeof fieldValue === 'object' && !Array.isArray(fieldValue)) {
       out.push(`${key}:`);
-      for (const [k, value] of Object.entries(v)) out.push(`  ${k}: ${emitScalar(value)}`);
-    } else if (typeof v === 'string' && v.includes('\n') && !v.includes('\r') && !v.split('\n').some((l: string) => l !== '' && l.trim() === '')) {
-      out.push(...emitBlock(key, v));
+      for (const [k, value] of Object.entries(fieldValue)) out.push(`  ${k}: ${emitScalar(value)}`);
+    } else if (typeof fieldValue === 'string' && fieldValue.includes('\n') && !fieldValue.includes('\r') && !fieldValue.split('\n').some((l: string) => l !== '' && l.trim() === '')) {
+      out.push(...emitBlock(key, fieldValue));
     } else {
-      out.push(`${key}: ${emitScalar(v)}`);
+      out.push(`${key}: ${emitScalar(fieldValue)}`);
     }
   }
   out.push('---');
