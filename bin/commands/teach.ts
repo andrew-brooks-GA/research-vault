@@ -48,9 +48,9 @@ const WORKSPACE_TEXT_MAX = 4096;
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
-const out = (s: string) => process.stdout.write(s + '\n');
+const out = (text: string) => process.stdout.write(text + '\n');
 // Preserve the original spacing of an already visible problem.
-const screenProblem = (s: string) => escapePathControls(s) === s ? s : screenText(s, WORKSPACE_TEXT_MAX);
+const screenProblem = (problem: string) => escapePathControls(problem) === problem ? problem : screenText(problem, WORKSPACE_TEXT_MAX);
 
 // The positional path, else the cwd; either must hold MISSION.md, else null (usage).
 function workspace(pos: string | undefined, checkMission: boolean = false): string | null {
@@ -60,9 +60,9 @@ function workspace(pos: string | undefined, checkMission: boolean = false): stri
 }
 
 function parseAnswers(list: string): number[] {
-  return list.split(',').map((s: string) => {
-    if (!/^\s*-?\d+\s*$/.test(s)) throw new Error(`answers must be a comma list of integers: ${list}`);
-    return Number(s);
+  return list.split(',').map((answer: string) => {
+    if (!/^\s*-?\d+\s*$/.test(answer)) throw new Error(`answers must be a comma list of integers: ${list}`);
+    return Number(answer);
   });
 }
 
@@ -75,9 +75,9 @@ function readResults(file: string): string | null {
     const bytes = Buffer.alloc(RESULTS_MAX + 1);
     let length = 0;
     while (length < bytes.length) {
-      const n = readSync(fd, bytes, length, bytes.length - length, null);
-      if (n === 0) break;
-      length += n;
+      const bytesRead = readSync(fd, bytes, length, bytes.length - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
     }
     return length > RESULTS_MAX ? null : bytes.toString('utf8', 0, length);
   } finally { closeSync(fd); }
@@ -105,7 +105,7 @@ function lint(ws: string, args: Args, now: Date) {
   if (args.fix) {
     const dir = join(ws, 'learning-records');
     assertInsideWorkspaceFolder(ws, dir);
-    const files = existsSync(dir) ? readdirSync(dir).filter((f: string) => f.endsWith('.md')) : [];
+    const files = existsSync(dir) ? readdirSync(dir).filter((filename: string) => filename.endsWith('.md')) : [];
     out(`fixed ${fixRecordFrontmatters(ws, files)} record(s)`);
   }
   if (!existsSync(vaultPath)) {
@@ -118,22 +118,22 @@ function lint(ws: string, args: Args, now: Date) {
     schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now,
     lab: labRules(loadProjectConfig(ws, { schema })?.config.lab),
   });
-  const violations = findings.filter((f: Finding) => !f.warning);
+  const violations = findings.filter((finding: Finding) => !finding.warning);
   if (violations.length === 0) out('lint: clean');
-  else for (const v of violations) out(`${v.code}  ${screenName(v.file)}: ${screenText(v.message, WORKSPACE_TEXT_MAX)}`);
-  for (const w of findings.filter((f: Finding) => f.warning)) out(`warning ${w.code}  ${screenName(w.file)}: ${screenText(w.message, WORKSPACE_TEXT_MAX)}`);
+  else for (const violation of violations) out(`${violation.code}  ${screenName(violation.file)}: ${screenText(violation.message, WORKSPACE_TEXT_MAX)}`);
+  for (const warning of findings.filter((finding: Finding) => finding.warning)) out(`warning ${warning.code}  ${screenName(warning.file)}: ${screenText(warning.message, WORKSPACE_TEXT_MAX)}`);
   // Spec 39: numbers, not findings; the exit code is unchanged.
-  if (args.prose) for (const r of proseMetrics(ws)) out(`prose ${screenName(r.file)} ${screenText(r.block)}: ${r.paragraphs} paragraphs, ${r.sentences} sentences, avg ${r.avg} words, longest ${r.longest}`);
+  if (args.prose) for (const metric of proseMetrics(ws)) out(`prose ${screenName(metric.file)} ${screenText(metric.block)}: ${metric.paragraphs} paragraphs, ${metric.sentences} sentences, avg ${metric.avg} words, longest ${metric.longest}`);
   return violations.length ? EXIT_FAIL : EXIT_OK;
 }
 
 // Spec 17 D1: one `fringe:` line per PATH.md line whose prerequisites are all built (the first is the
 // default) and one `inner:` line per built non-review line nothing depends on yet, most recent first.
-const pathLineText = (l: PathLine) => `${l.n}. ${screenText(l.title, WORKSPACE_TEXT_MAX)}` +
-  (l.terms.length ? ` | terms: ${l.terms.map((v: string) => screenText(v)).join(', ')}` : '') +
-  (l.tool ? ` | tool: ${screenText(l.tool)}` : '') +
-  (l.after.length ? ` | after: ${l.after.map((v: string) => screenText(v)).join(', ')}` : '') +
-  (l.lesson ? ` | lesson: ${screenText(l.lesson)}` : '');
+const pathLineText = (line: PathLine) => `${line.n}. ${screenText(line.title, WORKSPACE_TEXT_MAX)}` +
+  (line.terms.length ? ` | terms: ${line.terms.map((term: string) => screenText(term)).join(', ')}` : '') +
+  (line.tool ? ` | tool: ${screenText(line.tool)}` : '') +
+  (line.after.length ? ` | after: ${line.after.map((prerequisite: string) => screenText(prerequisite)).join(', ')}` : '') +
+  (line.lesson ? ` | lesson: ${screenText(line.lesson)}` : '');
 
 // Issue 66: after `fringe: complete`, the README's state: missing (no regular file), ok (a PASS or MERIT for its
 // current content, by gate status's own rule and ledger) or ungated (none, or no ledger resolves).
@@ -161,7 +161,7 @@ function exportCopy(ws: string, args: Args, now: Date) {
   if (!existsSync(vaultPath)) return refuse(`no vault at ${displayPath(vaultPath)}`);
   if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return refuse(`--out ${shownDir} is a symlink`);
   if (mayBeInside(vaultPath, dir)) return refuse(`--out ${shownDir} is inside the vault`);
-  for (const d of ['lessons', 'reference', 'assets', 'brand']) if (mayBeInside(join(ws, d), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${d}/`);
+  for (const folder of ['lessons', 'reference', 'assets', 'brand']) if (mayBeInside(join(ws, folder), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${folder}/`);
   const st = statSync(dir, { throwIfNoEntry: false });
   if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${shownDir} exists and is not an empty directory`);
   const exported: ExportResult = exportWorkspace(ws, { vaultPath, entries: buildManifest(vaultPath, now).entries, skipUngated: args['skip-ungated'] === true, now });
@@ -170,8 +170,8 @@ function exportCopy(ws: string, args: Args, now: Date) {
     if (exported.error) process.stderr.write(exported.error + '\n');
     return exported.code;
   }
-  try { writeExport(dir, exported.files); } catch (e) {
-    return refuse(`cannot write under ${shownDir} (${readError(e)}); removed what this run wrote`);
+  try { writeExport(dir, exported.files); } catch (caught) {
+    return refuse(`cannot write under ${shownDir} (${readError(caught)}); removed what this run wrote`);
   }
   out(`wrote ${exported.files.size} files to ${shownDir}`);
   return EXIT_OK;
@@ -182,15 +182,15 @@ function exportCopy(ws: string, args: Args, now: Date) {
 // replay's <pre>. Exit 2 on usage, or a file that cannot be read or is no asciicast (no parser message: it may quote the file).
 function cast(sub: string | undefined, file: string | undefined, args: Args) {
   const needles = args.needle ?? [];
-  if ((sub !== 'check' && sub !== 'transcript') || !file || !needles.every((n: unknown): n is string => typeof n === 'string' && n.length > 0)) return usage();
+  if ((sub !== 'check' && sub !== 'transcript') || !file || !needles.every((needle: unknown): needle is string => typeof needle === 'string' && needle.length > 0)) return usage();
   try {
     const text = readFileSync(file, 'utf8');
     if (sub === 'transcript') { process.stdout.write(escapeHtml(castTranscript(text))); return EXIT_OK; }
     const hits = scanCast(text, needles);
-    out(hits.length ? hits.map((h: ReturnType<typeof scanCast>[number]) => `secret ${displayPath(file)}: ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}`).join('\n') : 'cast: clean');
+    out(hits.length ? hits.map((hit: ReturnType<typeof scanCast>[number]) => `secret ${displayPath(file)}: ${hit.kind} at ${hit.at === 'header' ? 'the header' : `event ${hit.at}`}`).join('\n') : 'cast: clean');
     return hits.length ? EXIT_FAIL : EXIT_OK;
-  } catch (e) {
-    const code = errorCode(e) ?? (isRecord(e) ? e.code : undefined);
+  } catch (caught) {
+    const code = errorCode(caught) ?? (isRecord(caught) ? caught.code : undefined);
     process.stderr.write(`teach cast: ${displayPath(file)}: ${code ? `cannot read (${code})` : 'not an asciicast v2 or v3 file'}\n`);
     return EXIT_ERROR;
   }
@@ -200,10 +200,10 @@ function pathLines(ws: string, args: Args) {
   const path = readPath(ws);
   if (path === null) return ['fringe: none (write PATH.md)'];
   const { fringe, inner } = pathFringe(path);
-  const head = path.every((l: PathLine) => l.lesson) ? ['fringe: complete', readmeLine(ws, args)]
-    : fringe.length ? fringe.map((l: PathLine) => `fringe: ${pathLineText(l)}`)
+  const head = path.every((line: PathLine) => line.lesson) ? ['fringe: complete', readmeLine(ws, args)]
+    : fringe.length ? fringe.map((line: PathLine) => `fringe: ${pathLineText(line)}`)
       : ['fringe: none (every untaken line waits on an untaken or unknown line; run teach lint)'];
-  return [...head, ...(inner.length ? inner.map((l: PathLine) => `inner: ${pathLineText(l)}`) : ['inner: none'])];
+  return [...head, ...(inner.length ? inner.map((line: PathLine) => `inner: ${pathLineText(line)}`) : ['inner: none'])];
 }
 
 function next(ws: string, args: Args, now: Date) {
@@ -212,24 +212,24 @@ function next(ws: string, args: Args, now: Date) {
     process.stderr.write('teach next: MISSION.md has no "Success looks like" section\n');
     return EXIT_ERROR;
   }
-  const active = idx.records.filter((r: IndexedRecord) => r.status === 'active');
+  const active = idx.records.filter((record: IndexedRecord) => record.status === 'active');
   const run: RunResult = readRun(ws);
-  const ids = (rows: readonly Pick<IndexedRecord, 'id'>[]) => (rows.length > 1 || rows[0]?.id) ? rows.map((r: Pick<IndexedRecord, 'id'>) => screenText(r.id)).join(', ') : 'none';
+  const ids = (rows: readonly Pick<IndexedRecord, 'id'>[]) => (rows.length > 1 || rows[0]?.id) ? rows.map((row: Pick<IndexedRecord, 'id'>) => screenText(row.id)).join(', ') : 'none';
   // Issue 79 D6: a task attempt reads ok, failed or answered, never a score.
-  const last = (a: IndexedRecord['lastAttempt']) => (a ? `${a.kind === 'answered' ? 'answered' : a.kind === 'task' ? (a.wrongHere ? 'failed' : 'ok') : `${a.score}/${screenText(a.total)}`} on ${screenText(a.date)}` : 'none');
+  const last = (attempt: IndexedRecord['lastAttempt']) => (attempt ? `${attempt.kind === 'answered' ? 'answered' : attempt.kind === 'task' ? (attempt.wrongHere ? 'failed' : 'ok') : `${attempt.score}/${screenText(attempt.total)}`} on ${screenText(attempt.date)}` : 'none');
   out([
-    ...idx.criteria.map((c: string, i: number) => `${i + 1}. ${screenText(c, WORKSPACE_TEXT_MAX)}`),
+    ...idx.criteria.map((criterion: string, i: number) => `${i + 1}. ${screenText(criterion, WORKSPACE_TEXT_MAX)}`),
     '',
     '| id | kind | date | lesson | last attempt |',
     '|---|---|---|---|---|',
-    ...active.map((r: IndexedRecord) => `| ${screenText(r.id)} | ${screenText(r.kind)} | ${screenText(r.date)} | ${screenText(r.lesson ?? '')} | ${last(r.lastAttempt)} |`),
+    ...active.map((record: IndexedRecord) => `| ${screenText(record.id)} | ${screenText(record.kind)} | ${screenText(record.date)} | ${screenText(record.lesson ?? '')} | ${last(record.lastAttempt)} |`),
     '',
     // Issue 79 D1, D2: review-due only with reminders; the preferences the skill reads, and those to ask for.
-    ...(idx.prefs.reminders ? [`review-due: ${ids(active.filter((r: IndexedRecord) => r.reviewDue))}`] : []),
-    `review-failed: ${ids(active.filter((r: IndexedRecord) => r.reviewFailed))}`,
-    `answered: ${ids(active.filter((r: IndexedRecord) => r.answered))}`,
+    ...(idx.prefs.reminders ? [`review-due: ${ids(active.filter((record: IndexedRecord) => record.reviewDue))}`] : []),
+    `review-failed: ${ids(active.filter((record: IndexedRecord) => record.reviewFailed))}`,
+    `answered: ${ids(active.filter((record: IndexedRecord) => record.answered))}`,
     // Issue 79 D8: the latest run's grade, derived from its attempts, and the open run.
-    ...certificationRuns(idx.attempts).slice(-1).map((g: ReturnType<typeof certificationRuns>[number]) => `certification: ${screenText(g.id)} ${g.ok} of ${g.total} (${g.tasks.map((t: typeof g.tasks[number]) => `${screenText(tryTextValue(t.lesson)?.slice(0, LESSON_NUMBER_DIGITS) ?? t.lesson)} ${t.ok} of ${t.total}`).join(', ')})`),
+    ...certificationRuns(idx.attempts).slice(-1).map((grade: ReturnType<typeof certificationRuns>[number]) => `certification: ${screenText(grade.id)} ${grade.ok} of ${grade.total} (${grade.tasks.map((taskGrade: typeof grade.tasks[number]) => `${screenText(tryTextValue(taskGrade.lesson)?.slice(0, LESSON_NUMBER_DIGITS) ?? taskGrade.lesson)} ${taskGrade.ok} of ${taskGrade.total}`).join(', ')})`),
     ...(run.state ? [openLine(run.state, now)] : run.problem ? [`certification: ${run.problem}`] : []),
     `preferences: hints ${idx.prefs.hints}, path reviews ${idx.prefs.pathReviews ? 'yes' : 'no'}, reminders ${
       idx.prefs.reminders ? `every ${idx.prefs.reminders} day${idx.prefs.reminders === 1 ? '' : 's'}` : 'none'}`,
@@ -254,20 +254,20 @@ const checkWithAnnouncement = (ws: string, lessonNumber: string, env?: NodeJS.Pr
   signals: process,
 });
 async function check(words: readonly string[], args: Args, schema: TeachSchema): Promise<number> {
-  const nums = words.filter((w: string) => /^\d{1,4}$/.test(w));
-  const other = words.filter((w: string) => !/^\d{1,4}$/.test(w));
-  const flags = Object.keys(args).filter((k: string) => k !== '_');
-  const mode = Object.entries({ start: args.start, certify: args.certify, cancel: args.cancel }).filter(([, v]: [string, Args[string]]) => v === true).map(([k]: [string, Args[string]]) => k);
+  const nums = words.filter((word: string) => /^\d{1,4}$/.test(word));
+  const other = words.filter((word: string) => !/^\d{1,4}$/.test(word));
+  const flags = Object.keys(args).filter((flag: string) => flag !== '_');
+  const mode = Object.entries({ start: args.start, certify: args.certify, cancel: args.cancel }).filter(([, enabled]: [string, Args[string]]) => enabled === true).map(([flag]: [string, Args[string]]) => flag);
   if (mode.length > 1 || other.length > 1) return usage();
   if (mode[0] === 'certify' || mode[0] === 'cancel' ? nums.length || flags.length !== 1
-    : mode[0] === 'start' ? !nums.length || flags.some((k: string) => k !== 'start' && !RUN_ONLY.includes(k))
-      : nums.length !== 1 || flags.some((k: string) => RUN_ONLY.includes(k))) return usage();
+    : mode[0] === 'start' ? !nums.length || flags.some((flag: string) => flag !== 'start' && !RUN_ONLY.includes(flag))
+      : nums.length !== 1 || flags.some((flag: string) => RUN_ONLY.includes(flag))) return usage();
   const ws = workspace(other[0]);
   if (!ws) return usage();
   // Certification dates its run id and measures when setup or checking has finished.
-  const io = { now: () => new Date(), out, err: (s: string) => process.stderr.write(s + '\n'), signals: process };
+  const io = { now: () => new Date(), out, err: (message: string) => process.stderr.write(message + '\n'), signals: process };
   // A flag given with no value is '', which startRun refuses as out of range.
-  const given = (k: 'minutes' | 'pass', v: string | undefined) => (k in args ? v ?? '' : null);
+  const given = (flag: 'minutes' | 'pass', flagValue: string | undefined) => (flag in args ? flagValue ?? '' : null);
   if (mode[0] === 'start') return startRun(ws, nums, { minutes: given('minutes', textFlag(args, 'minutes')), pass: given('pass', textFlag(args, 'pass')), hints: args['no-hints'] !== true }, io);
   if (mode[0] === 'certify') return endRun(ws, schema, { ...io, checker: checkWithAnnouncement });
   if (mode[0] === 'cancel') return cancelRun(ws, io);
@@ -278,9 +278,9 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${lessonNumber}/ folder`);
   let lesson = null;
   if (args['dry-run'] !== true) {
-    const l = taskLesson(ws, lessonNumber);
-    if (l.problem !== undefined) return refuse(l.problem);
-    lesson = l.lesson;
+    const lookup = taskLesson(ws, lessonNumber);
+    if (lookup.problem !== undefined) return refuse(lookup.problem);
+    lesson = lookup.lesson;
   }
   const open: RunResult = readRun(ws);
   if (open.problem) return refuse(open.problem);
@@ -296,7 +296,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
     const prev = previousTaskAttempt(ws, lesson);
     const lists: ('passed' | 'failed' | 'unreached')[] = ['passed', 'failed', 'unreached'];
     // Date the attempt after the checker has finished.
-    if (!prev || lists.some((k: typeof lists[number]) => JSON.stringify(task[k]) !== JSON.stringify(prev[k]))) writeAttempt(ws, { lesson, task, now: new Date() }, schema);
+    if (!prev || lists.some((listKey: typeof lists[number]) => JSON.stringify(task[listKey]) !== JSON.stringify(prev[listKey]))) writeAttempt(ws, { lesson, task, now: new Date() }, schema);
   }
   const held = run?.hints === false;
   const hints = !held && (args.hints === true || missionPrefs(ws).hints === 'always');
@@ -323,27 +323,27 @@ function candidates(ws: string, args: Args, now: Date) {
   }
   const idx = teachIndex(ws, { now });
   const manifest = buildManifest(vaultPath, now);
-  const byId = new Map(manifest.entries.map((e: typeof manifest.entries[number]) => [e.id, e]));
+  const byId = new Map(manifest.entries.map((manifestEntry: typeof manifest.entries[number]) => [manifestEntry.id, manifestEntry]));
   const entryPaths = new Set(walkEntries(vaultPath));
   const folderByType = new Map(Object.entries(TYPE_FOLDER));
   const readBody = (id: string) => {
     const type = byId.get(id)?.type; // a string from the entry: `constructor` names no folder (S-13)
     const folder = folderByType.get(String(type)) ?? '';
-    const p = join(vaultPath, folder, `${id}.md`);
-    return entryPaths.has(p) && existsSync(p) ? readFileSync(p, 'utf8') : '';
+    const entryPath = join(vaultPath, folder, `${id}.md`);
+    return entryPaths.has(entryPath) && existsSync(entryPath) ? readFileSync(entryPath, 'utf8') : '';
   };
   const matches = pathCandidates({
     lines: readPath(ws) ?? [], floor: missionFloor(ws), topics, manifest, readBody, aliases: schema.taxonomy.topic_aliases,
-    cites: [...idx.lessons.flatMap((l: typeof idx.lessons[number]) => l.cites), ...idx.reference.flatMap((d: typeof idx.reference[number]) => d.cites)],
+    cites: [...idx.lessons.flatMap((lesson: typeof idx.lessons[number]) => lesson.cites), ...idx.reference.flatMap((document: typeof idx.reference[number]) => document.cites)],
   });
   // Each value from an entry passes screenText (S-11): one line each, no hidden characters.
-  const entry = (c: Candidate, reasons: Candidate['reasons'] | null = c.reasons) => `  ${screenText(c.id)} [${screenText(c.type)}] ${screenText(c.title)}${reasons?.length ? ` | ${reasons.join(', ')}` : ''} | ${c.queries.map((q: string) => screenText(q)).join('; ')}`;
-  const lessons = idx.lessons.filter((l: typeof idx.lessons[number]) => l.cites.length).map((l: typeof idx.lessons[number]) => l.number);
-  const lines = [`candidates for ${displayPath(ws)} | topics: ${matches.poolTopics.map(([t, n]: Candidates['poolTopics'][number]) => `${screenText(t)} ${n}`).join(', ')} | pool ${matches.pool} | cited ${matches.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
+  const entry = (candidate: Candidate, reasons: Candidate['reasons'] | null = candidate.reasons) => `  ${screenText(candidate.id)} [${screenText(candidate.type)}] ${screenText(candidate.title)}${reasons?.length ? ` | ${reasons.join(', ')}` : ''} | ${candidate.queries.map((query: string) => screenText(query)).join('; ')}`;
+  const lessons = idx.lessons.filter((lesson: typeof idx.lessons[number]) => lesson.cites.length).map((lesson: typeof idx.lessons[number]) => lesson.number);
+  const lines = [`candidates for ${displayPath(ws)} | topics: ${matches.poolTopics.map(([poolTopic, topicCount]: Candidates['poolTopics'][number]) => `${screenText(poolTopic)} ${topicCount}`).join(', ')} | pool ${matches.pool} | cited ${matches.cited.length} (lessons ${lessons.join(', ') || 'none'})`];
   if (!matches.groups.length && !matches.noLine.length && !matches.uncovered.length) lines.push('candidates: none');
-  for (const g of matches.groups) lines.push(pathLineText(g.line), ...g.candidates.map((c: Candidates['groups'][number]['candidates'][number]) => entry(c)));
-  if (matches.noLine.length) lines.push('no line', ...matches.noLine.map((c: Candidates['noLine'][number]) => entry(c)));
-  for (const u of matches.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h: Candidates['uncovered'][number]['hits'][number]) => entry(h, null)) : ['  (no entry)']));
+  for (const group of matches.groups) lines.push(pathLineText(group.line), ...group.candidates.map((candidate: Candidates['groups'][number]['candidates'][number]) => entry(candidate)));
+  if (matches.noLine.length) lines.push('no line', ...matches.noLine.map((candidate: Candidates['noLine'][number]) => entry(candidate)));
+  for (const uncoveredTerm of matches.uncovered) lines.push(`term "${screenText(uncoveredTerm.term)}": no path line covers it`, ...(uncoveredTerm.hits.length ? uncoveredTerm.hits.map((hit: Candidates['uncovered'][number]['hits'][number]) => entry(hit, null)) : ['  (no entry)']));
   if (!matches.uncovered.length) lines.push('terms with no line: none');
   out(lines.join('\n'));
   return EXIT_OK;
@@ -354,24 +354,24 @@ function candidates(ws: string, args: Args, now: Date) {
 function edges(ws: string) {
   const path = readPath(ws);
   if (path === null) { out('edges: none (write PATH.md)'); return EXIT_OK; }
-  const terms = [...new Set(path.flatMap((l: PathLine) => [...l.terms, ...(l.tool ? [l.tool] : [])]))];
+  const terms = [...new Set(path.flatMap((line: PathLine) => [...line.terms, ...(line.tool ? [line.tool] : [])]))];
   const uses = new Map<number, PathUse[]>();
-  for (const l of path) {
-    const file = l.lesson ? join(ws, 'lessons', `${l.lesson}.html`) : null;
+  for (const line of path) {
+    const file = line.lesson ? join(ws, 'lessons', `${line.lesson}.html`) : null;
     if (file && existsSync(file)) {
       const html = readFileSync(file, 'utf8');
-      uses.set(l.n, [...lessonUses(html, terms).map((term: string): PathUse => ({ term, via: 'uses' })), ...[...commandTools(parseLesson(html).blocks).keys()].map((term: string): PathUse => ({ term, via: 'runs' }))]);
-    } else if (!l.lesson) {
-      const slug = topicSlug(l.title);
-      uses.set(l.n, terms.filter((t: string) => slug.includes(topicSlug(t))).map((term: string) => ({ term, via: 'names' })));
+      uses.set(line.n, [...lessonUses(html, terms).map((term: string): PathUse => ({ term, via: 'uses' })), ...[...commandTools(parseLesson(html).blocks).keys()].map((term: string): PathUse => ({ term, via: 'runs' }))]);
+    } else if (!line.lesson) {
+      const slug = topicSlug(line.title);
+      uses.set(line.n, terms.filter((term: string) => slug.includes(topicSlug(term))).map((term: string) => ({ term, via: 'names' })));
     }
   }
   const groups = pathEdges({ lines: path, uses });
-  const proposalCount = groups.reduce((s: number, g: typeof groups[number]) => s + g.proposals.length, 0);
+  const proposalCount = groups.reduce((total: number, group: typeof groups[number]) => total + group.proposals.length, 0);
   const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lessonNumberOf(lesson))] : []);
   const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${proposalCount}`];
   if (!proposalCount) lines.push('edges: none');
-  for (const g of groups) lines.push(pathLineText(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
+  for (const group of groups) lines.push(pathLineText(group.line), ...group.proposals.map((proposal: typeof group.proposals[number]) => `  after: ${proposal.after} | ${screenText(group.line.lesson ?? 'title')} ${proposal.via} "${screenText(proposal.term)}" | line ${proposal.after} ${proposal.by.tool === proposal.term ? 'teaches' : 'introduces'} it (${screenText(proposal.by.lesson ?? 'untaken')})`));
   out(lines.join('\n'));
   return EXIT_OK;
 }
@@ -414,7 +414,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
       const file = join(ws, path);
       return isInsideWorkspaceFolder(ws, dirname(file), file) ? [[path.slice(1), readFileSync(file, 'utf8')]] : [];
     });
-    for (const [p, name] of secretHits(pages, manifest, process.env)) process.stderr.write(`warning: ${screenName(p)} holds the value of ${name}\n`);
+    for (const [pagePath, name] of secretHits(pages, manifest, process.env)) process.stderr.write(`warning: ${screenName(pagePath)} holds the value of ${name}\n`);
   }
   if (terminal && !ptyAvailable('python3')) {
     process.stderr.write('teach serve: --terminal needs python3 with its pty module\n');
@@ -433,11 +433,11 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
       checkState();
     }
     writeFileSync(file, state, { flag: 'wx' });
-  } catch (e) {
+  } catch (caught) {
     server.close();
-    const code = errorCode(e);
+    const code = errorCode(caught);
     if (code === VAULT_PATH_OUTSIDE || code === 'EEXIST') return refuseState();
-    throw e;
+    throw caught;
   }
   process.on('exit', () => {
     // Check the directory holding the name. Unlink the name even if it has become a link.
@@ -517,7 +517,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const answers = textFlag(args, 'answers');
     const result = textFlag(args, 'result');
     const answered = textFlag(args, 'answered');
-    if (!ws || !lesson || [answers, result, answered].filter((x: string | undefined) => x !== undefined).length !== 1) return usage(); // exactly one of --answers, --result, --answered
+    if (!ws || !lesson || [answers, result, answered].filter((optionValue: string | undefined) => optionValue !== undefined).length !== 1) return usage(); // exactly one of --answers, --result, --answered
     // Issue 79 D5, D7: --answered <ids> (or all) records the answer to those requirements of the lesson's task.
     let task;
     if (answered !== undefined) {
@@ -525,8 +525,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const { requirements, problems } = readRequirements(ws, lessonNumberOf(lesson));
       const [problem] = problems;
       if (problem !== undefined) { process.stderr.write(`teach attempt add: ${screenProblem(problem)}\n`); return EXIT_ERROR; }
-      if (!requirements.every((r: unknown): r is AnsweredRequirement => isRecord(r) && typeof r.id === 'string' && Array.isArray(r.records) &&
-        r.records.every((id: unknown) => typeof id === 'string'))) throw new Error('run: expected validated task requirements');
+      if (!requirements.every((requirement: unknown): requirement is AnsweredRequirement => isRecord(requirement) && typeof requirement.id === 'string' && Array.isArray(requirement.records) &&
+        requirement.records.every((id: unknown) => typeof id === 'string'))) throw new Error('run: expected validated task requirements');
       task = answeredAttempt(requirements, csvList(answered));
     }
     const attempt = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now }, teachSchema);
@@ -541,8 +541,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     let text;
     try {
       text = readResults(file);
-    } catch (e) {
-      process.stderr.write(`teach attempt import: cannot read ${displayPath(file)} (${readError(e)})\n`);
+    } catch (caught) {
+      process.stderr.write(`teach attempt import: cannot read ${displayPath(file)} (${readError(caught)})\n`);
       return EXIT_ERROR;
     }
     if (text === null) {
@@ -554,7 +554,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return code;
   }
   if (verb === 'cast') return cast(sub, rest[0], args);
-  if (verb === 'check') return check([sub, ...rest].filter((w: string | undefined) => w !== undefined), args, teachSchema);
+  if (verb === 'check') return check([sub, ...rest].filter((word: string | undefined) => word !== undefined), args, teachSchema);
   if (verb === 'export') {
     const ws = workspace(sub, true);
     if (!ws) return usage();
@@ -567,7 +567,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     let titles = {};
     try {
       const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
-      if (existsSync(vaultPath)) titles = Object.fromEntries(buildManifest(vaultPath, now).entries.map((e: ReturnType<typeof buildManifest>['entries'][number]) => [e.id, e.title ?? e.id]));
+      if (existsSync(vaultPath)) titles = Object.fromEntries(buildManifest(vaultPath, now).entries.map((entry: ReturnType<typeof buildManifest>['entries'][number]) => [entry.id, entry.title ?? entry.id]));
     } catch (err) {
       if (errorCode(err) === OUTSIDE_PROJECT_VAULT) throw err;
       // Serve without titles when the vault cannot otherwise be read.

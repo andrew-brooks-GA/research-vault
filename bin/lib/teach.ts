@@ -193,19 +193,19 @@ export const STORED_DERIVED: TeachSchema['derived_forbidden'] = TEACH_SCHEMA.der
 export const TEACH_CONTROLLED_FIELDS: Record<ControlledField, ControlledField> = { status: 'status', kind: 'kind', type: 'type' };
 export const ENUM_CODES: Record<ControlledField, string> & Partial<Record<string, string>> = { status: 'ENUM_STATUS', kind: 'ENUM_KIND', type: 'ENUM_TYPE' };
 
-const empty = (v: unknown) => v === undefined || v === null || v === '';
+const empty = (value: unknown) => value === undefined || value === null || value === '';
 const order = (schema: TeachSchema, type: string) => {
   const fields = Object.hasOwn(schema.by_type, type) ? schema.by_type[type] : [];
   if (fields === undefined) throw new Error('order: expected an own field list');
   return [...schema.common, ...fields];
 };
-const mdFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : []);
+const mdFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((filename) => filename.endsWith('.md')).sort() : []);
 
 function listedPages(ws: string, dir: string, nameMatches: (name: string) => boolean) {
   if (!isInsideWorkspaceFolder(ws, dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return readdirSync(dir).sort().filter((f) => {
-    if (!nameMatches(f)) return false;
-    const file = join(dir, f);
+  return readdirSync(dir).sort().filter((filename) => {
+    if (!nameMatches(filename)) return false;
+    const file = join(dir, filename);
     return isInside(dir, file) && statSync(file, { throwIfNoEntry: false })?.isFile();
   });
 }
@@ -222,13 +222,13 @@ export function validateEntry(data: Frontmatter, schema: TeachSchema & { require
   const type = typeof data.type === 'symbol' ? data.type : `${data.type}`;
   const required = Object.hasOwn(schema.required_by_type, type) ? schema.required_by_type[type] : ['type'];
   if (required === undefined) throw new Error('validateEntry: expected an own required field list');
-  for (const f of required) {
-    if (empty(data[f])) findings.push({ code: 'MISSING_REQUIRED', message: `missing required field: ${f}` });
+  for (const requiredField of required) {
+    if (empty(data[requiredField])) findings.push({ code: 'MISSING_REQUIRED', message: `missing required field: ${requiredField}` });
   }
   for (const [field, key] of Object.entries(TEACH_CONTROLLED_FIELDS)) {
     if (!empty(data[field]) && !isAllowedValue(schema, key, data[field])) findings.push({ code: ENUM_CODES[field], message: `unknown ${field}: ${data[field]}` });
   }
-  for (const f of schema.derived_forbidden) if (f in data) findings.push({ code: 'STORED_DERIVED', message: `stored derived field: ${f}` });
+  for (const forbiddenField of schema.derived_forbidden) if (forbiddenField in data) findings.push({ code: 'STORED_DERIVED', message: `stored derived field: ${forbiddenField}` });
   return findings;
 }
 
@@ -237,13 +237,13 @@ function assertValid(data: Frontmatter, schema: TeachSchema) {
   if (findings.length) throw new Error(findings.map(({ message }) => message).join('; '));
 }
 
-const textOf = (s: string) => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+const textOf = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
 export function lessonTitle(html: string, id: string): string {
   for (const re of [/<title[^>]*>([\s\S]*?)<\/title>/i, /<h1\b[^>]*>([\s\S]*?)<\/h1>/i]) {
-    const m = re.exec(html);
-    if (!m) continue;
-    const [, captured] = m;
+    const match = re.exec(html);
+    if (!match) continue;
+    const [, captured] = match;
     if (captured === undefined) throw new Error('lessonTitle: expected a title capture');
     const title = textOf(captured);
     if (title) return title;
@@ -254,7 +254,7 @@ export function lessonTitle(html: string, id: string): string {
 export function nextRecordId(workspaceDir: string, slug: string): string {
   const dir = join(workspaceDir, 'learning-records');
   assertInsideWorkspaceFolder(workspaceDir, dir);
-  const nums = mdFiles(dir).map((f) => /^(\d{4})-/.exec(f)).filter((m) => m !== null).map((m) => Number(m[1]));
+  const nums = mdFiles(dir).map((filename) => /^(\d{4})-/.exec(filename)).filter((match) => match !== null).map((match) => Number(match[1]));
   const next = (nums.length ? Math.max(...nums) : 0) + 1;
   return `${String(next).padStart(LESSON_NUMBER_DIGITS, '0')}-${slug}`;
 }
@@ -282,11 +282,11 @@ function assertRecordWrite(workspaceDir: string, dir: string, path: string) {
 export function supersedeRecord(workspaceDir: string, id: string, byId: string, reason: unknown, schema: TeachSchema): PathResult {
   const dir = join(workspaceDir, 'learning-records');
   assertInsideWorkspaceFolder(workspaceDir, dir);
-  for (const x of [id, byId]) {
-    if (!RECORD_ID_RE.test(String(x))) throw new Error(`no learning record: ${x}`);
-    const entry = join(dir, `${x}.md`);
+  for (const recordId of [id, byId]) {
+    if (!RECORD_ID_RE.test(String(recordId))) throw new Error(`no learning record: ${recordId}`);
+    const entry = join(dir, `${recordId}.md`);
     assertInsideWorkspaceFolder(workspaceDir, dir, entry, { regular: true });
-    if (!existsSync(entry)) throw new Error(`no learning record: ${x}`);
+    if (!existsSync(entry)) throw new Error(`no learning record: ${recordId}`);
   }
   if (id === byId) throw new Error(`a record cannot supersede itself: ${id}`);
   const path = join(dir, `${id}.md`);
@@ -319,14 +319,14 @@ const ISO_TIME_START = ISO_DAY_LENGTH + 1;
 const ISO_TIME_END = ISO_TIME_START + 'HH:mm:ss'.length;
 
 export function idTimestamp(now: Dated): string {
-  const s = now.toISOString();
-  return `${s.slice(0, ISO_DAY_LENGTH).replaceAll('-', '')}-${s.slice(ISO_TIME_START, ISO_TIME_END).replaceAll(':', '')}`;
+  const timestamp = now.toISOString();
+  return `${timestamp.slice(0, ISO_DAY_LENGTH).replaceAll('-', '')}-${timestamp.slice(ISO_TIME_START, ISO_TIME_END).replaceAll(':', '')}`;
 }
 
 export function attemptId(now: Dated, lessonNumber: string, exists: (id: string) => boolean): string {
   const base = `a-${idTimestamp(now)}-${lessonNumber}`;
   let id = base;
-  for (let n = 2; exists(id); n++) id = `${base}-${n}`;
+  for (let suffix = 2; exists(id); suffix++) id = `${base}-${suffix}`;
   return id;
 }
 
@@ -343,17 +343,17 @@ export function nextAttemptId(workspaceDir: string, lesson: string, now: Dated):
 
 // One in-range integer per quiz item: what gradeAttempt accepts, and the import's test of a changed lesson.
 const fits = (items: QuizItem[], answers: unknown): answers is (number | undefined)[] => Array.isArray(answers) && answers.length === items.length &&
-  answers.every((a: unknown, i: number) => {
+  answers.every((answer: unknown, i: number) => {
     const item = items[i];
     if (!item) throw new Error('fits: expected a quiz item for each answer');
-    return isIntegerInRange(a, 0, item.options.length - 1);
+    return isIntegerInRange(answer, 0, item.options.length - 1);
   });
 
 // grade compares with strict equality. An authored non-number cannot match a non-negative
 // answer. A missing correct value still matches a hole in a sparse answers array.
 function gradeQuiz(items: QuizItem[], answers: readonly (number | undefined)[]) {
   const keys = items.map(({ correct }) => ({ correct: typeof correct === 'number' && correct >= 0 ? correct : correct === undefined ? -1 : NaN }));
-  return grade(keys, Array.from(answers, (a) => a === undefined ? -1 : a));
+  return grade(keys, Array.from(answers, (answer) => answer === undefined ? -1 : answer));
 }
 
 // Spec 22 D3: `result` (pass|fail) records a project run in place of answers, stored as one item, 1/1 or 0/1.
@@ -392,9 +392,9 @@ export function writeAttempt(workspaceDir: string, { lesson, answers, result, ta
     try {
       assertInsideWorkspaceFolder(workspaceDir, dir, path);
       writeFileSync(path, text, { flag: 'wx' });
-    } catch (e) {
-      if (errorCode(e) === 'EEXIST') continue; // lost a race to another writer; the next id is free
-      throw e;
+    } catch (caught) {
+      if (errorCode(caught) === 'EEXIST') continue; // lost a race to another writer; the next id is free
+      throw caught;
     }
     return { id, path, score: total - wrong.length, total, wrong, result: data.result };
   }
@@ -403,9 +403,9 @@ export function writeAttempt(workspaceDir: string, { lesson, answers, result, ta
 // Spec 48 D4: `teach attempt import` of the results file quiz.js's resultsFile builds in an exported copy.
 export const RESULTS_MAX: number = MIB;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const keysAre = (o: unknown, keys: readonly string[]): o is Frontmatter => isRecord(o) &&
-  Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-const sameList = (xs: readonly unknown[], ys: unknown) => Array.isArray(ys) && ys.length === xs.length && xs.every((x, i) => x === ys[i]);
+const keysAre = (candidate: unknown, keys: readonly string[]): candidate is Frontmatter => isRecord(candidate) &&
+  Object.keys(candidate).length === keys.length && keys.every((key) => Object.hasOwn(candidate, key));
+const sameList = (xs: readonly unknown[], ys: unknown) => Array.isArray(ys) && ys.length === xs.length && xs.every((value, i) => value === ys[i]);
 // The storage key and `workspace` field of an exported copy: the workspace directory's name through slugify.
 export const workspaceKey = (workspaceDir: string): string => slugify(basename(resolve(workspaceDir)), { hashEmpty: false });
 
@@ -416,7 +416,7 @@ function attemptProblems(workspaceDir: string, attempt: unknown, now: Date, chec
   const lessonId = typeof lesson === 'string' && LESSON_ID_RE.test(lesson);
   if (!lessonId) out.push(`lesson ${show(lesson)} is not a lesson id`);
   else if (!existsSync(join(workspaceDir, 'lessons', `${lesson}.html`))) out.push(`no lesson ${show(lesson)}`);
-  const numbers = Array.isArray(answers) && answers.every((x: unknown) => isIntegerInRange(x, 0, Infinity));
+  const numbers = Array.isArray(answers) && answers.every((answer: unknown) => isIntegerInRange(answer, 0, Infinity));
   if (!numbers) out.push('answers is not an array of non-negative integers');
   const timestamp = typeof at === 'string' && ISO_RE.test(at) && !Number.isNaN(Date.parse(at)) && new Date(at).toISOString() === at;
   if (!timestamp) out.push(`at ${show(at)} is not a toISOString time`);
@@ -458,7 +458,7 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
   const list = file?.attempts;
   const checked: ImportAttempt[] = [];
   if (!Array.isArray(list) || !list.length) problems.push('file: attempts is not a non-empty array');
-  else list.forEach((a: unknown, i: number) => { for (const p of attemptProblems(workspaceDir, a, now, checked)) problems.push(`attempt ${i + 1}: ${p}`); });
+  else list.forEach((candidateAttempt: unknown, i: number) => { for (const problem of attemptProblems(workspaceDir, candidateAttempt, now, checked)) problems.push(`attempt ${i + 1}: ${problem}`); });
   if (problems.length) return { code: EXIT_FAIL, lines: problems };
   const dir = join(workspaceDir, 'attempts');
   assertInsideWorkspaceFolder(workspaceDir, dir);
@@ -476,12 +476,12 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
     planned.add(base);
     return { a: attempt };
   });
-  const lines = plan.map(({ a, line }) => {
-    if (!a) return line;
-    const r = writeAttempt(workspaceDir, { lesson: a.lesson, answers: a.answers, now: new Date(a.at) }, schema);
-    return `recorded ${r.id}: ${r.score}/${r.total}`;
+  const lines = plan.map(({ a: attempt, line }) => {
+    if (!attempt) return line;
+    const recordedAttempt = writeAttempt(workspaceDir, { lesson: attempt.lesson, answers: attempt.answers, now: new Date(attempt.at) }, schema);
+    return `recorded ${recordedAttempt.id}: ${recordedAttempt.score}/${recordedAttempt.total}`;
   });
-  return { code: plan.some((p) => p.changed) ? EXIT_FAIL : EXIT_OK, lines };
+  return { code: plan.some((decision) => decision.changed) ? EXIT_FAIL : EXIT_OK, lines };
 }
 
 // `teach lint --fix` upgrade for a legacy record: no frontmatter, or frontmatter without `type`
@@ -506,7 +506,7 @@ function recordFrontmatterFix(workspaceDir: string, file: string) {
     kind: 'understanding',
   };
   const lr = /superseded by LR-(\d{4})/i.exec(String(old.Status ?? old.status ?? '')) ?? /Status:\s*superseded by LR-(\d{4})/.exec(text);
-  const target = lr && mdFiles(dir).find((f) => f.startsWith(`${lr[1]}-`));
+  const target = lr && mdFiles(dir).find((filename) => filename.startsWith(`${lr[1]}-`));
   if (target) {
     data.status = 'superseded';
     data.superseded_by = target.slice(0, -MARKDOWN_EXT_LENGTH);
@@ -537,9 +537,9 @@ function missionCriteria(workspaceDir: string) {
   let inSection = false;
   for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+success looks like\b/i.test(line); continue; }
-    const m = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
-    if (m) {
-      const [, criterion] = m;
+    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
+    if (match) {
+      const [, criterion] = match;
       if (criterion === undefined) throw new Error('missionCriteria: expected a criterion capture');
       out.push(criterion);
     }
@@ -550,11 +550,11 @@ function missionCriteria(workspaceDir: string) {
 // Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
 // before the colon is a name in any letter case; it is read only when spelled as below (any spaces after the colon),
 // and a second bullet of one name is never read. `invalid` holds one message per bullet not read.
-const everyDays = (v: string) => { const n = Number(/^every ([1-9]\d{0,3}) days$/.exec(v)?.[1]); return n <= REMINDER_INTERVAL_MAX_DAYS ? n : undefined; };
+const everyDays = (interval: string) => { const days = Number(/^every ([1-9]\d{0,3}) days$/.exec(interval)?.[1]); return days <= REMINDER_INTERVAL_MAX_DAYS ? days : undefined; };
 const PREFS: Preference[] = [
-  ['hints', 'Hints', (v) => (v === 'always' || v === 'on request' ? v : undefined), '"Hints: always" or "Hints: on request"'],
-  ['path reviews', 'Path reviews', (v) => (v === 'yes' ? true : v === 'no' ? false : undefined), '"Path reviews: yes" or "Path reviews: no"'],
-  ['reminders', 'Reminders', (v) => (v === 'none' ? null : v === 'every 1 day' ? 1 : everyDays(v)),
+  ['hints', 'Hints', (choice) => (choice === 'always' || choice === 'on request' ? choice : undefined), '"Hints: always" or "Hints: on request"'],
+  ['path reviews', 'Path reviews', (choice) => (choice === 'yes' ? true : choice === 'no' ? false : undefined), '"Path reviews: yes" or "Path reviews: no"'],
+  ['reminders', 'Reminders', (choice) => (choice === 'none' ? null : choice === 'every 1 day' ? 1 : everyDays(choice)),
     `"Reminders: none" or "Reminders: every <N> days", N from 1 to ${REMINDER_INTERVAL_MAX_DAYS}`],
 ];
 
@@ -612,10 +612,10 @@ const ATTEMPT_SUFFIX_GROUP = 2;
 // Chronological attempt order: the base id, then the collision suffix as a number (none = 1).
 export function attemptOrder(leftId: unknown, rightId: unknown): number {
   const key = (id: unknown): [string, number] => {
-    const m = /^(.*-\d{4})(?:-(\d+))?$/.exec(`${id}`);
-    const base = m?.[1];
-    if (!m || base === undefined) throw new Error('attemptOrder: expected an id with a four-digit lesson number');
-    return [base, Number(m[ATTEMPT_SUFFIX_GROUP] ?? 1)];
+    const match = /^(.*-\d{4})(?:-(\d+))?$/.exec(`${id}`);
+    const base = match?.[1];
+    if (!match || base === undefined) throw new Error('attemptOrder: expected an id with a four-digit lesson number');
+    return [base, Number(match[ATTEMPT_SUFFIX_GROUP] ?? 1)];
   };
   const [ab, an] = key(leftId), [bb, bn] = key(rightId);
   return ab < bb ? -1 : ab > bb ? 1 : an - bn;
@@ -623,57 +623,57 @@ export function attemptOrder(leftId: unknown, rightId: unknown): number {
 
 export function previousTaskAttempt(ws: string, lesson: unknown): (StoredRow & TaskAttempt) | undefined {
   assertInsideWorkspaceFolder(ws, join(ws, 'attempts'));
-  return parsedRows(ws, 'attempts', ATTEMPT_ID_RE).filter((a): a is StoredRow & TaskAttempt => a.lesson === lesson && isTaskAttempt(a))
-    .sort((a, b) => attemptOrder(a.id, b.id)).at(-1);
+  return parsedRows(ws, 'attempts', ATTEMPT_ID_RE).filter((attempt): attempt is StoredRow & TaskAttempt => attempt.lesson === lesson && isTaskAttempt(attempt))
+    .sort((left, right) => attemptOrder(left.id, right.id)).at(-1);
 }
 
 // Issue 79 D5, D6: an attempt with a `tested` list is a task attempt, and every view prints it as this text.
-const listOf = (a: Frontmatter, k: string): unknown[] => (Array.isArray(a[k]) ? a[k] : []);
-export const isTaskAttempt = (a: Frontmatter): a is TaskAttempt => Array.isArray(a.tested);
+const listOf = (attempt: Frontmatter, key: string): unknown[] => (Array.isArray(attempt[key]) ? attempt[key] : []);
+export const isTaskAttempt = (attempt: Frontmatter): attempt is TaskAttempt => Array.isArray(attempt.tested);
 export function taskSummary(attempt: Frontmatter): string {
   if (Array.isArray(attempt.answered)) return `answered ${attempt.answered.join(', ')}`;
   const passed = listOf(attempt, 'passed'), failed = listOf(attempt, 'failed'), unreached = listOf(attempt, 'unreached');
   if (attempt.certification) return `certification ${passed.length} of ${passed.length + failed.length + unreached.length}`;
   const lists: [string, unknown[]][] = [['ok', passed], ['failed', failed], ['not reached', unreached]];
-  return lists.filter(([, l]) => l.length).map(([w, l]) => `${w} ${l.join(', ')}`).join('; ');
+  return lists.filter(([, ids]) => ids.length).map(([label, ids]) => `${label} ${ids.join(', ')}`).join('; ');
 }
 
 // Issue 79 D8: the grade of each certification run, derived and never stored, from attempts in chronological order:
 // the last attempt of each lesson with the run id; `ok` counts passed ids, `total` the three lists. Oldest run first.
 export function certificationRuns(attempts: readonly Frontmatter[]): CertificationRun[] {
   const runs = new Map<string, Map<unknown, TaskAttempt>>();
-  for (const a of attempts) {
-    if (!isTaskAttempt(a) || typeof a.certification !== 'string') continue;
-    let lessons = runs.get(a.certification);
-    if (!lessons) runs.set(a.certification, lessons = new Map<unknown, TaskAttempt>());
-    lessons.set(a.lesson, a);
+  for (const attempt of attempts) {
+    if (!isTaskAttempt(attempt) || typeof attempt.certification !== 'string') continue;
+    let lessons = runs.get(attempt.certification);
+    if (!lessons) runs.set(attempt.certification, lessons = new Map<unknown, TaskAttempt>());
+    lessons.set(attempt.lesson, attempt);
   }
   return [...runs].map(([id, byLesson]) => {
     const last = [...byLesson.values()];
-    const tasks = last.map((a) => ({ lesson: a.lesson, ok: listOf(a, 'passed').length, total: ['passed', 'failed', 'unreached'].reduce((n, k) => n + listOf(a, k).length, 0) }));
-    return { id, date: String(last.map((a) => a.date).sort().at(-1)), ok: tasks.reduce((n, t) => n + t.ok, 0), total: tasks.reduce((n, t) => n + t.total, 0), tasks };
+    const tasks = last.map((latestAttempt) => ({ lesson: latestAttempt.lesson, ok: listOf(latestAttempt, 'passed').length, total: ['passed', 'failed', 'unreached'].reduce((taskTotal, listKey) => taskTotal + listOf(latestAttempt, listKey).length, 0) }));
+    return { id, date: String(last.map((latestAttempt) => latestAttempt.date).sort().at(-1)), ok: tasks.reduce((passed, task) => passed + task.ok, 0), total: tasks.reduce((total, task) => total + task.total, 0), tasks };
   });
 }
 
 export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   const lessonsDir = join(workspaceDir, 'lessons');
-  const lessons = listedPages(workspaceDir, lessonsDir, (f) => f.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(f)))
-    .map((f): IndexedLesson => {
-      const id = lessonIdOf(f);
-      const html = readFileSync(join(lessonsDir, f), 'utf8');
+  const lessons = listedPages(workspaceDir, lessonsDir, (lessonFilename) => lessonFilename.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(lessonFilename)))
+    .map((lessonFilename): IndexedLesson => {
+      const id = lessonIdOf(lessonFilename);
+      const html = readFileSync(join(lessonsDir, lessonFilename), 'utf8');
       let records: unknown[] = [];
       try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
       return { id, number: lessonNumberOf(id), class: id.slice(LESSON_SLUG_START).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
     });
-  const tests = new Map<string, unknown[]>(lessons.map((l) => [l.id, l.records]));
-  const attempts = parsedRows(workspaceDir, 'attempts', ATTEMPT_ID_RE).sort((a, b) => attemptOrder(a.id, b.id));
+  const tests = new Map<string, unknown[]>(lessons.map((lesson) => [lesson.id, lesson.records]));
+  const attempts = parsedRows(workspaceDir, 'attempts', ATTEMPT_ID_RE).sort((left, right) => attemptOrder(left.id, right.id));
   // Lessons, record ids and kinds are strings from the workspace's files: own keys or Maps only (S-13).
   const backlinkMap = new Map<string, string[]>();
-  for (const a of attempts) for (const r of (Array.isArray(a.records) ? a.records : [])) {
-    const k = String(r);
-    let ids = backlinkMap.get(k);
-    if (!ids) backlinkMap.set(k, ids = []);
-    ids.push(a.id);
+  for (const attempt of attempts) for (const recordId of (Array.isArray(attempt.records) ? attempt.records : [])) {
+    const recordKey = String(recordId);
+    let ids = backlinkMap.get(recordKey);
+    if (!ids) backlinkMap.set(recordKey, ids = []);
+    ids.push(attempt.id);
   }
   const backlinks = Object.fromEntries(backlinkMap);
 
@@ -681,13 +681,13 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   const prefs = missionPrefs(workspaceDir);
   const cutoff = prefs.reminders ? isoDay(new Date(now.getTime() - prefs.reminders * MS_PER_DAY)) : null;
   const records = parsedRows(workspaceDir, 'learning-records').map((record): IndexedRecord => {
-    const wrongIn = (a: StoredRow) => Array.isArray(a.records) && a.records.includes(record.id);
+    const wrongIn = (attempt: StoredRow) => Array.isArray(attempt.records) && attempt.records.includes(record.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.
     const testedIn = (lesson: unknown) => {
       const key = typeof lesson === 'symbol' ? lesson : `${lesson}`;
       return typeof key === 'string' && tests.get(key)?.includes(record.id);
     };
-    const last = attempts.filter((a) => (isTaskAttempt(a) ? a.tested.includes(record.id) : wrongIn(a) || testedIn(a.lesson))).at(-1);
+    const last = attempts.filter((attempt) => (isTaskAttempt(attempt) ? attempt.tested.includes(record.id) : wrongIn(attempt) || testedIn(attempt.lesson))).at(-1);
     const wrong = last?.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
     const lastAttempt: IndexedRecord['lastAttempt'] = last
@@ -706,8 +706,8 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
     };
   });
   const refDir = join(workspaceDir, 'reference');
-  const reference = listedPages(workspaceDir, refDir, (f) => f.endsWith(HTML_EXT))
-    .map((f) => ({ slug: lessonIdOf(f), file: `reference/${f}`, cites: extractCites(readFileSync(join(refDir, f), 'utf8')) }));
+  const reference = listedPages(workspaceDir, refDir, (referenceFilename) => referenceFilename.endsWith(HTML_EXT))
+    .map((referenceFilename) => ({ slug: lessonIdOf(referenceFilename), file: `reference/${referenceFilename}`, cites: extractCites(readFileSync(join(refDir, referenceFilename), 'utf8')) }));
   return { criteria: missionCriteria(workspaceDir), prefs, lessons, reference, records, attempts, backlinks };
 }
 
@@ -719,59 +719,59 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
 // passed, failed, unreached, tested, answered: lists of ids) is left out of the attempt rows, the timeline and the count;
 // the record review state (review-failed, review-due) still reads every attempt, through teachIndex. teach lint does not
 // check these types.
-const idList = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x: unknown) => typeof x === 'string'));
-const wellFormed = (a: StoredRow): a is WellFormedAttempt => {
-  const { total, wrong } = a;
+const idList = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((id: unknown) => typeof id === 'string'));
+const wellFormed = (attempt: StoredRow): attempt is WellFormedAttempt => {
+  const { total, wrong } = attempt;
   return typeof total === 'number' && Number.isInteger(total) && total >= 0 && Array.isArray(wrong) &&
     wrong.every((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < total) &&
-    ['passed', 'failed', 'unreached', 'tested', 'answered'].every((k) => idList(a[k]));
+    ['passed', 'failed', 'unreached', 'tested', 'answered'].every((key) => idList(attempt[key]));
 };
 export function progress(workspaceDir: string, { now }: Now): Progress {
   const idx = teachIndex(workspaceDir, { now });
-  const byLesson = new Map<unknown, ScoredLesson>(idx.lessons.map((l) => [l.id, { id: l.id, title: l.title, class: l.class, attempts: [] }]));
+  const byLesson = new Map<unknown, ScoredLesson>(idx.lessons.map((lesson) => [lesson.id, { id: lesson.id, title: lesson.title, class: lesson.class, attempts: [] }]));
   const tasks = new Map<unknown, TaskLesson>();
   const shown = idx.attempts.filter(wellFormed);
-  for (const a of shown) {
-    const { total, wrong } = a;
-    let l = byLesson.get(a.lesson);
-    if (!l) byLesson.set(a.lesson, l = { id: a.lesson, title: a.lesson, class: 'lesson', attempts: [] });
-    if (isTaskAttempt(a)) {
-      let task = tasks.get(a.lesson);
-      if (!task) tasks.set(a.lesson, task = { id: l.id, title: l.title, class: l.class, kind: 'task', attempts: [] });
-      task.attempts.push({ id: a.id, date: String(a.date), summary: taskSummary(a) });
-    } else l.attempts.push({ id: a.id, date: String(a.date), score: total - wrong.length, total, wrong, ...(a.result ? { result: String(a.result) } : {}) });
+  for (const attempt of shown) {
+    const { total, wrong } = attempt;
+    let scoredLesson = byLesson.get(attempt.lesson);
+    if (!scoredLesson) byLesson.set(attempt.lesson, scoredLesson = { id: attempt.lesson, title: attempt.lesson, class: 'lesson', attempts: [] });
+    if (isTaskAttempt(attempt)) {
+      let task = tasks.get(attempt.lesson);
+      if (!task) tasks.set(attempt.lesson, task = { id: scoredLesson.id, title: scoredLesson.title, class: scoredLesson.class, kind: 'task', attempts: [] });
+      task.attempts.push({ id: attempt.id, date: String(attempt.date), summary: taskSummary(attempt) });
+    } else scoredLesson.attempts.push({ id: attempt.id, date: String(attempt.date), score: total - wrong.length, total, wrong, ...(attempt.result ? { result: String(attempt.result) } : {}) });
   }
-  const ratio = (x: ScoredAttempt) => (x.total ? x.score / x.total : 0);
-  const lessons = [...byLesson.values()].flatMap<Progress['lessons'][number]>((l) => {
-    const task = tasks.get(l.id);
+  const ratio = (scoredAttempt: ScoredAttempt) => (scoredAttempt.total ? scoredAttempt.score / scoredAttempt.total : 0);
+  const lessons = [...byLesson.values()].flatMap<Progress['lessons'][number]>((scoredLesson) => {
+    const task = tasks.get(scoredLesson.id);
     return [{
-      ...l,
-      first: l.attempts[0] ?? null,
-      latest: l.attempts.at(-1) ?? null,
-      best: l.attempts.reduce<ScoredAttempt | null>((b, a) => (b === null || ratio(a) > ratio(b) ? a : b), null),
+      ...scoredLesson,
+      first: scoredLesson.attempts[0] ?? null,
+      latest: scoredLesson.attempts.at(-1) ?? null,
+      best: scoredLesson.attempts.reduce<ScoredAttempt | null>((best, scoredAttempt) => (best === null || ratio(scoredAttempt) > ratio(best) ? scoredAttempt : best), null),
     }, ...(task ? [{ ...task, first: null, latest: task.attempts.at(-1), best: null }] : [])];
   });
   const kinds = new Map<string, number>();
-  for (const r of idx.records) if (r.status === 'active') kinds.set(String(r.kind), (kinds.get(String(r.kind)) ?? 0) + 1);
+  for (const record of idx.records) if (record.status === 'active') kinds.set(String(record.kind), (kinds.get(String(record.kind)) ?? 0) + 1);
   const byKind = Object.fromEntries(kinds);
   return {
     lessons,
     attempts: shown.length,
-    records: { active: idx.records.filter((r) => r.status === 'active').length, byKind },
-    reviewDue: idx.prefs.reminders ? idx.records.filter((r) => r.reviewDue).map((r) => r.id) : null,
-    reviewFailed: idx.records.filter((r) => r.reviewFailed).map((r) => r.id),
+    records: { active: idx.records.filter((record) => record.status === 'active').length, byKind },
+    reviewDue: idx.prefs.reminders ? idx.records.filter((record) => record.reviewDue).map((record) => record.id) : null,
+    reviewFailed: idx.records.filter((record) => record.reviewFailed).map((record) => record.id),
   };
 }
 
 // A project run shows pass or fail, a task attempt its summary (issue 79 D6); a task row's first and best are empty.
-const scoreOf = (a: ScoreView) => a.summary ?? a.result ?? `${a.score}/${a.total}`;
-const fmtScore = (a: ScoreView | null | undefined) => (a ? `${scoreOf(a)} on ${a.date}` : 'none');
-const fmtCell = (l: { kind?: 'task' | undefined }, a: ScoreView | null | undefined) => (l.kind === 'task' && !a ? '' : fmtScore(a));
+const scoreOf = (attempt: ScoreView) => attempt.summary ?? attempt.result ?? `${attempt.score}/${attempt.total}`;
+const fmtScore = (attempt: ScoreView | null | undefined) => (attempt ? `${scoreOf(attempt)} on ${attempt.date}` : 'none');
+const fmtCell = (lesson: { kind?: 'task' | undefined }, attempt: ScoreView | null | undefined) => (lesson.kind === 'task' && !attempt ? '' : fmtScore(attempt));
 // Plain frontmatter objects and lists use their string primitive in these operations.
-const storedPrimitive = (v: unknown) => v !== null && typeof v === 'object' ? `${v}` : v;
-const timelineOrder = (a: unknown, b: unknown) => {
-  const x = storedPrimitive(a), y = storedPrimitive(b);
-  return (typeof x === 'string' && typeof y === 'string' ? x < y : Number(x) < Number(y)) ? -1 : 1;
+const storedPrimitive = (value: unknown) => value !== null && typeof value === 'object' ? `${value}` : value;
+const timelineOrder = (left: unknown, right: unknown) => {
+  const leftId = storedPrimitive(left), rightId = storedPrimitive(right);
+  return (typeof leftId === 'string' && typeof rightId === 'string' ? leftId < rightId : Number(leftId) < Number(rightId)) ? -1 : 1;
 };
 const itemNumber = (i: unknown) => {
   const value = storedPrimitive(i);
@@ -780,25 +780,25 @@ const itemNumber = (i: unknown) => {
 
 // S-18: every workspace value goes through screenText, uncut, as progressHtml escapes it: none can add a line or hide text.
 export function progressText(view: ProgressView<ScoreView>): string {
-  const s = (v: unknown) => screenText(v, Infinity);
+  const showText = (value: unknown) => screenText(value, Infinity);
   const lines = ['| lesson | attempts | first | latest | best |', '|---|---|---|---|---|'];
-  for (const l of view.lessons) lines.push(`| ${s(l.id)} | ${l.attempts.length} | ${s(fmtCell(l, l.first))} | ${s(fmtCell(l, l.latest))} | ${s(fmtCell(l, l.best))} |`);
-  lines.push('', `attempts: ${view.attempts}`, `records: ${view.records.active} active (${s(Object.entries(view.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')) || 'none'})`,
-    ...(view.reviewDue ? [`review-due: ${s(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${s(view.reviewFailed.join(', ')) || 'none'}`);
+  for (const lesson of view.lessons) lines.push(`| ${showText(lesson.id)} | ${lesson.attempts.length} | ${showText(fmtCell(lesson, lesson.first))} | ${showText(fmtCell(lesson, lesson.latest))} | ${showText(fmtCell(lesson, lesson.best))} |`);
+  lines.push('', `attempts: ${view.attempts}`, `records: ${view.records.active} active (${showText(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')) || 'none'})`,
+    ...(view.reviewDue ? [`review-due: ${showText(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${showText(view.reviewFailed.join(', ')) || 'none'}`);
   return lines.join('\n') + '\n';
 }
 
 export function progressHtml(view: ProgressView<TimelineAttempt>): string {
-  const cell = (l: { kind?: 'task' | undefined }, a: ScoreView | null | undefined) => (a ? `<td><b>${escapeHtml(String(scoreOf(a)))}</b> <small>${escapeHtml(String(a.date))}</small></td>` : l.kind === 'task' ? '<td></td>' : '<td>none</td>');
-  const rows = view.lessons.map((l) => `<tr><td><a href="/lessons/${escapeHtml(String(l.id))}.html">${escapeHtml(String(l.title))}</a></td><td>${l.attempts.length}</td>${cell(l, l.first)}${cell(l, l.latest)}${cell(l, l.best)}</tr>`).join('');
-  const timeline = view.lessons.flatMap((l) => l.attempts.map((a) => ({ ...a, lesson: l.title, lid: l.id })))
-    .sort((a, b) => timelineOrder(a.id, b.id))
-    .map((a) => `<li><small>${escapeHtml(String(a.date))}</small> <a href="/lessons/${escapeHtml(String(a.lid))}.html">${escapeHtml(String(a.lesson))}</a>: <b>${escapeHtml(String(scoreOf(a)))}</b>${a.summary === undefined && a.wrong.length && !a.result ? ` <small>(missed item${a.wrong.length > 1 ? 's' : ''} ${escapeHtml(String(a.wrong.map(itemNumber).join(', ')))})</small>` : ''}</li>`).join('');
+  const cell = (lesson: { kind?: 'task' | undefined }, attempt: ScoreView | null | undefined) => (attempt ? `<td><b>${escapeHtml(String(scoreOf(attempt)))}</b> <small>${escapeHtml(String(attempt.date))}</small></td>` : lesson.kind === 'task' ? '<td></td>' : '<td>none</td>');
+  const rows = view.lessons.map((lesson) => `<tr><td><a href="/lessons/${escapeHtml(String(lesson.id))}.html">${escapeHtml(String(lesson.title))}</a></td><td>${lesson.attempts.length}</td>${cell(lesson, lesson.first)}${cell(lesson, lesson.latest)}${cell(lesson, lesson.best)}</tr>`).join('');
+  const timeline = view.lessons.flatMap((lesson) => lesson.attempts.map((attempt) => ({ ...attempt, lesson: lesson.title, lid: lesson.id })))
+    .sort((left, right) => timelineOrder(left.id, right.id))
+    .map((timelineAttempt) => `<li><small>${escapeHtml(String(timelineAttempt.date))}</small> <a href="/lessons/${escapeHtml(String(timelineAttempt.lid))}.html">${escapeHtml(String(timelineAttempt.lesson))}</a>: <b>${escapeHtml(String(scoreOf(timelineAttempt)))}</b>${timelineAttempt.summary === undefined && timelineAttempt.wrong.length && !timelineAttempt.result ? ` <small>(missed item${timelineAttempt.wrong.length > 1 ? 's' : ''} ${escapeHtml(String(timelineAttempt.wrong.map(itemNumber).join(', ')))})</small>` : ''}</li>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}<h1>Progress</h1>
 <section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>${rows}</tbody></table>
-<p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([k, n]) => `${k} ${n}`).join(', ')))})` : ''}.${view.reviewDue ? ` Review due: ${escapeHtml(String(view.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
+<p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')))})` : ''}.${view.reviewDue ? ` Review due: ${escapeHtml(String(view.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
 <section data-block="timeline"><ol class="timeline">${timeline || '<li>No attempts yet.</li>'}</ol></section>
 </body></html>
 `;
@@ -826,17 +826,17 @@ export function lessonIndex(ws: string): LessonIndex {
 function readLessonIndex(ws: string, readPage: (path: string) => string | undefined): LessonIndex {
   const path = readPath(ws);
   const read = (dir: string, isLesson: boolean) => {
-    const d = join(ws, dir);
-    return listedPages(ws, d, (f) => f.endsWith(HTML_EXT) && (!isLesson || LESSON_ID_RE.test(lessonIdOf(f))))
-      .flatMap((f) => {
-        const id = lessonIdOf(f);
-        const html = readPage(`${dir}/${f}`);
-        return html === undefined ? [] : [{ html, entry: { id, title: lessonTitle(html, id), path: `/${dir}/${f}` } }];
+    const pagesDir = join(ws, dir);
+    return listedPages(ws, pagesDir, (filename) => filename.endsWith(HTML_EXT) && (!isLesson || LESSON_ID_RE.test(lessonIdOf(filename))))
+      .flatMap((filename) => {
+        const id = lessonIdOf(filename);
+        const html = readPage(`${dir}/${filename}`);
+        return html === undefined ? [] : [{ html, entry: { id, title: lessonTitle(html, id), path: `/${dir}/${filename}` } }];
       });
   };
   const lessons = read('lessons', true).map(({ html, entry }) => {
     const shape = lessonShape(html) || null;
-    const i = path?.findIndex((l) => l.lesson === entry.id) ?? -1;
+    const i = path?.findIndex((line) => line.lesson === entry.id) ?? -1;
     if (!path || i === -1) return { ...entry, line: null, shape, project: null };
     const start = path[i];
     if (!start) throw new Error('lessonIndex: expected a matched PATH line');
@@ -852,18 +852,18 @@ function readLessonIndex(ws: string, readPage: (path: string) => string | undefi
 export function readmeDraft(ws: string): string {
   const { lessons } = lessonIndex(ws);
   const groups = new Map<string | null, LessonPage[]>();
-  for (const l of lessons) {
-    let group = groups.get(l.project);
-    if (!group) groups.set(l.project, group = []);
-    group.push(l);
+  for (const lesson of lessons) {
+    let group = groups.get(lesson.project);
+    if (!group) groups.set(lesson.project, group = []);
+    group.push(lesson);
   }
-  const map = [...groups].map(([p, ls]) => `| ${p === null ? '(no Project: line)' : screenText(p, WORKSPACE_TEXT_MAX)} | ${ls.map((l) => l.id + (lessonClass(`lessons/${l.id}.html`) === 'review' ? ' (review)' : '')).join(', ')} |  |`);
+  const map = [...groups].map(([project, ls]) => `| ${project === null ? '(no Project: line)' : screenText(project, WORKSPACE_TEXT_MAX)} | ${ls.map((lesson) => lesson.id + (lessonClass(`lessons/${lesson.id}.html`) === 'review' ? ' (review)' : '')).join(', ')} |  |`);
   const files = join(ws, 'lessons', 'files');
-  const dirs = existsSync(files) ? readdirSync(files, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
+  const dirs = existsSync(files) ? readdirSync(files, { withFileTypes: true }).filter((fileEntry) => fileEntry.isDirectory()).map((fileEntry) => fileEntry.name).sort() : [];
   let manifest: Labs = {};
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* teach lint reports it */ }
-  const naming = (id: string) => lessons.filter((l) => lessonLab(readFileSync(join(ws, 'lessons', `${l.id}.html`), 'utf8'))?.id === id).map((l) => l.id).join(', ');
-  const labs = [...dirs.map((d) => `| ${lessons.find((l) => lessonNumberOf(l.id) === lessonNumberOf(d))?.id ?? ''} | lessons/files/${screenName(d)}/ |  |  |`),
+  const naming = (id: string) => lessons.filter((lesson) => lessonLab(readFileSync(join(ws, 'lessons', `${lesson.id}.html`), 'utf8'))?.id === id).map((lesson) => lesson.id).join(', ');
+  const labs = [...dirs.map((folder) => `| ${lessons.find((lesson) => lessonNumberOf(lesson.id) === lessonNumberOf(folder))?.id ?? ''} | lessons/files/${screenName(folder)}/ |  |  |`),
     ...Object.entries(manifest).map(([id, lab]) => `| ${naming(id)} | labs/labs.json: ${id} | ${screenText(lab.cost, WORKSPACE_TEXT_MAX).replaceAll('|', '\\|')}; env: ${lab.env?.length ? lab.env.join(', ') : 'none'} |  |`)];
   return [`## ${README_SECTIONS[README_LESSON_MAP_INDEX]}`, '', '| Group | Lessons | What it builds |', '|---|---|---|', ...map, '', `## ${README_SECTIONS[README_LABS_INDEX]}`, '',
     ...(labs.length ? ["| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|', ...labs] : ['No lesson ships files under `lessons/files/`.'])].join('\n') + '\n';
@@ -893,7 +893,7 @@ function mdInline(source: string): string {
 }
 const FENCE_RE = /^\s*```/;
 const ITEM_RE = /^\s*-\s/;
-const cells = (row: string, tag: 'th' | 'td') => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => `<${tag}>${mdInline(c.trim())}</${tag}>`).join('');
+const cells = (row: string, tag: 'th' | 'td') => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => `<${tag}>${mdInline(cell.trim())}</${tag}>`).join('');
 export function markdownHtml(md: string): string {
   const lines = md.split(/\r?\n/);
   const out = [];
@@ -905,10 +905,10 @@ export function markdownHtml(md: string): string {
     if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
     para = [];
     const run = (re: RegExp) => {
-      const r = [];
-      for (let row; (row = lines[lineIndex]) !== undefined && re.test(row); lineIndex++) r.push(row);
+      const rows = [];
+      for (let row; (row = lines[lineIndex]) !== undefined && re.test(row); lineIndex++) rows.push(row);
       lineIndex--;
-      return r;
+      return rows;
     };
     if (FENCE_RE.test(line)) {
       const body = [];
@@ -920,11 +920,11 @@ export function markdownHtml(md: string): string {
       if (marks === undefined || heading === undefined) throw new Error('markdownHtml: expected heading marks and text');
       out.push(`<h${marks.length}>${mdInline(heading)}</h${marks.length}>`);
     } else if (ITEM_RE.test(line)) {
-      out.push(`<ul>${run(ITEM_RE).map((l) => `<li>${mdInline(l.replace(ITEM_RE, '').trim())}</li>`).join('')}</ul>`);
+      out.push(`<ul>${run(ITEM_RE).map((itemLine) => `<li>${mdInline(itemLine.replace(ITEM_RE, '').trim())}</li>`).join('')}</ul>`);
     } else if (table) {
       const [head, , ...rows] = run(/^\s*\|/);
       if (head === undefined) throw new Error('markdownHtml: expected a table header');
-      out.push(`<table><thead><tr>${cells(head, 'th')}</tr></thead><tbody>${rows.map((r) => `<tr>${cells(r, 'td')}</tr>`).join('')}</tbody></table>`);
+      out.push(`<table><thead><tr>${cells(head, 'th')}</tr></thead><tbody>${rows.map((row) => `<tr>${cells(row, 'td')}</tr>`).join('')}</tbody></table>`);
     }
   }
   if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
@@ -946,25 +946,25 @@ function readmeText(ws: string) {
 export function lessonRuns(lessons: readonly LessonPage[]): LessonRun[] {
   const runs: LessonRun[] = [];
   let current: LessonRun | undefined;
-  for (const l of lessons) {
-    if (!current || current.project !== l.project) runs.push(current = { project: l.project, lessons: [] });
-    current.lessons.push(l);
+  for (const lesson of lessons) {
+    if (!current || current.project !== lesson.project) runs.push(current = { project: lesson.project, lessons: [] });
+    current.lessons.push(lesson);
   }
   return runs;
 }
 // D4: with the brand's dividers, the index plus `pages`, the reading order: each run with a project after its divider
-// entry, k counted from 1 over those runs. index.lessons is untouched. Without dividers, the index itself.
+// entry, dividerNumber counted from 1 over those runs. index.lessons is untouched. Without dividers, the index itself.
 export function withDividers(index: DividedIndex, brand: Brand): DividedIndex {
   if (!brand?.dividers) return index;
-  let k = 0;
-  const pages = lessonRuns(index.lessons).flatMap<LessonPage | DividerPage>((r) => (r.project === null ? r.lessons
-    : [{ id: `divider-${++k}`, title: r.project, path: `/dividers/${k}.html` }, ...r.lessons]));
+  let dividerNumber = 0;
+  const pages = lessonRuns(index.lessons).flatMap<LessonPage | DividerPage>((run) => (run.project === null ? run.lessons
+    : [{ id: `divider-${++dividerNumber}`, title: run.project, path: `/dividers/${dividerNumber}.html` }, ...run.lessons]));
   return { ...index, pages };
 }
-const indexItem = (e: PageRow & { shape?: string | null }) => `<li><a href="${escapeHtml(e.path)}">${escapeHtml(e.title)}</a>${e.shape ? ` <span class="lesson-shape">${escapeHtml(e.shape)}</span>` : ''} <small>${escapeHtml(e.id)}</small></li>`;
+const indexItem = (entry: PageRow & { shape?: string | null }) => `<li><a href="${escapeHtml(entry.path)}">${escapeHtml(entry.title)}</a>${entry.shape ? ` <span class="lesson-shape">${escapeHtml(entry.shape)}</span>` : ''} <small>${escapeHtml(entry.id)}</small></li>`;
 // D2: divider dividerNumber's page over withDividers' index, or null when there is none: the bar, the image, the group's title, its lessons.
 export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: Brand): string | null {
-  const run = index.pages && lessonRuns(index.lessons).filter((x): x is LessonRun & { project: string } => x.project !== null)[dividerNumber - 1];
+  const run = index.pages && lessonRuns(index.lessons).filter((group): group is LessonRun & { project: string } => group.project !== null)[dividerNumber - 1];
   if (!run) return null;
   if (!brand?.dividers) throw new Error('dividerHtml: expected brand dividers for a divider page');
   const title = escapeHtml(run.project);
@@ -980,8 +980,8 @@ export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readme
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
   let dividerNumber = 0;
-  const heading = (p: string) => (index.pages ? `<h2><a href="/dividers/${++dividerNumber}.html">${escapeHtml(p)}</a></h2>` : `<h2>${escapeHtml(p)}</h2>`);
-  const lessonHtml = lessonRuns(lessons).map((r) => `${r.project ? heading(r.project) : ''}<ol class="lesson-index">${r.lessons.map(indexItem).join('')}</ol>`).join('');
+  const heading = (project: string) => (index.pages ? `<h2><a href="/dividers/${++dividerNumber}.html">${escapeHtml(project)}</a></h2>` : `<h2>${escapeHtml(project)}</h2>`);
+  const lessonHtml = lessonRuns(lessons).map((run) => `${run.project ? heading(run.project) : ''}<ol class="lesson-index">${run.lessons.map(indexItem).join('')}</ol>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}${readmeHtml}<h1>Lessons</h1>
@@ -1012,26 +1012,26 @@ export function exportPage(html: string, path: string, { key, index, brand = nul
   const name = /^lessons\/([^/]+)\.html$/.exec(path)?.[1];
   const id = name && LESSON_ID_RE.test(name) ? name : null;
   let out = withBrand(html, brand, { position: brand && lessonPosition(index, `/${path}`), year }).replace(/<script\b[^>]*quiz\.js[^>]*>/gi, (tag) => {
-    const t = tag.replace(/\s+type\s*=\s*(["'])module\1/i, '');
-    return /\sdefer\b/i.test(t) ? t : t.replace(/^<script\b/i, '<script defer');
+    const classicTag = tag.replace(/\s+type\s*=\s*(["'])module\1/i, '');
+    return /\sdefer\b/i.test(classicTag) ? classicTag : classicTag.replace(/^<script\b/i, '<script defer');
   });
-  if (/<script[^>]*quiz\.js/i.test(out)) out = out.replace(/<body\b[^>]*>/i, (m) => m + navHtml(index, id));
+  if (/<script[^>]*quiz\.js/i.test(out)) out = out.replace(/<body\b[^>]*>/i, (bodyTag) => bodyTag + navHtml(index, id));
   out = out.replace(/<body\b([^>]*)>/i, (_: string, attrs: string) =>
     `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
   if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
   const up = '../'.repeat(path.split('/').length - 1);
   return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (_m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
-    const q = dq === undefined ? "'" : '"';
+    const quote = dq === undefined ? "'" : '"';
     const href = dq ?? sq;
-    const [, p, tail] = href === undefined ? [] : /^([^?#]*)(.*)$/s.exec(href) ?? [];
-    if (p === undefined || tail === undefined) throw new Error('exportPage: expected a root-relative path and suffix');
-    return `${attr}${q}${up}${p === '' ? 'index.html' : p === 'progress' ? 'progress.html' : p}${tail}${q}`;
+    const [, targetPath, tail] = href === undefined ? [] : /^([^?#]*)(.*)$/s.exec(href) ?? [];
+    if (targetPath === undefined || tail === undefined) throw new Error('exportPage: expected a root-relative path and suffix');
+    return `${attr}${quote}${up}${targetPath === '' ? 'index.html' : targetPath === 'progress' ? 'progress.html' : targetPath}${tail}${quote}`;
   });
 }
 
 // Spec 50 D3: [n, m] for the lesson served at `path`, its place among the index's lessons and their count, else null.
 export const lessonPosition = (index: Pick<LessonIndex, 'lessons'>, path: string): [number, number] | null => {
-  const i = index.lessons.findIndex((e) => e.path === path);
+  const i = index.lessons.findIndex((lesson) => lesson.path === path);
   return i === -1 ? null : [i + 1, index.lessons.length];
 };
 
@@ -1050,13 +1050,13 @@ export function localProgressHtml(): string {
 // date its id begins with and its summary, all escaped.
 function sourcesHtml(ids: readonly string[], byId: ReadonlyMap<string, SourceEntry>) {
   const li = (id: string) => {
-    const e = byId.get(id);
-    if (!e) throw new Error('sourcesHtml: expected a cited entry');
-    const url = typeof e.source_url === 'string' ? e.source_url : '';
-    const title = escapeHtml(String(e.title ?? id));
+    const entry = byId.get(id);
+    if (!entry) throw new Error('sourcesHtml: expected a cited entry');
+    const url = typeof entry.source_url === 'string' ? entry.source_url : '';
+    const title = escapeHtml(String(entry.title ?? id));
     const date = /^\d{4}-\d{2}-\d{2}/.exec(id)?.[0];
     return `<li id="${escapeHtml(id)}">${/^https?:/i.test(url) && linkable(url) ? `<a href="${escapeHtml(url)}">${title}</a>` : title}` +
-      `${date ? ` <small>${date}</small>` : ''}${e.summary ? `: ${escapeHtml(String(e.summary))}` : ''}</li>`;
+      `${date ? ` <small>${date}</small>` : ''}${entry.summary ? `: ${escapeHtml(String(entry.summary))}` : ''}</li>`;
   };
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sources</title><link rel="stylesheet" href="/assets/lesson.css"></head>
@@ -1085,15 +1085,15 @@ function walk(ws: string, root: string, rel: string, refused: string[]): string[
   if (!isInsideWorkspaceFolder(ws, root, path)) { refused.push(rel); return []; }
   let ents;
   try { ents = readdirSync(path, { withFileTypes: true }); } catch { return []; }
-  return ents.sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((d) => {
-    if (d.name.startsWith('.')) return [];
-    const child = `${rel}/${d.name}`;
-    if (d.isDirectory()) return walk(ws, root, child, refused);
+  return ents.sort((left, right) => (left.name < right.name ? -1 : 1)).flatMap((entry) => {
+    if (entry.name.startsWith('.')) return [];
+    const child = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) return walk(ws, root, child, refused);
     if (!isInside(root, join(ws, child))) { refused.push(child); return []; }
     return [child];
   });
 }
-const urlOf = (p: string) => '/' + p.split('/').map(encodeURIComponent).join('/');
+const urlOf = (relativePath: string) => '/' + relativePath.split('/').map(encodeURIComponent).join('/');
 export function unservableLine(path: string): string {
   return `unservable ${escapePathControls(JSON.stringify(path))}`;
 }
@@ -1107,7 +1107,7 @@ function unservableExport(paths: readonly string[]): Extract<ExportResult, { cod
 }
 
 // A fixed sentence matched with any run of whitespace between its words, so a sentence wrapped in the source matches.
-const loose = (s: string) => new RegExp(escapeRegExp(s).replace(/ /g, '\\s+'), 'g');
+const loose = (sentence: string) => new RegExp(escapeRegExp(sentence).replace(/ /g, '\\s+'), 'g');
 // D7: a page's rendered text: the sources block (vault titles, as on sources.html), <pre> and <code> removed, a
 // non-breaking space a space, every whitespace run one space (a source line break is a space), then a block-level
 // tag a line break and any other tag nothing (script text such as quiz JSON stays); then its sentences, cut at a
@@ -1125,21 +1125,21 @@ function withoutSources(html: string) {
   const start = sourcesTag.index + match.length;
   const re = new RegExp(`<(/?)${sourcesTag[1]}\\b[^>]*>`, 'gi');
   re.lastIndex = start;
-  for (let depth = 1, t; (t = re.exec(html));) if ((depth += t[1] ? -1 : 1) === 0) return html.slice(0, start) + ' ' + html.slice(t.index);
+  for (let depth = 1, tagMatch; (tagMatch = re.exec(html));) if ((depth += tagMatch[1] ? -1 : 1) === 0) return html.slice(0, start) + ' ' + html.slice(tagMatch.index);
   return html;
 }
 const pageText = (html: string) => withoutSources(html).replace(/<pre\b[\s\S]*?<\/pre>/gi, '<br>').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')
   .replace(NBSP, ' ').replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<[^>]*>/g, '');
-const markdownText = (md: string) => md.replace(NBSP, ' ').split(/\n[ \t]*\n/).map((p) => p.replace(/\s+/g, ' ')).join('\n');
-const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((s) => s.trim()).filter((s) => MENTION_RE.test(s));
+const markdownText = (md: string) => md.replace(NBSP, ' ').split(/\n[ \t]*\n/).map((paragraph) => paragraph.replace(/\s+/g, ' ')).join('\n');
+const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((sentence) => sentence.trim()).filter((sentence) => MENTION_RE.test(sentence));
 
 // Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
 // teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
-const withCastText = (ws: string, p: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (m: string, _q: string, src: string) => {
-  const t = imageTarget(ws, dirname(join(ws, p)), src);
-  if (!t.ok) return m;
-  if (t.body === undefined) throw new Error('withCastText: expected the cast body');
-  return `${m} data-cast-text="${escapeHtml(t.body.toString('utf8'))}"`;
+const withCastText = (ws: string, pagePath: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (match: string, _q: string, src: string) => {
+  const target = imageTarget(ws, dirname(join(ws, pagePath)), src);
+  if (!target.ok) return match;
+  if (target.body === undefined) throw new Error('withCastText: expected the cast body');
+  return `${match} data-cast-text="${escapeHtml(target.body.toString('utf8'))}"`;
 });
 
 // The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
@@ -1147,7 +1147,7 @@ const withCastText = (ws: string, p: string, html: string) => html.replace(/<[a-
 export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
   const key = workspaceKey(ws);
   const refused: string[] = [];
-  const paths = STATIC_DIRS.flatMap((d) => walk(ws, join(ws, d), d, refused));
+  const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused));
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
     const file = join(ws, name);
     try {
@@ -1155,47 +1155,47 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     } catch { refused.push(name); }
   }
   if (refused.length) return unservableExport(refused);
-  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((p) => p.includes('/')), ws));
-  const found = paths.filter((p) => serveFile(ws, urlOf(p), { bytes: false }).status === HTTP.ok);
+  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
+  const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
-  for (const p of found) {
+  for (const filePath of found) {
     // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
-    if (['assets/quiz.js', 'assets/reading.html'].includes(p.toLowerCase())) continue;
-    if (!/\.html?$/i.test(p)) raw.push(p);
-    else if (!gated.has(join(ws, p))) notGated.push(p);
-    else (hasVerdict(join(ws, p), vaultPath, ws) ? pages : ungated).push(p);
+    if (['assets/quiz.js', 'assets/reading.html'].includes(filePath.toLowerCase())) continue;
+    if (!/\.html?$/i.test(filePath)) raw.push(filePath);
+    else if (!gated.has(join(ws, filePath))) notGated.push(filePath);
+    else (hasVerdict(join(ws, filePath), vaultPath, ws) ? pages : ungated).push(filePath);
   }
   let readme = readmeText(ws);
   if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
   if (skipUngated && ungated.includes('README.md')) readme = null;
-  if (!skipUngated) pages.push(...ungated.filter((p) => p !== 'README.md')); // checked too, so one run lists every refusal
+  if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md')); // checked too, so one run lists every refusal
   const kept = new Set(pages);
-  const full = readLessonIndex(ws, (p) => {
-    try { return readFileSync(join(ws, p), 'utf8'); } catch { refused.push(p); return undefined; }
+  const full = readLessonIndex(ws, (pagePath) => {
+    try { return readFileSync(join(ws, pagePath), 'utf8'); } catch { refused.push(pagePath); return undefined; }
   });
-  const index = { ...full, lessons: full.lessons.filter((e) => kept.has(e.path.slice(1))), reference: full.reference.filter((e) => kept.has(e.path.slice(1))) };
+  const index = { ...full, lessons: full.lessons.filter((lesson) => kept.has(lesson.path.slice(1))), reference: full.reference.filter((document) => kept.has(document.path.slice(1))) };
   const { brand, problems: brandProblems } = readBrand(ws);
   const ctx = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };
-  const titles = Object.fromEntries(entries.map((e) => [e.id, e.title ?? e.id]));
+  const titles = Object.fromEntries(entries.map((entry) => [entry.id, entry.title ?? entry.id]));
   const sourceHref = (id: string) => `/sources.html#${encodeURIComponent(id)}`;
   const files = new Map<string, ServedBody>();
-  for (const p of pages) {
-    const { body } = serveFile(ws, urlOf(p), { titles, sourceHref });
-    if (body === undefined) refused.push(p);
-    else files.set(p, exportPage(withCastText(ws, p, body.toString('utf8')), p, ctx));
+  for (const pagePath of pages) {
+    const { body } = serveFile(ws, urlOf(pagePath), { titles, sourceHref });
+    if (body === undefined) refused.push(pagePath);
+    else files.set(pagePath, exportPage(withCastText(ws, pagePath, body.toString('utf8')), pagePath, ctx));
   }
   files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme: readme === null ? null : exportReadme(readme) }), 'index.html', ctx));
   // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
-  for (let k = 1, d; (d = dividerHtml(ctx.index, k, brand)); k++) files.set(`dividers/${k}.html`, exportPage(d, `dividers/${k}.html`, ctx));
+  for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
   files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));
   files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', ctx));
   files.set('assets/quiz.js', readFileSync(join(PLUGIN_ASSETS, 'quiz.js'), 'utf8').replace(/^export /gm, ''));
-  for (const p of raw) {
-    const { body } = serveFile(ws, urlOf(p));
-    if (body === undefined) refused.push(p);
-    else files.set(p, body);
+  for (const rawPath of raw) {
+    const { body } = serveFile(ws, urlOf(rawPath));
+    if (body === undefined) refused.push(rawPath);
+    else files.set(rawPath, body);
   }
-  if (![...files.keys()].some((p) => p.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
+  if (![...files.keys()].some((exportPath) => exportPath.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
   let glossaryBody;
   if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok) {
     glossaryBody = serveFile(ws, '/GLOSSARY.md').body;
@@ -1204,33 +1204,33 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   if (refused.length) return unservableExport(refused);
 
-  const byId = new Map<string, SourceEntry>(entries.map((e) => [e.id, e]));
-  const html = [...files].filter(([p]) => /\.html?$/i.test(p)).map(([p, body]): [string, string] => {
+  const byId = new Map<string, SourceEntry>(entries.map((entry) => [entry.id, entry]));
+  const html = [...files].filter(([exportPath]) => /\.html?$/i.test(exportPath)).map(([pagePath, body]): [string, string] => {
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
-    return [p, body];
+    return [pagePath, body];
   });
-  const unknown = html.flatMap(([p, h]) => extractCites(h).filter((id) => !byId.has(id)).map((id) => `unknown-source ${screenName(p)}: ${screenText(id)}`));
-  const ids = uniq(html.flatMap(([, h]) => extractCites(h))).filter((id) => byId.has(id)).sort();
+  const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) => `unknown-source ${screenName(pagePath)}: ${screenText(id)}`));
+  const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
   const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
-  const mention = [...html.map(([p, h]): [string, string] => [p, pageText(h)]), ...glossary].flatMap(([p, t]) => mentions(t).map((s) => `mention ${screenName(p)}: ${screenText(s, WORKSPACE_TEXT_MAX)}`));
+  const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary].flatMap(([scannedPath, prose]) => mentions(prose).map((sentence) => `mention ${screenName(scannedPath)}: ${screenText(sentence, WORKSPACE_TEXT_MAX)}`));
   // Two paths that differ only by case would be one file on a case-insensitive disk.
   const byCase = new Map<string, string>();
-  const collide = [...files.keys()].flatMap((p) => {
-    const k = p.toLowerCase();
-    const first = byCase.get(k);
-    if (first !== undefined) return [`case-collision ${screenName(first)}: ${screenName(p)}`];
-    byCase.set(k, p);
+  const collide = [...files.keys()].flatMap((exportPath) => {
+    const caseKey = exportPath.toLowerCase();
+    const first = byCase.get(caseKey);
+    if (first !== undefined) return [`case-collision ${screenName(first)}: ${screenName(exportPath)}`];
+    byCase.set(caseKey, exportPath);
     return [];
   });
   // Spec 49 D8: a lab page needs a valid manifest, and no file of the copy may hold a declared env value.
   let manifest: Labs | null = null;
   try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
   const lab = manifest === null
-    ? (html.some(([p, h]) => p.startsWith('lessons/') && lessonLab(h)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
-    : secretHits([...files], manifest, env).map(([p, name]) => `secret ${screenName(p)}: ${name}`);
+    ? (html.some(([pagePath, pageHtml]) => pagePath.startsWith('lessons/') && lessonLab(pageHtml)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
+    : secretHits([...files], manifest, env).map(([filePath, name]) => `secret ${screenName(filePath)}: ${name}`);
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((p) => `not gated ${screenName(p)}`), ...ungated.map((p) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(p)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${screenName(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(ungatedPath)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
   if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
@@ -1250,17 +1250,17 @@ export function writeExport(dir: string, files: Iterable<readonly [string, Serve
   const made = [];
   try {
     mkdirSync(dir, { recursive: true });
-    for (const [p, body] of files) {
-      const dest = join(dir, p);
-      if (!isInside(dir, dest)) throw new Error(`${p} would be written outside ${dir}`);
+    for (const [filePath, body] of files) {
+      const dest = join(dir, filePath);
+      if (!isInside(dir, dest)) throw new Error(`${filePath} would be written outside ${dir}`);
       const sub = mkdirSync(dirname(dest), { recursive: true });
       if (sub) made.push(sub);
       writeFileSync(dest, body, { flag: 'wx' });
       made.push(dest);
     }
-  } catch (e) {
-    for (const p of existed ? made.reverse() : [dir]) rmSync(p, { recursive: true, force: true });
-    throw e;
+  } catch (caught) {
+    for (const createdPath of existed ? made.reverse() : [dir]) rmSync(createdPath, { recursive: true, force: true });
+    throw caught;
   }
 }
 
@@ -1268,13 +1268,13 @@ export function writeExport(dir: string, files: Iterable<readonly [string, Serve
 function readBody(req: IncomingMessage, res: ServerResponse, max: number, done: (text: string) => void) {
   const chunks: Buffer[] = [];
   let size = 0;
-  req.on('data', (c: Buffer) => {
-    size += c.length;
+  req.on('data', (chunk: Buffer) => {
+    size += chunk.length;
     if (size > max) {
       req.removeAllListeners('data').removeAllListeners('end').pause();
       return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, true);
     }
-    chunks.push(c);
+    chunks.push(chunk);
   });
   req.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
 }
@@ -1304,11 +1304,11 @@ function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: st
       if (schema === undefined) throw new Error('postAttempt: expected a teach schema');
       const { id, score, total, wrong } = writeAttempt(workspaceDir, { lesson: body.lesson, answers: body.answers, now: at }, schema);
       send(req, res, HTTP.ok, JSON.stringify({ id, score, total, wrong }), 'application/json');
-    } catch (e) {
+    } catch (caught) {
       // A malformed quiz or a failed write is the server's problem; nothing was written on a 400.
-      const code = errorCode(e);
+      const code = errorCode(caught);
       const clientError = code === 'INVALID_LESSON_ID' || code === 'LESSON_NOT_FOUND' || code === 'INVALID_ANSWERS';
-      const message = isRecord(e) ? e.message : undefined;
+      const message = isRecord(caught) ? caught.message : undefined;
       send(req, res, clientError ? HTTP.badRequest : HTTP.internalServerError, `${message}\n`);
     }
   });
@@ -1348,9 +1348,9 @@ export function terminalLessonPage(ws: string, id: string | undefined): string |
 }
 
 // Spec 49 D4: equal strings, compared in constant time once their byte lengths match.
-const same = (a: unknown, b: unknown) => {
-  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
-  return x.length === y.length && timingSafeEqual(x, y);
+const same = (left: unknown, right: unknown) => {
+  const leftBytes = Buffer.from(String(left)), rightBytes = Buffer.from(String(right));
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 };
 
 function serverPort(server: Server) {
@@ -1381,9 +1381,9 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
   let session: string | null = null;
   const runner = labs ? labRunner(ws, { env, log, limits }) : null;
   const term = terminal ? shellTerminal(ws, { shell, python, env }) : null;
-  const hasCookie = (req: IncomingMessage, port: number) => session !== null && String(req.headers.cookie ?? '').split(';').some((p) => {
-    const i = p.indexOf('=');
-    return i !== -1 && p.slice(0, i).trim() === labCookie(port) && same(p.slice(i + 1).trim(), session);
+  const hasCookie = (req: IncomingMessage, port: number) => session !== null && String(req.headers.cookie ?? '').split(';').some((cookiePair) => {
+    const i = cookiePair.indexOf('=');
+    return i !== -1 && cookiePair.slice(0, i).trim() === labCookie(port) && same(cookiePair.slice(i + 1).trim(), session);
   });
   // A wrong or missing t is 403 and sets no cookie; next is used only when it is /lessons/<lesson id>.html, or under
   // terminal /term/lessons/<lesson id>.html.
@@ -1471,7 +1471,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     if (req.method === 'POST') {
       if (path === '/attempt') return postAttempt(req, res, ws, workspaceRoot, `http://${base}`, schema, clock);
       const name = /^\/lab\/([a-z]+)$/.exec(path)?.[1];
-      const action = LAB_ACTIONS.find((a) => a === name);
+      const action = LAB_ACTIONS.find((labAction) => labAction === name);
       if (runner && action) return postLab(runner, req, res, action, port);
       const routes: Record<string, unknown> = { '/term/input': 'input', '/term/resize': 'resize' };
       const route = routes[path];
