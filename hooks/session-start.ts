@@ -31,12 +31,12 @@ const TASK_SUMMARY_DISPLAY_MAX = 4096;
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
 export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir)): string {
   const idx = teachIndex(wsDir, { now });
-  const reviewDueCount = idx.records.filter((r) => r.reviewDue).length;
+  const reviewDueCount = idx.records.filter((record) => record.reviewDue).length;
   const entries = buildManifest(vaultPath, now).entries;
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
-  const staleReferenceCount = idx.reference.filter((d) => {
-    const cites = [...d.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, d.file), 'utf8'))];
-    return checkCitations(cites, entries, schema, now).some((r) => r.status === 'stale');
+  const staleReferenceCount = idx.reference.filter((referenceDoc) => {
+    const cites = [...referenceDoc.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, referenceDoc.file), 'utf8'))];
+    return checkCitations(cites, entries, schema, now).some((citationRow) => citationRow.status === 'stale');
   }).length;
   const lastAttempt = idx.attempts.at(-1);
   if (reviewDueCount + staleReferenceCount === 0 && !lastAttempt) return '';
@@ -57,7 +57,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
   let input = '';
-  process.stdin.on('data', (d: Buffer | string) => input += d);
+  process.stdin.on('data', (chunk: Buffer | string) => input += chunk);
   process.stdin.on('end', () => {
     try {
       const event = parseJson(input || '{}');

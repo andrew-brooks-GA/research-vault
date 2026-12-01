@@ -36,9 +36,9 @@ export function editedPaths(evt: CodexEvent): string[] {
       candidates.push(path.replace(/\r$/, ''));
     }
   }
-  if (!candidates.every((p: unknown) => typeof p === 'string') || candidates.some((p: string) => p.includes('\0'))) throw new Error('invalid edited path');
+  if (!candidates.every((candidatePath: unknown) => typeof candidatePath === 'string') || candidates.some((candidatePath: string) => candidatePath.includes('\0'))) throw new Error('invalid edited path');
   const cwd = eventCwd(evt.cwd);
-  return [...new Set(candidates.map((p: string) => resolve(cwd, p)))];
+  return [...new Set(candidates.map((candidatePath: string) => resolve(cwd, candidatePath)))];
 }
 
 export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date.now }: AdapterOptions = {}): unknown {
@@ -62,7 +62,7 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
     const hit = findProjectConfig(cwd);
     const project = hit ? dirname(hit.path) : cwd;
     const vault = resolveVault({ cwd }).path;
-    if (paths.some((p: string) => !isInside(project, p) && !isInside(vault, p))) throw new Error('edited path escapes project and vault');
+    if (paths.some((editedPath: string) => !isInside(project, editedPath) && !isInside(vault, editedPath))) throw new Error('edited path escapes project and vault');
     payloads = paths.map((file_path: string) => ({ ...evt, cwd, tool_name: 'Write', tool_input: { file_path } }));
   }
   for (const payload of payloads) {

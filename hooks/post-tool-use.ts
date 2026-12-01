@@ -40,43 +40,43 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
   const file = resolve(editedPath);
   // ponytail: expands every glob per edit; switch to path.matchesGlob if large repos make this slow.
   const code = codeFiles(cfg, repoRoot);
-  const versionRows = Object.entries(cfg?.code?.versions ?? {}).map(([key, v]) => ({ key, file: resolve(repoRoot, v.file) }));
-  const versionFiles = versionRows.map((v) => v.file);
+  const versionRows = Object.entries(cfg?.code?.versions ?? {}).map(([key, versionSpec]) => ({ key, file: resolve(repoRoot, versionSpec.file) }));
+  const versionFiles = versionRows.map((versionRow) => versionRow.file);
   const watched = [...expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot)), ...gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
   if (!watched.includes(file)) return '';
   const key = ledgerKey(repoRoot, file);
-  const read = (f: string) => extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg));
+  const read = (codePath: string) => extractCodeLinks(readFileSync(codePath, 'utf8'), langFor(extname(codePath), cfg));
   const manifestNow = usageNow instanceof Date && Number.isFinite(usageNow.getTime()) ? usageNow : undefined;
   let lines;
   if (versionFiles.includes(file)) {
     // The hook stores nothing between runs, so the blast radius of a version bump is every link
     // whose pin differs from the version now read from this file.
     const versions = readVersions(cfg, repoRoot);
-    const keys = versionRows.filter((v) => v.file === file).map((v) => v.key);
-    lines = code.flatMap((f) => read(f).flatMap((l) => {
-      const { key } = l;
-      return key !== null && keys.includes(key) && l.version !== versions[key] ? [{ ...l, key }] : [];
+    const keys = versionRows.filter((versionRow) => versionRow.file === file).map((versionRow) => versionRow.key);
+    lines = code.flatMap((codePath) => read(codePath).flatMap((codeLink) => {
+      const { key } = codeLink;
+      return key !== null && keys.includes(key) && codeLink.version !== versions[key] ? [{ ...codeLink, key }] : [];
     })
-      .map((l) => `research-vault: STALE ${screenText(l.id)} in ${screenName(ledgerKey(repoRoot, f))}:${l.line} ${screenText(l.symbol)}  (${screenText(l.key)} ${screenText(l.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[l.key], OUTPUT_TEXT_MAX)})`));
+      .map((staleLink) => `research-vault: STALE ${screenText(staleLink.id)} in ${screenName(ledgerKey(repoRoot, codePath))}:${staleLink.line} ${screenText(staleLink.symbol)}  (${screenText(staleLink.key)} ${screenText(staleLink.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[staleLink.key], OUTPUT_TEXT_MAX)})`));
   } else if (code.includes(file)) {
     // S-11: screen the filename and code-link fields, and the reason, which can include
     // a pin from the code, a version from a version file or a replacement id from a vault entry.
     const rows = checkCodeLinks(read(file), buildManifest(vaultPath, manifestNow).entries, loadSchema(PLUGIN_ROOT), readVersions(cfg, repoRoot), now);
-    lines = rows.filter((r) => r.status !== 'ok')
-      .map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}${r.reason ? `  (${screenText(r.reason)})` : ''}`);
+    lines = rows.filter((codeRow) => codeRow.status !== 'ok')
+      .map((codeRow) => `research-vault: ${codeRow.status.toUpperCase()} ${screenText(codeRow.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}:${codeRow.line}${codeRow.symbol ? ` ${screenText(codeRow.symbol)}` : ''}${codeRow.reason ? `  (${screenText(codeRow.reason)})` : ''}`);
   } else {
     const entries = buildManifest(vaultPath, manifestNow).entries;
     const citations = extractCitations(readFileSync(file, 'utf8'));
     const rows = checkCitations(citations, entries, loadSchema(PLUGIN_ROOT), now);
-    lines = rows.filter((r) => r.status !== 'ok').map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);
+    lines = rows.filter((citationRow) => citationRow.status !== 'ok').map((citationRow) => `research-vault: ${citationRow.status.toUpperCase()} ${screenText(citationRow.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);
     // The usage log (spec 29): one cited event per id this file newly cites; the log is the only state.
     // A URL citation's id is the one checkCitations chose for it.
     try {
       const seen = new Set<unknown>();
-      for (const e of readUsage(vaultPath)) {
+      for (const usageRow of readUsage(vaultPath)) {
         // A JSON null row aborts this append, as a failed read of the log does.
-        if (e === null) throw new Error('citationWarnings: expected a non-null usage row');
-        if (isRecord(e) && e.kind === 'cited' && e.file === key) seen.add(e.id);
+        if (usageRow === null) throw new Error('citationWarnings: expected a non-null usage row');
+        if (isRecord(usageRow) && usageRow.kind === 'cited' && usageRow.file === key) seen.add(usageRow.id);
       }
       for (const row of rows) {
         const id = row.type === 'id' ? row.value : 'id' in row ? row.id : undefined;
@@ -92,7 +92,7 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
 
 function checkedGlobs(globs: unknown): string[] | undefined {
   if (globs === undefined) return globs;
-  if (!Array.isArray(globs) || !globs.every((g: unknown): g is string => typeof g === 'string')) throw new Error('checkedGlobs: expected binding globs');
+  if (!Array.isArray(globs) || !globs.every((glob: unknown): glob is string => typeof glob === 'string')) throw new Error('checkedGlobs: expected binding globs');
   return globs;
 }
 
@@ -100,7 +100,7 @@ function checkedGlobs(globs: unknown): string[] | undefined {
 export function main(): void {
   const now = new Date();
   let input = '';
-  process.stdin.on('data', (d: string | Buffer) => input += d);
+  process.stdin.on('data', (chunk: string | Buffer) => input += chunk);
   process.stdin.on('end', () => {
     try {
       const evt = parseJson(input || '{}');

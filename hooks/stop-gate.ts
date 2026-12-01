@@ -51,25 +51,25 @@ export function cleanInGit(repoRoot: string, file: string): boolean {
 // Rows of two shapes: { file, sha256 } for a gated file without a verdict, and
 // { file, line, symbol, id, key, version, declared } for a link pinned to a version a changed versions file no longer declares.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
-  const changed = (f: string) => statSync(f).mtimeMs >= since && !cleanInGit(repoRoot, f);
+  const changed = (candidateFile: string) => statSync(candidateFile).mtimeMs >= since && !cleanInGit(repoRoot, candidateFile);
   const cache: Parameters<typeof missingEvidence>[4] = {};
   const out: MissingGate[] = gatedFiles(repoRoot, vaultPath, cfg)
-    .filter((f: string) => changed(f) || [...referencedImages(f), ...referencedScripts(f), taskFile(f)].some((dep: string | null) => dep && changed(dep)))
-    .map((f: string) => gateStatus(repoRoot, f))
-    .filter((s: GateStatus) => !s.verdict)
+    .filter((gatedFile: string) => changed(gatedFile) || [...referencedImages(gatedFile), ...referencedScripts(gatedFile), taskFile(gatedFile)].some((dep: string | null) => dep && changed(dep)))
+    .map((gatedFile: string) => gateStatus(repoRoot, gatedFile))
+    .filter((gateState: GateStatus) => !gateState.verdict)
     .map(({ file, sha256, units }: GateStatus) => {
       // Issue 72 item 12: cited ids this vault lacks are named, so the reader rebuilds that evidence before gating.
       const missing = missingEvidence(repoRoot, file, vaultPath, units, cache, null, now);
       return { file, sha256, ...(missing && { missing }) };
     });
-  const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, v]: [string, { file: string }]) => changed(resolve(repoRoot, v.file))).map(([k]: [string, unknown]) => k);
+  const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, versionSpec]: [string, { file: string }]) => changed(resolve(repoRoot, versionSpec.file))).map(([versionKey]: [string, unknown]) => versionKey);
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
-    for (const f of codeFiles(cfg, repoRoot)) {
-      for (const l of extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg))) {
-        if (l.key === null || !keys.includes(l.key)) continue;
-        const declared = versions[l.key];
-        if (l.version !== declared) out.push({ file: ledgerKey(repoRoot, f), line: l.line, symbol: l.symbol, id: l.id, key: l.key, version: l.version, declared });
+    for (const codeFile of codeFiles(cfg, repoRoot)) {
+      for (const link of extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg))) {
+        if (link.key === null || !keys.includes(link.key)) continue;
+        const declared = versions[link.key];
+        if (link.version !== declared) out.push({ file: ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared });
       }
     }
   }

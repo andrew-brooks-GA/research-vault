@@ -798,13 +798,13 @@ export const COUPLINGS: Coupling[] = [
   ['scripts/deps.ts', 'test/layering.test.mjs', 'the layering tests use the import edge kind and its from and to paths', /(?:'tests' :|kind ===) 'import'/],
 ];
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-export const extensionOf = (f: string): string => /\.d\.m?ts$/.exec(f)?.[0] ?? posix.extname(f);
-export const isCodeFile = (f: string): boolean => CODE_EXT.includes(extensionOf(f));
-const read = (f: string) => readFileSync(join(PLUGIN_ROOT, f), 'utf8');
+const esc = (literal: string) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const extensionOf = (filePath: string): string => /\.d\.m?ts$/.exec(filePath)?.[0] ?? posix.extname(filePath);
+export const isCodeFile = (filePath: string): boolean => CODE_EXT.includes(extensionOf(filePath));
+const read = (repoFile: string) => readFileSync(join(PLUGIN_ROOT, repoFile), 'utf8');
 const lsFiles = (...flags: string[]) => runGit(['ls-files', '-z', '--exclude-standard', ...flags], { processCwd: PLUGIN_ROOT, timeout: 0, stderr: 'inherit' }).split('\0').filter(Boolean);
 const fmName = (text: string) => text.match(/^---\n[\s\S]*?^name:\s*(\S+)/m)?.[1];
-function required<T>(value: T | undefined, message: string): T {
+function required<Value>(value: Value | undefined, message: string): Value {
   if (value === undefined) throw new Error(message);
   return value;
 }
@@ -822,17 +822,17 @@ const FLAG_READ_RE = /\bargs(?:\.([\w$]+)|\['([^']+)'\])|(?<![\w$.])textFlag\s*\
 function flagsOf(file: string): Set<string> {
   if (!isCodeFile(file) || !existsSync(join(PLUGIN_ROOT, file))) return new Set();
   const text = read(file);
-  const libs = imports(file, text).filter((t: string) => t.startsWith('bin/lib/') && isCodeFile(t) && existsSync(join(PLUGIN_ROOT, t)));
+  const libs = imports(file, text).filter((libPath: string) => libPath.startsWith('bin/lib/') && isCodeFile(libPath) && existsSync(join(PLUGIN_ROOT, libPath)));
   // A mention of args.mjs or args.ts in a comment is not an option read.
-  return new Set([text, ...libs.map(read)].flatMap((t: string) => [...t.matchAll(FLAG_READ_RE)]
-    .map(([, dot, bracket, reader]: RegExpMatchArray) => dot ?? bracket ?? required(reader, 'flagsOf: expected an option name')).filter((f: string) => f !== 'mjs' && f !== 'ts')));
+  return new Set([text, ...libs.map(read)].flatMap((source: string) => [...source.matchAll(FLAG_READ_RE)]
+    .map(([, dot, bracket, reader]: RegExpMatchArray) => dot ?? bracket ?? required(reader, 'flagsOf: expected an option name')).filter((flag: string) => flag !== 'mjs' && flag !== 'ts')));
 }
 
 // The universe: tracked and untracked files that are not ignored and still exist (a tracked file
 // that .gitignore lists, such as a force-added spec, is ignored too). Names resolve from files.
 function repoFiles() {
   const ignored = new Set(lsFiles('--cached', '--ignored'));
-  return lsFiles('--cached', '--others').filter((f: string) => !ignored.has(f) && existsSync(join(PLUGIN_ROOT, f))).sort();
+  return lsFiles('--cached', '--others').filter((repoFile: string) => !ignored.has(repoFile) && existsSync(join(PLUGIN_ROOT, repoFile))).sort();
 }
 
 export function context(): Context {
@@ -848,14 +848,14 @@ export function context(): Context {
   if (pkg === null) throw new Error('context: expected a non-null package.json');
   const scripts = Object.keys(isRecord(pkg) ? pkg.scripts ?? {} : {});
   const names: Context['names'] = {};
-  for (const f of files) {
-    if (/^agents\/[^/]+\.md$/.test(f)) names[String(fmName(read(f)))] = { kind: 'invokes-agent', file: f };
-    else if (/^skills\/[^/]+\/SKILL\.md$/.test(f)) names[String(fmName(read(f)))] = { kind: 'invokes-skill', file: f };
-    else if (/^commands\/[^/]+\.md$/.test(f)) names[posix.basename(f, '.md')] = { kind: 'invokes-command', file: f };
+  for (const repoFile of files) {
+    if (/^agents\/[^/]+\.md$/.test(repoFile)) names[String(fmName(read(repoFile)))] = { kind: 'invokes-agent', file: repoFile };
+    else if (/^skills\/[^/]+\/SKILL\.md$/.test(repoFile)) names[String(fmName(read(repoFile)))] = { kind: 'invokes-skill', file: repoFile };
+    else if (/^commands\/[^/]+\.md$/.test(repoFile)) names[posix.basename(repoFile, '.md')] = { kind: 'invokes-command', file: repoFile };
   }
-  const topDirs = [...new Set(files.filter((f: string) => f.includes('/')).map((f: string) => f.slice(0, f.indexOf('/'))))];
-  const rootFiles = files.filter((f: string) => !f.includes('/'));
-  const flags = Object.fromEntries<Set<string>>(Object.entries(commandFiles).map(([c, file]: [string, string]) => [c, flagsOf(file)]));
+  const topDirs = [...new Set(files.filter((repoFile: string) => repoFile.includes('/')).map((repoFile: string) => repoFile.slice(0, repoFile.indexOf('/'))))];
+  const rootFiles = files.filter((repoFile: string) => !repoFile.includes('/'));
+  const flags = Object.fromEntries<Set<string>>(Object.entries(commandFiles).map(([command, file]: [string, string]) => [command, flagsOf(file)]));
   return { files, commands, commandFiles, scripts, names, topDirs, rootFiles, flags };
 }
 
@@ -864,24 +864,24 @@ export function context(): Context {
 function reads(text: string, ctx: Pick<Context, 'topDirs' | 'files'>) {
   // ponytail: docs/ is also the layout test/gate.test.mjs gives its temp repos, so literals under it
   // are skipped; a test that reads docs/ would go unseen.
-  const dirs = ctx.topDirs.filter((d: string) => d !== 'docs').map(esc).join('|');
+  const dirs = ctx.topDirs.filter((topDir: string) => topDir !== 'docs').map(esc).join('|');
   const out = [...text.matchAll(new RegExp(`(?<=[(,]\\s*)'(${dirs})'((?:,\\s*'[^']+')*)`, 'g'))]
     .map(([, dir, suffix]: RegExpMatchArray) => posix.join(required(dir, 'reads: expected a directory'),
       ...[...required(suffix, 'reads: expected path arguments').matchAll(/'([^']+)'/g)]
         .map(([, segment]: RegExpMatchArray) => required(segment, 'reads: expected a path segment'))));
   out.push(...[...text.matchAll(new RegExp(`'((?:${dirs})/[^'\\n*]*\\.(?:${READ_EXT}))'`, 'g'))]
     .map(([, path]: RegExpMatchArray) => required(path, 'reads: expected a path')));
-  return out.flatMap((p: string) => { const under = ctx.files.filter((f: string) => f.startsWith(p + '/')); return under.length ? under : [p]; });
+  return out.flatMap((readPath: string) => { const under = ctx.files.filter((repoFile: string) => repoFile.startsWith(readPath + '/')); return under.length ? under : [readPath]; });
 }
 
 function documents(file: string, text: string, ctx: Pick<Context, 'topDirs' | 'rootFiles'>) {
-  const t = text.replaceAll('${CLAUDE_PLUGIN_ROOT}/', ' ').replaceAll('${CLAUDE_PROJECT_DIR}/', ' ');
+  const strippedText = text.replaceAll('${CLAUDE_PLUGIN_ROOT}/', ' ').replaceAll('${CLAUDE_PROJECT_DIR}/', ' ');
   const dirs = ctx.topDirs.map(esc).join('|');
-  const out = [...t.matchAll(new RegExp(`(?<![\\w./-])(?:${dirs})/[\\w./-]*\\.(?:${DOC_EXT})(?![\\w-])`, 'g'))].map((m: RegExpMatchArray) => m[0]);
-  out.push(...[...t.matchAll(new RegExp(`(?<![\\w./-])(?:${ctx.rootFiles.map(esc).join('|')})(?![\\w-])`, 'g'))].map((m: RegExpMatchArray) => m[0]));
-  out.push(...[...t.matchAll(/(?<![\w./-])meta\/[\w./-]*\.(?:md|json|yml)(?![\w-])/g)].map((m: RegExpMatchArray) => 'vault-template/' + m[0]));
-  out.push(...[...t.matchAll(/\]\(([^)\s#]+)/g)].map(([, path]: RegExpMatchArray) => required(path, 'documents: expected a link target')).filter((l: string) => !/^[a-z]+:/.test(l))
-    .map((l: string) => posix.normalize(posix.join(posix.dirname(file), l))));
+  const out = [...strippedText.matchAll(new RegExp(`(?<![\\w./-])(?:${dirs})/[\\w./-]*\\.(?:${DOC_EXT})(?![\\w-])`, 'g'))].map((match: RegExpMatchArray) => match[0]);
+  out.push(...[...strippedText.matchAll(new RegExp(`(?<![\\w./-])(?:${ctx.rootFiles.map(esc).join('|')})(?![\\w-])`, 'g'))].map((match: RegExpMatchArray) => match[0]));
+  out.push(...[...strippedText.matchAll(/(?<![\w./-])meta\/[\w./-]*\.(?:md|json|yml)(?![\w-])/g)].map((match: RegExpMatchArray) => 'vault-template/' + match[0]));
+  out.push(...[...strippedText.matchAll(/\]\(([^)\s#]+)/g)].map(([, path]: RegExpMatchArray) => required(path, 'documents: expected a link target')).filter((linkTarget: string) => !/^[a-z]+:/.test(linkTarget))
+    .map((linkTarget: string) => posix.normalize(posix.join(posix.dirname(file), linkTarget))));
   return out;
 }
 
@@ -892,7 +892,7 @@ function codeRegions(file: string, text: string) {
   // A JSON string is code when it is a command line; titles and descriptions are prose.
   if (fileExtension === '.json') return [...text.matchAll(/"((?:\$|node)\s(?:[^"\\]|\\.)*)"/g)]
     .map(([, line]: RegExpMatchArray) => required(line, 'codeRegions: expected a JSON command'));
-  if (fileExtension === '.yml') return text.split('\n').map((l: string) => l.replace(/^\s*(?:-\s*)?[\w-]+:\s*/, ''));
+  if (fileExtension === '.yml') return text.split('\n').map((line: string) => line.replace(/^\s*(?:-\s*)?[\w-]+:\s*/, ''));
   const out: string[] = [];
   const prose = text.replace(/^[ \t]*```[^\n]*\n([\s\S]*?)^[ \t]*```/gm, (_: string, body: string) => { out.push(...body.split('\n')); return ''; });
   out.push(...[...prose.matchAll(/`([^`\n]+)`/g)].map(([, span]: RegExpMatchArray) => required(span, 'codeRegions: expected inline code')));
@@ -935,13 +935,13 @@ export function extract(file: string, text: string, ctx: Omit<Context, 'commandF
   if (fileExtension === '.md') {
     const names = [...text.matchAll(/research-vault:([a-z-]+)/g)].map(([, name]: RegExpMatchArray) => required(name, 'extract: expected an agent name'));
     names.push(...[...text.matchAll(/`\/?(research-[a-z-]+)`/g)]
-      .map(([, name]: RegExpMatchArray) => required(name, 'extract: expected a skill or command name')).filter((n: string) => n !== 'research-vault'));
-    for (const n of names) {
-      const target = ctx.names[n];
-      target ? add(target.kind, target.file) : add('invokes-unknown', n);
+      .map(([, name]: RegExpMatchArray) => required(name, 'extract: expected a skill or command name')).filter((targetName: string) => targetName !== 'research-vault'));
+    for (const targetName of names) {
+      const target = ctx.names[targetName];
+      target ? add(target.kind, target.file) : add('invokes-unknown', targetName);
     }
   }
-  if (fileExtension === '.md' || fileExtension === '.yml') for (const m of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${m[1] ?? m[NPM_TEST_GROUP]}`);
+  if (fileExtension === '.md' || fileExtension === '.yml') for (const npmMatch of text.matchAll(/npm (?:run ([\w:-]+)|(test)\b)/g)) add('npm', `npm:${npmMatch[1] ?? npmMatch[NPM_TEST_GROUP]}`);
   for (const region of codeRegions(file, text)) {
     const hit = invocation(region, ctx);
     if (!hit) continue;
@@ -957,24 +957,24 @@ export function extract(file: string, text: string, ctx: Omit<Context, 'commandF
 }
 
 export function build(ctx: Context = context(), readFile: (file: string) => string = read): Graph {
-  const nodes = new Set([...ctx.files, ...ctx.commands.map((c: string) => `cli:${c}`), ...ctx.scripts.map((s: string) => `npm:${s}`)]);
+  const nodes = new Set([...ctx.files, ...ctx.commands.map((command: string) => `cli:${command}`), ...ctx.scripts.map((script: string) => `npm:${script}`)]);
   const seen = new Set<string>(), edges: Edge[] = [];
-  const add = (e: Edge) => { const k = `${e.from}\0${e.kind}\0${e.to}`; if (!seen.has(k)) { seen.add(k); edges.push(e); } };
-  for (const f of ctx.files) if (EXTRACTED.has(extensionOf(f))) for (const e of extract(f, readFile(f), ctx)) add(e);
-  for (const c of ctx.commands) add({ from: `cli:${c}`, kind: 'dispatches', to: ctx.commandFiles[c] });
-  for (const [a, b, why] of COUPLINGS) { add({ from: a, kind: 'couples', to: b, why }); add({ from: b, kind: 'couples', to: a, why }); }
-  const broken = edges.filter((e: Edge) => e.to === undefined || !nodes.has(e.to));
+  const add = (edge: Edge) => { const edgeKey = `${edge.from}\0${edge.kind}\0${edge.to}`; if (!seen.has(edgeKey)) { seen.add(edgeKey); edges.push(edge); } };
+  for (const repoFile of ctx.files) if (EXTRACTED.has(extensionOf(repoFile))) for (const extractedEdge of extract(repoFile, readFile(repoFile), ctx)) add(extractedEdge);
+  for (const command of ctx.commands) add({ from: `cli:${command}`, kind: 'dispatches', to: ctx.commandFiles[command] });
+  for (const [firstEndpoint, secondEndpoint, why] of COUPLINGS) { add({ from: firstEndpoint, kind: 'couples', to: secondEndpoint, why }); add({ from: secondEndpoint, kind: 'couples', to: firstEndpoint, why }); }
+  const broken = edges.filter((candidateEdge: Edge) => candidateEdge.to === undefined || !nodes.has(candidateEdge.to));
   return { nodes, edges, broken };
 }
 
 // Distance-1 dependents of an id, one line each: `<kinds> <from>`, with the reason for a coupling.
 export function dependents(id: string, { edges }: { edges: readonly Edge[] }): string[] {
   const by = new Map<string, Dependent>();
-  for (const e of edges.filter((e: Edge) => e.to === id)) {
-    const d = by.get(e.from) ?? { kinds: new Set(), why: undefined };
-    d.kinds.add(e.kind); d.why ??= e.why; by.set(e.from, d);
+  for (const incomingEdge of edges.filter((edge: Edge) => edge.to === id)) {
+    const dependent = by.get(incomingEdge.from) ?? { kinds: new Set(), why: undefined };
+    dependent.kinds.add(incomingEdge.kind); dependent.why ??= incomingEdge.why; by.set(incomingEdge.from, dependent);
   }
-  return [...by].sort(([a]: [string, Dependent], [b]: [string, Dependent]) => a < b ? -1 : 1).map(([from, d]: [string, Dependent]) => `${[...d.kinds].sort().join(',')} ${from}${d.why ? `: ${d.why}` : ''}`);
+  return [...by].sort(([leftSource]: [string, Dependent], [rightSource]: [string, Dependent]) => leftSource < rightSource ? -1 : 1).map(([from, dependent]: [string, Dependent]) => `${[...dependent.kinds].sort().join(',')} ${from}${dependent.why ? `: ${dependent.why}` : ''}`);
 }
 
 // Tarjan's search emits strongly connected groups in dependency-first order.
@@ -1007,14 +1007,14 @@ function importGroups(outgoing: ReadonlyMap<string, readonly string[]>) {
 }
 
 function printOrder() {
-  const files = repoFiles().filter((f: string) => /^(?:bin|hooks|scripts|skills)\//.test(f) && isCodeFile(f));
+  const files = repoFiles().filter((filePath: string) => /^(?:bin|hooks|scripts|skills)\//.test(filePath) && isCodeFile(filePath));
   const code = new Set(files);
   // Read imports directly so the order includes this script's imports despite UNSCANNED.
-  const outgoing = new Map(files.map((f: string) => [f, imports(f, read(f)).filter((to: string) => code.has(to))]));
+  const outgoing = new Map(files.map((filePath: string) => [filePath, imports(filePath, read(filePath)).filter((to: string) => code.has(to))]));
   const groups = importGroups(outgoing);
-  const cycles = groups.filter(([f, ...rest]: string[]) => {
+  const cycles = groups.filter(([firstMember, ...rest]: string[]) => {
     if (rest.length) return true;
-    const file = required(f, 'printOrder: expected a group member');
+    const file = required(firstMember, 'printOrder: expected a group member');
     return required(outgoing.get(file), 'printOrder: expected an adjacency list').includes(file);
   })
     .map((group: string[]) => group.sort().join(', ')).sort();
@@ -1029,8 +1029,8 @@ function printOrder() {
     levels.set(file, imports.reduce((level: number, to: string) => Math.max(level, required(levels.get(to), 'printOrder: expected a dependency level') + 1), 0));
   }
   // The file list is already in code-unit order, which the stable sort preserves within levels.
-  for (const file of files.sort((a: string, b: string) => required(levels.get(a), 'printOrder: expected an import level') -
-    required(levels.get(b), 'printOrder: expected an import level'))) console.log(`${levels.get(file)}\t${file}`);
+  for (const file of files.sort((leftFile: string, rightFile: string) => required(levels.get(leftFile), 'printOrder: expected an import level') -
+    required(levels.get(rightFile), 'printOrder: expected an import level'))) console.log(`${levels.get(file)}\t${file}`);
   return EXIT_OK;
 }
 
@@ -1041,7 +1041,7 @@ export function main(): void {
   const arg = process.argv[CLI_ARG_INDEX];
   if (arg === '--hook') {
     let input = '';
-    process.stdin.on('data', (d: Buffer | string) => input += d);
+    process.stdin.on('data', (chunk: Buffer | string) => input += chunk);
     process.stdin.on('end', () => {
       try {
         const payload = parseJson(input || '{}');
@@ -1060,7 +1060,7 @@ export function main(): void {
     for (const line of dependents(arg, build())) console.log(line);
   } else {
     const { broken } = build();
-    for (const e of broken) console.log(`${e.kind} ${e.from} -> ${e.to}`);
+    for (const brokenEdge of broken) console.log(`${brokenEdge.kind} ${brokenEdge.from} -> ${brokenEdge.to}`);
     process.exit(broken.length ? EXIT_FAIL : EXIT_OK);
   }
 }

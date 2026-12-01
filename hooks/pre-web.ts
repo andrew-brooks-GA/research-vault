@@ -43,34 +43,34 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
   const min = terms.length >= MULTI_MATCH_QUERY_TERMS_MIN ? MULTI_MATCH_SCORE_MIN : 1;
   const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? isoDay(opts.now) : undefined;
-  const stale = new Set(listStale(vaultPath, { now }).map((s: { id: string }) => s.id));
+  const stale = new Set(listStale(vaultPath, { now }).map((staleRow: { id: string }) => staleRow.id));
   const hits: WebHit[] = [];
   const urlHits: WebEntry[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const e = readEntry(abs);
-    if (e.data.status === 'superseded') continue;
-    if (url && normalizeUrlSafe(e.data.source_url) === url) urlHits.push(e);
-    const topics = (e.data.topics || []).map((t: unknown) => textValue(t ?? '')).join(' ');
-    const hay = `${textValue(e.data.title || '')} ${topics} ${textValue(e.data.summary || '')}`.toLowerCase();
-    const score = terms.filter((t: string) => hay.includes(t)).length;
-    if (score >= min) hits.push({ e, score });
+    const entry = readEntry(abs);
+    if (entry.data.status === 'superseded') continue;
+    if (url && normalizeUrlSafe(entry.data.source_url) === url) urlHits.push(entry);
+    const topics = (entry.data.topics || []).map((topic: unknown) => textValue(topic ?? '')).join(' ');
+    const hay = `${textValue(entry.data.title || '')} ${topics} ${textValue(entry.data.summary || '')}`.toLowerCase();
+    const score = terms.filter((term: string) => hay.includes(term)).length;
+    if (score >= min) hits.push({ e: entry, score });
   }
-  hits.sort((a: WebHit, b: WebHit) => b.score - a.score);
-  const line = (e: WebEntry) => `- ${screenText(e.id)} [${screenText(e.data.type)}${stale.has(e.id) ? ', STALE' : ''}] ${screenText(e.data.title)}`;
+  hits.sort((leftHit: WebHit, rightHit: WebHit) => rightHit.score - leftHit.score);
+  const line = (entry: WebEntry) => `- ${screenText(entry.id)} [${screenText(entry.data.type)}${stale.has(entry.id) ? ', STALE' : ''}] ${screenText(entry.data.title)}`;
   const top = hits.slice(0, QUERY_HITS_MAX);
   // The usage log (spec 29): what was asked, what was surfaced. Free text only behind usage.text.
-  urlHits.sort((a: WebEntry, b: WebEntry) => a.id.localeCompare(b.id));
-  const ids = urlHits.length ? urlHits.map((e: WebEntry) => e.id) : top.map((h: WebHit) => h.e.id);
+  urlHits.sort((leftEntry: WebEntry, rightEntry: WebEntry) => leftEntry.id.localeCompare(rightEntry.id));
+  const ids = urlHits.length ? urlHits.map((urlEntry: WebEntry) => urlEntry.id) : top.map((hit: WebHit) => hit.e.id);
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
   if (urlHit) {
     if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: verify it rather than re-reading from memory)' : ''}. Cite it; do not capture a duplicate.`);
-    return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((e: WebEntry) => {
-      const subject = e.data.subject;
-      return `${screenText(e.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(e.id) ? 'STALE' : 'fresh'})`;
+    return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((urlEntry: WebEntry) => {
+      const subject = urlEntry.data.subject;
+      return `${screenText(urlEntry.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(urlEntry.id) ? 'STALE' : 'fresh'})`;
     }).join(', ')}; cite the one for the version you need.`);
   }
-  if (top.length) return withBlock(`Vault entries matching this query:\n${top.map((h: WebHit) => line(h.e)).join('\n')}`);
+  if (top.length) return withBlock(`Vault entries matching this query:\n${top.map((hit: WebHit) => line(hit.e)).join('\n')}`);
   return withBlock(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');
 }
 
@@ -78,7 +78,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
 export function main(): void {
   const now = new Date();
   let input = '';
-  process.stdin.on('data', (d: Buffer | string) => input += d);
+  process.stdin.on('data', (chunk: Buffer | string) => input += chunk);
   process.stdin.on('end', () => {
     try {
       const evt = parseJson(input || '{}');

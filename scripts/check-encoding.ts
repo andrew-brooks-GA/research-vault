@@ -16,13 +16,13 @@ const files = runGit(["ls-files", "--eol", "-z"], { timeout: 0, stderr: "inherit
   return [record.slice(tab + 1)];
 });
 let bad = 0;
-for (const f of files) {
+for (const trackedFile of files) {
   let bytes: Buffer;
-  try { bytes = readFileSync(f); } catch { continue; }
+  try { bytes = readFileSync(trackedFile); } catch { continue; }
   if (bytes.includes(0x00)) continue;
-  if (bytes[0] === UTF8_BOM_FIRST_BYTE && bytes[1] === UTF8_BOM_SECOND_BYTE && bytes[UTF8_BOM_THIRD_INDEX] === UTF8_BOM_THIRD_BYTE) { console.error("BOM: " + f); bad++; }
-  if (bytes.includes(ASCII_CR)) { console.error("CRLF: " + f); bad++; }
-  if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(bytes.toString("utf8"))) { console.error("MOJIBAKE: " + f); bad++; }
+  if (bytes[0] === UTF8_BOM_FIRST_BYTE && bytes[1] === UTF8_BOM_SECOND_BYTE && bytes[UTF8_BOM_THIRD_INDEX] === UTF8_BOM_THIRD_BYTE) { console.error("BOM: " + trackedFile); bad++; }
+  if (bytes.includes(ASCII_CR)) { console.error("CRLF: " + trackedFile); bad++; }
+  if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(bytes.toString("utf8"))) { console.error("MOJIBAKE: " + trackedFile); bad++; }
 }
 if (bad) { console.error(`encoding gate: ${bad} issue(s)`); process.exit(EXIT_FAIL); }
 console.log("encoding ok");
