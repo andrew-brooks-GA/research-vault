@@ -97,41 +97,41 @@ export function readLabs(ws: string): Manifest {
   if (top?.version !== 1) problems.push('version must be 1');
   if (!isRecord(top?.labs)) { problems.push('labs must be an object'); fail(); }
   const labs: Labs = {};
-  for (const [id, e] of Object.entries(top.labs)) {
+  for (const [id, entry] of Object.entries(top.labs)) {
     const at = LAB_ID_RE.test(id) ? `lab ${id}` : `lab ${show(id)}`;
     const add = (p: string) => problems.push(`${at}: ${p}`);
     if (!LAB_ID_RE.test(id)) { add('the id does not match ^[a-z][a-z0-9-]{0,39}$'); continue; }
-    if (!isRecord(e)) { add('must be an object'); continue; }
-    if (!keysOk(e, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify'])) add('must have cost, timeout, up and down, and may have env, checks and verify, and nothing else');
-    const { cost, timeout } = e;
+    if (!isRecord(entry)) { add('must be an object'); continue; }
+    if (!keysOk(entry, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify'])) add('must have cost, timeout, up and down, and may have env, checks and verify, and nothing else');
+    const { cost, timeout } = entry;
     const costOk = typeof cost === 'string' && isLabText(cost, LAB_COST_MAX);
     if (!costOk) add(`cost must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
     const timeoutOk = isIntegerInRange(timeout, 1, LAB_TIMEOUT_MAX);
     if (!timeoutOk) add(`timeout must be whole seconds, 1 to ${LAB_TIMEOUT_MAX}`);
     let env: string[] | undefined;
-    if (e.env !== undefined) {
-      const names = e.env;
+    if (entry.env !== undefined) {
+      const names = entry.env;
       if (Array.isArray(names) && names.every((n: unknown): n is string => typeof n === 'string') && names.every((n: string) => ENV_RE.test(n)) && new Set(names).size === names.length) env = names;
       else add('env must be distinct names matching ^[A-Z_][A-Z0-9_]*$');
     }
-    const command = (c: unknown, name: string, extra: string[] = []): Command | undefined => {
-      if (!isRecord(c) || !keysOk(c, ['script', 'sha256', ...extra])) {
+    const command = (commandEntry: unknown, name: string, extra: string[] = []): Command | undefined => {
+      if (!isRecord(commandEntry) || !keysOk(commandEntry, ['script', 'sha256', ...extra])) {
         add(`${name} must have exactly script, sha256${extra.map((k: string) => `, ${k}`).join('')}`);
         return undefined;
       }
-      const { script, sha256 } = c;
-      const p = scriptProblem(ws, script);
-      if (p) add(`${name} ${typeof script === 'string' && PATH_RE.test(script) ? script : 'script'} ${p}`);
+      const { script, sha256 } = commandEntry;
+      const problem = scriptProblem(ws, script);
+      if (problem) add(`${name} ${typeof script === 'string' && PATH_RE.test(script) ? script : 'script'} ${problem}`);
       const hashOk = typeof sha256 === 'string' && HEX_RE.test(sha256);
       if (!hashOk) add(`${name} sha256 must be 64 lowercase hex characters`);
-      return !p && typeof script === 'string' && hashOk ? { script, sha256 } : undefined;
+      return !problem && typeof script === 'string' && hashOk ? { script, sha256 } : undefined;
     };
     let checks: Check[] | undefined;
-    if (e.checks !== undefined) {
-      if (!Array.isArray(e.checks) || e.checks.length > LAB_CHECKS_MAX) add(`checks must be a list of at most ${LAB_CHECKS_MAX}`);
+    if (entry.checks !== undefined) {
+      if (!Array.isArray(entry.checks) || entry.checks.length > LAB_CHECKS_MAX) add(`checks must be a list of at most ${LAB_CHECKS_MAX}`);
       else {
         const checked: Check[] = [];
-        e.checks.forEach((c: unknown, i: number) => {
+        entry.checks.forEach((c: unknown, i: number) => {
           const cmd = command(c, `check ${i + 1}`, ['message']);
           if (!isRecord(c)) return;
           const { message } = c;
@@ -141,9 +141,9 @@ export function readLabs(ws: string): Manifest {
         checks = checked;
       }
     }
-    const up = command(e.up, 'up');
-    const down = command(e.down, 'down');
-    const verify = e.verify === undefined ? undefined : command(e.verify, 'verify');
+    const up = command(entry.up, 'up');
+    const down = command(entry.down, 'down');
+    const verify = entry.verify === undefined ? undefined : command(entry.verify, 'verify');
     if (!costOk || !timeoutOk || !up || !down) continue;
     labs[id] = {
       cost, timeout,
@@ -167,16 +167,16 @@ export const actionScripts = (lab: Lab, action: LabAction): (Command | undefined
 // D2: the lab block parseBlocks returns, the one the gate hashes: data-lab from its opening tag, and the value of
 // the first <data> element of class lab-pin in its inner HTML; nothing else on the page counts. null with no lab block.
 export function lessonLab(html: string): LessonLab | null {
-  const b = parseBlocks(html).get('lab');
-  if (!b) return null;
-  const id = attrOf(b.attrs, 'data-lab');
-  const tag = [...b.html.matchAll(/<data\b([^>]*)>/gi)].find((m: RegExpMatchArray) => {
+  const block = parseBlocks(html).get('lab');
+  if (!block) return null;
+  const id = attrOf(block.attrs, 'data-lab');
+  const tag = [...block.html.matchAll(/<data\b([^>]*)>/gi)].find((m: RegExpMatchArray) => {
     const attrs = m[1];
     if (attrs === undefined) throw new Error('lessonLab: expected data attributes');
     return attrOf(attrs, 'class') === 'lab-pin';
   })?.[1];
   const pin = tag === undefined ? null : attrOf(tag, 'value') ?? '';
-  return { id, pin, start: b.start, html: b.html };
+  return { id, pin, start: block.start, html: block.html };
 }
 
 // D4: the lab routes, the request body cap and the cookie that carries the session value.
@@ -256,14 +256,14 @@ export const LONG_LINE: string = `lab: a line over ${LAB_LINE_MAX} characters is
 // What the "lab:" test sets aside (the output keeps it): ESC sequences (CSI, OSC to BEL or ST, and two-character
 // ones), C0 controls but tab, DEL, C1, zero-width, bidi, word-joiner and BOM characters.
 const INVISIBLE_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[\s\S]?|[\x00-\x08\x0a-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-export function redactLine(l: string, values: Iterable<string>): string {
-  const marked = new Uint8Array(l.length);
-  for (const v of values) for (let i = l.indexOf(v); i !== -1; i = l.indexOf(v, i + 1)) marked.fill(1, i, i + v.length);
+export function redactLine(line: string, values: Iterable<string>): string {
+  const marked = new Uint8Array(line.length);
+  for (const v of values) for (let i = line.indexOf(v); i !== -1; i = line.indexOf(v, i + 1)) marked.fill(1, i, i + v.length);
   let out = '';
-  for (let i = 0; i < l.length;) {
+  for (let i = 0; i < line.length;) {
     let j = i;
-    while (j < l.length && marked[j] === marked[i]) j++;
-    out += marked[i] ? '[redacted]' : l.slice(i, j);
+    while (j < line.length && marked[j] === marked[i]) j++;
+    out += marked[i] ? '[redacted]' : line.slice(i, j);
     i = j;
   }
   return out;

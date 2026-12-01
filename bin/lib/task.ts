@@ -91,20 +91,20 @@ export function readRequirements(ws: string, lessonNumber: string): Requirements
   if (!list.length) problems.push('requirements must be a list of one or more');
   const seen = new Set<unknown>();
   const usable = [];
-  for (const [i, r] of list.entries()) {
-    const at = `requirement ${i + 1}`;
-    if (!isRecord(r)) { problems.push(`${at} is not an object`); continue; }
-    const k = extraKey(r, KEYS);
-    if (k !== undefined) { problems.push(`${at} has the key ${show(k)}, which is not allowed`); continue; }
-    if (KEYS.some((x: string) => !Object.hasOwn(r, x))) { problems.push(`${at} needs id, text, records and read`); continue; }
+  for (const [index, requirement] of list.entries()) {
+    const at = `requirement ${index + 1}`;
+    if (!isRecord(requirement)) { problems.push(`${at} is not an object`); continue; }
+    const unexpectedKey = extraKey(requirement, KEYS);
+    if (unexpectedKey !== undefined) { problems.push(`${at} has the key ${show(unexpectedKey)}, which is not allowed`); continue; }
+    if (KEYS.some((x: string) => !Object.hasOwn(requirement, x))) { problems.push(`${at} needs id, text, records and read`); continue; }
     const before = problems.length;
-    const { id, records } = r;
+    const { id, records } = requirement;
     if (typeof id !== 'string' || !TASK_ID_RE.test(id)) problems.push(`${at}: id ${show(id)} does not match ^[a-z][a-z0-9-]{0,39}$`);
     else if (id === 'all') problems.push(`${at}: id "all" is reserved for --answered all`);
     else if (seen.has(id)) problems.push(`${at}: id ${id} is repeated`);
     seen.add(id);
-    for (const f of ['text', 'read']) if (!isLabText(r[f], 300)) problems.push(`${at}: ${f} must be 1 to 300 characters with no control, line-separator or bidi character`);
-    if (problems.length === before) usable.push(r);
+    for (const f of ['text', 'read']) if (!isLabText(requirement[f], 300)) problems.push(`${at}: ${f} must be 1 to 300 characters with no control, line-separator or bidi character`);
+    if (problems.length === before) usable.push(requirement);
     if (!recordIds(records)) problems.push(`${at}: records must be a list of learning-record ids`);
     else for (const id of records) {
       if (!RECORD_ID_RE.test(id) || !existsSync(join(ws, 'learning-records', `${id}.md`))) problems.push(`${at}: record ${RECORD_ID_RE.test(id) ? id : show(id)} is not in learning-records/`);
@@ -123,14 +123,14 @@ export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], {
   const ids = requirements.map((r: Pick<Requirement, 'id'>) => r.id);
   const seen = new Map<string, string | null>(); // id -> null for ok, the hint for FAIL
   for (const line of stdout.split(/\r?\n/)) {
-    const m = /^ok (\S+)$/.exec(line) ?? /^FAIL (\S+?): (.+)$/s.exec(line);
-    if (!m) {
+    const match = /^ok (\S+)$/.exec(line) ?? /^FAIL (\S+?): (.+)$/s.exec(line);
+    if (!match) {
       // A line that starts with ok or FAIL, in any case, and a requirement's id, in neither form: a checker bug.
       const [first, second] = line.trim().split(/[\s:]+/);
       if (first !== undefined && second !== undefined && /^(ok|fail)$/i.test(first) && ids.includes(second)) return { problem: `check.sh printed ${show(line.trim())}, which is not of the form ok <id> or FAIL <id>: <hint>` };
       continue;
     }
-    const [, id, hint = null] = m;
+    const [, id, hint = null] = match;
     if (id === undefined) throw new Error('parseChecker: expected a captured requirement id');
     if (!ids.includes(id)) return { problem: `check.sh printed ${show(id)}, which requirements.json does not hold` };
     if (seen.has(id)) return { problem: `check.sh printed ${id} twice` };
@@ -254,12 +254,12 @@ export function answeredAttempt(requirements: readonly Pick<Requirement, 'id' | 
 
 // D4's lines, one requirement after another in file order; with `hints` false and a failure, a last line on how to ask,
 // unless `ask` is false (D8: hints held back in a certification run).
-export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'text' | 'read'>[], parsed: Pick<ParsedCheck, 'passed' | 'failed'>, { hints, n, ask = true }: { hints: boolean; n: number; ask?: boolean }): string[] {
+export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'text' | 'read'>[], parsed: Pick<ParsedCheck, 'passed' | 'failed'>, { hints, n: lessonNumber, ask = true }: { hints: boolean; n: number; ask?: boolean }): string[] {
   const failed = new Map(parsed.failed.map((f: ParsedCheck['failed'][number]) => [f.id, f.hint]));
   const lines = requirements.flatMap((r: Pick<Requirement, 'id' | 'text' | 'read'>) => (parsed.passed.includes(r.id) ? [`ok ${r.id}: ${r.text}`]
     : failed.has(r.id) ? [`FAIL ${r.id}: ${r.text}`, ...(hints ? [`  hint: ${failed.get(r.id)}`] : []), `  read: ${r.read}`]
       : [`not reached ${r.id}: ${r.text}`]));
-  if (!hints && ask && failed.size) lines.push(`hints: ./check --hints ${n}`);
+  if (!hints && ask && failed.size) lines.push(`hints: ./check --hints ${lessonNumber}`);
   return lines;
 }
 
@@ -355,8 +355,8 @@ export const openLine = (runState: Pick<RunState, 'id' | 'started' | 'minutes' |
 // setup.sh and check.sh executable. Null, or the problem.
 function taskProblem(ws: string, lessonNumber: string) {
   if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return `no evidence/${lessonNumber}/ folder`;
-  const l = taskLesson(ws, lessonNumber);
-  if (l.problem) return l.problem;
+  const lessonLookup = taskLesson(ws, lessonNumber);
+  if (lessonLookup.problem) return lessonLookup.problem;
   const { problems } = readRequirements(ws, lessonNumber);
   const [problem] = problems;
   if (problem !== undefined) return problem;
@@ -408,16 +408,16 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   const reset: string[] = [];
   // A --cancel during a setup removed the state, and another start may have written its own: the start leaves it.
   const dropped = () => refuse(`certification run ${state.id} was dropped during its setup; no run started; scopes already reset: ${reset.join(', ') || 'none'}`);
-  for (const t of tasks) {
-    out(`setup: evidence/${t}/setup.sh`);
-    const r = await setup(ws, t, { env, signals });
-    if (r.problem || r.code !== 0) {
+  for (const lessonNumber of tasks) {
+    out(`setup: evidence/${lessonNumber}/setup.sh`);
+    const setupStatus = await setup(ws, lessonNumber, { env, signals });
+    if (setupStatus.problem || setupStatus.code !== 0) {
       checkRunFile(ws, RUN_FILE);
       if (runIdIn(file) !== state.id) return dropped();
       rmSync(file, { force: true });
-      return refuse(`${t}: ${r.problem ?? `setup.sh exited ${r.code}`}; no run started; scopes already reset: ${reset.join(', ') || 'none'}`);
+      return refuse(`${lessonNumber}: ${setupStatus.problem ?? `setup.sh exited ${setupStatus.code}`}; no run started; scopes already reset: ${reset.join(', ') || 'none'}`);
     }
-    reset.push(t);
+    reset.push(lessonNumber);
   }
   checkRunFile(ws, RUN_FILE);
   if (runIdIn(file) !== state.id) return dropped();
@@ -444,10 +444,10 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   const { now, out, err, env = process.env, checker = (workspace: string, task: string, env: NodeJS.ProcessEnv, signals: SignalSource) => checkTask(workspace, task, { err, env, signals }), signals } = io;
   const refuse = (why: string): 2 => { err(`teach check: ${why}`); return 2; };
   const none = 'no certification run is open; start one with ./check --start <N>';
-  const r = readRun(ws);
-  if (r.problem) return refuse(r.problem);
-  if (!r.state) return refuse(none);
-  const runState = r.state;
+  const openRun = readRun(ws);
+  if (openRun.problem) return refuse(openRun.problem);
+  if (!openRun.state) return refuse(none);
+  const runState = openRun.state;
   if (runState.started === null) return refuse(`certification run ${runState.id} has not started: its start did not finish; ./check --cancel removes it`);
   const graded: GradedTask[] = [];
   for (const t of runState.tasks) {
@@ -496,8 +496,8 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   for (const g of graded) out(`${g.lesson}: ${okOf(g)} of ${g.requirements.length}`);
   out(`grade: ${ok} of ${total} requirements`);
   if (runState.pass) out(`pass line ${runState.pass}%: ${ok * 100 >= runState.pass * total ? 'met' : 'not met'}`);
-  const m = minutesOf(runState, end);
-  out(`time: ${m} minutes${!runState.minutes ? '' : m <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${m - runState.minutes} over the limit of ${runState.minutes}`}`);
+  const elapsedMinutes = minutesOf(runState, end);
+  out(`time: ${elapsedMinutes} minutes${!runState.minutes ? '' : elapsedMinutes <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${elapsedMinutes - runState.minutes} over the limit of ${runState.minutes}`}`);
   const hints = missionPrefs(ws).hints === 'always';
   for (const g of graded) for (const line of [`${g.lesson}:`, ...reportLines(g.requirements, g.parsed, { hints, n: Number(g.nnnn) })]) out(line);
   return 0;

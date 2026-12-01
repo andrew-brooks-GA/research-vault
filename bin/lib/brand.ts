@@ -60,16 +60,16 @@ export const brandUrl = (p: string): string => '/brand/' + p.split('/').map(enco
 // D6: `{a.b.c}` is the `$value` at that dotted path of the tokens file; a `$value` that is itself `{...}` is an alias,
 // followed at most eight times. Returns { value } or { problem }.
 function lookup(tokens: unknown, ref: string): TokenResult {
-  let v: unknown = ref;
-  for (let hops = 0; typeof v === 'string' && REF_RE.test(v); hops++) {
+  let tokenValue: unknown = ref;
+  for (let hops = 0; typeof tokenValue === 'string' && REF_RE.test(tokenValue); hops++) {
     if (hops > 8) return { problem: `${ref}: more than eight aliases` };
     if (!tokens) return { problem: `${ref}: no tokens file` };
     let node: unknown = tokens;
-    for (const k of v.slice(1, -1).split('.')) node = isObj(node) && Object.hasOwn(node, k) ? node[k] : undefined;
-    if (!isObj(node) || !Object.hasOwn(node, '$value')) return { problem: `${v} is not a token of the tokens file` };
-    v = node.$value;
+    for (const k of tokenValue.slice(1, -1).split('.')) node = isObj(node) && Object.hasOwn(node, k) ? node[k] : undefined;
+    if (!isObj(node) || !Object.hasOwn(node, '$value')) return { problem: `${tokenValue} is not a token of the tokens file` };
+    tokenValue = node.$value;
   }
-  return { value: v };
+  return { value: tokenValue };
 }
 
 // The brand of workspace `ws`: { brand: null, problems: [] } with no brand/ folder; else the brand with every reference
@@ -83,10 +83,10 @@ export function readBrand(ws: string): BrandResult {
     if (!isInsideWorkspaceFolder(ws, dir, file)) throw new Error('brand file is outside brand/ or cannot be resolved');
     return parseJson(readFileSync(file, 'utf8'));
   };
-  let b: unknown;
+  let doc: unknown;
   try {
     if (!lstatSync(dir, { throwIfNoEntry: false })) return { brand: null, problems: [] };
-    b = read('brand.json');
+    doc = read('brand.json');
   } catch (e) {
     bad(`brand/brand.json is ${errorCode(e) === 'ENOENT' ? 'missing' : 'not JSON'}`);
     return { brand: null, problems };
@@ -98,10 +98,10 @@ export function readBrand(ws: string): BrandResult {
   };
   const str = (v: unknown, where: string) => typeof v === 'string' || bad(`${where} must be a string`);
   const path = (v: unknown, where: string): v is string => isPath(v) || bad(`${where} must be a path under brand/ whose segments are [A-Za-z0-9._-], none starting with .`);
-  if (!keys(b, 'brand.json', KEYS)) return { brand: null, problems };
+  if (!keys(doc, 'brand.json', KEYS)) return { brand: null, problems };
   let tokens: unknown = null;
-  if (b.tokens !== undefined && path(b.tokens, 'tokens')) {
-    try { tokens = read(b.tokens); } catch { bad(`tokens: brand/${b.tokens} is not a JSON file`); }
+  if (doc.tokens !== undefined && path(doc.tokens, 'tokens')) {
+    try { tokens = read(doc.tokens); } catch { bad(`tokens: brand/${doc.tokens} is not a JSON file`); }
   }
   // A value written as a {reference} is looked up, then `fromTokens` turns the token's $value into the form `ok` takes.
   const value = (v: unknown, where: string, ok: (v: unknown) => v is string, what: string, fromTokens: (x: unknown) => unknown) => {
@@ -112,24 +112,24 @@ export function readBrand(ws: string): BrandResult {
     }
     return ok(v) ? v : bad(`${where} must be ${what}`);
   };
-  const out = { ...b };
+  const out = { ...doc };
   const validate = (out: Record<string, unknown>): out is Brand => {
-    if (b.name !== undefined) str(b.name, 'name');
-    if (b.favicon !== undefined) path(b.favicon, 'favicon');
-    if (b.logo !== undefined && keys(b.logo, 'logo', ['light', 'dark', 'alt'])) {
-      path(b.logo.light, 'logo.light');
-      if (b.logo.dark !== undefined) path(b.logo.dark, 'logo.dark');
-      if (b.logo.alt !== undefined) str(b.logo.alt, 'logo.alt');
+    if (doc.name !== undefined) str(doc.name, 'name');
+    if (doc.favicon !== undefined) path(doc.favicon, 'favicon');
+    if (doc.logo !== undefined && keys(doc.logo, 'logo', ['light', 'dark', 'alt'])) {
+      path(doc.logo.light, 'logo.light');
+      if (doc.logo.dark !== undefined) path(doc.logo.dark, 'logo.dark');
+      if (doc.logo.alt !== undefined) str(doc.logo.alt, 'logo.alt');
     }
     // Spec 51 D2: one image for every divider page; its alt is optional here and lint's BRAND_ALT_MISSING.
-    if (b.dividers !== undefined && keys(b.dividers, 'dividers', ['image', 'alt'])) {
-      path(b.dividers.image, 'dividers.image');
-      if (b.dividers.alt !== undefined) str(b.dividers.alt, 'dividers.alt');
+    if (doc.dividers !== undefined && keys(doc.dividers, 'dividers', ['image', 'alt'])) {
+      path(doc.dividers.image, 'dividers.image');
+      if (doc.dividers.alt !== undefined) str(doc.dividers.alt, 'dividers.alt');
     }
-    if (b.color !== undefined && keys(b.color, 'color', ['light', 'dark'])) {
+    if (doc.color !== undefined && keys(doc.color, 'color', ['light', 'dark'])) {
       const color: Record<string, unknown> = out.color = {};
       for (const scheme of ['light', 'dark']) {
-        const m = b.color[scheme];
+        const m = doc.color[scheme];
         if (m === undefined || !keys(m, `color.${scheme}`, Object.keys(m ?? {}))) continue;
         const colors: Record<string, string | false> = color[scheme] = {};
         for (const [t, v] of Object.entries(m)) {
@@ -138,27 +138,27 @@ export function readBrand(ws: string): BrandResult {
         }
       }
     }
-    if (b.font !== undefined && keys(b.font, 'font', ['body', 'code'])) {
+    if (doc.font !== undefined && keys(doc.font, 'font', ['body', 'code'])) {
       const font: Record<string, string | false> = out.font = {};
       for (const k of ['body', 'code']) {
-        if (b.font[k] === undefined) continue;
-        font[k] = value(b.font[k], `font.${k}`, isFamily, 'comma-separated names of letters, digits, spaces and hyphens, or a {reference}',
+        if (doc.font[k] === undefined) continue;
+        font[k] = value(doc.font[k], `font.${k}`, isFamily, 'comma-separated names of letters, digits, spaces and hyphens, or a {reference}',
           (x: unknown) => (Array.isArray(x) && x.every((s: unknown) => typeof s === 'string') ? x.join(', ') : x));
       }
     }
-    const c = isObj(b.footer) ? b.footer.classification : undefined;
-    if (b.footer !== undefined && keys(b.footer, 'footer', ['classification', 'copyright'])) {
-      if (c !== undefined && typeof c !== 'string' && !(isObj(c) && Object.values(c).every((v: unknown) => typeof v === 'string'))) {
+    const classification = isObj(doc.footer) ? doc.footer.classification : undefined;
+    if (doc.footer !== undefined && keys(doc.footer, 'footer', ['classification', 'copyright'])) {
+      if (classification !== undefined && typeof classification !== 'string' && !(isObj(classification) && Object.values(classification).every((v: unknown) => typeof v === 'string'))) {
         bad('footer.classification must be a string or an object of audience to string');
       }
-      if (b.footer.copyright !== undefined) str(b.footer.copyright, 'footer.copyright');
+      if (doc.footer.copyright !== undefined) str(doc.footer.copyright, 'footer.copyright');
     }
-    if (b.audience !== undefined) str(b.audience, 'audience');
-    if (isObj(c) && !(typeof b.audience === 'string' && Object.hasOwn(c, b.audience))) {
-      bad(b.audience === undefined ? 'audience is not set, and footer.classification is by audience' : `audience ${JSON.stringify(b.audience)} is not a key of footer.classification`);
-    } else if (!isObj(c) && b.audience !== undefined) bad('audience needs a footer.classification by audience');
-    if (b.voice !== undefined && keys(b.voice, 'voice', ['avoid'])) {
-      const ok = Array.isArray(b.voice.avoid) && b.voice.avoid.every((a: unknown) => isObj(a) && typeof a.term === 'string' && a.term !== '' &&
+    if (doc.audience !== undefined) str(doc.audience, 'audience');
+    if (isObj(classification) && !(typeof doc.audience === 'string' && Object.hasOwn(classification, doc.audience))) {
+      bad(doc.audience === undefined ? 'audience is not set, and footer.classification is by audience' : `audience ${JSON.stringify(doc.audience)} is not a key of footer.classification`);
+    } else if (!isObj(classification) && doc.audience !== undefined) bad('audience needs a footer.classification by audience');
+    if (doc.voice !== undefined && keys(doc.voice, 'voice', ['avoid'])) {
+      const ok = Array.isArray(doc.voice.avoid) && doc.voice.avoid.every((a: unknown) => isObj(a) && typeof a.term === 'string' && a.term !== '' &&
         Object.keys(a).every((k: string) => k === 'term' || (k === 'use' && typeof a.use === 'string')));
       if (!ok) bad('voice.avoid must be a list of { "term": string, "use": string (optional) }');
     }
@@ -170,18 +170,18 @@ export function readBrand(ws: string): BrandResult {
 // D2 and D3: the one <style>: the colours in lesson.css's three selector blocks, the fonts, and the slot rules.
 const darkRule = (sel: string, body: string) => `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"])${sel} { ${body} } }\n:root[data-theme="dark"]${sel} { ${body} }\n`;
 const decls = (o: Record<string, string> = {}) => Object.entries(o).map(([k, v]: [string, string]) => `${k}: ${v};`).join(' ');
-export function brandCss(b: Brand): string {
+export function brandCss(brand: Brand): string {
   let css = '';
-  const light = decls(b.color?.light);
+  const light = decls(brand.color?.light);
   if (light) css += `:root { ${light} }\n`;
-  const dark = decls(b.color?.dark);
+  const dark = decls(brand.color?.dark);
   if (dark) css += darkRule('', dark);
-  if (b.font?.body) css += `body, a.cite, a[data-cite]:not(.cite):not([href]) { font-family: ${b.font.body}; }\n`;
-  if (b.font?.code) css += `code, pre { font-family: ${b.font.code}; }\n`;
+  if (brand.font?.body) css += `body, a.cite, a[data-cite]:not(.cite):not([href]) { font-family: ${brand.font.body}; }\n`;
+  if (brand.font?.code) css += `code, pre { font-family: ${brand.font.code}; }\n`;
   css += '.brand-header, .brand-footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; color: var(--muted); font-size: 0.85rem; }\n';
   css += '.brand-header img { max-height: 3rem; width: auto; }\n';
-  if (b.dividers) css += '.brand-divider { grid-column: 1 / -1; margin: 0; }\n.brand-divider img { width: 100%; height: auto; }\n'; // spec 51 D2
-  if (b.logo?.dark) css += '.brand-logo-dark { display: none; }\n' + darkRule(' .brand-logo-light', 'display: none;') + darkRule(' .brand-logo-dark', 'display: inline;');
+  if (brand.dividers) css += '.brand-divider { grid-column: 1 / -1; margin: 0; }\n.brand-divider img { width: 100%; height: auto; }\n'; // spec 51 D2
+  if (brand.logo?.dark) css += '.brand-logo-dark { display: none; }\n' + darkRule(' .brand-logo-light', 'display: none;') + darkRule(' .brand-logo-dark', 'display: inline;');
   return css;
 }
 
@@ -191,20 +191,20 @@ export function brandCss(b: Brand): string {
 // is returned as it is.
 export function withBrand(html: string, brand: Brand | null, { position = null, year }: BrandOptions = {}): string {
   if (!brand) return html;
-  const b = brand;
-  const head = (b.favicon ? `<link rel="icon" href="${escapeHtml(brandUrl(b.favicon))}">` : '') + `<style>\n${brandCss(b)}</style>`;
-  const img = (f: string, cls: string) => `<img class="${cls}" src="${escapeHtml(brandUrl(f))}" alt="${escapeHtml(b.logo?.alt ?? '')}">`;
-  const logo = b.logo ? `<a href="/">${img(b.logo.light, 'brand-logo-light')}${b.logo.dark ? img(b.logo.dark, 'brand-logo-dark') : ''}</a>` : '';
-  const name = b.name !== undefined ? `<span class="brand-name">${escapeHtml(b.name)}</span>` : '';
+  const pageBrand = brand;
+  const head = (pageBrand.favicon ? `<link rel="icon" href="${escapeHtml(brandUrl(pageBrand.favicon))}">` : '') + `<style>\n${brandCss(pageBrand)}</style>`;
+  const img = (f: string, cls: string) => `<img class="${cls}" src="${escapeHtml(brandUrl(f))}" alt="${escapeHtml(pageBrand.logo?.alt ?? '')}">`;
+  const logo = pageBrand.logo ? `<a href="/">${img(pageBrand.logo.light, 'brand-logo-light')}${pageBrand.logo.dark ? img(pageBrand.logo.dark, 'brand-logo-dark') : ''}</a>` : '';
+  const name = pageBrand.name !== undefined ? `<span class="brand-name">${escapeHtml(pageBrand.name)}</span>` : '';
   const header = logo || name ? `<header class="brand-header">${logo}${name}</header>` : '';
-  const f = b.footer ?? {};
-  const classification = typeof f.classification === 'string' ? f.classification : f.classification?.[String(b.audience)];
-  const spans = [classification, f.copyright?.replaceAll('{year}', String(year)), position && `lesson ${position[0]} of ${position[1]}`];
-  const footer = classification !== undefined || f.copyright !== undefined
+  const footerFields = pageBrand.footer ?? {};
+  const classification = typeof footerFields.classification === 'string' ? footerFields.classification : footerFields.classification?.[String(pageBrand.audience)];
+  const spans = [classification, footerFields.copyright?.replaceAll('{year}', String(year)), position && `lesson ${position[0]} of ${position[1]}`];
+  const footer = classification !== undefined || footerFields.copyright !== undefined
     ? `<footer class="brand-footer">${spans.filter((s: string | null | undefined) => typeof s === 'string').map((s: string) => `<span>${escapeHtml(s)}</span>`).join(' ')}</footer>` : '';
   let out = html.replace(/<\/head>/i, (m: string) => head + m);
   const nav = /<nav class="lesson-nav">[\s\S]*?<\/nav>/.exec(out);
   out = nav ? out.slice(0, nav.index + nav[0].length) + header + out.slice(nav.index + nav[0].length) : out.replace(/<body\b[^>]*>/i, (m: string) => m + header);
-  const i = out.toLowerCase().lastIndexOf('</body>');
-  return i === -1 ? out : out.slice(0, i) + footer + out.slice(i);
+  const bodyEnd = out.toLowerCase().lastIndexOf('</body>');
+  return bodyEnd === -1 ? out : out.slice(0, bodyEnd) + footer + out.slice(bodyEnd);
 }
