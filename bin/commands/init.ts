@@ -18,34 +18,34 @@ import type { VaultRoot } from '../lib/resolve.ts';
 type InitOptions = {
   vaultPath: VaultRoot;
   absolutePath?: string | undefined;
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
   force?: boolean | undefined;
   now?: unknown;
 };
 type InitResult = { created: false; reason: string; vaultPath: string } | { created: true; vaultPath: string };
 type RefreshResult = { refreshed: false; reason: string; vaultPath: string } | { refreshed: true; vaultPath: string };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function writeVaultDocs(vaultPath: string, repoRoot: string): void {
+function writeVaultDocs(vaultPath: string, pluginRoot: string): void {
   const docs = join(vaultPath, 'AGENTS.md');
   const taxonomy = join(vaultPath, 'taxonomy.json');
-  const content = generateAgentsMd(loadSchema(repoRoot));
+  const content = generateAgentsMd(loadSchema(pluginRoot));
   assertInsideVault(vaultPath, docs);
   writeFileSync(docs, content, 'utf8');
   // Copy the canonical taxonomy verbatim — single source of truth, no hand-maintained duplicate.
   assertInsideVault(vaultPath, taxonomy);
-  cpSync(join(repoRoot, 'schema', 'taxonomy.json'), taxonomy);
+  cpSync(join(pluginRoot, 'schema', 'taxonomy.json'), taxonomy);
 }
 
-export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, repoRoot = REPO_ROOT, force = false, now }: InitOptions): InitResult {
+export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, pluginRoot = PLUGIN_ROOT, force = false, now }: InitOptions): InitResult {
   if (existsSync(vaultPath) && hasVaultContent(vaultPath) && !force) {
     return { created: false, reason: 'target vault is non-empty (use --force to overwrite)', vaultPath };
   }
   assertInsideVault(vaultPath, vaultPath);
   mkdirSync(vaultPath, { recursive: true });
   const root = realpathSync.native(vaultPath);
-  cpSync(join(repoRoot, 'vault-template'), root, { recursive: true, filter: (_src: string, dest: string) => {
+  cpSync(join(pluginRoot, 'vault-template'), root, { recursive: true, filter: (_src: string, dest: string) => {
     assertInsideVault(vaultPath, join(vaultPath, relative(root, dest)));
     return true;
   } });
@@ -56,7 +56,7 @@ export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = res
     assertInsideVault(vaultPath, path);
     mkdirSync(path, { recursive: true });
   }
-  writeVaultDocs(vaultPath, repoRoot);
+  writeVaultDocs(vaultPath, pluginRoot);
   writeManifest(resolvedPath, buildManifest(vaultPath, now));
   try { compileVault(vaultPath, now); } catch (e) { if (errorCode(e) === VAULT_PATH_OUTSIDE) throw e; }
   return { created: true, vaultPath };
@@ -65,11 +65,11 @@ export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = res
 // Doc-resync for an EXISTING vault: regenerate the two derived-from-schema artifacts
 // (AGENTS.md + taxonomy.json) after a plugin upgrade, without the destructive full re-init.
 // Never touches entries, meta/, .gitignore, or the manifest.
-export function refreshDocs({ vaultPath, repoRoot = REPO_ROOT }: { vaultPath: string; repoRoot?: string | undefined }): RefreshResult {
+export function refreshDocs({ vaultPath, pluginRoot = PLUGIN_ROOT }: { vaultPath: string; pluginRoot?: string | undefined }): RefreshResult {
   if (!existsSync(vaultPath) || !hasVaultContent(vaultPath)) {
     return { refreshed: false, reason: 'target is not an existing vault (nothing to refresh)', vaultPath };
   }
-  writeVaultDocs(vaultPath, repoRoot);
+  writeVaultDocs(vaultPath, pluginRoot);
   return { refreshed: true, vaultPath };
 }
 
@@ -95,7 +95,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     try {
       let writtenBytes: Buffer | undefined;
       const target = scaffoldProjectConfig(process.cwd(), {
-        vault: vaultPath, domain, topics, globs, volatility, codeLinks, schema: loadSchema(REPO_ROOT),
+        vault: vaultPath, domain, topics, globs, volatility, codeLinks, schema: loadSchema(PLUGIN_ROOT),
       }, { writeFileSync(target: string, content: string, options: { encoding: 'utf8'; flag: 'wx' }) {
         writtenBytes = Buffer.from(content, options.encoding);
         writeFileSync(target, content, options);

@@ -14,7 +14,7 @@ import { loadBlocklist, matchBlock } from './blocklist.ts';
 import { screenText } from './screen.ts';
 
 type EntryType = keyof typeof TYPE_FOLDER;
-type CaptureOptions = Readonly<Record<string, unknown>> & { repoRoot?: string | undefined };
+type CaptureOptions = Readonly<Record<string, unknown>> & { pluginRoot?: string | undefined };
 type ScalarKey = 'title' | 'type' | 'now' | 'url' | 'volatility' | 'byId' | 'sourceType' | 'subjectName' | 'subjectVersion' |
   'series' | 'authorityTier' | 'authorityBasis' | 'capturedVia' | 'sourceAuthor' | 'summary' | 'confidence' |
   'question' | 'synthesisBasis' | 'language' | 'provider' | 'modelId' | 'dateRun' | 'task' | 'outcome' | 'state' | 'answerSummary';
@@ -74,10 +74,10 @@ type PreparedEntry =
   | { dedup: { id: string; ambiguous: boolean; reason: string } }
   | { id: EntryId; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function loadSkeleton(repoRoot: string, type: EntryType): string {
-  try { return readFileSync(join(repoRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`), 'utf8').trimEnd(); }
+function loadSkeleton(pluginRoot: string, type: EntryType): string {
+  try { return readFileSync(join(pluginRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`), 'utf8').trimEnd(); }
   catch { return ''; }
 }
 
@@ -105,8 +105,8 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     if (value != null) scalars[key] = String(value);
   }
   const opts: CaptureOptions & Partial<Record<ScalarKey, string | null | undefined>> = Object.assign(raw, scalars);
-  const repoRoot = opts.repoRoot || REPO_ROOT;
-  const schema = loadSchema(repoRoot, { vaultPath });
+  const pluginRoot = opts.pluginRoot || PLUGIN_ROOT;
+  const schema = loadSchema(pluginRoot, { vaultPath });
   const clock = ctx.now === undefined ? new Date() : ctx.now;
   const now = opts.now || clock.toISOString().slice(0, 10);
   const type = opts.type;
@@ -220,7 +220,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     if (opts.type === 'source') throw new Error('source bodies are gated: use --store-body with --ack-data-egress');
     body = `# ${opts.title}\n\n${String(opts.body).trim()}\n`;
   } else {
-    const skel = opts.scaffold ? loadSkeleton(repoRoot, type) : '';
+    const skel = opts.scaffold ? loadSkeleton(pluginRoot, type) : '';
     body = skel ? `# ${opts.title}\n\n${skel}\n` : `# ${opts.title}\n`;
     if (opts.storeBody && opts.content) body += `\n${opts.content}\n`;
   }

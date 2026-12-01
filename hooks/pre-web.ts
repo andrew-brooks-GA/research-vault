@@ -22,7 +22,7 @@ type WebOptions = { now?: Date; text?: boolean };
 type WebEntry = ReturnType<typeof readEntry> & { data: ShapedFields };
 type WebHit = { e: WebEntry; score: number };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function vaultContext(vaultPath: string, toolName: unknown, toolInput: WebInput = {}, opts: WebOptions = {}): string {
   // The URL key capture uses (normalizeUrl): host and scheme case and tracking parameters do not count, path and query case do.
@@ -81,7 +81,7 @@ export function main(): void {
       if (cwd != null && typeof cwd !== 'string') process.exit(0);
       const { path: vaultPath } = resolveVault({ cwd });
       if (!hasVaultContent(vaultPath)) process.exit(0);
-      const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config;
+      const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config;
       const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now });
       if (ctx) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ctx } }) + '\n');
     } catch { /* never block the call */ }

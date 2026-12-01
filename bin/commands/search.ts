@@ -21,7 +21,7 @@ type ManifestRow = ReturnType<typeof buildManifest>['entries'][number];
 type SemanticHit = { score: number; chunk: { index: number; start: number; end: number; total: number } };
 type RankedRow = ManifestRow & SemanticHit;
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REFUSAL_TEXT_MAX = 4096;
 
 export { matchRows };
@@ -49,8 +49,8 @@ export function annotate(e: StalenessRow, schema: Parameters<typeof staleness>[1
   return `(${textValue(e.authority_tier || 'no tier')}${s === null ? '' : s === false ? ', fresh' : ', stale'})`;
 }
 
-export function searchVault(vaultPath: string, q: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, repoRoot: string = REPO_ROOT): ManifestRow[] {
-  const schema = loadSchema(repoRoot, { vaultPath });
+export function searchVault(vaultPath: string, q: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
+  const schema = loadSchema(pluginRoot, { vaultPath });
   let rows = buildManifest(vaultPath, q.usageNow).entries;
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
   if (!q.includeSuperseded) rows = rows.filter((e: ManifestRow) => e.status !== 'superseded');
@@ -72,7 +72,7 @@ export function searchVault(vaultPath: string, q: SearchQuery & { body?: string 
 export const STALE_WEIGHT: 0.8 = 0.8;
 
 // Spec 34: rank the facet-filtered, non-superseded rows by the best cosine over their windows.
-export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress, query: string, q: SearchQuery & { limit?: unknown }, { fetch, repoRoot = REPO_ROOT }: { fetch?: NonNullable<Parameters<typeof embedTexts>[2]>['fetch']; repoRoot?: string | undefined } = {}): Promise<RankedRow[]> {
+export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress, query: string, q: SearchQuery & { limit?: unknown }, { fetch, pluginRoot = PLUGIN_ROOT }: { fetch?: NonNullable<Parameters<typeof embedTexts>[2]>['fetch']; pluginRoot?: string | undefined } = {}): Promise<RankedRow[]> {
   const { display, refusal, url } = embeddingDestination(cfg.url);
   if (refusal) throw new Error(refusal);
   const index = readIndex(vaultPath);
@@ -80,7 +80,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
   if (parseUrl(index.header.url)?.href !== url || index.header.model !== (cfg.model ?? null)) {
     throw new Error('embedding index was built for another endpoint or model; run embed again');
   }
-  const schema = loadSchema(repoRoot, { vaultPath });
+  const schema = loadSchema(pluginRoot, { vaultPath });
   const rows = matchRows(buildManifest(vaultPath, q.usageNow).entries.filter((e: ManifestRow) => e.status !== 'superseded'), q, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
@@ -123,13 +123,13 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   // The usage log (spec 29): the facets and the ids returned; --text only behind usage.text.
   try {
     const cwd = textFlag(args, 'cwd') ?? process.cwd();
-    const cfg = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) })?.config;
+    const cfg = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) })?.config;
     appendUsage(vaultPath, { kind: 'queried', via: 'search', type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: ManifestRow) => e.id), text: cfg?.usage?.text === true && text ? text : undefined }, usageNow);
   } catch (e) { warnUsageRefusal(e); }
   // --json is data (JSON.stringify escapes it); a text line's values from entries pass screenText (S-11).
   if (args.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
   else {
-    const schema = loadSchema(REPO_ROOT);
+    const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: ManifestRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}${e.status === 'superseded' ? ` (superseded by ${screenText(e.superseded_by)})` : ''}\n`));
   }
   return 0;
@@ -151,12 +151,12 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
     process.stderr.write(`search refused: ${screenText(e.message, REFUSAL_TEXT_MAX)}\n`); return 1;
   }
   try {
-    const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.usage;
+    const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.usage;
     appendUsage(vaultPath, { kind: 'queried', via: 'search', semantic: true, type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((e: RankedRow) => e.id), text: usage?.text === true ? semantic : undefined }, usageNow);
   } catch (e) { warnUsageRefusal(e); }
   if (args.json) process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
   else {
-    const schema = loadSchema(REPO_ROOT);
+    const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(2)} #${e.chunk.index}\n`));
   }
   return 0;

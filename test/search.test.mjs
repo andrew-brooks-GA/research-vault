@@ -93,7 +93,7 @@ test('search --body matches entry body text, not just title/topics', () => {
   const dir = freshVault();
   const r = captureEntry(dir, {
     type: 'note', title: 'Plain Title', sources: '2026-01-01-a',
-    confidence: 'high', now: '2026-05-30', repoRoot: REPO_ROOT,
+    confidence: 'high', now: '2026-05-30', pluginRoot: REPO_ROOT,
   });
   appendFileSync(r.path, 'The syncer shares the host APF bucket under contention.\n');
 
@@ -161,7 +161,7 @@ test('search hides superseded entries unless --include-superseded (spec 09)', as
   captureEntry(dir, { type: 'source', title: 'New', url: 'https://example.com/new', now: '2026-01-03' });
   captureEntry(dir, { type: 'source', title: 'Z last', url: 'https://example.com/z', now: '2026-01-04' });
   const { applyVerification } = await import('../bin/commands/verify.ts');
-  applyVerification(dir, { id: '2026-01-02-old', method: 'refetched-source', result: 'outdated', supersededBy: '2026-01-03-new', now: '2026-01-05', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-02-old', method: 'refetched-source', result: 'outdated', supersededBy: '2026-01-03-new', now: '2026-01-05', pluginRoot: REPO_ROOT });
   const ACTIVE = ['2026-01-01-first', '2026-01-03-new', '2026-01-04-z-last'];
   const ALL = ['2026-01-01-first', '2026-01-02-old', '2026-01-03-new', '2026-01-04-z-last'];
   assert.deepEqual(searchVault(dir, { type: 'source' }).map(e => e.id), ACTIVE, 'default drops only the superseded row, order preserved');
@@ -230,10 +230,10 @@ test('sortRows requires now for fresh sorting even when no row needs an age calc
 
 test('search --sort authority through a vault, default order unchanged, text annotation (spec 23 D1, D4)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-sort-'));
-  captureEntry(dir, { type: 'source', title: 'T', url: 'https://example.com/t', authorityTier: 'tertiary', now: '2026-01-01', repoRoot: REPO_ROOT });
-  captureEntry(dir, { type: 'source', title: 'N', url: 'https://example.com/n', now: '2026-01-02', repoRoot: REPO_ROOT });
-  captureEntry(dir, { type: 'source', title: 'P', url: 'https://example.com/p', authorityTier: 'primary', now: '2026-01-03', repoRoot: REPO_ROOT });
-  captureEntry(dir, { type: 'note', title: 'Note', sources: '2026-01-03-p', now: '2026-01-04', repoRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'source', title: 'T', url: 'https://example.com/t', authorityTier: 'tertiary', now: '2026-01-01', pluginRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'source', title: 'N', url: 'https://example.com/n', now: '2026-01-02', pluginRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'source', title: 'P', url: 'https://example.com/p', authorityTier: 'primary', now: '2026-01-03', pluginRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'note', title: 'Note', sources: '2026-01-03-p', now: '2026-01-04', pluginRoot: REPO_ROOT });
   const ids = q => searchVault(dir, q).map(e => e.id);
   assert.deepEqual(ids({}), ['2026-01-01-t', '2026-01-02-n', '2026-01-03-p', '2026-01-04-note'], 'default is manifest order');
   assert.deepEqual(ids({ sort: 'authority' }), ['2026-01-03-p', '2026-01-01-t', '2026-01-02-n', '2026-01-04-note']);
@@ -251,7 +251,7 @@ test('a vault alias pair reaches search: --topic kubernetes finds an entry carry
   const root = mkdtempSync(join(tmpdir(), 'rv-alias-'));
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"v","taxonomy_extensions":{"topic_aliases":{"k8s":"kubernetes"}}}');
   const dir = join(root, 'v');
-  captureEntry(dir, { type: 'source', title: 'K', url: 'https://example.com/k', topics: 'k8s', now: '2026-01-01', repoRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'source', title: 'K', url: 'https://example.com/k', topics: 'k8s', now: '2026-01-01', pluginRoot: REPO_ROOT });
   const f = join(dir, 'sources', '2026-01-01-k.md');
   writeFileSync(f, readFileSync(f, 'utf8').replace(/^topics:.*$/m, 'topics: [k8s]'), 'utf8');
   assert.deepEqual(searchVault(dir, { topic: 'kubernetes' }).map(e => e.id), ['2026-01-01-k']);
@@ -325,7 +325,7 @@ test('search --semantic ranks by cosine over the index, weights stale rows down,
     assert.equal(await searchRun({ _: ['search'], vault: dir, cwd: repo, semantic: 'zig writer', 'ack-data-egress': true, fetch: fakeFetch() }), 1);
     assert.match(errs.at(-1), /run embed first/);
     assert.equal(await embedRun({ vault: dir, cwd: repo, 'ack-data-egress': true, fetch: fakeFetch() }), 0);
-    applyVerification(dir, { id: '2026-01-01-zig-old', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-01-01-zig-note', repoRoot: REPO_ROOT });
+    applyVerification(dir, { id: '2026-01-01-zig-old', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-01-01-zig-note', pluginRoot: REPO_ROOT });
     out.length = 0;
     assert.equal(await searchRun({ _: ['search'], vault: dir, cwd: repo, semantic: 'zig writer', 'ack-data-egress': true, fetch: fakeFetch(), json: true, now: '2026-11-02' }), 0);
     const rows = JSON.parse(out.join(''));

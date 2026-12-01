@@ -22,7 +22,7 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 
 type CitationInput = Parameters<typeof checkCitations>[0][number];
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // name defaults to the workspace folder name; the CLI passes the path relative to the project root.
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
@@ -30,7 +30,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
   const idx = teachIndex(wsDir, { now });
   const n = idx.records.filter((r) => r.reviewDue).length;
   const entries = buildManifest(vaultPath, now).entries;
-  const schema = loadSchema(REPO_ROOT, { vaultPath });
+  const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const m = idx.reference.filter((d) => {
     const cites = [...d.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, d.file), 'utf8'))];
     return checkCitations(cites, entries, schema, now).some((r) => r.status === 'stale');
@@ -81,7 +81,7 @@ export function main(): void {
             const mine = join(top, 'agents', 'claims-reviewer.md');
             const pkg = parseJson(readFileSync(join(top, 'package.json'), 'utf8'));
             if (isRecord(pkg) && pkg.name === 'research-vault' && existsSync(mine) && contentHash(readFileSync(mine)) !== reviewerHash())
-              process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${displayPath(REPO_ROOT)}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${displayPath(top)}).\n`);
+              process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${displayPath(PLUGIN_ROOT)}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${displayPath(top)}).\n`);
           } catch { /* not a checkout of this plugin */ }
           for (const ws of findWorkspaces(root, vaultPath)) {
             try {

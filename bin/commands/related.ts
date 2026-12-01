@@ -28,7 +28,7 @@ type RelatedResult = {
   edges: Edge[];
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIRECTIONS: Direction[] = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
@@ -65,7 +65,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     opts.direction = direction;
   }
   if ('rel' in args) {
-    const { backlink, reference_only } = loadSchema(REPO_ROOT).fields.edge_fields;
+    const { backlink, reference_only } = loadSchema(PLUGIN_ROOT).fields.edge_fields;
     const known = [...backlink, ...reference_only];
     opts.rels = csvList(args.rel);
     const bad = opts.rels.filter((r: string) => !known.includes(r));

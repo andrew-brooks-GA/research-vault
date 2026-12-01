@@ -26,7 +26,7 @@ function writePlan(entries) {
   return p;
 }
 
-const NOW = { now: '2026-06-12', repoRoot: REPO_ROOT };
+const NOW = { now: '2026-06-12', pluginRoot: REPO_ROOT };
 
 test('batch: reports an invalid programmatic entry id and still skips a duplicate sibling without writes', t => {
   function snapshotTree(dir) {

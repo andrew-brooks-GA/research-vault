@@ -10,7 +10,7 @@ import { checkQuotes } from '../bin/lib/quotes.ts';
 import { buildPacket } from '../bin/lib/packet.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 
-const NOW = { now: '2026-06-12', repoRoot: REPO_ROOT };
+const NOW = { now: '2026-06-12', pluginRoot: REPO_ROOT };
 const RUN = 'run-abc123';
 const BIG = 'big', SMALL = 'small';
 const line = k => (k === 40 ? 'The quoted sentence sits on line forty of the page.' : `Line ${k} of a long stored page, with enough words to count as text.`);

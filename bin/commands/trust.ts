@@ -15,7 +15,7 @@ type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
   ask?: ((prompt: string) => string | undefined | PromiseLike<string | undefined>) | undefined;
 };
 
-const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const WIDTH = 76;
 const safe = (value: unknown) => String(value).replace(/\\|[^\x20-\x7e]/g, (c: string) => c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
@@ -52,7 +52,7 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
       throw new Error(`invalid binding JSON: ${error.message}`);
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('binding JSON must be an object');
-    const config = parseProjectConfig(raw, loadSchema(REPO_ROOT));
+    const config = parseProjectConfig(raw, loadSchema(PLUGIN_ROOT));
     valueLine('Binding: ', snapshot.path);
     const lines = raw.split('\n');
     line(`Content: ${snapshot.bytes.length} bytes, ${lines.length} lines`);

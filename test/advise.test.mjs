@@ -56,7 +56,7 @@ test('advise rejects an invalid now with the manifest error and leaves the vault
 
 test('a source whose only verification is capture appears in unverifiedSources', () => {
   const dir = freshVault();
-  const { id } = captureEntry(dir, { type: 'source', title: 'Captured Only', url: 'https://cap.example.com/x', now: '2026-05-27', repoRoot: REPO_ROOT });
+  const { id } = captureEntry(dir, { type: 'source', title: 'Captured Only', url: 'https://cap.example.com/x', now: '2026-05-27', pluginRoot: REPO_ROOT });
   const r = advise(dir, REPO_ROOT);
   assert.ok(r.unverifiedSources.includes(id), 'captured-only source should be flagged unverified');
   assert.ok(!r.unverifiedSources.includes('2026-01-01-a'), 'the human-spot-check fixture source is verified, not flagged');
@@ -64,7 +64,7 @@ test('a source whose only verification is capture appears in unverifiedSources',
 
 test('a source with no distilling note appears in sourcesWithoutNotes', () => {
   const dir = freshVault();
-  const { id } = captureEntry(dir, { type: 'source', title: 'Lonely', url: 'https://lonely.example.com/x', now: '2026-05-27', repoRoot: REPO_ROOT });
+  const { id } = captureEntry(dir, { type: 'source', title: 'Lonely', url: 'https://lonely.example.com/x', now: '2026-05-27', pluginRoot: REPO_ROOT });
   assert.ok(advise(dir, REPO_ROOT).sourcesWithoutNotes.includes(id));
 });
 
@@ -80,7 +80,7 @@ test('advise lists notes/synthesis lacking a summary', () => {
 test('advise flags scaffold-only and empty bodies on authored types, not sources', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-stub-'));
   captureEntry(dir, { type: 'source', title: 'Src', url: 'https://example.com/st', now: '2026-01-01' });
-  captureEntry(dir, { type: 'note', title: 'Hollow', sources: '2026-01-01-src', scaffold: true, now: '2026-01-02', repoRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'note', title: 'Hollow', sources: '2026-01-01-src', scaffold: true, now: '2026-01-02', pluginRoot: REPO_ROOT });
   captureEntry(dir, { type: 'note', title: 'Bare', sources: '2026-01-01-src', now: '2026-01-03' });
   captureEntry(dir, {
     type: 'note', title: 'Full', sources: '2026-01-01-src',
@@ -232,14 +232,14 @@ test('advise with a pinned now agrees with listStale on the same clock', () => {
   const dir = tmpVault('rv-se-');
   src(dir, '2026-01-01-s', STALE);
   src(dir, '2026-01-01-f', FRESH);
-  assert.deepEqual(advise(dir, REPO_ROOT, { now: NOW }).stale, listStale(dir, { now: NOW, repoRoot: REPO_ROOT }));
+  assert.deepEqual(advise(dir, REPO_ROOT, { now: NOW }).stale, listStale(dir, { now: NOW, pluginRoot: REPO_ROOT }));
 });
 
 test('a vault alias pair reaches advise: aliasable before lint --fix --topics, empty after (spec 24 D2, D3)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'rv-alias-'));
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"v","taxonomy_extensions":{"topic_aliases":{"k8s":"kubernetes"}}}');
   const dir = join(root, 'v');
-  captureEntry(dir, { type: 'source', title: 'K', url: 'https://example.com/k', topics: 'k8s', now: '2026-01-01', repoRoot: REPO_ROOT });
+  captureEntry(dir, { type: 'source', title: 'K', url: 'https://example.com/k', topics: 'k8s', now: '2026-01-01', pluginRoot: REPO_ROOT });
   const f = join(dir, 'sources', '2026-01-01-k.md');
   writeFileSync(f, readFileSync(f, 'utf8').replace(/^topics:.*$/m, 'topics: [k8s]'), 'utf8'); // capture already normalised it; put the alias back
   assert.deepEqual(advise(dir, REPO_ROOT).aliasable, ['2026-01-01-k']);
@@ -296,7 +296,7 @@ test('advise pairs supersede suspects by source_url or subject at one version, o
     { older: '2026-03-01-c', newer: '2026-04-01-d', by: 'subject' },
     { older: '2026-06-01-f', newer: '2026-07-01-g', by: 'subject' },
   ]);
-  applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-02-01-b', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-02-01-b', pluginRoot: REPO_ROOT });
   assert.equal(advise(dir, REPO_ROOT).supersedeSuspects.length, 2);
   const out = execFileSync(process.execPath, [CLI, 'advise', '--vault', dir], { env: testEnv(), encoding: 'utf8' });
   assert.match(out, /^supersede suspects \(2\): 2026-03-01-c -> 2026-04-01-d \(subject\), 2026-06-01-f -> 2026-07-01-g \(subject\)$/m);
@@ -318,7 +318,7 @@ test('advise pairs near duplicates by host and path or by title terms, older fir
     { older: '2026-03-01-c', newer: '2026-05-01-e', by: 'title' },
   ]);
   assert.deepEqual(r.supersedeSuspects, [{ older: '2026-01-01-a', newer: '2026-05-01-e', by: 'source_url' }]);
-  applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-05-01-e', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', supersededBy: '2026-05-01-e', pluginRoot: REPO_ROOT });
   assert.ok(advise(dir, REPO_ROOT).nearDuplicates.every(p => p.older !== '2026-01-01-a' && p.newer !== '2026-01-01-a'));
   const out = execFileSync(process.execPath, [CLI, 'advise', '--vault', dir], { env: testEnv(), encoding: 'utf8' });
   assert.match(out, /^near duplicates \(2\): 2026-02-01-b -> 2026-05-01-e \(url\), 2026-03-01-c -> 2026-05-01-e \(title\)$/m);

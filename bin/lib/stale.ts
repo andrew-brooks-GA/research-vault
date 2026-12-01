@@ -9,12 +9,12 @@ type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refre
 type StaleResult = { reason: 'always re-check' | 'never verified' } | { ageDays: number };
 type StaleRow = { id: string; volatility: unknown } & StaleResult;
 type StaleOptions = {
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
   now?: string | Date | undefined;
   manifest?: { entries: readonly (StalenessEntry & { id: string })[] } | undefined;
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
 // (with `reason` for always-re-check volatility or no confirming verification, `ageDays` otherwise).
@@ -35,7 +35,7 @@ export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: D
 }
 
 export function listStale(vaultPath: string, opts: StaleOptions = {}): StaleRow[] {
-  const schema = loadSchema(opts.repoRoot || REPO_ROOT);
+  const schema = loadSchema(opts.pluginRoot || PLUGIN_ROOT);
   const now = new Date(opts.now || new Date().toISOString().slice(0, 10));
   const out: StaleRow[] = [];
   for (const e of (opts.manifest || buildManifest(vaultPath, now)).entries) {

@@ -29,7 +29,7 @@ type Edge = { from: string; kind: ExtractedEdgeKind | 'dispatches' | 'couples'; 
 type Graph = { nodes: Set<string>; edges: Edge[]; broken: Edge[] };
 type Dependent = { kinds: Set<Edge['kind']>; why: string | undefined };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CODE_EXT = ['.mjs', '.js', '.ts'];
 const READ_EXT = 'mjs|js|ts|d\\.mts|md|json|yml';
 const DOC_EXT = `${READ_EXT}|css|html`;
@@ -797,8 +797,8 @@ export const COUPLINGS: Coupling[] = [
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const extensionOf = (f: string): string => /\.d\.m?ts$/.exec(f)?.[0] ?? posix.extname(f);
 export const isCodeFile = (f: string): boolean => CODE_EXT.includes(extensionOf(f));
-const read = (f: string) => readFileSync(join(REPO_ROOT, f), 'utf8');
-const lsFiles = (...flags: string[]) => runGit(['ls-files', '-z', '--exclude-standard', ...flags], { processCwd: REPO_ROOT, timeout: 0, stderr: 'inherit' }).split('\0').filter(Boolean);
+const read = (f: string) => readFileSync(join(PLUGIN_ROOT, f), 'utf8');
+const lsFiles = (...flags: string[]) => runGit(['ls-files', '-z', '--exclude-standard', ...flags], { processCwd: PLUGIN_ROOT, timeout: 0, stderr: 'inherit' }).split('\0').filter(Boolean);
 const fmName = (text: string) => text.match(/^---\n[\s\S]*?^name:\s*(\S+)/m)?.[1];
 function required<T>(value: T | undefined, message: string): T {
   if (value === undefined) throw new Error(message);
@@ -816,9 +816,9 @@ const imports = (file: string, text: string) => [...text.matchAll(IMPORT_RE)].ma
 // boolean flag missing from BOOL in bin/lib/args.ts is not detected.
 const FLAG_READ_RE = /\bargs(?:\.([\w$]+)|\['([^']+)'\])|(?<![\w$.])textFlag\s*\(\s*args\s*,\s*'([^']+)'\s*\)/g;
 function flagsOf(file: string): Set<string> {
-  if (!isCodeFile(file) || !existsSync(join(REPO_ROOT, file))) return new Set();
+  if (!isCodeFile(file) || !existsSync(join(PLUGIN_ROOT, file))) return new Set();
   const text = read(file);
-  const libs = imports(file, text).filter((t: string) => t.startsWith('bin/lib/') && isCodeFile(t) && existsSync(join(REPO_ROOT, t)));
+  const libs = imports(file, text).filter((t: string) => t.startsWith('bin/lib/') && isCodeFile(t) && existsSync(join(PLUGIN_ROOT, t)));
   // A mention of args.mjs or args.ts in a comment is not an option read.
   return new Set([text, ...libs.map(read)].flatMap((t: string) => [...t.matchAll(FLAG_READ_RE)]
     .map(([, dot, bracket, reader]: RegExpMatchArray) => dot ?? bracket ?? required(reader, 'flagsOf: expected an option name')).filter((f: string) => f !== 'mjs' && f !== 'ts')));
@@ -828,7 +828,7 @@ function flagsOf(file: string): Set<string> {
 // that .gitignore lists, such as a force-added spec, is ignored too). Names resolve from files.
 function repoFiles() {
   const ignored = new Set(lsFiles('--cached', '--ignored'));
-  return lsFiles('--cached', '--others').filter((f: string) => !ignored.has(f) && existsSync(join(REPO_ROOT, f))).sort();
+  return lsFiles('--cached', '--others').filter((f: string) => !ignored.has(f) && existsSync(join(PLUGIN_ROOT, f))).sort();
 }
 
 export function context(): Context {
@@ -1040,7 +1040,7 @@ export function main(): void {
         const toolInput = isRecord(payload) ? payload.tool_input : undefined;
         const filePath = isRecord(toolInput) ? toolInput.file_path : undefined;
         const edited = typeof filePath === 'string' ? filePath : '';
-        const rel = relative(REPO_ROOT, edited).replace(/\\/g, '/');
+        const rel = relative(PLUGIN_ROOT, edited).replace(/\\/g, '/');
         const deps = edited && !rel.startsWith('..') ? dependents(rel, build()) : [];
         if (deps.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `Files that depend on ${rel}: ${deps.join('; ')}` } }) + '\n');
       } catch { /* never block edits */ }

@@ -144,8 +144,8 @@ function isTeachTaxonomy(value: unknown, file: string): value is TeachTaxonomy {
   return true;
 }
 
-function readSchema<T>(repoRoot: string, file: string, check: (value: unknown, file: string) => value is T): T {
-  const value = parseJson(readFileSync(join(repoRoot, file), 'utf8'));
+function readSchema<T>(pluginRoot: string, file: string, check: (value: unknown, file: string) => value is T): T {
+  const value = parseJson(readFileSync(join(pluginRoot, file), 'utf8'));
   if (check(value, file)) return value;
   throw new Error('readSchema: expected the check to accept or throw');
 }
@@ -184,14 +184,14 @@ export function applyTaxonomyExtensions(taxonomy: TaxonomyInput, extensions: Tax
   return merged;
 }
 
-// loadSchema(repoRoot) returns the bundled schema unchanged. Pass `{ vaultPath }` to merge
+// loadSchema(pluginRoot) returns the bundled schema unchanged. Pass `{ vaultPath }` to merge
 // the bound vault's `.research-vault.json` taxonomy_extensions (discovered by walking up
 // from the vault), or `{ extensions }` to inject them directly (tests). `{ hooks }` injects
 // fs for the extension lookup. Discovery is keyed on the vault, not cwd, so a vault's
 // vocabulary is the same wherever a command runs from.
-export function loadSchema(repoRoot: string, opts: LoadSchemaOptions = {}): VaultSchema {
-  const taxonomy = readSchema(repoRoot, 'schema/taxonomy.json', isTaxonomy);
-  const fields = readSchema(repoRoot, 'schema/frontmatter.schema.json', isFrontmatterFields);
+export function loadSchema(pluginRoot: string, opts: LoadSchemaOptions = {}): VaultSchema {
+  const taxonomy = readSchema(pluginRoot, 'schema/taxonomy.json', isTaxonomy);
+  const fields = readSchema(pluginRoot, 'schema/frontmatter.schema.json', isFrontmatterFields);
   let extensions = opts.extensions;
   if (!extensions && opts.vaultPath) extensions = readTaxonomyExtensions(opts.vaultPath, opts.hooks ?? {});
   const merged = applyTaxonomyExtensions(taxonomy, extensions);
@@ -215,8 +215,8 @@ export function fieldOrder(schema: { fields: Pick<FrontmatterFields, 'common' | 
 
 // The research-teach workspace schema: field lists from teach.schema.json at the top level,
 // controlled values under `taxonomy`. Separate from the vault schema; nothing here touches it.
-export function loadTeachSchema(repoRoot: string): TeachSchema {
-  const fields = readSchema(repoRoot, 'schema/teach.schema.json', isTeachFields);
-  const taxonomy = readSchema(repoRoot, 'schema/teach-taxonomy.json', isTeachTaxonomy);
+export function loadTeachSchema(pluginRoot: string): TeachSchema {
+  const fields = readSchema(pluginRoot, 'schema/teach.schema.json', isTeachFields);
+  const taxonomy = readSchema(pluginRoot, 'schema/teach-taxonomy.json', isTeachTaxonomy);
   return { ...fields, taxonomy };
 }

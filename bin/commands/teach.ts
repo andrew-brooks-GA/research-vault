@@ -40,7 +40,7 @@ type RunResult = ReturnType<typeof readRun>;
 type ServerResult = ReturnType<typeof createServer>;
 type SecretHit = ReturnType<typeof secretHits>[number];
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
@@ -110,10 +110,10 @@ function lint(ws: string, args: Args, now: Date) {
     process.stderr.write(`teach lint: no vault at ${displayPath(vaultPath)}\n`);
     return 2;
   }
-  const schema = loadSchema(REPO_ROOT, { vaultPath });
+  const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const findings = lintWorkspace(ws, {
     workspaceDir: ws, vaultPath, entries: buildManifest(vaultPath, now).entries,
-    schema, teachSchema: loadTeachSchema(REPO_ROOT), now,
+    schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now,
     lab: labRules(loadProjectConfig(ws, { schema })?.config.lab),
   });
   const violations = findings.filter((f: Finding) => !f.warning);
@@ -311,7 +311,7 @@ function candidates(ws: string, args: Args, now: Date) {
     process.stderr.write(`teach path candidates: no vault at ${displayPath(vaultPath)}\n`);
     return 2;
   }
-  const schema = loadSchema(REPO_ROOT, { vaultPath });
+  const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const topic = textFlag(args, 'topic');
   const topics = topic ? csvList(topic) : (loadProjectConfig(ws, { schema })?.config.defaults?.topics ?? []);
   if (!Array.isArray(topics) || !topics.every((value: unknown) => typeof value === 'string')) throw new Error('candidates: expected validated topics');
@@ -465,7 +465,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const [, verb, sub, ...rest] = args._;
-  const teachSchema = loadTeachSchema(REPO_ROOT);
+  const teachSchema = loadTeachSchema(PLUGIN_ROOT);
 
   if (verb === 'progress') {
     const ws = workspace(sub);

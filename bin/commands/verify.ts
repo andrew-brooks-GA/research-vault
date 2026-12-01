@@ -25,7 +25,7 @@ type VerificationOptions = {
   succession?: boolean | undefined;
   now?: string | undefined;
   clock?: Date | undefined;
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
 };
 
 type AnswerOptions = {
@@ -34,10 +34,10 @@ type AnswerOptions = {
   answerSummary?: string | undefined;
   now?: string | undefined;
   clock?: Date | undefined;
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function findEntry(vaultPath: string, id: string): string {
   for (const abs of walkEntries(vaultPath)) if (basename(abs, '.md') === id) return abs;
@@ -47,8 +47,8 @@ function findEntry(vaultPath: string, id: string): string {
 export function applyVerification(vaultPath: VaultRoot, opts: VerificationOptions): { action: 'version-succeeded' | 'superseded' | 'updated' | 'recorded' } {
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
-  const repoRoot = opts.repoRoot || REPO_ROOT;
-  const schema = loadSchema(repoRoot, { vaultPath });
+  const pluginRoot = opts.pluginRoot || PLUGIN_ROOT;
+  const schema = loadSchema(pluginRoot, { vaultPath });
   const now = opts.now || clock.toISOString().slice(0, 10);
   const abs = findEntry(vaultPath, opts.id);
   const entry = readEntry(abs);
@@ -98,7 +98,7 @@ export function applyVerification(vaultPath: VaultRoot, opts: VerificationOption
 export function answerQuestion(vaultPath: VaultRoot, opts: AnswerOptions): { action: 'answered' } {
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
-  const schema = loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath });
+  const schema = loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath });
   const now = opts.now || clock.toISOString().slice(0, 10);
   const abs = findEntry(vaultPath, opts.id);
   const entry = readEntry(abs);

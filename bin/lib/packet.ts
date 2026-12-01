@@ -48,7 +48,7 @@ function makePacketFolder(folder: string, remember: (path: string, remove: Remov
 // stands, so no excerpt is cut around another draft's quotes or an older text. A round on a packet
 // can fail a draft and cannot pass one: an excerpt cannot show that a page lacks something. The
 // reviewer's file is not touched: the packet is a vault-shaped directory given to it as the vault.
-export function buildPacket(vaultPath: string, entries: readonly { id: string }[], dir: string, runKey: unknown, repoRoot: string, now?: unknown): { dir: string; entries: number; excerpted: number } {
+export function buildPacket(vaultPath: string, entries: readonly { id: string }[], dir: string, runKey: unknown, pluginRoot: string, now?: unknown): { dir: string; entries: number; excerpted: number } {
   if (!RUN_KEY.test(String(runKey))) throw new Error('--packet needs --run <key>: run- and six or more letters or digits');
   const out = resolve(dir);
   if (mayBeInside(vaultPath, out)) throw new Error('--packet: the directory must be outside the vault');
@@ -76,7 +76,7 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     plan.push(item);
   }
   if (!plan.some((p: PacketItem) => p.lines)) throw new Error(`no packet: no listed source holds a quote row of ${runKey} on a text over ${PACKET_SMALL_BYTES} bytes, so there is nothing to cut`);
-  const schema = loadSchema(repoRoot, { vaultPath });
+  const schema = loadSchema(pluginRoot, { vaultPath });
   let excerpted = 0;
   const created: { path: string; remove: Remove; stat: BigIntStats }[] = [];
   const remember = (path: string, remove: Remove) => {

@@ -41,7 +41,7 @@ type EmbeddingIndex = { header: IndexHeader; rows: IndexRow[] };
 type GateArgs = { cwd?: string | null | undefined; 'ack-data-egress'?: unknown };
 type GateResult = { cfg: AcknowledgedEgress; display: string | undefined };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const INDEX: string = join('_index', 'embeddings.jsonl');
 export const EMBEDDING_REQUEST_FAILED: 'EMBEDDING_REQUEST_FAILED' = 'EMBEDDING_REQUEST_FAILED';
@@ -260,7 +260,7 @@ function isAcknowledged(_cfg: EmbeddingConfig, refusal: string | null): _cfg is 
 
 // Check before resolving the vault and collecting text. embedTexts checks again at the request.
 export function embeddingGate(name: string, args: GateArgs): GateResult | null {
-  const cfg = loadProjectConfig(args.cwd ?? process.cwd(), { schema: loadSchema(REPO_ROOT) })?.config?.embedding;
+  const cfg = loadProjectConfig(args.cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.embedding;
   if (!cfg) { process.stderr.write(`${name} refused: no embedding endpoint in .research-vault.json\n`); return null; }
   const { display, refusal: destinationRefusal } = embeddingDestination(cfg.url);
   const refusal = egressRefusal(args, display, destinationRefusal);

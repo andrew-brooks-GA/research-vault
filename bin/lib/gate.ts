@@ -68,12 +68,12 @@ type RenderEvidenceInput = {
   images?: readonly EvidenceImage[] | undefined;
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
 export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
 const SATISFIES = new Set(['PASS', 'MERIT']);
-const REVIEWER_FILE = join(REPO_ROOT, 'agents', 'claims-reviewer.md');
+const REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'claims-reviewer.md');
 
 // The reviewer is the agent file: its frontmatter pins the model and effort, its body is the
 // procedure. Its hash goes into every row (spec 18 D3); null when the file is not shipped.
@@ -275,7 +275,7 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
     if (ok && bytes) try { body = readFileSync(file); } catch { /* unreadable: the image counts as missing */ }
     let shipped = false;
     if (scripts && body) {
-      const asset = join(REPO_ROOT, 'skills', 'research-teach', t.path);
+      const asset = join(PLUGIN_ROOT, 'skills', 'research-teach', t.path);
       try { shipped = body.equals(readFileSync(asset)); } catch { /* not a shipped asset */ }
     }
     refs.push({ shipped, src, markup: fig ? fig[0] : m[0], path: t.path, file, ok: ok && (!bytes || body !== null), body });
@@ -327,7 +327,7 @@ function pageDeps(html: string, page: string) {
 // The binding of this repo root and the language of a code.globs file under it, else null. A
 // binding found above the root belongs to another repo and is not read.
 export function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null): { cfg: ProjectConfig | null; lang: CodeLanguage } | null {
-  const hit = loadProjectConfig(resolve(repoRoot), { ...opts, schema: loadSchema(REPO_ROOT) });
+  const hit = loadProjectConfig(resolve(repoRoot), { ...opts, schema: loadSchema(PLUGIN_ROOT) });
   const cfg = hit && dirname(hit.path) === resolve(repoRoot) ? hit.config : null;
   const abs = resolve(repoRoot, filePath);
   // ponytail: expands code.globs per call; switch to path.matchesGlob if large repos make this slow.
@@ -486,7 +486,7 @@ export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], 
   const sections = !code && !pageBlocks(text, draftPath).size ? mdUnits(text) : null;
   const cites: Citation[] = [...(links ? links.map((l: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
   const day = now.toISOString().slice(0, 10);
-  const schema = loadSchema(REPO_ROOT);
+  const schema = loadSchema(PLUGIN_ROOT);
   const hit = new Map<string, ManifestEntry>();
   const uncovered: Citation[] = [];
   for (const r of checkCitations(cites, manifest.entries, schema, day)) {
@@ -657,7 +657,7 @@ export function missingEvidence(repoRoot: string, filePath: string, vaultPath: s
     if (codeLang(repoRoot, abs)) return 0;
     const text = (content ?? readFileSync(abs)).toString('utf8');
     const cites = changedCites(text, !pageBlocks(text, abs).size ? mdUnits(text) : [], units?.length ? units : null);
-    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(REPO_ROOT), now.toISOString().slice(0, 10));
+    const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), now.toISOString().slice(0, 10));
     return new Set(rows.filter((r: ReturnType<typeof checkCitations>[number]) => r.status === 'uncovered' && r.type === 'id').map((r: ReturnType<typeof checkCitations>[number]) => r.value)).size;
   } catch { return 0; }
 }

@@ -129,7 +129,7 @@ test('embed writes the index (a header, one row per window, superseded entries l
   const dir = freshVault();
   captureEntry(dir, { type: 'note', title: 'Zig writer', sources: ['2026-01-01-a'], summary: 'zig', body: 'zig zig zig' });
   const gone = captureEntry(dir, { type: 'note', title: 'Old zig', sources: ['2026-01-01-a'], summary: 'zig', body: 'zig' });
-  applyVerification(dir, { id: gone.id, method: 'cross-referenced', result: 'outdated', supersededBy: '2026-01-01-a', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: gone.id, method: 'cross-referenced', result: 'outdated', supersededBy: '2026-01-01-a', pluginRoot: REPO_ROOT });
   const repo = boundRepo(dir);
   const orig = process.stdout.write.bind(process.stdout), origErr = process.stderr.write.bind(process.stderr);
   const errs = [];

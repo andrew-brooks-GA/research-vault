@@ -18,7 +18,7 @@ type CodeNote = NonNullable<Parameters<typeof moc>[1]>[number] & {
   links: Parameters<typeof codeNote>[1];
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function outputAtOwnPlace(vaultPath: string, out: string) {
   if (!isInsideVault(vaultPath, out, undefined, null)) return false;
@@ -64,7 +64,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
   if (!outputAtOwnPlace(vaultPath, out)) throw Object.assign(new Error(`obsidian refused: --out must be a directory and must not be or pass through a link (got ${escapePathControls(outDir)})`), { code: VAULT_PATH_OUTSIDE });
   for (const f of ENTRY_FOLDERS) if (mayBeInside(out, join(vaultPath, f))) throw new Error(`obsidian refused: canonical folder ${f} must not be inside --out`);
   const m = buildManifest(vaultPath, now);
-  const schema = loadSchema(REPO_ROOT, { vaultPath });
+  const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   assertInsideOutput(vaultPath, out, out);
   mkdirSync(out, { recursive: true });
   for (const e of m.entries) {

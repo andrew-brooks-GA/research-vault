@@ -203,16 +203,16 @@ type AdviseReport = {
   usage: ReturnType<typeof listUsage>;
 };
 
-export function advise(vaultPath: string, repoRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
+export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
   const date = new Date(now || new Date().toISOString().slice(0, 10));
   const m = buildManifest(vaultPath, date);
-  const schema = loadSchema(repoRoot, { vaultPath });
+  const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   const noteSources = new Set(m.entries.filter(e => e.type === 'note').flatMap(e => e.sources));
   // Orphan = no backlinks and no outgoing edge of any rel (incl. superseded_by).
   const outgoing = new Set(m.edges.map(e => e.from));
   return {
-    stale: listStale(vaultPath, { repoRoot, now: date, manifest: m }),
+    stale: listStale(vaultPath, { pluginRoot, now: date, manifest: m }),
     staleEvidence: listStaleEvidence(m, schema, date),
     orphans: m.entries.filter(e => {
       const back = Object.hasOwn(m.backlinks, e.id) ? m.backlinks[e.id] : undefined;

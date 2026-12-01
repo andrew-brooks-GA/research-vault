@@ -7,12 +7,12 @@ import type { parseArgs } from '../lib/args.ts';
 
 type AdviseReport = ReturnType<typeof advise>;
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const r = advise(vaultPath, REPO_ROOT, { now: now.toISOString().slice(0, 10) });
+  const r = advise(vaultPath, PLUGIN_ROOT, { now: now.toISOString().slice(0, 10) });
   if (args.json) { process.stdout.write(JSON.stringify(r, null, 2) + '\n'); return 0; }
   // Text lines: each value from an entry or the usage log passes screenText (S-11); --json is data.
   const t = (v: unknown) => screenText(v);

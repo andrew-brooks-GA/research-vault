@@ -38,7 +38,7 @@ type ResolveOptions = {
 export type VaultRoot = string & { readonly vaultRootBrand: never };
 export type VaultResolution = { path: VaultRoot; source: 'flag' | 'project' | 'env' | 'config' | 'default' };
 
-const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUTSIDE_PROJECT_VAULT: 'ERR_OUTSIDE_PROJECT_VAULT' = 'ERR_OUTSIDE_PROJECT_VAULT';
 
 function pj(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
@@ -114,7 +114,7 @@ export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
   };
   const readConfig = opts.readConfig ?? (() => readConfigPath(ctx));
   const readProjectConfig = opts.readProjectConfig ?? (() => {
-    const hit = loadProjectConfig(ctx.cwd, { schema: loadSchema(REPO_ROOT), workspaceDir: opts.workspaceDir });
+    const hit = loadProjectConfig(ctx.cwd, { schema: loadSchema(PLUGIN_ROOT), workspaceDir: opts.workspaceDir });
     return hit ? { ...hit.config, path: hit.path } : null;
   });
   const flag = ctx.flag;

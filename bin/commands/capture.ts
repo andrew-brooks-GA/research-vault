@@ -28,7 +28,7 @@ type BatchOptions = {
   ackDataEgress?: unknown;
   continue?: unknown;
   now?: unknown;
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
   clock?: Date | undefined;
 };
 type IngestOptions = BatchOptions & {
@@ -44,7 +44,7 @@ type BatchResult = {
   skipped: { index: number; id: string; reason: string }[];
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep ordinary diagnostics and URLs longer than the default screen limit in full.
 const DISPLAY_LINE_MAX = 4096;
 
@@ -83,7 +83,7 @@ function specToOpts(spec: Readonly<Record<string, unknown>>, cliOpts: BatchOptio
     domain: csv(spec.domain), topics: csv(spec.topics), related: csv(spec.related),
     sources: csv(spec.sources), contributingIds: csv(spec.contributingIds),
     content: cfBuf ? cfBuf.toString('utf8') : spec.content, contentBytes: cfBuf ?? spec.contentBytes,
-    ackDataEgress: !!cliOpts.ackDataEgress, now: cliOpts.now, repoRoot: cliOpts.repoRoot,
+    ackDataEgress: !!cliOpts.ackDataEgress, now: cliOpts.now, pluginRoot: cliOpts.pluginRoot,
     force: false, // a plan cannot force past the blocklist (spec 32)
   };
 }
@@ -211,7 +211,7 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
 
 function captureDefaults(cwd: string): Record<string, unknown> {
   try {
-    const hit = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
+    const hit = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) });
     return hit ? (hit.config.defaults || {}) : {};
   } catch (error) {
     const e: Record<string, unknown> = isRecord(error) ? error : {};

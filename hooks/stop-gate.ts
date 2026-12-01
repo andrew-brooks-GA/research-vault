@@ -27,7 +27,7 @@ type OutdatedPin = {
 };
 type MissingGate = MissingVerdict | OutdatedPin;
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
 const OUTPUT_TEXT_MAX = 4096;
 
@@ -98,7 +98,7 @@ export function main(): never {
     const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath } = isRecord(evt) ? evt : {};
     const cwd = eventCwd || process.cwd();
     if (active) process.exit(0);
-    const schema = loadSchema(REPO_ROOT);
+    const schema = loadSchema(PLUGIN_ROOT);
     if (typeof cwd !== 'string') throw new Error('hook input cwd is not a string');
     const hit = loadProjectConfig(cwd, { schema });
     if (hit) {

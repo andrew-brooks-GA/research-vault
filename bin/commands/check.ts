@@ -34,7 +34,7 @@ type ReportOptions = { format: 'md' | 'json'; now: string; versions?: Versions |
 type Summary = { files: number; ok: number; stale: number; uncovered: number; unattached?: number; code?: number };
 type GlobMatch = { glob: string; files: ReturnType<typeof expandFiles> };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep paths, citation values and captured versions readable at their usual lengths.
 const DISPLAY_MAX = 4096;
 
@@ -97,7 +97,7 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
 export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2> {
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
-  const schema = loadSchema(REPO_ROOT);
+  const schema = loadSchema(PLUGIN_ROOT);
   // The binding is always loaded: its code block decides which files are code (spec 15).
   const hit = loadProjectConfig(cwd, { schema });
   const cfg = hit?.config;

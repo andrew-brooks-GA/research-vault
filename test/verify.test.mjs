@@ -89,7 +89,7 @@ source_url: https://example.com/${id}
 
 test('confirmed appends a verification and bumps updated', () => {
   const dir = freshVault();
-  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', pluginRoot: REPO_ROOT });
   const e = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
   assert.equal(e.data.verifications.length, 2);
   assert.equal(e.data.updated, '2026-05-27');
@@ -97,20 +97,20 @@ test('confirmed appends a verification and bumps updated', () => {
 
 test('self-confirmation refused: inferred-stable on slow entry throws', () => {
   const dir = freshVault();
-  assert.throws(() => applyVerification(dir, { id: '2026-01-01-a', method: 'inferred-stable', result: 'confirmed', now: '2026-05-27', repoRoot: REPO_ROOT }),
+  assert.throws(() => applyVerification(dir, { id: '2026-01-01-a', method: 'inferred-stable', result: 'confirmed', now: '2026-05-27', pluginRoot: REPO_ROOT }),
     /inferred-stable/);
 });
 
 test('listStale flags entries past their volatility window', () => {
   const dir = freshVault();
-  const stale = listStale(dir, { now: '2030-01-01', repoRoot: REPO_ROOT });
+  const stale = listStale(dir, { now: '2030-01-01', pluginRoot: REPO_ROOT });
   assert.ok(stale.some(s => s.id === '2026-01-01-a'));
 });
 
 test('outdated without --superseded-by is refused and leaves the entry lint-clean', () => {
   const dir = freshVault();
   assert.throws(
-    () => applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', now: '2026-05-27', repoRoot: REPO_ROOT }),
+    () => applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', now: '2026-05-27', pluginRoot: REPO_ROOT }),
     /outdated requires --superseded-by/,
   );
   const { violations } = lintVault(dir, REPO_ROOT);
@@ -120,21 +120,21 @@ test('outdated without --superseded-by is refused and leaves the entry lint-clea
 test('verify with a bogus result throws', () => {
   const dir = freshVault();
   assert.throws(
-    () => applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'bogus', now: '2026-05-27', repoRoot: REPO_ROOT }),
+    () => applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'bogus', now: '2026-05-27', pluginRoot: REPO_ROOT }),
     /invalid result: bogus/,
   );
 });
 
 test('a successful verify leaves the vault lint-clean under --check', () => {
   const dir = freshVault();
-  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', pluginRoot: REPO_ROOT });
   const { violations } = lintAndReport(dir, { check: true });
   assert.equal(violations.length, 0, 'expected clean --check after verify: ' + JSON.stringify(violations));
 });
 
 test('version succession keeps the entry active and does NOT supersede', () => {
   const dir = freshVault();
-  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'confirmed', succession: true, byId: 'claude-opus-4-7', now: '2026-05-27', repoRoot: REPO_ROOT });
+  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'confirmed', succession: true, byId: 'claude-opus-4-7', now: '2026-05-27', pluginRoot: REPO_ROOT });
   const e = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
   assert.equal(e.data.status, 'active');          // NOT superseded
   assert.equal(e.data.verifications.length, 2);   // verification recorded
@@ -144,7 +144,7 @@ test('version succession keeps the entry active and does NOT supersede', () => {
 test('verify refuses the capture-time `captured` method', () => {
   const dir = freshVault();
   assert.throws(
-    () => applyVerification(dir, { id: '2026-01-01-a', method: 'captured', result: 'confirmed', now: '2026-05-27', repoRoot: REPO_ROOT }),
+    () => applyVerification(dir, { id: '2026-01-01-a', method: 'captured', result: 'confirmed', now: '2026-05-27', pluginRoot: REPO_ROOT }),
     /captured is a capture-time seed/,
   );
 });
@@ -152,20 +152,20 @@ test('verify refuses the capture-time `captured` method', () => {
 test('unreachable does NOT clear staleness and does not bump last_verified', () => {
   const dir = freshVault();
   // 2026-01-01-a is slow (window 365), last confirming = 2026-01-01. At 2027-06-01 it is stale.
-  assert.ok(listStale(dir, { now: '2027-06-01', repoRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'stale before');
-  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'unreachable', now: '2027-06-01', repoRoot: REPO_ROOT });
+  assert.ok(listStale(dir, { now: '2027-06-01', pluginRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'stale before');
+  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'unreachable', now: '2027-06-01', pluginRoot: REPO_ROOT });
   assert.equal(r.action, 'recorded');
   const e = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
   assert.equal(e.data.verifications.length, 2, 'unreachable is recorded for audit');
   assert.equal(e.data.updated, undefined, 'a failed check must not bump updated');
   const row = buildManifest(dir).entries.find(x => x.id === '2026-01-01-a');
   assert.equal(row.last_verified, '2026-01-01', 'last_verified unchanged by unreachable');
-  assert.ok(listStale(dir, { now: '2027-06-01', repoRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'still stale after unreachable');
+  assert.ok(listStale(dir, { now: '2027-06-01', pluginRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'still stale after unreachable');
 });
 
 test('inconclusive is recorded in the log but does not bump last_verified', () => {
   const dir = freshVault();
-  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'inconclusive', now: '2026-05-27', repoRoot: REPO_ROOT });
+  const r = applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'inconclusive', now: '2026-05-27', pluginRoot: REPO_ROOT });
   assert.equal(r.action, 'recorded');
   const e = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
   assert.equal(e.data.verifications.length, 2, 'inconclusive is no longer silently discarded');
@@ -176,7 +176,7 @@ test('inconclusive is recorded in the log but does not bump last_verified', () =
 
 test('confirmed does bump manifest last_verified', () => {
   const dir = freshVault();
-  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: '2026-01-01-a', method: 'refetched-source', result: 'confirmed', now: '2026-05-27', byId: 'claude-opus-4-7', pluginRoot: REPO_ROOT });
   const row = buildManifest(dir).entries.find(x => x.id === '2026-01-01-a');
   assert.equal(row.last_verified, '2026-05-27');
 });
@@ -186,15 +186,15 @@ test('a source whose only log entry is non-confirming has last_verified null and
   writeSource(dir, '2026-01-01-nc', { verifications: [{ date: '2027-01-01', method: 'refetched-source', result: 'unreachable' }] });
   const row = buildManifest(dir).entries.find(x => x.id === '2026-01-01-nc');
   assert.equal(row.last_verified, null, 'no confirming verification → null');
-  const hit = listStale(dir, { now: '2027-06-01', repoRoot: REPO_ROOT }).find(s => s.id === '2026-01-01-nc');
+  const hit = listStale(dir, { now: '2027-06-01', pluginRoot: REPO_ROOT }).find(s => s.id === '2026-01-01-nc');
   assert.equal(hit?.reason, 'never verified', 'null last_verified is stale with a reason, not an Infinity age');
 });
 
 test('freshness boundary: at exactly the window is NOT stale (strict >), one day past is', () => {
   const dir = freshVault();
   // 2026-01-01-a: slow window 365, last confirming 2026-01-01. 2027-01-01 is exactly 365 days.
-  assert.ok(!listStale(dir, { now: '2027-01-01', repoRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'ageDays === win is not stale');
-  assert.ok(listStale(dir, { now: '2027-01-02', repoRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'one day past window is stale');
+  assert.ok(!listStale(dir, { now: '2027-01-01', pluginRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'ageDays === win is not stale');
+  assert.ok(listStale(dir, { now: '2027-01-02', pluginRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-a'), 'one day past window is stale');
 });
 
 test('a never-verified entry (empty log) is stale', () => {
@@ -202,13 +202,13 @@ test('a never-verified entry (empty log) is stale', () => {
   writeSource(dir, '2026-01-01-never', { verifications: [] });
   const row = buildManifest(dir).entries.find(x => x.id === '2026-01-01-never');
   assert.equal(row.last_verified, null);
-  assert.ok(listStale(dir, { now: '2026-01-02', repoRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-never'), 'never-verified is stale even one day after creation');
+  assert.ok(listStale(dir, { now: '2026-01-02', pluginRoot: REPO_ROOT }).some(s => s.id === '2026-01-01-never'), 'never-verified is stale even one day after creation');
 });
 
 test('a volatile entry (window 0) is always flagged regardless of last_verified', () => {
   const dir = freshVault();
   writeSource(dir, '2026-01-01-vol', { volatility: 'volatile', verifications: [{ date: '2030-01-01', result: 'confirmed' }] });
-  const hit = listStale(dir, { now: '2030-01-02', repoRoot: REPO_ROOT }).find(s => s.id === '2026-01-01-vol');
+  const hit = listStale(dir, { now: '2030-01-02', pluginRoot: REPO_ROOT }).find(s => s.id === '2026-01-01-vol');
   assert.ok(hit, 'volatile is always stale');
   assert.equal(hit.reason, 'always re-check');
 });
@@ -217,7 +217,7 @@ test('verify --answered-by closes a question: state, the answering entry summary
   const dir = tmpVault();
   put(dir, 'question', '2026-01-01-q', { question: 'Q?', state: 'open' });
   put(dir, 'synthesis', '2026-02-01-s', { summary: 'The answer.', contributing_ids: ['2026-01-01-q'] });
-  assert.deepEqual(answerQuestion(dir, { id: '2026-01-01-q', answeredBy: '2026-02-01-s', now: '2026-03-01', repoRoot: REPO_ROOT }), { action: 'answered' });
+  assert.deepEqual(answerQuestion(dir, { id: '2026-01-01-q', answeredBy: '2026-02-01-s', now: '2026-03-01', pluginRoot: REPO_ROOT }), { action: 'answered' });
   const { data } = readEntry(join(dir, 'questions', '2026-01-01-q.md'));
   assert.equal(data.state, 'answered');
   assert.equal(data.answer_summary, 'The answer.');

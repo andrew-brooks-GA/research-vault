@@ -6,9 +6,9 @@ import { generateAgentsMd } from '../bin/lib/agentsmd.ts';
 // Primary gate (works anywhere, no CI vault required): the generator output must match the
 // committed golden snapshot. This is a real anti-drift check — unlike comparing the generator
 // to an AGENTS.md that CI just produced with the same generator, which passes by construction.
-const repoRoot = process.cwd();
-const gen = generateAgentsMd(loadSchema(repoRoot));
-const goldenPath = join(repoRoot, 'schema', 'AGENTS.golden.md');
+const pluginRoot = process.cwd();
+const gen = generateAgentsMd(loadSchema(pluginRoot));
+const goldenPath = join(pluginRoot, 'schema', 'AGENTS.golden.md');
 const golden = readFileSync(goldenPath, 'utf8');
 if (gen !== golden) {
   console.error('AGENTS.md drift: generator output differs from schema/AGENTS.golden.md.');

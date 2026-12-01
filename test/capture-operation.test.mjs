@@ -137,7 +137,7 @@ test('relative content inputs, missing/changed inputs and schema drift block rep
   fs.unlinkSync(join(f.root, 'body.txt')); assert.ok(f.run().errors.length); assert.deepEqual(bytes(f.vault), before);
   const s = fixture(); s.run(); const repo = join(s.root, 'repo'); fs.mkdirSync(repo); fs.cpSync(join(REPO_ROOT, 'schema'), join(repo, 'schema'), { recursive: true });
   const taxonomy = join(repo, 'schema/taxonomy.json'); const data = JSON.parse(fs.readFileSync(taxonomy)); data.extra = 'changed'; fs.writeFileSync(taxonomy, JSON.stringify(data));
-  assert.equal(s.run({ repoRoot: repo }).errors[0].code, 'INPUT_CHANGED');
+  assert.equal(s.run({ pluginRoot: repo }).errors[0].code, 'INPUT_CHANGED');
 });
 test('source dedup resolves actual ID and alias references reject whole plan', () => {
   const f = fixture([{ type: 'source', title: 'Original', url: 'https://example.test/a' }]); f.run(); const before = bytes(f.vault);

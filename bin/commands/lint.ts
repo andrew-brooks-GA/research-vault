@@ -6,7 +6,7 @@ import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { ScreenedLine } from '../lib/screen.ts';
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Use a larger limit than the screen default so ordinary paths and messages print in full.
 const FINDING_TEXT_MAX = 4096;
 
@@ -23,7 +23,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args.fix) {
     reportFallback(resolved);
     // `--topics` takes no value here (a boolean in lint's table, args.ts): present means rewrite aliased topics (spec 24).
-    const { fixed } = fixVault(vaultPath, REPO_ROOT, { topics: args.topics === true });
+    const { fixed } = fixVault(vaultPath, PLUGIN_ROOT, { topics: args.topics === true });
     if (!args.json) process.stdout.write(`fixed ${fixed} file(s)\n`);
   }
   const { violations, warnings } = lintAndReport(vaultPath, { check: !!args.check, now });

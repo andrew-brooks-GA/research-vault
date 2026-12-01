@@ -48,7 +48,7 @@ type OperationEvent =
   | [name: 'artifact' | 'published', detail: ReceiptRow]
   | [name: 'before-lock', detail: { key: string }]
   | [name: 'locked', detail: { lock: string; key: string }];
-type OperationOptions = { ackDataEgress?: boolean; repoRoot?: string; now?: string; event?: (...event: OperationEvent) => void };
+type OperationOptions = { ackDataEgress?: boolean; pluginRoot?: string; now?: string; event?: (...event: OperationEvent) => void };
 type OutputExtra = { replay?: true; historical?: true; results?: unknown };
 type OperationOutput = OutputExtra & {
   created: { index: number; id: string; path: string }[];
@@ -58,7 +58,7 @@ type OperationOutput = OutputExtra & {
   operation?: Receipt;
 };
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const operationKey = (key: unknown): key is string => typeof key === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(key);
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -121,7 +121,7 @@ function render(vault: string, item: PlanInput, date: unknown, opts: OperationOp
   const csv = (v: unknown): unknown => Array.isArray(v) ? v.join(',') : v;
   const prep = prepareEntry(vault, { ...spec, ...Object.fromEntries(['domain', 'topics', 'related', 'sources', 'contributingIds'].map((k: string) => [k, csv(spec[k])])),
     content: item.bytes ? item.bytes.toString('utf8') : spec.content, contentBytes: item.bytes ?? spec.contentBytes,
-    now: date, repoRoot: opts.repoRoot || ROOT, ackDataEgress: !!opts.ackDataEgress, force: false,
+    now: date, pluginRoot: opts.pluginRoot || PLUGIN_ROOT, ackDataEgress: !!opts.ackDataEgress, force: false,
   }, { ignoreExisting: true, now: clock });
   if (prep.dedup) throw new Error('render: expected a prepared entry');
   for (const [field, value] of Object.entries({ sources: prep.data.sources, contributing_ids: prep.data.contributing_ids })) if (value !== undefined && !value.length) throw new Error(`${field} must be non-empty`);
@@ -218,7 +218,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     vault = fs.realpathSync(vaultPath);
     planPath = resolve(planPath);
     const loaded = input(planPath, opts);
-    const schemaDigest = digest(loadSchema(opts.repoRoot || ROOT, { vaultPath: vault }));
+    const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
     const dir = join(vault, '.capture-operations');
     const receiptPath = join(dir, `${key}.json`);
     const save = (receipt: Receipt): void => { event('receipt', receipt); atomicJson(vault, receiptPath, receipt); recoveryStateCreated = true; };

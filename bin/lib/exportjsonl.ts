@@ -15,7 +15,7 @@ type ExportOptions = {
   freshOnly?: boolean;
   minAuthority?: string | undefined;
   now?: string | undefined;
-  repoRoot?: string;
+  pluginRoot?: string;
 };
 
 type TextWindow = { start: number; end: number; text: string };
@@ -31,7 +31,7 @@ type ExportMeta = {
 };
 type ExportRecord = { input: unknown; output: string; meta: ExportMeta };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const int = (v: unknown, name: string): number => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`); return n; };
 
 // Spec 33: one window per `chunk` characters stepping by `chunk - overlap`; a reader reassembles the
@@ -53,7 +53,7 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
   const chunk = opts.chunk == null ? null : int(opts.chunk, 'chunk');
   const overlap = opts.overlap == null ? 0 : int(opts.overlap, 'overlap');
   if (chunk !== null && (chunk < 1 || overlap < 0 || overlap >= chunk)) throw new Error('--chunk must be at least 1 and --overlap at least 0 and below --chunk');
-  const schema = opts.freshOnly || opts.minAuthority ? loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }) : null;
+  const schema = opts.freshOnly || opts.minAuthority ? loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }) : null;
   const tiers: readonly unknown[] = schema?.taxonomy.authority_tier ?? [];
   if (opts.minAuthority && !tiers.includes(opts.minAuthority)) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
   const now = new Date(opts.now || new Date().toISOString().slice(0, 10));

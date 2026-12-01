@@ -16,7 +16,7 @@ import type { parseArgs } from '../lib/args.ts';
 
 type StagedGate = ReturnType<typeof stagedGates>[number];
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep packet refusal messages readable at their usual lengths.
 const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
@@ -39,7 +39,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   // The pre-commit form: every staged gated file and the verdict for its staged content; --check exits 1 while one has none.
   // A git failure throws (exit 2): a state that could not be inspected is never reported as none.
   if (sub === 'staged') {
-    const hit = loadProjectConfig(cwd, { schema: loadSchema(REPO_ROOT) });
+    const hit = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) });
     if (!hit) {
       for (let dir = resolve(cwd); ; dir = dirname(dir)) {
         const candidate = join(dir, PROJECT_CONFIG_FILENAME);
@@ -84,7 +84,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const packetDir = textFlag(args, 'packet');
     if (packetDir) {
       const runKey = textFlag(args, 'run');
-      try { packet = buildPacket(vaultPath, r.entries, resolve(cwd, packetDir), runKey, REPO_ROOT, now); } catch (err) {
+      try { packet = buildPacket(vaultPath, r.entries, resolve(cwd, packetDir), runKey, PLUGIN_ROOT, now); } catch (err) {
         const message = err instanceof Error || isRecord(err) ? err.message : undefined;
         process.stderr.write(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}\n`);
         return 1;

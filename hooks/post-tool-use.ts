@@ -30,7 +30,7 @@ type CitationConfig = {
   code?: NonNullable<ProjectConfig['code']>;
 };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long citation values and versions in the hook's text.
 const OUTPUT_TEXT_MAX = 4096;
 
@@ -59,13 +59,13 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
   } else if (code.includes(file)) {
     // S-11: screen the filename and code-link fields, and the reason, which can include
     // a pin from the code, a version from a version file or a replacement id from a vault entry.
-    const rows = checkCodeLinks(read(file), buildManifest(vaultPath, manifestNow).entries, loadSchema(REPO_ROOT), readVersions(cfg, repoRoot), now);
+    const rows = checkCodeLinks(read(file), buildManifest(vaultPath, manifestNow).entries, loadSchema(PLUGIN_ROOT), readVersions(cfg, repoRoot), now);
     lines = rows.filter((r) => r.status !== 'ok')
       .map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}:${r.line}${r.symbol ? ` ${screenText(r.symbol)}` : ''}${r.reason ? `  (${screenText(r.reason)})` : ''}`);
   } else {
     const entries = buildManifest(vaultPath, manifestNow).entries;
     const citations = extractCitations(readFileSync(file, 'utf8'));
-    const rows = checkCitations(citations, entries, loadSchema(REPO_ROOT), now);
+    const rows = checkCitations(citations, entries, loadSchema(PLUGIN_ROOT), now);
     lines = rows.filter((r) => r.status !== 'ok').map((r) => `research-vault: ${r.status.toUpperCase()} ${screenText(r.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);
     // The usage log (spec 29): one cited event per id this file newly cites; the log is the only state.
     // A URL citation's id is the one checkCitations chose for it.
@@ -111,7 +111,7 @@ export function main(): void {
       const inVault = isInsideVault(vaultPath, editedPath);
       let ctx = '';
       if (inVault) {
-        const { fixed } = fixVault(vaultPath, REPO_ROOT);
+        const { fixed } = fixVault(vaultPath, PLUGIN_ROOT);
         const lines = [];
         if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; read a file again before you edit it`);
         try {
@@ -128,7 +128,7 @@ export function main(): void {
         } catch { /* the fix count is still available if lint cannot finish */ }
         ctx = lines.join('\n');
       } else {
-        const hit = loadProjectConfig(dirname(resolve(editedPath)), { schema: loadSchema(REPO_ROOT) });
+        const hit = loadProjectConfig(dirname(resolve(editedPath)), { schema: loadSchema(PLUGIN_ROOT) });
         if (hit) {
           const repoRoot = dirname(hit.path);
           const { path: repoVault } = resolveVault({ cwd: repoRoot });

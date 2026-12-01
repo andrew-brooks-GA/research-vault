@@ -18,7 +18,7 @@ export type Finding = { file: string; code: string; msg: string };
 
 type StringSlot = { field: string; get: () => unknown; set: (x: string) => void };
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MONOLITHIC_SYNTHESIS_WORDS = 1500;
 
 // lint's enum coverage is driven from the same CONTROLLED_FIELDS / VERIFICATION_CONTROLLED_FIELDS
@@ -96,8 +96,8 @@ function* stringSlots(data: Record<string, unknown>): Generator<StringSlot, void
   }
 }
 
-export function lintVault(vaultPath: string, repoRoot: string): { violations: Finding[]; warnings: Finding[]; ids: string[] } {
-  const schema = loadSchema(repoRoot, { vaultPath });
+export function lintVault(vaultPath: string, pluginRoot: string): { violations: Finding[]; warnings: Finding[]; ids: string[] } {
+  const schema = loadSchema(pluginRoot, { vaultPath });
   // Dangling-ref coverage = every declared edge field (backlink-forming + reference-only),
   // shared with the manifest's backlink builder via schema/frontmatter.schema.json.
   const edgeFields = [...schema.fields.edge_fields.backlink, ...schema.fields.edge_fields.reference_only];
@@ -252,8 +252,8 @@ export function lintVault(vaultPath: string, repoRoot: string): { violations: Fi
   return { violations, warnings, ids: [...ids] };
 }
 
-export function fixVault(vaultPath: VaultRoot, repoRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
-  const schema = loadSchema(repoRoot, { vaultPath });
+export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
+  const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   let fixed = 0;
   for (const abs of walkEntries(vaultPath)) {
@@ -283,7 +283,7 @@ export function fixVault(vaultPath: VaultRoot, repoRoot: string, { topics = fals
 }
 
 export function lintAndReport(vaultPath: VaultRoot, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
-  const { violations, warnings } = lintVault(vaultPath, REPO_ROOT);
+  const { violations, warnings } = lintVault(vaultPath, PLUGIN_ROOT);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
   if (violations.some((v: Finding) => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {

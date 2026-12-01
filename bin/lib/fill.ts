@@ -20,7 +20,7 @@ type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'h
 type FillOptions = {
   now?: string;
   byId?: string | undefined;
-  repoRoot?: string;
+  pluginRoot?: string;
   discard?: boolean;
   contentFile?: string | undefined;
   replace?: boolean;
@@ -35,7 +35,7 @@ type FillResult = { id: unknown } & (
   { result: 'filled'; textBytes: number; fetchedFrom?: string }
 );
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FILL_MAX_BYTES: 300000 = 300000;
 export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
 const FILE_TYPES = /\.(html?|txt|md)$/i;
@@ -66,7 +66,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
   const write = (body: string, added: ReturnType<typeof row>) => {
     e.data.verifications = [...rows, added];
-    writeEntry(path, e.data, body, fieldOrder(loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }), 'source'));
+    writeEntry(path, e.data, body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   };
 

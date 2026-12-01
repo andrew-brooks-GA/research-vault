@@ -176,7 +176,7 @@ test("export meta.last_verified matches the manifest and ignores a non-confirmin
   captureEntry(dir, { type: 'note', title: 'Claim', sources: '2026-01-01-src', summary: 'x', now: '2026-01-02' });
   const noteId = buildManifest(dir).entries.find(e => e.type === 'note').id;
   // A failed check must not move either surface's clock off the capture seed.
-  applyVerification(dir, { id: noteId, method: 'refetched-source', result: 'unreachable', now: '2027-01-01', repoRoot: REPO_ROOT });
+  applyVerification(dir, { id: noteId, method: 'refetched-source', result: 'unreachable', now: '2027-01-01', pluginRoot: REPO_ROOT });
   const rec = buildExport(dir, { scope: ['note'] }).find(r => r.meta.id === noteId);
   const row = buildManifest(dir).entries.find(e => e.id === noteId);
   assert.equal(rec.meta.last_verified, row.last_verified, 'export meta matches manifest row');

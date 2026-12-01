@@ -22,7 +22,7 @@ type QuoteOptions = {
   byId?: string | undefined;
   fetch?: QuoteFetch | undefined;
   now?: string | undefined;
-  repoRoot?: string | undefined;
+  pluginRoot?: string | undefined;
   runKey?: unknown;
 };
 type Page = { lines: string[]; soft: string[] } | { error: string };
@@ -32,7 +32,7 @@ type QuoteResult = { n?: unknown } & (
   | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; rowAdded: boolean; context: string }
 );
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // The only differences a match ignores: white space, quote marks, dash forms and code marks. A lane
 // that read a raw Markdown file quotes `flag` with its backticks; the text stored for that file has
 // none (spec 52 stores Markdown as a reader sees it), and a rendered page has none either.
@@ -148,7 +148,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     e.data.verifications = [...rows, ...added];
     // Only a quote found on the page as fetched now says the page still reads so.
     if (added.some((r: Verification) => r.result === 'confirmed')) e.data.updated = now;
-    writeEntry(path, e.data, e.body, fieldOrder(loadSchema(opts.repoRoot || REPO_ROOT, { vaultPath }), 'source'));
+    writeEntry(path, e.data, e.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   }
   return out;
