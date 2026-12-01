@@ -255,6 +255,7 @@ for (const rule of [
   'typescript/no-unsafe-argument',
   'no-magic-numbers',
   'id-match',
+  'id-length',
 ]) {
   test(`the linter reports ${rule} as an error`, () => {
     const setting = lintConfig().rules[rule];
@@ -387,6 +388,62 @@ export const _ = 1;
 export const object = { snake_key: 1 };
 const values = { snake_name: 1 };
 export const { snake_name } = values;
+`);
+  assert.equal(status, 0, output);
+});
+
+test('the configured linter reports a one-letter parameter', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, 'export const double = (q: number) => q + q;\n');
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(id-length\): Identifier name is too short/);
+});
+
+test('the configured linter reports a one-letter local constant', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export function localValue(): number {
+  const q = 1;
+  return q;
+}
+`);
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(id-length\): Identifier name is too short/);
+});
+
+test('the configured linter reports a one-letter catch parameter', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export function recover(): string {
+  try {
+    throw new Error('sample');
+  } catch (q) {
+    return q instanceof Error ? q.message : 'unknown';
+  }
+}
+`);
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(id-length\): Identifier name is too short/);
+});
+
+test('the configured linter reports the one-letter type parameter T', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export function identity<T>(value: T): T {
+  return value;
+}
+`);
+  assert.equal(status, 1, output);
+  assert.match(output, /eslint\(id-length\): Identifier name is too short/);
+});
+
+test('the configured linter allows i, j, _, two-letter names and one-letter property keys', { timeout: 10000 }, (t) => {
+  const { status, output } = runConfiguredLint(t, `
+export function values(): number[] {
+  const xs: number[] = [];
+  for (let i = 0; i < 1; i++) {
+    xs.push(i);
+  }
+  const _ = xs.map((j) => j + 1);
+  const point: { x: number } = { x: 1 };
+  return [..._, point.x];
+}
 `);
   assert.equal(status, 0, output);
 });

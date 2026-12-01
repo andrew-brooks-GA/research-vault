@@ -21,6 +21,8 @@
     "typescript/no-unsafe-argument": "error",
     // Name numbers other than -1, 0 and 1 and use camelCase, PascalCase or UPPER_CASE identifiers.
     "no-magic-numbers": ["error", { "ignore": [-1, 0, 1], "ignoreTypeIndexes": true, "ignoreNumericLiteralTypes": true }],
-    "id-match": ["error", "^(_?[a-z][a-zA-Z0-9]*|[A-Z][A-Z0-9_]*|[A-Z][a-zA-Z0-9]*|_)$", { "properties": false, "onlyDeclarations": true, "ignoreDestructuring": true }]
+    "id-match": ["error", "^(_?[a-z][a-zA-Z0-9]*|[A-Z][A-Z0-9_]*|[A-Z][a-zA-Z0-9]*|_)$", { "properties": false, "onlyDeclarations": true, "ignoreDestructuring": true }],
+    // No one-letter name other than `i`, `j` and `_`. A property key of an object or a type is not checked.
+    "id-length": ["error", { "min": 2, "properties": "never", "exceptions": ["i", "j", "_"] }]
   }
 }
