@@ -38,8 +38,8 @@ export function* openingTags(html: string): Generator<{ name: string; attrs: str
   // element's namespace, including at the integration points that admit HTML children.
   const foreign: TagScope[] = [];
   let templates = 0;
-  for (let m; (m = tags.exec(html));) {
-    const [token, close, tag] = m;
+  for (let match; (match = tags.exec(html));) {
+    const [token, close, tag] = match;
     if (token === '<![CDATA[') {
       const current = foreign.at(-1);
       const delimiter = current && current.namespace !== 'html' ? ']]>' : '>';
@@ -92,7 +92,7 @@ export function* openingTags(html: string): Generator<{ name: string; attrs: str
     }
     if (namespace === 'html' && name === 'template') templates = close ? Math.max(0, templates - 1) : templates + 1;
     if (close) continue;
-    if (!templates) yield { name, attrs, offset: m.index, end: tags.lastIndex, complete };
+    if (!templates) yield { name, attrs, offset: match.index, end: tags.lastIndex, complete };
     if (namespace !== 'html') continue;
     if (name === 'plaintext') break;
     if (!/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes|noscript)$/.test(name)) continue;
@@ -165,10 +165,10 @@ export function parseBlocks(html: string): Map<string, Block> {
 // All occurrences in document order, including the exact inner-HTML offsets for the gate.
 export function blockSpans(html: string): BlockSpan[] {
   const blocks: BlockSpan[] = [];
-  for (const m of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bdata-block\s*=\s*(["'])([^"']+)\3[^>]*)>/gi)) {
-    const [open, tag, attrs, , name] = m;
+  for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bdata-block\s*=\s*(["'])([^"']+)\3[^>]*)>/gi)) {
+    const [open, tag, attrs, , name] = match;
     if (attrs === undefined || name === undefined) throw new Error('blockSpans: expected block attributes and name');
-    const start = m.index + open.length;
+    const start = match.index + open.length;
     const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
     re.lastIndex = start;
     let depth = 1;
@@ -218,19 +218,19 @@ type PathLine = { n: number; title: string; terms: string[]; tool: string | null
 
 // PATH.md lines: `N. <title> | terms: a, b | tool: x | after: 1, 2 | lesson: <id>`.
 export function readPath(workspaceDir: string): PathLine[] | null {
-  const p = join(workspaceDir, 'PATH.md');
-  if (!isInside(workspaceDir, p) || !existsSync(p)) return null;
+  const pathFile = join(workspaceDir, 'PATH.md');
+  if (!isInside(workspaceDir, pathFile) || !existsSync(pathFile)) return null;
   const lines: PathLine[] = [];
-  for (const raw of readFileSync(p, 'utf8').split(/\r?\n/)) {
-    const m = /^\s*(\d+)\.\s+([^|]+?)\s*((?:\|[^|]*)*)$/.exec(raw);
-    if (!m) continue;
-    const [, , title, fields] = m;
+  for (const raw of readFileSync(pathFile, 'utf8').split(/\r?\n/)) {
+    const lineMatch = /^\s*(\d+)\.\s+([^|]+?)\s*((?:\|[^|]*)*)$/.exec(raw);
+    if (!lineMatch) continue;
+    const [, , title, fields] = lineMatch;
     if (title === undefined || fields === undefined) throw new Error('readPath: expected a title and fields');
-    const line: PathLine = { n: Number(m[1]), title: title.trim(), terms: [], tool: null, after: [], lesson: null };
+    const line: PathLine = { n: Number(lineMatch[1]), title: title.trim(), terms: [], tool: null, after: [], lesson: null };
     for (const part of fields.split('|').map((x: string) => x.trim()).filter(Boolean)) {
-      const f = /^([a-z]+):\s*(.*)$/i.exec(part);
-      if (!f) continue;
-      const [, field, value] = f;
+      const fieldMatch = /^([a-z]+):\s*(.*)$/i.exec(part);
+      if (!fieldMatch) continue;
+      const [, field, value] = fieldMatch;
       if (field === undefined || value === undefined) throw new Error('readPath: expected a field name and value');
       const key = field.toLowerCase();
       const vals = value.split(',').map((x: string) => x.trim()).filter(Boolean);

@@ -152,25 +152,25 @@ function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: Add
   if (quiz.error !== undefined) { add('QUIZ_JSON_INVALID', quiz.error); return; }
   const { items } = quiz;
   if (items.length < QUIZ_MIN_ITEMS) add('QUIZ_TOO_FEW', `quiz has ${items.length} item(s), need at least ${QUIZ_MIN_ITEMS}`);
-  items.forEach((it: unknown, i: number) => {
+  items.forEach((it: unknown, itemIndex: number) => {
     if (!hasQuizOptions(it)) throw new Error('quizFindings: expected an item with an options array');
     const options: unknown[] = it.options;
     const correct = it.correct;
-    const n = options.length;
-    const optionsOk = (n === 3 || n === 4) && options.every((o: unknown) => typeof o === 'string') && options.every((o: string) => o.trim());
-    if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${i} has ${n} option(s), need 3 or 4 non-empty strings`);
-    if (!(typeof correct === 'number' && Number.isInteger(correct) && correct >= 0 && correct < n)) add('QUIZ_CORRECT_RANGE', `item ${i} correct ${JSON.stringify(correct)} is not an option index`);
+    const optionCount = options.length;
+    const optionsOk = (optionCount === 3 || optionCount === 4) && options.every((o: unknown) => typeof o === 'string') && options.every((o: string) => o.trim());
+    if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${itemIndex} has ${optionCount} option(s), need 3 or 4 non-empty strings`);
+    if (!(typeof correct === 'number' && Number.isInteger(correct) && correct >= 0 && correct < optionCount)) add('QUIZ_CORRECT_RANGE', `item ${itemIndex} correct ${JSON.stringify(correct)} is not an option index`);
     if (optionsOk) {
       const spread = answerLengthSpread({ options });
-      if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${i} answer length spread ${spread.toFixed(2)} (max ${QUIZ_SPREAD_MAX})`);
+      if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${itemIndex} answer length spread ${spread.toFixed(2)} (max ${QUIZ_SPREAD_MAX})`);
     }
-    if (!(Array.isArray(it.why) && it.why.length === n && it.why.every((w: unknown) => typeof w === 'string' && w.trim()))) {
-      add('QUIZ_WHY_MISSING', `item ${i} needs one non-empty why per option`);
+    if (!(Array.isArray(it.why) && it.why.length === optionCount && it.why.every((w: unknown) => typeof w === 'string' && w.trim()))) {
+      add('QUIZ_WHY_MISSING', `item ${itemIndex} needs one non-empty why per option`);
     }
     if (cls === 'review') {
-      if (it.record === undefined || it.record === null || it.record === '') add('QUIZ_RECORD_UNRESOLVED', `item ${i} has no record`);
+      if (it.record === undefined || it.record === null || it.record === '') add('QUIZ_RECORD_UNRESOLVED', `item ${itemIndex} has no record`);
       else if (!RECORD_ID_RE.test(String(it.record)) || !existsSync(join(ws, 'learning-records', `${it.record}.md`))) {
-        add('QUIZ_RECORD_UNRESOLVED', `item ${i} record ${it.record} has no learning record`);
+        add('QUIZ_RECORD_UNRESOLVED', `item ${itemIndex} record ${it.record} has no learning record`);
       }
     }
   });
@@ -206,12 +206,12 @@ export const MAX_INTRODUCES: number = 3;
 // Bullets under a heading (any level) whose text matches `headingRe`, lower-cased.
 // null when the heading is absent.
 function missionList(workspaceDir: string, headingRe: RegExp) {
-  const p = join(workspaceDir, 'MISSION.md');
-  if (!existsSync(p)) return null;
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  if (!existsSync(missionFile)) return null;
   let found = false;
   let inSection = false;
   const out = new Set<string>();
-  for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = headingRe.test(line); if (inSection) found = true; continue; }
     const m = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
     if (m) out.add(captured(m[1], 'missionList').replace(/`/g, '').toLowerCase());
@@ -281,12 +281,12 @@ const unescapeHtml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>'
 // Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
 // null when the section is absent, so the caller can tell "no tools" from "no section".
 export function missionKnownTools(workspaceDir: string): Set<string> | null {
-  const p = join(workspaceDir, 'MISSION.md');
-  if (!existsSync(p)) return null;
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  if (!existsSync(missionFile)) return null;
   let found = false;
   let inSection = false;
   const out = new Set<string>();
-  for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
     if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
     const m = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
     if (m) out.add(captured(m[1], 'missionKnownTools').toLowerCase());
@@ -320,9 +320,9 @@ const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html
 export function commandTools(blocks: Blocks): Map<string, string> {
   const tools = new Map<string, string>();
   for (const name of ['example', 'step']) {
-    const b = blocks.get(name);
-    if (!b) continue;
-    const lines = name === 'example' ? exampleCommands(blocks) : preLines(b.html).filter((l: string) => l && !l.startsWith('#'));
+    const block = blocks.get(name);
+    if (!block) continue;
+    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((l: string) => l && !l.startsWith('#'));
     for (const line of lines) {
       for (const seg of line.split(/\s\|\s|\s&&\s|\s;\s/)) {
         const words = seg.trim().split(/\s+/).filter((w: string) => w && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
@@ -360,16 +360,16 @@ function pairFindings(html: string, add: AddFinding) {
 
 // With a brand/ folder (spec 50 D7) a figure colour is the error BRAND_OFF_PALETTE in place of WARN_FIGURE_COLOR.
 function figureFindings(html: string, add: AddFinding, branded: boolean) {
-  [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((f: RegExpExecArray) => [...f[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg: RegExpExecArray, i: number) => {
+  [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((f: RegExpExecArray) => [...f[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg: RegExpExecArray, figureIndex: number) => {
     const [, attrs, inner] = svg;
     if (attrs === undefined || inner === undefined) throw new Error('figureFindings: expected SVG attributes and contents');
     const at = (a: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(a)?.[2];
     const float = (s: string | undefined) => s === undefined ? NaN : parseFloat(s);
-    const n = `figure ${i + 1}`;
-    if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${n}: <svg> has a width or height attribute; size it from viewBox alone`);
+    const figurePrefix = `figure ${figureIndex + 1}`;
+    if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${figurePrefix}: <svg> has a width or height attribute; size it from viewBox alone`);
     const viewBoxWidth = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[2]);
-    if (viewBoxWidth > FIGURE_VIEWBOX_MAX) add('WARN_FIGURE_VIEWBOX_WIDE', `${n}: viewBox width ${viewBoxWidth} (max ${FIGURE_VIEWBOX_MAX})`);
-    if (!/\srole\s*=\s*(["'])img\1/i.test(attrs) || !at(attrs, 'aria-label')?.trim()) add('WARN_FIGURE_NO_ALT', `${n}: <svg> needs role="img" and an aria-label`);
+    if (viewBoxWidth > FIGURE_VIEWBOX_MAX) add('WARN_FIGURE_VIEWBOX_WIDE', `${figurePrefix}: viewBox width ${viewBoxWidth} (max ${FIGURE_VIEWBOX_MAX})`);
+    if (!/\srole\s*=\s*(["'])img\1/i.test(attrs) || !at(attrs, 'aria-label')?.trim()) add('WARN_FIGURE_NO_ALT', `${figurePrefix}: <svg> needs role="img" and an aria-label`);
     const colors = new Set<string>();
     const small = [];
     const long = [];
@@ -381,23 +381,23 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
       return { x: float(at(a, 'x')) || 0, y: float(at(a, 'y')) || 0, w: float(at(a, 'width')), h: float(at(a, 'height')) };
     }).filter((r: FigureRect) => r.w > 0 && r.h > 0);
     const stack = [attrs];
-    for (const t of inner.matchAll(/<(\/?)([a-z][\w:-]*)\b([^>]*?)(\/?)>/gi)) {
-      const [, close, tag, a, self] = t;
+    for (const tagMatch of inner.matchAll(/<(\/?)([a-z][\w:-]*)\b([^>]*?)(\/?)>/gi)) {
+      const [, close, tag, tagAttrs, self] = tagMatch;
       if (close) { stack.pop(); continue; }
-      if (tag === undefined || a === undefined) throw new Error('figureFindings: expected an SVG tag and attributes');
-      for (const c of a.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[2], 'figureFindings'));
+      if (tag === undefined || tagAttrs === undefined) throw new Error('figureFindings: expected an SVG tag and attributes');
+      for (const c of tagAttrs.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[2], 'figureFindings'));
       if (tag.toLowerCase() === 'text') {
-        if (![a, ...stack].some((x: string) => at(x, 'fill') !== undefined)) nofill++;
-        const size = [a, ...stack.slice().reverse()].map((x: string) => at(x, 'font-size')).find((x: string | undefined) => x !== undefined);
+        if (![tagAttrs, ...stack].some((x: string) => at(x, 'fill') !== undefined)) nofill++;
+        const size = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'font-size')).find((x: string | undefined) => x !== undefined);
         if (size === undefined || !(parseFloat(size) >= FIGURE_LABEL_MIN)) small.push(size ?? 'unknown');
-        const end = inner.indexOf('</text>', t.index);
-        const label = unescapeHtml(textOf(inner.slice(t.index, end === -1 ? undefined : end)));
+        const end = inner.indexOf('</text>', tagMatch.index);
+        const label = unescapeHtml(textOf(inner.slice(tagMatch.index, end === -1 ? undefined : end)));
         if (label.length > FIGURE_LABEL_MAX) long.push(label.length);
         else {
-          const textX = float(at(a, 'x')); const textY = float(at(a, 'y')); const fontSize = float(size);
+          const textX = float(at(tagAttrs, 'x')); const textY = float(at(tagAttrs, 'y')); const fontSize = float(size);
           if (Number.isFinite(textX) && Number.isFinite(textY) && Number.isFinite(fontSize)) {
             const w = label.length * fontSize * 0.5;
-            const anchor = [a, ...stack.slice().reverse()].map((x: string) => at(x, 'text-anchor')).find((x: string | undefined) => x !== undefined);
+            const anchor = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'text-anchor')).find((x: string | undefined) => x !== undefined);
             const left = anchor === 'middle' ? textX - w / 2 : anchor === 'end' ? textX - w : textX;
             const box = rects.find((r: FigureRect) => textX >= r.x && textX <= r.x + r.w && textY >= r.y && textY <= r.y + r.h);
             const [lo, hi]: [number, number] = box ? [box.x + 4, box.x + box.w - 4] : [0, viewBoxWidth];
@@ -405,15 +405,15 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
           }
         }
       }
-      if (!self) stack.push(a);
+      if (!self) stack.push(tagAttrs);
     }
     for (const c of [at(attrs, 'fill'), at(attrs, 'stroke')]) if (c !== undefined) colors.add(c);
     const bad = [...colors].filter((c: string) => !/^\s*(currentColor|none|var\(--muted\))\s*$/i.test(c));
-    if (bad.length) add(branded ? 'BRAND_OFF_PALETTE' : 'WARN_FIGURE_COLOR', `${n}: fill or stroke ${bad.join(', ')}; use currentColor, none or var(--muted)`);
-    if (nofill) add('WARN_FIGURE_TEXT_NO_FILL', `${n}: ${nofill} label(s) with no fill on the <text> or an ancestor in the <svg>; set fill="currentColor" so the label follows the theme`);
-    if (small.length) add('WARN_FIGURE_LABEL_SMALL', `${n}: ${small.length} label(s) under ${FIGURE_LABEL_MIN} units or of unknown size (${[...new Set(small)].join(', ')})`);
-    if (overflow.length) add('WARN_FIGURE_TEXT_OVERFLOW', `${n}: ${overflow.length} label(s) estimated wider than the shape holding them (${overflow.map((l: string) => `"${l}"`).join(', ')}); widen the box, shorten the label or break the line`);
-    if (long.length) add('WARN_FIGURE_LABEL_LONG', `${n}: ${long.length} label(s) over ${FIGURE_LABEL_MAX} characters (longest ${Math.max(...long)}); a label names, the paragraph explains`);
+    if (bad.length) add(branded ? 'BRAND_OFF_PALETTE' : 'WARN_FIGURE_COLOR', `${figurePrefix}: fill or stroke ${bad.join(', ')}; use currentColor, none or var(--muted)`);
+    if (nofill) add('WARN_FIGURE_TEXT_NO_FILL', `${figurePrefix}: ${nofill} label(s) with no fill on the <text> or an ancestor in the <svg>; set fill="currentColor" so the label follows the theme`);
+    if (small.length) add('WARN_FIGURE_LABEL_SMALL', `${figurePrefix}: ${small.length} label(s) under ${FIGURE_LABEL_MIN} units or of unknown size (${[...new Set(small)].join(', ')})`);
+    if (overflow.length) add('WARN_FIGURE_TEXT_OVERFLOW', `${figurePrefix}: ${overflow.length} label(s) estimated wider than the shape holding them (${overflow.map((l: string) => `"${l}"`).join(', ')}); widen the box, shorten the label or break the line`);
+    if (long.length) add('WARN_FIGURE_LABEL_LONG', `${figurePrefix}: ${long.length} label(s) over ${FIGURE_LABEL_MAX} characters (longest ${Math.max(...long)}); a label names, the paragraph explains`);
   });
 }
 
@@ -424,18 +424,18 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
 // a commented-out <figcaption> counts as a caption. Upgrade to offsets from parseBlocks and a comment strip if either bites.
 function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string, add: AddFinding) {
   const figures = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].map((f: RegExpExecArray) => ({ at: f.index, end: f.index + f[0].length, cap: /<figcaption\b/i.test(f[0]) }));
-  [...html.matchAll(/<img\b([^>]*)>/gi)].forEach((m: RegExpExecArray, i: number) => {
-    const attrs = captured(m[1], 'imageFindings');
+  [...html.matchAll(/<img\b([^>]*)>/gi)].forEach((imageMatch: RegExpExecArray, imageIndex: number) => {
+    const attrs = captured(imageMatch[1], 'imageFindings');
     const at = (name: string) => imgAttr(attrs, name);
-    const n = `image ${i + 1}`;
-    if (!at('alt')?.trim()) add('LESSON_IMG_NO_ALT', `${n}: <img> has an empty or missing alt; describe what is visible`);
-    if (!figures.some((f: { at: number; end: number; cap: boolean }) => f.at < m.index && m.index < f.end && f.cap)) add('LESSON_IMG_NO_CAPTION', `${n}: no <figcaption> in the <figure> holding the <img>`);
+    const imagePrefix = `image ${imageIndex + 1}`;
+    if (!at('alt')?.trim()) add('LESSON_IMG_NO_ALT', `${imagePrefix}: <img> has an empty or missing alt; describe what is visible`);
+    if (!figures.some((f: { at: number; end: number; cap: boolean }) => f.at < imageMatch.index && imageMatch.index < f.end && f.cap)) add('LESSON_IMG_NO_CAPTION', `${imagePrefix}: no <figcaption> in the <figure> holding the <img>`);
     const src = at('src') ?? '';
-    const t = imageTarget(ws, fromDir, src, { bytes: false });
-    let served = t.ok;
-    if (served) try { accessSync(join(ws, t.path), constants.R_OK); } catch { served = false; } // teach serve answers 404 for a file it cannot read
-    if (!served) add('LESSON_IMG_MISSING', `${n}: src ${src} is no file under lessons/, reference/ or assets/ that teach serve returns`);
-    if (![...blocks.values()].some((b: Block) => b.html.includes(m[0]) && /\bdata-cite\s*=/i.test(b.html))) add('WARN_IMG_UNCITED', `${n}: no data-cite in the block holding the <img>`);
+    const target = imageTarget(ws, fromDir, src, { bytes: false });
+    let served = target.ok;
+    if (served) try { accessSync(join(ws, target.path), constants.R_OK); } catch { served = false; } // teach serve answers 404 for a file it cannot read
+    if (!served) add('LESSON_IMG_MISSING', `${imagePrefix}: src ${src} is no file under lessons/, reference/ or assets/ that teach serve returns`);
+    if (![...blocks.values()].some((b: Block) => b.html.includes(imageMatch[0]) && /\bdata-cite\s*=/i.test(b.html))) add('WARN_IMG_UNCITED', `${imagePrefix}: no data-cite in the block holding the <img>`);
   });
 }
 
@@ -443,7 +443,7 @@ function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string
 // (LESSON_CAST_MISSING), parse (LESSON_CAST_INVALID) and match none of the scan's token shapes (LESSON_CAST_SECRET), and
 // the element must be followed, after whitespace only, by its transcript in a <pre> (LESSON_CAST_TRANSCRIPT_MISSING).
 function castFindings(html: string, ws: string, fromDir: string, add: AddFinding) {
-  let i = 0;
+  let replayCount = 0;
   let afterReplay = 0;
   for (const { name, attrs, offset, end, complete } of openingTags(html)) {
     if (offset < afterReplay || !complete) continue;
@@ -454,14 +454,14 @@ function castFindings(html: string, ws: string, fromDir: string, add: AddFinding
     const closing = close.exec(html);
     if (!closing) continue;
     afterReplay = close.lastIndex;
-    const n = `replay ${++i}`;
-    if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${n}: no <pre> transcript right after the element naming ${cast}`);
-    const t = imageTarget(ws, fromDir, cast);
-    if (!t.ok || !t.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${n}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
-    if (t.body === undefined) throw new Error('castFindings: expected the served cast body');
+    const replayPrefix = `replay ${++replayCount}`;
+    if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${replayPrefix}: no <pre> transcript right after the element naming ${cast}`);
+    const castTarget = imageTarget(ws, fromDir, cast);
+    if (!castTarget.ok || !castTarget.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${replayPrefix}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
+    if (castTarget.body === undefined) throw new Error('castFindings: expected the served cast body');
     let hits;
-    try { hits = scanCast(t.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${n}: ${t.path} is not an asciicast v2 or v3 file`); continue; }
-    for (const h of hits) add('LESSON_CAST_SECRET', `${n}: ${t.path} matches ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}; record it again with the value masked`);
+    try { hits = scanCast(castTarget.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${replayPrefix}: ${castTarget.path} is not an asciicast v2 or v3 file`); continue; }
+    for (const h of hits) add('LESSON_CAST_SECRET', `${replayPrefix}: ${castTarget.path} matches ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}; record it again with the value masked`);
   }
 }
 
@@ -514,10 +514,10 @@ function checkMutates(line: string): string | undefined {
 // read as lines, and a called script counts only when it is itself a .sh under the three trees.
 function lintLab(ws: string, lab: LabConfig): Finding[] {
   const findings: Finding[] = [];
-  for (const d of ['labs', 'evidence', 'lessons']) {
-    if (!existsSync(join(ws, d))) continue;
-    for (const rel of readdirSync(join(ws, d), { recursive: true, encoding: 'utf8' }).filter((f: string) => f.endsWith('.sh') && statSync(join(ws, d, f), { throwIfNoEntry: false })?.isFile()).sort()) {
-      const file = `${d}/${rel.split(/[\\/]/).join('/')}`;
+  for (const dir of ['labs', 'evidence', 'lessons']) {
+    if (!existsSync(join(ws, dir))) continue;
+    for (const rel of readdirSync(join(ws, dir), { recursive: true, encoding: 'utf8' }).filter((f: string) => f.endsWith('.sh') && statSync(join(ws, dir, f), { throwIfNoEntry: false })?.isFile()).sort()) {
+      const file = `${dir}/${rel.split(/[\\/]/).join('/')}`;
       const lines = readFileSync(join(ws, file), 'utf8').split(/\r?\n/).map((l: string, i: number): [number, string] => [i + 1, l]).filter(([, l]: [number, string]) => l.trim() && !l.trim().startsWith('#'));
       if (lines.some(([, l]: [number, string]) => !/^\s*echo\b/.test(l) && lab.uses.some((u: string) => l.includes(u)))) continue;
       const hit = lines.flatMap(([n, l]: [number, string]) => lab.bypass.filter((b: string) => blankQuotes(l).includes(b)).map((b: string): [number, string] => [n, b]))[0];
@@ -572,16 +572,16 @@ function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: stri
   if (!extractCites(section.html).some((c: string) => entries.find((e: LintContext['entries'][number]) => e.id === c)?.type === 'experiment')) add('LAB_OUTPUT_MISSING', 'lab section cites no experiment entry');
   let labs;
   try { ({ labs } = readLabs(ws)); } catch { return; } // LAB_MANIFEST_INVALID says why
-  const l = lessonLab(raw);
-  if (l === null) throw new Error('labSectionFindings: expected a lab section');
-  if (!l.id) { add('LAB_UNKNOWN', 'lab section has no data-lab'); return; }
-  if (!Object.hasOwn(labs, l.id)) { add('LAB_UNKNOWN', `data-lab ${l.id} is not in ${LAB_MANIFEST}`); return; }
-  const lab = labs[l.id];
+  const labRef = lessonLab(raw);
+  if (labRef === null) throw new Error('labSectionFindings: expected a lab section');
+  if (!labRef.id) { add('LAB_UNKNOWN', 'lab section has no data-lab'); return; }
+  if (!Object.hasOwn(labs, labRef.id)) { add('LAB_UNKNOWN', `data-lab ${labRef.id} is not in ${LAB_MANIFEST}`); return; }
+  const lab = labs[labRef.id];
   if (lab === undefined) throw new Error('labSectionFindings: expected an own lab entry');
-  const pin = labPin(l.id, lab);
-  if (l.pin === null) add('LAB_PIN_STALE', `lab section has no lab-pin element; the lab's pin is ${pin}`);
-  else if (l.pin !== pin) add('LAB_PIN_STALE', `the stored pin is ${l.pin}; the lab's pin is ${pin}`);
-  if (shape === 'project' && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${l.id} has no verify; a project lesson's lab needs one`);
+  const pin = labPin(labRef.id, lab);
+  if (labRef.pin === null) add('LAB_PIN_STALE', `lab section has no lab-pin element; the lab's pin is ${pin}`);
+  else if (labRef.pin !== pin) add('LAB_PIN_STALE', `the stored pin is ${labRef.pin}; the lab's pin is ${pin}`);
+  if (shape === 'project' && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${labRef.id} has no verify; a project lesson's lab needs one`);
 }
 
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
@@ -852,20 +852,20 @@ export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>
     }
   }
   const state = new Map<number, 'gray' | 'black'>(); // 'gray' on the stack, 'black' done; a gray hit is one simple cycle
-  const walk = (n: number, stack: number[]): void => {
-    if (state.get(n) === 'black') return;
-    if (state.get(n) === 'gray') {
-      const loop = stack.slice(stack.indexOf(n));
+  const walk = (lineNumber: number, stack: number[]): void => {
+    if (state.get(lineNumber) === 'black') return;
+    if (state.get(lineNumber) === 'gray') {
+      const loop = stack.slice(stack.indexOf(lineNumber));
       const k = loop.indexOf(Math.min(...loop));
       const rot = [...loop.slice(k), ...loop.slice(0, k)];
       add('PATH_AFTER_CYCLE', `lines ${[...rot, rot[0]].join(' -> ')} form an after: cycle`);
       return;
     }
-    state.set(n, 'gray');
-    const line = byN.get(String(n));
+    state.set(lineNumber, 'gray');
+    const line = byN.get(String(lineNumber));
     if (!line) throw new Error('lintPath: expected a path line for the number being visited');
-    for (const a of line.after) if (byN.has(a)) walk(Number(a), [...stack, n]);
-    state.set(n, 'black');
+    for (const a of line.after) if (byN.has(a)) walk(Number(a), [...stack, lineNumber]);
+    state.set(lineNumber, 'black');
   };
   for (const l of lines) walk(l.n, []);
   return findings;
@@ -888,9 +888,9 @@ export function pathEdges({ lines, uses }: { lines: readonly PathLine[]; uses: R
     const previous = introducer.get(t);
     if (!previous || previous.n > l.n) introducer.set(t, l);
   }
-  const reach = (l: PathLine) => {
+  const reach = (line: PathLine) => {
     const seen = new Set<string>();
-    const stack = [...l.after];
+    const stack = [...line.after];
     while (stack.length) {
       const a = stack.pop();
       if (a === undefined || seen.has(a)) continue;
@@ -902,16 +902,16 @@ export function pathEdges({ lines, uses }: { lines: readonly PathLine[]; uses: R
     return seen;
   };
   const out = [];
-  for (const l of lines) {
-    if (isProject(l)) continue;
-    const r = reach(l);
+  for (const line of lines) {
+    if (isProject(line)) continue;
+    const reachable = reach(line);
     const proposals: PathProposal[] = [];
-    for (const { term, via } of uses.get(l.n) ?? []) {
+    for (const { term, via } of uses.get(line.n) ?? []) {
       const y = introducer.get(term);
-      if (!y || y.n >= l.n || r.has(String(y.n)) || proposals.some((p: PathProposal) => p.term === term)) continue;
+      if (!y || y.n >= line.n || reachable.has(String(y.n)) || proposals.some((p: PathProposal) => p.term === term)) continue;
       proposals.push({ after: y.n, term, via, by: y });
     }
-    if (proposals.length) out.push({ line: l, proposals: proposals.sort((a: PathProposal, b: PathProposal) => a.after - b.after || (a.term < b.term ? -1 : a.term > b.term ? 1 : 0)) });
+    if (proposals.length) out.push({ line: line, proposals: proposals.sort((a: PathProposal, b: PathProposal) => a.after - b.after || (a.term < b.term ? -1 : a.term > b.term ? 1 : 0)) });
   }
   return out;
 }
@@ -962,18 +962,18 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
     return `search --topic ${entry.topics[0]} ${flag} "${needle}"`;
   };
   const hits = new Map<string, Map<string, QueryHit[]>>(); // term -> Map(id -> [{ q, body }])
-  for (const t of terms) {
-    const m = new Map<string, QueryHit[]>();
+  for (const term of terms) {
+    const termHits = new Map<string, QueryHit[]>();
     const add = (id: string, q: string, body: boolean) => {
-      let queries = m.get(id);
-      if (!queries) m.set(id, queries = []);
+      let queries = termHits.get(id);
+      if (!queries) termHits.set(id, queries = []);
       queries.push({ q, body });
     };
-    for (const { row: e } of matchRows(searchPool, { text: t }, aliases)) add(e.id, query(e.id, '--text', t), false);
-    const s = topicSlug(t);
-    if (s !== t) for (const { row: e } of matchRows(searchPool, { text: s }, aliases)) add(e.id, query(e.id, '--text', s), false);
-    for (const e of poolRows) if (String(readBody(e.id)).toLowerCase().includes(t)) add(e.id, query(e.id, '--body', t), true);
-    hits.set(t, m);
+    for (const { row: e } of matchRows(searchPool, { text: term }, aliases)) add(e.id, query(e.id, '--text', term), false);
+    const termSlug = topicSlug(term);
+    if (termSlug !== term) for (const { row: e } of matchRows(searchPool, { text: termSlug }, aliases)) add(e.id, query(e.id, '--text', termSlug), false);
+    for (const e of poolRows) if (String(readBody(e.id)).toLowerCase().includes(term)) add(e.id, query(e.id, '--body', term), true);
+    hits.set(term, termHits);
   }
   const cited = new Set(cites);
   const cands = new Map<string, { row: CandidateEntry; reasons: CandidateReason[]; queries: string[] }>(); // id -> { row, reasons, queries }
@@ -1007,15 +1007,15 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   };
   const groups = new Map<number, Candidate[]>(lines.map((l: PathLine) => [l.n, []]));
   const noLine = [];
-  for (const c of [...cands.values()].sort((a: { row: CandidateEntry }, b: { row: CandidateEntry }) => a.row.id.localeCompare(b.row.id))) {
+  for (const candidate of [...cands.values()].sort((a: { row: CandidateEntry }, b: { row: CandidateEntry }) => a.row.id.localeCompare(b.row.id))) {
     let best: { line: PathLine; rank: number; qs: string[] } | null = null;
     for (const l of lines) {
       for (const [rank, t] of lineTerms(l)) {
-        const qs = (hits.get(t)?.get(c.row.id) ?? []).filter((h: QueryHit) => !h.body).map((h: QueryHit) => h.q);
+        const qs = (hits.get(t)?.get(candidate.row.id) ?? []).filter((h: QueryHit) => !h.body).map((h: QueryHit) => h.q);
         if (qs.length && (!best || rank < best.rank || (rank === best.rank && l.n > best.line.n))) best = { line: l, rank, qs };
       }
     }
-    const out = { id: c.row.id, type: c.row.type, title: c.row.title ?? c.row.id, reasons: uniq(c.reasons), queries: uniq([...c.queries, ...(best?.qs ?? [])]) };
+    const out = { id: candidate.row.id, type: candidate.row.type, title: candidate.row.title ?? candidate.row.id, reasons: uniq(candidate.reasons), queries: uniq([...candidate.queries, ...(best?.qs ?? [])]) };
     if (best) {
       const candidates = groups.get(best.line.n);
       if (!candidates) throw new Error('pathCandidates: expected a group for the best line');
@@ -1049,9 +1049,9 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
 const PROSE_BLOCKS = ['mission', 'model', 'fact', 'example', 'note'];
 export function proseMetrics(workspaceDir: string): ProseMetric[] {
   const rows = [];
-  for (const d of ['lessons', 'reference']) {
-    for (const f of listDir(join(workspaceDir, d), '.html')) {
-      const { blocks } = parseLesson(readFileSync(join(workspaceDir, d, f), 'utf8'));
+  for (const dir of ['lessons', 'reference']) {
+    for (const file of listDir(join(workspaceDir, dir), '.html')) {
+      const { blocks } = parseLesson(readFileSync(join(workspaceDir, dir, file), 'utf8'));
       for (const block of PROSE_BLOCKS) {
         const b = blocks.get(block);
         if (!b) continue;
@@ -1060,7 +1060,7 @@ export function proseMetrics(workspaceDir: string): ProseMetric[] {
         const sentences = paras.flatMap((t: string) => [...t.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((m: RegExpExecArray) => captured(m[1], 'proseMetrics').trim()));
         const counts = sentences.map((x: string) => x.split(/\s+/).filter((w: string) => /[\p{L}\p{N}]/u.test(w)).length);
         const words = counts.reduce((a: number, b: number) => a + b, 0);
-        rows.push({ file: `${d}/${f}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * 10) / 10 : 0, longest: counts.length ? Math.max(...counts) : 0 });
+        rows.push({ file: `${dir}/${file}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * 10) / 10 : 0, longest: counts.length ? Math.max(...counts) : 0 });
       }
     }
   }
@@ -1128,11 +1128,11 @@ function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
 export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspaceDir?: string | undefined }): Finding[] {
   // Spec 50 D7: the brand is read once, and only a workspace with a brand/ folder gets the BRAND_ codes.
   const brand = existsSync(join(workspaceDir, 'brand')) ? readBrand(workspaceDir) : null;
-  const c = { ...ctx, workspaceDir, brand };
+  const workspaceContext = { ...ctx, workspaceDir, brand };
   const findings = ['lessons', 'reference'].flatMap((d: string) =>
-    listDir(join(workspaceDir, d), '.html').flatMap((f: string) => lintLesson(join(workspaceDir, d, f), c)));
+    listDir(join(workspaceDir, d), '.html').flatMap((f: string) => lintLesson(join(workspaceDir, d, f), workspaceContext)));
   if (brand) findings.push(...lintBrand(workspaceDir, brand));
-  findings.push(...lintStore(workspaceDir, c));
+  findings.push(...lintStore(workspaceDir, workspaceContext));
   // Issue 79 D1: a preference bullet that is not read.
   for (const message of missionPrefs(workspaceDir).invalid) findings.push({ code: 'MISSION_PREF_INVALID', file: 'MISSION.md', message, warning: false });
   findings.push(...lintLabManifest(workspaceDir));
@@ -1142,8 +1142,8 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     const got = existsSync(p) ? sha256Hex(readFileSync(p)) : want;
     if (got !== want) findings.push({ code: 'LESSON_CAST_PLAYER_HASH', file: `assets/${name}`, message: `sha256 ${got} is not the pinned asciinema-player ${PLAYER_VERSION} value ${want}`, warning: false });
   }
-  if (c.lab) findings.push(...lintLab(workspaceDir, c.lab));
-  if (statSync(join(workspaceDir, 'README.md'), { throwIfNoEntry: false })?.isFile()) findings.push(...lintReadme(workspaceDir, c));
+  if (workspaceContext.lab) findings.push(...lintLab(workspaceDir, workspaceContext.lab));
+  if (statSync(join(workspaceDir, 'README.md'), { throwIfNoEntry: false })?.isFile()) findings.push(...lintReadme(workspaceDir, workspaceContext));
   const path = readPath(workspaceDir);
   if (path !== null) {
     findings.push(...lintPath(path));

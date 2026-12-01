@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-75):** the one-letter names with a long scope in `bin/lib/lesson.ts` and `bin/lib/lesson-format.ts` have role names (34 bindings, for example `itemIndex`, `tagMatch`, `termHits`, `workspaceContext`). A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** role names in the teach code: the server's option for the open token is `openToken` (was `t`; the URL's `?t=` is unchanged), the four digits of a lesson's number are `lessonNumber` (was `nnnn`), and `bin/lib/lesson.ts` and `bin/commands/teach.ts` get `textX`, `textY`, `fontSize`, `viewBoxWidth`, `evidenceDir`, `evidenceFile` and `pathLineText`. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** role names in `bin/commands/search.ts` and `bin/lib/manifest.ts` (the filter object is `filters`, was `q`) and in `bin/lib/capture-operation.ts` (`loadPlan`, `readAllEntries`, `planned`, and `where` and `error` in `fault`). A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** role names in `bin/lib/gate.ts` (`isPassingRow`, `freeUnitName`), `bin/lib/frontmatter.ts` (`FRONTMATTER_RE`, `indentFirst`, `indentSecond`, `chompFirst`, `chompSecond`) and `bin/lib/resolve.ts` (`pathFor`, `configuredVaultPath`). A rename: nothing that runs changes.
