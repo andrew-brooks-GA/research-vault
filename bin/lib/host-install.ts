@@ -38,10 +38,10 @@ const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
 const FRONTMATTER_OPEN_LENGTH = 4;
 const FRONTMATTER_CLOSE_LENGTH = 5;
 const COMMAND_EXTENSION_LENGTH = 3;
-const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown) => JSON.stringify(value, null, JSON_INDENT) + '\n';
-export const shellQuote = (s: unknown): string => `'${String(s).replaceAll("'", "'\\''")}'`;
-const clean = (s: string) => s.replace(/\\/g, '/');
+export const shellQuote = (argument: unknown): string => `'${String(argument).replaceAll("'", "'\\''")}'`;
+const clean = (filePath: string) => filePath.replace(/\\/g, '/');
 
 function contained(root: string, path: string) {
   const rel = relative(root, path);
@@ -65,7 +65,7 @@ function sourceFiles(root: string, name: string): string[] {
   const path = join(root, name);
   if (lstatSync(path).isSymbolicLink()) throw new Error(`package contains a symlink: ${name}`);
   return lstatSync(path).isDirectory()
-    ? readdirSync(path).filter((n: string) => !['.vault-manifest.json', '_index', '_obsidian'].includes(n)).sort().flatMap((n: string) => sourceFiles(root, `${name}/${n}`))
+    ? readdirSync(path).filter((childName: string) => !['.vault-manifest.json', '_index', '_obsidian'].includes(childName)).sort().flatMap((childName: string) => sourceFiles(root, `${name}/${childName}`))
     : [name];
 }
 
@@ -76,7 +76,7 @@ function readManifest(root: string): Manifest | null {
   if (!isRecord(manifest) || manifest.format !== 1 || manifest.host !== 'codex' || !isRecord(manifest.files)) throw new Error('invalid Codex installation manifest');
   const { files } = manifest;
   for (const [name, hash] of Object.entries(files)) {
-    if (typeof hash !== 'string' || !/^([a-f0-9]{64})$/.test(hash) || ![`${PAYLOAD}/`, '.agents/skills/', '.codex/agents/', '.codex/hooks.json', '.research-vault-host/codex/run.mjs'].some((p: string) => name.startsWith(p))) throw new Error('invalid owned installation file');
+    if (typeof hash !== 'string' || !/^([a-f0-9]{64})$/.test(hash) || ![`${PAYLOAD}/`, '.agents/skills/', '.codex/agents/', '.codex/hooks.json', '.research-vault-host/codex/run.mjs'].some((prefix: string) => name.startsWith(prefix))) throw new Error('invalid owned installation file');
     safePath(root, name);
   }
   // Keep the stored metadata and any extra fields for status and the lock recheck.
@@ -117,21 +117,21 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
   const pkg = parseJson(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   if (!isRecord(pkg) || pkg.name !== 'research-vault') throw new Error('not a research-vault package');
   const files = new Map<string, Buffer>();
-  const source = 'bin schema hooks agents skills commands scripts vault-template .claude-plugin package.json docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md'.split(' ').flatMap((n: string) => sourceFiles(packageRoot, n));
+  const source = 'bin schema hooks agents skills commands scripts vault-template .claude-plugin package.json docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md'.split(' ').flatMap((sourceRoot: string) => sourceFiles(packageRoot, sourceRoot));
   for (const name of source) files.set(`${PAYLOAD}/${name}`, readFileSync(join(packageRoot, name)));
   const pinned = Object.fromEntries([...files].map(([name, body]: [string, Buffer]) => [name.slice(PAYLOAD.length + 1), sha(body)]));
   const root = join(project, PAYLOAD);
   const launcher = join(project, '.research-vault-host/codex/run.mjs');
   const code = `#!/usr/bin/env node\nimport { readFileSync } from 'node:fs';\nimport { createHash } from 'node:crypto';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nimport { spawnSync } from 'node:child_process';\nconst root = join(dirname(fileURLToPath(import.meta.url)), 'package');\nconst pinned = ${json(pinned)};\ntry {\n  for (const [file, expected] of Object.entries(pinned)) {\n    if (createHash('sha256').update(readFileSync(join(root, file))).digest('hex') !== expected) throw new Error('installed package changed: ' + file + '; reinstall before running');\n  }\n  const result = spawnSync(process.execPath, [join(root, 'bin/research-vault.mjs'), ...process.argv.slice(2)], { stdio: 'inherit' });\n  if (result.error) throw result.error;\n  process.exitCode = result.status ?? 2;\n} catch (err) { process.stderr.write('research-vault: ' + err.message + '\\n'); process.exitCode = 2; }\n`;
   files.set('.research-vault-host/codex/run.mjs', Buffer.from(code));
-  for (const name of source.filter((n: string) => n.startsWith('skills/'))) {
+  for (const name of source.filter((sourcePath: string) => sourcePath.startsWith('skills/'))) {
     const destination = `.agents/${name}`;
     const text = readFileSync(join(packageRoot, name));
     if (name === ORCHESTRATE_WORKFLOW) files.set(destination, Buffer.from(generatedWorkflow(text.toString(), launcher)));
     else if (name.endsWith('.md')) files.set(destination, Buffer.from(generatedSkill(text.toString(), project, launcher, model, effort)));
     else files.set(destination, text);
   }
-  for (const name of source.filter((n: string) => /^commands\/[^/]+\.md$/.test(n))) {
+  for (const name of source.filter((sourcePath: string) => /^commands\/[^/]+\.md$/.test(sourcePath))) {
     const task = name.slice('commands/'.length, -COMMAND_EXTENSION_LENGTH);
     let body = readFileSync(join(packageRoot, name), 'utf8');
     body = body.replace(/^---\n/, `---\nname: ${task}\n`);
@@ -158,8 +158,8 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
   if (!lstatSync(root).isDirectory()) throw new Error('project must be a directory');
   const previous = readManifest(root);
   const changed = previous ? Object.entries(previous.files).filter(([name, hash]: [string, unknown]) => {
-    const p = safePath(root, name);
-    return !existsSync(p) || !lstatSync(p).isFile() || sha(readFileSync(p)) !== hash;
+    const ownedPath = safePath(root, name);
+    return !existsSync(ownedPath) || !lstatSync(ownedPath).isFile() || sha(readFileSync(ownedPath)) !== hash;
   }).map(([name]: [string, unknown]) => name) : [];
   if (action === 'uninstall' && !previous) return { action, files: 0 };
   if (action === 'status') return { installed: Boolean(previous), version: previous?.version, model: previous?.model, effort: previous?.effort, changed };
@@ -168,8 +168,8 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
   const next: Pick<Installation, 'files'> & Partial<Installation> = action === 'install' ? installationFiles(root, options) : { files: new Map<string, Buffer>() };
   const names = new Set([...Object.keys(previous?.files ?? {}), ...next.files.keys(), MANIFEST]);
   for (const name of names) {
-    const p = safePath(root, name);
-    if (existsSync(p) && name !== MANIFEST && !Object.hasOwn(previous?.files ?? {}, name)) throw new Error(`refusing to overwrite existing file: ${name}${name === '.codex/hooks.json' ? '; use --without-hooks and register hooks manually' : ''}`);
+    const candidatePath = safePath(root, name);
+    if (existsSync(candidatePath) && name !== MANIFEST && !Object.hasOwn(previous?.files ?? {}, name)) throw new Error(`refusing to overwrite existing file: ${name}${name === '.codex/hooks.json' ? '; use --without-hooks and register hooks manually' : ''}`);
   }
   if (options.dryRun) return { action, dryRun: true, files: [...names].sort() };
   const lock = safePath(root, '.research-vault-host/install.lock');
@@ -180,13 +180,13 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
     // Recheck the manifest after acquiring the exclusive installer lock.
     if (json(readManifest(root)) !== json(previous)) throw new Error('installation changed concurrently; retry');
     for (const name of names) {
-      const p = safePath(root, name);
-      const body = existsSync(p) ? readFileSync(p) : null;
+      const snapshotPath = safePath(root, name);
+      const body = existsSync(snapshotPath) ? readFileSync(snapshotPath) : null;
       if (name !== MANIFEST && body !== null && (!previous || !Object.hasOwn(previous.files, name) || sha(body) !== previous.files[name])) throw new Error('installation file changed concurrently: ' + name);
       if (Object.hasOwn(previous?.files ?? {}, name) && body === null) throw new Error('installation file removed concurrently: ' + name);
-      originals.set(p, body);
+      originals.set(snapshotPath, body);
     }
-    if (action === 'install') next.files.set(MANIFEST, Buffer.from(json({ format: 1, host: 'codex', version: next.version, model: next.model, effort: next.effort, withoutHooks: next.withoutHooks, files: Object.fromEntries([...next.files].map(([n, b]: [string, Buffer]) => [n, sha(b)])) })));
+    if (action === 'install') next.files.set(MANIFEST, Buffer.from(json({ format: 1, host: 'codex', version: next.version, model: next.model, effort: next.effort, withoutHooks: next.withoutHooks, files: Object.fromEntries([...next.files].map(([installedPath, body]: [string, Buffer]) => [installedPath, sha(body)])) })));
     for (const name of names) {
       const target = safePath(root, name), body = next.files.get(name);
       if (body === undefined) { if (existsSync(target)) rmSync(target); }
@@ -201,9 +201,9 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
       }
     }
   } catch (err) {
-    for (const [p, body] of originals) {
-      if (body === null) { if (existsSync(p)) rmSync(p); }
-      else { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, body); }
+    for (const [originalPath, body] of originals) {
+      if (body === null) { if (existsSync(originalPath)) rmSync(originalPath); }
+      else { mkdirSync(dirname(originalPath), { recursive: true }); writeFileSync(originalPath, body); }
     }
     throw err;
   } finally { closeSync(fd); rmSync(lock); }

@@ -39,9 +39,9 @@ export function listStale(vaultPath: string, opts: StaleOptions = {}): StaleRow[
   const schema = loadSchema(opts.pluginRoot || PLUGIN_ROOT);
   const now = new Date(opts.now || isoDay(new Date()));
   const out: StaleRow[] = [];
-  for (const e of (opts.manifest || buildManifest(vaultPath, now)).entries) {
-    const s = staleness(e, schema, now);
-    if (s) out.push({ id: e.id, volatility: e.volatility, ...s });
+  for (const entry of (opts.manifest || buildManifest(vaultPath, now)).entries) {
+    const assessment = staleness(entry, schema, now);
+    if (assessment) out.push({ id: entry.id, volatility: entry.volatility, ...assessment });
   }
   return out;
 }

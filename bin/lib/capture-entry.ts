@@ -141,15 +141,15 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     // Issue 72 item 7: the version this capture stores; with no subject name it stores none (line 80).
     const version = verKey(opts.subjectName ? opts.subjectVersion : null);
     const existing = entries();
-    const candidates = [...existing, ...pending.map((p: PendingEntry) => ({ id: p.id, source_url: normalizeUrlSafe(p.data.source_url), subject: p.data.subject, content_hash: p.data.content_hash }))];
-    for (const e of candidates) {
-      const subject = e.subject;
-      if (e.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version) {
-        if (newHash && e.content_hash && newHash !== e.content_hash) {
+    const candidates = [...existing, ...pending.map((pendingEntry: PendingEntry) => ({ id: pendingEntry.id, source_url: normalizeUrlSafe(pendingEntry.data.source_url), subject: pendingEntry.data.subject, content_hash: pendingEntry.data.content_hash }))];
+    for (const candidate of candidates) {
+      const subject = candidate.subject;
+      if (candidate.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version) {
+        if (newHash && candidate.content_hash && newHash !== candidate.content_hash) {
           // §4.2 tripwire: same url+version but content changed → ambiguous (edit / new version / supersede)
-          return { dedup: { id: e.id, ambiguous: true, reason: 'content changed at same url+version — verify (edit / new version / supersede)' } };
+          return { dedup: { id: candidate.id, ambiguous: true, reason: 'content changed at same url+version — verify (edit / new version / supersede)' } };
         }
-        return { dedup: { id: e.id, ambiguous: false, reason: `existing entry with same url${version ? ' + version' : ''}` } };
+        return { dedup: { id: candidate.id, ambiguous: false, reason: `existing entry with same url${version ? ' + version' : ''}` } };
       }
     }
   }
@@ -159,8 +159,8 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   if (id === null) throw new Error(`invalid entry id: ${screenText(madeId)}: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)`);
   const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
-  const taken = Object.values(TYPE_FOLDER).find((f: string) => existsSync(entryPath(vaultPath, f, id)));
-  const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find((p: PendingEntry) => p.id === id) : undefined;
+  const taken = Object.values(TYPE_FOLDER).find((candidateFolder: string) => existsSync(entryPath(vaultPath, candidateFolder, id)));
+  const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find((stagedEntry: PendingEntry) => stagedEntry.id === id) : undefined;
   const where = taken || pendingMatch?.folder;
   if (!ctx.ignoreExisting && where) {
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
@@ -174,7 +174,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     title: opts.title, type, created: now,
     domain: opts.domain ? csvList(opts.domain) : ['software-engineering'],
     stage: stage.default,
-    topics: csvList(opts.topics).map((t: string) => Object.hasOwn(schema.taxonomy.topic_aliases, t) ? schema.taxonomy.topic_aliases[t] : t),
+    topics: csvList(opts.topics).map((topic: string) => Object.hasOwn(schema.taxonomy.topic_aliases, topic) ? schema.taxonomy.topic_aliases[topic] : topic),
     status: 'active', related: csvList(opts.related),
     volatility: opts.volatility || 'slow',
     verifications: [{ date: now, by_type: 'agent', by_id: opts.byId || '', method: 'captured', result: 'confirmed', notes: hit ? `captured with --force past the blocklist: ${hit.pattern} (${hit.scope}): ${hit.reason}` : '' }],
@@ -228,7 +228,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   // Each edge must name a vault entry or an earlier item of the batch; with ignoreExisting the caller checks its own.
   if (!ctx.ignoreExisting) {
     const unresolved = entryReferences(data)
-      .filter((ref: string) => !entries().some((e: ManifestEntry) => e.id === ref) && !pending.some((p: PendingEntry) => p.id === ref));
+      .filter((ref: string) => !entries().some((manifestEntry: ManifestEntry) => manifestEntry.id === ref) && !pending.some((pendingTarget: PendingEntry) => pendingTarget.id === ref));
     if (unresolved.length) throw Object.assign(new Error(`unresolved reference: ${unresolved[0]}`), { unresolved });
   }
   return { id, path, folder, data, body, order, dedup: null };

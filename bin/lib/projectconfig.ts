@@ -109,7 +109,7 @@ export function validateTaxonomyExtensions(ext: unknown): TaxonomyExtensions {
   for (const [field, values] of Object.entries(ext)) {
     if (field === 'topic_aliases') {
       const ok = isRecord(values)
-        && Object.entries(values).every(([k, v]: [string, unknown]) => k.length > 0 && typeof v === 'string' && v.length > 0);
+        && Object.entries(values).every(([alias, target]: [string, unknown]) => alias.length > 0 && typeof target === 'string' && target.length > 0);
       if (!ok) throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: taxonomy_extensions.topic_aliases must be an object of non-empty strings`);
       out[field] = { ...values };
       continue;
@@ -123,11 +123,11 @@ export function validateTaxonomyExtensions(ext: unknown): TaxonomyExtensions {
       throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: taxonomy_extensions.${field} must be an array of strings`);
     }
     const strings: string[] = [];
-    for (const v of values) {
-      if (typeof v !== 'string' || v.length === 0) {
+    for (const extensionValue of values) {
+      if (typeof extensionValue !== 'string' || extensionValue.length === 0) {
         throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: taxonomy_extensions.${field} entries must be non-empty strings`);
       }
-      strings.push(v);
+      strings.push(extensionValue);
     }
     out[field] = strings;
   }
@@ -140,9 +140,9 @@ export function validateTaxonomyExtensions(ext: unknown): TaxonomyExtensions {
 export function compilePattern(field: string, source: unknown, { groups = 1, flags = '' }: { groups?: number; flags?: string } = {}): RegExp {
   if (typeof source !== 'string') throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${field} must be a string`);
   let re;
-  try { re = new RegExp(source, flags); } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${field}: ${e.message}`);
+  try { re = new RegExp(source, flags); } catch (caught) {
+    if (!(caught instanceof Error)) throw caught;
+    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${field}: ${caught.message}`);
   }
   // `(?:source)|` matches the empty string with one slot per capture group.
   const match = new RegExp(`(?:${source})|`).exec('');
@@ -154,8 +154,8 @@ export function compilePattern(field: string, source: unknown, { groups = 1, fla
 }
 
 // A non-empty path relative to the binding file with no `..` segment.
-export const isRelativeInside = (p: unknown): boolean => typeof p === 'string' && p.length > 0 && !isAbsolute(p)
-  && !/^[a-z]:/i.test(p) && !p.split(/[\\/]/).includes('..');
+export const isRelativeInside = (candidate: unknown): boolean => typeof candidate === 'string' && candidate.length > 0 && !isAbsolute(candidate)
+  && !/^[a-z]:/i.test(candidate) && !candidate.split(/[\\/]/).includes('..');
 
 // Issue 60: the optional `lab` block `{ docs, uses, bypass }`: `docs` are files explaining the repo's lab
 // (relative to the binding, no `..`), `uses` strings that show a script stands on the lab, `bypass` strings
@@ -164,10 +164,10 @@ function validateLab(lab: unknown): LabConfig {
   const bad = (msg: string) => new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${msg}`);
   if (!isRecord(lab)) throw bad('lab must be an object');
   const out: LabConfig = { docs: [] };
-  for (const f of ['docs', 'uses', 'bypass']) {
-    const values = lab[f];
-    if (!Array.isArray(values) || !values.length || !values.every((v: unknown): v is NonEmptyString => typeof v === 'string' && v.length > 0)) throw bad(`lab.${f} must be a non-empty array of non-empty strings`);
-    out[f] = [...values];
+  for (const field of ['docs', 'uses', 'bypass']) {
+    const values = lab[field];
+    if (!Array.isArray(values) || !values.length || !values.every((value: unknown): value is NonEmptyString => typeof value === 'string' && value.length > 0)) throw bad(`lab.${field} must be a non-empty array of non-empty strings`);
+    out[field] = [...values];
   }
   if (!out.docs.every(isRelativeInside)) throw bad('lab.docs entries must be relative paths with no .. segment');
   return out;
@@ -183,11 +183,11 @@ function validateCode(code: unknown, vault: string | undefined): CodeConfig {
     throw bad(`code links need a project-specific vault inside the repo (a relative vault path); this binding points at ${vault || '(none)'}`);
   }
   const globs = code.globs ?? [];
-  if (!Array.isArray(globs) || !globs.every((g: unknown): g is string => typeof g === 'string')) throw bad('code.globs must be an array of strings');
+  if (!Array.isArray(globs) || !globs.every((glob: unknown): glob is string => typeof glob === 'string')) throw bad('code.globs must be an array of strings');
   const table = (name: 'languages' | 'versions') => {
-    const t = code[name] ?? {};
-    if (!isRecord(t)) throw bad(`code.${name} must be an object`);
-    return t;
+    const section = code[name] ?? {};
+    if (!isRecord(section)) throw bad(`code.${name} must be an object`);
+    return section;
   };
   // A key of the binding is a row name; `__proto__` would set the prototype and drop the row (S-13).
   const rows = (name: 'languages' | 'versions') => Object.entries(table(name)).map(([key, row]: [string, unknown]): [string, unknown] => {
@@ -213,15 +213,15 @@ function validateCode(code: unknown, vault: string | undefined): CodeConfig {
 // The returned object carries `code` only when the block is present; every consumer tests it.
 // Spec 34: the embedding endpoint block `{ url, model?, chunk?, overlap? }`.
 function validateEmbedding(embedding: unknown) {
-  const bad = (m: string) => new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding.${m}`);
+  const bad = (message: string) => new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding.${message}`);
   if (!isRecord(embedding)) throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: embedding must be an object`);
   let parsedUrl; try { if (typeof embedding.url === 'string') parsedUrl = new URL(embedding.url); } catch { /* reported below */ }
   if (typeof embedding.url !== 'string' || !parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) throw bad('url must be an http or https URL');
   if (embedding.model !== undefined && typeof embedding.model !== 'string') throw bad('model must be a string');
-  const integer = (k: 'chunk' | 'overlap', fallback: number) => {
-    const value = embedding[k];
+  const integer = (field: 'chunk' | 'overlap', fallback: number) => {
+    const value = embedding[field];
     if (value === undefined) return fallback;
-    if (typeof value !== 'number' || !Number.isInteger(value)) throw bad(`${k} must be an integer`);
+    if (typeof value !== 'number' || !Number.isInteger(value)) throw bad(`${field} must be an integer`);
     return value;
   };
   const chunk = integer('chunk', EMBEDDING_CHUNK_DEFAULT_CHARS), overlap = integer('overlap', EMBEDDING_OVERLAP_DEFAULT_CHARS);
@@ -233,8 +233,8 @@ function parseBinding(raw: string) {
   let data;
   try {
     data = parseJson(raw);
-  } catch (e) {
-    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${e instanceof Error ? e.message : String(e)}`);
+  } catch (caught) {
+    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${caught instanceof Error ? caught.message : String(caught)}`);
   }
   if (!isRecord(data)) throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: must be a JSON object`);
   return data;
@@ -254,8 +254,8 @@ function assertDefaultEnum(value: unknown, field: string, allowed: readonly stri
   if (typeof value !== 'string') throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${field} must be a string`);
   try {
     assertEnum(value, field, allowed);
-  } catch (e) {
-    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${e instanceof Error ? e.message : String(e)}`);
+  } catch (caught) {
+    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: ${caught instanceof Error ? caught.message : String(caught)}`);
   }
 }
 
@@ -318,8 +318,8 @@ export function loadProjectConfig(startDir: string, opts: ReadHooks & { schema: 
 // A glob that kept its shell quotes (cmd.exe passes '...' through) matches nothing. Returns the
 // refusal for the first such glob, or null; check and init --project print it and exit 2.
 export function quotedGlob(globs: readonly string[]): string | null {
-  const g = globs.find((x: string) => /^['"]|['"]$/.test(x));
-  return g === undefined ? null : `${g} looks quoted; remove the quotes`;
+  const quoted = globs.find((glob: string) => /^['"]|['"]$/.test(glob));
+  return quoted === undefined ? null : `${quoted} looks quoted; remove the quotes`;
 }
 
 // Write a starter .research-vault.json binding `dir` to a vault. Refuses to clobber
@@ -341,9 +341,9 @@ export function scaffoldProjectConfig(dir: string, opts: ScaffoldOptions, hooks:
   parseProjectConfig(JSON.stringify(body), opts.schema);
   try {
     write(target, JSON.stringify(body, null, JSON_INDENT) + '\n', { encoding: 'utf8', flag: 'wx' });
-  } catch (e) {
-    if (errorCode(e) === 'EEXIST') throw new Error(alreadyExists);
-    throw e;
+  } catch (caught) {
+    if (errorCode(caught) === 'EEXIST') throw new Error(alreadyExists);
+    throw caught;
   }
   return target;
 }

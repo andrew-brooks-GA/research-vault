@@ -19,13 +19,13 @@ function row(entry: IndexRow): string {
   return `- ${id} — ${title} [${status}] (verified ${verified})`;
 }
 export function rootIndex(manifest: IndexManifest): string {
-  const byType = Object.groupBy(manifest.entries, (e: IndexRow) => textValue(e.type));
+  const byType = Object.groupBy(manifest.entries, (entry: IndexRow) => textValue(entry.type));
   const out = ['# Vault Index', '', '_Generated, derived view — do not edit. Source of truth: entry files + .vault-manifest.json._', ''];
   for (const [type, folder] of Object.entries(FOLDER)) { const rows = byType[type] || []; out.push(`## ${folder} (${rows.length})`, '', ...rows.map(row), ''); }
   return out.join('\n').trimEnd() + '\n';
 }
 export function folderIndex(manifest: IndexManifest, type: PropertyKey): string {
-  const rows = manifest.entries.filter((e: IndexRow) => e.type === type);
+  const rows = manifest.entries.filter((entry: IndexRow) => entry.type === type);
   const folder: unknown = Reflect.get(FOLDER, type);
   return [`# ${folder}`, '', ...rows.map(row), ''].join('\n').trimEnd() + '\n';
 }

@@ -9,5 +9,5 @@ export const STOP: Set<string> = new Set('the a an and or of to in on for with h
 // stop words dropped, deduplicated in first-occurrence order.
 export const termsOf = (text: unknown): string[] => {
   const value = typeof text === 'symbol' ? String(text) : textValue(text ?? '');
-  return [...new Set(value.toLowerCase().replace(/https?:\/\/\S+/g, ' ').split(/[^a-z0-9_.-]+/).filter(t => t.length >= TERM_MIN_LENGTH && !STOP.has(t)))];
+  return [...new Set(value.toLowerCase().replace(/https?:\/\/\S+/g, ' ').split(/[^a-z0-9_.-]+/).filter(term => term.length >= TERM_MIN_LENGTH && !STOP.has(term)))];
 };

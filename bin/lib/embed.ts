@@ -205,12 +205,12 @@ export async function embedTexts(cfg: AcknowledgedEgress, texts: readonly string
   }
   const data = isRecord(json) ? json.data : undefined;
   let vectors = isRecord(json) ? json.embeddings : undefined;
-  if (data != null) vectors = Array.isArray(data) ? data.map((d: unknown) => isRecord(d) ? d.embedding : undefined) : null;
+  if (data != null) vectors = Array.isArray(data) ? data.map((embeddingRow: unknown) => isRecord(embeddingRow) ? embeddingRow.embedding : undefined) : null;
   if (!Array.isArray(vectors)) throw requestError(`embedding endpoint returned no vectors for ${texts.length} texts`);
   if (vectors.length !== texts.length) throw requestError(`embedding endpoint returned ${vectors.length} vectors for ${texts.length} texts`);
   if (!vectors.every(isVector)) throw invalidVectorError();
   const [first] = vectors;
-  if (first && !vectors.every(v => v.length > 0 && v.length === first.length)) throw invalidVectorError();
+  if (first && !vectors.every(vector => vector.length > 0 && vector.length === first.length)) throw invalidVectorError();
   return vectors;
 }
 

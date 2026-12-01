@@ -42,9 +42,9 @@ export const VERIFICATION_CONTROLLED_FIELDS: Record<'method' | 'result' | 'by_ty
 };
 
 export function allowedValues(schema: TaxonomySchema, key: string): readonly unknown[] {
-  const t = schema.taxonomy[key];
-  if (t === undefined || t === null) throw new Error(`allowedValues: no taxonomy list named ${key}`);
-  return Array.isArray(t) ? t : Object.keys(t);
+  const allowed = schema.taxonomy[key];
+  if (allowed === undefined || allowed === null) throw new Error(`allowedValues: no taxonomy list named ${key}`);
+  return Array.isArray(allowed) ? allowed : Object.keys(allowed);
 }
 
 export function isAllowedValue(schema: TaxonomySchema, key: string, value: unknown): boolean {
@@ -99,12 +99,12 @@ export function assertControlledValues(data: Fields, schema: TaxonomySchema): vo
     } else {
       vals = [data[field]];
     }
-    for (const v of vals) check(schema, field, key, v);
+    for (const fieldValue of vals) check(schema, field, key, fieldValue);
   }
-  for (const v of (data.verifications || [])) {
+  for (const verification of (data.verifications || [])) {
     for (const [field, key] of Object.entries(VERIFICATION_CONTROLLED_FIELDS)) {
-      if (v[field] === undefined || v[field] === null || v[field] === '') continue;
-      check(schema, `verification ${field}`, key, v[field]);
+      if (verification[field] === undefined || verification[field] === null || verification[field] === '') continue;
+      check(schema, `verification ${field}`, key, verification[field]);
     }
   }
 }

@@ -46,7 +46,7 @@ const QUOTE_NOTE_EXCERPT_MAX = 300;
 // The only differences a match ignores: white space, quote marks, dash forms and code marks. A lane
 // that read a raw Markdown file quotes `flag` with its backticks; the text stored for that file has
 // none (spec 52 stores Markdown as a reader sees it), and a rendered page has none either.
-const soft = (s: unknown) => String(s).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
+const soft = (text: unknown) => String(text).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
 // A quote may run over adjacent lines with no blank line between them, joined by one space, so a
 // sentence that a hard-wrapped file breaks over lines is found (issue 77). A hit is [first line, last line].
 // Each line is tried with only as many of the next lines as the quote needs.
@@ -64,7 +64,7 @@ const hitsIn = (lines: readonly string[], quote: string) => lines.flatMap((line:
   return [[startIndex + 1, endIndex + 1]];
 });
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
-const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((l: string) => l.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
+const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
 // Is each quote on one line of a source's text, or over adjacent lines with no blank line between
 // them (spec 53 point 3; issue 77)? A quote found adds one
@@ -125,7 +125,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   };
 
   const rows = entry.data.verifications || [];
-  const have = new Set(rows.filter((v: Verification) => v.method === 'quote-matched').map((v: Verification) => /^[0-9a-f]{8}/.exec(`${v.notes || ''}`)?.[0]));
+  const have = new Set(rows.filter((verification: Verification) => verification.method === 'quote-matched').map((verification: Verification) => /^[0-9a-f]{8}/.exec(`${verification.notes || ''}`)?.[0]));
   const added: Verification[] = [];
   const out: QuoteResult[] = [];
   const items: readonly unknown[] = quotes;
@@ -137,13 +137,13 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     let hits = stored ? hitsIn(softBody, quote) : [];
     let foundIn: 'body' | 'page' = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
     if (!hits.length && fetch) {
-      const p = await readPage(fetch);
-      if ('error' in p) reason = stored ? `${reason}; ${p.error}` : p.error;
-      else { hits = hitsIn(p.soft, quote); foundIn = 'page'; src = p.lines; reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page'; }
+      const fetchedPage = await readPage(fetch);
+      if ('error' in fetchedPage) reason = stored ? `${reason}; ${fetchedPage.error}` : fetchedPage.error;
+      else { hits = hitsIn(fetchedPage.soft, quote); foundIn = 'page'; src = fetchedPage.lines; reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page'; }
     }
     const first = hits[0];
     if (!first) { out.push({ ...base, found: false, reason }); continue; }
-    const lines = hits.map((h: [number, number]) => h[0]);
+    const lines = hits.map((hit: [number, number]) => hit[0]);
     const qh = sha256Hex(quote).slice(0, QUOTE_HASH_HEX_DIGITS);
     const rowAdded = !have.has(qh);
     if (rowAdded) {
@@ -157,7 +157,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   if (added.length) {
     entry.data.verifications = [...rows, ...added];
     // Only a quote found on the page as fetched now says the page still reads so.
-    if (added.some((r: Verification) => r.result === 'confirmed')) entry.data.updated = now;
+    if (added.some((addedRow: Verification) => addedRow.result === 'confirmed')) entry.data.updated = now;
     writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   }

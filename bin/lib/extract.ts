@@ -13,10 +13,10 @@ const HEX_ENTITY_PREFIX_LENGTH = 2;
 const UNICODE_CODE_POINT_MAX = 0x10ffff;
 const PRE_SPLIT_STRIDE = 2;
 
-const entities = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m: string, e: string) => {
-  if (!e.startsWith('#')) return ENT.get(e.toLowerCase()) ?? m;
-  const cp = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(HEX_ENTITY_PREFIX_LENGTH), HEX_RADIX) : parseInt(e.slice(1), DECIMAL_RADIX);
-  return cp > 0 && cp <= UNICODE_CODE_POINT_MAX ? String.fromCodePoint(cp) : m;
+const entities = (text: string) => text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match: string, entity: string) => {
+  if (!entity.startsWith('#')) return ENT.get(entity.toLowerCase()) ?? match;
+  const cp = entity.charAt(1).toLowerCase() === 'x' ? parseInt(entity.slice(HEX_ENTITY_PREFIX_LENGTH), HEX_RADIX) : parseInt(entity.slice(1), DECIMAL_RADIX);
+  return cp > 0 && cp <= UNICODE_CODE_POINT_MAX ? String.fromCodePoint(cp) : match;
 });
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
 const SPAN = /<!--|<(script|style|template|svg|noscript)\b/gi;
@@ -39,7 +39,7 @@ function dropSpans(html: string) {
 export function htmlToText(html: string): string {
   const visibleHtml = dropSpans(html);
   const fold = (part: string) => entities(part.replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<\/(?:td|th)\s*>/gi, ' ').replace(/<[^<>]*>/g, ''))
-    .split('\n').map((l: string) => l.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n');
+    .split('\n').map((line: string) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n');
   // Line breaks in HTML source mean nothing outside pre: fold them, so a paragraph is one line of text. A pre keeps
   // its lines and indentation. Past the last </pre> there is no pre to find, so that tail is not searched for one.
   const last = visibleHtml.toLowerCase().lastIndexOf('</pre');
@@ -53,12 +53,12 @@ export function htmlToText(html: string): string {
 // ponytail: fenced code is not exempt, so `**kwargs` in a code block loses its stars; parse fences if quotes of code start missing.
 export function mdToText(md: string): string {
   const kept: string[] = [];
-  return md.replace(/\\([^\w\s])/g, (_: string, c: string) => `\u0000${kept.push(c) - 1}\u0000`)
+  return md.replace(/\\([^\w\s])/g, (_: string, escapedCharacter: string) => `\u0000${kept.push(escapedCharacter) - 1}\u0000`)
     .replace(/!?\[([^[\]\n]*)\]\([^()\n]*\)/g, '$1')
     .replace(/`+/g, '').replace(/\*+(?=\S)|(?<=\S)\*+/g, '')
     .replace(/(?<![A-Za-z0-9])_+(?=\S)|(?<=\S)_+(?![A-Za-z0-9])/g, '')
     // An input placeholder with a valid index is indistinguishable from one made here.
-    .replace(/\u0000(\d+)\u0000/g, (m: string, i: string) => i.length > 1 && i.startsWith('0') ? m : kept[Number(i)] ?? m);
+    .replace(/\u0000(\d+)\u0000/g, (placeholder: string, i: string) => i.length > 1 && i.startsWith('0') ? placeholder : kept[Number(i)] ?? placeholder);
 }
 
 const MAX_UNZIPPED_MIB = 16;

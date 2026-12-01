@@ -33,7 +33,7 @@ type ExportMeta = {
 type ExportRecord = { input: unknown; output: string; meta: ExportMeta };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const int = (v: unknown, name: string): number => { const n = Number(v); if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`); return n; };
+const int = (flagValue: unknown, name: string): number => { const parsedSize = Number(flagValue); if (!Number.isInteger(parsedSize)) throw new Error(`--${name} must be an integer`); return parsedSize; };
 
 // Spec 33: one window per `chunk` characters stepping by `chunk - overlap`; a reader reassembles the
 // text by appending each later window from offset `overlap`. An empty text is one empty window.
@@ -77,12 +77,12 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
     }
     records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? textValue(data.summary) : ''), meta });
   }
-  records.sort((a: ExportRecord, b: ExportRecord) => a.meta.id.localeCompare(b.meta.id));
+  records.sort((left: ExportRecord, right: ExportRecord) => left.meta.id.localeCompare(right.meta.id));
   if (chunk === null) return records;
-  return records.flatMap((r: ExportRecord) => {
-    const ws = windows(r.output, chunk, overlap);
-    return ws.map((w: TextWindow, index: number) => ({ input: r.input, output: w.text, meta: { ...r.meta, chunk: { index, start: w.start, end: w.end, total: ws.length } } }));
+  return records.flatMap((record: ExportRecord) => {
+    const ws = windows(record.output, chunk, overlap);
+    return ws.map((window: TextWindow, index: number) => ({ input: record.input, output: window.text, meta: { ...record.meta, chunk: { index, start: window.start, end: window.end, total: ws.length } } }));
   });
 }
 
-export function toJsonl(records: readonly unknown[]): string { return records.map((r: unknown) => JSON.stringify(r)).join('\n') + (records.length ? '\n' : ''); }
+export function toJsonl(records: readonly unknown[]): string { return records.map((record: unknown) => JSON.stringify(record)).join('\n') + (records.length ? '\n' : ''); }

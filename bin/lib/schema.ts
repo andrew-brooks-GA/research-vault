@@ -144,7 +144,7 @@ function isTeachTaxonomy(value: unknown, file: string): value is TeachTaxonomy {
   return true;
 }
 
-function readSchema<T>(pluginRoot: string, file: string, check: (value: unknown, file: string) => value is T): T {
+function readSchema<Schema>(pluginRoot: string, file: string, check: (value: unknown, file: string) => value is Schema): Schema {
   const value = parseJson(readFileSync(join(pluginRoot, file), 'utf8'));
   if (check(value, file)) return value;
   throw new Error('readSchema: expected the check to accept or throw');
@@ -169,8 +169,8 @@ export function applyTaxonomyExtensions(taxonomy: TaxonomyInput, extensions: Tax
   // Spec 24: vault alias pairs after the built-ins; a built-in key cannot be redefined. One hop only.
   const extraAliases = extensions.topic_aliases;
   if (extraAliases) {
-    for (const k of Object.keys(extraAliases)) if (Object.hasOwn(taxonomy.topic_aliases || {}, k))
-      throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: taxonomy_extensions.topic_aliases.${k} redefines a built-in alias`);
+    for (const alias of Object.keys(extraAliases)) if (Object.hasOwn(taxonomy.topic_aliases || {}, alias))
+      throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: taxonomy_extensions.topic_aliases.${alias} redefines a built-in alias`);
     const aliases = { ...taxonomy.topic_aliases };
     for (const key of Reflect.ownKeys(extraAliases)) {
       if (!Object.prototype.propertyIsEnumerable.call(extraAliases, key)) continue;
@@ -201,8 +201,8 @@ export function loadSchema(pluginRoot: string, opts: LoadSchemaOptions = {}): Va
 }
 
 export function stageAllowedInFolder(schema: { taxonomy: { stage_by_folder: Record<string, { allowed: readonly unknown[] }> } }, folder: string, stage: unknown): boolean {
-  const e = schema.taxonomy.stage_by_folder[folder];
-  return !!e && e.allowed.includes(stage);
+  const rule = schema.taxonomy.stage_by_folder[folder];
+  return !!rule && rule.allowed.includes(stage);
 }
 
 export function fieldOrder(schema: { fields: Pick<FrontmatterFields, 'common' | 'by_type'> }, type: unknown): string[] {

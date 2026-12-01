@@ -11,32 +11,32 @@ const TRUST_RECORD_MODE = 0o600;
 
 type ConfigLocation = { platform: NodeJS.Platform; home: string; env: NodeJS.ProcessEnv };
 type OptionalHomeConfigLocation = Omit<ConfigLocation, 'home'> & { home: string | undefined };
-type LocationOptions = { [K in keyof ConfigLocation]?: ConfigLocation[K] | undefined };
+type LocationOptions = { [Key in keyof ConfigLocation]?: ConfigLocation[Key] | undefined };
 type AcknowledgeOptions = LocationOptions & { now?: unknown; identity?: string | undefined; bytes?: Buffer | undefined };
 type BindingRow = { path: string; sha256: string; date: string };
 
-function userConfigPath<T extends string | null>(
+function userConfigPath<UnderHome extends string | null>(
   { platform, env }: Omit<ConfigLocation, 'home'>,
-  fromHome: (p: typeof path.posix, ...parts: string[]) => T,
-): string | T {
-  const p = platform === 'win32' ? path.win32 : path.posix;
-  const dir = platform === 'win32' ? env.APPDATA || fromHome(p, 'AppData', 'Roaming')
-    : platform === 'darwin' ? fromHome(p, 'Library', 'Application Support')
-      : env.XDG_CONFIG_HOME || fromHome(p, '.config');
-  return dir === null ? dir : p.join(dir, 'research-vault', 'config.json');
+  fromHome: (platformPath: typeof path.posix, ...parts: string[]) => UnderHome,
+): string | UnderHome {
+  const platformPath = platform === 'win32' ? path.win32 : path.posix;
+  const dir = platform === 'win32' ? env.APPDATA || fromHome(platformPath, 'AppData', 'Roaming')
+    : platform === 'darwin' ? fromHome(platformPath, 'Library', 'Application Support')
+      : env.XDG_CONFIG_HOME || fromHome(platformPath, '.config');
+  return dir === null ? dir : platformPath.join(dir, 'research-vault', 'config.json');
 }
 
 export function configPath({ home, ...location }: ConfigLocation): string {
-  return userConfigPath(location, (p, ...parts) => p.join(home, ...parts));
+  return userConfigPath(location, (platformPath, ...parts) => platformPath.join(home, ...parts));
 }
 
 export function configPathIfAvailable({ home, ...location }: OptionalHomeConfigLocation): string | null {
-  return userConfigPath(location, (p, ...parts) => home === undefined ? null : p.join(home, ...parts));
+  return userConfigPath(location, (platformPath, ...parts) => home === undefined ? null : platformPath.join(home, ...parts));
 }
 
 export function trustedBindingsPath({ platform = process.platform, home = homedir(), env = process.env }: LocationOptions = {}): string {
-  const p = platform === 'win32' ? path.win32 : path.posix;
-  return p.join(p.dirname(configPath({ platform, home, env })), 'trusted-bindings.json');
+  const platformPath = platform === 'win32' ? path.win32 : path.posix;
+  return platformPath.join(platformPath.dirname(configPath({ platform, home, env })), 'trusted-bindings.json');
 }
 
 function readRecord(options: LocationOptions): BindingRow[] {

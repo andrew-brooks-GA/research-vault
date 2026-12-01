@@ -11,7 +11,7 @@ export function slugify(title: unknown, { hashEmpty = true }: { hashEmpty?: bool
   const words = String(title).toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/[\s-]+/).filter(Boolean)
-    .filter((w: string) => !STOPWORDS.has(w));
+    .filter((word: string) => !STOPWORDS.has(word));
   const slug = words.slice(0, SLUG_WORDS_MAX).join('-');
   // R-57: a title with no ASCII word left (Japanese, all stopwords) gets `t-` and a hash of the title, so ids stay distinct.
   return slug || !hashEmpty ? slug : `t-${sha256Hex(String(title)).slice(0, EMPTY_SLUG_HASH_DIGITS)}`;
@@ -36,13 +36,13 @@ export function entryIdOrNull(id: unknown): EntryId | null {
 }
 
 export function normalizeUrl(url: ConstructorParameters<typeof URL>[0]): string {
-  const u = new URL(url);
-  u.protocol = u.protocol.toLowerCase();
-  u.hostname = u.hostname.toLowerCase();
-  for (const k of [...u.searchParams.keys()]) if (TRACKING.has(k.toLowerCase())) u.searchParams.delete(k);
-  let s = u.toString();
-  s = s.replace(/\?$/, '').replace(/\/$/, '');
-  return s;
+  const parsedUrl = new URL(url);
+  parsedUrl.protocol = parsedUrl.protocol.toLowerCase();
+  parsedUrl.hostname = parsedUrl.hostname.toLowerCase();
+  for (const key of [...parsedUrl.searchParams.keys()]) if (TRACKING.has(key.toLowerCase())) parsedUrl.searchParams.delete(key);
+  let normalized = parsedUrl.toString();
+  normalized = normalized.replace(/\?$/, '').replace(/\/$/, '');
+  return normalized;
 }
 
 // A hand-authored source_url can be un-parsable; keep the raw value rather than throw
@@ -53,4 +53,4 @@ export function normalizeUrlSafe(url: unknown): unknown {
 }
 
 // A subject version for comparison: absent and empty are the same, anything else is its string.
-export const verKey = (v: unknown): string | null => (v == null || v === '') ? null : String(v);
+export const verKey = (version: unknown): string | null => (version == null || version === '') ? null : String(version);

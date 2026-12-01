@@ -36,14 +36,14 @@ const TABLES: Record<string, OptionNames> = {
   trust: ['', 'revoke show yes'],
   verify: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'],
 };
-const words = (s: string): string[] => s.split(' ').filter(Boolean);
+const words = (optionList: string): string[] => optionList.split(' ').filter(Boolean);
 const options = ([strings, booleans]: OptionNames): Record<string, Option> => Object.fromEntries([
-  ...words(`${strings} vault`).map((n: string): [string, Option] => [n, { type: 'string' }]),
-  ...words(`${booleans} help`).map((n: string): [string, Option] => [n, { type: 'boolean' }]),
+  ...words(`${strings} vault`).map((flag: string): [string, Option] => [flag, { type: 'string' }]),
+  ...words(`${booleans} help`).map((flag: string): [string, Option] => [flag, { type: 'boolean' }]),
 ]);
 // The flags that take a value under some command: before the command, one of them takes the next word as its value.
 const VALUED = new Set(Object.values(TABLES).flatMap(([strings]: OptionNames) => words(strings)).concat('vault'));
-export const csvList = (s: unknown): string[] => String(s ?? '').split(',').map((t: string) => t.trim()).filter(Boolean);
+export const csvList = (input: unknown): string[] => String(input ?? '').split(',').map((token: string) => token.trim()).filter(Boolean);
 
 export function textFlag(args: Record<string, unknown>, name: string): string | undefined {
   const value = args[name];
@@ -77,15 +77,15 @@ export function parseArgs(argv: readonly string[], at: number = commandAt(argv))
   if (flags === undefined) throw new Error(`no options table for ${cmd}`);
   const table = options(flags);
   const rest = argv.toSpliced(at, 1);
-  const back = (v: string): string | undefined => {
-    if (!/^\0\d+$/.test(v)) return v;
-    const key = v.slice(1);
+  const back = (parsedValue: string): string | undefined => {
+    if (!/^\0\d+$/.test(parsedValue)) return parsedValue;
+    const key = parsedValue.slice(1);
     const i = Number(key);
     return String(i) === key ? rest[i] : undefined;
   };
   const out: ParsedArgs = { _: [cmd] };
   let err: string | undefined;
-  const args = rest.map((w: string, i: number) => (/^-[^-]/.test(w) ? `\0${i}` : w));
+  const args = rest.map((word: string, i: number) => (/^-[^-]/.test(word) ? `\0${i}` : word));
   for (const token of parseTokens({ args, options: table, strict: false, allowPositionals: true, tokens: true }).tokens) {
     if (token.kind === 'positional') out._.push(back(token.value));
     else if (token.kind !== 'option') continue; // the option terminator

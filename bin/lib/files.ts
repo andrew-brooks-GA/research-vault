@@ -8,7 +8,7 @@ export const SKIP_DIRS: Set<string> = new Set(['.git', 'node_modules', '.idea', 
 // Expand patterns to sorted absolute file paths under cwd, pruning SKIP_DIRS.
 // exclude receives a path string or a Dirent depending on Node version; basename covers both.
 export function expandFiles(patterns: readonly string[], cwd: string): string[] {
-  return globSync(patterns, { cwd, exclude: (e: string | Dirent): boolean => SKIP_DIRS.has(basename(typeof e === 'string' ? e : e.name)) })
+  return globSync(patterns, { cwd, exclude: (candidate: string | Dirent): boolean => SKIP_DIRS.has(basename(typeof candidate === 'string' ? candidate : candidate.name)) })
     .map((rel: string): string => resolve(cwd, rel)) // globSync returns absolute paths for an absolute pattern
     .filter((abs: string): boolean => statSync(abs).isFile())
     .sort();

@@ -41,7 +41,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FILL_MAX_BYTES: number = 300000;
 export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
 const FILE_TYPES = /\.(html?|txt|md)$/i;
-const isFill = (v: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${v.notes || ''}`);
+const isFill = (row: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${row.notes || ''}`);
 
 // The hash an entry carried before the fill that `row` records; a saved-file fill never touched it.
 function hashBefore(data: ShapedFields, row: Readonly<Record<string, unknown>>) {
@@ -64,7 +64,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   if (entry.data.status !== 'active') return refused('not active');
   const now = opts.now || isoDay(clock);
   const rows = entry.data.verifications || [];
-  const lastFill = rows.findLast(v => isFill(v) || (typeof v.notes === 'string' && v.notes.startsWith('discarded:')));
+  const lastFill = rows.findLast(verification => isFill(verification) || (typeof verification.notes === 'string' && verification.notes.startsWith('discarded:')));
   const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
   const write = (body: string, added: ReturnType<typeof row>) => {
     entry.data.verifications = [...rows, added];
@@ -98,7 +98,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
     if (!FILE_TYPES.test(contentFile)) return refused('--content-file takes a .html, .htm, .txt or .md file');
     const bytes = readFileSync(contentFile);
     text = extractText(bytes, contentFile);
-    added = (n: number) => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${n} bytes of text`);
+    added = (byteCount: number) => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${byteCount} bytes of text`);
   } else {
     if (sourceUrl === undefined) return refused('no fetchable source_url');
     let parsedUrl;
@@ -127,7 +127,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
     }
     text = extractText(response.body, new URL(read).pathname);
     const was = entry.data.content_hash || 'none';
-    added = (n: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${n} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
+    added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
   }
   text = (text ?? '').trim();
   if (text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };

@@ -18,13 +18,13 @@ type TraversalResult = { nodes: TraversalNode[]; edges: Edge[]; parents: Record<
 //      parents: { [id]: predecessor } — deterministic because candidate edges are scanned in
 //      manifest order (sorted by from, rel, to) }
 export function traverse(manifest: Manifest, startId: string, { depth = 1, direction = 'both', rels = null }: TraverseOptions = {}): TraversalResult {
-  const rows = new Set(manifest.entries.map((e: Entry) => e.id));
-  const edges = rels ? manifest.edges.filter((e: Edge) => rels.includes(e.rel)) : manifest.edges;
+  const rows = new Set(manifest.entries.map((entry: Entry) => entry.id));
+  const edges = rels ? manifest.edges.filter((edge: Edge) => rels.includes(edge.rel)) : manifest.edges;
   const incident = new Map<string, Edge[]>();
-  for (const e of edges) for (const id of new Set([e.from, e.to])) {
+  for (const edge of edges) for (const id of new Set([edge.from, edge.to])) {
     let bucket = incident.get(id);
     if (bucket === undefined) incident.set(id, bucket = []);
-    bucket.push(e);
+    bucket.push(edge);
   }
   const distance = new Map([[startId, 0]]);
   const parents: Record<string, string> = {}; Object.setPrototypeOf(parents, null); // keyed by ids from entries (S-13)
@@ -33,8 +33,8 @@ export function traverse(manifest: Manifest, startId: string, { depth = 1, direc
     const next = [];
     for (const cur of frontier) {
       if (!rows.has(cur)) continue; // dangling id: a node, never expanded
-      for (const e of incident.get(cur) ?? []) {
-        const nb = e.from === cur && direction !== 'in' ? e.to : e.to === cur && direction !== 'out' ? e.from : null;
+      for (const edge of incident.get(cur) ?? []) {
+        const nb = edge.from === cur && direction !== 'in' ? edge.to : edge.to === cur && direction !== 'out' ? edge.from : null;
         if (nb === null || distance.has(nb)) continue;
         distance.set(nb, hop); parents[nb] = cur; next.push(nb);
       }
@@ -42,6 +42,6 @@ export function traverse(manifest: Manifest, startId: string, { depth = 1, direc
     frontier = next;
   }
   const nodes = [...distance].map<TraversalNode>(([id, dist]: [string, number]) => rows.has(id) ? { id, distance: dist } : { id, distance: dist, missing: true })
-    .sort((a: TraversalNode, b: TraversalNode) => a.distance - b.distance || a.id.localeCompare(b.id));
-  return { nodes, edges: edges.filter((e: Edge) => distance.has(e.from) && distance.has(e.to)), parents };
+    .sort((left: TraversalNode, right: TraversalNode) => left.distance - right.distance || left.id.localeCompare(right.id));
+  return { nodes, edges: edges.filter((edge: Edge) => distance.has(edge.from) && distance.has(edge.to)), parents };
 }

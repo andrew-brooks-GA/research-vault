@@ -56,7 +56,7 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
   const out = resolve(dir);
   if (mayBeInside(vaultPath, out)) throw new Error('--packet: the directory must be outside the vault');
   if (existsSync(out) && readdirSync(out).length) throw new Error(`--packet: ${dir} is not empty`);
-  const want = new Set(entries.map((e: { id: string }) => e.id));
+  const want = new Set(entries.map((requested: { id: string }) => requested.id));
   const plan: PacketItem[] = [];
   for (const abs of walkEntries(vaultPath)) {
     const entry = readEntry(abs);
@@ -66,19 +66,19 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     if (!hasTypeFolder(type)) throw new Error(`no packet: ${entry.id} has type ${screenText(entry.data.type)}, which is no entry type`);
     const item: PacketItem = { abs, e: entry, typeFolder: TYPE_FOLDER[type], lines: null };
     if (entry.data.type === 'source') {
-      const rows = (entry.data.verifications || []).filter((v: Record<string, unknown>) => v.method === 'quote-matched').map((v: Record<string, unknown>) => LINE_ROW.exec(`${v.notes || ''}`)).filter((m: RegExpExecArray | null) => m !== null);
+      const rows = (entry.data.verifications || []).filter((verification: Record<string, unknown>) => verification.method === 'quote-matched').map((verification: Record<string, unknown>) => LINE_ROW.exec(`${verification.notes || ''}`)).filter((match: RegExpExecArray | null) => match !== null);
       const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
-      const other = rows.find((m: RegExpExecArray) => m[QUOTE_RUN_KEY_GROUP] !== runKey || m[QUOTE_BODY_HASH_GROUP] !== bodyHash);
+      const other = rows.find((match: RegExpExecArray) => match[QUOTE_RUN_KEY_GROUP] !== runKey || match[QUOTE_BODY_HASH_GROUP] !== bodyHash);
       if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other[QUOTE_RUN_KEY_GROUP] !== runKey ? `of ${other[QUOTE_RUN_KEY_GROUP] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
-      if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map((m: RegExpExecArray) => {
-        const line = m[1];
+      if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map((match: RegExpExecArray) => {
+        const line = match[1];
         if (line === undefined) throw new Error('buildPacket: expected a quote line capture');
         return Number(line);
       });
     }
     plan.push(item);
   }
-  if (!plan.some((p: PacketItem) => p.lines)) throw new Error(`no packet: no listed source holds a quote row of ${runKey} on a text over ${PACKET_SMALL_BYTES} bytes, so there is nothing to cut`);
+  if (!plan.some((plannedEntry: PacketItem) => plannedEntry.lines)) throw new Error(`no packet: no listed source holds a quote row of ${runKey} on a text over ${PACKET_SMALL_BYTES} bytes, so there is nothing to cut`);
   const schema = loadSchema(pluginRoot, { vaultPath });
   let excerpted = 0;
   const created: { path: string; remove: Remove; stat: BigIntStats }[] = [];
@@ -100,15 +100,15 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
       }
       const body = entry.body.split('\n');
       const keep = new Set<number>();
-      for (const at of lines) for (let k = Math.max(1, at - AROUND); k <= Math.min(body.length, at + AROUND); k++) keep.add(k);
+      for (const at of lines) for (let nearbyLine = Math.max(1, at - AROUND); nearbyLine <= Math.min(body.length, at + AROUND); nearbyLine++) keep.add(nearbyLine);
       const cut = [`# ${screenText(textValue(entry.data.title))}`, '', `Excerpt of the stored page text: the lines within ${AROUND} of a quote this run checked, each with its line number in the stored body. The rest is left out, so this excerpt cannot show that the page lacks something.`, ''];
       let last = 0;
-      for (const k of [...keep].sort((a: number, b: number) => a - b)) {
-        if (last && k > last + 1) cut.push('[...]');
-        const row = body[k - 1];
+      for (const lineNumber of [...keep].sort((left: number, right: number) => left - right)) {
+        if (last && lineNumber > last + 1) cut.push('[...]');
+        const row = body[lineNumber - 1];
         if (row === undefined) throw new Error('buildPacket: expected a stored body line');
-        cut.push(`L${k}: ${row}`);
-        last = k;
+        cut.push(`L${lineNumber}: ${row}`);
+        last = lineNumber;
       }
       writeEntry(to, entry.data, cut.join('\n') + '\n', fieldOrder(schema, 'source'), out, { exclusive: true });
       remember(to, unlinkSync);

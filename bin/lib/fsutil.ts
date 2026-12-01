@@ -19,7 +19,7 @@ type EntryData = Parameters<typeof serializeFrontmatter>[0];
 type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: number };
 
 export const TYPE_FOLDER: Record<'source' | 'note' | 'synthesis' | 'snippet' | 'experiment' | 'question', string> = { source:'sources', note:'notes', synthesis:'synthesis', snippet:'snippets', experiment:'experiments', question:'questions' };
-export const FOLDER_TYPE: Record<string, string> = Object.fromEntries(Object.entries(TYPE_FOLDER).map(([t, f]: [string, string]) => [f, t]));
+export const FOLDER_TYPE: Record<string, string> = Object.fromEntries(Object.entries(TYPE_FOLDER).map(([type, folder]: [string, string]) => [folder, type]));
 export const ENTRY_FOLDERS: string[] = Object.values(TYPE_FOLDER);
 
 export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLink?: (path: string) => void } = {}): string[] {
@@ -33,7 +33,7 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
       continue;
     }
     const entries = readdirSync(dir, { withFileTypes: true });
-    entries.sort((a: Dirent, b: Dirent) => a.name < b.name ? -1 : Number(a.name > b.name));
+    entries.sort((left: Dirent, right: Dirent) => left.name < right.name ? -1 : Number(left.name > right.name));
     for (const entry of entries) {
       if (!entry.name.endsWith('.md') || entry.name === 'INDEX.md') continue;
       const abs = join(dir, entry.name);
@@ -81,7 +81,7 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
 // and the parser's non-enumerable RAW metadata do not. Dates are strings, not Date objects.
 function firstDifference(want: unknown, got: unknown, field: string = ''): string | null {
   if (want === got) return null;
-  const isIndexable = (v: unknown): v is Readonly<Record<string, unknown>> => v !== null && typeof v === 'object';
+  const isIndexable = (value: unknown): value is Readonly<Record<string, unknown>> => value !== null && typeof value === 'object';
   if (!isIndexable(want) || !isIndexable(got) ||
       Array.isArray(want) !== Array.isArray(got)) return field;
   for (const key of new Set([...Object.keys(want), ...Object.keys(got)])) {
@@ -134,9 +134,9 @@ export function writeAtomic(path: string, text: string, { exclusive = false, vau
     assertInsideVault(vaultPath, path);
     if (exclusive) {
       try { linkSync(tmp, path); }
-      catch (e) {
-        const code = errorCode(e);
-        if (code === undefined || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(code)) throw e;
+      catch (caught) {
+        const code = errorCode(caught);
+        if (code === undefined || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(code)) throw caught;
         // Without hard links, content is not published atomically.
         // A failed copy cannot prove destination ownership; leave any destination it leaves.
         copyFileSync(tmp, path, constants.COPYFILE_EXCL);

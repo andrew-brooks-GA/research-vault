@@ -124,10 +124,10 @@ export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCod
     let next = lines[nextIndex];
     while (next !== undefined && (isBlank(next) || isComment(lang, next))) next = lines[++nextIndex];
     const symbol = next === undefined ? null : symbolOf(lang, next);
-    for (const m of links) {
-      const id = m[1];
+    for (const match of links) {
+      const id = match[1];
       if (id === undefined) throw new Error('extractCodeLinks: expected a link id');
-      out.push({ line: commentIndex + 1, id, key: m[PIN_KEY_GROUP] ?? null, version: m[PIN_VERSION_GROUP]?.replace(/[.,;:)]+$/, '') ?? null,
+      out.push({ line: commentIndex + 1, id, key: match[PIN_KEY_GROUP] ?? null, version: match[PIN_VERSION_GROUP]?.replace(/[.,;:)]+$/, '') ?? null,
         ...(symbol !== null ? { symbol, declLine: nextIndex + 1 } : { symbol, declLine: null }) });
     }
   });
@@ -159,7 +159,7 @@ function blockStart(lines: readonly string[], lang: CodeLanguage, declLine: numb
 export function unitRange(text: string, lang: CodeLanguage, declLine: number): UnitRange {
   const lines = text.split('\n');
   const start = blockStart(lines, lang, declLine);
-  const next = lines.findIndex((l: string, i: number) => i + 1 > declLine && symbolOf(lang, l) !== null) + 1;
+  const next = lines.findIndex((line: string, i: number) => i + 1 > declLine && symbolOf(lang, line) !== null) + 1;
   let end = next ? blockStart(lines, lang, next) - 1 : lines.length;
   while (end > declLine) {
     const line = lines[end - 1];
@@ -183,7 +183,7 @@ export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
   const taken = new Set<string>();
   for (const link of extractCodeLinks(text, lang)) {
     if (!link.symbol) continue;
-    const hit = units.find((u: CodeUnit) => u.declLine === link.declLine);
+    const hit = units.find((existingUnit: CodeUnit) => existingUnit.declLine === link.declLine);
     if (hit) { hit.links.push(link); continue; }
     let unit = `sym:${link.symbol}`;
     while (taken.has(unit)) unit += '#';
@@ -194,7 +194,7 @@ export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
 }
 
 export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string, string> {
-  return Object.fromEntries(codeUnits(text, lang).map((u: CodeUnit): [string, string] => [u.unit, sha256Hex(unitText(text, lang, u.declLine))]));
+  return Object.fromEntries(codeUnits(text, lang).map((codeUnit: CodeUnit): [string, string] => [codeUnit.unit, sha256Hex(unitText(text, lang, codeUnit.declLine))]));
 }
 
 // The declared version per key of code.versions: the first capture group of the first match of
@@ -207,9 +207,9 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
     if (!isInside(repoRoot, path)) throw new Error(`versions.${key}: ${file} resolves outside the repository`);
     let text;
     try { text = readFileSync(path, 'utf8'); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
-    const m = pattern.exec(text);
-    if (!m) throw new Error(`versions.${key}: pattern matched nothing in ${file}`);
-    out[key] = m[1];
+    const match = pattern.exec(text);
+    if (!match) throw new Error(`versions.${key}: pattern matched nothing in ${file}`);
+    out[key] = match[1];
   }
   return out;
 }
@@ -219,7 +219,7 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
 // `no key <key> in code.versions`. A pin selects the version rule over the time rule, except for
 // a volatile entry, which is always stale.
 export function checkCodeLinks(links: readonly CodeLink[], entries: readonly CodeLinkEntry[], schema: CodeLinkSchema, versions: Readonly<Versions>, now: string | number | Date): CodeLinkRow[] {
-  const byId = new Map(entries.map((e: CodeLinkEntry): [string, CodeLinkEntry] => [e.id, e]));
+  const byId = new Map(entries.map((indexedEntry: CodeLinkEntry): [string, CodeLinkEntry] => [indexedEntry.id, indexedEntry]));
   return links.map((link: CodeLink): CodeLinkRow => {
     const row: CodeLinkRowFields = { type: 'id', value: link.id, symbol: link.symbol, line: link.line, key: link.key, version: link.version };
     const entry = byId.get(link.id);
@@ -243,7 +243,7 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
 // The worst status among rows, as printed on a unit line: `stale (<reason>)`, `uncovered` or `ok`.
 export function worstStatus(rows: readonly CodeLinkStatus[]): string {
   const rank = { stale: 2, uncovered: 1, unattached: 1, ok: 0 };
-  const w = rows.reduce((a: CodeLinkStatus, r: CodeLinkStatus) => (rank[r.status] > rank[a.status] ? r : a), rows[0] ?? { status: 'ok' });
-  return w.reason ? `${w.status} (${w.reason})` : w.status;
+  const worst = rows.reduce((worstSoFar: CodeLinkStatus, row: CodeLinkStatus) => (rank[row.status] > rank[worstSoFar.status] ? row : worstSoFar), rows[0] ?? { status: 'ok' });
+  return worst.reason ? `${worst.status} (${worst.reason})` : worst.status;
 }
 

@@ -78,12 +78,12 @@ export const CONFIRMING_RESULTS: readonly unknown[] = ['confirmed', 'changed-tri
 // Rows that are not an independent check of a source: the capture-time seed, and a quote found on
 // its page by a program (spec 53 point 4: the words are on the page and no more).
 const UNCHECKED_METHODS: readonly unknown[] = ['captured', 'quote-matched'];
-export const isUnverifiedSource = (data: { type?: unknown; verifications?: ShapedFields['verifications'] }): boolean => data.type === 'source' && !(data.verifications || []).some((v: Readonly<Record<string, unknown>>) => v.method && !UNCHECKED_METHODS.includes(v.method));
+export const isUnverifiedSource = (data: { type?: unknown; verifications?: ShapedFields['verifications'] }): boolean => data.type === 'source' && !(data.verifications || []).some((verification: Readonly<Record<string, unknown>>) => verification.method && !UNCHECKED_METHODS.includes(verification.method));
 
 export function lastVerified(verifications?: ShapedFields['verifications'] | null): unknown {
   return (verifications || [])
-    .filter((v: Readonly<Record<string, unknown>>) => CONFIRMING_RESULTS.includes(v.result))
-    .map((v: Readonly<Record<string, unknown>>) => v.date).sort().pop() || null;
+    .filter((verification: Readonly<Record<string, unknown>>) => CONFIRMING_RESULTS.includes(verification.result))
+    .map((verification: Readonly<Record<string, unknown>>) => verification.date).sort().pop() || null;
 }
 
 export function buildManifest(vaultPath: string, now: unknown = new Date()): Manifest {
@@ -120,27 +120,27 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
       edges.push({ from: id, rel, to });
     }
   }
-  entries.sort((a: ManifestEntry, b: ManifestEntry) => a.id.localeCompare(b.id));
-  edges.sort((a: ManifestEdge, b: ManifestEdge) => a.from.localeCompare(b.from) || a.rel.localeCompare(b.rel) || a.to.localeCompare(b.to));
+  entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => leftEntry.id.localeCompare(rightEntry.id));
+  edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => leftEdge.from.localeCompare(rightEdge.from) || leftEdge.rel.localeCompare(rightEdge.rel) || leftEdge.to.localeCompare(rightEdge.to));
   // Keyed by references from entries, so a Map: `constructor` or `__proto__` is an id like any other (S-13).
   const backlinks = new Map<string, Set<string>>();
-  for (const e of edges) if (BACKLINK_FIELDS.includes(e.rel)) {
-    let from = backlinks.get(e.to);
+  for (const edge of edges) if (BACKLINK_FIELDS.includes(edge.rel)) {
+    let from = backlinks.get(edge.to);
     if (!from) {
       from = new Set<string>();
-      backlinks.set(e.to, from);
+      backlinks.set(edge.to, from);
     }
-    from.add(e.from);
+    from.add(edge.from);
   }
   // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
-  const sortedBacklinks = Object.fromEntries([...backlinks].sort(([a]: [string, Set<string>], [b]: [string, Set<string>]) => a < b ? -1 : Number(a > b)).map(([k, from]: [string, Set<string>]): [string, string[]] => [k, [...from].sort()]));
+  const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => leftTarget < rightTarget ? -1 : Number(leftTarget > rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
   return { generated: isoDay(now), entries, edges, backlinks: sortedBacklinks };
 }
 
 // Edges whose `to` names no entry: what lint reports as DANGLING_REF, for the command that writes.
 export function danglingEdges(manifest: ManifestEntries & { edges: readonly ManifestEdge[] }): ManifestEdge[] {
-  const ids = new Set(manifest.entries.map((e: { id: string }) => e.id));
-  return manifest.edges.filter((e: ManifestEdge) => !ids.has(e.to));
+  const ids = new Set(manifest.entries.map((entry: { id: string }) => entry.id));
+  return manifest.edges.filter((edge: ManifestEdge) => !ids.has(edge.to));
 }
 
 const hasTypeFolder = (type: string): type is keyof typeof TYPE_FOLDER => Object.hasOwn(TYPE_FOLDER, type);
@@ -154,17 +154,17 @@ function refuseShrink(vaultPath: string, path: string, manifest: ManifestEntries
   if (!isRecord(prev)) return;
   const entries = prev.entries ?? [];
   if (!Array.isArray(entries)) return;
-  const ids = new Set(manifest.entries.map((e: { id: string }) => e.id));
+  const ids = new Set(manifest.entries.map((currentEntry: { id: string }) => currentEntry.id));
   const kept = [];
-  for (const e of entries) {
-    if (!isRecord(e) || typeof e.id !== 'string' || typeof e.type !== 'string') continue;
-    const folder = hasTypeFolder(e.type) ? TYPE_FOLDER[e.type] : null;
-    if (ids.has(e.id) || !folder) continue;
+  for (const previousEntry of entries) {
+    if (!isRecord(previousEntry) || typeof previousEntry.id !== 'string' || typeof previousEntry.type !== 'string') continue;
+    const folder = hasTypeFolder(previousEntry.type) ? TYPE_FOLDER[previousEntry.type] : null;
+    if (ids.has(previousEntry.id) || !folder) continue;
     const dir = join(vaultPath, folder);
-    const entry = join(dir, `${e.id}.md`);
+    const entry = join(dir, `${previousEntry.id}.md`);
     if (compareContainment(vaultPath, dir) === false || compareContainment(vaultPath, entry) === false) continue;
-    if (!existsSync(dir)) kept.push(`${e.id}: ${folder}/ is missing`);
-    else if (existsSync(entry)) kept.push(`${e.id}: ${folder}/${e.id}.md still exists`);
+    if (!existsSync(dir)) kept.push(`${previousEntry.id}: ${folder}/ is missing`);
+    else if (existsSync(entry)) kept.push(`${previousEntry.id}: ${folder}/${previousEntry.id}.md still exists`);
   }
   if (kept.length) throw new Error(`manifest not written: it would drop ${kept.length} listed ${kept.length === 1 ? 'entry that is' : 'entries that are'} not gone (${kept[0]}); remove ${path} to accept the shrink`);
 }
@@ -195,22 +195,22 @@ const joinText = (list: readonly unknown[]): string => {
 // The in-memory filters (type, domain, series, topic through the aliases, text over title, topics and
 // summary) over manifest rows; shared with `teach path candidates`, which runs them over one manifest.
 export function matchRows<Row extends MatchRow>(rows: Row[], filters: Query, aliases: Readonly<Record<string, unknown>> = {}): Row[] {
-  const expand = (t: unknown): unknown => {
-    const key = String(t);
-    return Object.hasOwn(aliases, key) ? aliases[key] : t; // S-13: a topic is not an Object.prototype member
+  const expand = (topic: unknown): unknown => {
+    const key = String(topic);
+    return Object.hasOwn(aliases, key) ? aliases[key] : topic; // S-13: a topic is not an Object.prototype member
   };
-  if (filters.type) rows = rows.filter((e: Row) => e.type === filters.type);
-  if (filters.domain) rows = rows.filter((e: Row) => e.domain.includes(filters.domain));
-  if (filters.series) rows = rows.filter((e: Row) => e.series === filters.series);
-  if (filters.topic) { const want = expand(filters.topic); rows = rows.filter((e: Row) => e.topics.map(expand).includes(want)); }
+  if (filters.type) rows = rows.filter((row: Row) => row.type === filters.type);
+  if (filters.domain) rows = rows.filter((row: Row) => row.domain.includes(filters.domain));
+  if (filters.series) rows = rows.filter((row: Row) => row.series === filters.series);
+  if (filters.topic) { const want = expand(filters.topic); rows = rows.filter((row: Row) => row.topics.map(expand).includes(want)); }
   if (filters.text) {
-    const t = filters.text.toLowerCase();
-    rows = rows.filter((e: Row) => {
-      const title = e.title ?? '';
+    const query = filters.text.toLowerCase();
+    rows = rows.filter((row: Row) => {
+      const title = row.title ?? '';
       const titleText = typeof title === 'symbol' ? String(title) : textValue(title);
-      if (titleText.toLowerCase().includes(t)) return true;
-      const topics = joinText(e.topics);
-      return topics.toLowerCase().includes(t) || String(e.summary ?? '').toLowerCase().includes(t);
+      if (titleText.toLowerCase().includes(query)) return true;
+      const topics = joinText(row.topics);
+      return topics.toLowerCase().includes(query) || String(row.summary ?? '').toLowerCase().includes(query);
     });
   }
   return rows;

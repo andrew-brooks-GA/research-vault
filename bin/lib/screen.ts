@@ -31,9 +31,9 @@ function isScreenedLine(text: string): text is ScreenedLine {
 
 // Cuts by code points and ends a cut value with `\u2026`.
 export function screenText(value: unknown, max: number = SCREEN_MAX): ScreenedLine {
-  const s = (typeof value === 'symbol' ? String(value) : textValue(value)).toWellFormed().replace(BREAK_RE, ' ').replace(HIDDEN_RE, '').replace(/ {2,}/g, ' ').trim();
-  const chars = [...s];
-  const result = chars.length > max ? chars.slice(0, max - 1).join('').trimEnd() + '\u2026' : s;
+  const cleaned = (typeof value === 'symbol' ? String(value) : textValue(value)).toWellFormed().replace(BREAK_RE, ' ').replace(HIDDEN_RE, '').replace(/ {2,}/g, ' ').trim();
+  const chars = [...cleaned];
+  const result = chars.length > max ? chars.slice(0, max - 1).join('').trimEnd() + '\u2026' : cleaned;
   if (!isScreenedLine(result)) throw new Error('screenText: expected a screened line');
   return result;
 }

@@ -18,10 +18,10 @@ export const RAW: unique symbol = Symbol('frontmatterRaw');
 type Scalar = string | number | boolean | Scalar[];
 type ScalarMap = Record<string, Scalar>;
 type ParsedValue = Scalar | ScalarMap | (Scalar | ScalarMap)[];
-type RawFrontmatter<T> = Record<string, { lines: string[]; value: T }>;
-type FrontmatterData<T> = {
-  [key: string]: T;
-  readonly [RAW]?: RawFrontmatter<T>;
+type RawFrontmatter<Value> = Record<string, { lines: string[]; value: Value }>;
+type FrontmatterData<Value> = {
+  [key: string]: Value;
+  readonly [RAW]?: RawFrontmatter<Value>;
 };
 
 // Drop a trailing YAML comment: `#` preceded by whitespace (or at the start), outside quotes.
@@ -70,9 +70,9 @@ function parseScalar(raw: string): Scalar {
   if (scalarText === '') return '';
   if (scalarText === '[]') return [];
   if (scalarText.startsWith('[') && scalarText.endsWith(']')) {
-    return splitFlow(scalarText.slice(1, -1)).filter((x: string) => stripComment(x.trim()) !== '').map((x: string) => parseScalar(x));
+    return splitFlow(scalarText.slice(1, -1)).filter((token: string) => stripComment(token.trim()) !== '').map((scalarToken: string) => parseScalar(scalarToken));
   }
-  if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith('"') && scalarText.endsWith('"')) return scalarText.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, c: string) => c === 'n' ? '\n' : c === 'r' ? '\r' : c);
+  if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith('"') && scalarText.endsWith('"')) return scalarText.slice(1, -1).replace(/\\(["\\nr])/g, (_: string, escaped: string) => escaped === 'n' ? '\n' : escaped === 'r' ? '\r' : escaped);
   if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith("'") && scalarText.endsWith("'")) return scalarText.slice(1, -1).replace(/''/g, "'");
   if (scalarText === 'true') return true;
   if (scalarText === 'false') return false;
@@ -98,12 +98,12 @@ function parseBlockScalar(lines: string[], headerIndex: number, header: RegExpEx
   let lineIndex = headerIndex + 1;
   let indent = explicit ? Number(explicit) : null;
   for (let line; (line = lines[lineIndex]) !== undefined; lineIndex++) {
-    const l = line.replace(/\r$/, '');
-    if (l.trim() === '') { body.push(''); continue; }
-    const lead = l.length - l.trimStart().length;
+    const normalizedLine = line.replace(/\r$/, '');
+    if (normalizedLine.trim() === '') { body.push(''); continue; }
+    const lead = normalizedLine.length - normalizedLine.trimStart().length;
     if (indent === null) indent = lead;
     if (indent === 0 || lead < indent) break;
-    body.push(l.slice(indent));
+    body.push(normalizedLine.slice(indent));
   }
   let trailing = 0;
   while (body.length && body[body.length - 1] === '') { body.pop(); trailing++; }
@@ -114,13 +114,13 @@ function parseBlockScalar(lines: string[], headerIndex: number, header: RegExpEx
   } else {
     text = '';
     let pending = 0, first = true, prevMore = false;
-    for (const l of body) {
-      if (l === '') { pending++; continue; }
-      const more = /^\s/.test(l);
+    for (const bodyLine of body) {
+      if (bodyLine === '') { pending++; continue; }
+      const more = /^\s/.test(bodyLine);
       if (first) text += '\n'.repeat(pending);
       else if (pending === 0) text += (more || prevMore) ? '\n' : ' ';
       else text += '\n'.repeat(pending + ((more || prevMore) ? 1 : 0));
-      text += l;
+      text += bodyLine;
       pending = 0; first = false; prevMore = more;
     }
   }
@@ -166,9 +166,9 @@ export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedVa
     const header = BLOCK_HEADER.exec(rest);
     let value: ParsedValue;
     if (header) {
-      const r = parseBlockScalar(lines, lineIndex, header);
-      value = r.value;
-      lineIndex = r.next;
+      const block = parseBlockScalar(lines, lineIndex, header);
+      value = block.value;
+      lineIndex = block.next;
     } else if (rest !== '') {
       value = parseScalar(rest);
       lineIndex++;
@@ -230,7 +230,7 @@ export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedVa
 }
 
 function emitScalar(value: unknown, flow: boolean = false): string {
-  if (Array.isArray(value)) return `[${value.map((x: unknown) => emitScalar(x, true)).join(', ')}]`;
+  if (Array.isArray(value)) return `[${value.map((member: unknown) => emitScalar(member, true)).join(', ')}]`;
   if (typeof value === 'string') {
     if (value === '' || /[:#"\n\r]|^\s|\s$/.test(value) || (flow && /,|[\s[]'/.test(value)) || /^['[|>]/.test(value) ||
         value === 'true' || value === 'false' || /^-?\d+$/.test(value)) {
@@ -247,10 +247,10 @@ function emitScalar(value: unknown, flow: boolean = false): string {
 function emitBlock(key: string, text: string) {
   const chomp = !text.endsWith('\n') ? '-' : (text.endsWith('\n\n') || text === '\n') ? '+' : '';
   const content = chomp === '-' ? text : text.slice(0, -1);
-  const firstText = content.split('\n').find((l: string) => l !== '') ?? '';
+  const firstText = content.split('\n').find((contentLine: string) => contentLine !== '') ?? '';
   const indicator = /^\s/.test(firstText) ? '2' : '';
   const out = [`${key}: |${indicator}${chomp}`];
-  for (const l of content.split('\n')) out.push(l === '' ? '' : `  ${l}`);
+  for (const line of content.split('\n')) out.push(line === '' ? '' : `  ${line}`);
   return out;
 }
 
@@ -268,16 +268,16 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
   if (raw) {
     // Original order for keys that were already there; a new key goes in front of the first
     // existing key that follows it in `order`, else at the end.
-    keys = Object.keys(raw).filter((k: string) => Object.hasOwn(data, k));
-    for (const k of Object.keys(data)) {
-      if (Object.hasOwn(raw, k)) continue;
-      const at = order ? order.indexOf(k) : -1;
-      const before = !order || at < 0 ? -1 : keys.findIndex((x: string) => order.indexOf(x) > at);
-      if (before < 0) keys.push(k); else keys.splice(before, 0, k);
+    keys = Object.keys(raw).filter((savedKey: string) => Object.hasOwn(data, savedKey));
+    for (const newKey of Object.keys(data)) {
+      if (Object.hasOwn(raw, newKey)) continue;
+      const at = order ? order.indexOf(newKey) : -1;
+      const before = !order || at < 0 ? -1 : keys.findIndex((existingKey: string) => order.indexOf(existingKey) > at);
+      if (before < 0) keys.push(newKey); else keys.splice(before, 0, newKey);
     }
   } else {
-    const ordered = order ? order.filter((k: string) => Object.hasOwn(data, k)) : Object.keys(data);
-    const extra = order ? Object.keys(data).filter((k: string) => !order.includes(k)) : [];
+    const ordered = order ? order.filter((orderedKey: string) => Object.hasOwn(data, orderedKey)) : Object.keys(data);
+    const extra = order ? Object.keys(data).filter((extraKey: string) => !order.includes(extraKey)) : [];
     keys = [...ordered, ...extra];
   }
   function isMap(item: unknown): item is Record<string, unknown> {
@@ -289,7 +289,7 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
     const saved = raw && Object.hasOwn(raw, key) ? raw[key] : undefined;
     // CRs inside raw block values are content; final normalization would erase them.
     if (saved && isDeepStrictEqual(fieldValue, saved.value) &&
-        !(saved.lines.some((l: string) => l.includes('\r')) && hasCarriageReturn(fieldValue))) {
+        !(saved.lines.some((savedLine: string) => savedLine.includes('\r')) && hasCarriageReturn(fieldValue))) {
       out.push(...saved.lines);
     } else if (Array.isArray(fieldValue) && fieldValue.some((item: unknown) => isMap(item) || Array.isArray(item))) {
       out.push(`${key}:`);
@@ -302,12 +302,12 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
         if (first === undefined) throw new Error('serializeFrontmatter: a row with no key');
         const [firstKey, firstValue] = first;
         out.push(`  - ${firstKey}: ${emitScalar(firstValue)}`);
-        for (const [k, value] of rest) out.push(`    ${k}: ${emitScalar(value)}`);
+        for (const [rowKey, value] of rest) out.push(`    ${rowKey}: ${emitScalar(value)}`);
       }
     } else if (fieldValue && typeof fieldValue === 'object' && !Array.isArray(fieldValue)) {
       out.push(`${key}:`);
-      for (const [k, value] of Object.entries(fieldValue)) out.push(`  ${k}: ${emitScalar(value)}`);
-    } else if (typeof fieldValue === 'string' && fieldValue.includes('\n') && !fieldValue.includes('\r') && !fieldValue.split('\n').some((l: string) => l !== '' && l.trim() === '')) {
+      for (const [nestedKey, value] of Object.entries(fieldValue)) out.push(`  ${nestedKey}: ${emitScalar(value)}`);
+    } else if (typeof fieldValue === 'string' && fieldValue.includes('\n') && !fieldValue.includes('\r') && !fieldValue.split('\n').some((blockLine: string) => blockLine !== '' && blockLine.trim() === '')) {
       out.push(...emitBlock(key, fieldValue));
     } else {
       out.push(`${key}: ${emitScalar(fieldValue)}`);

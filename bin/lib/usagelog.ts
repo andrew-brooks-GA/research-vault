@@ -19,7 +19,7 @@ export function appendUsage(vaultPath: string, event: object, now: unknown): voi
 }
 
 export function readUsage(vaultPath: string): unknown[] {
-  const p = join(vaultPath, USAGE_LOG);
+  const logPath = join(vaultPath, USAGE_LOG);
   // A line that is not JSON is skipped (spec 30), as the claims ledger's reader skips one.
-  return isInside(vaultPath, p) && existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).flatMap((l: string): unknown[] => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
+  return isInside(vaultPath, logPath) && existsSync(logPath) ? readFileSync(logPath, 'utf8').split('\n').filter(Boolean).flatMap((line: string): unknown[] => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
 }

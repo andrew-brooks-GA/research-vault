@@ -47,19 +47,19 @@ function pathFor(platform: ConfigLocation['platform']) { return platform === 'wi
 function isVaultPath(value: unknown): value is VaultRoot { return typeof value === 'string' && value !== ''; }
 
 export function defaultVaultPath({ platform, home, env }: ConfigLocation): string {
-  const p = pathFor(platform);
-  if (platform === 'win32') return p.join(env.LOCALAPPDATA || p.join(home, 'AppData', 'Local'), 'research-vault');
-  if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'research-vault');
-  return p.join(env.XDG_DATA_HOME || p.join(home, '.local', 'share'), 'research-vault');
+  const platformPath = pathFor(platform);
+  if (platform === 'win32') return platformPath.join(env.LOCALAPPDATA || platformPath.join(home, 'AppData', 'Local'), 'research-vault');
+  if (platform === 'darwin') return platformPath.join(home, 'Library', 'Application Support', 'research-vault');
+  return platformPath.join(env.XDG_DATA_HOME || platformPath.join(home, '.local', 'share'), 'research-vault');
 }
 
 export { configPath } from './trust.ts';
 
 function configuredVaultPath(ctx: ConfigLocation): string | null {
-  const p = configPath(ctx);
-  if (!existsSync(p)) return null;
+  const settingsFile = configPath(ctx);
+  if (!existsSync(settingsFile)) return null;
   try {
-    const config = parseJson(readFileSync(p, 'utf8'));
+    const config = parseJson(readFileSync(settingsFile, 'utf8'));
     if (!isRecord(config)) return null;
     const { vaultPath } = config;
     return isVaultPath(vaultPath) ? vaultPath : null;
@@ -167,5 +167,5 @@ export function reportFallback({ path: vaultPath, source }: { path: string; sour
 
 const VAULT_MARKERS = ['AGENTS.md', 'taxonomy.json', 'README.md', 'CLAUDE.md', 'GEMINI.md', 'meta'];
 export function hasVaultContent(dir: string): boolean {
-  return VAULT_MARKERS.some((m: string) => existsSync(path.join(dir, m))) || walkEntries(dir).length > 0;
+  return VAULT_MARKERS.some((marker: string) => existsSync(path.join(dir, marker))) || walkEntries(dir).length > 0;
 }

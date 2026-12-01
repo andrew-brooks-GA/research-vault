@@ -21,17 +21,17 @@ type AgentsMdSchema = {
 export function generateAgentsMd(schema: AgentsMdSchema): string {
   const taxonomy = schema.taxonomy;
   const vols = Object.entries(taxonomy.volatility)
-    .map(([k, v]: [string, Volatility]) => `| \`${k}\` | ${v.description} | ${v.refresh_after_days === 0 ? 'always re-check' : v.refresh_after_days + ' days'} |`)
+    .map(([label, policy]: [string, Volatility]) => `| \`${label}\` | ${policy.description} | ${policy.refresh_after_days === 0 ? 'always re-check' : policy.refresh_after_days + ' days'} |`)
     .join('\n');
   const stages = Object.entries(taxonomy.stage_by_folder)
-    .map(([f, e]: [string, FolderStage]) => `| \`${f}/\` | ${e.allowed.join(', ')} | ${e.default} |`).join('\n');
+    .map(([stageFolder, stagesForFolder]: [string, FolderStage]) => `| \`${stageFolder}/\` | ${stagesForFolder.allowed.join(', ')} | ${stagesForFolder.default} |`).join('\n');
   const types = Object.entries(taxonomy.artifact_purpose)
-    .map(([f, p]: [string, string]) => `- \`${f}/\` — ${p}`).join('\n');
+    .map(([artifactFolder, purpose]: [string, string]) => `- \`${artifactFolder}/\` — ${purpose}`).join('\n');
   const ef = schema.fields.edge_fields;
-  const intendedOn = (f: string) => schema.fields.common.includes(f) ? 'any'
-    : Object.entries(schema.fields.by_type).filter(([, fs]: [string, readonly string[]]) => fs.includes(f)).map(([ty]: [string, readonly string[]]) => ty).join(', ');
+  const intendedOn = (field: string) => schema.fields.common.includes(field) ? 'any'
+    : Object.entries(schema.fields.by_type).filter(([, fs]: [string, readonly string[]]) => fs.includes(field)).map(([ty]: [string, readonly string[]]) => ty).join(', ');
   const refs = Object.entries(ef.intended_targets)
-    .map(([f, target]: [string, string]) => `| \`${f}\` | ${intendedOn(f)} | ${target} | ${ef.backlink.includes(f) ? 'yes' : 'no (reference only)'} |`).join('\n');
+    .map(([referenceField, target]: [string, string]) => `| \`${referenceField}\` | ${intendedOn(referenceField)} | ${target} | ${ef.backlink.includes(referenceField) ? 'yes' : 'no (reference only)'} |`).join('\n');
   return `# Research Vault — Agent Instructions
 
 Canonical instructions for any agent (Claude, Codex, Gemini, …) reading or writing this vault. Generated from the research-vault plugin's \`schema/\`; do not hand-edit.
@@ -74,7 +74,7 @@ A monolithic report markdown file with no atomic entries is **non-conforming**, 
 
 ## 3. Domains
 Broad research areas (controlled). Specific tech (e.g. kubernetes, vcluster, istio) goes in freeform \`topics:\`, never here.
-${taxonomy.domain.map((d: string) => `- ${d}`).join('\n')}
+${taxonomy.domain.map((domain: string) => `- ${domain}`).join('\n')}
 
 ## 4. Derived fields (NEVER stored)
 - \`id\` ← filename without \`.md\`

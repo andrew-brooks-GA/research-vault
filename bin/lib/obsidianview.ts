@@ -28,7 +28,7 @@ function wikilink(value: unknown, prefix: string = '') {
 function wikilinks(ids: readonly string[]) { return [...new Set(ids)].map((id: string) => `- ${wikilink(id)}`); }
 
 // Keep ASCII topic slugs: lowercase, collapse other characters to '-', trim and skip empties.
-const topicTag = (t: unknown) => (typeof t === 'symbol' ? String(t) : tryTextValue(t))?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+const topicTag = (topic: unknown) => (typeof topic === 'symbol' ? String(topic) : tryTextValue(topic))?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
 
 function isAllowedTagValue(schema: ReturnType<typeof loadSchema>, field: string, value: unknown) {
   return typeof value === 'string' && /^[\p{L}\p{N}_-]+$/u.test(value) && isAllowedValue(schema, field, value);
@@ -39,23 +39,23 @@ function tags(entry: Entry, schema: ReturnType<typeof loadSchema>, now: Date) {
   const out = [];
   if (isAllowedTagValue(schema, 'artifact_type', entry.type)) out.push(`type/${entry.type}`);
   if (isAllowedTagValue(schema, CONTROLLED_FIELDS.status, entry.status)) out.push(`status/${entry.status}`);
-  for (const d of entry.domain) if (isAllowedTagValue(schema, CONTROLLED_FIELDS.domain, d)) out.push(`domain/${d}`);
+  for (const domain of entry.domain) if (isAllowedTagValue(schema, CONTROLLED_FIELDS.domain, domain)) out.push(`domain/${domain}`);
   if (isAllowedTagValue(schema, CONTROLLED_FIELDS.volatility, entry.volatility)) out.push(`volatility/${entry.volatility}`);
   out.push(`freshness/${stale === null ? 'unassessed' : stale ? 'stale' : 'fresh'}`);
-  out.push(...[...new Set(entry.topics.map(topicTag).filter(Boolean))].sort().map((t: string | undefined) => `topic/${t}`));
+  out.push(...[...new Set(entry.topics.map(topicTag).filter(Boolean))].sort().map((slug: string | undefined) => `topic/${slug}`));
   return out;
 }
 
 // `now` must be a Date: staleness subtracts dates numerically and a string would mark everything fresh.
 export function entryNote(manifest: EntryNoteManifest, entry: Entry, { schema, now }: EntryNoteOptions): string {
-  const byRel = Object.groupBy(manifest.edges.filter((x: ManifestEdge) => x.from === entry.id), (x: ManifestEdge) => textValue(x.rel));
+  const byRel = Object.groupBy(manifest.edges.filter((edge: ManifestEdge) => edge.from === entry.id), (edge: ManifestEdge) => textValue(edge.rel));
   // Ids, types and code symbols are strings from the vault or the code: own keys only (S-13).
   const back = Object.hasOwn(manifest.backlinks, entry.id) ? manifest.backlinks[entry.id] : [];
   const type = textValue(entry.type);
-  const folder = Object.entries(FOLDER).find(([t]: [string, string]) => t === type)?.[1];
+  const folder = Object.entries(FOLDER).find(([folderType]: [string, string]) => folderType === type)?.[1];
   const id = markdownText(textValue(entry.id));
   const out = [
-    '---', 'tags:', ...tags(entry, schema, now).map((t: string) => `  - ${t}`), '---',
+    '---', 'tags:', ...tags(entry, schema, now).map((tag: string) => `  - ${tag}`), '---',
     `# ${markdownText(textValue(entry.title || entry.id))}`, '',
     `_Derived Obsidian view — do not edit. Canonical: ${folder}/${id}.md. Freshness as of ${isoDay(now)}; regenerate to refresh._`, '',
     `- type: ${markdownText(type)}`, `- status: ${markdownText(textValue(entry.status))}`, `- verified: ${markdownText(textValue(entry.last_verified || 'never'))}`, '',
@@ -64,7 +64,7 @@ export function entryNote(manifest: EntryNoteManifest, entry: Entry, { schema, n
     out.push('## Links', '');
     for (const [rel, edges] of Object.entries(byRel)) {
       if (!edges) throw new Error('entryNote: expected a group of edges for the relation');
-      out.push(`### ${markdownText(rel)}`, '', ...wikilinks(edges.map((x: ManifestEdge) => x.to)), '');
+      out.push(`### ${markdownText(rel)}`, '', ...wikilinks(edges.map((edge: ManifestEdge) => edge.to)), '');
     }
   }
   if (back?.length) out.push('## Backlinks', '', ...wikilinks(back), '');
@@ -85,9 +85,9 @@ export function codeNote(file: unknown, links: readonly CodeLink[]): string {
   for (const [key, ls] of Object.entries(bySym)) {
     if (!ls) throw new Error('codeNote: expected a group of links for the heading');
     const heading = key === '(' ? '(unattached)' : markdownText(key.startsWith('(') ? key.slice(1) : key);
-    const rows = ls.map((l: CodeLink) => {
-      const pin = l.key ? ` @${markdownText(textValue(l.key))}=${markdownText(textValue(l.version))}` : '';
-      return `- ${wikilink(l.id)}${pin} (line ${markdownText(textValue(l.line))})`;
+    const rows = ls.map((link: CodeLink) => {
+      const pin = link.key ? ` @${markdownText(textValue(link.key))}=${markdownText(textValue(link.version))}` : '';
+      return `- ${wikilink(link.id)}${pin} (line ${markdownText(textValue(link.line))})`;
     });
     out.push(`## ${heading}`, '', ...rows, '');
   }
@@ -95,13 +95,13 @@ export function codeNote(file: unknown, links: readonly CodeLink[]): string {
 }
 
 export function moc(manifest: MocManifest, codeNotes: readonly CodeNote[] = []): string {
-  const byType = Object.groupBy(manifest.entries, (e: MocEntry) => textValue(e.type));
+  const byType = Object.groupBy(manifest.entries, (entry: MocEntry) => textValue(entry.type));
   const out = ['# Map of Content', '', '_Derived Obsidian view — regenerated from the manifest; do not edit._', ''];
-  for (const [t, folder] of Object.entries(FOLDER)) {
-    const rows = byType[t] || [];
-    out.push(`## ${folder} (${rows.length})`, '', ...rows.map((e: MocEntry) => `- ${wikilink(e.id)} ${markdownText(textValue(e.title || ''))}`.trimEnd()), '');
+  for (const [type, folder] of Object.entries(FOLDER)) {
+    const rows = byType[type] || [];
+    out.push(`## ${folder} (${rows.length})`, '', ...rows.map((entry: MocEntry) => `- ${wikilink(entry.id)} ${markdownText(textValue(entry.title || ''))}`.trimEnd()), '');
   }
-  if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map((c: CodeNote) => `- ${wikilink(c.file, 'code/')}`), '');
+  if (codeNotes.length) out.push(`## code (${codeNotes.length})`, '', ...codeNotes.map((note: CodeNote) => `- ${wikilink(note.file, 'code/')}`), '');
   return out.join('\n').trimEnd() + '\n';
 }
 

@@ -21,13 +21,13 @@ export function loadBlocklist(vaultPath: string): BlockRow[] {
   const blocklistPath = join(vaultPath, BLOCKLIST);
   if (!existsSync(blocklistPath)) return [];
   let rows: unknown;
-  try { rows = parseJson(readFileSync(blocklistPath, 'utf8')); } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    throw new Error(`invalid meta/source-blocklist.json: ${e.message}`);
+  try { rows = parseJson(readFileSync(blocklistPath, 'utf8')); } catch (caught) {
+    if (!(caught instanceof Error)) throw caught;
+    throw new Error(`invalid meta/source-blocklist.json: ${caught.message}`);
   }
   if (!Array.isArray(rows)) throw new Error('invalid meta/source-blocklist.json: must be a JSON array');
-  return rows.map((r: unknown, i: number) => {
-    if (isBlockRow(r)) return r;
+  return rows.map((row: unknown, i: number) => {
+    if (isBlockRow(row)) return row;
     throw new Error(`invalid meta/source-blocklist.json: row ${i} needs a pattern, a scope of url or domain and a reason`);
   });
 }
@@ -37,9 +37,9 @@ export function matchBlock(rows: readonly BlockRow[], url: unknown): BlockRow | 
   try { host = new URL(String(url)).hostname.toLowerCase(); } catch { /* no domain match for an unparsable URL */ }
   const norm = normalizeUrlSafe(String(url ?? ''));
   if (typeof norm !== 'string') return null;
-  return rows.find((r: BlockRow) => {
-    if (r.scope === 'domain') return host !== null && (host === r.pattern.toLowerCase() || host.endsWith('.' + r.pattern.toLowerCase()));
-    const pattern = normalizeUrlSafe(r.pattern);
+  return rows.find((row: BlockRow) => {
+    if (row.scope === 'domain') return host !== null && (host === row.pattern.toLowerCase() || host.endsWith('.' + row.pattern.toLowerCase()));
+    const pattern = normalizeUrlSafe(row.pattern);
     return typeof pattern === 'string' && norm.startsWith(pattern);
   }) || null;
 }

@@ -16,7 +16,7 @@ import type { ShapedFields } from './validate.ts';
 
 export type Finding = { file: string; code: string; msg: string };
 
-type StringSlot = { field: string; get: () => unknown; set: (x: string) => void };
+type StringSlot = { field: string; get: () => unknown; set: (replacement: string) => void };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MONOLITHIC_SYNTHESIS_WORDS = 1500;
@@ -44,7 +44,7 @@ const VERIFICATION_ENUM_META: Record<string, { code: string; label: string; requ
   by_type: { code: 'ENUM_BY_TYPE', label: 'verification by_type', required: false },
 };
 
-const isParsableUrl = (u: string) => { try { new URL(u); return true; } catch { return false; } };
+const isParsableUrl = (sourceUrl: string) => { try { new URL(sourceUrl); return true; } catch { return false; } };
 const isArray: (value: unknown) => value is unknown[] = Array.isArray;
 
 function entryParseMessage(error: unknown) {
@@ -59,7 +59,7 @@ function checkShapes(data: Record<string, unknown>, report: (msg: string) => voi
   return shapes.length === 0;
 }
 
-function ownValue<T>(map: Readonly<Record<string, T>>, value: unknown) {
+function ownValue<Mapped>(map: Readonly<Record<string, Mapped>>, value: unknown) {
   const key = typeof value === 'symbol' ? String(value) : tryTextValue(value);
   if (key === undefined || !Object.hasOwn(map, key)) return undefined;
   const found = map[key];
@@ -80,18 +80,18 @@ export function unwrapQuoteArtifact(scalar: unknown): string | null {
 // Every string scalar in an entry with a setter, so lint and fix walk the same set.
 function* stringSlots(data: Record<string, unknown>): Generator<StringSlot, void, unknown> {
   for (const [field, value] of Object.entries(data)) {
-    if (typeof value === 'string') yield { field: field, get: () => data[field], set: (x: string) => { data[field] = x; } };
+    if (typeof value === 'string') yield { field: field, get: () => data[field], set: (replacement: string) => { data[field] = replacement; } };
     else if (isArray(value)) {
       for (let i = 0; i < value.length; i++) {
         const item = value[i];
-        if (typeof item === 'string') yield { field: `${field}[${i}]`, get: () => value[i], set: (x: string) => { value[i] = x; } };
+        if (typeof item === 'string') yield { field: `${field}[${i}]`, get: () => value[i], set: (replacement: string) => { value[i] = replacement; } };
         else if (item && typeof item === 'object')
           for (const ik of Object.keys(item)) if (typeof Reflect.get(item, ik) === 'string')
-            yield { field: `${field}[${i}].${ik}`, get: (): unknown => Reflect.get(item, ik), set: (x: string) => { Reflect.set(item, ik, x); } };
+            yield { field: `${field}[${i}].${ik}`, get: (): unknown => Reflect.get(item, ik), set: (replacement: string) => { Reflect.set(item, ik, replacement); } };
       }
     } else if (isRecord(value)) {
       for (const ik of Object.keys(value)) if (typeof value[ik] === 'string')
-        yield { field: `${field}.${ik}`, get: () => value[ik], set: (x: string) => { value[ik] = x; } };
+        yield { field: `${field}.${ik}`, get: () => value[ik], set: (replacement: string) => { value[ik] = replacement; } };
     }
   }
 }
@@ -108,27 +108,27 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
   const files = walkEntries(vaultPath, {
     onSkippedLink: (file: string) => warn(file, 'WARN_ENTRY_LINK_SKIPPED', 'skipped entry link: its target is outside the vault or cannot be resolved'),
   });
-  const ids = new Set(files.map((f: string) => basename(f, '.md')));
+  const ids = new Set(files.map((entryPath: string) => basename(entryPath, '.md')));
   // The source blocklist (spec 32): a list that does not parse is a violation; a match is a warning.
   let blocklist: ReturnType<typeof loadBlocklist> = [];
-  try { blocklist = loadBlocklist(vaultPath); } catch (e) {
-    if (!(e instanceof Error)) throw e;
-    add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', e.message);
+  try { blocklist = loadBlocklist(vaultPath); } catch (caught) {
+    if (!(caught instanceof Error)) throw caught;
+    add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', caught.message);
   }
 
   // First pass: build id -> type map for cross-entry checks (e.g. synthesis note-coverage).
   const idType: Map<string, unknown> = new Map();
   for (const abs of files) {
     try {
-      const e = readEntry(abs, { validateShapes: false });
-      if (e.data && e.data.type) idType.set(basename(abs, '.md'), e.data.type);
+      const parsedEntry = readEntry(abs, { validateShapes: false });
+      if (parsedEntry.data && parsedEntry.data.type) idType.set(basename(abs, '.md'), parsedEntry.data.type);
     } catch { /* PARSE will surface in the main loop */ }
   }
 
   for (const abs of files) {
     let raw;
     try { raw = readFileSync(abs, 'utf8'); } catch {
-      try { readEntry(abs, { vaultPath }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); }
+      try { readEntry(abs, { vaultPath }); } catch (caught) { add(abs, 'PARSE', entryParseMessage(caught)); }
       continue;
     }
     if (raw.charCodeAt(0) === UTF16_BOM) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
@@ -136,12 +136,12 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
     if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw)) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
 
     let entry;
-    try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (e) { add(abs, 'PARSE', entryParseMessage(e)); continue; }
+    try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (caught) { add(abs, 'PARSE', entryParseMessage(caught)); continue; }
     const { folder, data }: { folder: string | undefined; data: Record<string, unknown> } = entry;
     if (!checkShapes(data, (msg: string) => add(abs, 'FIELD_SHAPE', msg))) continue;
     if (folder === undefined) throw new Error('lintVault: expected an entry folder');
 
-    for (const f of schema.fields.derived_forbidden) if (f in data) add(abs, 'STORED_DERIVED', `stored derived field: ${f}`);
+    for (const derivedField of schema.fields.derived_forbidden) if (derivedField in data) add(abs, 'STORED_DERIVED', `stored derived field: ${derivedField}`);
     // An entry value a message quotes (type, stage, enum value, source_url, ref, topic, title, summary,
     // subject) passes screenText (S-11): each message is a line of lint's text output.
     if (FOLDER_TYPE[folder] && data.type !== FOLDER_TYPE[folder]) add(abs, 'TYPE_FOLDER', `type ${screenText(data.type)} in folder ${folder}`);
@@ -155,16 +155,16 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
       if (meta === undefined) throw new Error('lintVault: expected metadata for a controlled field');
       if (field === 'domain') {
         if (!isArray(val)) throw new Error('lintVault: expected a domain list');
-        for (const d of val) if (!isAllowedValue(schema, key, d)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(d)}`);
+        for (const domain of val) if (!isAllowedValue(schema, key, domain)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(domain)}`);
       } else if (!isAllowedValue(schema, key, val)) {
         add(abs, meta.code, `unknown ${meta.label}: ${screenText(val)}`);
       }
     }
-    for (const v of (data.verifications || [])) {
+    for (const verification of (data.verifications || [])) {
       for (const [field, key] of Object.entries(VERIFICATION_CONTROLLED_FIELDS)) {
         const meta = VERIFICATION_ENUM_META[field];
         if (meta === undefined) throw new Error('lintVault: expected metadata for a controlled verification field');
-        const val = v[field];
+        const val = verification[field];
         if (!meta.required && (val === undefined || val === null || val === '')) continue;
         if (!isAllowedValue(schema, key, val)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(val)}`);
       }
@@ -178,18 +178,18 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
     const subject = isRecord(data.subject) ? data.subject : null;
     if (data.authority_basis === 'tool-output' && !subject?.version)
       add(abs, 'TOOL_OUTPUT_VERSION', 'authority_basis tool-output requires subject.version (the probed tool version)');
-    for (const f of edgeFields) {
-      const val = data[f]; if (!val) continue;
-      for (const ref of isArray(val) ? val : [val]) if (ref && (typeof ref !== 'string' || !ids.has(ref))) add(abs, 'DANGLING_REF', `${f} -> missing id ${screenText(ref)}`);
+    for (const edgeField of edgeFields) {
+      const val = data[edgeField]; if (!val) continue;
+      for (const ref of isArray(val) ? val : [val]) if (ref && (typeof ref !== 'string' || !ids.has(ref))) add(abs, 'DANGLING_REF', `${edgeField} -> missing id ${screenText(ref)}`);
     }
     // Types, topics and aliases are strings from the vault: own keys only, so `constructor` is a name like any other (S-13).
     const required = ownValue(schema.fields.required_by_type, data.type) ?? [];
     // Presence-only is not enough: a required field present but empty ('' or []) is as broken
     // as an absent one. Capture refuses to emit these; hand-authored entries still can.
-    for (const f of required) {
-      const v = data[f];
-      if (!(f in data) || v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))
-        add(abs, 'MISSING_REQUIRED', `missing required field: ${f}`);
+    for (const requiredField of required) {
+      const fieldValue = data[requiredField];
+      if (!(requiredField in data) || fieldValue === undefined || fieldValue === null || fieldValue === '' || (Array.isArray(fieldValue) && fieldValue.length === 0))
+        add(abs, 'MISSING_REQUIRED', `missing required field: ${requiredField}`);
     }
     if (data.status === 'superseded' && !data.superseded_by) add(abs, 'SUPERSEDE', 'superseded without superseded_by');
     if (subject && !subject.name) add(abs, 'SUBJECT_SHAPE', 'subject requires name');
@@ -223,16 +223,16 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
     // The blocklist row's fields pass screenText (S-11): the message is a line of lint's text output.
     if (blocked) warn(abs, 'WARN_SOURCE_BLOCKED', `source_url matches the blocklist: ${screenText(blocked.pattern)} (${screenText(blocked.scope)}): ${screenText(blocked.reason)}`);
 
-    for (const t of (data.topics || [])) {
-      const alias = ownValue(schema.taxonomy.topic_aliases, t);
-      if (alias !== undefined) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(t)}' should be normalized to '${screenText(alias)}'`);
+    for (const topic of (data.topics || [])) {
+      const alias = ownValue(schema.taxonomy.topic_aliases, topic);
+      if (alias !== undefined) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(topic)}' should be normalized to '${screenText(alias)}'`);
     }
 
     // Synthesis note-coverage: a synthesis whose contributing_ids contain only sources
     // (no notes) is non-conforming unless it declares synthesis_basis: primary-rollup.
     // See AGENTS.md §2.5–2.6.
     if (data.type === 'synthesis' && Array.isArray(data.contributing_ids) && data.contributing_ids.length > 0 && data.synthesis_basis !== 'primary-rollup') {
-      const types = data.contributing_ids.map((r: string) => idType.get(r)).filter(Boolean);
+      const types = data.contributing_ids.map((contributorId: string) => idType.get(contributorId)).filter(Boolean);
       const hasNote = types.includes('note');
       const hasSource = types.includes('source');
       if (hasSource && !hasNote)
@@ -242,7 +242,7 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
     // Monolithic-synthesis heuristic: large body + no note contributors + no primary-rollup
     // declaration is the empirical shape of a bypassed-distillation report. See AGENTS.md §2.6.
     if (data.type === 'synthesis' && data.synthesis_basis !== 'primary-rollup') {
-      const types = (Array.isArray(data.contributing_ids) ? data.contributing_ids : []).map((r: string) => idType.get(r)).filter(Boolean);
+      const types = (Array.isArray(data.contributing_ids) ? data.contributing_ids : []).map((contributorId: string) => idType.get(contributorId)).filter(Boolean);
       const hasNote = types.includes('note');
       const words = (entry.body || '').split(/\s+/).filter(Boolean).length;
       if (!hasNote && words > MONOLITHIC_SYNTHESIS_WORDS)
@@ -265,11 +265,11 @@ export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = fa
     try { entry = readEntry(abs, { validateShapes: false }); } catch { }
     if (entry) {
       for (const slot of stringSlots(entry.data)) {
-        const u = unwrapQuoteArtifact(slot.get());
-        if (u !== null) slot.set(u);
+        const unwrapped = unwrapQuoteArtifact(slot.get());
+        if (unwrapped !== null) slot.set(unwrapped);
       }
       // Opt-in: a topic rewrite changes meaning where the quote unwrap changes form (spec 24 D3).
-      if (topics && isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map((t: unknown) => ownValue(aliases, t) ?? t))];
+      if (topics && isArray(entry.data.topics)) entry.data.topics = [...new Set(entry.data.topics.map((topic: unknown) => ownValue(aliases, topic) ?? topic))];
       const order = fieldOrder(schema, entry.data.type);
       out = serializeFrontmatter(entry.data, entry.body, order, { preserve: false });
     }
@@ -285,9 +285,9 @@ export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = fa
 export function lintAndReport(vaultPath: VaultRoot, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
   const { violations, warnings } = lintVault(vaultPath, PLUGIN_ROOT);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
-  if (violations.some((v: Finding) => v.code === 'PARSE' || v.code === 'FIELD_SHAPE')) return { violations, warnings };
+  if (violations.some((violation: Finding) => violation.code === 'PARSE' || violation.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {
-    const norm = (m: Readonly<Record<string, unknown>>) => { const { generated, ...rest } = m; return JSON.stringify(rest); };
+    const norm = (manifest: Readonly<Record<string, unknown>>) => { const { generated, ...rest } = manifest; return JSON.stringify(rest); };
     const fresh = norm(buildManifest(vaultPath, now));
     const mfPath = join(vaultPath, '.vault-manifest.json');
     assertInsideVault(vaultPath, mfPath);

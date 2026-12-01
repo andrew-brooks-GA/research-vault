@@ -82,8 +82,8 @@ function extractAll(text: string) {
     seen.add(key);
     out.push({ type, value });
   };
-  for (const m of text.matchAll(URL_RE)) push('url', trimTrailing(m[0]));
-  for (const m of text.matchAll(ID_RE)) push('id', m[0]);
+  for (const urlMatch of text.matchAll(URL_RE)) push('url', trimTrailing(urlMatch[0]));
+  for (const idMatch of text.matchAll(ID_RE)) push('id', idMatch[0]);
   return out;
 }
 
@@ -91,8 +91,8 @@ function extractAll(text: string) {
 export function extractCitationsDetailed(text: string): { citations: Citation[]; skipped: Citation[] } {
   const { prose, code } = splitCode(text);
   const citations = extractAll(prose);
-  const cited = new Set(citations.map((c: Citation) => `${c.type} ${c.value}`));
-  const skipped = extractAll(code).filter((c: Citation) => !cited.has(`${c.type} ${c.value}`));
+  const cited = new Set(citations.map((proseCitation: Citation) => `${proseCitation.type} ${proseCitation.value}`));
+  const skipped = extractAll(code).filter((codeCitation: Citation) => !cited.has(`${codeCitation.type} ${codeCitation.value}`));
   return { citations, skipped };
 }
 
@@ -111,12 +111,12 @@ export function extractCitations(text: string): Citation[] {
 export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>()): CitationRow[] {
   const byUrl = new Map<unknown, CitationEntry[]>();
   const byId = new Map<string, CitationEntry>();
-  for (const e of entries) {
-    if (e.source_url) byUrl.set(e.source_url, [...(byUrl.get(e.source_url) ?? []), e]);
-    byId.set(e.id, e);
+  for (const entry of entries) {
+    if (entry.source_url) byUrl.set(entry.source_url, [...(byUrl.get(entry.source_url) ?? []), entry]);
+    byId.set(entry.id, entry);
   }
-  const rowFor = (c: Citation, entry: CitationEntry): CoveredRow => {
-    const row: CoveredRow = { type: c.type, value: c.value, status: 'ok', id: entry.id, volatility: entry.volatility };
+  const rowFor = (citation: Citation, entry: CitationEntry): CoveredRow => {
+    const row: CoveredRow = { type: citation.type, value: citation.value, status: 'ok', id: entry.id, volatility: entry.volatility };
     if (entry.status === 'superseded') return { ...row, status: 'stale', reason: `superseded by ${entry.superseded_by}` };
     if (staleness(entry, schema, new Date(now))) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;
@@ -130,9 +130,9 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
     try { norm = normalizeUrl(citation.value); } catch { norm = null; }
     const all = (norm && byUrl.get(norm)) || [];
     if (!all.length) return { type: citation.type, value: citation.value, status: 'uncovered' };
-    const active = all.filter((e: CitationEntry) => e.status !== 'superseded');
-    const rows = (active.length ? active : all).sort((a: CitationEntry, b: CitationEntry) => a.id.localeCompare(b.id)).map((e: CitationEntry) => rowFor(citation, e));
+    const active = all.filter((candidate: CitationEntry) => candidate.status !== 'superseded');
+    const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => left.id.localeCompare(right.id)).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
-    return active.length > 1 ? { ...best, candidates: rows.map((r: CoveredRow) => r.id) } : best;
+    return active.length > 1 ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
   });
 }

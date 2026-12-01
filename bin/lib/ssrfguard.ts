@@ -38,9 +38,9 @@ for (const [network, prefix] of Object.entries({
 })) v6Special.addSubnet(network, prefix, 'ipv6');
 
 export function isPublicAddress(ip: string): boolean {
-  const v = net.isIP(ip);
-  if (v === IPV4_VERSION) return !v4Special.check(ip);
-  if (v === IPV6_VERSION) return v6Global.check(ip, 'ipv6') && !v6Special.check(ip, 'ipv6');
+  const version = net.isIP(ip);
+  if (version === IPV4_VERSION) return !v4Special.check(ip);
+  if (version === IPV6_VERSION) return v6Global.check(ip, 'ipv6') && !v6Special.check(ip, 'ipv6');
   return false;
 }
 
@@ -65,12 +65,12 @@ export function assertSafeUrl(url: ConstructorParameters<typeof URL>[0]): URL {
 }
 
 export async function resolveSafe(host: string, opts: ResolveOptions = {}): Promise<LookupAddress[]> {
-  const lookup = opts.lookup || ((h: string) => dns.lookup(h, { all: true }));
+  const lookup = opts.lookup || ((hostname: string) => dns.lookup(hostname, { all: true }));
   const addrs = await lookup(host);
   const list = Array.isArray(addrs) ? addrs : [addrs];
   if (list.length === 0) throw new Error(`no addresses for host: ${host}`);
-  for (const a of list) {
-    if (!isPublicAddress(a.address)) throw new Error(`refused private/non-public address ${a.address} for host: ${host}`);
+  for (const answer of list) {
+    if (!isPublicAddress(answer.address)) throw new Error(`refused private/non-public address ${answer.address} for host: ${host}`);
   }
-  return list.map((a: LookupAddress) => ({ address: a.address, family: a.family }));
+  return list.map((answer: LookupAddress) => ({ address: answer.address, family: answer.family }));
 }

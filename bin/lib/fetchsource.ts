@@ -81,11 +81,11 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
     const safeUrl = assertSafeUrl(url);
     let req: RequestHandle | undefined;
     let settled = false;
-    const done = <T>(fn: (v: T) => void) => (v: T) => {
+    const done = <Settlement>(fn: (settledValue: Settlement) => void) => (settledValue: Settlement) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener('abort', abort);
-      fn(v);
+      fn(settledValue);
     };
     const ok = done(resolve);
     const fail = done(reject);
@@ -124,10 +124,10 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
         }
         const chunks: Buffer[] = [];
         let len = 0;
-        res.on('data', (c: Buffer) => {
-          len += c.length;
+        res.on('data', (chunk: Buffer) => {
+          len += chunk.length;
           if (len > MAX_BODY) { hop.destroy(new Error('body exceeds max size')); return; }
-          chunks.push(c);
+          chunks.push(chunk);
         });
         // `body` is for capture's ingest (spec 31); refresh reads only status and hash.
         res.on('end', () => { const body = Buffer.concat(chunks); ok({ status, hash: sha256Tagged(body), body }); });
@@ -143,13 +143,13 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
 // site's frame, not the file. One host; add a row when a run meets another.
 const GITHUB_BLOB_REPO_GROUP = 2;
 const GITHUB_BLOB_REF_PATH_GROUP = 3;
-export function rawFileUrl<T>(url: T): T | string {
+export function rawFileUrl<Address>(url: Address): Address | string {
   if (!url) return url;
-  let u;
-  try { u = new URL(url); } catch { return url; }
+  let parsedUrl;
+  try { parsedUrl = new URL(url); } catch { return url; }
   // The parsed path has its `..` segments resolved, so the file read is in the repo the address names.
-  const m = u.protocol === 'https:' && u.hostname === 'github.com' && !u.port && !u.username && /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(u.pathname);
-  return m ? `https://raw.githubusercontent.com/${m[1]}/${m[GITHUB_BLOB_REPO_GROUP]}/${m[GITHUB_BLOB_REF_PATH_GROUP]}` : url;
+  const match = parsedUrl.protocol === 'https:' && parsedUrl.hostname === 'github.com' && !parsedUrl.port && !parsedUrl.username && /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(parsedUrl.pathname);
+  return match ? `https://raw.githubusercontent.com/${match[1]}/${match[GITHUB_BLOB_REPO_GROUP]}/${match[GITHUB_BLOB_REF_PATH_GROUP]}` : url;
 }
 
 // The result's `url` is the address read: the last redirect's, or the raw file's for a file view.
@@ -166,10 +166,10 @@ export async function fetchSource(url: string, opts: FetchOptions): Promise<Fetc
     let current = rawFileUrl(url);
     if (current !== url) checkUrl?.(url);
     for (;;) {
-      const r = await once(current, { request, lookup, signal: controller.signal, checkUrl });
-      if (r.redirect === undefined) return { ...r, url: current };
+      const hopResult = await once(current, { request, lookup, signal: controller.signal, checkUrl });
+      if (hopResult.redirect === undefined) return { ...hopResult, url: current };
       if (maxRedirects-- <= 0) throw new Error('too many redirects');
-      const next = new URL(r.redirect);
+      const next = new URL(hopResult.redirect);
       if (next.protocol !== 'https:') throw new Error(`refused redirect scheme downgrade: ${next.protocol}`);
       assertSafeUrl(next.toString());
       current = next.toString();

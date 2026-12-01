@@ -64,11 +64,11 @@ const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const operationKey = (key: unknown): key is string => typeof key === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(key);
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
-  if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map((k: string) => [k, canonical(value[k])]));
+  if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map((key: string) => [key, canonical(value[key])]));
   return value;
 }
 const digest = (value: Record<string, unknown>): string => sha256Tagged(JSON.stringify(canonical(value)));
-const retryableIO = (e: unknown): boolean => ['EINTR', 'EBUSY', 'EAGAIN'].includes(errorCode(e) ?? '');
+const retryableIO = (failure: unknown): boolean => ['EINTR', 'EBUSY', 'EAGAIN'].includes(errorCode(failure) ?? '');
 function atomicJson(vault: string, path: string, value: object): void {
   writeAtomic(path, JSON.stringify(value, null, JSON_INDENT) + '\n', { vaultPath: vault, mode: 0o600 });
 }
@@ -79,9 +79,9 @@ function unlinkInside(vault: string, path: string): void {
 function fault(code: FaultCode, where: unknown, error: unknown): Fault {
   return { code, ...(typeof where === 'number' ? { index: where } : { phase: where }), retryable: retryableIO(error), error: errorMessage(error) };
 }
-const errorMessage = (e: unknown): unknown => e instanceof Error || isRecord(e) ? e.message : undefined;
-const errorIndex = (e: unknown): unknown => isRecord(e) ? e.index ?? -1 : -1;
-const indexedFailure = (e: unknown, index: number): IndexedFailure => ({ index, message: errorMessage(e), code: errorCode(e) });
+const errorMessage = (failure: unknown): unknown => failure instanceof Error || isRecord(failure) ? failure.message : undefined;
+const errorIndex = (failure: unknown): unknown => isRecord(failure) ? failure.index ?? -1 : -1;
+const indexedFailure = (failure: unknown, index: number): IndexedFailure => ({ index, message: errorMessage(failure), code: errorCode(failure) });
 function isIterable(value: unknown): value is Iterable<unknown> {
   return typeof value === 'string' || (value !== null && (typeof value === 'object' || typeof value === 'function') && Symbol.iterator in value && typeof value[Symbol.iterator] === 'function');
 }
@@ -105,23 +105,23 @@ function loadPlan(planPath: string, opts: OperationOptions): { inputs: PlanInput
         bytes = fs.readFileSync(resolve(dirname(planPath), spec.contentFile));
       }
       inputs.push({ spec, bytes });
-    } catch (e) { failures.push(indexedFailure(e, index)); }
+    } catch (caught) { failures.push(indexedFailure(caught, index)); }
   }
   if (failures.length) throw { failures };
   return { inputs, inputDigest: digest({ plan, options: { ackDataEgress: !!opts.ackDataEgress }, files: inputs.map((i: PlanInput) => i.bytes ? sha256Tagged(i.bytes) : null) }) };
 }
 function render(vault: string, item: PlanInput, date: unknown, opts: OperationOptions, clock: Date): RenderedEntry {
   const spec = item.spec;
-  for (const k of ['title', 'type']) {
-    const value = spec[k];
-    if (typeof value !== 'string' || !value.trim()) throw new Error(`${k} required`);
+  for (const requiredField of ['title', 'type']) {
+    const value = spec[requiredField];
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`${requiredField} required`);
   }
-  for (const k of ['domain', 'topics', 'related', 'sources', 'contributingIds']) {
-    const value = spec[k];
-    if (value !== undefined && typeof value !== 'string' && !(Array.isArray(value) && value.every((x: unknown) => typeof x === 'string'))) throw new Error(`invalid ${k}`);
+  for (const listField of ['domain', 'topics', 'related', 'sources', 'contributingIds']) {
+    const value = spec[listField];
+    if (value !== undefined && typeof value !== 'string' && !(Array.isArray(value) && value.every((element: unknown) => typeof element === 'string'))) throw new Error(`invalid ${listField}`);
   }
-  const csv = (v: unknown): unknown => Array.isArray(v) ? v.join(',') : v;
-  const prep = prepareEntry(vault, { ...spec, ...Object.fromEntries(['domain', 'topics', 'related', 'sources', 'contributingIds'].map((k: string) => [k, csv(spec[k])])),
+  const csv = (listInput: unknown): unknown => Array.isArray(listInput) ? listInput.join(',') : listInput;
+  const prep = prepareEntry(vault, { ...spec, ...Object.fromEntries(['domain', 'topics', 'related', 'sources', 'contributingIds'].map((listOption: string) => [listOption, csv(spec[listOption])])),
     content: item.bytes ? item.bytes.toString('utf8') : spec.content, contentBytes: item.bytes ?? spec.contentBytes,
     now: date, pluginRoot: opts.pluginRoot || PLUGIN_ROOT, ackDataEgress: !!opts.ackDataEgress, force: false,
   }, { ignoreExisting: true, now: clock });
@@ -139,7 +139,7 @@ function sameSource(candidate: SourceCandidate, planned: RenderedEntry, plannedU
   const subject = candidate.data.subject;
   return existingUrl === (plannedUrl ?? normalizeUrl(planned.data.source_url ?? '')) && verKey(subject && 'version' in subject ? subject.version : undefined) === verKey(planned.data.subject?.version);
 }
-const suitable = (e: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => e.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== e.data.content_hash) && !(spec.storeBody && planned.body !== e.body);
+const suitable = (candidate: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => candidate.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== candidate.data.content_hash) && !(spec.storeBody && planned.body !== candidate.body);
 function readAllEntries(vault: string) {
   return walkEntries(vault).map((path: string) => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path, 'utf8') }));
 }
@@ -150,11 +150,11 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
     try {
       const planned = render(vault, item, date, opts, clock);
       const plannedUrl = planned.data.type === 'source' ? normalizeUrl(planned.data.source_url ?? '') : null;
-      const matches = plannedUrl === null ? [] : available.filter((e: AvailableEntry) => sameSource(e, planned, plannedUrl));
+      const matches = plannedUrl === null ? [] : available.filter((sourceCandidate: AvailableEntry) => sameSource(sourceCandidate, planned, plannedUrl));
       if (matches.length > 1) throw Object.assign(new Error('ambiguous source URL/version'), { code: 'DESTINATION_CONFLICT' });
       let reused = matches[0];
       if (reused && !suitable(reused, planned, item.spec)) throw Object.assign(new Error(`unsuitable existing source: ${reused.id}`), { code: 'DESTINATION_CONFLICT' });
-      const collision = available.filter((e: AvailableEntry) => e.id === planned.id);
+      const collision = available.filter((idCandidate: AvailableEntry) => idCandidate.id === planned.id);
       const first = collision[0];
       if (!reused && first) {
         if (collision.length !== 1 || first.text !== planned.text || first.data.type !== planned.data.type) {
@@ -165,20 +165,20 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
       const chosen = reused || planned;
       const refs = entryReferences(planned.data);
       for (const ref of refs) {
-        const found = available.filter((e: AvailableEntry) => e.id === ref).length;
+        const found = available.filter((referenceTarget: AvailableEntry) => referenceTarget.id === ref).length;
         if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
         if (found > 1) throw Object.assign(new Error(`ambiguous reference: ${ref}; use actual reused IDs when replanning`), { code: 'DESTINATION_CONFLICT' });
       }
       // Issue 72 item 4: the receipt's path uses '/' on every platform, the form validReceipt accepts.
       const rel = relative(vault, chosen.path).split(sep).join('/');
-      const prior = reused && results.find((r: ReceiptRow) => r.path === rel);
+      const prior = reused && results.find((receiptRow: ReceiptRow) => receiptRow.path === rel);
       results.push({ index, id: chosen.id, path: rel, fingerprint: sha256Tagged(chosen.text), state: reused ? 'reused' : 'pending', ...(reused ? { reason: 'existing suitable entry', actualId: chosen.id, ...(prior ? { reuseOf: prior.index } : {}) } : {}) });
       rendered.push(planned);
       if (!reused) available.push(planned);
-    } catch (e) {
+    } catch (caught) {
       // One error per failing entry, as legacy --batch reports. A failed entry is not in `available`, so an
       // entry that names it fails too and one that shares its id is not compared with it.
-      failures.push(indexedFailure(e, index));
+      failures.push(indexedFailure(caught, index));
     }
   }
   if (failures.length) throw { failures, results };
@@ -192,7 +192,7 @@ function validReceipt(receipt: unknown, key: string, vault: string, count: numbe
   if (!rows.every(isRecord)) throw new Error('invalid receipt result');
   if (receipt.phase === 'complete' && (receipt.manifest !== 'complete' || rows.some((row: Record<string, unknown>) => row.state !== 'created' && row.state !== 'reused'))) throw new Error('inconsistent receipt state');
   for (const [i, row] of rows.entries()) {
-    if (row.index !== i || !['pending', 'created', 'reused', 'conflict', 'failed'].some((state: string) => state === row.state) || typeof row.id !== 'string' || !Object.values(TYPE_FOLDER).some((f: string) => row.path === `${f}/${row.id}.md`) || /[/\\]/.test(row.id) || !/^sha256:[a-f0-9]{64}$/.test(String(row.fingerprint))) throw new Error('invalid receipt result');
+    if (row.index !== i || !['pending', 'created', 'reused', 'conflict', 'failed'].some((state: string) => state === row.state) || typeof row.id !== 'string' || !Object.values(TYPE_FOLDER).some((folder: string) => row.path === `${folder}/${row.id}.md`) || /[/\\]/.test(row.id) || !/^sha256:[a-f0-9]{64}$/.test(String(row.fingerprint))) throw new Error('invalid receipt result');
     if (row.reuseOf === undefined) continue;
     if (typeof row.reuseOf !== 'number' || !Number.isInteger(row.reuseOf) || row.reuseOf >= i || row.reuseOf < 0) throw new Error('invalid receipt reuse');
     const prior = planItem(rows, row.reuseOf);
@@ -214,7 +214,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
   const clock = new Date();
   let vault: string = '', receipt: Receipt | undefined, lock: string | undefined, owned = false, recoveryStateCreated = false;
   const errors: Fault[] = [], event = opts.event || (() => {});
-  const output = (extra: OutputExtra = {}): OperationOutput => ({ created: (receipt?.results || []).filter((r: ReceiptRow) => r.state === 'created').map((r: ReceiptRow) => ({ index: r.index, id: r.id, path: join(vault, r.path) })), skipped: (receipt?.results || []).filter((r: ReceiptRow) => r.state === 'reused').map((r: ReceiptRow) => ({ index: r.index, id: r.id, reason: r.reason })), errors, recoveryStateCreated, ...(receipt ? { operation: receipt } : {}), ...extra });
+  const output = (extra: OutputExtra = {}): OperationOutput => ({ created: (receipt?.results || []).filter((createdCandidate: ReceiptRow) => createdCandidate.state === 'created').map((createdRow: ReceiptRow) => ({ index: createdRow.index, id: createdRow.id, path: join(vault, createdRow.path) })), skipped: (receipt?.results || []).filter((reuseCandidate: ReceiptRow) => reuseCandidate.state === 'reused').map((reusedRow: ReceiptRow) => ({ index: reusedRow.index, id: reusedRow.id, reason: reusedRow.reason })), errors, recoveryStateCreated, ...(receipt ? { operation: receipt } : {}), ...extra });
   try {
     if (!operationKey(key)) throw new Error('invalid operation key');
     vault = fs.realpathSync(vaultPath);
@@ -225,10 +225,10 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     const receiptPath = join(dir, `${key}.json`);
     const save = (receipt: Receipt): void => { event('receipt', receipt); atomicJson(vault, receiptPath, receipt); recoveryStateCreated = true; };
     try { assertInsideVault(vault, receiptPath); }
-    catch (e) { errors.push(fault('RECEIPT_IO', 'receipt', e)); return output(); }
+    catch (receiptPathError) { errors.push(fault('RECEIPT_IO', 'receipt', receiptPathError)); return output(); }
     if (fs.existsSync(receiptPath)) {
       try { receipt = loadReceipt(receiptPath, key, vault, loaded.inputs.length); recoveryStateCreated = true; }
-      catch (e) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', e)); return output(); }
+      catch (receiptReadError) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', receiptReadError)); return output(); }
       if (receipt.inputDigest !== loaded.inputDigest || receipt.schemaDigest !== schemaDigest) {
         errors.push(fault('INPUT_CHANGED', -1, new Error('operation inputs or schema changed; retain original inputs or use a new key for a revised plan'))); return output();
       }
@@ -240,37 +240,37 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
       assertInsideVault(vault, dir);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
-    catch (e) { errors.push(fault('RECEIPT_IO', 'prepared', e)); return output(); }
+    catch (directoryError) { errors.push(fault('RECEIPT_IO', 'prepared', directoryError)); return output(); }
     lock = join(dir, 'writer.lock');
     try { assertInsideVault(vault, lock); }
-    catch (e) { errors.push(fault('RECEIPT_IO', 'lock', e)); return output(); }
+    catch (lockPathError) { errors.push(fault('RECEIPT_IO', 'lock', lockPathError)); return output(); }
     try {
       fs.mkdirSync(lock, { mode: 0o700 }); owned = true;
-    } catch (e) {
+    } catch (lockError) {
       // Issue 72 item 3: a lock with no owner.json names no process. A writer that has just made it, one of an older
       // version or a person may have left it.
-      const how = errorCode(e) === 'EEXIST' && !fs.existsSync(join(lock, 'owner.json')) ? 'it holds no owner.json, so it names no process: confirm that no --operation-id capture is running' : 'inspect owner.json and confirm the original process is gone';
-      errors.push({ ...fault('LOCK_BUSY', 'lock', e), retryable: false, error: `exclusive writer lock unavailable: ${lock}; ${how} before explicitly removing this lock` }); return output();
+      const how = errorCode(lockError) === 'EEXIST' && !fs.existsSync(join(lock, 'owner.json')) ? 'it holds no owner.json, so it names no process: confirm that no --operation-id capture is running' : 'inspect owner.json and confirm the original process is gone';
+      errors.push({ ...fault('LOCK_BUSY', 'lock', lockError), retryable: false, error: `exclusive writer lock unavailable: ${lock}; ${how} before explicitly removing this lock` }); return output();
     }
     // The lock is ours from here; without its owner diagnostic we give it back rather than hold it unnamed.
     try { atomicJson(vault, join(lock, 'owner.json'), { operationId: key, pid: process.pid, vault, started: clock.toISOString() }); }
-    catch (e) { errors.push(fault('RECEIPT_IO', 'lock', e)); return output(); }
+    catch (ownerWriteError) { errors.push(fault('RECEIPT_IO', 'lock', ownerWriteError)); return output(); }
     // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
     // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
-    for (const f of ENTRY_FOLDERS) {
-      const folder = join(vault, f);
+    for (const entryFolder of ENTRY_FOLDERS) {
+      const folder = join(vault, entryFolder);
       if (!isInside(vault, folder)) continue;
       let names: string[] = [];
       try { names = fs.readdirSync(folder); } catch {}
-      for (const n of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(n)) { try { unlinkInside(vault, join(folder, n)); } catch {} }
+      for (const fileName of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(fileName)) { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
     }
     // Another writer may have finished between our initial read and lock acquisition.
     // Never prepare from that stale observation or replace its receipt.
     try { assertInsideVault(vault, receiptPath); }
-    catch (e) { errors.push(fault('RECEIPT_IO', 'receipt', e)); return output(); }
+    catch (receiptPathError) { errors.push(fault('RECEIPT_IO', 'receipt', receiptPathError)); return output(); }
     if (fs.existsSync(receiptPath)) {
       try { receipt = loadReceipt(receiptPath, key, vault, loaded.inputs.length); recoveryStateCreated = true; }
-      catch (e) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', e)); return output(); }
+      catch (receiptReadError) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', receiptReadError)); return output(); }
       if (receipt.inputDigest !== loaded.inputDigest || receipt.schemaDigest !== schemaDigest) {
         errors.push(fault('INPUT_CHANGED', -1, new Error('operation inputs or schema changed'))); return output();
       }
@@ -282,13 +282,13 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
       const date = opts.now || isoDay(clock);
       let prepared;
       try { prepared = prepare(vault, loaded.inputs, date, opts, clock); }
-      catch (e) {
-        for (const f of failuresOf(e)) errors.push(fault(errorCode(f) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', errorIndex(f), f));
-        return output({ results: (isRecord(e) && e.results) || [] });
+      catch (preparationError) {
+        for (const preparationFailure of failuresOf(preparationError)) errors.push(fault(errorCode(preparationFailure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', errorIndex(preparationFailure), preparationFailure));
+        return output({ results: (isRecord(preparationError) && preparationError.results) || [] });
       }
       rendered = prepared.rendered;
       receipt = { schemaVersion: 1, operationId: key, vault, inputDigest: loaded.inputDigest, schemaDigest, created: date, phase: 'prepared', manifest: 'pending', results: prepared.results, errors: [] };
-      try { save(receipt); } catch (e) { errors.push(fault('RECEIPT_IO', 'prepared', e)); return output(); }
+      try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', 'prepared', receiptWriteError)); return output(); }
     } else {
       const date = receipt.created;
       rendered = loaded.inputs.map((item: PlanInput) => render(vault, item, date, opts, clock));
@@ -299,8 +299,8 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     }
     // Revalidate ordered references against today's disk before any resumed publication.
     let availableIds;
-    try { availableIds = readAllEntries(vault).map((e: ReturnType<typeof readAllEntries>[number]) => e.id); }
-    catch (e) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', e)); receipt.phase = 'needs-repair'; return output(); }
+    try { availableIds = readAllEntries(vault).map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id); }
+    catch (entriesReadError) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', entriesReadError)); receipt.phase = 'needs-repair'; return output(); }
     for (const row of receipt.results) {
       const planned = planItem(rendered, row.index);
       for (const ref of entryReferences(planned.data)) {
@@ -313,7 +313,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     }
     receipt.errors = [];
     receipt.phase = 'writing';
-    try { save(receipt); } catch (e) { errors.push(fault('RECEIPT_IO', 'writing', e)); return output(); }
+    try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', 'writing', receiptWriteError)); return output(); }
     // Reconcile the whole incomplete operation before publishing anything else.
     for (const row of receipt.results) {
       try {
@@ -331,10 +331,10 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
           if (row.state === 'reused' && planned.data.type === 'source') { if (!sameSource(entry, planned) || !suitable(entry, planned, planItem(loaded.inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
           else if (sha256Tagged(text) !== row.fingerprint) throw new Error('destination fingerprint changed');
           found = true;
-        } catch (e) { if (errorCode(e) !== 'ENOENT' || row.state !== 'pending') throw e; }
+        } catch (destinationReadError) { if (errorCode(destinationReadError) !== 'ENOENT' || row.state !== 'pending') throw destinationReadError; }
         if (found && row.state === 'pending') row.state = 'created';
         if (row.state === 'conflict' || row.state === 'failed') throw new Error('repair the original conflict before replay');
-      } catch (e) { errors.push(fault('DESTINATION_CONFLICT', row.index, e)); }
+      } catch (reconciliationError) { errors.push(fault('DESTINATION_CONFLICT', row.index, reconciliationError)); }
     }
     if (!errors.length) for (const row of receipt.results) {
       if (row.state !== 'pending') continue;
@@ -353,9 +353,9 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
         fs.linkSync(tmp, path);
         row.state = 'created';
         event('published', row);
-      } catch (e) { errors.push(fault(errorCode(e) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, e)); break; }
+      } catch (publicationError) { errors.push(fault(errorCode(publicationError) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, publicationError)); break; }
       finally { try { unlinkInside(vault, tmp); } catch {} }
-      try { save(receipt); } catch (e) { errors.push(fault('RECEIPT_IO', row.index, e)); return output(); }
+      try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', row.index, receiptWriteError)); return output(); }
     }
     if (!errors.length) {
       try {
@@ -364,12 +364,12 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
         if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
         writeManifest(vaultPath, manifest);
         receipt.manifest = 'complete';
-      } catch (e) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', e)); }
+      } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
     }
     receipt.phase = errors.length ? 'needs-repair' : 'complete'; receipt.errors = [...errors];
-    try { save(receipt); } catch (e) { receipt.phase = 'needs-repair'; errors.push(fault('RECEIPT_IO', 'finalization', e)); }
+    try { save(receipt); } catch (receiptWriteError) { receipt.phase = 'needs-repair'; errors.push(fault('RECEIPT_IO', 'finalization', receiptWriteError)); }
     return output();
-  } catch (e) { for (const f of failuresOf(e)) errors.push(fault(receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(f), f)); return output(); }
+  } catch (operationError) { for (const operationFailure of failuresOf(operationError)) errors.push(fault(receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(operationFailure), operationFailure)); return output(); }
   finally {
     if (owned && lock !== undefined) {
       try { unlinkInside(vault, join(lock, 'owner.json')); } catch {}

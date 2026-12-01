@@ -33,13 +33,13 @@ export function navHtml(index: NavIndex | null = null, id: string | null = null)
   if (!index) return links + '</nav>';
   const { prev, next } = neighbours(index.pages ?? index.lessons ?? [], id);
   const pos = pathPosition(index, id);
-  const a = (e: NavRow, text: string, cls: string): string => `<a class="${cls}" href="${escapeHtml(e.path)}">${text}</a>`;
-  return links + (prev ? a(prev, `&#8592; ${escapeHtml(prev.title)}`, 'lesson-nav-prev') : '') +
-    (pos ? `<span class="lesson-nav-line">${pos}</span>` : '') + (next ? a(next, `${escapeHtml(next.title)} &#8594;`, 'lesson-nav-next') : '') + '</nav>';
+  const navLink = (destination: NavRow, text: string, cls: string): string => `<a class="${cls}" href="${escapeHtml(destination.path)}">${text}</a>`;
+  return links + (prev ? navLink(prev, `&#8592; ${escapeHtml(prev.title)}`, 'lesson-nav-prev') : '') +
+    (pos ? `<span class="lesson-nav-line">${pos}</span>` : '') + (next ? navLink(next, `${escapeHtml(next.title)} &#8594;`, 'lesson-nav-next') : '') + '</nav>';
 }
 
 // The server-inserted bar: after <body> on an HTML page that does not load quiz.js.
-export const withNav = (html: string): string => (/<script[^>]*quiz\.js/i.test(html) ? html : html.replace(/<body\b[^>]*>/i, (m: string) => m + navHtml()));
+export const withNav = (html: string): string => (/<script[^>]*quiz\.js/i.test(html) ? html : html.replace(/<body\b[^>]*>/i, (bodyTag: string) => bodyTag + navHtml()));
 
 export const STATIC_DIRS: string[] = ['lessons', 'reference', 'assets', 'brand'];
 export const CONTENT_TYPES: Record<string, string> = {
@@ -68,14 +68,14 @@ export function footnoteCitations(html: string, titles: Titles = {}, sourceHref:
   const anchor = /<a\b([^>]*)\bdata-cite\s*=\s*(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/a>/gi;
   const title = (id: string) => (Object.hasOwn(titles, id) ? titles[id] ?? id : id); // an id from the page: `constructor` is not a title (S-13)
   const body = before.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
-    const n = num(id);
-    return `<a${pre}data-cite="${id}"${post} class="cite" href="#src-${escapeHtml(String(id))}" title="${escapeHtml(String(title(id)))}">[${n}]</a>`;
+    const citationNumber = num(id);
+    return `<a${pre}data-cite="${id}"${post} class="cite" href="#src-${escapeHtml(String(id))}" title="${escapeHtml(String(title(id)))}">[${citationNumber}]</a>`;
   });
   if (!sourcesMatch) return body;
   const srcBody = sources.replace(anchor, (_: string, pre: string, _q: string, id: string, post: string) => {
-    const n = num(id);
+    const sourceNumber = num(id);
     const hrefOnly = /\bhref\s*=/.test(pre + post) ? '' : ` href="${escapeHtml(String(sourceHref(id)))}"`;
-    return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${n}] ${escapeHtml(String(title(id)))}</a>`;
+    return `<a${pre}data-cite="${id}"${post}${hrefOnly} id="src-${escapeHtml(String(id))}">[${sourceNumber}] ${escapeHtml(String(title(id)))}</a>`;
   });
   const [, opening, , , closing] = sourcesMatch;
   if (opening === undefined || closing === undefined) throw new Error('footnoteCitations: expected sources block tags');
@@ -84,7 +84,7 @@ export function footnoteCitations(html: string, titles: Titles = {}, sourceHref:
 
 // Spec 49 D3: what the server shows of a lab: its cost line and the paths of the steps the author ran, escaped.
 export const labStepsHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml(lab.cost)}</p><p>The author ran:</p>` +
-  [lab.up, lab.verify, lab.down].filter((c: LabStep | undefined) => !!c).map((c: LabStep) => `<pre>${escapeHtml(c.script)}</pre>`).join('');
+  [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('');
 export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
 // After the opening tag of the lab block parseBlocks returns, when labs/labs.json is valid and names its data-lab:
 // the steps, then under --labs on a request without the lab cookie (`lab: 'open'`) the lab-open line. With the
@@ -111,8 +111,8 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
   const target = join(workspaceDir, decoded);
   const glossary = target === join(workspaceDir, 'GLOSSARY.md');
   // Check the URL's own folder before following its links.
-  const allowed = glossary || STATIC_DIRS.some((d: string) => {
-    const folder = join(workspaceDir, d);
+  const allowed = glossary || STATIC_DIRS.some((dir: string) => {
+    const folder = join(workspaceDir, dir);
     return relative(folder, target) !== '' && isInside(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
   });
   if (!allowed) return { status: HTTP.notFound };

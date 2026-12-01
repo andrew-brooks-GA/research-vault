@@ -85,7 +85,7 @@ export function reviewerHash(): string | null { return existsSync(REVIEWER_FILE)
 const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
 // A row counts for a file while its verdict passes and the reviewer that gave it is the one
 // installed; a row written before the reviewer field keeps standing.
-const isPassingRow = (r: LedgerRow, file: string, reviewer: string | null) => r.event === 'claims' && r.file === file && passing(r.verdict) && (r.reviewer == null || r.reviewer === reviewer);
+const isPassingRow = (row: LedgerRow, file: string, reviewer: string | null) => row.event === 'claims' && row.file === file && passing(row.verdict) && (row.reviewer == null || row.reviewer === reviewer);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
@@ -109,12 +109,12 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
 // that row only; the header and separator stay in the section.
 export const HEADING_RE: RegExp = /^#{1,6}\s+(.+?)\s*#*\s*$/;
 export const TABLE_SEP_RE: RegExp = /^\s*\|[\s:|-]*-[\s:|-]*$/;
-const slugOf = (s: string) => s.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, UNIT_SLUG_MAX_CHARS) || 'untitled';
+const slugOf = (text: string) => text.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, UNIT_SLUG_MAX_CHARS) || 'untitled';
 export function mdUnits(text: string): MarkdownUnit[] {
   const lines = text.split(/\r?\n/);
   const out: MarkdownUnit[] = [];
   let fence = false, table = false, cur: UnitStart | null = null, rows: MarkdownUnit[] = [];
-  const freeUnitName = (name: string) => { while (out.some((u: MarkdownUnit) => u.unit === name) || rows.some((u: MarkdownUnit) => u.unit === name)) name += '#'; return name; };
+  const freeUnitName = (name: string) => { while (out.some((closedUnit: MarkdownUnit) => closedUnit.unit === name) || rows.some((tableRow: MarkdownUnit) => tableRow.unit === name)) name += '#'; return name; };
   const close = (end: number) => {
     // Trailing blank lines belong to no section.
     while (cur && end >= cur.start) {
@@ -148,7 +148,7 @@ export function mdUnits(text: string): MarkdownUnit[] {
     cur = { unit: freeUnitName(`sec:${slugOf(heading)}`), start: lineIndex + 1 };
   });
   close(lines.length);
-  return out.some((u: MarkdownUnit) => u.unit !== 'sec:preamble' && !u.row) ? out : [];
+  return out.some((markdownUnit: MarkdownUnit) => markdownUnit.unit !== 'sec:preamble' && !markdownUnit.row) ? out : [];
 }
 
 // Block pages cover every raw text position: each removed span is hashed by its unit;
@@ -178,27 +178,27 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
   if (!blocks.size) {
     const lines = html.split(/\r?\n/);
     const md = mdUnits(html);
-    const rowLines = new Set(md.filter((u: MarkdownUnit) => u.row).map((u: MarkdownUnit) => u.start));
+    const rowLines = new Set(md.filter((unit: MarkdownUnit) => unit.row).map((row: MarkdownUnit) => row.start));
     // A section hashes without its table rows, so a row edit leaves the section's hash as it was.
-    for (const u of md) units[u.unit] = contentHash(lines.slice(u.start - 1, u.end).filter((_: string, k: number) => u.row || !rowLines.has(u.start + k)).join('\n'));
+    for (const markdownUnit of md) units[markdownUnit.unit] = contentHash(lines.slice(markdownUnit.start - 1, markdownUnit.end).filter((_: string, lineOffset: number) => markdownUnit.row || !rowLines.has(markdownUnit.start + lineOffset)).join('\n'));
     return Object.keys(units).length ? units : { all: contentHash(html) };
   }
   const task = page && taskFile(page);
   const spans = blockSpans(html);
-  const names = new Set(spans.map((b: ReturnType<typeof blockSpans>[number]) => b.name));
+  const names = new Set(spans.map((span: ReturnType<typeof blockSpans>[number]) => span.name));
   const seen = new Set<string>();
   const removed: RemovedSpan[] = [];
   // Reserve real names before assigning suffixes: note#2 can itself be a real name.
   // rest is the residual; __proto__ cannot be assigned as an own property of units.
   const unique = (base: string, repeated: boolean = false) => {
-    let name = repeated ? base + `#${UNIT_SUFFIX_START}` : base, n = repeated ? UNIT_SUFFIX_START + 1 : UNIT_SUFFIX_START;
-    while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + n++;
+    let name = repeated ? base + `#${UNIT_SUFFIX_START}` : base, suffix = repeated ? UNIT_SUFFIX_START + 1 : UNIT_SUFFIX_START;
+    while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + suffix++;
     return name;
   };
   for (const { name, html: inner, start, end } of spans) {
     const repeated = seen.has(name);
     seen.add(name);
-    const cover = (a: number, b: number, replacement: string = '\0') => removed.push({ start: a, end: b, replacement });
+    const cover = (spanStart: number, spanEnd: number, replacement: string = '\0') => removed.push({ start: spanStart, end: spanEnd, replacement });
     if (name === 'fact' && !repeated) {
       const paragraphs = [...inner.matchAll(/<p\b[^>]*>[\s\S]*?<\/p>/gi)];
       paragraphs.forEach((pm: RegExpExecArray, i: number) => {
@@ -225,7 +225,7 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
   // Only remove spans whose raw bytes were hashed (or canonical quiz text). Merge overlaps
   // from nested blocks; an enclosing raw unit already covers anything it contains.
   let rest = '', offset = 0;
-  for (const span of removed.sort((a: RemovedSpan, b: RemovedSpan) => a.start - b.start || b.end - a.end)) {
+  for (const span of removed.sort((left: RemovedSpan, right: RemovedSpan) => left.start - right.start || right.end - left.end)) {
     if (span.start < offset) continue;
     rest += html.slice(offset, span.start) + span.replacement;
     offset = span.end;
@@ -249,7 +249,7 @@ const pageBlocks = (text: string, page: string | null) => (page && extname(page)
 
 // The workspace is the nearest directory above the page that holds MISSION.md, else the page's grandparent.
 function workspaceOf(page: string) {
-  for (let d = dirname(page); dirname(d) !== d; d = dirname(d)) if (existsSync(join(d, 'MISSION.md'))) return d;
+  for (let dir = dirname(page); dirname(dir) !== dir; dir = dirname(dir)) if (existsSync(join(dir, 'MISSION.md'))) return dir;
   return dirname(dirname(page));
 }
 
@@ -269,7 +269,7 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
     if (attrs === undefined) throw new Error('imageRefs: expected tag attributes');
     const src = imgAttr(attrs, 'src');
     if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
-    const fig = figs.find((f: RegExpExecArray) => f.index < tagMatch.index && tagMatch.index < f.index + f[0].length);
+    const fig = figs.find((figureMatch: RegExpExecArray) => figureMatch.index < tagMatch.index && tagMatch.index < figureMatch.index + figureMatch[0].length);
     const target = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
     if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(target.path.replace(/\/.*/s, '')))) continue;
     const file = join(ws, target.path);
@@ -293,7 +293,7 @@ function scriptHash(script: Pick<ImageRef, 'path' | 'body'>) {
 
 export function referencedScripts(page: string): string[] {
   if (extname(page) !== '.html') return [];
-  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false, scripts: true }).filter((s: ImageRef) => s.ok).map((s: ImageRef) => s.file); } catch { return []; }
+  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false, scripts: true }).filter((script: ImageRef) => script.ok).map((script: ImageRef) => script.file); } catch { return []; }
 }
 
 // The existing image files a lesson or reference page references, as absolute paths; none for a page that cannot be read.
@@ -324,7 +324,7 @@ function taskPath(page: string): string | null {
 function pageDeps(html: string, page: string) {
   if (!pageBlocks(html, page).size) return [];
   const images = imageRefs(html, page, { bytes: false }).filter((i: ImageRef) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.replace(/\/.*/s, '')));
-  return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((r: ImageRef) => r.file).concat(taskPath(page) ?? []);
+  return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((ref: ImageRef) => ref.file).concat(taskPath(page) ?? []);
 }
 
 // The binding of this repo root and the language of a code.globs file under it, else null. A
@@ -341,9 +341,9 @@ function ledgerRows(repoRoot: string): LedgerRow[] {
   const ledger = join(repoRoot, LEDGER_FILENAME);
   assertInsideVault(repoRoot, ledger);
   return existsSync(ledger)
-    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((l: string) => {
+    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((line: string) => {
       try {
-        const row = parseJson(l);
+        const row = parseJson(line);
         return isRecord(row) ? [row] : [];
       } catch { return []; }
     }) : [];
@@ -360,16 +360,16 @@ export function changedUnits(repoRoot: string, filePath: string, opts?: GateOpti
 function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, units: UnitHashes, reviewer: string | null = reviewerHash()): string[] {
   const file = ledgerKey(repoRoot, filePath);
   const covered = new Set<unknown>();
-  for (const r of ledgerRows(repoRoot)) {
-    if (!isPassingRow(r, file, reviewer)) continue;
-    const hashes = r.units;
+  for (const row of ledgerRows(repoRoot)) {
+    if (!isPassingRow(row, file, reviewer)) continue;
+    const hashes = row.units;
     // Array values can also cover a hash. A string's enumerable values are single characters.
     if (isRecord(hashes) || Array.isArray(hashes)) {
-      for (const h of Object.values<unknown>(hashes)) covered.add(h);
+      for (const coveredHash of Object.values<unknown>(hashes)) covered.add(coveredHash);
     }
   }
-  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((s: ImageRef) => s.shipped).map(scriptHash));
-  return Object.entries(units).filter(([id, h]: [string, string]) => !covered.has(h) && !(id.startsWith('script:') && shipped.has(h))).map(([id]: [string, string]) => id);
+  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((script: ImageRef) => script.shipped).map(scriptHash));
+  return Object.entries(units).filter(([id, unitHash]: [string, string]) => !covered.has(unitHash) && !(id.startsWith('script:') && shipped.has(unitHash))).map(([id]: [string, string]) => id);
 }
 
 // What a claims row stores of the draft and the files beside it (its sha256 and its unit hashes, which hold the
@@ -418,19 +418,19 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
   const reviewer = reviewerHash();
-  const hit = rows.findLast((r: LedgerRow) => isPassingRow(r, file, reviewer) && r.sha256 === sha256);
+  const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, reviewer) && row.sha256 === sha256);
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
   const hashes = hit?.units;
-  if (hit && !pending.some((u: string) => u.startsWith('img:') || u.startsWith('script:') || (u === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') || (unitId === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
   if (pending.length) {
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
-    const reviewerChanged = rows.some((r: LedgerRow) => r.event === 'claims' && r.file === file && passing(r.verdict) && r.reviewer != null && r.reviewer !== reviewer);
+    const reviewerChanged = rows.some((row: LedgerRow) => row.event === 'claims' && row.file === file && passing(row.verdict) && row.reviewer != null && row.reviewer !== reviewer);
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }) };
   }
-  const last = rows.findLast((r: LedgerRow) => isPassingRow(r, file, reviewer) && r.units);
+  const last = rows.findLast((row: LedgerRow) => isPassingRow(row, file, reviewer) && row.units);
   return { file, sha256, verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [] };
 }
 
@@ -450,7 +450,7 @@ const BODY_TYPES = new Set<unknown>(['source', 'note']);
 // Body text after the first `# ` title line, trimmed.
 export function bodyText(body: string): string {
   const lines = body.split('\n');
-  const i = lines.findIndex((l: string) => l.startsWith('# '));
+  const i = lines.findIndex((line: string) => line.startsWith('# '));
   return lines.slice(i + 1).join('\n').trim();
 }
 
@@ -461,18 +461,18 @@ function changedCites(text: string, sections: readonly MarkdownUnit[], changed: 
   const all = extractCitations(text);
   if (!changed || !sections.length) return all;
   const lines = text.split(/\r?\n/);
-  const rowLines = new Set(sections.filter((u: MarkdownUnit) => u.row).map((u: MarkdownUnit) => u.start));
-  const cut = (u: MarkdownUnit, rows: boolean) => extractCitations(lines.slice(u.start - 1, u.end).filter((_: string, k: number) => rows || !rowLines.has(u.start + k)).join('\n'));
+  const rowLines = new Set(sections.filter((unit: MarkdownUnit) => unit.row).map((row: MarkdownUnit) => row.start));
+  const cut = (unit: MarkdownUnit, rows: boolean) => extractCitations(lines.slice(unit.start - 1, unit.end).filter((_: string, lineOffset: number) => rows || !rowLines.has(unit.start + lineOffset)).join('\n'));
   const out: Citation[] = [];
-  for (const u of sections.filter((s: MarkdownUnit) => changed.includes(s.unit))) {
-    let c = cut(u, true);
-    if (!c.length && u.row) {
-      const section = sections.find((s: MarkdownUnit) => !s.row && s.start <= u.start && u.end <= s.end);
+  for (const changedUnit of sections.filter((candidate: MarkdownUnit) => changed.includes(candidate.unit))) {
+    let cites = cut(changedUnit, true);
+    if (!cites.length && changedUnit.row) {
+      const section = sections.find((candidateSection: MarkdownUnit) => !candidateSection.row && candidateSection.start <= changedUnit.start && changedUnit.end <= candidateSection.end);
       if (!section) throw new Error('changedCites: expected a section for the table row');
-      c = cut(section, false);
+      cites = cut(section, false);
     }
-    if (!c.length) return all;
-    out.push(...c);
+    if (!cites.length) return all;
+    out.push(...cites);
   }
   return out.length ? out : all;
 }
@@ -483,53 +483,53 @@ function changedCites(text: string, sections: readonly MarkdownUnit[], changed: 
 export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], code = null, changed = null, now = new Date() }: EvidenceOptions = {}): Evidence {
   if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
   const manifest = buildManifest(vaultPath, now);
-  const byId = new Map(manifest.entries.map((e: ManifestEntry) => [e.id, e]));
+  const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
   const text = readFileSync(draftPath, 'utf8');
   const links = code ? extractCodeLinks(text, code.lang) : null;
   const sections = !code && !pageBlocks(text, draftPath).size ? mdUnits(text) : null;
-  const cites: Citation[] = [...(links ? links.map((l: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: l.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
+  const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
   const day = isoDay(now);
   const schema = loadSchema(PLUGIN_ROOT);
   const hit = new Map<string, ManifestEntry>();
   const uncovered: Citation[] = [];
-  for (const r of checkCitations(cites, manifest.entries, schema, day)) {
-    if (r.status !== 'uncovered') {
-      const entry = byId.get(r.id);
+  for (const checked of checkCitations(cites, manifest.entries, schema, day)) {
+    if (checked.status !== 'uncovered') {
+      const entry = byId.get(checked.id);
       if (!entry) throw new Error('evidenceFor: expected the cited entry in the manifest');
-      hit.set(r.id, entry);
-    } else if (!uncovered.some((u: Citation) => u.type === r.type && u.value === r.value)) uncovered.push({ type: r.type, value: r.value });
+      hit.set(checked.id, entry);
+    } else if (!uncovered.some((citation: Citation) => citation.type === checked.type && citation.value === checked.value)) uncovered.push({ type: checked.type, value: checked.value });
   }
   // The sources behind a listed note (spec 52 point 1). One step: a note named by a note is listed and not followed.
-  for (const e of [...hit.values()]) {
-    if (e.type !== 'note') continue;
-    for (const id of e.sources || []) {
+  for (const noteEntry of [...hit.values()]) {
+    if (noteEntry.type !== 'note') continue;
+    for (const id of noteEntry.sources || []) {
       const source = byId.get(id);
       if (source) hit.set(id, source);
     }
   }
-  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((s: ReturnType<typeof listStale>[number]) => s.id));
+  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((staleRow: ReturnType<typeof listStale>[number]) => staleRow.id));
   const bodies = new Map<string, string>();
   for (const abs of walkEntries(vaultPath)) {
     const { id, body } = readEntry(abs);
     if (hit.has(id)) bodies.set(id, bodyText(body));
   }
-  const entries = [...hit.values()].sort((a: ManifestEntry, b: ManifestEntry) => a.id.localeCompare(b.id)).map((e: ManifestEntry) => ({
-    id: e.id, type: e.type, status: e.status, stale: stale.has(e.id),
-    noBody: BODY_TYPES.has(e.type) && (bodies.get(e.id) ?? '').length < MIN_BODY_CHARS,
+  const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => left.id.localeCompare(right.id)).map((entry: ManifestEntry) => ({
+    id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
+    noBody: BODY_TYPES.has(entry.type) && (bodies.get(entry.id) ?? '').length < MIN_BODY_CHARS,
   }));
   const out: Evidence = { entries, uncovered };
   if (code && links) {
     const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
-    out.units = codeUnits(text, code.lang).map((u: ReturnType<typeof codeUnits>[number]) => ({
-      unit: u.unit, start: u.start, end: u.end, status: worstStatus(rows.filter((_r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
+    out.units = codeUnits(text, code.lang).map((codeUnit: ReturnType<typeof codeUnits>[number]) => ({
+      unit: codeUnit.unit, start: codeUnit.start, end: codeUnit.end, status: worstStatus(rows.filter((_r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
         const link = links[i];
         if (!link) throw new Error('evidenceFor: expected a link for the code check row');
-        return link.declLine === u.declLine;
+        return link.declLine === codeUnit.declLine;
       })),
     }));
   } else if (sections) {
     // A Markdown draft: one line per heading section, so the reviewer can read only the changed ones.
-    if (sections.length) out.units = sections.map((u: MarkdownUnit) => ({ ...u, status: 'prose' }));
+    if (sections.length) out.units = sections.map((section: MarkdownUnit) => ({ ...section, status: 'prose' }));
   } else {
     // A lesson or reference page: the image files it references that exist, for the reviewer to open.
     out.images = [...new Map(imageRefs(text, draftPath).flatMap(({ path, body }: ImageRef): [string, EvidenceImage][] => body ? [[path, { path, sha256: contentHash(body) }]] : [])).values()];
@@ -542,9 +542,9 @@ const DISPLAY_MAX = 4096;
 
 // S-11: screen entry values and uncovered citations, and list images only when screening leaves their paths unchanged.
 export function renderEvidence({ entries, uncovered, images = [] }: RenderEvidenceInput): string {
-  const lines = entries.map((e: RenderEvidenceInput['entries'][number]) =>
-    `${screenText(e.id)} [${[e.type, e.status, e.stale && 'STALE', e.noBody && 'no-body'].filter(Boolean).map((v: unknown) => screenText(v)).join(', ')}]`);
-  for (const u of uncovered) lines.push(`uncovered: ${screenText(u.value, DISPLAY_MAX)}`);
+  const lines = entries.map((entry: RenderEvidenceInput['entries'][number]) =>
+    `${screenText(entry.id)} [${[entry.type, entry.status, entry.stale && 'STALE', entry.noBody && 'no-body'].filter(Boolean).map((label: unknown) => screenText(label)).join(', ')}]`);
+  for (const citation of uncovered) lines.push(`uncovered: ${screenText(citation.value, DISPLAY_MAX)}`);
   for (const i of images) {
     if (screenText(i.path, DISPLAY_MAX) === i.path) lines.push(`image: ${i.path} sha256:${i.sha256}`);
   }
@@ -553,7 +553,7 @@ export function renderEvidence({ entries, uncovered, images = [] }: RenderEviden
 
 export function renderChangedUnits(repoRoot: string, filePath: string, changed: readonly string[], units?: Evidence['units']): string {
   let out = `changed units: ${changed.map(screenName).join(', ') || 'none'}\n`;
-  for (const u of units ?? []) if (changed.includes(u.unit)) out += `unit ${screenName(u.unit)} ${screenName(ledgerKey(repoRoot, filePath))}:${u.start}-${u.end} ${screenText(u.status, DISPLAY_MAX)}\n`;
+  for (const evidenceUnit of units ?? []) if (changed.includes(evidenceUnit.unit)) out += `unit ${screenName(evidenceUnit.unit)} ${screenName(ledgerKey(repoRoot, filePath))}:${evidenceUnit.start}-${evidenceUnit.end} ${screenText(evidenceUnit.status, DISPLAY_MAX)}\n`;
   return out;
 }
 
@@ -564,10 +564,10 @@ export function findWorkspaces(repoRoot: string, vaultPath: string): string[] {
   const walk = (dir: string) => {
     let dirents;
     try { dirents = readdirSync(dir, { withFileTypes: true }); } catch { return; } // unreadable: skip it
-    if (dirents.some((d: Dirent) => d.isFile() && d.name === 'MISSION.md')) out.push(dir);
-    for (const d of dirents) {
-      if (!d.isDirectory() || SKIP_DIRS.has(d.name)) continue;
-      const sub = join(dir, d.name);
+    if (dirents.some((dirent: Dirent) => dirent.isFile() && dirent.name === 'MISSION.md')) out.push(dir);
+    for (const dirent of dirents) {
+      if (!dirent.isDirectory() || SKIP_DIRS.has(dirent.name)) continue;
+      const sub = join(dir, dirent.name);
       if (sub !== vault) walk(sub);
     }
   };
@@ -598,55 +598,55 @@ export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfi
     }
   }
   const top = git(['rev-parse', '--show-toplevel']).trim();
-  const paths = (out: string) => out.split('\0').filter(Boolean).map((f: string) => resolve(top, f));
+  const paths = (out: string) => out.split('\0').filter(Boolean).map((gitPath: string) => resolve(top, gitPath));
   // A submodule (gitlink) holds no file to judge; T is a type change (a link replaced by a file, or the reverse).
   const staged = new Set(paths(git(['diff', '--cached', '--name-only', '--diff-filter=ACMRT', '--ignore-submodules=all', '-z'])));
   // Tracked files whose working copy differs from the index or is gone.
   const dirty = new Set(paths(git(['diff', '--name-only', '--ignore-submodules=all', '-z'])));
   const blobs = new Map<string, Buffer>();
-  const blob = (f: string) => {
-    const cached = blobs.get(f);
+  const blob = (filePath: string) => {
+    const cached = blobs.get(filePath);
     if (cached !== undefined) return cached;
-    const bytes = git(['cat-file', '--filters', `:0:${ledgerKey(top, f)}`], 'buffer');
-    blobs.set(f, bytes);
+    const bytes = git(['cat-file', '--filters', `:0:${ledgerKey(top, filePath)}`], 'buffer');
+    blobs.set(filePath, bytes);
     return bytes;
   };
   // The bytes a file is judged by; null for a clean file that cannot be read.
-  const read = (f: string) => {
-    if (dirty.has(f) || !existsSync(f)) return blob(f);
-    try { return readFileSync(f); } catch { return null; }
+  const read = (filePath: string) => {
+    if (dirty.has(filePath) || !existsSync(filePath)) return blob(filePath);
+    try { return readFileSync(filePath); } catch { return null; }
   };
   const deps = new Map<string, string[]>();
-  const depsOf = (f: string) => {
-    const cached = deps.get(f);
+  const depsOf = (pagePath: string) => {
+    const cached = deps.get(pagePath);
     if (cached !== undefined) return cached;
-    const files = pageDeps(read(f)?.toString('utf8') ?? '', f);
-    deps.set(f, files);
+    const files = pageDeps(read(pagePath)?.toString('utf8') ?? '', pagePath);
+    deps.set(pagePath, files);
     return files;
   };
   const gates = gateRule(top, vaultPath, cfg);
-  const own = [...staged].filter((f: string) => (dirty.has(f) || !existsSync(f) || statSync(f).isFile()) && gates(f, () => blob(f)));
+  const own = [...staged].filter((stagedFile: string) => (dirty.has(stagedFile) || !existsSync(stagedFile) || statSync(stagedFile).isFile()) && gates(stagedFile, () => blob(stagedFile)));
   // Only an HTML page references an image, a script or a requirements file. A page on disk and clean is gated as
   // gatedFiles finds it; one that differs or is gone, by its index version.
   const others = [...new Set([...gatedFiles(top, vaultPath, cfg), ...dirty])]
-    .filter((f: string) => !staged.has(f) && extname(f) === '.html' && (!dirty.has(f) || gates(f, () => blob(f))) && depsOf(f).some((d: string) => staged.has(d)));
+    .filter((pagePath: string) => !staged.has(pagePath) && extname(pagePath) === '.html' && (!dirty.has(pagePath) || gates(pagePath, () => blob(pagePath))) && depsOf(pagePath).some((dependency: string) => staged.has(dependency)));
   // A page that is untracked is skipped: nothing of it is committed.
   const untracked = others.length ? paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...others])) : [];
-  const pages = [...own, ...others.filter((f: string) => !untracked.includes(f))];
+  const pages = [...own, ...others.filter((pagePath: string) => !untracked.includes(pagePath))];
   const all = [...new Set(pages.flatMap(depsOf))];
-  const inside = all.filter((d: string) => !/^\.\.(\/|$)/.test(ledgerKey(top, d)));
+  const inside = all.filter((dependency: string) => !/^\.\.(\/|$)/.test(ledgerKey(top, dependency)));
   // A file outside the repository cannot be staged: it differs when it exists.
-  const differ = new Set(all.filter((d: string) => !inside.includes(d) && existsSync(d)));
+  const differ = new Set(all.filter((dependency: string) => !inside.includes(dependency) && existsSync(dependency)));
   if (inside.length) {
-    for (const f of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(f);
-    for (const f of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(f);
+    for (const dirtyDependency of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(dirtyDependency);
+    for (const untrackedDependency of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(untrackedDependency);
   }
   const cache: ManifestCache = {};
-  return pages.map((f: string) => {
-    const content = read(f) ?? undefined;
-    const { file, verdict, reviewerChanged, units } = gateStatus(repoRoot, f, { content });
-    const missing = verdict ? 0 : missingEvidence(repoRoot, f, vaultPath, units, cache, content, now);
-    const differs = depsOf(f).filter((d: string) => differ.has(d)).map((d: string) => ledgerKey(repoRoot, d));
+  return pages.map((pagePath: string) => {
+    const content = read(pagePath) ?? undefined;
+    const { file, verdict, reviewerChanged, units } = gateStatus(repoRoot, pagePath, { content });
+    const missing = verdict ? 0 : missingEvidence(repoRoot, pagePath, vaultPath, units, cache, content, now);
+    const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
     return { file, verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
   });
 }
@@ -661,7 +661,7 @@ export function missingEvidence(repoRoot: string, filePath: string, vaultPath: s
     const text = (content ?? readFileSync(abs)).toString('utf8');
     const cites = changedCites(text, !pageBlocks(text, abs).size ? mdUnits(text) : [], units?.length ? units : null);
     const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), isoDay(now));
-    return new Set(rows.filter((r: ReturnType<typeof checkCitations>[number]) => r.status === 'uncovered' && r.type === 'id').map((r: ReturnType<typeof checkCitations>[number]) => r.value)).size;
+    return new Set(rows.filter((checked: ReturnType<typeof checkCitations>[number]) => checked.status === 'uncovered' && checked.type === 'id').map((checked: ReturnType<typeof checkCitations>[number]) => checked.value)).size;
   } catch { return 0; }
 }
 
@@ -676,23 +676,23 @@ export const WORKSPACE_GATES: readonly string[] = ['lessons/*.html', 'reference/
 // leaves the root gates nothing under it. On Node 26, path.matchesGlob and fs.globSync agree on * and **, which pass no dot name.
 function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
   const workspaces = findWorkspaces(repoRoot, vaultPath);
-  const slash = (p: string) => p.split(sep).join('/');
+  const slash = (nativePath: string) => nativePath.split(sep).join('/');
   const match = (root: string, file: string, globs: readonly string[]) => {
     const rel = slash(relative(root, file));
-    if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((d: string) => SKIP_DIRS.has(d))) return false;
-    return globs.some((g: string) => (g.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, g)))
-      : isAbsolute(g) ? matchesGlob(file, g) : matchesGlob(rel, g.replace(/^(\.\/)+/, ''))));
+    if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((folder: string) => SKIP_DIRS.has(folder))) return false;
+    return globs.some((glob: string) => (glob.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, glob)))
+      : isAbsolute(glob) ? matchesGlob(file, glob) : matchesGlob(rel, glob.replace(/^(\.\/)+/, ''))));
   };
   return (file: string, read: () => Buffer) => workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
-    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((l: ReturnType<typeof extractCodeLinks>[number]) => l.symbol));
+    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol));
 }
 
 export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
   const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATES, ws));
   const globs = cfg?.gates?.globs ?? [];
   if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)));
-  for (const f of codeFiles(cfg, repoRoot)) {
-    if (extractCodeLinks(readFileSync(f, 'utf8'), langFor(extname(f), cfg)).some((l: ReturnType<typeof extractCodeLinks>[number]) => l.symbol)) files.push(f);
+  for (const codeFile of codeFiles(cfg, repoRoot)) {
+    if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
   }
   return [...new Set(files)];
 }

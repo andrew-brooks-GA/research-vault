@@ -24,16 +24,16 @@ type SupersedeRow = Pick<ManifestEntry, 'id' | 'type' | 'status' | 'source_url'>
 };
 type TopicUsage = { queried: number; noMatch: number };
 
-export const isStubBody = (body: string | null | undefined): boolean => !(body || '').split('\n').some(l => {
-  const t = l.trim();
-  return t && t !== '-' && !t.startsWith('#') && t !== '```';
+export const isStubBody = (body: string | null | undefined): boolean => !(body || '').split('\n').some(line => {
+  const trimmedLine = line.trim();
+  return trimmedLine && trimmedLine !== '-' && !trimmedLine.startsWith('#') && trimmedLine !== '```';
 });
 
 function listStubBodies(vaultPath: string) {
   const out = [];
   for (const abs of walkEntries(vaultPath)) {
-    const e = readEntry(abs);
-    if (e.data.type !== 'source' && isStubBody(e.body)) out.push(e.id);
+    const entry = readEntry(abs);
+    if (entry.data.type !== 'source' && isStubBody(entry.body)) out.push(entry.id);
   }
   return out;
 }
@@ -60,9 +60,9 @@ function listQuoteResidue(vaultPath: string) {
   const out = [];
   for (const abs of walkEntries(vaultPath)) {
     const raw = readFileSync(abs, 'utf8');
-    const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (!m) continue;
-    const [, frontmatter] = m;
+    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!match) continue;
+    const [, frontmatter] = match;
     if (frontmatter === undefined) throw new Error('listQuoteResidue: expected a frontmatter capture');
     if (frontmatter.includes('\\"')) out.push(basename(abs, '.md'));
   }
@@ -72,13 +72,13 @@ function listQuoteResidue(vaultPath: string) {
 // Notes/syntheses whose evidence chain (sources/contributing_ids, transitively) reaches a stale
 // or superseded entry. The dependent's own staleness is reported under `stale`, not here.
 function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
-  const rows = new Map(manifest.entries.map(e => [e.id, e]));
+  const rows = new Map(manifest.entries.map(entry => [entry.id, entry]));
   const assessed = new Map<string, StaleEvidenceReason | null>();
   const reasonFor = (id: string) => {
     if (!assessed.has(id)) {
-      const r = rows.get(id);
-      if (r === undefined) throw new Error('listStaleEvidence: expected a manifest row');
-      assessed.set(id, r.status === 'superseded' ? 'superseded' : staleness(r, schema, now) ? 'stale' : null);
+      const row = rows.get(id);
+      if (row === undefined) throw new Error('listStaleEvidence: expected a manifest row');
+      assessed.set(id, row.status === 'superseded' ? 'superseded' : staleness(row, schema, now) ? 'stale' : null);
     }
     return assessed.get(id);
   };
@@ -100,7 +100,7 @@ function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
       }
       via.push({ id: node.id, reason, path });
     }
-    if (via.length) out.push({ id: entry.id, via: via.sort((a, b) => a.id.localeCompare(b.id)) });
+    if (via.length) out.push({ id: entry.id, via: via.sort((left, right) => left.id.localeCompare(right.id)) });
   }
   return out;
 }
@@ -111,9 +111,9 @@ export const OPEN_QUESTION_DAYS = 60;
 // manifest row carries no creation date).
 function listOpenQuestions(manifest: Manifest, now: Date) {
   return manifest.entries
-    .filter(e => e.type === 'question' && e.status === 'active' && e.state !== 'answered')
-    .map(e => ({ id: e.id, state: e.state, ageDays: Math.floor((now.getTime() - new Date(e.id.slice(0, ISO_DAY_LENGTH)).getTime()) / MS_PER_DAY) }))
-    .filter(q => q.ageDays > OPEN_QUESTION_DAYS);
+    .filter(entry => entry.type === 'question' && entry.status === 'active' && entry.state !== 'answered')
+    .map(question => ({ id: question.id, state: question.state, ageDays: Math.floor((now.getTime() - new Date(question.id.slice(0, ISO_DAY_LENGTH)).getTime()) / MS_PER_DAY) }))
+    .filter(questionWithAge => questionWithAge.ageDays > OPEN_QUESTION_DAYS);
 }
 
 // Pairs of non-superseded rows of one type at one subject version (absent and empty equal) that
@@ -121,16 +121,16 @@ function listOpenQuestions(manifest: Manifest, now: Date) {
 // name. Siblings at different versions are the succession the verify skill prescribes.
 // ponytail: O(n²) pair scan; index rows by url and subject name if a vault grows past tens of thousands.
 function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
-  const live = manifest.entries.filter(e => e.status !== 'superseded');
+  const live = manifest.entries.filter(entry => entry.status !== 'superseded');
   const out: { older: string; newer: string; by: 'source_url-unversioned' | 'source_url' | 'subject' }[] = [];
-  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
-    if (a.type !== b.type) continue;
+  for (const [i, older] of live.entries()) for (const newer of live.slice(i + 1)) {
+    if (older.type !== newer.type) continue;
     // Issue 72 item 8: capture keeps one URL with a version and without one as two sources; pair them too.
-    const bare = a.source_url && a.source_url === b.source_url && (verKey(a.subject?.version) === null) !== (verKey(b.subject?.version) === null);
-    if (!bare && verKey(a.subject?.version) !== verKey(b.subject?.version)) continue;
-    const by = bare ? 'source_url-unversioned' : a.source_url && a.source_url === b.source_url ? 'source_url'
-      : a.subject?.name && a.subject.name === b.subject?.name ? 'subject' : null;
-    if (by) out.push({ older: a.id, newer: b.id, by });
+    const bare = older.source_url && older.source_url === newer.source_url && (verKey(older.subject?.version) === null) !== (verKey(newer.subject?.version) === null);
+    if (!bare && verKey(older.subject?.version) !== verKey(newer.subject?.version)) continue;
+    const by = bare ? 'source_url-unversioned' : older.source_url && older.source_url === newer.source_url ? 'source_url'
+      : older.subject?.name && older.subject.name === newer.subject?.name ? 'subject' : null;
+    if (by) out.push({ older: older.id, newer: newer.id, by });
   }
   return out;
 }
@@ -139,20 +139,20 @@ function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
 // same host with more than half of the longer path's segments shared, or titles sharing at least
 // two terms and more than half of the longer title's terms. Equal URLs belong to supersedeSuspects.
 function listNearDuplicates(manifest: Manifest) {
-  const live = manifest.entries.filter(e => e.type === 'source' && e.status !== 'superseded').map(e => {
+  const live = manifest.entries.filter(entry => entry.type === 'source' && entry.status !== 'superseded').map(source => {
     let url: URL | null = null;
-    try { url = new URL(String(e.source_url)); } catch { /* unparsable: no url signal */ }
-    return { id: e.id, source_url: e.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(e.title) };
+    try { url = new URL(String(source.source_url)); } catch { /* unparsable: no url signal */ }
+    return { id: source.id, source_url: source.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(source.title) };
   });
-  const most = (shared: number, a: readonly string[], b: readonly string[]) => shared * NEAR_DUPLICATE_MAJORITY_FACTOR > Math.max(a.length, b.length);
+  const most = (shared: number, leftParts: readonly string[], rightParts: readonly string[]) => shared * NEAR_DUPLICATE_MAJORITY_FACTOR > Math.max(leftParts.length, rightParts.length);
   const out: { older: string; newer: string; by: 'url' | 'title' }[] = [];
-  for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
-    if (a.source_url && a.source_url === b.source_url) continue;
-    const segs = a.segs.filter(s => b.segs.includes(s)).length;
-    const terms = a.terms.filter(t => b.terms.includes(t)).length;
-    const by = a.host && a.host === b.host && a.segs.length && b.segs.length && most(segs, a.segs, b.segs) ? 'url'
-      : terms >= NEAR_DUPLICATE_TITLE_TERMS_MIN && most(terms, a.terms, b.terms) ? 'title' : null;
-    if (by) out.push({ older: a.id, newer: b.id, by });
+  for (const [i, older] of live.entries()) for (const newer of live.slice(i + 1)) {
+    if (older.source_url && older.source_url === newer.source_url) continue;
+    const segs = older.segs.filter(segment => newer.segs.includes(segment)).length;
+    const terms = older.terms.filter(term => newer.terms.includes(term)).length;
+    const by = older.host && older.host === newer.host && older.segs.length && newer.segs.length && most(segs, older.segs, newer.segs) ? 'url'
+      : terms >= NEAR_DUPLICATE_TITLE_TERMS_MIN && most(terms, older.terms, newer.terms) ? 'title' : null;
+    if (by) out.push({ older: older.id, newer: newer.id, by });
   }
   return out;
 }
@@ -176,19 +176,19 @@ function listUsage(vaultPath: string, manifest: Manifest) {
         }
       }
       if (ev.topic) {
-        const k = String(ev.topic);
-        let t = topics.get(k);
-        if (t === undefined) topics.set(k, t = { queried: 0, noMatch: 0 });
-        t.queried++;
-        if (ev.outcome === 'no-match') t.noMatch++;
+        const topicKey = String(ev.topic);
+        let usage = topics.get(topicKey);
+        if (usage === undefined) topics.set(topicKey, usage = { queried: 0, noMatch: 0 });
+        usage.queried++;
+        if (ev.outcome === 'no-match') usage.noMatch++;
       }
     } else if (kind === 'cited' && ev.id) count(cited, String(ev.id));
   }
-  const entries = manifest.entries.filter(e => surfaced.has(e.id) || cited.has(e.id)).map(e => ({ id: e.id, surfaced: surfaced.get(e.id) ?? 0, cited: cited.get(e.id) ?? 0 })).sort((a, b) => a.id.localeCompare(b.id));
-  const cold = manifest.entries.filter(e => e.type === 'source' && e.status !== 'superseded' && !cited.has(e.id));
-  const asked = (e: ManifestEntry) => e.topics.some(t => typeof t === 'string' && topics.has(t));
+  const entries = manifest.entries.filter(entry => surfaced.has(entry.id) || cited.has(entry.id)).map(countedEntry => ({ id: countedEntry.id, surfaced: surfaced.get(countedEntry.id) ?? 0, cited: cited.get(countedEntry.id) ?? 0 })).sort((left, right) => left.id.localeCompare(right.id));
+  const cold = manifest.entries.filter(uncitedCandidate => uncitedCandidate.type === 'source' && uncitedCandidate.status !== 'superseded' && !cited.has(uncitedCandidate.id));
+  const asked = (coldSource: ManifestEntry) => coldSource.topics.some(topic => typeof topic === 'string' && topics.has(topic));
   // fromEntries defines each topic as an own key, `__proto__` too.
-  return { entries, topics: Object.fromEntries(topics), cold: { queried: cold.filter(asked).map(e => e.id), unqueried: cold.filter(e => !asked(e)).map(e => e.id) } };
+  return { entries, topics: Object.fromEntries(topics), cold: { queried: cold.filter(asked).map(queriedSource => queriedSource.id), unqueried: cold.filter(source => !asked(source)).map(unqueriedSource => unqueriedSource.id) } };
 }
 
 type AdviseReport = {
@@ -212,24 +212,24 @@ export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: s
   const manifest = buildManifest(vaultPath, date);
   const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
-  const noteSources = new Set(manifest.entries.filter(e => e.type === 'note').flatMap(e => e.sources));
+  const noteSources = new Set(manifest.entries.filter(entry => entry.type === 'note').flatMap(note => note.sources));
   // Orphan = no backlinks and no outgoing edge of any rel (incl. superseded_by).
-  const outgoing = new Set(manifest.edges.map(e => e.from));
+  const outgoing = new Set(manifest.edges.map(edge => edge.from));
   return {
     stale: listStale(vaultPath, { pluginRoot, now: date, manifest: manifest }),
     staleEvidence: listStaleEvidence(manifest, schema, date),
-    orphans: manifest.entries.filter(e => {
-      const back = Object.hasOwn(manifest.backlinks, e.id) ? manifest.backlinks[e.id] : undefined;
-      return !(back !== undefined && back.length) && !outgoing.has(e.id);
-    }).map(e => e.id),
-    sourcesWithoutNotes: manifest.entries.filter(e => e.type === 'source' && !noteSources.has(e.id)).map(e => e.id),
+    orphans: manifest.entries.filter(orphanCandidate => {
+      const back = Object.hasOwn(manifest.backlinks, orphanCandidate.id) ? manifest.backlinks[orphanCandidate.id] : undefined;
+      return !(back !== undefined && back.length) && !outgoing.has(orphanCandidate.id);
+    }).map(orphan => orphan.id),
+    sourcesWithoutNotes: manifest.entries.filter(sourceCandidate => sourceCandidate.type === 'source' && !noteSources.has(sourceCandidate.id)).map(sourceWithoutNotes => sourceWithoutNotes.id),
     unverifiedSources: listUnverifiedSources(vaultPath),
-    missingSummaries: manifest.entries.filter(e => (e.type === 'note' || e.type === 'synthesis') && !(e.summary && e.summary.trim())).map(e => e.id),
+    missingSummaries: manifest.entries.filter(summaryCandidate => (summaryCandidate.type === 'note' || summaryCandidate.type === 'synthesis') && !(summaryCandidate.summary && summaryCandidate.summary.trim())).map(unsummarizedEntry => unsummarizedEntry.id),
     stubBodies: listStubBodies(vaultPath),
-    aliasable: manifest.entries.filter(e => e.topics.some(t => {
-      const key = tryTextValue(t);
+    aliasable: manifest.entries.filter(aliasCandidate => aliasCandidate.topics.some(topic => {
+      const key = tryTextValue(topic);
       return key !== undefined && Object.hasOwn(aliases, key);
-    })).map(e => e.id),
+    })).map(aliasableEntry => aliasableEntry.id),
     quoteResidue: listQuoteResidue(vaultPath),
     openQuestions: listOpenQuestions(manifest, date),
     supersedeSuspects: listSupersedeSuspects(manifest),
