@@ -23,6 +23,18 @@ type BrandResult = { brand: Brand | null; problems: BrandProblem[] };
 type BrandOptions = { position?: [number, number] | null; year?: number | undefined };
 type TokenResult = { value: unknown; problem?: never } | { problem: string; value?: never };
 
+const SHORT_HEX_LENGTH = 4;
+const HEX_CHANNEL_DIGITS = 2;
+const RGB_CHANNEL_MAX = 255;
+// WCAG 2.2 relative luminance and contrast ratio.
+const SRGB_LINEAR_THRESHOLD = 0.04045;
+const SRGB_LINEAR_DIVISOR = 12.92;
+const SRGB_TRANSFER_OFFSET = 0.055;
+const SRGB_TRANSFER_SCALE = 1.055;
+const SRGB_TRANSFER_EXPONENT = 2.4;
+const CONTRAST_LUMINANCE_OFFSET = 0.05;
+const TOKEN_ALIAS_HOPS_MAX = 8;
+
 // D2: the tokens a brand may set are the custom properties of lesson.css's first :root block.
 const CSS = readFileSync(new URL('../../skills/research-teach/assets/lesson.css', import.meta.url), 'utf8');
 const ROOT_BLOCK = CSS.slice(CSS.indexOf(':root {'), CSS.indexOf('}', CSS.indexOf(':root {')));
@@ -36,17 +48,21 @@ const DARK_AT = CSS.indexOf(':root[data-theme="dark"] {');
 export const BRAND_DEFAULTS: { light: Record<string, string>; dark: Record<string, string> } = { light: values(ROOT_BLOCK), dark: values(CSS.slice(DARK_AT, CSS.indexOf('}', DARK_AT))) };
 // D7 and WCAG 2.2: the contrast ratio (L1 + 0.05) / (L2 + 0.05) of two #rgb or #rrggbb colours, L the relative luminance.
 const luminance = (hex: string) => {
-  const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, (d: string) => d + d).slice(1) : hex.slice(1);
-  const channels: [number, number][] = [[0, 0.2126], [2, 0.7152], [4, 0.0722]];
-  return channels.reduce((s: number, [i, weight]: [number, number]) => {
-    const c = parseInt(h.slice(i, i + 2), HEX_RADIX) / 255;
-    return s + (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4) * weight;
+  const hexDigits = hex.length === SHORT_HEX_LENGTH ? hex.replace(/[0-9a-f]/gi, (d: string) => d + d).slice(1) : hex.slice(1);
+  const channels = {
+    red: { offset: 0, weight: 0.2126 },
+    green: { offset: 2, weight: 0.7152 },
+    blue: { offset: 4, weight: 0.0722 },
+  };
+  return Object.values(channels).reduce((s: number, { offset, weight }) => {
+    const c = parseInt(hexDigits.slice(offset, offset + HEX_CHANNEL_DIGITS), HEX_RADIX) / RGB_CHANNEL_MAX;
+    return s + (c <= SRGB_LINEAR_THRESHOLD ? c / SRGB_LINEAR_DIVISOR : ((c + SRGB_TRANSFER_OFFSET) / SRGB_TRANSFER_SCALE) ** SRGB_TRANSFER_EXPONENT) * weight;
   }, 0);
 };
 export const contrast = (a: string, b: string): number => {
   const x = luminance(a), y = luminance(b);
   const [l1, l2]: [number, number] = x < y ? [y, x] : [x, y];
-  return (l1 + 0.05) / (l2 + 0.05);
+  return (l1 + CONTRAST_LUMINANCE_OFFSET) / (l2 + CONTRAST_LUMINANCE_OFFSET);
 };
 
 const KEYS = ['name', 'logo', 'favicon', 'color', 'font', 'footer', 'audience', 'tokens', 'voice', 'dividers'];
@@ -63,7 +79,7 @@ export const brandUrl = (p: string): string => '/brand/' + p.split('/').map(enco
 function lookup(tokens: unknown, ref: string): TokenResult {
   let tokenValue: unknown = ref;
   for (let hops = 0; typeof tokenValue === 'string' && REF_RE.test(tokenValue); hops++) {
-    if (hops > 8) return { problem: `${ref}: more than eight aliases` };
+    if (hops > TOKEN_ALIAS_HOPS_MAX) return { problem: `${ref}: more than eight aliases` };
     if (!tokens) return { problem: `${ref}: no tokens file` };
     let node: unknown = tokens;
     for (const k of tokenValue.slice(1, -1).split('.')) node = isObj(node) && Object.hasOwn(node, k) ? node[k] : undefined;

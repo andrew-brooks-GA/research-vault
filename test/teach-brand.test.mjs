@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
 import { recordVerdict } from '../bin/lib/gate.ts';
 import { createServer, exportWorkspace } from '../bin/lib/teach.ts';
-import { readBrand, withBrand, BRAND_TOKENS } from '../bin/lib/brand.ts';
+import { readBrand, withBrand, BRAND_TOKENS, contrast } from '../bin/lib/brand.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
@@ -74,6 +74,16 @@ async function served(ws, paths = HTML_PATHS, { raw = false } = {}) {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 const exported = (repo) => exportWorkspace(join(repo.repo, 'learn-ws'), { vaultPath: repo.vault, entries: buildManifest(repo.vault).entries, env: {} });
+
+test('contrast computes the ratio for colours that differ in every sRGB channel', () => {
+  assert.equal(contrast('#18e', '#093212'), 3.9144951013946523);
+});
+
+test('contrast reads the red, green and blue channels in order', (t) => {
+  const parseChannel = t.mock.method(globalThis, 'parseInt');
+  contrast('#18e', '#093212');
+  assert.deepEqual(parseChannel.mock.calls.map(({ arguments: [hex] }) => hex), ['11', '88', 'ee', '09', '32', '12']);
+});
 
 test('exportWorkspace uses the supplied year in the brand copyright on the index page', (t) => {
   const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-export-year-')));

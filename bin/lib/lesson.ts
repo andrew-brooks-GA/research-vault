@@ -80,6 +80,23 @@ type ProseMetric = { file: string; block: string; paragraphs: number; sentences:
 
 export const QUIZ_MIN_ITEMS: number = 3;
 export const QUIZ_SPREAD_MAX: number = 1.6;
+const QUIZ_OPTIONS_MIN = 3;
+const QUIZ_OPTIONS_MAX = 4;
+const QUIZ_SPREAD_DECIMALS = 2;
+const EXAMPLE_PROMPT_LENGTH = 2;
+const FIGURE_LABEL_ADVANCE_RATIO = 0.5;
+const CENTERED_LABEL_DIVISOR = 2;
+const FIGURE_BOX_LABEL_INSET = 4;
+const OWNER_EXECUTE = 0o100;
+const SHEBANG_BYTES = 2;
+const FINDING_EXCERPT_MAX_CHARS = 60;
+const CHECKED_TASK_SCRIPT_COUNT = 3;
+const PROJECT_PREREQUISITES_MIN = 2;
+const CANDIDATE_LINK_DEPTH = 2;
+const TOOL_TERM_RANK = 2;
+const PROSE_AVERAGE_ROUNDING_SCALE = 10;
+const CONTRAST_MIN = 4.5;
+const CONTRAST_DECIMALS = 2;
 // Figure constants (spec 22 D4): lesson.css sets min-width 27.5rem (440px) so 440 units draw at scale 1.
 export const FIGURE_VIEWBOX_MAX: number = 440;
 export const FIGURE_LABEL_MIN: number = 14;
@@ -112,13 +129,14 @@ function captured(value: string | undefined, where: string): string {
   return value;
 }
 
+const HREF_VALUE_GROUP = 2;
 export function parseLesson(html: string): ParsedLesson {
   const blocks = parseBlocks(html);
   return {
     blocks,
     quiz: parseQuiz(blocks.get('quiz')?.html ?? html),
     cites: extractCites(html),
-    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m: RegExpExecArray) => captured(m[2], 'parseLesson')),
+    links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((m: RegExpExecArray) => captured(m[HREF_VALUE_GROUP], 'parseLesson')),
   };
 }
 
@@ -157,12 +175,12 @@ function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: Add
     const options: unknown[] = it.options;
     const correct = it.correct;
     const optionCount = options.length;
-    const optionsOk = (optionCount === 3 || optionCount === 4) && options.every((o: unknown) => typeof o === 'string') && options.every((o: string) => o.trim());
-    if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${itemIndex} has ${optionCount} option(s), need 3 or 4 non-empty strings`);
+    const optionsOk = (optionCount === QUIZ_OPTIONS_MIN || optionCount === QUIZ_OPTIONS_MAX) && options.every((o: unknown) => typeof o === 'string') && options.every((o: string) => o.trim());
+    if (!optionsOk) add('QUIZ_OPTION_COUNT', `item ${itemIndex} has ${optionCount} option(s), need ${QUIZ_OPTIONS_MIN} or ${QUIZ_OPTIONS_MAX} non-empty strings`);
     if (!(typeof correct === 'number' && Number.isInteger(correct) && correct >= 0 && correct < optionCount)) add('QUIZ_CORRECT_RANGE', `item ${itemIndex} correct ${JSON.stringify(correct)} is not an option index`);
     if (optionsOk) {
       const spread = answerLengthSpread({ options });
-      if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${itemIndex} answer length spread ${spread.toFixed(2)} (max ${QUIZ_SPREAD_MAX})`);
+      if (spread > QUIZ_SPREAD_MAX) add('QUIZ_ANSWER_SPREAD', `item ${itemIndex} answer length spread ${spread.toFixed(QUIZ_SPREAD_DECIMALS)} (max ${QUIZ_SPREAD_MAX})`);
     }
     if (!(Array.isArray(it.why) && it.why.length === optionCount && it.why.every((w: unknown) => typeof w === 'string' && w.trim()))) {
       add('QUIZ_WHY_MISSING', `item ${itemIndex} needs one non-empty why per option`);
@@ -227,9 +245,10 @@ export function missionFloor(workspaceDir: string): MissionFloor {
   };
 }
 
+const BODY_ATTR_VALUE_GROUP = 2;
 const bodyAttrList = (html: string, attr: string) => {
   const m = new RegExp(`<body\\b[^>]*\\b${attr}\\s*=\\s*(["'])([^"']*)\\1`, 'i').exec(html);
-  return m ? captured(m[2], 'bodyAttrList').split(',').map((t: string) => t.trim().toLowerCase()).filter(Boolean) : [];
+  return m ? captured(m[BODY_ATTR_VALUE_GROUP], 'bodyAttrList').split(',').map((t: string) => t.trim().toLowerCase()).filter(Boolean) : [];
 };
 
 // Terms declared by `data-introduces` on every lesson numbered at or below `lessonId`.
@@ -311,7 +330,7 @@ export function taughtTools(workspaceDir: string, lessonId: string): Set<string>
 const preLines = (html: string) => [...html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)]
   .flatMap((pre: RegExpExecArray) => unescapeHtml(captured(pre[1], 'preLines').replace(/<[^>]*>/g, '')).split('\n').map((l: string) => l.trim()));
 // The commands an example block runs: its `$ ` lines, without the prompt.
-const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((l: string) => l.startsWith('$ ')).map((l: string) => l.slice(2).trim());
+const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((l: string) => l.startsWith('$ ')).map((l: string) => l.slice(EXAMPLE_PROMPT_LENGTH).trim());
 
 // The tools a lesson's commands invoke, as a Map of tool -> block name. In `example`, a command is a <pre>
 // line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command. One tool per
@@ -345,12 +364,13 @@ function completeFindings(complete: Block, blocks: Blocks, add: AddFinding) {
   if (!exampleCommands(blocks).some((c: string) => re.test(c))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
 }
 
+const PAIR_CONTENT_GROUP = 2;
 // Spec 22 D4: advisory checks on each inline <svg> in a <figure>, one finding per code per figure.
 // A label's size is the nearest font-size attribute on the <text> or an ancestor; none is unknown and warns.
 // Issue #56: a float wraps only the content after it, so a pair puts its figure first; a paragraph-first pair is advisory.
 function pairFindings(html: string, add: AddFinding) {
   const late = [...html.matchAll(/<div\b[^>]*\bclass\s*=\s*(["'])pair\1[^>]*>([\s\S]*?)<\/div>/gi)].filter((m: RegExpExecArray) => {
-    const inner = captured(m[2], 'pairFindings');
+    const inner = captured(m[PAIR_CONTENT_GROUP], 'pairFindings');
     const p = inner.search(/<p\b/i);
     const f = inner.search(/<figure\b/i);
     return p !== -1 && f !== -1 && p < f;
@@ -358,16 +378,19 @@ function pairFindings(html: string, add: AddFinding) {
   if (late) add('WARN_PAIR_FIGURE_LAST', `${late} pair(s) put the paragraph before the figure; put the figure first so the text wraps around it on a wide screen`);
 }
 
+const SVG_ATTR_VALUE_GROUP = 2;
+const VIEWBOX_WIDTH_PART = 2;
+const SVG_PAINT_VALUE_GROUP = 2;
 // With a brand/ folder (spec 50 D7) a figure colour is the error BRAND_OFF_PALETTE in place of WARN_FIGURE_COLOR.
 function figureFindings(html: string, add: AddFinding, branded: boolean) {
   [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)].flatMap((f: RegExpExecArray) => [...f[0].matchAll(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/gi)]).forEach((svg: RegExpExecArray, figureIndex: number) => {
     const [, attrs, inner] = svg;
     if (attrs === undefined || inner === undefined) throw new Error('figureFindings: expected SVG attributes and contents');
-    const at = (a: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(a)?.[2];
+    const at = (a: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(a)?.[SVG_ATTR_VALUE_GROUP];
     const float = (s: string | undefined) => s === undefined ? NaN : parseFloat(s);
     const figurePrefix = `figure ${figureIndex + 1}`;
     if (at(attrs, 'width') !== undefined || at(attrs, 'height') !== undefined) add('WARN_FIGURE_FIXED_SIZE', `${figurePrefix}: <svg> has a width or height attribute; size it from viewBox alone`);
-    const viewBoxWidth = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[2]);
+    const viewBoxWidth = Number(at(attrs, 'viewBox')?.trim().split(/[\s,]+/)[VIEWBOX_WIDTH_PART]);
     if (viewBoxWidth > FIGURE_VIEWBOX_MAX) add('WARN_FIGURE_VIEWBOX_WIDE', `${figurePrefix}: viewBox width ${viewBoxWidth} (max ${FIGURE_VIEWBOX_MAX})`);
     if (!/\srole\s*=\s*(["'])img\1/i.test(attrs) || !at(attrs, 'aria-label')?.trim()) add('WARN_FIGURE_NO_ALT', `${figurePrefix}: <svg> needs role="img" and an aria-label`);
     const colors = new Set<string>();
@@ -385,7 +408,7 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
       const [, close, tag, tagAttrs, self] = tagMatch;
       if (close) { stack.pop(); continue; }
       if (tag === undefined || tagAttrs === undefined) throw new Error('figureFindings: expected an SVG tag and attributes');
-      for (const c of tagAttrs.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[2], 'figureFindings'));
+      for (const c of tagAttrs.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gi)) colors.add(captured(c[SVG_PAINT_VALUE_GROUP], 'figureFindings'));
       if (tag.toLowerCase() === 'text') {
         if (![tagAttrs, ...stack].some((x: string) => at(x, 'fill') !== undefined)) nofill++;
         const size = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'font-size')).find((x: string | undefined) => x !== undefined);
@@ -396,11 +419,11 @@ function figureFindings(html: string, add: AddFinding, branded: boolean) {
         else {
           const textX = float(at(tagAttrs, 'x')); const textY = float(at(tagAttrs, 'y')); const fontSize = float(size);
           if (Number.isFinite(textX) && Number.isFinite(textY) && Number.isFinite(fontSize)) {
-            const w = label.length * fontSize * 0.5;
+            const w = label.length * fontSize * FIGURE_LABEL_ADVANCE_RATIO;
             const anchor = [tagAttrs, ...stack.slice().reverse()].map((x: string) => at(x, 'text-anchor')).find((x: string | undefined) => x !== undefined);
-            const left = anchor === 'middle' ? textX - w / 2 : anchor === 'end' ? textX - w : textX;
+            const left = anchor === 'middle' ? textX - w / CENTERED_LABEL_DIVISOR : anchor === 'end' ? textX - w : textX;
             const box = rects.find((r: FigureRect) => textX >= r.x && textX <= r.x + r.w && textY >= r.y && textY <= r.y + r.h);
-            const [lo, hi]: [number, number] = box ? [box.x + 4, box.x + box.w - 4] : [0, viewBoxWidth];
+            const [lo, hi]: [number, number] = box ? [box.x + FIGURE_BOX_LABEL_INSET, box.x + box.w - FIGURE_BOX_LABEL_INSET] : [0, viewBoxWidth];
             if (left < lo || left + w > hi) overflow.push(label);
           }
         }
@@ -550,8 +573,8 @@ function lintLabManifest(ws: string): Finding[] {
       seen.add(`${c.script}\0${c.sha256}`);
       let bytes;
       try { bytes = readFileSync(join(ws, c.script)); } catch { add('LAB_HASH_MISMATCH', `${c.script} cannot be read`); continue; }
-      if (!(statSync(join(ws, c.script)).mode & 0o100)) add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} has no owner executable bit`);
-      if (bytes.subarray(0, 2).toString('latin1') !== '#!') add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} does not start with #!`);
+      if (!(statSync(join(ws, c.script)).mode & OWNER_EXECUTE)) add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} has no owner executable bit`);
+      if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') add('LAB_SCRIPT_NOT_RUNNABLE', `${c.script} does not start with #!`);
       const actual = sha256Hex(bytes);
       if (actual !== c.sha256) add('LAB_HASH_MISMATCH', `${c.script} changed: read the change, then copy sha256 ${actual} into labs.json`);
     }
@@ -584,6 +607,9 @@ function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: stri
   if (shape === 'project' && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${labRef.id} has no verify; a project lesson's lab needs one`);
 }
 
+const SOURCE_LINK_CITE_GROUP = 2;
+const SOURCE_LINK_NUMBER_GROUP = 3;
+const STYLE_VALUE_GROUP = 2;
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const cls = lessonClass(filePath);
   if (!cls) return [];
@@ -624,7 +650,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (fact) {
     [...fact.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m: RegExpExecArray, i: number) => {
       const para = captured(m[1], 'lintLesson');
-      if (!/<a\b[^>]*\bdata-cite\s*=/i.test(para)) add('LESSON_CLAIM_UNCITED', `fact paragraph ${i} has no data-cite: ${textOf(para).slice(0, 60)}`);
+      if (!/<a\b[^>]*\bdata-cite\s*=/i.test(para)) add('LESSON_CLAIM_UNCITED', `fact paragraph ${i} has no data-cite: ${textOf(para).slice(0, FINDING_EXCERPT_MAX_CHARS)}`);
     });
   }
   const note = blocks.get('note');
@@ -636,7 +662,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     [...b.html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].forEach((m: RegExpExecArray, i: number) => {
       const text = textOf(captured(m[1], 'lintLesson').replace(/<pre\b[\s\S]*?<\/pre>/gi, ' ').replace(/<code\b[\s\S]*?<\/code>/gi, ' '));
       const hit = TIME_WORDS.find((w: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, 'iu').test(text));
-      if (hit) add('WARN_LESSON_TIME_WORD', `${name} paragraph ${i} says "${hit}": ${text.slice(0, 60)}; take a version or date from the cited entry instead`);
+      if (hit) add('WARN_LESSON_TIME_WORD', `${name} paragraph ${i} says "${hit}": ${text.slice(0, FINDING_EXCERPT_MAX_CHARS)}; take a version or date from the cited entry instead`);
     });
   }
 
@@ -649,8 +675,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   for (const [name, b] of blocks) {
     if (name === 'sources') continue;
     for (const m of b.html.matchAll(/<a\b[^>]*\bdata-cite\s*=\s*(["'])([^"']+)\1[^>]*>\s*\[(\d+)\]\s*<\/a>/gi)) {
-      const cite = captured(m[2], 'lintLesson');
-      const n = captured(m[3], 'lintLesson');
+      const cite = captured(m[SOURCE_LINK_CITE_GROUP], 'lintLesson');
+      const n = captured(m[SOURCE_LINK_NUMBER_GROUP], 'lintLesson');
       const pos = order.indexOf(cite) + 1;
       if (Number(n) !== pos) add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${n}] but is ${pos ? `source ${pos}` : 'not'} in the sources list`);
     }
@@ -658,7 +684,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   figureFindings(raw, add, !!ctx.brand);
   if (ctx.brand) {
     // Spec 50 D7: a colour literal in a style attribute or in a <style> element's declaration blocks (not its selectors).
-    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((m: RegExpExecArray) => captured(m[2], 'lintLesson'))
+    const css = [...raw.matchAll(/\sstyle\s*=\s*(["'])(.*?)\1/gis)].map((m: RegExpExecArray) => captured(m[STYLE_VALUE_GROUP], 'lintLesson'))
       .concat([...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].flatMap((m: RegExpExecArray) => [...captured(m[1], 'lintLesson').matchAll(/\{([^{}]*)\}/g)].map((d: RegExpExecArray) => captured(d[1], 'lintLesson'))));
     const colours = new Set(css.flatMap((s: string) => s.match(/(?<!&)#[0-9a-f]{3,8}(?![\w-])|\b(?:rgb|hsl)a?\([^)]*\)/gi) ?? []));
     for (const col of colours) add('BRAND_OFF_PALETTE', `colour ${col} in a style attribute or <style> element; use a var(--token) the brand sets`);
@@ -739,7 +765,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((s: string) => !existsSync(evidenceFile(s)));
     const hasFile = existsSync(evidenceFile('requirements.json'));
     const lines = preLines(blocks.get('step')?.html ?? '').filter((l: string) => l && !l.startsWith('#'));
-    if (scripts.length < 3 || hasFile || lines.some((l: string) => l.startsWith('./check '))) {
+    if (scripts.length < CHECKED_TASK_SCRIPT_COUNT || hasFile || lines.some((l: string) => l.startsWith('./check '))) {
       for (const s of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${s} is missing`);
       if (!hasFile) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/requirements.json is missing`);
       if (!lines.some((l: string) => Number(/^\.\/check (\d{1,4})$/.exec(l)?.[1]) === Number(lessonNumber))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(lessonNumber)}`);
@@ -843,7 +869,7 @@ export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>
   const byN = new Map(lines.map((l: Pick<PathLine, 'n' | 'title' | 'after'>) => [String(l.n), l]));
   for (const l of lines) {
     const named = l.after.filter((a: string) => a !== 'floor').length;
-    if (isProject(l) && named < 2) add('PATH_PROJECT_AFTER', `line ${l.n} is a Project: line whose after: names ${named} line(s); a project integrates at least two`);
+    if (isProject(l) && named < PROJECT_PREREQUISITES_MIN) add('PATH_PROJECT_AFTER', `line ${l.n} is a Project: line whose after: names ${named} line(s); a project integrates at least two`);
     for (const a of l.after) {
       if (a === 'floor') continue;
       if (!byN.has(a)) add('PATH_AFTER_FORWARD', `line ${l.n} after: ${a} names no line`);
@@ -990,19 +1016,19 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   }
   const byId = new Map(rows.map((r: CandidateEntry) => [r.id, r]));
   for (const c of cites) {
-    for (const n of traverse(manifest, c, { depth: 2, direction: 'both' }).nodes) {
+    for (const n of traverse(manifest, c, { depth: CANDIDATE_LINK_DEPTH, direction: 'both' }).nodes) {
       const r = byId.get(n.id);
       if (!r || n.distance === 0 || cited.has(n.id) || (r.type !== 'note' && r.type !== 'synthesis')) continue;
       const k = cand(r);
       k.reasons.push('linked');
-      k.queries.push(`related ${c} --depth 2`);
+      k.queries.push(`related ${c} --depth ${CANDIDATE_LINK_DEPTH}`);
     }
   }
   // Grouping: a candidate follows the line one of whose terms it is a --text hit for (title, topics and
   // summary; body hits are evidence, not grouping), the line's terms: before a mission term in its title
   // before its tool: (the tool is often the product's name), the highest-numbered line among equals.
   const lineTerms = (l: PathLine): [number, string][] => {
-    const ranked: [number, string[]][] = [[0, l.terms], [1, missionTerms.filter((t: string) => topicSlug(l.title).includes(topicSlug(t)))], [2, l.tool ? [l.tool] : []]];
+    const ranked: [number, string[]][] = [[0, l.terms], [1, missionTerms.filter((t: string) => topicSlug(l.title).includes(topicSlug(t)))], [TOOL_TERM_RANK, l.tool ? [l.tool] : []]];
     return ranked.flatMap(([rank, ts]: [number, string[]]) => ts.map((t: string): [number, string] => [rank, t]));
   };
   const groups = new Map<number, Candidate[]>(lines.map((l: PathLine) => [l.n, []]));
@@ -1060,7 +1086,7 @@ export function proseMetrics(workspaceDir: string): ProseMetric[] {
         const sentences = paras.flatMap((t: string) => [...t.matchAll(/(\S[^.!?]*?[.!?])(?=\s|$)/g)].map((m: RegExpExecArray) => captured(m[1], 'proseMetrics').trim()));
         const counts = sentences.map((x: string) => x.split(/\s+/).filter((w: string) => /[\p{L}\p{N}]/u.test(w)).length);
         const words = counts.reduce((a: number, b: number) => a + b, 0);
-        rows.push({ file: `${dir}/${file}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * 10) / 10 : 0, longest: counts.length ? Math.max(...counts) : 0 });
+        rows.push({ file: `${dir}/${file}`, block, paragraphs: paras.length, sentences: sentences.length, avg: sentences.length ? Math.round((words / sentences.length) * PROSE_AVERAGE_ROUNDING_SCALE) / PROSE_AVERAGE_ROUNDING_SCALE : 0, longest: counts.length ? Math.max(...counts) : 0 });
       }
     }
   }
@@ -1119,7 +1145,7 @@ function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
       const background = v[bg];
       if (foreground === undefined || background === undefined) throw new Error('lintBrand: expected foreground and background colours');
       const r = contrast(foreground, background);
-      if (r < 4.5) add('BRAND_CONTRAST', `${scheme}: ${fg} ${foreground} on ${bg} ${background} is ${r.toFixed(2)}:1, under 4.5:1`);
+      if (r < CONTRAST_MIN) add('BRAND_CONTRAST', `${scheme}: ${fg} ${foreground} on ${bg} ${background} is ${r.toFixed(CONTRAST_DECIMALS)}:1, under ${CONTRAST_MIN}:1`);
     }
   }
   return findings;

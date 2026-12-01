@@ -22,6 +22,7 @@ export const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)];
 // A slash separates names, but belongs to an unquoted value. Quotes open a value only after
 // the equals sign of an attribute. The fourth capture marks a quoted value that reaches EOF.
 const ATTRIBUTE = /[\t\n\f\r ]+|\/|(=?[^\t\n\f\r /=>]+|=)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|(["'])[\s\S]*$|([^\t\n\f\r >]*)))?/gy;
+const UNFINISHED_QUOTE_GROUP = 4;
 const HTML_VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 const HTML_BREAKOUT = /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strike|strong|sub|sup|table|tt|u|ul|var)$/;
 type TagScope = { name: string; namespace: 'html' | 'svg' | 'math'; integration: 'html' | 'math-text' | null };
@@ -60,7 +61,7 @@ export function* openingTags(html: string): Generator<{ name: string; attrs: str
     let end = start;
     let selfClosing = false;
     for (let part; (part = attribute.exec(html));) {
-      if (part[4]) return;
+      if (part[UNFINISHED_QUOTE_GROUP]) return;
       end = attribute.lastIndex;
       selfClosing = part[0] === '/';
     }
@@ -133,9 +134,10 @@ export function extractQuizJson(html: string): string | null {
   return null;
 }
 
+const CITE_VALUE_GROUP = 2;
 export function extractCites(html: string): string[] {
   return uniq([...html.matchAll(/\bdata-cite\s*=\s*(["'])(.*?)\1/g)].map((m: RegExpMatchArray) => {
-    const cite = m[2];
+    const cite = m[CITE_VALUE_GROUP];
     if (cite === undefined) throw new Error('extractCites: expected a citation value');
     return cite;
   }));
@@ -252,7 +254,8 @@ export function readPath(workspaceDir: string): PathLine[] | null {
 }
 
 // An attribute's value in an <img> tag's attribute text, or undefined.
-export const imgAttr = (attrs: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(attrs)?.[2];
+const IMG_ATTR_VALUE_GROUP = 2;
+export const imgAttr = (attrs: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(attrs)?.[IMG_ATTR_VALUE_GROUP];
 
 export const isProject = (l: { title: string }): boolean => /^project:/i.test(l.title);
 
