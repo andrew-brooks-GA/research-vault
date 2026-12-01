@@ -14,6 +14,7 @@ import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { AcknowledgedEgress } from '../lib/embed.ts';
+import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 
 type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
 type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown };
@@ -132,23 +133,23 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: ManifestRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}${e.status === 'superseded' ? ` (superseded by ${screenText(e.superseded_by)})` : ''}\n`));
   }
-  return 0;
+  return EXIT_OK;
 }
 
 async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usageNow: Date): Promise<number> {
-  for (const f of ['sort', 'text', 'body']) if (args[f] !== undefined) { process.stderr.write(`search refused: --semantic cannot be combined with --${f}\n`); return 1; }
+  for (const f of ['sort', 'text', 'body']) if (args[f] !== undefined) { process.stderr.write(`search refused: --semantic cannot be combined with --${f}\n`); return EXIT_FAIL; }
   const semantic = textFlag(args, 'semantic');
-  if (!semantic) { process.stderr.write('search refused: --semantic needs a query\n'); return 1; }
+  if (!semantic) { process.stderr.write('search refused: --semantic needs a query\n'); return EXIT_FAIL; }
   const cwd = textFlag(args, 'cwd');
   const gate = embeddingGate('search', { cwd, 'ack-data-egress': !!args['ack-data-egress'] });
-  if (!gate) return 1;
+  if (!gate) return EXIT_FAIL;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   let rows;
   try {
     rows = await semanticSearch(vaultPath, gate.cfg, semantic, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, limit: args.limit, now, usageNow }, { fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   } catch (e) {
     if (!(e instanceof Error)) throw e;
-    process.stderr.write(`search refused: ${screenText(e.message, REFUSAL_TEXT_MAX)}\n`); return 1;
+    process.stderr.write(`search refused: ${screenText(e.message, REFUSAL_TEXT_MAX)}\n`); return EXIT_FAIL;
   }
   try {
     const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.usage;
@@ -159,5 +160,5 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
     const schema = loadSchema(PLUGIN_ROOT);
     rows.forEach((e: RankedRow) => process.stdout.write(`${screenText(e.id)}  [${screenText(e.type)}]  ${screenText(e.title)}  ${screenText(annotate(e, schema, new Date(now)))}  score ${e.score.toFixed(2)} #${e.chunk.index}\n`));
   }
-  return 0;
+  return EXIT_OK;
 }

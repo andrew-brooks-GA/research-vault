@@ -10,6 +10,7 @@ import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGit } from '../bin/lib/git.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { EXIT_OK, EXIT_FAIL } from '../bin/lib/exit-codes.ts';
 
 type Coupling = [from: string, to: string, why: string, literal?: string | RegExp];
 type NamedTarget = { kind: 'invokes-agent' | 'invokes-skill' | 'invokes-command'; file: string };
@@ -1014,7 +1015,7 @@ function printOrder() {
     .map((group: string[]) => group.sort().join(', ')).sort();
   if (cycles.length) {
     console.error(['Cyclic import groups:', ...cycles].join('\n'));
-    return 1;
+    return EXIT_FAIL;
   }
   const levels = new Map<string, number>();
   for (const [member] of groups) {
@@ -1025,7 +1026,7 @@ function printOrder() {
   // The file list is already in code-unit order, which the stable sort preserves within levels.
   for (const file of files.sort((a: string, b: string) => required(levels.get(a), 'printOrder: expected an import level') -
     required(levels.get(b), 'printOrder: expected an import level'))) console.log(`${levels.get(file)}\t${file}`);
-  return 0;
+  return EXIT_OK;
 }
 
 // Entry point for this script, called by the guard below when started directly and by the launcher after conversion.
@@ -1044,7 +1045,7 @@ export function main(): void {
         const deps = edited && !rel.startsWith('..') ? dependents(rel, build()) : [];
         if (deps.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `Files that depend on ${rel}: ${deps.join('; ')}` } }) + '\n');
       } catch { /* never block edits */ }
-      process.exit(0);
+      process.exit(EXIT_OK);
     });
   } else if (arg === '--order') {
     process.exitCode = printOrder();
@@ -1053,6 +1054,6 @@ export function main(): void {
   } else {
     const { broken } = build();
     for (const e of broken) console.log(`${e.kind} ${e.from} -> ${e.to}`);
-    process.exit(broken.length ? 1 : 0);
+    process.exit(broken.length ? EXIT_FAIL : EXIT_OK);
   }
 }

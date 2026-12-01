@@ -7,6 +7,7 @@ import { loadSchema } from '../lib/schema.ts';
 import { bindingIdentity, bindingSnapshot, acknowledgeBinding, isBindingAcknowledged, revokeBinding } from '../lib/trust.ts';
 import { errorCode, parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 type TrustOptions = NonNullable<Parameters<typeof acknowledgeBinding>[1]> & {
   stdin?: (NodeJS.ReadableStream & { isTTY?: boolean }) | undefined;
@@ -36,11 +37,11 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
     const hit = findProjectConfig(resolve(args._[1] ?? process.cwd()), {
       existsSync: (name: string) => !!lstatSync(name, { throwIfNoEntry: false }), readFileSync: () => '',
     });
-    if (!hit) { line('No binding found.'); return 1; }
+    if (!hit) { line('No binding found.'); return EXIT_FAIL; }
     if (args.revoke && !args.show) {
       valueLine('Binding: ', bindingIdentity(hit.path));
       line(revokeBinding(hit.path, options) ? 'Acknowledgement revoked.' : 'No acknowledgement to revoke.');
-      return 0;
+      return EXIT_OK;
     }
     const snapshot = bindingSnapshot(hit.path);
     let raw;
@@ -84,10 +85,10 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
     if (config.gates.globs) valueLine('Gate globs: ', JSON.stringify(config.gates.globs));
     if (args.show) {
       line(`Acknowledged: ${isBindingAcknowledged(hit.path, options) ? 'yes' : 'no'}`);
-      return 0;
+      return EXIT_OK;
     }
     if (!args.yes) {
-      if (!stdin.isTTY) { line('Use research-vault trust --yes to acknowledge without a terminal.'); return 2; }
+      if (!stdin.isTTY) { line('Use research-vault trust --yes to acknowledge without a terminal.'); return EXIT_ERROR; }
       let answer: string | undefined;
       if (ask) answer = await ask('Acknowledge this binding? [y/N] ');
       else {
@@ -95,13 +96,13 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
         try { answer = await Promise.race([rl.question('Acknowledge this binding? [y/N] '), new Promise<undefined>((r: (value: undefined) => void) => rl.once('close', () => r(undefined)))]); }
         finally { rl.close(); }
       }
-      if (!/^(y|yes)$/i.test(answer ?? '')) return 1;
+      if (!/^(y|yes)$/i.test(answer ?? '')) return EXIT_FAIL;
     }
     acknowledgeBinding(hit.path, { ...options, bytes: snapshot.bytes, identity: snapshot.path, now });
     line('Binding acknowledged.');
-    return 0;
+    return EXIT_OK;
   } catch (error) {
     valueLine('trust: ', error instanceof Error ? error.message : String(error), stderr);
-    return 2;
+    return EXIT_ERROR;
   }
 }

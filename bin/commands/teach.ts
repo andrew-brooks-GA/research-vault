@@ -24,6 +24,7 @@ import { screenName, screenText } from '../lib/screen.ts';
 import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { Finding } from '../lib/lesson.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 type Args = ReturnType<typeof parseArgs>;
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
@@ -45,7 +46,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WORKSPACE_TEXT_MAX = 4096;
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
 
-const usage = () => { process.stderr.write(USAGE + '\n'); return 2; };
+const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (s: string) => process.stdout.write(s + '\n');
 // Preserve the original spacing of an already visible problem.
 const screenProblem = (s: string) => escapePathControls(s) === s ? s : screenText(s, WORKSPACE_TEXT_MAX);
@@ -108,7 +109,7 @@ function lint(ws: string, args: Args, now: Date) {
   }
   if (!existsSync(vaultPath)) {
     process.stderr.write(`teach lint: no vault at ${displayPath(vaultPath)}\n`);
-    return 2;
+    return EXIT_ERROR;
   }
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const findings = lintWorkspace(ws, {
@@ -122,7 +123,7 @@ function lint(ws: string, args: Args, now: Date) {
   for (const w of findings.filter((f: Finding) => f.warning)) out(`warning ${w.code}  ${screenName(w.file)}: ${screenText(w.message, WORKSPACE_TEXT_MAX)}`);
   // Spec 39: numbers, not findings; the exit code is unchanged.
   if (args.prose) for (const r of proseMetrics(ws)) out(`prose ${screenName(r.file)} ${screenText(r.block)}: ${r.paragraphs} paragraphs, ${r.sentences} sentences, avg ${r.avg} words, longest ${r.longest}`);
-  return violations.length ? 1 : 0;
+  return violations.length ? EXIT_FAIL : EXIT_OK;
 }
 
 // Spec 17 D1: one `fringe:` line per PATH.md line whose prerequisites are all built (the first is the
@@ -155,7 +156,7 @@ function exportCopy(ws: string, args: Args, now: Date) {
   const dir = resolve(target);
   const shownDir = displayPath(dir);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
-  const refuse = (why: string) => { process.stderr.write(`teach export: ${why}\n`); return 2; };
+  const refuse = (why: string) => { process.stderr.write(`teach export: ${why}\n`); return EXIT_ERROR; };
   if (!existsSync(vaultPath)) return refuse(`no vault at ${displayPath(vaultPath)}`);
   if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return refuse(`--out ${shownDir} is a symlink`);
   if (mayBeInside(vaultPath, dir)) return refuse(`--out ${shownDir} is inside the vault`);
@@ -172,7 +173,7 @@ function exportCopy(ws: string, args: Args, now: Date) {
     return refuse(`cannot write under ${shownDir} (${readError(e)}); removed what this run wrote`);
   }
   out(`wrote ${exported.files.size} files to ${shownDir}`);
-  return 0;
+  return EXIT_OK;
 }
 
 // Issue 65 (spec 47 D2): `teach cast check` exits 0 when the cast is clean and 1 with one line per hit, naming the
@@ -183,14 +184,14 @@ function cast(sub: string | undefined, file: string | undefined, args: Args) {
   if ((sub !== 'check' && sub !== 'transcript') || !file || !needles.every((n: unknown): n is string => typeof n === 'string' && n.length > 0)) return usage();
   try {
     const text = readFileSync(file, 'utf8');
-    if (sub === 'transcript') { process.stdout.write(escapeHtml(castTranscript(text))); return 0; }
+    if (sub === 'transcript') { process.stdout.write(escapeHtml(castTranscript(text))); return EXIT_OK; }
     const hits = scanCast(text, needles);
     out(hits.length ? hits.map((h: ReturnType<typeof scanCast>[number]) => `secret ${displayPath(file)}: ${h.kind} at ${h.at === 'header' ? 'the header' : `event ${h.at}`}`).join('\n') : 'cast: clean');
-    return hits.length ? 1 : 0;
+    return hits.length ? EXIT_FAIL : EXIT_OK;
   } catch (e) {
     const code = errorCode(e) ?? (isRecord(e) ? e.code : undefined);
     process.stderr.write(`teach cast: ${displayPath(file)}: ${code ? `cannot read (${code})` : 'not an asciicast v2 or v3 file'}\n`);
-    return 2;
+    return EXIT_ERROR;
   }
 }
 
@@ -208,7 +209,7 @@ function next(ws: string, args: Args, now: Date) {
   const idx = teachIndex(ws, { now });
   if (!idx.criteria.length) {
     process.stderr.write('teach next: MISSION.md has no "Success looks like" section\n');
-    return 2;
+    return EXIT_ERROR;
   }
   const active = idx.records.filter((r: IndexedRecord) => r.status === 'active');
   const run: RunResult = readRun(ws);
@@ -234,7 +235,7 @@ function next(ws: string, args: Args, now: Date) {
     ...(idx.prefs.unset.length ? [`preferences-unset: ${idx.prefs.unset.join(', ')}`] : []),
     ...pathLines(ws, args),
   ].join('\n'));
-  return 0;
+  return EXIT_OK;
 }
 
 // Issue 79 D3, D4: `teach check [--dry-run] [--hints] <N> [workspace]`. A word of one to four digits is the lesson
@@ -272,7 +273,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const [number] = nums;
   if (number === undefined) throw new Error('check: expected one task number');
   const lessonNumber = number.padStart(4, '0');
-  const refuse = (why: string) => { process.stderr.write(`teach check: ${lessonNumber}: ${why}\n`); return 2; };
+  const refuse = (why: string) => { process.stderr.write(`teach check: ${lessonNumber}: ${why}\n`); return EXIT_ERROR; };
   if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${lessonNumber}/ folder`);
   let lesson = null;
   if (args['dry-run'] !== true) {
@@ -300,7 +301,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const hints = !held && (args.hints === true || missionPrefs(ws).hints === 'always');
   // The elapsed minutes include the time spent in the checker.
   out([...reportLines(requirements, parsed, { hints, n: Number(lessonNumber), ask: !held }), ...(run ? [runLine(run, new Date())] : [])].join('\n'));
-  return parsed.failed.length || parsed.unreached.length ? 1 : 0;
+  return parsed.failed.length || parsed.unreached.length ? EXIT_FAIL : EXIT_OK;
 }
 
 // Spec 20 D1-D3: `teach path candidates`. Reads the workspace and the vault, writes nothing, prints every
@@ -309,7 +310,7 @@ function candidates(ws: string, args: Args, now: Date) {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws });
   if (!existsSync(vaultPath)) {
     process.stderr.write(`teach path candidates: no vault at ${displayPath(vaultPath)}\n`);
-    return 2;
+    return EXIT_ERROR;
   }
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const topic = textFlag(args, 'topic');
@@ -317,7 +318,7 @@ function candidates(ws: string, args: Args, now: Date) {
   if (!Array.isArray(topics) || !topics.every((value: unknown) => typeof value === 'string')) throw new Error('candidates: expected validated topics');
   if (!topics.length) {
     process.stderr.write('teach path candidates: no topic (pass --topic a,b or set defaults.topics in .research-vault.json)\n');
-    return 2;
+    return EXIT_ERROR;
   }
   const idx = teachIndex(ws, { now });
   const manifest = buildManifest(vaultPath, now);
@@ -344,14 +345,14 @@ function candidates(ws: string, args: Args, now: Date) {
   for (const u of matches.uncovered) lines.push(`term "${screenText(u.term)}": no path line covers it`, ...(u.hits.length ? u.hits.map((h: Candidates['uncovered'][number]['hits'][number]) => entry(h, null)) : ['  (no entry)']));
   if (!matches.uncovered.length) lines.push('terms with no line: none');
   out(lines.join('\n'));
-  return 0;
+  return EXIT_OK;
 }
 
 // Spec 19 D1-D3: `teach path edges`. Reads PATH.md and the built lessons, writes nothing, prints one after:
 // proposal per term or tool a line uses that an earlier line its after: does not reach introduces or teaches.
 function edges(ws: string) {
   const path = readPath(ws);
-  if (path === null) { out('edges: none (write PATH.md)'); return 0; }
+  if (path === null) { out('edges: none (write PATH.md)'); return EXIT_OK; }
   const terms = [...new Set(path.flatMap((l: PathLine) => [...l.terms, ...(l.tool ? [l.tool] : [])]))];
   const uses = new Map<number, PathUse[]>();
   for (const l of path) {
@@ -371,7 +372,7 @@ function edges(ws: string) {
   if (!proposalCount) lines.push('edges: none');
   for (const g of groups) lines.push(pathLineText(g.line), ...g.proposals.map((p: typeof g.proposals[number]) => `  after: ${p.after} | ${screenText(g.line.lesson ?? 'title')} ${p.via} "${screenText(p.term)}" | line ${p.after} ${p.by.tool === p.term ? 'teaches' : 'introduces'} it (${screenText(p.by.lesson ?? 'untaken')})`));
   out(lines.join('\n'));
-  return 0;
+  return EXIT_OK;
 }
 
 // Runs until killed: the returned promise settles only when the server closes. Spec 49 D4: with --labs, an invalid
@@ -386,7 +387,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
   const name = '.teach-serve.json';
   const stateError = `${name}: cannot use as a regular workspace state file`;
   const invalidState = () => Object.assign(new Error(stateError), { code: VAULT_PATH_OUTSIDE });
-  const refuseState = () => { process.stderr.write(`teach serve: ${stateError}\n`); return 2; };
+  const refuseState = () => { process.stderr.write(`teach serve: ${stateError}\n`); return EXIT_ERROR; };
   let root;
   try { root = realpathSync.native(ws); } catch { return refuseState(); }
   const file = join(root, name);
@@ -405,7 +406,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     let manifest;
     try { ({ labs: manifest } = readLabs(ws)); } catch {
       process.stderr.write('teach serve: labs/labs.json is invalid; run teach lint\n');
-      return 2;
+      return EXIT_ERROR;
     }
     const { lessons, reference } = lessonIndex(ws);
     const pages = [...lessons, ...reference].flatMap(({ path }: Pick<typeof reference[number], 'path'>): SecretHit[] => {
@@ -416,7 +417,7 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
   }
   if (terminal && !ptyAvailable('python3')) {
     process.stderr.write('teach serve: --terminal needs python3 with its pty module\n');
-    return 2;
+    return EXIT_ERROR;
   }
   const openToken = labs || terminal ? randomBytes(32).toString('hex') : undefined;
   const { server, stopLabs, killLabs, stopShell, killShell }: ServerResult = createServer(ws, { schema: teachSchema, titles, labs, terminal, openToken, log: out });
@@ -445,21 +446,21 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     let stopping = false;
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
       process.on(sig, () => {
-        if (stopping) process.exit(0);
+        if (stopping) process.exit(EXIT_OK);
         stopping = true;
         stopShell?.();
-        Promise.resolve(stopLabs?.()).finally(() => process.exit(0));
+        Promise.resolve(stopLabs?.()).finally(() => process.exit(EXIT_OK));
       });
     }
     process.on('exit', () => { killLabs?.(); killShell?.(); });
   } else {
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0)); // exit handler removes the file
+    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(EXIT_OK)); // exit handler removes the file
   }
   out(`serving ${displayPath(ws)} at http://127.0.0.1:${port}/`);
   if (labs) out(`labs: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
   else if (terminal) out(`terminal: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void) => server.on('close', ok));
-  return 0;
+  return EXIT_OK;
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
@@ -471,14 +472,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const ws = workspace(sub);
     if (!ws) return usage();
     process.stdout.write(progressText(progress(ws, { now })));
-    return 0;
+    return EXIT_OK;
   }
   // Issue 66: the README's lesson map and lab list on stdout; nothing is written.
   if (verb === 'readme') {
     const ws = workspace(sub);
     if (!ws) return usage();
     process.stdout.write(readmeDraft(ws));
-    return 0;
+    return EXIT_OK;
   }
   if (verb === 'lint' || verb === 'next') {
     const ws = workspace(sub);
@@ -498,7 +499,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const bodyFile = textFlag(args, 'body-file');
     const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : undefined;
     out(writeRecord(ws, { title, kind, lesson: textFlag(args, 'lesson'), body, now }, teachSchema).id);
-    return 0;
+    return EXIT_OK;
   }
   if (verb === 'record' && sub === 'supersede') {
     const [id, pos] = rest;
@@ -507,7 +508,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (!ws || !id || !by) return usage();
     supersedeRecord(ws, id, by, textFlag(args, 'reason'), teachSchema);
     out(`superseded ${id} by ${by}`);
-    return 0;
+    return EXIT_OK;
   }
   if (verb === 'attempt' && sub === 'add') {
     const ws = workspace(rest[0]);
@@ -522,14 +523,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       if (!LESSON_ID_RE.test(lesson)) return usage();
       const { requirements, problems } = readRequirements(ws, lesson.slice(0, 4));
       const [problem] = problems;
-      if (problem !== undefined) { process.stderr.write(`teach attempt add: ${screenProblem(problem)}\n`); return 2; }
+      if (problem !== undefined) { process.stderr.write(`teach attempt add: ${screenProblem(problem)}\n`); return EXIT_ERROR; }
       if (!requirements.every((r: unknown): r is AnsweredRequirement => isRecord(r) && typeof r.id === 'string' && Array.isArray(r.records) &&
         r.records.every((id: unknown) => typeof id === 'string'))) throw new Error('run: expected validated task requirements');
       task = answeredAttempt(requirements, csvList(answered));
     }
     const attempt = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now }, teachSchema);
     out(`recorded ${attempt.id}: ${task ? taskSummary(task) : attempt.result ?? `${attempt.score}/${attempt.total}`}`);
-    return 0;
+    return EXIT_OK;
   }
   // Spec 48 D4: the results file of an exported copy; reject an oversized file before parsing.
   if (verb === 'attempt' && sub === 'import') {
@@ -541,11 +542,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       text = readResults(file);
     } catch (e) {
       process.stderr.write(`teach attempt import: cannot read ${displayPath(file)} (${readError(e)})\n`);
-      return 2;
+      return EXIT_ERROR;
     }
     if (text === null) {
       process.stderr.write(`teach attempt import: ${displayPath(file)} is over 1 MiB\n`);
-      return 2;
+      return EXIT_ERROR;
     }
     const { code, lines } = importAttempts(ws, text, { schema: teachSchema, now });
     if (lines.length) out(lines.join('\n'));

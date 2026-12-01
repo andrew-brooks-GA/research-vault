@@ -14,6 +14,7 @@ import { textFlag } from '../lib/args.ts';
 import { parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
+import { EXIT_OK } from '../lib/exit-codes.ts';
 
 type VerificationOptions = {
   id: string;
@@ -126,7 +127,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (args.json) process.stdout.write(JSON.stringify(stale, null, 2) + '\n');
     // A text line's values from entries pass screenText (S-11); --json is data.
     else stale.forEach((s: ReturnType<typeof listStale>[number]) => process.stdout.write(`${screenText(s.id)}  ${screenText(s.volatility)}  ${'reason' in s ? s.reason : s.ageDays + 'd'}\n`));
-    return 0;
+    return EXIT_OK;
   }
   reportFallback(resolved);
   const quotes = textFlag(args, 'quotes');
@@ -136,16 +137,16 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       byId: textFlag(args, 'by-id'), runKey: textFlag(args, 'run'), allowNetwork: networkAllowed(), fetch: typeof fetch === 'function' ? fetch : undefined,
     });
     process.stdout.write(JSON.stringify(out, null, 1) + '\n');
-    return 0;
+    return EXIT_OK;
   }
   const answeredBy = textFlag(args, 'answered-by');
   if (answeredBy) {
     const r = answerQuestion(vaultPath, { id, answeredBy, answerSummary: textFlag(args, 'answer-summary'), clock });
     process.stdout.write(`verify: ${r.action}\n`);
-    return 0;
+    return EXIT_OK;
   }
   const verification = applyVerification(vaultPath, { id, method: textFlag(args, 'method'), result: textFlag(args, 'result'), byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy: textFlag(args, 'superseded-by'), succession: !!args.succession, clock });
   process.stdout.write(`verify: ${verification.action}\n`);
   if (verification.action === 'version-succeeded') process.stdout.write(`Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "..." --subject-version <new> --series <same-series>\n`);
-  return 0;
+  return EXIT_OK;
 }

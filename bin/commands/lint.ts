@@ -5,6 +5,7 @@ import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { ScreenedLine } from '../lib/screen.ts';
+import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Use a larger limit than the screen default so ordinary paths and messages print in full.
@@ -34,5 +35,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     else for (const v of violations) process.stdout.write(findingLine(screenText(v.code), screenText(v.file, FINDING_TEXT_MAX), screenText(v.msg, FINDING_TEXT_MAX)));
     for (const w of warnings) process.stdout.write(`warning ${findingLine(screenText(w.code), screenText(w.file, FINDING_TEXT_MAX), screenText(w.msg, FINDING_TEXT_MAX))}`);
   }
-  return violations.length ? 1 : 0;
+  return violations.length ? EXIT_FAIL : EXIT_OK;
 }

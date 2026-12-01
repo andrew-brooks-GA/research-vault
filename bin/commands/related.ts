@@ -7,6 +7,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { csvList } from '../lib/args.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 type TraverseOptions = NonNullable<Parameters<typeof traverse>[2]>;
 type Direction = NonNullable<TraverseOptions['direction']>;
@@ -52,7 +53,7 @@ export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
-  const fail = (msg: string) => { process.stderr.write(`${msg}\n${USAGE}\n`); return 2; };
+  const fail = (msg: string) => { process.stderr.write(`${msg}\n${USAGE}\n`); return EXIT_ERROR; };
   const opts: RelatedOptions = { now };
   if ('depth' in args) {
     opts.depth = Number(args.depth);
@@ -80,5 +81,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const lines = ['graph TD', ...(neighborhood.edges.length ? neighborhood.edges.map((e: Edge) => `  ${screenText(e.from)} -->|${screenText(e.rel)}| ${screenText(e.to)}`) : [`  ${screenText(id)}`])];
     process.stdout.write(lines.join('\n') + '\n');
   } else process.stdout.write(JSON.stringify(neighborhood, null, 2) + '\n');
-  return 0;
+  return EXIT_OK;
 }

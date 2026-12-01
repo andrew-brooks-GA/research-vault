@@ -45,7 +45,7 @@ function fixtureGit(cwd, ...args) {
 function copyEncodingScript(cwd) {
   mkdirSync(join(cwd, 'scripts'));
   mkdirSync(join(cwd, 'bin/lib'), { recursive: true });
-  for (const file of ['scripts/check-encoding.mjs', 'scripts/check-encoding.ts', 'bin/lib/node-floor.mjs', 'bin/lib/git.ts', 'package.json']) {
+  for (const file of ['scripts/check-encoding.mjs', 'scripts/check-encoding.ts', 'bin/lib/node-floor.mjs', 'bin/lib/git.ts', 'bin/lib/exit-codes.ts', 'package.json']) {
     copyFileSync(new URL(`../${file}`, import.meta.url), join(cwd, file));
   }
 }

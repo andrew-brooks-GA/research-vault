@@ -14,6 +14,7 @@ import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 
 type StopConfig = NonNullable<Parameters<typeof gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
 type GateStatus = ReturnType<typeof gateStatus>;
@@ -97,7 +98,7 @@ export function main(): never {
     if (evt === null) throw new Error('hook input is not a JSON object');
     const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath } = isRecord(evt) ? evt : {};
     const cwd = eventCwd || process.cwd();
-    if (active) process.exit(0);
+    if (active) process.exit(EXIT_OK);
     const schema = loadSchema(PLUGIN_ROOT);
     if (typeof cwd !== 'string') throw new Error('hook input cwd is not a string');
     const hit = loadProjectConfig(cwd, { schema });
@@ -115,5 +116,5 @@ export function main(): never {
     const err = error == null || error instanceof Error || isRecord(error) ? error : { message: error };
     process.stdout.write(JSON.stringify({ systemMessage: `research-vault: stop-gate skipped (${screenText(err?.message ?? err, OUTPUT_TEXT_MAX)})` }) + '\n');
   }
-  process.exit(0);
+  process.exit(EXIT_OK);
 }

@@ -12,6 +12,7 @@ import { loadSchema } from '../lib/schema.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK } from '../lib/exit-codes.ts';
 
 type CodeNote = NonNullable<Parameters<typeof moc>[1]>[number] & {
   file: string;
@@ -98,5 +99,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const r = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
   process.stdout.write(`wrote Obsidian view for ${r.entries} entries${r.code ? ` and ${r.code} code file(s)` : ''} → ${r.out}/\n`);
-  return 0;
+  return EXIT_OK;
 }

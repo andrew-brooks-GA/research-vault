@@ -14,6 +14,7 @@ import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '..
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 type InitOptions = {
   vaultPath: VaultRoot;
@@ -87,7 +88,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const codeLinks = csvList(args['code-links']);
     const globs = csvList(args.globs);
     const quoted = quotedGlob([...codeLinks, ...globs]);
-    if (quoted) { process.stderr.write(`init: ${quoted}\n`); return 2; }
+    if (quoted) { process.stderr.write(`init: ${quoted}\n`); return EXIT_ERROR; }
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
     const topics = csvList(args.topics);
     const domain = textFlag(args, 'domain');
@@ -111,24 +112,24 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       if (codeLinks.length) {
         process.stdout.write(`Code links on for ${codeLinks.join(', ')}: in ${target}, add a code.versions key ({ file, pattern }) per dependency to pin to, and a code.languages row ({ comment, decl }) for a language the plugin does not ship.\n`);
       }
-      return 0;
+      return EXIT_OK;
     } catch (e) {
       if (!(e instanceof Error)) throw e;
       process.stderr.write(e.message + '\n');
-      return 1;
+      return EXIT_FAIL;
     }
   }
   if (args['refresh-docs']) {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
     const r = refreshDocs({ vaultPath });
-    if (!r.refreshed) { process.stderr.write(r.reason + '\n'); return 1; }
+    if (!r.refreshed) { process.stderr.write(r.reason + '\n'); return EXIT_FAIL; }
     process.stdout.write(`Refreshed AGENTS.md + taxonomy.json at ${vaultPath} (entries, meta/, .gitignore untouched).\n`);
-    return 0;
+    return EXIT_OK;
   }
   const { path: resolvedPath, source } = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolve(resolvedPath);
   const initialization = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
-  if (!initialization.created) { process.stderr.write(initialization.reason + '\n'); return 1; }
+  if (!initialization.created) { process.stderr.write(initialization.reason + '\n'); return EXIT_FAIL; }
   const home: string | undefined = process.env.HOME || process.env.USERPROFILE || undefined;
   const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:
@@ -153,5 +154,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (relativeEnvVault || !isAbsolute(later.path) || compareVaultLocations(later.path, vaultPath) !== true) {
     process.stdout.write(profileHint(process.platform, vaultPath) + '\n');
   }
-  return 0;
+  return EXIT_OK;
 }

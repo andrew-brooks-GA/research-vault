@@ -19,6 +19,7 @@ import { loadSchema } from '../bin/lib/schema.ts';
 import { teachIndex, taskSummary, isTaskAttempt } from '../bin/lib/teach.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 
 type CitationInput = Parameters<typeof checkCitations>[0][number];
 
@@ -58,9 +59,9 @@ export function main(): void {
   process.stdin.on('end', () => {
     try {
       const event = parseJson(input || '{}');
-      if (event === null) process.exit(0);
+      if (event === null) process.exit(EXIT_OK);
       const requestedCwd = (isRecord(event) && event.cwd) || process.cwd();
-      if (typeof requestedCwd !== 'string') process.exit(0);
+      if (typeof requestedCwd !== 'string') process.exit(EXIT_OK);
       const cwd = resolve(requestedCwd);
       const { path: vaultPath, source } = resolveVault({ cwd });
       if (hasVaultContent(vaultPath)) {
@@ -92,6 +93,6 @@ export function main(): void {
         }
       }
     } catch { /* no vault / no Node tier: stay silent */ }
-    process.exit(0);
+    process.exit(EXIT_OK);
   });
 }

@@ -19,6 +19,8 @@ import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } fr
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import type { ExitCode } from '../lib/exit-codes.ts';
 
 type ProseRow = ReturnType<typeof checkCitations>[number];
 type CodeRow = ReturnType<typeof checkCodeLinks>[number];
@@ -94,7 +96,7 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
   return lines.join('\n') + '\n';
 }
 
-export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2> {
+export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode> {
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const schema = loadSchema(PLUGIN_ROOT);
@@ -116,7 +118,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2
   }
   if (!globs.length) {
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
-    return 2;
+    return EXIT_ERROR;
   }
   const patterns: string[] = [];
   for (const g of globs) {
@@ -124,7 +126,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2
     const quoted = quotedGlob([g]);
     if (quoted) {
       process.stderr.write(`check: ${screenText(g, DISPLAY_MAX)}${quoted.slice(g.length)}\n`);
-      return 2;
+      return EXIT_ERROR;
     }
     patterns.push(g);
   }
@@ -176,5 +178,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<0 | 1 | 2
     process.stdout.write(`check: ${summary.files} file(s); ${summary.ok} ok, ${summary.stale} stale, ${summary.uncovered} uncovered${unverifiedTail}${codeTail}\n`);
     if (versions) process.stdout.write(versionsLine(versions) + '\n');
   }
-  return args.check && unmatched.length + summary.stale + summary.uncovered + (summary.unattached ?? 0) > 0 ? 1 : 0;
+  return args.check && unmatched.length + summary.stale + summary.uncovered + (summary.unattached ?? 0) > 0 ? EXIT_FAIL : EXIT_OK;
 }

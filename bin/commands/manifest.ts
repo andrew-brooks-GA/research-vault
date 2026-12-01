@@ -3,6 +3,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import { textValue } from '../lib/escape.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK } from '../lib/exit-codes.ts';
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
@@ -25,5 +26,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     }
     process.stdout.write([...counts].sort(([a]: [string, number], [b]: [string, number]) => a.localeCompare(b)).map(([t, n]: [string, number]) => `${screenText(t)} ${n}\n`).join(''));
   } else if (!args.rebuild) process.stdout.write(JSON.stringify(manifest, null, 2) + '\n');
-  return 0;
+  return EXIT_OK;
 }

@@ -24,6 +24,7 @@ import { shellTerminal } from './terminal.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp, show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
+import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
 
 type TeachSchema = ReturnType<typeof loadTeachSchema>;
 type Frontmatter = Record<string, unknown>;
@@ -63,7 +64,7 @@ type AttemptResult = WriteResult & {
   result: AttemptFields['result'];
 };
 type ImportAttempt = { lesson: string; answers: number[]; at: string; total: unknown; wrong: unknown };
-type ImportResult = { code: 0 | 1; lines: string[] };
+type ImportResult = { code: typeof EXIT_OK | typeof EXIT_FAIL; lines: string[] };
 type PreferenceName = 'hints' | 'path reviews' | 'reminders';
 type Preference = [PreferenceName, string, (value: string) => string | boolean | number | null | undefined, string];
 type MissionPrefs = { hints: string; pathReviews: boolean; reminders: number | null; unset: PreferenceName[]; invalid: string[] };
@@ -141,7 +142,7 @@ type Terminal = ReturnType<typeof shellTerminal>;
 type ShellOptions = Parameters<typeof shellTerminal>[1];
 type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
 type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
-type ExportResult = { code: 1; lines: string[]; error: string | null } | { code: 0; lines: string[]; files: Map<string, ServedBody> };
+type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } | { code: 0; lines: string[]; files: Map<string, ServedBody> };
 type ServeOptions = {
   schema?: TeachSchema | undefined;
   now?: Date | (() => Date) | undefined;
@@ -429,7 +430,7 @@ function recordedImportAttempt(workspaceDir: string, dir: string, base: string) 
 // which has passed its checks.
 export function importAttempts(workspaceDir: string, text: string, { schema, now }: Now & { schema: TeachSchema }): ImportResult {
   let value;
-  try { value = parseJson(text); } catch { return { code: 1, lines: ['file: not JSON'] }; }
+  try { value = parseJson(text); } catch { return { code: EXIT_FAIL, lines: ['file: not JSON'] }; }
   const file = isRecord(value) ? value : undefined;
   const key = workspaceKey(workspaceDir);
   const problems = [];
@@ -441,7 +442,7 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
   const checked: ImportAttempt[] = [];
   if (!Array.isArray(list) || !list.length) problems.push('file: attempts is not a non-empty array');
   else list.forEach((a: unknown, i: number) => { for (const p of attemptProblems(workspaceDir, a, now, checked)) problems.push(`attempt ${i + 1}: ${p}`); });
-  if (problems.length) return { code: 1, lines: problems };
+  if (problems.length) return { code: EXIT_FAIL, lines: problems };
   const dir = join(workspaceDir, 'attempts');
   assertInsideWorkspaceFolder(workspaceDir, dir);
   const planned = new Set<string>();
@@ -463,7 +464,7 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
     const r = writeAttempt(workspaceDir, { lesson: a.lesson, answers: a.answers, now: new Date(a.at) }, schema);
     return `recorded ${r.id}: ${r.score}/${r.total}`;
   });
-  return { code: plan.some((p) => p.changed) ? 1 : 0, lines };
+  return { code: plan.some((p) => p.changed) ? EXIT_FAIL : EXIT_OK, lines };
 }
 
 // `teach lint --fix` upgrade for a legacy record: no frontmatter, or frontmatter without `type`
@@ -1078,9 +1079,9 @@ export function unservableLine(path: string): string {
   return `unservable ${escapePathControls(JSON.stringify(path))}`;
 }
 
-function unservableExport(paths: readonly string[]): Extract<ExportResult, { code: 1 }> {
+function unservableExport(paths: readonly string[]): Extract<ExportResult, { code: typeof EXIT_FAIL }> {
   return {
-    code: 1,
+    code: EXIT_FAIL,
     lines: [...new Set(paths)].map(unservableLine),
     error: 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written',
   };
@@ -1213,7 +1214,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const lines = [...notGated.map((p) => `not gated ${screenName(p)}`), ...ungated.map((p) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(p)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: 1, lines, error };
+  if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');

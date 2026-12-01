@@ -19,6 +19,7 @@ import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 type CaptureOptions = Parameters<typeof prepareEntry>[1];
 type CaptureContext = NonNullable<Parameters<typeof prepareEntry>[2]>;
@@ -231,13 +232,13 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       (existsSync(batch) && statSync(batch).isDirectory());
     if (invalid) {
       process.stdout.write(JSON.stringify({ created: [], skipped: [], errors: [{ code: 'INPUT_INVALID', index: -1, retryable: false, error: 'operation-id requires a JSON-array --batch plan; ingest, --store-body and --continue are not supported' }], recoveryStateCreated: false }) + '\n');
-      return 2;
+      return EXIT_ERROR;
     }
     const selected = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
     // The operation uses its own clock for the lock, entries and manifest.
     const result = captureOperation(selected.path, batch, operationId, { ackDataEgress: !!args['ack-data-egress'] });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-    return result.errors.length || result.operation?.phase !== 'complete' ? 1 : 0;
+    return result.errors.length || result.operation?.phase !== 'complete' ? EXIT_FAIL : EXIT_OK;
   }
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const resolved = resolveVault({ flag: args.vault ?? null, cwd });
@@ -253,7 +254,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     });
     // The text line's reason and fetched URL pass screenText (S-11). --json is data.
     process.stdout.write(args.json ? JSON.stringify(r) + '\n' : `${r.result}  ${r.id}${r.reason ? `  (${screenText(r.reason)})` : ''}${r.fetchedFrom ? `  (read from ${screenText(r.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
-    return ['filled', 'kept', 'discarded'].includes(r.result) ? 0 : 1;
+    return ['filled', 'kept', 'discarded'].includes(r.result) ? EXIT_OK : EXIT_FAIL;
   }
   const clock = new Date();
   const now = clock.toISOString().slice(0, 10);
@@ -261,7 +262,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const o = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now, clock };
     const r = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json') ? await ingest(vaultPath, batch, o) : runBatch(vaultPath, batch, o);
     process.stdout.write(JSON.stringify(r, null, 2) + '\n');
-    return r.errors.length ? 1 : 0;
+    return r.errors.length ? EXIT_FAIL : EXIT_OK;
   }
   const defaults = captureDefaults(cwd);
   const contentFile = textFlag(args, 'content-file');
@@ -291,8 +292,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const how = captureOutcome.dedup.ambiguous ? 'ambiguous' : 'duplicate';
     // The existing entry's id comes from its file name and passes screenText (S-11).
     process.stdout.write(`${how} of ${screenText(captureOutcome.dedup.id)} (${captureOutcome.dedup.reason}); run verify instead.\n`);
-    return 1;
+    return EXIT_FAIL;
   }
   process.stdout.write(`created ${displayPath(captureOutcome.path)}\n`);
-  return 0;
+  return EXIT_OK;
 }

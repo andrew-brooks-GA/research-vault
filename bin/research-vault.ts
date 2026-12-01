@@ -9,6 +9,7 @@ function caughtMessage(value: unknown): unknown {
 
 export async function main(): Promise<void> {
   const { parseArgs, commandAt, wantsHelp } = await import('./lib/args.ts');
+  const { EXIT_OK, EXIT_FAIL, EXIT_ERROR } = await import('./lib/exit-codes.ts');
 
   const USAGE = `research-vault <command> [options]
 commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust`;
@@ -17,7 +18,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
   const argv = process.argv.slice(2);
   const at = commandAt(argv);
   const cmd = argv[at];
-  if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(0); }
+  if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(EXIT_OK); }
 
   const commands: Record<string, () => Promise<{ run: (args: ReturnType<typeof parseArgs>) => number | void | Promise<number | void> }>> = {
     trust: () => import('./commands/trust.ts'),
@@ -40,10 +41,10 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
     embed: () => import('./commands/embed.ts'),
   };
   const load = Object.hasOwn(commands, cmd) && commands[cmd];
-  if (!load) { process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`); process.exit(1); }
+  if (!load) { process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`); process.exit(EXIT_FAIL); }
   // R-23: an unknown option, or an option with no value, exits 2 before the command runs, unless it asks for help.
   let args;
-  try { args = parseArgs(argv, at); } catch (err) { process.stderr.write(`research-vault ${cmd}: ${caughtMessage(err)}\n`); process.exit(2); }
+  try { args = parseArgs(argv, at); } catch (err) { process.stderr.write(`research-vault ${cmd}: ${caughtMessage(err)}\n`); process.exit(EXIT_ERROR); }
   // Issue 72 item 9: --help or -h after a command prints that command's row of the docs/REFERENCE.md command table,
   // without its evidence comment, and runs nothing.
   if (wantsHelp(args)) {
@@ -52,13 +53,13 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
     const row = existsSync(doc) && readFileSync(doc, 'utf8').split('\n').find((l: string) => l.startsWith(head));
     const text = row ? row.slice(head.length).replace(/\s*<!--[\s\S]*?-->/g, '').replace(/ \|$/, '').replaceAll('\\|', '|') : `see the ${cmd} section of docs/REFERENCE.md`;
     process.stdout.write(`research-vault ${cmd}: ${text}\n`);
-    process.exit(0);
+    process.exit(EXIT_OK);
   }
   try {
     const mod = await load();
     if (typeof mod.run !== 'function') throw new Error(`main: expected run in the ${cmd} command`);
     const code = await mod.run(args);
-    process.exitCode = code ?? 0; // not process.exit(): that truncates piped stdout at 64 KB
+    process.exitCode = code ?? EXIT_OK; // not process.exit(): that truncates piped stdout at 64 KB
   } catch (err) {
     // Use a larger limit than the screen default so ordinary error lines print in full.
     const ERROR_LINE_MAX = 4096;
@@ -73,6 +74,6 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
         return `\\u{${point.toString(16)}}`;
       });
     process.stderr.write(`error: ${text}\n`);
-    process.exitCode = 2;
+    process.exitCode = EXIT_ERROR;
   }
 }

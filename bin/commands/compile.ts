@@ -2,14 +2,15 @@ import { buildManifest } from '../lib/manifest.ts';
 import { compileVault, rootIndex } from '../lib/indexview.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK } from '../lib/exit-codes.ts';
 
 export { compileVault };
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  if (args.stdout) { process.stdout.write(rootIndex(buildManifest(vaultPath, now))); return 0; }
+  if (args.stdout) { process.stdout.write(rootIndex(buildManifest(vaultPath, now))); return EXIT_OK; }
   const r = compileVault(vaultPath, now);
   process.stdout.write(`compiled index for ${r.entries} entries → _index/\n`);
-  return 0;
+  return EXIT_OK;
 }

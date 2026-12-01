@@ -4,6 +4,7 @@ import { advise, OPEN_QUESTION_DAYS } from '../lib/advise.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK } from '../lib/exit-codes.ts';
 
 type AdviseReport = ReturnType<typeof advise>;
 
@@ -13,7 +14,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const report = advise(vaultPath, PLUGIN_ROOT, { now: now.toISOString().slice(0, 10) });
-  if (args.json) { process.stdout.write(JSON.stringify(report, null, 2) + '\n'); return 0; }
+  if (args.json) { process.stdout.write(JSON.stringify(report, null, 2) + '\n'); return EXIT_OK; }
   // Text lines: each value from an entry or the usage log passes screenText (S-11); --json is data.
   const displayText = (v: unknown) => screenText(v);
   const section = (label: string, ids: readonly string[]) => process.stdout.write(`${label} (${ids.length}): ${ids.length ? ids.map(displayText).join(', ') : '\u2014'}\n`);
@@ -36,5 +37,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   process.stdout.write(`topics queried (${topics.length}): ${topics.length ? topics.map(([k, c]: [string, AdviseReport['usage']['topics'][string]]) => `${displayText(k)} (${c.queried} queried, ${c.noMatch} no-match)`).join(', ') : '\u2014'}\n`);
   section('cold sources under a queried topic', usage.cold.queried);
   section('cold sources never queried', usage.cold.unqueried);
-  return 0;
+  return EXIT_OK;
 }

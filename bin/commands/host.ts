@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { runCodexReview } from '../lib/codex-review.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const [, action, host] = args._;
@@ -17,15 +18,15 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const report = runCodexReview({ draft, out, vault: args.vault, extra: csvList(args.extra), ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     console.log(report.response);
     console.error(`Codex review report: ${out}; ledger unchanged`);
-    return ['PASS', 'READS'].includes(report.verdict) ? 0 : 1;
+    return ['PASS', 'READS'].includes(report.verdict) ? EXIT_OK : EXIT_FAIL;
   }
   if (action === 'paths') {
     console.log(JSON.stringify({ package: PACKAGE_ROOT, cli: join(PACKAGE_ROOT, 'bin/research-vault.mjs'), assets: join(PACKAGE_ROOT, 'skills/research-teach/assets'), vault: resolveVault({ flag: args.vault, cwd: textFlag(args, 'cwd') }).path }, null, 2));
-    return 0;
+    return EXIT_OK;
   }
   if (host !== 'codex' || (action !== 'install' && action !== 'status' && action !== 'uninstall')) {
     console.error('usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids]');
-    return 2;
+    return EXIT_ERROR;
   }
   const project = textFlag(args, 'at') ?? textFlag(args, 'cwd') ?? process.cwd();
   const model = textFlag(args, 'model');
@@ -33,5 +34,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const result = manageCodex(project, action, { dryRun: args['dry-run'] === true || undefined, withoutHooks: args['without-hooks'] === true || undefined, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
   console.log(JSON.stringify(result, null, 2));
   if (action === 'install' && !args['dry-run']) console.error('Codex: restart/discover project skills and agents; review and trust hooks before use. Existing Claude configuration was not changed.');
-  return 'changed' in result && result.changed.length ? 1 : 0;
+  return 'changed' in result && result.changed.length ? EXIT_FAIL : EXIT_OK;
 }

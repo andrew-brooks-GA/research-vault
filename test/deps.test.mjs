@@ -205,7 +205,7 @@ function repoFixture(t, sources) {
     mkdirSync(join(cwd, posix.dirname(file)), { recursive: true });
     writeFileSync(join(cwd, file), source);
   }
-  for (const file of ['bin/lib/git.ts', 'bin/lib/node-floor.mjs', 'bin/lib/unknowns.ts', 'scripts/deps.mjs', 'scripts/deps.ts']) {
+  for (const file of ['bin/lib/exit-codes.ts', 'bin/lib/git.ts', 'bin/lib/node-floor.mjs', 'bin/lib/unknowns.ts', 'scripts/deps.mjs', 'scripts/deps.ts']) {
     mkdirSync(join(cwd, posix.dirname(file)), { recursive: true });
     cpSync(new URL(`../${file}`, import.meta.url), join(cwd, file));
   }
@@ -341,7 +341,7 @@ test('--order prints exact import levels and sorts paths within a level', { time
   }));
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, [
-    '0\tbin/Y.js', '0\tbin/b.mjs', '0\tbin/c.ts', '0\tbin/d.js', '0\tbin/lib/git.ts',
+    '0\tbin/Y.js', '0\tbin/b.mjs', '0\tbin/c.ts', '0\tbin/d.js', '0\tbin/lib/exit-codes.ts', '0\tbin/lib/git.ts',
     '0\tbin/lib/node-floor.mjs', '0\tbin/lib/unknowns.ts',
     '1\tbin/Z.ts', '1\tscripts/deps.ts', '2\tbin/a.ts', '2\tscripts/deps.mjs', '',
   ].join('\n'));

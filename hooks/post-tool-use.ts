@@ -21,6 +21,7 @@ import { gatedFiles, ledgerKey } from '../bin/lib/gate.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type CitationConfig = {
@@ -102,11 +103,11 @@ export function main(): void {
   process.stdin.on('end', () => {
     try {
       const evt = parseJson(input || '{}');
-      if (!isRecord(evt)) process.exit(0);
+      if (!isRecord(evt)) process.exit(EXIT_OK);
       const { cwd, tool_input: toolInput } = evt;
-      if (cwd != null && typeof cwd !== 'string') process.exit(0);
+      if (cwd != null && typeof cwd !== 'string') process.exit(EXIT_OK);
       const editedPath = isRecord(toolInput) ? toolInput.file_path : undefined;
-      if (typeof editedPath !== 'string' || !editedPath) process.exit(0);
+      if (typeof editedPath !== 'string' || !editedPath) process.exit(EXIT_OK);
       const { path: vaultPath } = resolveVault({ cwd });
       const inVault = isInside(vaultPath, editedPath);
       let ctx = '';
@@ -141,12 +142,12 @@ export function main(): void {
         const output = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ctx } }) + '\n';
         // A large set of findings can exceed the capacity of the stdout pipe.
         if (inVault) {
-          process.stdout.write(output, () => process.exit(0));
+          process.stdout.write(output, () => process.exit(EXIT_OK));
           return;
         }
         process.stdout.write(output);
       }
     } catch { /* never block edits */ }
-    process.exit(0);
+    process.exit(EXIT_OK);
   });
 }

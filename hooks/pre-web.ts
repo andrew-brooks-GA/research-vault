@@ -16,6 +16,7 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import type { ShapedFields } from '../bin/lib/validate.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 
 type WebInput = { query?: unknown; prompt?: unknown; url?: unknown };
 type WebOptions = { now?: Date; text?: boolean };
@@ -76,15 +77,15 @@ export function main(): void {
   process.stdin.on('end', () => {
     try {
       const evt = parseJson(input || '{}');
-      if (!isRecord(evt)) process.exit(0);
+      if (!isRecord(evt)) process.exit(EXIT_OK);
       const { cwd, tool_name: toolName, tool_input: toolInput } = evt;
-      if (cwd != null && typeof cwd !== 'string') process.exit(0);
+      if (cwd != null && typeof cwd !== 'string') process.exit(EXIT_OK);
       const { path: vaultPath } = resolveVault({ cwd });
-      if (!hasVaultContent(vaultPath)) process.exit(0);
+      if (!hasVaultContent(vaultPath)) process.exit(EXIT_OK);
       const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config;
       const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now });
       if (ctx) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ctx } }) + '\n');
     } catch { /* never block the call */ }
-    process.exit(0);
+    process.exit(EXIT_OK);
   });
 }

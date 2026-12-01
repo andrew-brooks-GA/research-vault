@@ -12,15 +12,16 @@ import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.
 import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
+import { EXIT_OK, EXIT_ERROR } from './exit-codes.ts';
 
 type Problem = { problem: string };
 type Requirement = { id: string; text: string; read: string; records: string[] };
 type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
 type ParsedCheck = { passed: string[]; failed: { id: string; hint: string }[]; unreached: string[] };
-type ExitCode = number | string | null;
-type CheckerOutput = { code: ExitCode; stdout: string; stderr?: string };
+type ChildStatus = number | string | null;
+type CheckerOutput = { code: ChildStatus; stdout: string; stderr?: string };
 type GroupResult = (CheckerOutput & { stderr: string }) | Problem;
-type SetupResult = { code: ExitCode; problem?: undefined } | { problem: string; code?: undefined };
+type SetupResult = { code: ChildStatus; problem?: undefined } | { problem: string; code?: undefined };
 type TaskSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
 type SignalHandler = () => void;
 type SignalSource = {
@@ -171,7 +172,7 @@ function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh
   const cannot = (e: unknown) => ({ problem: `${name} could not start (${errorCode(e) ?? (isRecord(e) ? e.code ?? e.message : undefined)})` });
   let child: ReturnType<typeof spawn>;
   let group: number | undefined;
-  let size = 0, why: string | null = null, code: ExitCode = null, stopping: Promise<boolean> | null = null;
+  let size = 0, why: string | null = null, code: ChildStatus = null, stopping: Promise<boolean> | null = null;
   const stop = (pgid: number, reason: string | null) => { why ??= reason; return (stopping ??= stopGroup(pgid, effectiveLimits)); };
   const signalNames: TaskSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const onSignal = signalNames.map((sig: TaskSignal): [TaskSignal, SignalHandler] => [sig, () => {
@@ -372,10 +373,10 @@ function taskProblem(ws: string, lessonNumber: string) {
 // given. Every check runs before the state is written; the state is created with the flag that fails when it exists,
 // with started null; each setup.sh runs in order; then started is the clock after the last setup. A setup that does
 // not exit 0 removes the state. `io` holds the clock and the two line printers.
-export async function startRun(ws: string, nums: readonly string[], { minutes, pass, hints }: RunOptions, io?: StartIO | null): Promise<0 | 2> {
+export async function startRun(ws: string, nums: readonly string[], { minutes, pass, hints }: RunOptions, io?: StartIO | null): Promise<typeof EXIT_OK | typeof EXIT_ERROR> {
   if (!io?.signals) throw new Error('startRun: expected a signal source');
   const { now, out, err, env = process.env, setup = runSetup, signals } = io;
-  const refuse = (why: string): 2 => { err(`teach check: ${why}`); return 2; };
+  const refuse = (why: string): typeof EXIT_ERROR => { err(`teach check: ${why}`); return EXIT_ERROR; };
   const tasks = nums.map((n: string) => n.padStart(4, '0'));
   const twice = tasks.find((t: string, i: number) => tasks.indexOf(t) !== i);
   if (twice) return refuse(`${twice} is given twice`);
@@ -433,16 +434,16 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   out('check a task: ./check <N>');
   out('end and grade: ./check --certify');
   out('drop, recording nothing: ./check --cancel');
-  return 0;
+  return EXIT_OK;
 }
 
 // D8's end. Every task's checker runs first; a problem in any keeps the run open and writes nothing. Then the state is
 // renamed to ENDING_FILE, one attempt is written for each task with the run id, the renamed file is removed, and the
 // grade is printed. The grade counts each requirement once, an unreached one as not met.
-export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>[2], io?: EndIO | null): Promise<0 | 2> {
+export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>[2], io?: EndIO | null): Promise<typeof EXIT_OK | typeof EXIT_ERROR> {
   if (!io?.signals) throw new Error('endRun: expected a signal source');
   const { now, out, err, env = process.env, checker = (workspace: string, task: string, env: NodeJS.ProcessEnv, signals: SignalSource) => checkTask(workspace, task, { err, env, signals }), signals } = io;
-  const refuse = (why: string): 2 => { err(`teach check: ${why}`); return 2; };
+  const refuse = (why: string): typeof EXIT_ERROR => { err(`teach check: ${why}`); return EXIT_ERROR; };
   const none = 'no certification run is open; start one with ./check --start <N>';
   const openRun = readRun(ws);
   if (openRun.problem) return refuse(openRun.problem);
@@ -500,13 +501,13 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   out(`time: ${elapsedMinutes} minutes${!runState.minutes ? '' : elapsedMinutes <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${elapsedMinutes - runState.minutes} over the limit of ${runState.minutes}`}`);
   const hints = missionPrefs(ws).hints === 'always';
   for (const g of graded) for (const line of [`${g.lesson}:`, ...reportLines(g.requirements, g.parsed, { hints, n: Number(g.nnnn) })]) out(line);
-  return 0;
+  return EXIT_OK;
 }
 
 // D8's cancel: an end that did not finish is removed first, with the attempts it wrote, so a stopped end leaves no
 // part of a grade (with no run id in the file, they cannot be found, and it says attempts may be recorded); else the
 // state is removed, and nothing was recorded. Exit 2 with neither.
-export function cancelRun(ws: string, { out, err }: RunWriters): 0 | 2 {
+export function cancelRun(ws: string, { out, err }: RunWriters): typeof EXIT_OK | typeof EXIT_ERROR {
   const ending = join(ws, ENDING_FILE), file = join(ws, RUN_FILE);
   const open = checkRunFile(ws, RUN_FILE);
   if (checkRunFile(ws, ENDING_FILE)) {
@@ -522,12 +523,12 @@ export function cancelRun(ws: string, { out, err }: RunWriters): 0 | 2 {
     rmSync(ending, { force: true });
     out(id ? `removed the end of certification run ${id} that did not finish and the ${written.length} attempt${written.length === 1 ? '' : 's'} it wrote; nothing of the run is recorded`
       : 'removed the end of a certification run that did not finish; attempts of the run may be recorded');
-    return 0;
+    return EXIT_OK;
   }
-  if (!open) { err('teach check: no certification run is open'); return 2; }
+  if (!open) { err('teach check: no certification run is open'); return EXIT_ERROR; }
   const id = runIdIn(file);
   checkRunFile(ws, RUN_FILE);
   rmSync(file, { force: true });
   out(id ? `dropped certification run ${id}; nothing was recorded` : `dropped ${RUN_FILE}; nothing was recorded`);
-  return 0;
+  return EXIT_OK;
 }

@@ -4,11 +4,12 @@ import { resolveVault } from '../lib/resolve.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const format = textFlag(args, 'format');
-  if (format && format !== 'jsonl') { process.stderr.write(`unsupported --format: ${format} (only jsonl)\n`); return 1; }
+  if (format && format !== 'jsonl') { process.stderr.write(`unsupported --format: ${format} (only jsonl)\n`); return EXIT_FAIL; }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   let records;
   try {
@@ -22,7 +23,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     });
   } catch (e) {
     if (!(e instanceof Error)) throw e;
-    process.stderr.write(`export refused: ${e.message}\n`); return 1;
+    process.stderr.write(`export refused: ${e.message}\n`); return EXIT_FAIL;
   }
   const out = toJsonl(records);
   const bytes = Buffer.byteLength(out, 'utf8');
@@ -32,9 +33,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const typeCounts: unknown = Object.fromEntries(counts);
   const outPath = textFlag(args, 'out');
   if (outPath) {
-    if (mayBeInside(vaultPath, outPath)) { process.stderr.write(`export refused: --out must be outside the vault (got ${outPath})\n`); return 1; }
+    if (mayBeInside(vaultPath, outPath)) { process.stderr.write(`export refused: --out must be outside the vault (got ${outPath})\n`); return EXIT_FAIL; }
     writeFileSync(outPath, out, 'utf8'); process.stdout.write(`wrote ${records.length} records (${bytes} bytes) to ${outPath} — ${JSON.stringify(typeCounts)}\n`);
   }
   else { process.stdout.write(out); process.stderr.write(`# ${records.length} records, ${bytes} bytes, ${JSON.stringify(typeCounts)}\n`); }
-  return 0;
+  return EXIT_OK;
 }

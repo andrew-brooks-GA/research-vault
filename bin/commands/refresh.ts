@@ -10,6 +10,7 @@ import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type SourceEntry = ManifestEntry & { source_url: string };
@@ -95,7 +96,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (!networkAllowed()) {
     process.stderr.write('refresh: refused. Network access is off by default.\n');
     process.stderr.write('Set RESEARCH_VAULT_ALLOW_NETWORK=1 to enable the double-gated web refresh.\n');
-    return 1;
+    return EXIT_FAIL;
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const id = textFlag(args, 'id');
@@ -103,10 +104,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const targets = gather(vaultPath, { id, commandNow: now });
     if (targets.length === 0) process.stdout.write('refresh: no targets\n');
     for (const e of targets) process.stdout.write(`would-fetch  ${screenText(e.id)}  ${screenText(e.source_url, DISPLAY_MAX)}\n`);
-    return 0;
+    return EXIT_OK;
   }
   const results = await refreshVault(vaultPath, { id, commandNow: now, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
-  if (args.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return 0; }
+  if (args.json) { process.stdout.write(JSON.stringify(results, null, 2) + '\n'); return EXIT_OK; }
   for (const r of results) process.stdout.write(`${r.result}  ${screenText(r.id)}${r.detail ? '  (' + screenText(r.detail, DISPLAY_MAX) + ')' : ''}\n`);
-  return 0;
+  return EXIT_OK;
 }

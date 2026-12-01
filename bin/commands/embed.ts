@@ -9,6 +9,7 @@ import { assertInsideVault } from '../lib/containment.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import type { parseArgs } from '../lib/args.ts';
+import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type ExportRecord = ReturnType<typeof buildExport>[number];
@@ -18,7 +19,7 @@ const BATCH = 64;
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const gate = embeddingGate('embed', { cwd: textFlag(args, 'cwd'), 'ack-data-egress': args['ack-data-egress'] });
-  if (!gate) return 1;
+  if (!gate) return EXIT_FAIL;
   const { cfg, display } = gate;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const superseded = new Set(buildManifest(vaultPath, now).entries.filter((e: ManifestEntry) => e.status === 'superseded').map((e: ManifestEntry) => e.id));
@@ -41,7 +42,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   } catch (e) {
     if (errorCode(e) !== EMBEDDING_REQUEST_FAILED || !(e instanceof Error)) throw e;
     process.stderr.write(`embed refused: ${e.message}\n`);
-    return 1;
+    return EXIT_FAIL;
   }
   const header = { url: cfg.url, model: cfg.model ?? null, dimensions, chunk: cfg.chunk ?? 800, overlap: cfg.overlap ?? 100, built: now.toISOString() };
   const path = join(vaultPath, INDEX);
@@ -53,5 +54,5 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const target = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? realpathSync.native(path) : path;
   writeAtomic(target, text, { vaultPath });
   process.stdout.write(`embedded ${lines.length} windows of ${entries} entries into ${INDEX}\n`);
-  return 0;
+  return EXIT_OK;
 }
