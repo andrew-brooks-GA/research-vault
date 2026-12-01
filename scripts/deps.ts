@@ -513,7 +513,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/task.ts', 'SECURITY.md', "Local writers names teach check's scripts and the certification run's state file", '.teach-certify.json'],
   ['bin/lib/task.ts', 'skills/research-teach/LESSON-FORMAT.md', "readRequirements's and parseChecker's words for LAB_TEXT_BAD_RE", 'control, line-separator or bidi character'],
   ['bin/lib/task.ts', 'skills/research-teach/SKILL.md', "section 3 states the checker's output form and run.sh's ./check --dry-run --hints N; section 1 writes the ./check wrapper that runs teach check", './check'],
-  ['bin/lib/task.ts', 'docs/REFERENCE.md', "the teach check section quotes reportLines's lines and runChecker's and parseChecker's problems", 'output past 1 MiB'],
+  ['bin/lib/task.ts', 'docs/REFERENCE.md', "the teach check section quotes reportLines's lines and runChecker's and parseChecker's problems", /stop\(pgid, `output past \$\{LAB_OUTPUT_MAX \/ MIB\} MiB`\)|\(`output past 1 MiB`\)/],
   ['bin/lib/task.ts', 'SECURITY.md', 'the certification state refusal is quoted', 'cannot use as a regular workspace state file. Remove it by hand.'],
   ['bin/lib/task.ts', 'SECURITY.md', 'the checker announcement is quoted', /check: evidence\/(?:\$\{lessonNumber\}|NNNN)\/check\.sh/],
   ['bin/lib/task.ts', 'test/teach-task.test.mjs', 'the checker announcement on standard error', 'check: evidence/${lessonNumber}/check.sh'],

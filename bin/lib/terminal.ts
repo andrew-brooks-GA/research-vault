@@ -11,8 +11,10 @@ import { KIB, MIB } from './units.ts';
 
 const KEPT_MAX_KIB = 256;
 const UNSENT_MAX_MIB = 4;
+const LF_BYTE = 10;
 
 const PYTHON_CWD = parse(fileURLToPath(import.meta.url)).root;
+const TERMINAL_SIZE_FD = 3;
 
 // Writes to the terminal wait in a queue until select says it is writable, so a shell that reads nothing cannot stop
 // its output from being read. At the end of standard input it closes the terminal, which hangs the shell up, then
@@ -141,7 +143,7 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
       return;
     }
     const { stdin, stdout } = shellProcess;
-    const sizePipe = shellProcess.stdio[3];
+    const sizePipe = shellProcess.stdio[TERMINAL_SIZE_FD];
     if (!stdin || !stdout || !sizePipe || !('write' in sizePipe)) throw new Error('shellTerminal: expected stdin, stdout and a writable size pipe');
     child = shellProcess;
     shellInput = stdin;
@@ -151,7 +153,7 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
     sizePipe.on('error', () => {});
     stdout.on('data', (d: Buffer) => {
       kept = Buffer.concat([kept, d]);
-      if (kept.length > KEPT_MAX) { const tail = kept.subarray(-KEPT_MAX); kept = tail.subarray(tail.indexOf(10) + 1); } // after a newline
+      if (kept.length > KEPT_MAX) { const tail = kept.subarray(-KEPT_MAX); kept = tail.subarray(tail.indexOf(LF_BYTE) + 1); } // after a newline
       for (const res of streams) {
         res.write(d);
         if (res.writableLength > UNSENT_MAX) { streams.delete(res); res.destroy(); } // cut, not ended: the page opens it again and gets the replay

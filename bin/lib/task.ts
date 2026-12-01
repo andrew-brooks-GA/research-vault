@@ -6,7 +6,7 @@ import { writeAtomic } from './fsutil.ts';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseFrontmatter } from './frontmatter.ts';
-import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, isLabText, stopGroup } from './labs.ts';
+import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, EXITED_GROUP_PIPE_CLOSE_DELAY_MS, isLabText, stopGroup } from './labs.ts';
 import { RECORD_ID_RE, LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
 import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
@@ -14,6 +14,13 @@ import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './con
 import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_ERROR } from './exit-codes.ts';
 import { MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
+import { MIB } from './units.ts';
+
+const CHECK_TIMEOUT_DEFAULT_S = 60;
+const CHECK_TIMEOUT_MAX_S = 600;
+const REQUIREMENT_TEXT_MAX = 300;
+const CERTIFICATION_MINUTES_MAX = 1440;
+const PERCENT_FULL = 100;
 
 type Problem = { problem: string };
 type Requirement = { id: string; text: string; read: string; records: string[] };
@@ -76,7 +83,7 @@ const requirementShape = (r: unknown): r is Requirement => isRecord(r) && typeof
 // and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
 // and text; a value the file holds that broke its rule is printed through show.
 export function readRequirements(ws: string, lessonNumber: string): RequirementsResult {
-  const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: 60, requirements, problems });
+  const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: CHECK_TIMEOUT_DEFAULT_S, requirements, problems });
   const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
   if (!existsSync(file)) return fail([`evidence/${lessonNumber}/requirements.json is missing`]);
   let doc: unknown;
@@ -87,9 +94,9 @@ export function readRequirements(ws: string, lessonNumber: string): Requirements
   if (extra !== undefined) problems.push(`requirements.json has the key ${show(extra)}, which is not allowed`);
   if (doc.version !== 1) problems.push('version must be 1');
   const { timeout, requirements } = doc;
-  const timeoutOk = isIntegerInRange(timeout, 1, 600);
+  const timeoutOk = isIntegerInRange(timeout, 1, CHECK_TIMEOUT_MAX_S);
   const list: unknown[] = Array.isArray(requirements) ? requirements : [];
-  if (timeout !== undefined && !timeoutOk) problems.push('timeout must be a whole number of seconds from 1 to 600');
+  if (timeout !== undefined && !timeoutOk) problems.push(`timeout must be a whole number of seconds from 1 to ${CHECK_TIMEOUT_MAX_S}`);
   if (!list.length) problems.push('requirements must be a list of one or more');
   const seen = new Set<unknown>();
   const usable = [];
@@ -105,7 +112,7 @@ export function readRequirements(ws: string, lessonNumber: string): Requirements
     else if (id === 'all') problems.push(`${at}: id "all" is reserved for --answered all`);
     else if (seen.has(id)) problems.push(`${at}: id ${id} is repeated`);
     seen.add(id);
-    for (const f of ['text', 'read']) if (!isLabText(requirement[f], 300)) problems.push(`${at}: ${f} must be 1 to 300 characters with no control, line-separator or bidi character`);
+    for (const f of ['text', 'read']) if (!isLabText(requirement[f], REQUIREMENT_TEXT_MAX)) problems.push(`${at}: ${f} must be 1 to ${REQUIREMENT_TEXT_MAX} characters with no control, line-separator or bidi character`);
     if (problems.length === before) usable.push(requirement);
     if (!recordIds(records)) problems.push(`${at}: records must be a list of learning-record ids`);
     else for (const id of records) {
@@ -114,7 +121,7 @@ export function readRequirements(ws: string, lessonNumber: string): Requirements
   }
   if (problems.length) return fail(problems, usable);
   if (!list.every(requirementShape)) throw new Error('readRequirements: expected validated requirements');
-  return { timeout: timeoutOk ? timeout : 60, requirements: list, problems };
+  return { timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
 }
 
 // The checker's standard output, its ok and FAIL lines (LF or CRLF), read against the requirements:
@@ -205,7 +212,7 @@ function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh
         if (!stream) throw new Error(`runGroup: expected a pipe for ${s}`);
         stream.on('data', (b: Buffer) => {
           if (why) return;
-          if ((size += b.length) > effectiveLimits.OUTPUT_MAX) stop(pgid, 'output past 1 MiB');
+          if ((size += b.length) > effectiveLimits.OUTPUT_MAX) stop(pgid, `output past ${LAB_OUTPUT_MAX / MIB} MiB`);
           else out[s].push(b);
         });
       }
@@ -215,7 +222,7 @@ function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh
       code = c ?? sig;
       if (inherit) return; // a setup's background processes stay (runSetup)
       // The rest of the group goes too; a process that left the group can hold a pipe open, so stop waiting for close.
-      stop(pgid, null).then(() => setTimeout(() => [child.stdout, child.stderr].forEach((s: typeof child.stdout) => s?.destroy()), 200).unref());
+      stop(pgid, null).then(() => setTimeout(() => [child.stdout, child.stderr].forEach((s: typeof child.stdout) => s?.destroy()), EXITED_GROUP_PIPE_CLOSE_DELAY_MS).unref());
     });
     child.on('close', async () => {
       if (timer !== null) clearTimeout(timer);
@@ -336,7 +343,7 @@ const minutesOf = (runState: Pick<RunState, 'started'>, now: Date) => (runState.
 const isRun = (s: unknown): s is RunState => isRecord(s) && Object.keys(s).length === RUN_KEYS.length && RUN_KEYS.every((k: string) => Object.hasOwn(s, k)) && typeof s.id === 'string' && RUN_ID_RE.test(s.id)
   && (s.started === null || (typeof s.started === 'string' && !Number.isNaN(Date.parse(s.started))))
   && Array.isArray(s.tasks) && s.tasks.length > 0 && s.tasks.every((t: unknown) => typeof t === 'string' && /^\d{4}$/.test(t)) && new Set<unknown>(s.tasks).size === s.tasks.length
-  && (s.minutes === null || isIntegerInRange(s.minutes, 1, 1440)) && (s.pass === null || isIntegerInRange(s.pass, 1, 100)) && typeof s.hints === 'boolean';
+  && (s.minutes === null || isIntegerInRange(s.minutes, 1, CERTIFICATION_MINUTES_MAX)) && (s.pass === null || isIntegerInRange(s.pass, 1, PERCENT_FULL)) && typeof s.hints === 'boolean';
 
 // {} with no run, { state } for an open run, or { problem } (naming --cancel) for an end that did not finish or a
 // state file that is not a run.
@@ -382,9 +389,9 @@ export async function startRun(ws: string, nums: readonly string[], { minutes, p
   const twice = tasks.find((t: string, i: number) => tasks.indexOf(t) !== i);
   if (twice) return refuse(`${twice} is given twice`);
   const whole = (v: unknown, lo: number, hi: number) => (v === null ? null : /^\d+$/.test(String(v)) && isIntegerInRange(Number(v), lo, hi) ? Number(v) : undefined);
-  const minuteLimit = whole(minutes, 1, 1440), passPercent = whole(pass, 1, 100);
-  if (minuteLimit === undefined) return refuse('--minutes must be a whole number from 1 to 1440');
-  if (passPercent === undefined) return refuse('--pass must be a whole number from 1 to 100');
+  const minuteLimit = whole(minutes, 1, CERTIFICATION_MINUTES_MAX), passPercent = whole(pass, 1, PERCENT_FULL);
+  if (minuteLimit === undefined) return refuse(`--minutes must be a whole number from 1 to ${CERTIFICATION_MINUTES_MAX}`);
+  if (passPercent === undefined) return refuse(`--pass must be a whole number from 1 to ${PERCENT_FULL}`);
   for (const t of tasks) {
     const p = taskProblem(ws, t);
     if (p) return refuse(`${t}: ${p}`);
@@ -497,7 +504,7 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   const ok = graded.reduce((n: number, g: GradedTask) => n + okOf(g), 0), total = graded.reduce((n: number, g: GradedTask) => n + g.requirements.length, 0);
   for (const g of graded) out(`${g.lesson}: ${okOf(g)} of ${g.requirements.length}`);
   out(`grade: ${ok} of ${total} requirements`);
-  if (runState.pass) out(`pass line ${runState.pass}%: ${ok * 100 >= runState.pass * total ? 'met' : 'not met'}`);
+  if (runState.pass) out(`pass line ${runState.pass}%: ${ok * PERCENT_FULL >= runState.pass * total ? 'met' : 'not met'}`);
   const elapsedMinutes = minutesOf(runState, end);
   out(`time: ${elapsedMinutes} minutes${!runState.minutes ? '' : elapsedMinutes <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${elapsedMinutes - runState.minutes} over the limit of ${runState.minutes}`}`);
   const hints = missionPrefs(ws).hints === 'always';

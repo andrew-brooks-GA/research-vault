@@ -15,6 +15,10 @@ import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts'
 import { MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
 
+const LAB_ENV_VALUE_MIN = 8;
+const SHEBANG_BYTES = '#!'.length;
+export const EXITED_GROUP_PIPE_CLOSE_DELAY_MS = 200;
+
 type Command = { script: string; sha256: string };
 type Check = Command & { message: string };
 type Lab = { cost: string; timeout: number; env?: string[]; checks?: Check[]; up: Command; down: Command; verify?: Command };
@@ -225,7 +229,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
   }
   for (const name of lab.env ?? []) {
     const v = env[name];
-    if (typeof v !== 'string' || v.length < 8 || /[\r\n]/.test(v)) return [HTTP.conflict, `env ${name} is unset, shorter than 8 characters or multi-line`];
+    if (typeof v !== 'string' || v.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(v)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
   }
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
   const busy = jobs.find((j: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && j.id === id && j.action === 'run' && j.phase === 'up'));
@@ -326,7 +330,7 @@ function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchRe
   let bytes = null;
   try { if (!scriptProblem(ws, cmd.script)) bytes = readFileSync(join(ws, cmd.script)); } catch { /* a mismatch */ }
   if (bytes === null || sha256Hex(bytes) !== cmd.sha256) return { error: `not started, pin mismatch: ${cmd.script}` };
-  if (bytes.subarray(0, 2).toString('latin1') !== '#!') return { error: 'could not start: ENOEXEC' };
+  if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') return { error: 'could not start: ENOEXEC' };
   try {
     return { child: spawn(join(ws, cmd.script), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }) };
   } catch (e) {
@@ -373,7 +377,7 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
       exited = true; // from here halt() runs the sequence on the rest of the group, and does not count as a stop
       code = c ?? sig;
       // A process that left the group can hold a pipe open; once the group is gone, stop waiting for close.
-      halt().then(() => setTimeout(() => streams.forEach((s: ScriptStream) => s.destroy()), 200).unref());
+      halt().then(() => setTimeout(() => streams.forEach((s: ScriptStream) => s.destroy()), EXITED_GROUP_PIPE_CLOSE_DELAY_MS).unref());
     });
     child.on('close', () => finish({ code, timedOut, stopped }));
   });
@@ -392,7 +396,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     let sent = 0, over = false;
     return (s: string, own: boolean) => {
       if (over) return;
-      if (!own && (sent += Buffer.byteLength(s) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; s = 'lab: output over 1 MiB not shown'; }
+      if (!own && (sent += Buffer.byteLength(s) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; s = `lab: output over ${LAB_OUTPUT_MAX / MIB} MiB not shown`; }
       out(res, s);
     };
   };
@@ -470,11 +474,11 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
 
 // D6, D8: [path, name] for each declared env name of `labs` whose value is set in `env` and occurs in a file of
 // `files` ([path, text or bytes]): the start warning of teach serve --labs and the export's secret refusal.
-// A value under 8 characters is skipped: check 11 refuses it for a run, and it would match too much.
+// A value shorter than LAB_ENV_VALUE_MIN would match too much, and check 11 refuses it for a run.
 export function secretHits(files: readonly (readonly [string, unknown])[], labs: Record<string, Pick<Lab, 'env'>>, env: Env): [string, string][] {
   const names = [...new Set(Object.values(labs).flatMap((l: Pick<Lab, 'env'>) => l.env ?? []))].flatMap((n: string): [string, string][] => {
     const value = env[n];
-    return typeof value === 'string' && value.length >= 8 ? [[n, value]] : [];
+    return typeof value === 'string' && value.length >= LAB_ENV_VALUE_MIN ? [[n, value]] : [];
   });
   return files.flatMap(([p, body]: readonly [string, unknown]) => {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
