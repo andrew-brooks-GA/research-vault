@@ -236,7 +236,7 @@ test('host uninstall codex removes the installation manifest', t => {
   assert.equal(existsSync(manifest), false);
 });
 
-test('generated CLI definitions give the absolute launcher without Claude path resolution', t => {
+test('every generated CLI definition gives the absolute launcher', t => {
   const launcher = /^- CLI: `node '(?:[A-Za-z]:)?[\\/][^\n]*[\\/]\.research-vault-host[\\/]codex[\\/]run\.mjs'`\.(?: |$)/;
   let definitions = 0;
   for (const [name, body] of generatedMarkdown(t)) {
@@ -244,11 +244,47 @@ test('generated CLI definitions give the absolute launcher without Claude path r
     for (const line of body.toString().split('\n')) {
       if (!line.startsWith('- CLI:')) continue;
       assert.match(line, launcher, name);
-      assert.doesNotMatch(line.replace(launcher, ''), /Resolve `/, name);
       definitions++;
     }
   }
   assert.ok(definitions > 0, 'found generated CLI definitions');
+});
+
+const claimsGateCliSuffix = ' Run every command below from the bound repo root (the directory holding `.research-vault.json`). ' +
+  'For a vault entry outside any bound repo, run from the vault\'s parent with `--vault <path>` or `RESEARCH_VAULT_PATH` set; the ledger then lives in the vault.';
+
+test('generated CLI definitions give the absolute launcher and omit the entire Claude CLI path instruction', t => {
+  const root = realpathSync(project(t));
+  const { files } = installationFiles(root);
+  const launcher = join(root, '.research-vault-host/codex/run.mjs').replaceAll("'", "'\\''");
+  const skills = [
+    ['research-authoring', ''],
+    ['research-capture', ''],
+    ['research-claims-gate', claimsGateCliSuffix],
+    ['research-librarian', ''],
+    ['research-orchestrate', ''],
+    ['research-review', ''],
+    ['research-teach', ''],
+    ['research-vault-usage', ''],
+    ['research-verify', ''],
+  ];
+  const definitionsBySkill = new Map();
+  for (const [file, body] of files) {
+    const match = file.match(/^\.agents\/skills\/([^/]+)\/SKILL\.md$/);
+    if (!match) continue;
+    const definitions = body.toString().split('\n').filter(line => line.startsWith('- CLI:'));
+    if (definitions.length) definitionsBySkill.set(match[1], definitions);
+  }
+  assert.deepEqual([...definitionsBySkill.keys()].sort(), skills.map(([name]) => name).sort());
+  for (const [name, suffix] of skills) {
+    assert.deepEqual(definitionsBySkill.get(name), [`- CLI: \`node '${launcher}'\`.${suffix}`], name);
+  }
+});
+
+test('the generated Codex claims-gate CLI definition preserves the bound repo and vault instructions', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  const definition = skill.split('\n').find(line => line.startsWith('- CLI:'));
+  assert.ok(definition?.endsWith(claimsGateCliSuffix), definition);
 });
 
 test('the generated Codex teach check wrapper runs the checked launcher', t => {

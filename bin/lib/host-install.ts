@@ -93,7 +93,7 @@ function generatedWorkflow(text: string, launcher: string) {
 function generatedSkill(text: string, project: string, launcher: string, model: string, effort: string) {
   const root = join(project, PAYLOAD);
   // The launcher is already absolute, so drop the Claude-only resolution sentence.
-  text = text.replace(/(^- CLI: [^\n]+?\.) Resolve `\$\{CLAUDE_PLUGIN_ROOT\}`[^.\n]*\.(?= |$)/gm, '$1');
+  text = text.replace(/(^- CLI: `[^`\n]+`\.) Use the full CLI path[^.\n]*\.(?= |$)/gm, '$1');
   // Resolve quoted paths before replacing prose references. Shell metacharacters in
   // the installation path must never acquire meaning when copied into a command.
   text = text.replace(/"\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/research-vault\.mjs"/g, () => shellQuote(launcher));

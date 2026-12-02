@@ -5,7 +5,7 @@ description: Use when searching the vault, citing vault entries, verifying fresh
 # Using the research vault
 Topic-agnostic: broad area goes in `domain`; specific tech (kubernetes, vcluster, istio, …) goes in freeform `topics`.
 
-- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path now; it is unset in the Bash environment of the controller and of a subagent.
+- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Use the full CLI path with the plugin directory written out in every command and give that path to every subagent, because the plugin-root variable is unset in Bash for both the controller and its subagents.
 
 ## 1. Locate and retrieve
 1. Vault path resolves in order: `--vault` flag → a repo's `.research-vault.json` binding (which outranks the env var) → `$RESEARCH_VAULT_PATH` → the global config pointer → the OS default. In a bound repo, run commands from inside it. A binding can name a vault outside its folder when acknowledged with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" trust` (`init --project` acknowledges the binding it writes), or when it matches the user's `RESEARCH_VAULT_PATH`, config pointer or OS default under the [binding rule](../../SECURITY.md#repository-bindings). A refused binding stops discovery with exit 2; report it instead of bypassing it with `--vault` or setting `RESEARCH_VAULT_PATH`.

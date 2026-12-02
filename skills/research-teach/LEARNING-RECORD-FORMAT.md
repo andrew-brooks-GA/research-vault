@@ -8,10 +8,10 @@ They are the teaching equivalent of ADRs: they capture non-obvious lessons, key 
 
 ## Writing one
 
-Never write a record by hand. Put the body in a file and run:
+Never write a record by hand. Put the body in a file, then run the following with the CLI from [0. Resolve paths once in SKILL.md](SKILL.md#0-resolve-paths-once).
 
 ```sh
-node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach record add --title "<title>" --kind <kind> [--lesson <lesson id>] [--body-file <path>]
+teach record add --title "<title>" --kind <kind> [--lesson <lesson id>] [--body-file <path>]
 ```
 
 It takes the next number, writes the frontmatter, validates it against the teach schema, and prints the new id. An invalid value or a refused destination is an error and no record is written; a destination refusal exits 2 with its path and reason on stderr. These are the [path checks described in SECURITY.md](../../SECURITY.md#local-writers).
@@ -62,10 +62,10 @@ Write one when any of these is true, with the matching `kind`:
 
 ## Supersession
 
-A record is superseded, never rewritten or deleted. When a later record contradicts an earlier one, write the new record first, then run:
+A record is superseded, never rewritten or deleted. When a later record contradicts an earlier one, write the new record first, then run the following with the CLI from [0. Resolve paths once in SKILL.md](SKILL.md#0-resolve-paths-once).
 
 ```sh
-node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach record supersede <old id> --by <new id> [--reason "<text>"]
+teach record supersede <old id> --by <new id> [--reason "<text>"]
 ```
 
 It sets `status: superseded` and `superseded_by` on the old record and appends `Superseded by <new id>: <reason>` to its body. After `teach lint --fix`'s one-off migration, that is the only edit a record receives. Both record files and the temporary file for the rewrite must resolve inside `learning-records/`. Links at those names are refused. The history of how understanding evolved is itself useful signal.

@@ -299,6 +299,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/host-install.ts', 'test/skills.test.mjs', 'the document pointer guard uses the plugin-root placeholder translated for Codex', '${CLAUDE_PLUGIN_ROOT}'],
   ...['authoring', 'capture', 'librarian', 'verify'].map<Coupling>((skill: string) =>
     ['bin/lib/host-install.ts', `skills/research-${skill}/SKILL.md`, 'the CLI definition and Claude path resolution translated for Codex', '- CLI: ']),
+  ['bin/lib/host-install.ts', 'skills/research-authoring/SKILL.md', 'the Codex copy removes the Claude CLI path instruction by its opening words', 'Use the full CLI path'],
   ...['review', 'vault-usage'].map<Coupling>((skill: string) =>
     ['bin/lib/host-install.ts', `skills/research-${skill}/SKILL.md`, 'the Codex copy translates the CLI definition and ships the named orchestrator contract', 'docs/ORCHESTRATOR-INTEGRATION.md']),
   ...['authoring', 'capture', 'claims-gate', 'librarian', 'orchestrate', 'review', 'teach', 'vault-usage', 'verify'].map<Coupling>((skill: string) =>
@@ -309,6 +310,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/host-install.ts', 'test/release-tree.test.mjs', 'the generated launcher and payload locations and the exclusion of development files', '.research-vault-host/codex/run.mjs'],
   ['bin/commands/host.ts', 'test/release-tree.test.mjs', 'host paths identifies the installed payload in its package field'],
   ['skills/research-claims-gate/SKILL.md', 'test/host-install.test.mjs', 'the Codex copy replaces the claims reviewer at the dispatch step', '**Dispatch.** ONE subagent:'],
+  ['skills/research-claims-gate/SKILL.md', 'test/host-install.test.mjs', 'the Codex CLI definition preserves the instructions that follow the Claude CLI path instruction', 'Run every command below from the bound repo root'],
   ['skills/research-teach/SKILL.md', 'test/host-install.test.mjs', 'the Codex copy uses the launcher for the check wrapper, terminal start and lesson reader dispatch', 'teach serve --terminal <workspace>'],
   ['bin/lib/host-install.ts', 'test/host-install.test.mjs', 'the manifest shape refusal message', 'invalid Codex installation manifest'],
   ['bin/lib/host-install.ts', 'test/host-install.test.mjs', 'the owned file hash refusal message', 'invalid owned installation file'],
@@ -365,6 +367,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/git.ts', 'SECURITY.md', 'the Git overrides, supported versions and limits are restated', 'safe.bareRepository=explicit'],
   ['bin/lib/git.ts', 'test/teach-labs.test.mjs', 'the process guard checks the child_process import and sole Git launch', 'execFileSync'],
   ['schema/teach-taxonomy.json', 'skills/research-teach/LEARNING-RECORD-FORMAT.md', 'kind values, types and the learning-records folder are hand-copied', 'learning-records'],
+  ['skills/research-teach/SKILL.md', 'skills/research-teach/LEARNING-RECORD-FORMAT.md', 'the learning-record commands refer to the heading of the section that defines the CLI', '0. Resolve paths once'],
   ['schema/frontmatter.schema.json', 'bin/lib/graph.ts', 'DEPENDENCY_RELS must be a subset of edge_fields.backlink'],
   ['schema/frontmatter.schema.json', 'hooks/pre-web.ts', 'title, topics, summary, source_url, status and type are read by name', 'source_url'],
   ['bin/commands/init.ts', 'vault-template/README.md', 'VAULT_MARKERS names this file for non-empty detection'],

@@ -6,7 +6,7 @@ description: Use when authoring or editing a document that cites external facts 
 
 The write-side counterpart to `research-vault-usage`. That skill owns answering questions *from* the vault; this one owns the moment an external citation is about to enter a document you are authoring in a bound repo. Topic-agnostic: broad area goes in `domain`, specific tech in `topics`. Applies when a `.research-vault.json` binds the repo (capture-enabled); its `defaults` supply `domain`/`topics` to `capture` when you omit those flags (an explicit flag wins), and `references.globs` name the files `check` reads when it is given no file argument.
 
-- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path now; it is unset in the Bash environment of the controller and of a subagent.
+- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Use the full CLI path with the plugin directory written out in every command and give that path to every subagent, because the plugin-root variable is unset in Bash for both the controller and its subagents.
 
 No binding yet? Create one with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" init --project` at the repo root.
 
