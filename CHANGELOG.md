@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
+### Upgrading
+
+- Node 24.12.0 or newer is required. An older Node gets one line that says so.
+- Installing through npm is not supported. Install the plugin through Claude Code or from a git clone.
+- The plugin now writes Node's compile cache to `research-vault/compile-cache` in the operating system's cache folder. It is safe to delete.
+
 - **Added (spec 56, stage 8, item 9.4a, R-28):** `test/release-tree.test.mjs` copies the tracked files alone into a scratch folder, with no development tools installed, and shows that the CLI, the four hook launchers and the Codex installer with its launcher run from that copy.
 - **Changed (spec 56, stage 8, items 9.3 and 9.4, R-28):** `AGENTS.md` has a section "Before a release" (the version rule, the security review of the diff, the check of the design's cited entries, tool updates, what moves with the Node floor, the compile cache); `docs/REFERENCE.md` says that installing through npm is not supported; `README.md` names git beside Node and starts the CLI of its sample with `node`.
 - **Changed (spec 56, stage 7, R-75):** the `i` and `j` that are not a counter or an index have role names (thirteen bindings in bin/lib/labs.ts, bin/lib/gate.ts, bin/lib/capture-operation.ts and bin/lib/extract.ts: `job`, `runningJob`, `ref`, `image`, `input`, `digits`). The linter's rule does not change. A rename: nothing that runs changes.

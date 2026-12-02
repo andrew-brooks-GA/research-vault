@@ -486,6 +486,7 @@ export const COUPLINGS: Coupling[] = [
   ['hooks/hooks.json', 'docs/REFERENCE.md', "'four Claude Code hooks' and their names", 'pre-web'],
   ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'the plugin name'],
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
+  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.14\.0",|    - run: git clone --depth 1 --branch v0\.14\.0 \S+ \S+)$/m],
   ['.claude-plugin/plugin.json', 'skills/research-claims-gate/SKILL.md', 'the research-vault: dispatch prefix is the plugin name'],
   ['.claude-plugin/plugin.json', 'skills/research-teach/SKILL.md', 'the research-vault: dispatch prefix is the plugin name'],
   ['skills/research-teach/assets/quiz.js', 'skills/research-teach/assets/quiz.d.ts', 'the declaration describes the runtime exports and their types'],
