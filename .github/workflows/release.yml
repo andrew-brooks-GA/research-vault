@@ -42,5 +42,25 @@ jobs:
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; exit 0; fi
           awk -v v="$v" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > notes.md
           test -s notes.md
+          node --input-type=module - "$v" <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const limit = Number(process.env.RELEASE_NOTES_LIMIT ?? 125000);
+          // String iteration counts Unicode code points.
+          const characters = [...readFileSync('notes.md', 'utf8')];
+          if (characters.length > limit) {
+            const closing = '\nThe list was shortened to fit the release text size limit. '
+              + `[Read the full section in CHANGELOG.md](https://github.com/${process.env.GITHUB_REPOSITORY}/blob/v${process.argv[2]}/CHANGELOG.md)\n`;
+            const margin = 1000;
+            const budget = Math.max(0, limit - margin - [...closing].length);
+            const prefix = characters.slice(0, budget).join('');
+            const kept = prefix.slice(0, prefix.lastIndexOf('\n') + 1);
+            if (!kept.trim()) {
+              writeFileSync('notes.md', '');
+              console.error('No whole line of the section fits under the release text limit.');
+              process.exit(1);
+            }
+            writeFileSync('notes.md', kept + closing);
+          }
+          NODE
           # For workflow_run, GITHUB_SHA is the default branch head, not necessarily CI's commit.
           gh release create "v$v" --target "$RELEASE_SHA" --title "v$v" --notes-file notes.md

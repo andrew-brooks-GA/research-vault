@@ -229,3 +229,65 @@ for (const { name, plugin, marketplace, status, error, notice } of [
     for (const [path, content] of Object.entries(files)) assert.equal(readFileSync(join(cwd, path), 'utf8'), content);
   });
 }
+
+// Source-scan guard: execute the commands that produce notes.md between the two gh calls.
+function releaseNotes(t, section, limit) {
+  const script = read('.github/workflows/release.yml').match(
+    /^          (awk .* > notes\.md\n[\s\S]*?)(?=^          # For workflow_run,)/m,
+  )?.[1];
+  assert.ok(script, 'missing release notes commands');
+  const cwd = mkdtempSync(join(tmpdir(), 'rv-release-notes-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, 'CHANGELOG.md'), `## [Unreleased]\n\nUnreleased.\n\n## [1.2.3]\n${section}## [1.2.2]\n\nOlder release.\n`);
+  const result = spawnSync('bash', ['-e', '-c', script.replace(/^          /gm, '')], {
+    cwd, encoding: 'utf8', timeout: 10000,
+    env: testEnv({ v: '1.2.3', GITHUB_REPOSITORY: 'fixture-owner/fixture-repo', RELEASE_NOTES_LIMIT: String(limit) }),
+  });
+  assert.ifError(result.error);
+  return { status: result.status, stderr: result.stderr, notes: readFileSync(join(cwd, 'notes.md')) };
+}
+
+const releaseNotesClosing = '\nThe list was shortened to fit the release text size limit. [Read the full section in CHANGELOG.md](https://github.com/fixture-owner/fixture-repo/blob/v1.2.3/CHANGELOG.md)\n';
+
+test('release notes preserve a section at the character limit byte for byte', { timeout: 15000 }, (t) => {
+  const section = `\n### Upgrading\n\n😀${'→'.repeat(1199)}\n\n`;
+  const limit = [...section].length;
+  const atLimit = releaseNotes(t, section, limit);
+  assert.equal(atLimit.status, 0, atLimit.stderr);
+  assert.deepEqual(atLimit.notes, Buffer.from(section));
+  const overLimit = releaseNotes(t, section, limit - 1);
+  assert.equal(overLimit.status, 0, overLimit.stderr);
+  assert.notDeepEqual(overLimit.notes, Buffer.from(section), 'the lowered character limit must take effect');
+});
+
+test('release notes over the limit keep a whole-line prefix and link to the tagged changelog', { timeout: 15000 }, (t) => {
+  const prefix = '\n### Upgrading\n\n- Upgrade first.\n\n';
+  const limit = 1000 + releaseNotesClosing.length + prefix.length + 1;
+  const { status, stderr, notes } = releaseNotes(t, `${prefix}- Upgrade next.\n${'x'.repeat(1600)}\n`, limit);
+  assert.equal(status, 0, stderr);
+  assert.ok([...notes.toString('utf8')].length < limit, 'the entire release text must fit');
+  assert.deepEqual(notes, Buffer.from(prefix + releaseNotesClosing));
+});
+
+test('release notes cut at a line end when a byte cutoff would split a multibyte character', { timeout: 15000 }, (t) => {
+  const prefix = `\n### Upgrading\n\n- ${'😀'.repeat(80)}\n\n`;
+  // A byte cutoff at this budget would split an emoji on the line that fits by character count.
+  const budget = [...prefix].length + 1;
+  const limit = 1000 + releaseNotesClosing.length + budget;
+  const { status, stderr, notes } = releaseNotes(t, `${prefix}→${'x'.repeat(1400)}\n`, limit);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(notes, Buffer.from(prefix + releaseNotesClosing));
+});
+
+test('a section with no whole line that fits makes the release step fail and leaves no notes to publish', { timeout: 15000 }, (t) => {
+  const longLine = `${'x'.repeat(1500)}\n`;
+  for (const [form, section] of [
+    ['with an initial blank line', `\n \t\n${longLine}`],
+    ['without an initial blank line', longLine],
+  ]) {
+    const { status, stderr, notes } = releaseNotes(t, section, 1500);
+    assert.equal(status, 1, form);
+    assert.match(stderr, /^no whole line\b[^\r\n]*\brelease text limit\b[^\r\n]*\n$/i, form);
+    assert.equal(notes.length, 0, form);
+  }
+});

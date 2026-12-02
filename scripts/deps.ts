@@ -206,6 +206,7 @@ export const COUPLINGS: Coupling[] = [
   ['.github/workflows/ci.yml', '.github/workflows/release.yml', 'release subscribes to the ci workflow name and requires successful master push runs', /^(?:name: ci|    workflows: \[ci\])$/m],
   ['.github/workflows/release.yml', 'test/workflow-config.test.mjs', 'configuration scans guard release triggers, job eligibility and CI commit identity', 'head_sha'],
   ['.github/workflows/release.yml', 'test/workflow-config.test.mjs', 'the extracted version step and its diagnostics are exercised with fixture manifests', 'Check release versions'],
+  ['.github/workflows/release.yml', 'test/workflow-config.test.mjs', 'the extracted release notes commands use a configurable character limit in the changelog fixtures', 'RELEASE_NOTES_LIMIT'],
   ['package.json', '.claude-plugin/marketplace.json', 'manifests.test.mjs requires an entry matching the package name and, when present, its version'],
   ['.github/workflows/release.yml', 'docs/REFERENCE.md', 'release eligibility, manifest versions, existing-release no-op and CI commit identity', 'head_sha'],
   ['bin/commands/gate.ts', 'test/gate-precommit.test.mjs', 'the unreadable binding entry diagnostic', 'binding exists but cannot be read'],
