@@ -35,6 +35,8 @@ Known limits:
 - **The ledger records, it does not authenticate.** `gate status`, `gate staged`, the Stop hook, `teach export` and `teach next` accept a row of `.research-vault-ledger.jsonl` whoever wrote it, so a row written by hand counts like a reviewed one. The gate checks that a verdict exists for the content, not who gave it: before you rely on a verdict in a repository you did not write, check who added its rows.
 - **The session-start hook's suggestion.** When the repository you open looks like a checkout of this plugin, the session-start hook may suggest loading that checkout as the plugin. Load plugin code only from a checkout you trust.
 
+Binding lookup by the hooks and by every command except `trust` reads a `.research-vault.json` only when it is a regular file of at most 1 MiB. A link at that name whose target exists, a folder, a FIFO or a device is refused, and lookup does not go on to a binding higher up.
+
 ## Local writers
 
 One local process writes your entries without a per-run prompt: the advisory `PostToolUse` hook re-runs `lint --fix` and a manifest rebuild on the vault after a vault-file edit. The entry walk used by lint, the hook, the manifest and search skips a linked type folder or entry file whose target is outside the vault or cannot be resolved. `lint` reports each skip as `WARN_ENTRY_LINK_SKIPPED`. The hook's entry, manifest and usage-log writes use the vault destination checks below. The hook opens no network connection, and the `lint` correctness gate does not depend on it.

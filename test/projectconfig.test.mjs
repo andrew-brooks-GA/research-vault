@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
+import fs, { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { isAbsolute, join, resolve } from 'node:path';
 import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import {
@@ -49,6 +50,148 @@ test('findProjectConfig prefers the closest config when several exist', () => {
 test('findProjectConfig returns null when no config up to root', () => {
   const fs = fakeFs([]);
   assert.equal(findProjectConfig('/a/b/c', fs), null);
+});
+
+function bindingFixture(t) {
+  const root = realpathSync(tmpVault('rv-binding-read-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  return { root, repo, binding: join(repo, PROJECT_CONFIG_FILENAME) };
+}
+
+function bindingLink(t, target, binding) {
+  try { symlinkSync(target, binding, 'file'); } catch (error) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.skip(`Windows file links are unavailable (${error.code})`);
+    return false;
+  }
+  return true;
+}
+
+const NOT_REGULAR = 'invalid .research-vault.json: must be a regular file';
+const BINDING_LIMIT = 1024 * 1024;
+
+for (const location of ['outside', 'inside']) test(`findProjectConfig refuses a binding linked to a regular file ${location} the repository`, (t) => {
+  const { root, repo, binding } = bindingFixture(t);
+  const marker = 'binding-target-marker';
+  const target = join(location === 'outside' ? root : repo, 'target.json');
+  const bytes = Buffer.from(JSON.stringify({ vault: marker }));
+  writeFileSync(target, bytes);
+  if (!bindingLink(t, target, binding)) return;
+
+  assert.throws(() => findProjectConfig(repo), (error) => {
+    assert.equal(error.message, NOT_REGULAR);
+    for (const key of Reflect.ownKeys(error)) assert.ok(!String(error[key]).includes(marker));
+    return true;
+  });
+  assert.equal(readlinkSync(binding), target);
+  assert.deepEqual(readFileSync(target), bytes);
+});
+
+test('findProjectConfig skips a dangling binding link and returns the parent binding', (t) => {
+  const { root, repo, binding } = bindingFixture(t);
+  const parent = join(root, PROJECT_CONFIG_FILENAME);
+  const raw = '{"vault":"parent"}';
+  writeFileSync(parent, raw);
+  const missing = join(root, 'missing.json');
+  if (!bindingLink(t, missing, binding)) return;
+
+  assert.deepEqual(findProjectConfig(repo), { path: parent, raw });
+  assert.equal(readlinkSync(binding), missing);
+  assert.deepEqual(readdirSync(root).sort(), [PROJECT_CONFIG_FILENAME, 'repo']);
+});
+
+test('findProjectConfig refuses an existing binding link before returning a parent binding', (t) => {
+  const { root, repo, binding } = bindingFixture(t);
+  const parent = join(root, PROJECT_CONFIG_FILENAME);
+  const bytes = Buffer.from('{"vault":"parent"}');
+  writeFileSync(parent, bytes);
+  if (!bindingLink(t, parent, binding)) return;
+
+  assert.throws(() => findProjectConfig(repo), { message: NOT_REGULAR });
+  assert.equal(readlinkSync(binding), parent);
+  assert.deepEqual(readFileSync(parent), bytes);
+});
+
+test('findProjectConfig refuses a FIFO without waiting for a writer', { timeout: 15_000 }, (t) => {
+  const { repo, binding } = bindingFixture(t);
+  const fifo = spawnSync('mkfifo', [binding], { env: testEnv(), encoding: 'utf8', timeout: 5_000 });
+  if (fifo.error?.code === 'ENOENT') { t.skip('mkfifo is unavailable'); return; }
+  assert.equal(fifo.status, 0, fifo.stderr);
+
+  const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    const { findProjectConfig } = await import(process.argv[1]);
+    assert.throws(() => findProjectConfig(process.argv[2]), { message: ${JSON.stringify(NOT_REGULAR)} });
+  `, new URL('../bin/lib/projectconfig.ts', import.meta.url).href, repo], {
+    env: testEnv(), encoding: 'utf8', timeout: 5_000,
+  });
+  assert.equal(probe.status, 0, probe.stderr || probe.error?.message);
+  assert.deepEqual(readdirSync(repo), [PROJECT_CONFIG_FILENAME]);
+  assert.ok(lstatSync(binding).isFIFO());
+});
+
+test('findProjectConfig refuses a directory at the binding name', (t) => {
+  const { repo, binding } = bindingFixture(t);
+  mkdirSync(binding);
+  const sentinel = join(binding, 'keep');
+  const bytes = Buffer.from('keep');
+  writeFileSync(sentinel, bytes);
+
+  assert.throws(() => findProjectConfig(repo), { message: NOT_REGULAR });
+  assert.deepEqual(readdirSync(binding), ['keep']);
+  assert.deepEqual(readFileSync(sentinel), bytes);
+});
+
+test('findProjectConfig refuses a binding one byte over 1 MiB', (t) => {
+  const { repo, binding } = bindingFixture(t);
+  const bytes = Buffer.from('{}' + ' '.repeat(BINDING_LIMIT - 1));
+  writeFileSync(binding, bytes);
+
+  assert.throws(() => findProjectConfig(repo), { message: 'invalid .research-vault.json: larger than 1 MiB' });
+  assert.deepEqual(readdirSync(repo), [PROJECT_CONFIG_FILENAME]);
+  assert.deepEqual(readFileSync(binding), bytes);
+});
+
+test('findProjectConfig refuses a binding that grows after fstat and reads at most 1 MiB plus one byte', (t) => {
+  const { repo, binding } = bindingFixture(t);
+  const bytes = Buffer.from('{}' + ' '.repeat(BINDING_LIMIT));
+  writeFileSync(binding, bytes);
+
+  // Report the pre-growth size, then read the larger file in short chunks.
+  const fstatSync = fs.fstatSync;
+  const readSync = fs.readSync;
+  let bytesRead = 0;
+  const stat = t.mock.method(fs, 'fstatSync', (fd) => {
+    const info = fstatSync(fd);
+    info.size = 2;
+    return info;
+  });
+  const read = t.mock.method(fs, 'readSync', (fd, buffer, offset, length, position) => {
+    const count = readSync(fd, buffer, offset, Math.min(length, 64 * 1024), position);
+    bytesRead += count;
+    return count;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => findProjectConfig(repo), { message: 'invalid .research-vault.json: larger than 1 MiB' });
+    assert.equal(bytesRead, BINDING_LIMIT + 1);
+  } finally {
+    stat.mock.restore();
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(repo), [PROJECT_CONFIG_FILENAME]);
+  assert.deepEqual(readFileSync(binding), bytes);
+});
+
+test('findProjectConfig returns every byte of a binding of exactly 1 MiB', (t) => {
+  const { repo, binding } = bindingFixture(t);
+  const raw = '{}' + ' '.repeat(BINDING_LIMIT - 2);
+  writeFileSync(binding, raw);
+
+  assert.deepEqual(findProjectConfig(repo), { path: binding, raw });
 });
 
 test('parseProjectConfig accepts a valid config and normalizes', () => {

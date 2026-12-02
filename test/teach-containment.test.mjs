@@ -563,19 +563,37 @@ test('hasVerdict skips an outside workspace binding and uses the parent ledger r
   const file = join(ws, 'draft.md');
   writeFileSync(file, '# Draft\n');
   assert.equal(ledgerRoot(file, vault, { workspaceDir: ws }), root);
-  const read = fs.readFileSync;
-  const seen = [];
-  const tracer = t.mock.method(fs, 'readFileSync', (name, ...args) => {
-    if ([binding, source, parent].includes(name)) seen.push(name);
-    return read(name, ...args);
+  const openSync = fs.openSync;
+  const readSync = fs.readSync;
+  const closeSync = fs.closeSync;
+  let parentFd;
+  let parentReads = 0;
+  const open = t.mock.method(fs, 'openSync', (name, ...args) => {
+    const fd = openSync(name, ...args);
+    if (name === parent) parentFd = fd;
+    return fd;
+  });
+  const readFile = t.mock.method(fs, 'readFileSync');
+  const read = t.mock.method(fs, 'readSync', (fd, ...args) => {
+    const count = readSync(fd, ...args);
+    if (fd === parentFd && count > 0) parentReads++;
+    return count;
+  });
+  const close = t.mock.method(fs, 'closeSync', (fd) => {
+    closeSync(fd);
+    if (fd === parentFd) parentFd = undefined;
   });
   syncBuiltinESMExports();
   try {
     assert.equal(hasVerdict(file, vault, ws), false);
-    assert.ok(seen.includes(parent));
-    assert.ok(!seen.includes(binding) && !seen.includes(source));
+    const parentOpen = open.mock.calls.find(({ arguments: [name] }) => name === parent);
+    assert.ok(parentOpen);
+    assert.ok(parentReads > 0, 'expected a read before closing the parent binding');
+    for (const tracer of [open, readFile]) {
+      assert.ok(tracer.mock.calls.every(({ arguments: [name] }) => name !== binding && name !== source));
+    }
   } finally {
-    tracer.mock.restore();
+    for (const tracer of [open, readFile, read, close]) tracer.mock.restore();
     syncBuiltinESMExports();
   }
 });

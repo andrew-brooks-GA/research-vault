@@ -5,8 +5,9 @@
 import { existsSync as realExists, lstatSync as realLstat, readFileSync as realRead, writeFileSync as realWrite } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isInside } from './containment.ts';
+import { bindingSnapshot } from './trust.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
-import { JSON_INDENT } from './units.ts';
+import { JSON_INDENT, MIB } from './units.ts';
 
 export const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
 export const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;
@@ -57,6 +58,7 @@ type ProjectConfig = {
 };
 
 export const PROJECT_CONFIG_FILENAME: '.research-vault.json' = '.research-vault.json';
+const PROJECT_CONFIG_MAX_BYTES = MIB;
 
 // Controlled vocabularies a vault may extend additively via `taxonomy_extensions`.
 // These are the flat list-valued enums; map-valued taxonomy (volatility, stage_by_folder) and
@@ -73,10 +75,18 @@ export const EXTENSIBLE_TAXONOMY_FIELDS: string[] = [
   'verification_result',
 ];
 
+function readProjectConfig(path: string): string {
+  const { bytes } = bindingSnapshot(path, {
+    notRegular: `invalid ${PROJECT_CONFIG_FILENAME}: must be a regular file`,
+    limit: { bytes: PROJECT_CONFIG_MAX_BYTES, message: `invalid ${PROJECT_CONFIG_FILENAME}: larger than 1 MiB` },
+  });
+  return bytes.toString('utf8');
+}
+
 // Walk up from startDir; the nearest .research-vault.json wins. Returns { path, raw } or null.
 export function findProjectConfig(startDir: string, hooks: ReadHooks = {}): { path: string; raw: string } | null {
   const exists = hooks.existsSync ?? realExists;
-  const read = hooks.readFileSync ?? realRead;
+  const read = hooks.readFileSync ?? (hooks.existsSync === undefined ? readProjectConfig : realRead);
   const ws = hooks.workspaceDir;
   let dir = startDir;
   for (;;) {

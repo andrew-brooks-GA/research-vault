@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, rmSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, existsSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -103,6 +103,42 @@ test('CLI exits 0 with no output outside a bound repo', () => {
   const r = hook({ stop_hook_active: false, transcript_path: join(root, 'nope.jsonl'), cwd: root });
   assert.equal(r.code, 0);
   assert.equal(r.out, '');
+});
+
+test('Stop hook output omits the linked binding target text', { timeout: 25_000 }, (t) => {
+  const root = realpathSync(tmpVault('rv-stopgate-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, 'target.txt');
+  const marker = 'Q7K2Z9';
+  writeFileSync(target, marker);
+  const binding = join(root, '.research-vault.json');
+  try { symlinkSync(target, binding, 'file'); } catch (error) {
+    if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.skip(`Windows file links are unavailable (${error.code})`);
+    return;
+  }
+
+  const r = hook({ cwd: root });
+  assert.equal(r.code, 0, r.err);
+  assert.ok(!r.out.includes(marker));
+  assert.equal(r.err, '');
+  assert.match(JSON.parse(r.out).systemMessage, /invalid \.research-vault\.json: must be a regular file/);
+  assert.equal(readlinkSync(binding), target);
+  assert.equal(readFileSync(target, 'utf8'), marker);
+});
+
+test('Stop hook refuses a binding linked to /dev/zero without waiting for EOF', { timeout: 25_000, skip: !existsSync('/dev/zero') }, (t) => {
+  const root = realpathSync(tmpVault('rv-stopgate-device-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const binding = join(root, '.research-vault.json');
+  symlinkSync('/dev/zero', binding);
+
+  const r = hook({ cwd: root });
+  assert.equal(r.code, 0, r.err);
+  assert.match(JSON.parse(r.out).systemMessage, /invalid \.research-vault\.json: must be a regular file/);
+  assert.equal(r.err, '');
+  assert.deepEqual(readdirSync(root), ['.research-vault.json']);
+  assert.equal(readlinkSync(binding), '/dev/zero');
 });
 
 test('CLI blocks with the file key in the reason', () => {

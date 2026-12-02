@@ -1,4 +1,4 @@
-import { constants, fstatSync, readFileSync, realpathSync, lstatSync, mkdirSync, writeFileSync, renameSync, rmSync, openSync, closeSync } from 'node:fs';
+import { constants, fstatSync, readFileSync, readSync, realpathSync, lstatSync, mkdirSync, writeFileSync, renameSync, rmSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -8,12 +8,14 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 
 const TRUST_RECORD_MODE = 0o600;
+const BINDING_NOT_REGULAR = 'binding must be a regular file';
 
 type ConfigLocation = { platform: NodeJS.Platform; home: string; env: NodeJS.ProcessEnv };
 type OptionalHomeConfigLocation = Omit<ConfigLocation, 'home'> & { home: string | undefined };
 type LocationOptions = { [Key in keyof ConfigLocation]?: ConfigLocation[Key] | undefined };
 type AcknowledgeOptions = LocationOptions & { now?: unknown; identity?: string | undefined; bytes?: Buffer | undefined };
 type BindingRow = { path: string; sha256: string; date: string };
+type BindingReadOptions = { notRegular?: string; limit?: { bytes: number; message: string } };
 
 function userConfigPath<UnderHome extends string | null>(
   { platform, env }: Omit<ConfigLocation, 'home'>,
@@ -57,24 +59,37 @@ function readRecord(options: LocationOptions): BindingRow[] {
   } catch { return []; }
 }
 
-export function bindingIdentity(binding: string): string {
-  if (!lstatSync(binding).isFile()) throw new Error('binding must be a regular file');
+export function bindingIdentity(binding: string, notRegular = BINDING_NOT_REGULAR): string {
+  if (!lstatSync(binding).isFile()) throw new Error(notRegular);
   return path.join(realpathSync.native(path.dirname(binding)), path.basename(binding));
 }
 
-export function bindingSnapshot(binding: string): { path: string; bytes: Buffer } {
-  const identity = bindingIdentity(binding);
+export function bindingSnapshot(binding: string, { notRegular = BINDING_NOT_REGULAR, limit }: BindingReadOptions = {}): { path: string; bytes: Buffer } {
+  const identity = bindingIdentity(binding, notRegular);
   let fd: number;
   try {
     fd = openSync(identity, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     const code = errorCode(error);
-    if (code === 'ELOOP' || code === 'EMLINK') throw new Error('binding must be a regular file');
+    if (code === 'ELOOP' || code === 'EMLINK') throw new Error(notRegular);
     throw error;
   }
   try {
-    if (!fstatSync(fd).isFile()) throw new Error('binding must be a regular file');
-    return { path: identity, bytes: readFileSync(fd) };
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(notRegular);
+    if (!limit) return { path: identity, bytes: readFileSync(fd) };
+    if (stat.size > limit.bytes) throw new Error(limit.message);
+
+    // Still enforce the limit if the file grows after fstat. The extra byte distinguishes EOF.
+    const bytes = Buffer.allocUnsafe(limit.bytes + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length > limit.bytes) throw new Error(limit.message);
+    return { path: identity, bytes: bytes.subarray(0, length) };
   } finally { closeSync(fd); }
 }
 
