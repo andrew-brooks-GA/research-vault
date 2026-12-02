@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Changed (R-62):** skill text no longer carries the author's evidence comments (nine lines in the orchestrate, librarian and teach skills), and rules that were worded as dated or hedged observations are stated as rules. The librarian's description no longer holds a test result.
 - **Fixed (R-45):** the authoring skill's capture command for a versioned fact has `--title` and `--series` (without `--title` it stopped with `title required`), and its step for a changed dependency version tells a succession (the old entry stays active; the new version is a sibling in the same series) from a supersession (the old entry was wrong). Before, it said to supersede the old entry on every version change, against the vault's own rule.
 - **Changed (R-61):** the descriptions of the `research-vault-usage`, `research-verify` and `research-capture` skills no longer overlap: vault-usage is for searching and citing, and points to the other two for verifying an entry and for writing one.
+- **Changed (R-56):** the `/research-lint` command says that it rebuilds the derived manifest (it runs `lint --json` as before), and the librarian skill words its `verify`, `lint --fix` and `capture` commands as proposals, run only after the user agrees.
 
 ## [0.14.0] - 2026-12-01
 
