@@ -39,7 +39,7 @@ Claude: From your vault (vcluster 0.20 · last verified 4 months ago):
         ⚠ fast-moving and past its 90-day window — want me to re-verify against the live docs first?
 ```
 
-And from code, in a repo whose vault lives inside it. This transcript is the output of one run in a throwaway repo; `research-vault` stands for `node <plugin>/bin/research-vault.mjs`:
+And from code, in a repo whose vault lives inside it. This transcript is the output of one run in a throwaway repo; `research-vault/bin/research-vault.mjs` stands for `<plugin>/bin/research-vault.mjs`:
 
 ```text
 $ cat src/sleep.lua

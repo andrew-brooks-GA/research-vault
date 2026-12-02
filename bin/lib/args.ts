@@ -80,8 +80,8 @@ export function parseArgs(argv: readonly string[], at: number = commandAt(argv))
   const back = (parsedValue: string): string | undefined => {
     if (!/^\0\d+$/.test(parsedValue)) return parsedValue;
     const key = parsedValue.slice(1);
-    const i = Number(key);
-    return String(i) === key ? rest[i] : undefined;
+    const position = Number(key);
+    return String(position) === key ? rest[position] : undefined;
   };
   const out: ParsedArgs = { _: [cmd] };
   let err: string | undefined;
