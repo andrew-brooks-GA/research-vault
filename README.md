@@ -21,7 +21,7 @@ research-vault gives the agent a folder of Markdown notes and instructions to se
 - **Your code can cite it too.** In a repo bound to a vault inside it, a comment above a function names the entry the function was written against, optionally pinned to the dependency version your project declares. When that version changes, `check` reports exactly those functions as stale and `check --check` exits 1; the review gate re-checks only the functions that changed.
 - **Plain files and a CLI.** A Claude Code plugin and a Node command-line tool. Other agents can use the files and instructions with an appropriate host integration; this is not an arbitrary-host compatibility guarantee.
 
-Plain Markdown. Nothing to install beyond Node. Source ingest and embedding have explicit network opt-ins. Embedding requires `RESEARCH_VAULT_ALLOW_NETWORK=1`, `--ack-data-egress` and `RESEARCH_VAULT_EMBED_URL` matching the binding's endpoint.
+Plain Markdown. Nothing to install beyond Node and git. Source ingest and embedding have explicit network opt-ins. Embedding requires `RESEARCH_VAULT_ALLOW_NETWORK=1`, `--ack-data-egress` and `RESEARCH_VAULT_EMBED_URL` matching the binding's endpoint.
 
 ## What it looks like
 
@@ -50,7 +50,7 @@ local function sleep(client)
 end
 
 return sleep
-$ research-vault check   # package-lock.json now declares sdk 0.21.0
+$ node research-vault/bin/research-vault.mjs check   # package-lock.json now declares sdk 0.21.0
 STALE     src/sleep.lua:1 sleep  2026-11-16-sleep-mode-api  (sdk 0.20.4 -> 0.21.0)
 check: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s)
 versions: sdk=0.21.0

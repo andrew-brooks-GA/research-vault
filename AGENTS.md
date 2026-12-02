@@ -12,6 +12,15 @@ This repo is the research-vault plugin: a Node CLI with no runtime dependencies 
 - `node scripts/check-encoding.mjs`: no BOM, CR byte or double-encoded mojibake sequence in any tracked file that is not binary.
 - `node bin/research-vault.mjs gate staged --check`: gates files covered by the nearest `.research-vault.json` binding (see `docs/REFERENCE.md`, Gate); staged gated files need a `PASS` or `MERIT` claims verdict for their staged content from `research-claims-gate`. The binding is git-ignored, so a fresh clone has none: without one, the command gates nothing and passes. CI does not run this check. `git config core.hooksPath .githooks` enables it before commits. See [binding setup](docs/ADOPTING.md#1-put-a-vault-inside-the-repo).
 
+## Before a release
+
+- The version is raised in `package.json` and `.claude-plugin/plugin.json` together, with a dated section in `CHANGELOG.md`, in every push to `master` that changes a shipped file: an installed plugin updates only when the version changes.
+- A reviewer who did not write it reviews the diff since the last release tag for security, and the review is recorded with the release.
+- Whoever holds the design files under `docs/specs/` runs `node bin/research-vault.mjs check --check` on the design and verifies again each entry it reports as stale.
+- A tool update is one commit that changes `tooling/package.json` and `tooling/package-lock.json`, with the source changes the newer tool asks for; its message names the release notes read.
+- When the Node floor moves, `engines` in `package.json`, the floor in `bin/lib/node-floor.mjs`, and the lines of `README.md`, `AGENTS.md` and `docs/CODEX.md` that state it move together, and the new Node's documentation is read again for what it does with TypeScript files.
+- The compile cache folder (see `SECURITY.md`) can hold entries of old versions. It is safe to delete.
+
 ## New tests
 
 - A test names one behaviour and is shown failing without it before it is kept: the commit message or the pull request records the run against the code without the change (or with the one check removed).
