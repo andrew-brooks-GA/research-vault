@@ -18,7 +18,7 @@ A **citation** is any external URL or factual pin — a version number, an API d
 
 ## 2. Capture what the vault is missing
 If nothing covers the fact, capture it before (or as) you write the sentence. Never let the document be the only record.
-- **Versioned fact** (SDK / library / tool pin): `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" capture --type source --url <official> --subject-name <tool> --subject-version <ver> --volatility fast`. `subject-version` is load-bearing — it is the part that goes stale.
+- **Versioned fact** (SDK / library / tool pin): `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" capture --type source --title "<title>" --url <official> --subject-name <tool> --subject-version <ver> --series <series> --volatility fast`. `subject-version` is load-bearing — it is the part that goes stale.
 - **Stable reference** (a canonical doc, a classic paper): capture as a `source` with `volatility: stable` or `slow`.
 - **Unresolved assumption** you are relying on but cannot confirm: capture a `question` (`state: open`), not a parenthetical hedge in the prose.
 
@@ -38,7 +38,12 @@ This section applies only when the binding has a `code` block and the file you a
 1. Search the vault first; the entry's id is what goes in the comment. If nothing covers the fact, capture it first (section 2).
 2. Choose the key: the entry of `code.versions` whose file declares the dependency the symbol calls; none for a pure formula. Read the declared version from the `versions:` footer of `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check`, and write the link as the last comment line above the declaration: a whole comment line in the file's language (`-- ` for the shipped Lua row), a few words of why, then `<id>@<key>=<version>`; or `<id>` alone when no key applies, in which case the link follows the entry's time rule like prose. One link per declaration the entry justifies: a sequence that spans two functions gets two comment lines, one above each.
 3. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check <file>`; the new row must be `ok`, not `uncovered`, `stale` or `unattached` (a link whose next non-blank, non-comment line does not match the language's `decl` pattern, a column-0 declaration for the shipped Lua row).
-4. On a versions-file change: for each link the hook or `check` reports as `stale (<key> <old> -> <new>)`, re-verify the entry against the new version (`node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" verify --id <id> --method tool-probe --result confirmed`, or `--method refetched-source`). Confirmed: move the pin to the new version; the unit's hash does not change and no gate round follows. Changed: capture the new version as its own entry, supersede the old one (`verify --id <old> --method <m> --result outdated --superseded-by <new>`), and replace the id in the comment; the gate reopens the unit. Never move a pin without the verify step: the pin says "checked at this version".
+4. On a versions-file change: for each link the hook or `check` reports as `stale (<key> <old> -> <new>)`, re-check the evidence against the new version.
+   - **Confirmed.** Record the confirmation (`node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" verify --id <id> --method refetched-source --result confirmed`, or `--method tool-probe` when the probe matches the entry's version), then move the pin to the new version. The unit's hash does not change and no gate round follows.
+   - **Changed, and the old entry is still right for its version.** Run `verify --id <old-id> --method cross-referenced --result confirmed --succession` to record the check on the `active` entry and keep it `active`. If the old entry has no `series`, choose a series and add `series: <series>` to its frontmatter. Capture the new version as a sibling using the recipe in section 2 with the same `--series` and the new `--subject-version`.
+   - **Changed, and the old entry was wrong.** Capture the corrected entry first, then supersede the old one (`verify --id <old-id> --method <m> --result outdated --superseded-by <new-id>`).
+
+   In either Changed case, verify the new entry as in section 2, then replace the id in the comment and move the pin to the new version. The gate reopens the unit. Never move a pin without the verify step: the pin says "checked at this version".
 
 ## What this skill is not
 Not a research-orchestration entry point, and not the question-answering path — that is `research-vault-usage`. It owns one thing: a citation entering a document you are writing.
