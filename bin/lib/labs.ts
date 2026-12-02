@@ -211,7 +211,7 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
 // happen in one turn, and the caller takes the slot in that same turn. `jobs` are the actions running now (check 12
 // and 13). [status, body] of the first that fails, else [200, lab].
 // Check 13's set: the lab's running run (any phase) and verify; Reset's down cannot be stopped from the page.
-const stoppable = (j: Pick<Job, 'id' | 'action'>, id: string) => j.id === id && j.action !== 'reset';
+const stoppable = (job: Pick<Job, 'id' | 'action'>, id: string) => job.id === id && job.action !== 'reset';
 const stoppedLine = (gone: boolean) => `lab: stopped${gone ? '' : ' (processes remain)'}`;
 export function labRefusal(ws: string, action: LabAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
   let labs: Labs;
@@ -219,7 +219,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
   const lab = Object.hasOwn(labs, id) ? labs[id] : undefined;
   if (!lab) return [HTTP.notFound, 'no lab'];
   if (action === 'verify' && !lab.verify) return [HTTP.notFound, 'no verify'];
-  if (action === 'stop') return jobs.some((j: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(j, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
+  if (action === 'stop') return jobs.some((job: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(job, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
   if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const command of actionScripts(lab, action)) {
     if (command === undefined) throw new Error('labRefusal: expected an action script');
@@ -232,7 +232,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
     if (typeof envValue !== 'string' || envValue.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(envValue)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
   }
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
-  const busy = jobs.find((j: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && j.id === id && j.action === 'run' && j.phase === 'up'));
+  const busy = jobs.find((job: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && job.id === id && job.action === 'run' && job.phase === 'up'));
   if (busy) return [HTTP.conflict, `busy: ${busy.id} ${busy.action}`];
   return [HTTP.ok, lab];
 }
@@ -441,7 +441,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     if (status !== HTTP.ok) return [status, lab];
     reply(res);
     if (action === 'stop') {
-      Promise.all(jobs.filter((j: Job) => stoppable(j, id)).map((j: Job) => stopJob(j, 'stopped'))).then((gone: boolean[]) => {
+      Promise.all(jobs.filter((runningJob: Job) => stoppable(runningJob, id)).map((runningJob: Job) => stopJob(runningJob, 'stopped'))).then((gone: boolean[]) => {
         const line = stoppedLine(gone.every(Boolean));
         log(`lab ${id} stop: 200 ${line}`);
         res.end(`${line}\n`);
@@ -467,8 +467,8 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
 
   return {
     post,
-    stopAll: () => { closing = true; return Promise.all(jobs.map((j: Job) => stopJob(j, 'server'))); },
-    killAll: () => { for (const j of jobs) if (j.pgid) signalGroup(j.pgid, 'SIGKILL'); },
+    stopAll: () => { closing = true; return Promise.all(jobs.map((job: Job) => stopJob(job, 'server'))); },
+    killAll: () => { for (const job of jobs) if (job.pgid) signalGroup(job.pgid, 'SIGKILL'); },
   };
 }
 

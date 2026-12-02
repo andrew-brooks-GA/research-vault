@@ -108,7 +108,7 @@ function loadPlan(planPath: string, opts: OperationOptions): { inputs: PlanInput
     } catch (caught) { failures.push(indexedFailure(caught, index)); }
   }
   if (failures.length) throw { failures };
-  return { inputs, inputDigest: digest({ plan, options: { ackDataEgress: !!opts.ackDataEgress }, files: inputs.map((i: PlanInput) => i.bytes ? sha256Tagged(i.bytes) : null) }) };
+  return { inputs, inputDigest: digest({ plan, options: { ackDataEgress: !!opts.ackDataEgress }, files: inputs.map((input: PlanInput) => input.bytes ? sha256Tagged(input.bytes) : null) }) };
 }
 function render(vault: string, item: PlanInput, date: unknown, opts: OperationOptions, clock: Date): RenderedEntry {
   const spec = item.spec;

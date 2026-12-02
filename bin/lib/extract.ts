@@ -58,7 +58,7 @@ export function mdToText(md: string): string {
     .replace(/`+/g, '').replace(/\*+(?=\S)|(?<=\S)\*+/g, '')
     .replace(/(?<![A-Za-z0-9])_+(?=\S)|(?<=\S)_+(?![A-Za-z0-9])/g, '')
     // An input placeholder with a valid index is indistinguishable from one made here.
-    .replace(/\u0000(\d+)\u0000/g, (placeholder: string, i: string) => i.length > 1 && i.startsWith('0') ? placeholder : kept[Number(i)] ?? placeholder);
+    .replace(/\u0000(\d+)\u0000/g, (placeholder: string, digits: string) => digits.length > 1 && digits.startsWith('0') ? placeholder : kept[Number(digits)] ?? placeholder);
 }
 
 const MAX_UNZIPPED_MIB = 16;

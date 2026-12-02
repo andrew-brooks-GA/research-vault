@@ -300,7 +300,7 @@ export function referencedScripts(page: string): string[] {
 // Existence only: no image bytes are read.
 export function referencedImages(page: string): string[] {
   if (extname(page) !== '.html') return [];
-  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false }).filter((i: ImageRef) => i.ok).map((i: ImageRef) => i.file); } catch { return []; }
+  try { return imageRefs(readFileSync(page, 'utf8'), page, { bytes: false }).filter((ref: ImageRef) => ref.ok).map((ref: ImageRef) => ref.file); } catch { return []; }
 }
 
 // Issue 79 D9: a lesson page's evidence/NNNN/requirements.json as an absolute path when the file exists, else null.
@@ -323,7 +323,7 @@ function taskPath(page: string): string | null {
 // imageTarget serves, the local scripts, and the requirements file. None for a page with no data-block (unitHashes).
 function pageDeps(html: string, page: string) {
   if (!pageBlocks(html, page).size) return [];
-  const images = imageRefs(html, page, { bytes: false }).filter((i: ImageRef) => IMAGE_EXTS.has(extname(i.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(i.path.replace(/\/.*/s, '')));
+  const images = imageRefs(html, page, { bytes: false }).filter((ref: ImageRef) => IMAGE_EXTS.has(extname(ref.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(ref.path.replace(/\/.*/s, '')));
   return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((ref: ImageRef) => ref.file).concat(taskPath(page) ?? []);
 }
 
@@ -545,8 +545,8 @@ export function renderEvidence({ entries, uncovered, images = [] }: RenderEviden
   const lines = entries.map((entry: RenderEvidenceInput['entries'][number]) =>
     `${screenText(entry.id)} [${[entry.type, entry.status, entry.stale && 'STALE', entry.noBody && 'no-body'].filter(Boolean).map((label: unknown) => screenText(label)).join(', ')}]`);
   for (const citation of uncovered) lines.push(`uncovered: ${screenText(citation.value, DISPLAY_MAX)}`);
-  for (const i of images) {
-    if (screenText(i.path, DISPLAY_MAX) === i.path) lines.push(`image: ${i.path} sha256:${i.sha256}`);
+  for (const image of images) {
+    if (screenText(image.path, DISPLAY_MAX) === image.path) lines.push(`image: ${image.path} sha256:${image.sha256}`);
   }
   return lines.length ? lines.join('\n') + '\n' : '';
 }

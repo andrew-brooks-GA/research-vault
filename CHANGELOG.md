@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (spec 56, stage 7, R-75):** the `i` and `j` that are not a counter or an index have role names (thirteen bindings in bin/lib/labs.ts, bin/lib/gate.ts, bin/lib/capture-operation.ts and bin/lib/extract.ts: `job`, `runningJob`, `ref`, `image`, `input`, `digits`). The linter's rule does not change. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75, R-50):** the linter refuses a one-letter name other than `i`, `j` and `_` (`id-length` in `tooling/.oxlintrc.json`, minimum 2, property keys not checked; a one-letter type parameter is refused too). `AGENTS.md` says so, and `test/tooling.test.mjs` pins what the configured linter reports and what it leaves.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names of the other library files have role names (461 names in forty files under bin/lib/; for example `entry`, `unit`, `verification`, `candidate`, `older` and `newer`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.
 - **Changed (spec 56, stage 7, R-75):** the one-letter names of the hooks and the scripts have role names (97 names in the five hooks, scripts/check-encoding.ts and scripts/deps.ts; for example `repoFile`, `link`, `codeRow`, `dependent`, `edge`). `i`, `j` and `_` stay, and so does a one-letter property key. A rename: nothing that runs changes.
