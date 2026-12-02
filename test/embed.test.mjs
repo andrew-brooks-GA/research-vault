@@ -6,11 +6,12 @@ import { mkdtempSync, chmodSync, cpSync, writeFileSync, existsSync, readFileSync
 import { lstatSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { embedTexts, cosine, readIndex, INDEX } from '../bin/lib/embed.ts';
 import { EMBEDDING_INDEX_INVALID, EMBEDDING_MAX_BYTES, EMBEDDING_TIMEOUT_MS } from '../bin/lib/embed.ts';
-import { embeddingGate } from '../bin/lib/embed.ts';
+import { embeddingDestination, embeddingGate } from '../bin/lib/embed.ts';
 import { run as embedRun } from '../bin/commands/embed.ts';
 import { captureEntry } from '../bin/commands/capture.ts';
 import { applyVerification } from '../bin/commands/verify.ts';
@@ -225,6 +226,65 @@ test('embed refuses non-loopback HTTP and URLs with user-info, including in dire
     assert.deepEqual(calls, []);
     assert.equal(existsSync(join(vault, INDEX)), false);
   }
+});
+
+test('embeddingDestination accepts long runs of URL controls within two seconds each', { timeout: 10_000 }, async (t) => {
+  const url = 'https://example.com/';
+  const controlCount = 200_000;
+  const cases = [['tabs', '\t'], ['CRs', '\r'], ['LFs', '\n'], ['mixed controls', '\t\r\n']];
+  const addresses = cases.map(([, pattern]) => {
+    const controls = pattern.repeat(Math.ceil(controlCount / pattern.length)).slice(0, controlCount);
+    return 'https:' + controls + 'example.com/';
+  });
+
+  // Keep the test timeout responsive even if the synchronous destination check stalls.
+  const source = `
+    import { parentPort, workerData } from 'node:worker_threads';
+    const { embeddingDestination } = await import(workerData.moduleUrl);
+    parentPort.postMessage(workerData.addresses.map(address => {
+      const start = performance.now();
+      const result = embeddingDestination(address);
+      return { result, elapsed: performance.now() - start };
+    }));
+  `;
+  const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(source)), {
+    workerData: { moduleUrl: new URL('../bin/lib/embed.ts', import.meta.url).href, addresses },
+    env: { ...process.env, RESEARCH_VAULT_EMBED_URL: url },
+  });
+  t.after(() => worker.terminate());
+  const [results] = await once(worker, 'message', { signal: t.signal });
+  for (const [i, [label]] of cases.entries()) {
+    const { result, elapsed } = results[i];
+    assert.deepEqual(result, { display: url, url }, label);
+    assert.ok(elapsed < 2_000, label + ' took ' + Math.round(elapsed) + ' ms');
+  }
+});
+
+test('embeddingDestination preserves user-info refusals and accepted URLs at authority boundaries', async (t) => {
+  const saved = process.env.RESEARCH_VAULT_EMBED_URL;
+  t.after(() => { if (saved === undefined) delete process.env.RESEARCH_VAULT_EMBED_URL; else process.env.RESEARCH_VAULT_EMBED_URL = saved; });
+  const refused = { display: 'https://host/', refusal: 'embedding endpoint https://host/ must not contain user-info' };
+  const cases = [
+    ['accepts plain HTTPS', 'https://host/', 'https://host/'],
+    ['refuses a username', 'https://user@host/', refused],
+    ['refuses a username and password', 'https://user:pass@host/', refused],
+    ['refuses empty user-info', 'https://@host/', refused],
+    ['refuses empty user-info after a backslash', 'https:\\@host/', refused],
+    ['refuses empty user-info with tabs among the slashes', 'https:\t//\t@host/', refused],
+    ['refuses empty user-info with CR and LF between slashes', 'https:/\r\n/@host/', refused],
+    ['accepts an at sign in the path', 'https://host/path@x', 'https://host/path@x'],
+    ['accepts a colon and an at sign in the path', 'https://host/a:@b', 'https://host/a:@b'],
+    ['accepts an at sign in the query', 'https://host?q=@', 'https://host/?q=@'],
+    ['accepts an at sign in the fragment', 'https://host#@', 'https://host/#@'],
+    ['accepts an at sign after a backslash', 'https://host\\@x', 'https://host/@x'],
+    ['refuses empty user-info without slashes', 'https:@host/', refused],
+    ['accepts and normalizes a tab in the host', 'https://ho\tst/', 'https://host/'],
+    ['refuses empty user-info with a password separator followed by a tab', 'https://:\t@host/', refused],
+  ];
+  for (const [label, address, expected] of cases) await t.test(label, () => {
+    process.env.RESEARCH_VAULT_EMBED_URL = address;
+    assert.deepEqual(embeddingDestination(address), typeof expected === 'string' ? { display: expected, url: expected } : expected);
+  });
 });
 
 test('embedTexts refuses a URL without matching approval before serialising the payload', async (t) => {

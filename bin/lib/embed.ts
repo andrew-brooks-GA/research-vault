@@ -64,7 +64,8 @@ export function embeddingDestination(address: string): EmbeddingDestination {
   if (!url || !['http:', 'https:'].includes(url.protocol)) return { refusal: 'embedding endpoint must be an http or https URL' };
 
   // URL parsing removes an empty user-info prefix. Check the original authority for it too.
-  const userInfo = url.username || url.password || /^[^:]+:[/\\\t\r\n]*[^/\\?#]*@/.test(address);
+  // Consume all leading slashes and controls before scanning the authority once, up to its first @ or delimiter.
+  const userInfo = url.username || url.password || /^[^:]+:[/\\\t\r\n]*(?![/\\\t\r\n])[^/\\?#@]*@/.test(address);
   if (userInfo) {
     url.username = '';
     url.password = '';
