@@ -6,6 +6,12 @@ import { REPO_ROOT } from './helpers.mjs';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { generateAgentsMd } from '../bin/lib/agentsmd.ts';
 
+test('generated AGENTS.md names the program that runs its commands', () => {
+  const md = generateAgentsMd(loadSchema(REPO_ROOT));
+  assert.ok(md.includes('`node <plugin folder>/bin/research-vault.mjs <subcommand>`'),
+    'AGENTS.md should show how to run its CLI subcommands');
+});
+
 test('generates AGENTS.md containing schema-derived content, no BOM, single offline rule', () => {
   const md = generateAgentsMd(loadSchema(REPO_ROOT));
   assert.equal(md.charCodeAt(0), 0x23); // '#'

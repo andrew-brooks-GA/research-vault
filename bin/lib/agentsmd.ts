@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { isRecord, parseJson } from './unknowns.ts';
+
 type Volatility = { description: string; refresh_after_days: number };
 type FolderStage = { allowed: readonly string[]; default: string };
 
@@ -19,6 +22,10 @@ type AgentsMdSchema = {
 };
 
 export function generateAgentsMd(schema: AgentsMdSchema): string {
+  const pluginPackage = parseJson(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const engines = isRecord(pluginPackage) ? pluginPackage.engines : undefined;
+  if (!isRecord(engines) || typeof engines.node !== 'string') throw new Error('package.json must define engines.node');
+
   const taxonomy = schema.taxonomy;
   const vols = Object.entries(taxonomy.volatility)
     .map(([label, policy]: [string, Volatility]) => `| \`${label}\` | ${policy.description} | ${policy.refresh_after_days === 0 ? 'always re-check' : policy.refresh_after_days + ' days'} |`)
@@ -35,6 +42,8 @@ export function generateAgentsMd(schema: AgentsMdSchema): string {
   return `# Research Vault — Agent Instructions
 
 Canonical instructions for any agent (Claude, Codex, Gemini, …) reading or writing this vault. Generated from the research-vault plugin's \`schema/\`; do not hand-edit.
+
+Run this file's research-vault CLI subcommands as \`node <plugin folder>/bin/research-vault.mjs <subcommand>\`. Use the plugin's repository checkout or the folder the host installed it in as \`<plugin folder>\`. Use a Node.js version matching \`${engines.node}\`. In Claude Code, the plugin's skills give the CLI line. Skills copied by \`host install codex\` give the path to the project's \`.research-vault-host/codex/run.mjs\` launcher. If the CLI is unavailable, use the retrieval fallback in §9.
 
 ## 1. Purpose
 A type-organized cache of research artifacts. Markdown + YAML frontmatter; folders partition by artifact type. Treat the vault as a cache, not a source of truth — apply freshness rules in \`meta/freshness-policy.md\` before citing.
@@ -70,7 +79,7 @@ Any skill performing research that produces durable conclusions MUST decompose i
 - \`research-capture\` (skill + CLI) — owns persistence once artifact types are chosen.
 - **Orchestrators** — own running the capture plan from §2.6 before invoking synthesis capture.
 
-A monolithic report markdown file with no atomic entries is **non-conforming**, regardless of how good the prose is. See \`docs/ORCHESTRATOR-INTEGRATION.md\` in the research-vault plugin's own folder (its repository checkout or the folder Claude Code installed it in) for the worked example, and the plugin's \`research-orchestrate\` skill for the reference implementation (eager source capture, then \`capture --batch\` for the distilled layers).
+A monolithic report markdown file with no atomic entries is **non-conforming**, regardless of how good the prose is. See \`docs/ORCHESTRATOR-INTEGRATION.md\` in the plugin folder for the worked example, and the plugin's \`research-orchestrate\` skill for the reference implementation (eager source capture, then \`capture --batch\` for the distilled layers).
 
 ## 3. Domains
 Broad research areas (controlled). Specific tech (e.g. kubernetes, vcluster, istio) goes in freeform \`topics:\`, never here.

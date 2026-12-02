@@ -44,7 +44,7 @@ Results: `confirmed` (append; no body change), `changed-trivially` (cosmetic sou
 
 ## 6. Self-confirmation rule
 
-An agent re-reading an entry it (or any LLM) authored, without fetching an external source, does NOT constitute verification and MUST NOT add a `verifications[]` entry. Valid verification requires (a) refetching the source, (b) an independent current source on the claim, or (c) explicit human confirmation. `inferred-stable` is the sole exception, restricted as in §5.
+An agent re-reading an entry it (or any LLM) authored, without fetching an external source, does NOT constitute verification and MUST NOT add a `verifications[]` entry. Valid verification requires (a) refetching the source, (b) an independent current source on the claim, or (c) explicit human confirmation. The exceptions are `inferred-stable` and `tool-probe`, subject to the restrictions in §5.
 
 ## 7. Mutate-vs-supersede invariant
 
