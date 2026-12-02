@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Changed (R-61):** the descriptions of the `research-vault-usage`, `research-verify` and `research-capture` skills no longer overlap: vault-usage is for searching and citing, and points to the other two for verifying an entry and for writing one.
 - **Changed (R-56):** the `/research-lint` command says that it rebuilds the derived manifest (it runs `lint --json` as before), and the librarian skill words its `verify`, `lint --fix` and `capture` commands as proposals, run only after the user agrees.
 - **Docs (R-48):** `docs/ADOPTING.md` shows the `versions` key inside the binding's `code` object and the CI example under `jobs:`; `docs/REFERENCE.md` says to run `lint` on a fresh clone in CI, and `lint --check` where the manifest is present.
+- **Fixed (R-43):** the `/research-compile` and `/research-obsidian` commands pass the options the user typed, and the compile command no longer tells the model to confirm `_index/` files after `--stdout`, which writes none. Every command stays available to the model.
 
 ## [0.14.0] - 2026-12-01
 
