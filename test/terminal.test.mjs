@@ -871,6 +871,221 @@ test('the input queue sends one request at a time, joins what is typed while one
   }
 });
 
+test('the input queue retries a twice-refused part before later parts and delivers every byte once', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [], accepted = [];
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length <= 2) return 'retry';
+    accepted.push(data);
+  }, 14, 10);
+  typeIn('abc');
+  typeIn('def');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['abc', 'abc', 'abc', 'def']);
+  assert.equal(accepted.join(''), 'abcdef');
+});
+
+test('the input queue sends nothing during the retry pause', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  const typeIn = inputQueue(() => { if (++calls === 1) return 'retry'; }, 14, 10);
+  typeIn('abc');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(9);
+  typeIn('def');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 1);
+});
+
+test('the input queue can join text typed during the pause after the kept part', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length === 1) return 'retry';
+  }, 15, 10);
+  typeIn('ab');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(4);
+  typeIn('cd');
+  t.mock.timers.tick(6);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['ab', 'abcd']);
+});
+
+test('the input queue sends every part once when send resolves to false', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue(async (data) => { sent.push(data); return false; }, 14, 10);
+  typeIn('abcdef');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['abc', 'def']);
+});
+
+test('the input queue sends every part once when send resolves to done', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue(async (data) => { sent.push(data); return 'done'; }, 14, 10);
+  typeIn('abcdef');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['abc', 'def']);
+});
+
+test('the input queue clears a waiting retry and sends new text alone immediately', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length === 1) return 'retry';
+  }, 20, 10);
+  typeIn('old');
+  await new Promise((r) => setImmediate(r));
+  typeIn('queued');
+  typeIn.clear();
+  typeIn('new');
+  assert.deepEqual(sent, ['old', 'new']);
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'new']);
+});
+
+test('the input queue keeps the new retry paused when the cleared retry would have run', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length <= 2) return 'retry';
+  }, 20, 10);
+  typeIn('old');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(4);
+  typeIn.clear();
+  typeIn('new');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(6);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'new']);
+  t.mock.timers.tick(4);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'new', 'new']);
+});
+
+test('the input queue clears an in-flight retry and sends new text alone once the request settles', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  let reply;
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length === 1) return new Promise((r) => { reply = r; });
+  }, 20, 10);
+  typeIn('old');
+  typeIn('queued');
+  typeIn.clear();
+  typeIn('new');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old']);
+  reply('retry');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'new']);
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'new']);
+});
+
+test('the input queue waits on exactly one timer after a refusal and resends the part once', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const startTimer = setTimeout, cancelTimer = clearTimeout;
+  const pending = new Set();
+  // Track the mocked handles from scheduling until the callback runs or the timer is cancelled.
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = startTimer(() => { pending.delete(timer); callback(); }, delay);
+    pending.add(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => {
+    pending.delete(timer);
+    cancelTimer(timer);
+  });
+  const sent = [];
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length === 1) return 'retry';
+  }, 20, 10);
+  typeIn('abc');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pending.size, 1);
+  assert.deepEqual(sent, ['abc']);
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pending.size, 0);
+  assert.deepEqual(sent, ['abc', 'abc']);
+});
+
+test('the input queue drops an in-flight retry when clear has no queued text to drop', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  let reply;
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length === 1) return new Promise((r) => { reply = r; });
+  }, 20, 10);
+  typeIn('old');
+  typeIn.clear();
+  reply('retry');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old']);
+  t.mock.timers.tick(11);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old']);
+});
+
+test('the input queue drops the in-flight retry at each of two clears and sends only fresh text afterward', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  let reply;
+  const typeIn = inputQueue((data) => {
+    sent.push(data);
+    if (sent.length <= 2) return new Promise((r) => { reply = r; });
+  }, 20, 10);
+  typeIn('old');
+  typeIn.clear();
+  typeIn('middle');
+  // The first reply settles after the first clear so the middle request can start before the second clear.
+  reply('retry');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'middle']);
+  typeIn.clear();
+  typeIn('new');
+  reply('retry');
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(11);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['old', 'middle', 'new']);
+});
+
+test('the input queue sends the next text once after clearing an empty idle queue', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const typeIn = inputQueue((data) => { sent.push(data); }, 20, 10);
+  typeIn.clear();
+  typeIn('new');
+  assert.deepEqual(sent, ['new']);
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(10);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ['new']);
+});
+
 test('Run sends the <pre> text lines joined by carriage returns, with one carriage return at the end', () => {
   assert.equal(runText('evidence/0001/setup.sh'), 'evidence/0001/setup.sh\r');
   assert.equal(runText('evidence/0001/setup.sh\n./check 1\n'), 'evidence/0001/setup.sh\r./check 1\r');

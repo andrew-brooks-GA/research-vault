@@ -5,6 +5,7 @@
 
 // The largest body POST /term/input takes, in bytes (createServer's TERM_BODY_MAX).
 export const INPUT_MAX = 65536;
+const INPUT_RETRY_MS = 250;
 
 const encoder = new TextEncoder();
 // The longest start of `text` whose body {"data":"..."} is at most `max` bytes, cut between code points.
@@ -18,18 +19,35 @@ function firstPart(text, max) {
   return text.slice(0, end);
 }
 
-// D4: what is typed, sent with `send(data)` one request at a time. What is typed while a request is out is joined
-// into the next one; text whose body would pass `max` bytes goes in several requests.
-export function inputQueue(send, max = INPUT_MAX) {
-  let queued = '', out = false;
+// D4: send what is typed one request at a time, splitting bodies at `max` bytes. A 'retry' puts the part back at
+// the head and cuts a fresh part after one `retryMs` timer. Other results finish the part, including failures,
+// since the shell may have taken the bytes. The queue can grow without limit while the shell is not reading.
+// clear() drops queued text, cancels the pause and ignores a retry from an outstanding request. New text can
+// go as soon as that request settles. The page clears on a 409 or stream end and before its new-shell button
+// opens a stream. Reopening a cut stream keeps the queue. If another tab starts a shell before this page sees
+// the end, pending input can reach it because the server gives the page no shell identity for its input.
+export function inputQueue(send, max = INPUT_MAX, retryMs = INPUT_RETRY_MS) {
+  let queued = '', out = false, retryTimer, generation = 0;
   const next = () => {
-    if (out || !queued) return;
+    if (out || retryTimer !== undefined || !queued) return;
     const part = firstPart(queued, max);
     queued = queued.slice(part.length);
+    const sentGeneration = generation;
     out = true;
-    new Promise((r) => r(send(part))).catch(() => {}).finally(() => { out = false; next(); }); // a throw in send stalls nothing
+    new Promise((r) => r(send(part))).catch(() => {}).then((result) => {
+      if (result !== 'retry' || sentGeneration !== generation) return;
+      queued = part + queued;
+      retryTimer = setTimeout(() => { retryTimer = undefined; next(); }, retryMs);
+    }).finally(() => { out = false; next(); });
   };
-  return (text) => { queued += text; next(); };
+  const typeIn = (text) => { queued += text; next(); };
+  typeIn.clear = () => {
+    queued = '';
+    generation++;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  };
+  return typeIn;
 }
 
 // D6: what a Run button types: the <pre>'s text lines joined by carriage returns, with one at the end.
@@ -44,7 +62,10 @@ if (typeof document !== 'undefined') {
   const screen = document.querySelector('.term-screen');
   term.open(screen);
   const typeIn = inputQueue((data) => post('/term/input', { data }).then((r) => {
-    if (r.status === 503) notReading.hidden = false;
+    if (r.status === 503) {
+      notReading.hidden = false;
+      return 'retry';
+    }
     if (r.status === 200) notReading.hidden = true;
     if (r.status === 409) showEnded();
   }));
@@ -74,7 +95,7 @@ if (typeof document !== 'undefined') {
   // 250 ms, so output faster than the page reads does not reconnect in a tight loop; one the server ends, or a server
   // that is gone, shows the ended line.
   let reading = null, shellEnded = false;
-  const showEnded = () => { shellEnded = true; notReading.hidden = true; ended.hidden = false; };
+  const showEnded = () => { typeIn.clear(); shellEnded = true; notReading.hidden = true; ended.hidden = false; };
   const open = async () => {
     reading?.abort();
     const ctl = reading = new AbortController();
@@ -100,7 +121,7 @@ if (typeof document !== 'undefined') {
     }
     showEnded();
   };
-  again.addEventListener('click', () => { open(); term.focus(); });
+  again.addEventListener('click', () => { typeIn.clear(); open(); term.focus(); });
   // D4 (the review, F2): a hidden tab holds no stream.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { reading?.abort(); reading = null; } else if (!shellEnded) open();
