@@ -17,11 +17,15 @@ The plugin ships comment and declaration patterns for Lua, the JavaScript and Ty
 
 ## 2. Say where the dependency version lives
 
-Add a `versions` key for each dependency your code is checked against. Its `file` must be a non-empty path relative to the repository, with no drive specifier or `..` segment, and resolve inside it with links followed. The pattern's first capture group, matched against the whole file, is the declared version:
+In the binding's `code` object, add an entry under `versions` for each dependency your code is checked against. Its `file` must be a non-empty path relative to the repository, with no drive specifier or `..` segment, and resolve inside it with links followed. The pattern's first capture group, matched against the whole file, is the declared version:
 
 ```json
-"versions": {
-  "sdk": { "file": "package-lock.json", "pattern": "\"node_modules/sdk\": \\{\\s*\"version\": \"([^\"]+)\"" }
+"code": {
+  "globs": ["src/**/*.ts", "src/**/*.js"],
+  "languages": {},
+  "versions": {
+    "sdk": { "file": "package-lock.json", "pattern": "\"node_modules/sdk\": \\{\\s*\"version\": \"([^\"]+)\"" }
+  }
 }
 ```
 
@@ -50,17 +54,20 @@ node <plugin>/bin/research-vault.mjs check --json     # the rows, for tools
 
 ## 5. Fail CI on it
 
+Add this job to a GitHub Actions workflow file.
+
 ```yaml
-research-vault:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v7
-    - uses: actions/setup-node@v7
-      with: { node-version: 26 }
-    - run: git clone --depth 1 --branch v0.14.0 https://github.com/andrew-brooks-GA/research-vault.git /tmp/research-vault
-    - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research
-    - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research --check
-    - run: node /tmp/research-vault/bin/research-vault.mjs check --check
+jobs:
+  research-vault:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - run: git clone --depth 1 --branch v0.14.0 https://github.com/andrew-brooks-GA/research-vault.git /tmp/research-vault
+      - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research
+      - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research --check
+      - run: node /tmp/research-vault/bin/research-vault.mjs check --check
 ```
 
 Under `--check` every glob in the binding (and every positional glob) must match at least one file, so a binding that names a language or a folder the project does not have yet fails CI until it does; drop that glob or add the file.

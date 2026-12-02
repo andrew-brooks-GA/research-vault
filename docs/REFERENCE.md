@@ -352,7 +352,7 @@ The full contract, including SSRF hardening, is in [SECURITY.md](../SECURITY.md)
 
 ## Team use
 
-A vault is a folder of Markdown, so a shared team vault is one kept in a git repo. Commit the entries, `taxonomy.json` and the generated `AGENTS.md`. The derived caches (`.vault-manifest.json`, `_index/`, `_obsidian/`) are git-ignored by the bundled `.gitignore`; each person rebuilds them with `lint`, `compile` and `obsidian`. Run `lint --check` in CI or a pre-commit hook; that gate, not a server, keeps a multi-writer vault consistent.
+A vault is a folder of Markdown, so a shared team vault is one kept in a git repo. Commit the entries, `taxonomy.json` and the generated `AGENTS.md`. The derived caches (`.vault-manifest.json`, `_index/`, `_obsidian/`) are git-ignored by the bundled `.gitignore`; each person rebuilds them with `lint`, `compile` and `obsidian`. On a fresh clone in CI, run `lint` to validate the vault and rebuild the manifest. Use `lint --check` in CI or a pre-commit hook when the manifest is already present; that gate, not a server, keeps a multi-writer vault consistent.
 
 ## Design notes
 
