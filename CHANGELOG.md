@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - **Changed (R-47):** the vault `AGENTS.md` that `init` writes says what program runs its commands: `node <plugin folder>/bin/research-vault.mjs <subcommand>`, the Node version that `package.json` requires, where a host gives the path, and the fallback of its section 9. An existing vault gets the paragraph with `init --refresh-docs`. In the vault template, section 6 of the freshness policy names `tool-probe` beside `inferred-stable` as an exception, and the kubectl probe example keeps only the probe that needs no cluster.
+- **Fixed (R-51):** the `argument-hint` of five commands (`research`, `research-compile`, `research-obsidian`, `research-related`, `research-search`) is a quoted YAML string. Before, three did not parse as YAML and two parsed as lists. The text of each hint is unchanged.
 
 ## [0.14.0] - 2026-12-01
 
