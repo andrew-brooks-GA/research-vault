@@ -26,7 +26,7 @@ test('claims-reviewer body carries the no-body, omitted-entry and GATE-LOG rules
   const { body } = agent();
   assert.match(body, /no-body/);
   assert.match(body, /not on evidence list/);
-  assert.match(body, /GATE-LOG\.md/);
+  assert.ok(body.includes('Never read `NOTES.md`, `MISSION.md`, `GATE-LOG.md`, `learning-records/` or any other draft.'), 'agent body lacks the unconditional exclusions');
 });
 
 test('claims-reviewer keys on the changed-units line the gate prints (spec 14 D6)', (t) => {
@@ -53,13 +53,14 @@ test('claims-reviewer may open the image files the evidence lists, and only thos
   const printed = 'image:';
   const { body } = agent();
   assert.ok(body.includes(`\`${printed} <path> sha256:<hash>\``), 'agent body lacks the image line format');
-  assert.match(body, /open only those image files with Read/);
+  assert.ok(body.includes('\nRead only the draft, the listed vault entries (files under `<vault>/{sources,notes,snippets,experiments,synthesis,questions}/<id>.md`), any omitted entry found by the search below, and the image files named on `image: <path> sha256:<hash>` lines.'), 'agent body lacks the exact file allowlist');
+  assert.ok(body.includes('Open those images with Read.'));
   assert.match(body, /alt text, caption and nearest citing paragraph/);
 });
 
 test('claims-reviewer description names the image files and the body defines the img: unit (issue 58)', () => {
   const { data, body } = agent();
-  assert.match(data.description, /Reads only the draft, the vault and the image files its evidence lists/);
+  assert.match(data.description, /Reads only the draft, listed vault entries and images, and entries found by the permitted vault search for contradictions/);
   assert.match(body, /An `img:<src>` unit is one `<img>`/);
   assert.match(body, /those claims are `unsupported`/);
   assert.match(body, /Match the unit's `<src>`.*a trailing `#` on the unit name marks a repeated `src`/);
