@@ -433,6 +433,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', "the 'image: <workspace-relative path> sha256:<hash>' evidence line and the img:<src> unit name are copied", 'image: '],
   ['bin/lib/gate.ts', 'bin/lib/task.ts', "taskFile builds the evidence/NNNN/requirements.json path that readRequirements reads", 'requirements.json'],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', "the Gate rule states that a checked task's step unit hashes evidence/NNNN/requirements.json, and that gate staged and the Stop hook take a lesson from that file", 'evidence/NNNN/requirements.json'],
+  ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'both hooks share the binding-folder filter for workspace, gate glob and code glob matches',
+    /^export function gatedFiles\([^\n]+\n  const inside = insideFileFilter\(repoRoot\);\n  const files = findWorkspaces[^\n]+\.filter\(inside\);\n  const globs = [^\n]+\n  if \(globs\.length\) files\.push\(\.\.\.expandFiles\(globs, resolve\(repoRoot\)\)\.filter\(inside\)\);\n  for \(const codeFile of codeFiles\(cfg, repoRoot\)\.filter\(inside\)\) \{|^- \*\*Gate\.\*\*[^\n]* The Stop hook and the post-edit hook do not gate a matched file that resolves outside the folder of `\.research-vault\.json`\.$/m],
   ['bin/lib/gate.ts', 'agents/claims-reviewer.md', "the 'image: <path> sha256:<hash>' evidence line the reviewer may open", 'image: '],
   ['bin/lib/gate.ts', 'hooks/stop-gate.ts', 'the PASS|MERIT text the hook prints', 'MERIT'],
   ['bin/lib/gate.ts', 'bin/commands/gate.ts', 'the marked-unit refusal code, message and raw unit names the command formats', 'UNIT_NAME_SCREENED'],

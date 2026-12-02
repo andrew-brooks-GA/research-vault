@@ -1,7 +1,7 @@
 // File discovery shared by check, gate and the hooks: one set of directories never walked.
-import { globSync, statSync } from 'node:fs';
+import { globSync, realpathSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
-import { resolve, basename } from 'node:path';
+import { resolve, basename, sep } from 'node:path';
 
 export const SKIP_DIRS: Set<string> = new Set(['.git', 'node_modules', '.idea', '_obsidian', '_index', '_attachments']);
 
@@ -12,4 +12,17 @@ export function expandFiles(patterns: readonly string[], cwd: string): string[] 
     .map((rel: string): string => resolve(cwd, rel)) // globSync returns absolute paths for an absolute pattern
     .filter((abs: string): boolean => statSync(abs).isFile())
     .sort();
+}
+
+// Filter existing matches by resolved location, keeping their original paths for ledger keys.
+export function insideFileFilter(root: string): (file: string) => boolean {
+  let realRoot: string;
+  try { realRoot = realpathSync.native(resolve(root)); } catch { return () => false; }
+  const prefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+  return (file: string) => {
+    try {
+      const realFile = realpathSync.native(file);
+      return realFile === realRoot || realFile.startsWith(prefix);
+    } catch { return false; }
+  };
 }

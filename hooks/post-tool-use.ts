@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { isInside } from '../bin/lib/containment.ts';
 import { fixVault, lintAndReport } from '../bin/lib/lintrules.ts';
-import { expandFiles } from '../bin/lib/files.ts';
+import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
@@ -39,10 +39,12 @@ const OUTPUT_TEXT_MAX = 4096;
 export function citationWarnings(editedPath: string, repoRoot: string, vaultPath: string, cfg: CitationConfig, now: string, usageNow: Date): string {
   const file = resolve(editedPath);
   // ponytail: expands every glob per edit; switch to path.matchesGlob if large repos make this slow.
-  const code = codeFiles(cfg, repoRoot);
+  const inside = insideFileFilter(repoRoot);
+  const code = codeFiles(cfg, repoRoot).filter(inside);
   const versionRows = Object.entries(cfg?.code?.versions ?? {}).map(([key, versionSpec]) => ({ key, file: resolve(repoRoot, versionSpec.file) }));
   const versionFiles = versionRows.map((versionRow) => versionRow.file);
-  const watched = [...expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot)), ...gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
+  const references = expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot)).filter(inside);
+  const watched = [...references, ...gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
   if (!watched.includes(file)) return '';
   const key = ledgerKey(repoRoot, file);
   const read = (codePath: string) => extractCodeLinks(readFileSync(codePath, 'utf8'), langFor(extname(codePath), cfg));

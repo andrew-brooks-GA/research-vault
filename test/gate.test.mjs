@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, existsSync, readFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, utimesSync, cpSync, realpathSync, readdirSync, symlinkSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { writeFileSync, appendFileSync, existsSync, readFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, utimesSync, cpSync, realpathSync, readdirSync, symlinkSync, readlinkSync, statSync } from 'node:fs';
+import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +12,7 @@ import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
 import { missingGates } from '../hooks/stop-gate.ts';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
+import { insideFileFilter } from '../bin/lib/files.ts';
 import { missingEvidence, stagedGates } from '../bin/lib/gate.ts';
 import {
   unitHashes, changedUnits, mdUnits,
@@ -258,6 +259,94 @@ test('gatedFiles returns workspace lessons and reference docs plus gates.globs',
   assert.deepEqual(gatedFiles(root, vault, {}).sort(), want);
   assert.deepEqual(gatedFiles(root, vault, { gates: { globs: ['docs/drafts/*.md'] } }).sort(),
     [join(root, 'docs/drafts/reply.md'), ...want].sort());
+});
+
+function gateSymlink(t, target, path, type = 'file') {
+  try { symlinkSync(target, path, type); }
+  catch (err) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(err.code)) throw err;
+    t.skip(`Symlink unavailable (${err.code})`);
+    return false;
+  }
+  return true;
+}
+
+function gateBoundary(t) {
+  const temp = realpathSync(tmpVault('rv-gate-boundary-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, 'repo');
+  const vault = join(root, 'research');
+  const outside = join(temp, 'outside');
+  mkdirSync(vault, { recursive: true });
+  mkdirSync(outside);
+  return { root, vault, outside };
+}
+
+test('gatedFiles omits a workspace lesson linked outside the binding folder', (t) => {
+  const { root, vault, outside } = gateBoundary(t);
+  const lessons = join(root, 'learn', 'lessons');
+  mkdirSync(lessons, { recursive: true });
+  writeFileSync(join(root, 'learn', 'MISSION.md'), '# Mission\n');
+  const inside = join(lessons, 'inside.html');
+  const target = join(outside, 'lesson.html');
+  const bytes = Buffer.from('<p>Outside lesson.</p>\n');
+  writeFileSync(inside, '<p>Inside lesson.</p>\n');
+  writeFileSync(target, bytes);
+  if (!gateSymlink(t, target, join(lessons, 'linked.html'))) return;
+  try {
+    assert.deepEqual(gatedFiles(root, vault), [inside]);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['lesson.html']);
+    assert.deepEqual(readFileSync(target), bytes);
+  }
+});
+
+for (const ending of ['', sep]) {
+  test(`gatedFiles returns paths through a linked root ${ending ? 'with' : 'without'} a trailing slash`, (t) => {
+    const { root, vault } = gateBoundary(t);
+    const linked = join(dirname(root), 'linked');
+    if (!gateSymlink(t, root, linked, 'dir')) return;
+    mkdirSync(join(root, 'learn', 'lessons'), { recursive: true });
+    writeFileSync(join(root, 'learn', 'MISSION.md'), '# Mission\n');
+    writeFileSync(join(root, 'learn', 'lessons', 'inside.html'), '<p>Inside lesson.</p>\n');
+    writeFileSync(join(root, 'inside.md'), '# Draft\n');
+    const cfg = { gates: { globs: ['inside.md'] } };
+    assert.deepEqual(gatedFiles(root, vault, cfg), [
+      join(root, 'learn', 'lessons', 'inside.html'), join(root, 'inside.md'),
+    ]);
+    assert.deepEqual(gatedFiles(linked + ending, join(linked, 'research'), cfg), [
+      join(linked, 'learn', 'lessons', 'inside.html'), join(linked, 'inside.md'),
+    ]);
+  });
+}
+
+test('insideFileFilter rejects a missing file and a self-link under an existing root', (t) => {
+  const { root } = gateBoundary(t);
+  const missing = join(root, 'missing.md');
+  const loop = join(root, 'loop.md');
+  if (!gateSymlink(t, 'loop.md', loop)) return;
+  const inside = insideFileFilter(root);
+  try {
+    assert.deepEqual([inside(missing), inside(loop)], [false, false]);
+  } finally {
+    assert.deepEqual(readdirSync(root).sort(), ['loop.md', 'research']);
+    assert.equal(readlinkSync(loop), 'loop.md');
+  }
+});
+
+test('insideFileFilter rejects an existing file when the root is missing', (t) => {
+  const { root, outside } = gateBoundary(t);
+  const missingRoot = join(root, 'missing');
+  const file = join(outside, 'draft.md');
+  const bytes = Buffer.from('# Outside draft\n');
+  writeFileSync(file, bytes);
+  try {
+    assert.equal(insideFileFilter(missingRoot)(file), false);
+  } finally {
+    assert.deepEqual(readdirSync(root), ['research']);
+    assert.deepEqual(readdirSync(outside), ['draft.md']);
+    assert.deepEqual(readFileSync(file), bytes);
+  }
 });
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'research-vault.mjs');
@@ -637,6 +726,93 @@ test('gatedFiles includes a code.globs file only when it has an attached link', 
   const parsed = parseProjectConfig(readFileSync(join(root, '.research-vault.json'), 'utf8'), loadSchema(REPO_ROOT));
   assert.deepEqual(gatedFiles(root, vault, parsed), [join(root, 'src', 'a.lua'), join(root, 'src', 'b.lua')]);
   assert.deepEqual(gatedFiles(root, vault, { ...cfg, code: undefined }), [], 'no code block, no code file gated');
+});
+
+for (const source of ['gates', 'code']) {
+  for (const match of ['absolute glob', 'parent-relative glob', 'file symlink', 'directory symlink']) {
+    test(`gatedFiles omits an outside ${source}.globs match (${match})`, (t) => {
+      const { root, vault, outside } = gateBoundary(t);
+      const ext = source === 'code' ? '.lua' : '.md';
+      const bytes = Buffer.from(source === 'code' ? LUA_A : '# Draft\n');
+      const inside = join(root, `inside${ext}`);
+      const name = `draft${ext}`;
+      const target = join(outside, name);
+      const expected = [inside];
+      const globs = [`inside*${ext}`];
+      writeFileSync(inside, bytes);
+      writeFileSync(target, bytes);
+      if (match === 'absolute glob') globs.push(join(outside, `*${ext}`));
+      if (match === 'parent-relative glob') globs.push(`../outside/*${ext}`);
+      if (match === 'file symlink') {
+        const insideLink = join(root, `inside-link${ext}`);
+        if (!gateSymlink(t, inside, insideLink) || !gateSymlink(t, target, join(root, name))) return;
+        expected.unshift(insideLink);
+        globs.push(name);
+      }
+      if (match === 'directory symlink') {
+        if (!gateSymlink(t, outside, join(root, 'linked'), 'dir')) return;
+        globs.push(`linked/${name}`);
+      }
+      try {
+        assert.deepEqual(gatedFiles(root, vault, { vault: 'research', [source]: { globs } }), expected);
+      } finally {
+        assert.deepEqual(readdirSync(outside), [name]);
+        assert.deepEqual(readFileSync(target), bytes);
+      }
+    });
+  }
+}
+
+for (const source of ['gates', 'code']) {
+  for (const match of ['absolute', 'parent-relative']) {
+    test(`gatedFiles omits a ${source}.globs match in a same-prefix sibling (${match} glob)`, (t) => {
+      const { root, vault } = gateBoundary(t);
+      const sibling = join(dirname(root), 'repo-evil');
+      const target = join(sibling, 'draft.md');
+      const inside = join(root, 'inside.md');
+      const bytes = Buffer.from('<!-- 2026-01-01-fx-doc -->\n# Draft\n');
+      mkdirSync(sibling);
+      writeFileSync(target, bytes);
+      writeFileSync(inside, bytes);
+      const mtime = statSync(target, { bigint: true }).mtimeNs;
+      const globs = ['inside.md', match === 'absolute' ? join(sibling, '*.md') : '../repo-evil/*.md'];
+      const languages = { '.md': { comment: /^<!--(.*)-->$/, decl: /^# (\w+)$/ } };
+      const cfg = source === 'code'
+        ? { vault: 'research', code: { globs, languages } }
+        : { gates: { globs } };
+      try {
+        assert.deepEqual(gatedFiles(root, vault, cfg), [inside]);
+      } finally {
+        assert.deepEqual(readdirSync(sibling), ['draft.md']);
+        assert.deepEqual(readFileSync(target), bytes);
+        assert.equal(statSync(target, { bigint: true }).mtimeNs, mtime);
+      }
+    });
+  }
+}
+
+test('gatedFiles skips an unreadable outside code.globs match before reading it', (t) => {
+  const { root, vault, outside } = gateBoundary(t);
+  const file = join(outside, 'locked.lua');
+  const bytes = Buffer.from(LUA_A);
+  writeFileSync(file, bytes);
+  chmodSync(file, 0o000);
+  try {
+    try {
+      readFileSync(file);
+      return t.skip('File mode 000 does not prevent reads');
+    } catch (err) {
+      if (err.code !== 'EACCES' && err.code !== 'EPERM') throw err;
+    }
+    const cfg = { vault: 'research', code: { globs: [file] } };
+    let files;
+    assert.doesNotThrow(() => { files = gatedFiles(root, vault, cfg); });
+    assert.deepEqual(files, []);
+  } finally {
+    chmodSync(file, 0o600);
+    assert.deepEqual(readdirSync(outside), ['locked.lua']);
+    assert.deepEqual(readFileSync(file), bytes);
+  }
 });
 
 test('CLI gate evidence --changed on a code file prints the entry lines, the changed sym: units and one unit line each', () => {

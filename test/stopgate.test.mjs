@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -116,6 +116,39 @@ test('CLI blocks with the file key in the reason', () => {
   const r = hook({ stop_hook_active: false, transcript_path: transcript, cwd: join(root, 'learn') });
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT"}\n');
+});
+
+function stopBoundary(t) {
+  const temp = realpathSync(tmpVault('rv-stop-boundary-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, 'repo');
+  const vault = join(root, 'research');
+  const outside = join(temp, 'outside');
+  mkdirSync(vault, { recursive: true });
+  mkdirSync(outside);
+  return { root, vault, outside };
+}
+
+test('Stop blocks for an inside draft and leaves a changed outside glob match alone', (t) => {
+  const { root, outside } = stopBoundary(t);
+  const draft = join(outside, 'outside-draft.md');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['inside.md', draft] } }));
+  writeFileSync(join(root, 'inside.md'), '# Inside draft\n');
+  const bytes = Buffer.from('# Outside draft\n\n<!-- evidence: 2026-01-01-fx-doc -->\n\nA claim.\n');
+  writeFileSync(draft, bytes);
+  const mtime = statSync(draft).mtimeMs;
+  try {
+    const result = runStopEvent(root, { cwd: root, stop_hook_active: false });
+    assert.equal(result.status, 0, result.stderr);
+    const { decision, reason } = JSON.parse(result.stdout);
+    assert.equal(decision, 'block');
+    assert.match(reason, /^- inside\.md: run the research-claims-gate skill/m);
+    assert.doesNotMatch(reason, /outside-draft\.md/);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['outside-draft.md']);
+    assert.deepEqual(readFileSync(draft), bytes);
+    assert.equal(statSync(draft).mtimeMs, mtime);
+  }
 });
 
 test('CLI exits 0 with no output on a missing transcript and nothing changed', () => {
@@ -274,6 +307,29 @@ test('missingGates lists linked code files without a verdict, then the links a c
   const old = new Date(Date.now() - 86400000);
   utimesSync(join(root, 'deps.txt'), old, old);
   assert.deepEqual(missingGates(root, vault, cfg, Date.now() - 3600000), [], 'a versions file untouched this session blocks nothing');
+});
+
+test('missingGates skips outside code.globs matches when checking changed version pins', (t) => {
+  const { root, vault, outside } = stopBoundary(t);
+  const target = join(outside, 'outside.lua');
+  // Without a declaration, this link is checked by the pin scan alone.
+  const bytes = Buffer.from('-- per 2026-01-01-fx-doc@dep=1.2.3\n');
+  writeFileSync(target, bytes);
+  writeFileSync(join(root, 'inside.lua'), bytes);
+  writeFileSync(join(root, 'deps.txt'), 'dep 2.0.0\n');
+  const cfg = { vault: 'research', code: {
+    globs: ['inside.lua', '../outside/*.lua'], versions: { dep: { file: 'deps.txt', pattern: /^dep (\S+)/m } },
+  } };
+  const mtime = statSync(target).mtimeMs;
+  try {
+    assert.deepEqual(missingGates(root, vault, cfg, 0), [
+      { file: 'inside.lua', line: 1, symbol: null, id: '2026-01-01-fx-doc', key: 'dep', version: '1.2.3', declared: '2.0.0' },
+    ]);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['outside.lua']);
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(statSync(target).mtimeMs, mtime);
+  }
 });
 
 test('CLI blocks with the pin line after a versions bump', () => {

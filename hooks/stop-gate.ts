@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
+import { insideFileFilter } from '../bin/lib/files.ts';
 import { gatedFiles, gateStatus, ledgerKey, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
@@ -65,7 +66,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, versionSpec]: [string, { file: string }]) => changed(resolve(repoRoot, versionSpec.file))).map(([versionKey]: [string, unknown]) => versionKey);
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
-    for (const codeFile of codeFiles(cfg, repoRoot)) {
+    for (const codeFile of codeFiles(cfg, repoRoot).filter(insideFileFilter(repoRoot))) {
       for (const link of extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg))) {
         if (link.key === null || !keys.includes(link.key)) continue;
         const declared = versions[link.key];

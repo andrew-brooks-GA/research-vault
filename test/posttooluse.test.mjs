@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, existsSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { symlinkSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,39 @@ test('citationWarnings is empty for a file outside references.globs and gated fi
   // A gates.globs file is covered too, even outside references.globs.
   const gated = { ...cfg, gates: { globs: ['other/*.md'] } };
   assert.match(citationWarnings(join(root, 'other', 'b.md'), root, vault, gated, NOW, USAGE_NOW), /^research-vault: UNCOVERED https:\/\/e\.com\/missing in other\/b\.md$/m);
+});
+
+function postEditBoundary(t) {
+  const temp = realpathSync(tmpVault('rv-post-boundary-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, 'repo');
+  const vault = join(root, 'research');
+  const outside = join(temp, 'outside');
+  mkdirSync(vault, { recursive: true });
+  mkdirSync(outside);
+  return { root, vault, outside };
+}
+
+test('citationWarnings skips an outside references.globs edit without logging a citation', (t) => {
+  const { root, vault, outside } = postEditBoundary(t);
+  const id = '2026-01-01-fx-missing';
+  const inside = join(root, 'inside.md');
+  const target = join(outside, 'outside.md');
+  const bytes = Buffer.from(`See ${id}.\n`);
+  writeFileSync(inside, bytes);
+  writeFileSync(target, bytes);
+  const cfg = { references: { globs: ['inside.md', '../outside/*.md'] } };
+  const mtime = statSync(target).mtimeMs;
+  try {
+    const warning = citationWarnings(target, root, vault, cfg, NOW, USAGE_NOW);
+    assert.deepEqual({ warning, usage: readUsage(vault) }, { warning: '', usage: [] });
+    assert.match(citationWarnings(inside, root, vault, cfg, NOW, USAGE_NOW), /UNCOVERED .* in inside\.md/);
+    assert.deepEqual(readUsage(vault).map((row) => [row.file, row.id]), [['inside.md', id]]);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['outside.md']);
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(statSync(target).mtimeMs, mtime);
+  }
 });
 
 test('CLI emits PostToolUse additionalContext for a doc edit and nothing for a vault edit', () => {
@@ -152,6 +185,50 @@ test('citationWarnings reports code rows for a code.globs file and the unpinned 
     'research-vault: STALE 2026-01-01-fx-doc in src/c.lua:1 ns.behind  (dep 1.0.0 -> 2.0.0)',
     'capture it (or verify the entry) before the claims gate.',
   ].join('\n'));
+});
+
+test('citationWarnings skips an outside code.globs edit without logging usage', (t) => {
+  const { root, vault, outside } = postEditBoundary(t);
+  const inside = join(root, 'inside.lua');
+  const target = join(outside, 'outside.lua');
+  const bytes = Buffer.from('-- per 2026-01-01-fx-missing\nfunction f() end\n');
+  writeFileSync(inside, bytes);
+  writeFileSync(target, bytes);
+  const cfg = { vault: 'research', code: { globs: ['inside.lua', target] } };
+  const mtime = statSync(target).mtimeMs;
+  try {
+    const warning = citationWarnings(target, root, vault, cfg, NOW, USAGE_NOW);
+    assert.deepEqual({ warning, usage: readUsage(vault) }, { warning: '', usage: [] });
+    assert.match(citationWarnings(inside, root, vault, cfg, NOW, USAGE_NOW), /UNCOVERED .* in inside\.lua:1 f/);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['outside.lua']);
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(statSync(target).mtimeMs, mtime);
+  }
+});
+
+test('citationWarnings skips outside code.globs matches when a version file is edited', (t) => {
+  const { root, vault, outside } = postEditBoundary(t);
+  const target = join(outside, 'outside.lua');
+  const version = join(root, 'deps.txt');
+  const bytes = Buffer.from('-- per 2026-01-01-fx-doc@dep=1.2.3\n');
+  writeFileSync(target, bytes);
+  writeFileSync(join(root, 'inside.lua'), bytes);
+  writeFileSync(version, 'dep 2.0.0\n');
+  const cfg = { vault: 'research', code: {
+    globs: ['inside.lua', target], versions: { dep: { file: 'deps.txt', pattern: /^dep (\S+)/m } },
+  } };
+  const mtime = statSync(target).mtimeMs;
+  try {
+    const warning = citationWarnings(version, root, vault, cfg, NOW, USAGE_NOW);
+    assert.match(warning, /STALE .* in inside\.lua:1/);
+    assert.doesNotMatch(warning, /outside\.lua/);
+    assert.deepEqual(readUsage(vault), []);
+  } finally {
+    assert.deepEqual(readdirSync(outside), ['outside.lua']);
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(statSync(target).mtimeMs, mtime);
+  }
 });
 
 test('CLI emits additionalContext for a versions-file edit in a repo with a code block', () => {

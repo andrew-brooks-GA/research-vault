@@ -11,7 +11,7 @@ import { buildManifest } from './manifest.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
-import { SKIP_DIRS, expandFiles } from './files.ts';
+import { SKIP_DIRS, expandFiles, insideFileFilter } from './files.ts';
 import { runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
@@ -688,10 +688,11 @@ function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | 
 }
 
 export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
-  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATES, ws));
+  const inside = insideFileFilter(repoRoot);
+  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATES, ws)).filter(inside);
   const globs = cfg?.gates?.globs ?? [];
-  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)));
-  for (const codeFile of codeFiles(cfg, repoRoot)) {
+  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)).filter(inside));
+  for (const codeFile of codeFiles(cfg, repoRoot).filter(inside)) {
     if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
   }
   return [...new Set(files)];
