@@ -1,6 +1,6 @@
 ---
 name: research-vault-usage
-description: Use when searching the vault, citing vault entries, verifying freshness, or producing new vault artifacts (sources, notes, syntheses, questions, experiments, snippets). Not a general research entry point. Covers retrieval, freshness, pre-synthesis artifact planning, and citation discipline. See the vault's AGENTS.md §2.7 for the workflow boundary with orchestrators.
+description: Use when searching the vault or citing vault entries. Use research-verify to verify an entry and research-capture to write one. Not a general research entry point. Covers retrieval, freshness windows for citations, pre-synthesis artifact planning, and citation discipline. See the vault's AGENTS.md §2.7 for the workflow boundary with orchestrators.
 ---
 # Using the research vault
 Topic-agnostic: broad area goes in `domain`; specific tech (kubernetes, vcluster, istio, …) goes in freeform `topics`.

@@ -1,6 +1,6 @@
 ---
 name: research-capture
-description: Use when adding a new entry to the research vault by hand. Ensures correct frontmatter, backlinks, dedup, and supersede-don't-rename discipline.
+description: Use when adding a new entry to the research vault by hand. Ensures correct frontmatter, backlinks, dedup, and supersede-don't-rename discipline. For searching the vault or citing an existing entry, use research-vault-usage.
 argument-hint: "[type] [title] [url]"
 ---
 # Capturing an entry

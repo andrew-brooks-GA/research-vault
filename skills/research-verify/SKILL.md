@@ -1,6 +1,6 @@
 ---
 name: research-verify
-description: Use when checking freshness or verifying a vault entry before citing — implements the method/result decision tree, the three change-outcomes, offline mode, and the self-confirmation rule.
+description: Use when checking freshness or verifying a vault entry before citing — implements the method/result decision tree, the three change-outcomes, offline mode, and the self-confirmation rule. For searching the vault or citing an entry without a new verification, use research-vault-usage.
 ---
 # Verifying an entry
 
