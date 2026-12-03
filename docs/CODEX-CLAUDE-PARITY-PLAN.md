@@ -1,5 +1,7 @@
 # Codex and Claude scaffolding parity plan
 
+This is a historical document written on 2026-11-13. [Codex setup](CODEX.md) supersedes it as the guide to what the plugin does in Codex today. This document is kept as a record and is no longer updated.
+
 Make research-vault usable from both Claude Code and Codex without maintaining two research workflows. Deliver the same vault operations, teaching flow, evidence requirements, and review outcomes through a shared core and small host adapters. Preserve the existing Claude entry points while adding a documented Codex installation.
 
 This is an implementation proposal. The phases and acceptance criteria below are requirements, not claims that the proposed integration already works. Initial release scope is the local Claude Code CLI and Codex CLI on macOS and Linux. Desktop and hosted sessions require their own compatibility runs before being advertised as supported.
