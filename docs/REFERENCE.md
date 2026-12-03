@@ -377,6 +377,8 @@ On Linux and macOS with Node 26, CI installs the development tools in `tooling/`
 
 See the `host` row in the [command table](#commands) for usage and [Codex setup](CODEX.md) for trust, limitations and migration.
 
+`host review codex` exits 0 for `PASS` or `READS`, 1 for `FAIL-as-sent` or `REVISE`, and 2 on a refusal or error.
+
 ## Resumable capture (opt-in)
 <!-- evidence: 2026-11-17-capture-operation-lines-research-vault-issue 2026-11-17-probe-capture-verify-capture-operation-gate 2026-11-17-second-probe-log-capture-verify-writes -->
 

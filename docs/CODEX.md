@@ -47,12 +47,18 @@ There is no automatic interception guarantee for hosted web search. Search the v
 ## Claims review and lesson reading
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-The generated workflows use a new Codex CLI session for every review rather than resuming or forking the author's conversation:
+The review commands start `codex` from `PATH`, so the Codex CLI must be installed and authenticated (for example by signing in). The generated workflows use a new Codex CLI session for every review rather than resuming or forking the author's conversation:
 
 ```sh
 node .research-vault-host/codex/run.mjs host review codex --role claims-reviewer --draft /absolute/path/to/draft.md --out /tmp/claims-review-1.json
 node .research-vault-host/codex/run.mjs host review codex --role lesson-reader --draft lessons/0001-topic.html --out /tmp/reader-review-1.json
 ```
+
+On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr.
+
+- **0** for `PASS` from the claims reviewer or `READS` from the lesson reader.
+- **1** for `FAIL-as-sent` from the claims reviewer or `REVISE` from the lesson reader.
+- **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. An existing report is left in place, and a write or cleanup error can leave a file at `--out`.
 
 For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The claims path checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. The reader can review a lesson or workspace README without a vault. Every output path must be new.
 

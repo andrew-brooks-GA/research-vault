@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs (R-53):** `docs/FINETUNING.md` and the export section of `SECURITY.md` say that a question's record is its question and `answer_summary` with or without the body flags, that for other types `--include-bodies --ack-data-egress` puts the body in `output`, that `input` is the entry id when an entry has no title, and that joining the chunks gives back the record's `output`.
 - **Docs (R-72):** `docs/MIGRATION.md` writes the slash command as `/research-vault:research-init`, names the four Upgrading notes of `CHANGELOG.md` by version (0.14.0, 0.7.0, 0.6.0, 0.3.0) in place of "the" Upgrading section, says for which vaults the quote-residue sweep of 0.3.0 applies (back up the entries first), and states the step for every upgrade: `init --refresh-docs`, then `lint`.
 - **Docs (R-70):** `docs/CODEX-PARITY.md` and `docs/CODEX-CLAUDE-PARITY-PLAN.md` open with a note that each is a historical document, with its date, and that `docs/CODEX.md` supersedes it. Nothing else in them changes.
+- **Docs (R-52):** `docs/CODEX.md` says that the review commands start `codex` from `PATH` (the Codex CLI must be installed and authenticated) and lists the exit statuses of `host review codex`: 0 for `PASS` or `READS`, 1 for `FAIL-as-sent` or `REVISE` (both with the report written), 2 for a refusal, a failure or a flag error. The section "host" of `docs/REFERENCE.md` has the three statuses in one sentence.
 
 ## [0.14.0] - 2026-12-01
 
