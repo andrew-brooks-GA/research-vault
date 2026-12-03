@@ -1,13 +1,13 @@
-// Issue 79 D3, D4: a checked task's requirements file, the run of its checker for `teach check`, the checker's output
-// read against the file, and the lines `teach check` prints. The checker is started here, not by labs.mjs's launch,
+// Issue 79 D3, D4: the run of a checked task's checker for `teach check`, the checker's output
+// read against the requirements file, and the lines `teach check` prints. The checker is started here, not by labs.mjs's launch,
 // which needs a pin (R12). D8: a certification run's start, end and cancel.
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { writeAtomic } from './fsutil.ts';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseFrontmatter } from './frontmatter.ts';
-import { LAB_ID_RE, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, EXITED_GROUP_PIPE_CLOSE_DELAY_MS, isLabText, stopGroup } from './labs.ts';
-import { RECORD_ID_RE, LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
+import { LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, EXITED_GROUP_PIPE_CLOSE_DELAY_MS, stopGroup } from './labs.ts';
+import { LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
 import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
@@ -15,16 +15,13 @@ import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts'
 import { EXIT_OK, EXIT_ERROR } from './exit-codes.ts';
 import { MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
+import { readRequirements, requirementShape } from './task-requirements.ts';
+import type { Requirement } from './task-requirements.ts';
 
-const CHECK_TIMEOUT_DEFAULT_S = 60;
-const CHECK_TIMEOUT_MAX_S = 600;
-const REQUIREMENT_TEXT_MAX = 300;
 const CERTIFICATION_MINUTES_MAX = 1440;
 const PERCENT_FULL = 100;
 
 type Problem = { problem: string };
-type Requirement = { id: string; text: string; read: string; records: string[] };
-type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
 type ParsedCheck = { passed: string[]; failed: { id: string; hint: string }[]; unreached: string[] };
 type ChildStatus = number | string | null;
 type CheckerOutput = { code: ChildStatus; stdout: string; stderr?: string };
@@ -71,58 +68,6 @@ type EndIO = RunIO & {
     CheckedTask | Problem | Promise<CheckedTask | Problem>;
 };
 type GradedTask = CheckedTask & { nnnn: string; lesson: string };
-
-const TASK_ID_RE = LAB_ID_RE;
-const KEYS = ['id', 'text', 'records', 'read'];
-const extraKey = (record: Record<string, unknown>, keys: readonly string[]) => Object.keys(record).find((key: string) => !keys.includes(key));
-const recordIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.every((id: unknown) => typeof id === 'string');
-const requirementShape = (requirement: unknown): requirement is Requirement => isRecord(requirement) && typeof requirement.id === 'string' &&
-  typeof requirement.text === 'string' && typeof requirement.read === 'string' && recordIds(requirement.records);
-
-// evidence/NNNN/requirements.json: { timeout (seconds), requirements, problems }. With any problem, the timeout is 60
-// and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
-// and text; a value the file holds that broke its rule is printed through show.
-export function readRequirements(ws: string, lessonNumber: string): RequirementsResult {
-  const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: CHECK_TIMEOUT_DEFAULT_S, requirements, problems });
-  const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
-  if (!existsSync(file)) return fail([`evidence/${lessonNumber}/requirements.json is missing`]);
-  let doc: unknown;
-  try { doc = parseJson(readFileSync(file, 'utf8')); } catch { return fail(['requirements.json is not JSON']); }
-  if (!isRecord(doc)) return fail(['requirements.json is not a JSON object']);
-  const problems = [];
-  const extra = extraKey(doc, ['version', 'timeout', 'requirements']);
-  if (extra !== undefined) problems.push(`requirements.json has the key ${show(extra)}, which is not allowed`);
-  if (doc.version !== 1) problems.push('version must be 1');
-  const { timeout, requirements } = doc;
-  const timeoutOk = isIntegerInRange(timeout, 1, CHECK_TIMEOUT_MAX_S);
-  const list: unknown[] = Array.isArray(requirements) ? requirements : [];
-  if (timeout !== undefined && !timeoutOk) problems.push(`timeout must be a whole number of seconds from 1 to ${CHECK_TIMEOUT_MAX_S}`);
-  if (!list.length) problems.push('requirements must be a list of one or more');
-  const seen = new Set<unknown>();
-  const usable = [];
-  for (const [index, requirement] of list.entries()) {
-    const at = `requirement ${index + 1}`;
-    if (!isRecord(requirement)) { problems.push(`${at} is not an object`); continue; }
-    const unexpectedKey = extraKey(requirement, KEYS);
-    if (unexpectedKey !== undefined) { problems.push(`${at} has the key ${show(unexpectedKey)}, which is not allowed`); continue; }
-    if (KEYS.some((key: string) => !Object.hasOwn(requirement, key))) { problems.push(`${at} needs id, text, records and read`); continue; }
-    const before = problems.length;
-    const { id, records } = requirement;
-    if (typeof id !== 'string' || !TASK_ID_RE.test(id)) problems.push(`${at}: id ${show(id)} does not match ^[a-z][a-z0-9-]{0,39}$`);
-    else if (id === 'all') problems.push(`${at}: id "all" is reserved for --answered all`);
-    else if (seen.has(id)) problems.push(`${at}: id ${id} is repeated`);
-    seen.add(id);
-    for (const textField of ['text', 'read']) if (!isLabText(requirement[textField], REQUIREMENT_TEXT_MAX)) problems.push(`${at}: ${textField} must be 1 to ${REQUIREMENT_TEXT_MAX} characters with no control, line-separator or bidi character`);
-    if (problems.length === before) usable.push(requirement);
-    if (!recordIds(records)) problems.push(`${at}: records must be a list of learning-record ids`);
-    else for (const id of records) {
-      if (!RECORD_ID_RE.test(id) || !existsSync(join(ws, 'learning-records', `${id}.md`))) problems.push(`${at}: record ${RECORD_ID_RE.test(id) ? id : show(id)} is not in learning-records/`);
-    }
-  }
-  if (problems.length) return fail(problems, usable);
-  if (!list.every(requirementShape)) throw new Error('readRequirements: expected validated requirements');
-  return { timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
-}
 
 // The checker's standard output, its ok and FAIL lines (LF or CRLF), read against the requirements:
 // { passed, failed: { id, hint }[], unreached }, each in file order, or { problem } for an exit code other than 0 and 1, an id the file does not hold or printed twice, a hint

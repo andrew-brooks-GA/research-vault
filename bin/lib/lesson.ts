@@ -17,7 +17,7 @@ import { readLabs, labPin, lessonLab, LAB_MANIFEST, SHEBANG_BYTES } from './labs
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
-import { readRequirements } from './task.ts';
+import { readRequirements } from './task-requirements.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget };
