@@ -549,6 +549,53 @@ test('a validated IPv6-literal URL skips DNS and pins the bracket-stripped addre
   assert.deepEqual(got, { address: '2606:4700:4700::1111', family: 6 });
 });
 
+async function captureRequestOptions(url, redirects) {
+  const { lookup, lookups, request } = scriptedFetch(redirects);
+  const requests = [];
+  await fetchSource(url, { checkUrl: null, lookup, request: (opts, cb) => {
+    requests.push(opts);
+    return request(opts, cb);
+  } });
+  return { options: requests[0], lookups, requests };
+}
+
+for (const [name, url, host] of [
+  ['includes a non-default port', 'https://example.com:8443/x', 'example.com:8443'],
+  // The previous hostname-only header already omitted the explicit default port.
+  ['omits an explicit default port', 'https://example.com:443/x', 'example.com'],
+]) {
+  test(`the Host header ${name}`, async () => {
+    const { options } = await captureRequestOptions(url);
+    assert.equal(options.headers.Host, host);
+  });
+}
+
+test('the Host header keeps IPv6 brackets with and without a port', async () => {
+  // The previous hostname-only header already kept the brackets on a portless IPv6 literal.
+  const { options: withoutPort } = await captureRequestOptions('https://[2606:4700:4700::1111]/x');
+  assert.equal(withoutPort.headers.Host, '[2606:4700:4700::1111]');
+  const { options: withPort } = await captureRequestOptions('https://[2606:4700:4700::1111]:8443/x');
+  assert.equal(withPort.headers.Host, '[2606:4700:4700::1111]:8443');
+});
+
+test('the Host header follows the hostname and port across a redirect', async () => {
+  const url = 'https://example.com/x';
+  const { requests } = await captureRequestOptions(url, { [url]: 'https://second.example:8443/b' });
+  assert.equal(requests[0].headers.Host, 'example.com');
+  assert.equal(requests[1].headers.Host, 'second.example:8443');
+});
+
+test('a non-default port leaves the DNS lookup and TLS servername on the hostname', async () => {
+  const { options, lookups } = await captureRequestOptions('https://example.com:8443/x');
+  assert.deepEqual(lookups, ['example.com']);
+  assert.equal(options.hostname, 'example.com');
+  assert.equal(options.port, '8443');
+  assert.equal(options.servername, 'example.com');
+  let pinned;
+  options.lookup(options.hostname, (err, address, family) => { pinned = { err, address, family }; });
+  assert.deepEqual(pinned, { err: null, address: '93.184.216.34', family: 4 });
+});
+
 // SECURITY.md, Network refresh, SSRF-hardened: no connection pooling, and no cookies or auth headers are ever sent.
 // Each hop's request options, captured as above, carry agent: false and no cookie or authorization header, whatever
 // the environment holds. The 302 sets a cookie, so a cookie jar carrying it to the next hop fails the test.

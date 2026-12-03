@@ -36,7 +36,7 @@ type FetchOptions = {
 };
 type HopOptions = { request: Request; lookup: Lookup; signal: AbortSignal; checkUrl: CheckUrl | null };
 type FetchedBody = { status: number | undefined; hash: string; body: Buffer };
-type HopResult = (FetchedBody & { redirect?: undefined }) | { redirect: string; fromHttps: true };
+type HopResult = (FetchedBody & { redirect?: undefined }) | { redirect: string };
 type FetchResult = FetchedBody & { url: string };
 
 const MAX_BODY_MIB = 5;
@@ -108,13 +108,13 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
         servername: safeUrl.hostname,
         lookup: pinnedLookup(address, family),
         timeout: TIMEOUT_MS,
-        headers: { Host: safeUrl.hostname, 'User-Agent': 'research-vault-refresh', Accept: '*/*' },
+        headers: { Host: safeUrl.host, 'User-Agent': 'research-vault-refresh', Accept: '*/*' },
       }, (res: Response) => {
         res.on('error', fail);
         const status = res.statusCode;
         if (status !== undefined && status >= HTTP_REDIRECT_MIN && status < HTTP_ERROR_MIN && res.headers.location) {
           try {
-            ok({ redirect: new URL(res.headers.location, url).toString(), fromHttps: true });
+            ok({ redirect: new URL(res.headers.location, url).toString() });
           } catch {
             fail(new Error('malformed redirect Location'));
           }

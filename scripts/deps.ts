@@ -675,6 +675,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the default fetch deadline is asserted in milliseconds', '60000'],
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the malformed redirect diagnostic is asserted', 'malformed redirect Location'],
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the required address check diagnostic is asserted', 'fetchSource: expected checkUrl'],
+  ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the Host header includes non-default ports and omits the default HTTPS port', 'Host'],
   ['bin/lib/ssrfguard.ts', 'test/fetchsource.test.mjs', 'the loopback redirect refusal diagnostic is asserted', 'refused non-public host:'],
   ['bin/lib/blocklist.ts', 'test/fetchsource.test.mjs', 'the fetch refusal code and message are asserted', 'SOURCE_BLOCKED'],
   ['bin/lib/blocklist.ts', 'test/blocklist.test.mjs', 'the invalid JSON diagnostic is asserted'],
