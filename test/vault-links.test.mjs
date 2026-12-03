@@ -148,7 +148,7 @@ for (const [type, kind] of entryLinks) {
     const hook = runHook(vault, 'post-tool-use.mjs', 'Edit', { file_path: local });
     assert.equal(hook.status, 0, hook.stderr);
     assert.equal(hook.stderr, '');
-    assert.equal(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext, 'research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it');
+    assert.equal(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext, 'research-vault: lint --fix changed 1 file(s) in the vault; text read from the vault before this edit can be out of date');
     assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).entries.map(entry => entry.id), [insideId]);
     assert.doesNotMatch(readFileSync(local, 'utf8'), /\r|# fixture comment/);
     assert.deepEqual(readFileSync(other), bytes);

@@ -42,7 +42,7 @@ const cases = [
     const { draft } = gatedDraft(root);
     return {
       event: { cwd, tool_name: 'Write', tool_input: { file_path: draft } },
-      stdout: contextLine('PostToolUse', 'research-vault: UNCOVERED https://example.com/entry-point in draft.md\ncapture it (or verify the entry) before the claims gate.'),
+      stdout: contextLine('PostToolUse', 'research-vault: UNCOVERED https://example.com/entry-point in draft.md\nThe claims gate requires the draft to pass its citation or code-link check.'),
     };
   }, 'hooks/post-tool-use.ts'],
   ['hooks/stop-gate.mjs', (root) => {

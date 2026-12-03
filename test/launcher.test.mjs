@@ -336,7 +336,7 @@ function postToolUseProcess(t) {
 
 const postToolUseContext = {
   status: 0,
-  stdout: '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"research-vault: lint --fix changed 1 file(s) in the vault; read a file again before you edit it"}}\n',
+  stdout: '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"research-vault: lint --fix changed 1 file(s) in the vault; text read from the vault before this edit can be out of date"}}\n',
   stderr: '',
 };
 

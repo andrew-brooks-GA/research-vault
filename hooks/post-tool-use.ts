@@ -89,7 +89,7 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
       }
     } catch { /* never change the hook's answer */ }
   }
-  return lines.length ? [...lines, 'capture it (or verify the entry) before the claims gate.'].join('\n') : '';
+  return lines.length ? [...lines, 'The claims gate requires the draft to pass its citation or code-link check.'].join('\n') : '';
 }
 
 function checkedGlobs(globs: unknown): string[] | undefined {
@@ -117,7 +117,7 @@ export function main(): void {
       if (inVault) {
         const { fixed } = fixVault(vaultPath, PLUGIN_ROOT);
         const lines = [];
-        if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; read a file again before you edit it`);
+        if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
         try {
           const { violations, warnings } = lintAndReport(vaultPath, { check: false, now }); // rebuild manifest
           const editedFile = resolve(editedPath);

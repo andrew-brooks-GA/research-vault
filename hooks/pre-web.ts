@@ -64,11 +64,11 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
   if (urlHit) {
-    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: verify it rather than re-reading from memory)' : ''}. Cite it; do not capture a duplicate.`);
+    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: it is due for verification)' : ''}. A URL citation with the same normalized URL resolves to that entry. Capture classifies a URL and version match with no conflicting content hashes as a duplicate.`);
     return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((urlEntry: WebEntry) => {
       const subject = urlEntry.data.subject;
       return `${screenText(urlEntry.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(urlEntry.id) ? 'STALE' : 'fresh'})`;
-    }).join(', ')}; cite the one for the version you need.`);
+    }).join(', ')}; a citation by id selects a specific entry.`);
   }
   if (top.length) return withBlock(`Vault entries matching this query:\n${top.map((hit: WebHit) => line(hit.e)).join('\n')}`);
   return withBlock(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');

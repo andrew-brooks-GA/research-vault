@@ -707,7 +707,7 @@ export const COUPLINGS: Coupling[] = [
   ['hooks/pre-web.ts', 'docs/REFERENCE.md', 'the blocklist warning before a fetch', 'blocklist'],
   ['hooks/pre-web.ts', 'test/preweb.test.mjs', 'the line for a URL held by more than one active entry', 'captured as more than one entry'],
   ['hooks/pre-web.ts', 'docs/REFERENCE.md', 'the line for a URL held by more than one active entry', 'captured as more than one entry'],
-  ['hooks/pre-web.ts', 'test/preweb.test.mjs', 'the line for a captured URL', 'Cite it; do not capture a duplicate.'],
+  ['hooks/pre-web.ts', 'test/preweb.test.mjs', 'the line for a captured URL', 'with no conflicting content hashes as a duplicate.'],
   ['package.json', 'bin/lib/agentsmd.ts', 'the generated AGENTS.md reads the Node requirement from engines.node', 'engines'],
   ['bin/lib/host-install.ts', 'bin/lib/agentsmd.ts', 'the generated AGENTS.md names the Codex launcher installed for a project', '.research-vault-host/codex/run.mjs'],
   ['bin/lib/agentsmd.ts', 'test/agentsmd.test.mjs', 'the regression checks the generated CLI invocation', 'node <plugin folder>/bin/research-vault.mjs <subcommand>'],
