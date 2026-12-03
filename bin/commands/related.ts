@@ -37,7 +37,8 @@ const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel 
 export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now }: RelatedOptions = {}): RelatedResult {
   const manifest = buildManifest(vaultPath, now);
   const rows = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
-  if (id === undefined || !rows.has(id)) throw new Error(`not found: ${id}`);
+  if (id === undefined) throw new Error('related requires an entry id');
+  if (!rows.has(id)) throw new Error(`not found: ${id}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
   const forward = [...new Set(manifest.edges.filter((edge: Edge) => edge.from === id).map((edge: Edge) => edge.to))].sort();
   const traversal = traverse(manifest, id, { depth, direction, rels });

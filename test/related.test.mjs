@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { runInit } from '../bin/commands/init.ts';
 import { relatedTo, run } from '../bin/commands/related.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { traverse } from '../bin/lib/graph.ts';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpVault, put, testEnv } from './helpers.mjs';
@@ -28,8 +29,10 @@ async function cli(args) {
   const [so, se] = [process.stdout.write, process.stderr.write];
   process.stdout.write = c => { out.push(String(c)); return true; };
   process.stderr.write = c => { err.push(String(c)); return true; };
-  try { return { code: await run(args), out: out.join(''), err: err.join('') }; }
+  let pending;
+  try { pending = run(args); }
   finally { process.stdout.write = so; process.stderr.write = se; }
+  return { code: await pending, out: out.join(''), err: err.join('') };
 }
 const ids = (r, pred = () => true) => r.nodes.filter(pred).map(n => n.id).sort();
 
@@ -103,9 +106,70 @@ test('related reports an omitted id even when the vault contains an entry named 
   const file = join(dir, 'notes', `${id}.md`);
   const names = readdirSync(dir, { recursive: true }).sort();
   const bytes = readFileSync(file);
-  await assert.rejects(run({ _: ['related'], vault: dir }), { message: 'not found: undefined' });
+  await assert.rejects(run({ _: ['related'], vault: dir }), { message: 'related requires an entry id' });
   assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), names);
   assert.deepEqual(readFileSync(file), bytes);
+});
+
+function snapshotVault(dir) {
+  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
+    const path = join(dir, entry.name);
+    return [entry.name, entry.isDirectory() ? snapshotVault(path) : readFileSync(path)];
+  });
+}
+
+function runRelated(dir, ...ids) {
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  return spawnSync(process.execPath, [cli, 'related', ...ids, '--vault', dir], {
+    cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+}
+
+test('the related CLI requires an entry id in both an empty and a seeded vault', { timeout: 45000 }, t => {
+  const dir = realpathSync(tmpVault('rv-related-cli-id-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(runInit({ vaultPath: dir }).created, true);
+
+  const assertOmitted = stage => {
+    const before = snapshotVault(dir);
+    const omitted = runRelated(dir);
+    assert.ifError(omitted.error);
+    assert.equal(omitted.stderr, 'error: related requires an entry id\n', stage);
+    assert.equal(omitted.stdout, '', stage);
+    assert.equal(omitted.status, 2, stage);
+    assert.deepEqual(snapshotVault(dir), before, stage);
+  };
+  assertOmitted('empty vault');
+  put(dir, 'source', S, { source_type: 'article', source_url: 'https://e.com/s' });
+  assertOmitted('seeded vault');
+});
+
+test('the related CLI reports unknown, empty, case-mismatched and space-padded entry ids as not found', { timeout: 45000 }, t => {
+  const dir = realpathSync(tmpVault('rv-related-cli-not-found-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(runInit({ vaultPath: dir }).created, true);
+
+  const assertNotFound = (stage, cases) => {
+    for (const [id, stderr] of cases) {
+      const before = snapshotVault(dir);
+      const result = runRelated(dir, id);
+      const label = `${stage}, entry id ${JSON.stringify(id)}`;
+      assert.ifError(result.error);
+      assert.equal(result.stderr, stderr, label);
+      assert.equal(result.stdout, '', label);
+      assert.equal(result.status, 2, label);
+      assert.deepEqual(snapshotVault(dir), before, label);
+    }
+  };
+  const unknownAndEmpty = [['undefined', 'error: not found: undefined\n'], ['', 'error: not found:\n']];
+  assertNotFound('empty vault', unknownAndEmpty);
+  const seededId = put(dir, 'source', S, { source_type: 'article', source_url: 'https://e.com/s' });
+  const differentCaseId = seededId.toUpperCase();
+  assertNotFound('seeded vault', [
+    ...unknownAndEmpty,
+    [differentCaseId, `error: not found: ${differentCaseId}\n`],
+    [` ${seededId} `, `error: not found: ${seededId}\n`],
+  ]);
 });
 
 test('depth 2 in from S reaches Y at distance 2 with parent N', () => {
