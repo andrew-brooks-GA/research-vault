@@ -24,6 +24,8 @@ Tooling and vault data are separate by default. The vault is discovered in order
 4. the config pointer `init` writes when it sets the default vault (first `init`, or `--set-default`)
 5. the OS default: `$XDG_DATA_HOME/research-vault` (else `~/.local/share/research-vault`) on Linux, `~/Library/Application Support/research-vault` on macOS, `%LOCALAPPDATA%\research-vault` on Windows
 
+The config pointer is in `$XDG_CONFIG_HOME/research-vault/config.json` (else `~/.config/research-vault/config.json`) on Linux, `~/Library/Application Support/research-vault/config.json` on macOS, and `%APPDATA%\research-vault\config.json` (else `~\AppData\Roaming\research-vault\config.json`) on Windows.
+
 ## Skills and slash commands (Claude Code)
 
 Each skill's description says when it applies.
@@ -39,6 +41,8 @@ Each skill's description says when it applies.
 | `research-review` | Auditing an existing document or corpus against the vault |
 | `research-teach` | Teaching a topic over sessions: resources and facts in the vault, evidence probed or read from stored sources, lessons in one of four shapes (`concept`, `tool`, `diagnose`, `project`), plus review lessons and checked tasks (a project lesson graded by `check.sh` against its `requirements.json` and run with `teach check`, with `setup.sh` and `solution.sh` beside it, validated fresh-fails and solved-passes), checked by `teach lint`, read by a fresh `lesson-reader` agent, then gated by a fresh `claims-reviewer` agent, quiz attempts recorded by a local quiz server (`teach serve`) |
 | `research-claims-gate` | Gating a draft that cites the vault: derives the evidence list, dispatches one fresh `research-vault:claims-reviewer`, records the verdict in the claims ledger |
+
+Profiles are `teach-profile` vault snippets that hold a draft `MISSION.md`, and `AUTHOR-INTERVIEW.md` guides people writing one, as described in [section 2 of the `research-teach` skill](../skills/research-teach/SKILL.md#2-mission-first-the-interview-the-floor-the-path).
 
 Slash commands, all under `/research-vault:`: `research-init`, `research-search`, `research-related`, `research-lint`, `research-compile`, `research-obsidian`, `research`. Every skill is also `/research-vault:<name>` (for example `/research-vault:research-capture`).
 
@@ -177,6 +181,7 @@ Two facet tiers keep retrieval clean as a vault grows: **`domain`** is a small c
 - In Claude Code with the plugin installed (skills, commands, hooks), use `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" <command>`.
 - From a git clone in any shell, use `node <plugin>/bin/research-vault.mjs <command>` with the clone path in place of `<plugin>`.
 - From a project with the Codex integration installed, use `node .research-vault-host/codex/run.mjs <command>`.
+- The plugin has no installer for Gemini, so use `node <plugin>/bin/research-vault.mjs <command>` and find the vault instructions in `AGENTS.md` via the vault's `GEMINI.md`.
 - In a POSIX shell where `bin/` is on PATH, use `research-vault <command>`.
 
 Run the entry point with no arguments to print the command list. After a command, `--help` or `-h` prints its help and exits 0 when the flag is outside an option value.

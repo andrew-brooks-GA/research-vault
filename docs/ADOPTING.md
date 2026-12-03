@@ -1,6 +1,6 @@
 # Adopting research-vault in a code project
 
-The steps, in order, to make a repo cite its research from code, fail CI when a citation goes stale, and draw the result. Run CLI examples from the repo root. For examples shown without a launcher, prepend `node <plugin>/bin/research-vault.mjs` as described in [Running the CLI](REFERENCE.md#running-the-cli). In Claude Code, install the plugin per the README and use the documented names and arguments of the wrappers in `commands/`.
+The steps, in order, to make a repo cite its research from code, fail CI when a citation goes stale, and draw the result. Run CLI examples from the repo root. For examples shown without a launcher, prepend `node <plugin>/bin/research-vault.mjs` as described in [Running the CLI](REFERENCE.md#running-the-cli). In Claude Code, install the plugin per the README and use the available wrappers (`/research-vault:research-init`, `/research-vault:research-search`, `/research-vault:research-related`, `/research-vault:research-lint`, `/research-vault:research-compile`, `/research-vault:research-obsidian` and `/research-vault:research`). The guide's other commands, including `check`, `capture` and `gate`, have no wrapper and use the `node` launcher, which the agent uses for those three commands when following `research-authoring` and `research-claims-gate` in Claude Code.
 
 Installing through npm is not supported: Node does not run TypeScript files under a `node_modules` folder. Install it as a Claude Code plugin or from a git clone.
 

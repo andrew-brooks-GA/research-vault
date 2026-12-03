@@ -113,6 +113,8 @@ This section is for someone learning a topic rather than building software, and 
 
 Start Claude Code in a project folder (a repo) you want the lessons kept in and say "teach me X". The teaching skill instructs the agent to bind the folder to your vault, then ask an interview as multiple-choice questions in its dialog, one per term or tool it needs to know about, in groups of up to four, and write a mission and a path of lessons from your answers. Each lesson is a web page served on your own machine, with an index of every lesson and a navigation bar. Concept, diagnose and review lessons carry a quiz; answered on the served page, it records your score. The lesson format requires a reminder to ask follow-up questions in the terminal; answering them remains an agent task.
 
+Profiles are `teach-profile` vault snippets that hold a draft `MISSION.md`, and `AUTHOR-INTERVIEW.md` guides people writing one, as described in [section 2 of the `research-teach` skill](skills/research-teach/SKILL.md#2-mission-first-the-interview-the-floor-the-path).
+
 For the terminal workflow described here, start Claude Code in the project folder before beginning. Use `teach serve --terminal` or `teach serve --labs` only with workspaces whose pages you trust; see [SECURITY.md](SECURITY.md#threat-model-in-one-line) for the limits. `teach serve` serves static files from the workspace's own `lessons/`, `reference/`, `assets/` and `brand/` folders. `teach export` makes a copy for opening from disk and refuses paths that resolve outside their allowed locations.
 
 ## How a vault is organized

@@ -42,6 +42,7 @@ export const IGNORED: Set<string> = new Set(['.cast', '.css', '.html', '.sh', '.
 // quote every syntax (COUPLINGS rows are couples edges, the sample table is test input); the npm
 // lockfile describes external packages.
 const UNSCANNED = new Set(['CHANGELOG.md', 'scripts/deps.mjs', 'scripts/deps.ts', 'test/deps.test.mjs', 'tooling/package-lock.json']);
+const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIEW\.md`|read \[AUTHOR-INTERVIEW\.md\].*\n\s*A profile .*`teach-profile`/m;
 
 // Pairs that depend on each other through something other than a path: a copied value, a printed
 // string, a name, a format. Add a row with the change that creates one (AGENTS.md); the test fails
@@ -187,6 +188,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/init.ts', 'test/init.test.mjs', 'the missing-home default pointer notice is asserted verbatim', 'Default pointer not written: no home folder is set (HOME or USERPROFILE).'],
   ['bin/commands/trust.ts', 'test/trust.test.mjs', 'trust status and display labels are asserted', 'Acknowledged: '],
   ['bin/lib/trust.ts', 'docs/REFERENCE.md', 'the acknowledgement record filename and format', 'trusted-bindings.json'],
+  ['bin/lib/trust.ts', 'docs/REFERENCE.md', 'the default pointer paths and environment overrides are documented', /^(?=.*XDG_CONFIG_HOME)(?=.*\.config\b)(?=.*\bAPPDATA\b)(?=.*AppData\W+Roaming).*Library\W+Application Support'.*platformPath\.join\(dir, 'research-vault', 'config\.json'\)|`\$XDG_CONFIG_HOME\/research-vault\/config\.json`[^\n]*`~\/\.config\/research-vault\/config\.json`[^\n]*`~\/Library\/Application Support\/research-vault\/config\.json`[^\n]*`%APPDATA%\\research-vault\\config\.json`[^\n]*`~\\AppData\\Roaming\\research-vault\\config\.json`/s],
   ['bin/lib/trust.ts', 'test/trust.test.mjs', 'the acknowledgement record filename and format', 'trusted-bindings.json'],
   ['bin/lib/trust.ts', 'test/trust.test.mjs', 'the required clock error is asserted verbatim', 'acknowledgeBinding: now must be a Date'],
   ['bin/commands/init.ts', 'bin/commands/trust.ts', 'the acknowledgement remedy names research-vault trust', 'research-vault trust'],
@@ -265,6 +267,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/obsidian.ts', 'docs/REFERENCE.md', 'the output segment and per-destination checks are described', 'output directory'],
   ['bin/commands/obsidian.ts', 'commands/research-obsidian.md', 'the output segment and per-destination checks are described', 'output directory'],
   ['skills/research-teach/SKILL.md', 'skills/research-teach/MISSION-FORMAT.md', 'profile search/capture topic and draft/depth bullet markers shared by the interview and format', /--topics? teach-profile|- Draft:|- Depth:/],
+  ['skills/research-teach/SKILL.md', 'README.md', 'the learning introduction names the profile topic and author interview', TEACH_PROFILE_SUMMARY],
+  ['skills/research-teach/SKILL.md', 'docs/REFERENCE.md', 'the teaching summary names the profile topic and author interview', TEACH_PROFILE_SUMMARY],
   ['bin/lib/capture-operation.ts', 'bin/commands/capture.ts', 'opt-in key syntax and structured validation error protocol', 'INPUT_INVALID'],
   ['bin/lib/capture-operation.ts', 'docs/RELIABILITY.md', 'receipt v1, replay and lock recovery protocol', 'historical'],
   ['bin/commands/capture.ts', 'docs/REFERENCE.md', 'opt-in operation-id and receipt output contract', 'operation-id'],
@@ -377,6 +381,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/init.ts', 'vault-template/README.md', 'VAULT_MARKERS names this file for non-empty detection'],
   ['bin/commands/init.ts', 'vault-template/CLAUDE.md', 'VAULT_MARKERS names this file for non-empty detection'],
   ['bin/commands/init.ts', 'vault-template/GEMINI.md', 'VAULT_MARKERS names this file for non-empty detection'],
+  ['vault-template/GEMINI.md', 'docs/REFERENCE.md', 'the Gemini launcher guidance describes where the template points', /See AGENTS\.md in this directory|`AGENTS\.md` via the vault's `GEMINI\.md`/],
   ['bin/commands/init.ts', 'commands/research-init.md', 'the non-clobber and --refresh-docs behaviour is described', 'refresh-docs'],
   ['bin/commands/init.ts', 'bin/lib/resolve.ts', 'init derives home from HOME||USERPROFILE, resolve from os.homedir()'],
   ['bin/lib/resolve.ts', 'bin/commands/check.ts', 'the vault refusal names the command-line override', '--vault'],
@@ -500,6 +505,9 @@ export const COUPLINGS: Coupling[] = [
   ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'the plugin name'],
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
   ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.14\.0",|      - run: git clone --depth 1 --branch v0\.14\.0 \S+ \S+)$/m],
+  ['docs/REFERENCE.md', 'docs/ADOPTING.md', 'the adopter guide repeats the seven qualified Claude Code wrapper names', /(?:\/research-vault:`: `|`(\/research-vault:))research-init`.*`\1research-search`.*`\1research-related`.*`\1research-lint`.*`\1research-compile`.*`\1research-obsidian`.*`\1research`/],
+  ['skills/research-authoring/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs check and capture', /`check`, `capture`.*have no wrapper.*`node` launcher.*`research-authoring`|\.mjs" capture --type[\s\S]*?\.mjs" check "<file/],
+  ['skills/research-claims-gate/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs gate', /`gate`, have no wrapper.*`node` launcher.*`research-claims-gate`|Run `gate evidence <draft>/],
   ['.claude-plugin/plugin.json', 'skills/research-claims-gate/SKILL.md', 'the research-vault: dispatch prefix is the plugin name'],
   ['.claude-plugin/plugin.json', 'skills/research-teach/SKILL.md', 'the research-vault: dispatch prefix is the plugin name'],
   ['skills/research-teach/assets/quiz.js', 'skills/research-teach/assets/quiz.d.ts', 'the declaration describes the runtime exports and their types'],
