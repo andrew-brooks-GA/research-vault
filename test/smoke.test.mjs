@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
+import { commandFlagNames } from '../bin/lib/args.ts';
 import { context } from '../scripts/deps.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -73,8 +74,7 @@ registerHooks({ resolve(specifier, context, next) {
   assert.deepEqual(readdirSync(cwd), ['no-error-screen.mjs']);
 });
 
-function referenceRows() {
-  const reference = readFileSync(join(REPO_ROOT, 'docs', 'REFERENCE.md'), 'utf8');
+function referenceRows(reference = readFileSync(join(REPO_ROOT, 'docs', 'REFERENCE.md'), 'utf8')) {
   return reference.split(/^## Commands\n/m)[1].split(/^## /m)[0].split('\n');
 }
 
@@ -83,6 +83,21 @@ test('source scan: every CLI command has a reference table row', () => {
   const rows = referenceRows();
   for (const cmd of context().commands) {
     assert.ok(rows.some(row => row.startsWith(`| \`${cmd}\` | `)), `missing command table row for ${cmd}`);
+  }
+});
+
+// This checks that each flag's name is present, not that the words about it are true.
+test('every command option is named in its reference row or section', () => {
+  const reference = readFileSync(join(REPO_ROOT, 'docs', 'REFERENCE.md'), 'utf8');
+  const rows = referenceRows(reference);
+  const sections = reference.split(/^## /m);
+  for (const [cmd, flags] of commandFlagNames()) {
+    const row = rows.find(line => line.startsWith(`| \`${cmd}\` | `)) ?? '';
+    const section = sections.find(text => text.startsWith(`${cmd}\n`)) ?? '';
+    for (const flag of flags) {
+      const named = new RegExp(`--${RegExp.escape(flag)}(?![\\p{L}-])`, 'u');
+      assert.ok(named.test(row) || named.test(section), `missing --${flag} in the ${cmd} reference row or section`);
+    }
   }
 });
 

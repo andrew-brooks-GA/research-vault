@@ -37,6 +37,11 @@ const TABLES: Record<string, OptionNames> = {
   verify: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'],
 };
 const words = (optionList: string): string[] => optionList.split(' ').filter(Boolean);
+
+export function commandFlagNames(): [string, string[]][] {
+  return Object.entries(TABLES).map(([command, [strings, booleans]]) => [command, [...words(strings), ...words(booleans)]]);
+}
+
 const options = ([strings, booleans]: OptionNames): Record<string, Option> => Object.fromEntries([
   ...words(`${strings} vault`).map((flag: string): [string, Option] => [flag, { type: 'string' }]),
   ...words(`${booleans} help`).map((flag: string): [string, Option] => [flag, { type: 'boolean' }]),
