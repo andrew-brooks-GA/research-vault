@@ -7,7 +7,7 @@ repository on the exported file.
 
 ## Privacy / copyright posture
 
-By default the export emits **metadata and answered-question summaries only** — never
+By default the export emits **answered-question pairs and their metadata only** — never
 entry bodies and never any `source` body. Entry bodies can contain verbatim
 third-party text (a data-egress and copyright surface), so emitting them is gated behind
 two explicit flags that must BOTH be present (`<plugin>` as in [Running the CLI](REFERENCE.md#running-the-cli)):
@@ -25,12 +25,14 @@ Without `--ack-data-egress`, `--include-bodies` refuses (exit 1, nothing written
   `{ input: question, output: answer_summary }`, with `answer_summary` converted to
   text; an `answer_summary` of `0` or `false` gives no record. Set `answer_summary` with
   `capture --answer-summary` (or by editing frontmatter) to produce these pairs.
-- With a broader `--scope`, other types export as `{ input: title, output: summary }`,
-  where `output` is the entry's `summary` converted to text, a placeholder if conversion
-  fails, or an empty string if the field is absent. This carries no body and
-  passes no egress gate.
-- Entry **bodies** — for any type, including `source` bodies — appear only under
-  `--include-bodies --ack-data-egress`, and are never emitted by default.
+- With a broader `--scope` and without `--include-bodies`, other types export as
+  `{ input: title, output: summary }`, using the entry id when the title is empty or
+  absent. The `output` is the entry's `summary` converted to text, a placeholder if
+  conversion fails, or an empty string if the field is absent. This carries no body
+  and passes no egress gate.
+- Questions never export a body. Question records are the same with or without the
+  body flags. For other types, including `source`, `output` contains the entry **body**
+  only with `--include-bodies --ack-data-egress`.
 
 ## Format
 
@@ -53,9 +55,9 @@ runs over an unchanged vault with the same flags; with `--fresh-only`, pin the d
 emits one record per window of each record's `output`, counted in UTF-16 code units (the
 JavaScript string length; a window can split a surrogate pair): window `i` starts at
 `i * (chunk - overlap)` and holds up to `chunk` code units, and `meta.chunk` is
-`{ index, start, end, total }`. A reader reassembles the entry by taking window 0 whole
-and appending each later window from offset `overlap`. The body gate is unchanged: the
-windows are over whatever `output` the gate allows, so a body still needs
+`{ index, start, end, total }`. A reader recovers the record's original `output` by taking
+window 0 whole and appending each later window from offset `overlap`. The body gate is
+unchanged: the windows are over whatever `output` the gate allows, so a body still needs
 `--include-bodies --ack-data-egress`.
 
 `--fresh-only` drops entries with `status: superseded` and entries whose volatility window

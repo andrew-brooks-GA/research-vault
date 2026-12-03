@@ -201,8 +201,8 @@ Optional, for a vault whose repo binding sets `"embedding": { "url": "...", "mod
 
 `export` writes vault content to an external file for a pipeline, and it is conservative by default. It is one of the three copies outside the vault listed at the top, with `gate evidence --packet` and `teach export`.
 
-- **Metadata-first.** By default it emits only **answered questions** as `{input, output}` pairs, each with per-record metadata — no other entry types, never any entry body, never a `source` body. `--scope <types>` widens it to other types as `{input: title, output: summary}` records — the entry's `summary` field when present, empty otherwise; still no entry body.
-- **Body egress is double-gated.** Including any entry body requires both `--include-bodies` *and* `--ack-data-egress`. `--include-bodies` without the ack refuses and writes nothing; `--ack-data-egress` alone is inert — the export proceeds but emits only the default metadata and `summary` records, no bodies. `--chunk` windows the same `output` the gate allows, so a body still needs both flags.
+- **Metadata-first.** By default it emits only **answered questions** as `{input, output}` pairs, each with per-record metadata — no other entry types, never any entry body, never a `source` body. Without `--include-bodies`, `--scope <types>` exports other types as `{input: title, output: summary}` records (with the entry id for an empty or absent title), using an empty output when `summary` is absent.
+- **Body egress is double-gated.** Including any entry body requires both `--include-bodies` *and* `--ack-data-egress`. `--include-bodies` without the ack refuses and writes nothing. `--ack-data-egress` alone leaves the exported records unchanged. `--chunk` windows the same `output` the gate allows, so a body still needs both flags.
 - **Deterministic and offline.** Output is stable, id-sorted JSONL for an external pipeline. `--out` requires a destination that can be established to be outside the vault. Nothing is sent over the network and the vault is never modified.
 
 See [`docs/FINETUNING.md`](docs/FINETUNING.md) for the export format and intended pipeline.
