@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-03
+
+### Upgrading
+
+- Read the entry R-46 below before you run `gate status --check` or `gate staged --check` after the update.
+
 - **Changed (R-47):** the vault `AGENTS.md` that `init` writes says what program runs its commands: `node <plugin folder>/bin/research-vault.mjs <subcommand>`, the Node version that `package.json` requires, where a host gives the path, and the fallback of its section 9. An existing vault gets the paragraph with `init --refresh-docs`. In the vault template, section 6 of the freshness policy names `tool-probe` beside `inferred-stable` as an exception, and the kubectl probe example keeps only the probe that needs no cluster.
 - **Fixed (R-51):** the `argument-hint` of five commands (`research`, `research-compile`, `research-obsidian`, `research-related`, `research-search`) is a quoted YAML string. Before, three did not parse as YAML and two parsed as lists. The text of each hint is unchanged.
 - **Fixed (R-60):** the CLI line of nine skills no longer names the plugin-root variable a second time. Claude Code replaces the variable in a skill's text, so the old sentence ("Resolve ... to an absolute path now") arrived with a path in place of the name. The two command examples of the teach skill's `LEARNING-RECORD-FORMAT.md` point to the CLI of the skill's section 0 and no longer hold the variable. The Codex copy of each skill is unchanged.
@@ -30,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Changed (R-76):** five phrases that the pre-web and post-edit hooks give to the model were instructions and are statements of fact now, as Claude Code's hooks reference asks: a captured URL's line ends "A URL citation with the same normalized URL resolves to that entry. Capture classifies a URL and version match with no conflicting content hashes as a duplicate."; a stale entry's insert is "(STALE: it is due for verification)"; the line for a URL held by more than one active entry ends "a citation by id selects a specific entry."; the citation advice ends "The claims gate requires the draft to pass its citation or code-link check."; the line after `lint --fix` ends "text read from the vault before this edit can be out of date". `docs/REFERENCE.md` quotes the new multi-entry line. `commands/research-init.md` describes `init --project` once. The SessionStart hook keeps no matcher and the post-edit hook still does not run for `NotebookEdit`, by the owner's decision.
 - **Fixed (R-32):** the source fetcher sends the port in its `Host` header when a URL has a port that is not the default (`example.com:8443`); a URL with no port or with `:443` sends the header it sent before. The field `fromHttps`, which was set on a redirect result and never read, is removed. The limit that `SECURITY.md` states for a system DNS lookup that is still pending at the fetch deadline stays as it is: Node waits for that lookup when the process ends, also after `process.exit`.
 - **Internal (R-05):** `readRequirements`, which reads and checks a checked task's `evidence/NNNN/requirements.json`, moved with its helpers from `bin/lib/task.ts` to a new file, `bin/lib/task-requirements.ts`. The lesson lint imports it from there and no longer loads `task.ts`, the module that starts a task's checker. No statement's text changed and no behaviour changes.
+- **Security review:** the diff since v0.14.0 was reviewed for security by reviewers who did not write it.
 
 ## [0.14.0] - 2026-12-01
 
