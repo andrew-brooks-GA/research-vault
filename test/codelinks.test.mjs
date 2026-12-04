@@ -356,10 +356,11 @@ test('codeFiles is empty without a code block and refuses a bound vault outside 
   assert.throws(() => codeFiles(cfg({ globs: ['src/*.lua'] }, 'linked'), repo), /code links need a project-specific vault inside the repo; .* resolves outside /);
 });
 
-// Guard against project-specific names throughout bin and hooks; executions cannot cover every dormant branch.
-test('source scan: bin/ and hooks/ carry no project name or version format', () => {
+// Guard the plugin entry points and libraries against project-specific names in dormant branches.
+test('source scan: bin/, hooks/ and mcp/ carry no project name or version format', () => {
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
-  for (const f of [...walk(join(ROOT, 'bin')), ...walk(join(ROOT, 'hooks'))].filter((f) => ['.mjs', '.ts', ''].includes(extname(f)) && !f.endsWith('.d.ts'))) {
+  const sources = ["bin", "hooks", "mcp"].flatMap(folder => walk(join(ROOT, folder)));
+  for (const f of sources.filter((f) => ['.mjs', '.ts', ''].includes(extname(f)) && !f.endsWith('.d.ts'))) {
     const text = readFileSync(f, 'utf8');
     assert.doesNotMatch(text, /\bwow\b|QuestRouter|\.toc\b|Interface:/i, f);
   }

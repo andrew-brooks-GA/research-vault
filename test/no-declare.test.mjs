@@ -34,9 +34,9 @@ function isTypeScriptFile(file) {
 }
 
 function trackedTypeScriptFiles() {
-  trackedFiles ??= runGit(['ls-files', '-z', '--', 'bin/', 'hooks/', 'scripts/'], { processCwd: root })
+  trackedFiles ??= runGit(['ls-files', '-z', '--', 'bin/', 'hooks/', 'mcp/', 'scripts/'], { processCwd: root })
     .split('\0').filter(isTypeScriptFile);
-  assert.ok(trackedFiles.length > 0, 'No tracked TypeScript files found under bin/, hooks/ or scripts/');
+  assert.ok(trackedFiles.length > 0, 'No tracked TypeScript files found under bin/, hooks/, mcp/ or scripts/');
   return trackedFiles;
 }
 
@@ -52,7 +52,7 @@ test('source scan: tracked TypeScript has no declare keyword', { timeout: 10000 
   assert.equal(findings.length, 0, `TypeScript declare keyword found at:\n${findings.join('\n')}`);
 });
 
-// Source-scan guard: no tracked declaration file under bin/, hooks/ or scripts/ can add ambient types.
+// Source-scan guard: no tracked declaration file under bin/, hooks/, mcp/ or scripts/ can add ambient types.
 test('source scan: tracked TypeScript has no declaration files', { timeout: 10000 }, () => {
   const findings = trackedTypeScriptFiles().filter(isDeclarationFile);
   assert.equal(findings.length, 0, `TypeScript declaration files found:\n${findings.join('\n')}`);

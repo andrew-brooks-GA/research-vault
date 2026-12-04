@@ -272,7 +272,7 @@ test('source scan: only the shared wrapper starts Git', () => {
   const jsGit = /\b(?:exec(?:File)?(?:Sync)?|spawn(?:Sync)?|fork)\s*\(\s*(?:[^,;]*\?(?=[^,;]*:)[^,;]*)?(['"`])git(?:\.exe)?(?:\1|[ \t])/;
   const gitConstant = /\bconst\s+[\w$]+\s*=\s*(['"`])git(?:\.exe)?\1/;
   const shellGit = /(?:^|[;&|])[ \t]*(?:exec[ \t]+)?git(?:\.exe)?[ \t]/m;
-  const dirs = [join(root, 'bin'), join(root, 'hooks'), join(root, 'scripts')];
+  const dirs = [join(root, 'bin'), join(root, 'hooks'), join(root, 'mcp'), join(root, 'scripts')];
   const gitHooks = join(root, '.githooks');
   if (existsSync(gitHooks)) dirs.push(gitHooks);
   for (const dir of dirs) {

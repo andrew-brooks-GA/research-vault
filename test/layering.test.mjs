@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { build, context, isCodeFile } from '../scripts/deps.ts';
 import { javascriptFiles } from './launcher-paths.mjs';
 
-const inGraph = (file) => /^(?:bin|hooks|scripts)\//.test(file) && isCodeFile(file);
+const inGraph = (file) => /^(?:bin|hooks|mcp|scripts)\//.test(file) && isCodeFile(file);
 const { nodes, edges } = build(context());
 const graphImports = (edges) => edges.filter(({ kind, from, to }) =>
   kind === 'import' && inGraph(from) && !to.startsWith('node:'));
@@ -15,6 +15,7 @@ const isLib = (file) => file.startsWith('bin/lib/');
 const isCommand = (file) => file.startsWith('bin/commands/');
 const isOtherBinFile = (file) => file.startsWith('bin/') && !isLib(file) && !isCommand(file);
 const isHook = (file) => file.startsWith('hooks/');
+const isMcp = (file) => file.startsWith('mcp/');
 const isScript = (file) => file.startsWith('scripts/');
 
 function exampleCycle(start, group, outgoing) {
@@ -85,11 +86,13 @@ function forbiddenImports(source, allowed, list = imports) {
 
 const libraryViolations = (list) => forbiddenImports(isLib, (to) => isLib(to) || to === 'skills/research-teach/assets/quiz.js', list);
 const launcherImport = (to, from) => javascriptFiles.get(from) === to;
-const hookViolations = (list) => forbiddenImports(isHook, (to, from) => isLib(to) || launcherImport(to, from), list);
+const entryImport = (to, from) => isLib(to) || launcherImport(to, from);
+const hookViolations = (list) => forbiddenImports(isHook, entryImport, list);
+const mcpViolations = (list) => forbiddenImports(isMcp, entryImport, list);
 const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from), list);
 const scriptViolations = (list) => forbiddenImports(isScript, (to, from) => isLib(to) || to === 'test/helpers.mjs' || launcherImport(to, from), list);
 
-test('imports among code files in bin, hooks and scripts are acyclic', () => {
+test('imports among code files in bin, hooks, mcp and scripts are acyclic', () => {
   const groups = cyclicImportGroups();
   if (groups.length) assert.fail(['Cyclic import groups:', ...groups].join('\n'));
 });
@@ -129,6 +132,16 @@ test('the hook layering rule rejects a launcher importing a different hook TypeS
   assert.deepEqual(hookViolations(imports), ["hooks/pre-web.mjs -> hooks/stop-gate.ts"]);
 });
 
+test('MCP entries import only library code and their own launcher source', () => {
+  const violations = mcpViolations(imports);
+  assert.equal(violations.length, 0, ['Forbidden MCP imports:', ...violations].join('\n'));
+});
+
+test('the MCP layering rule reports a fixture entry importing a command', () => {
+  const imports = graphImports([{ kind: 'import', from: "mcp/fixture.ts", to: "bin/commands/y.ts" }]);
+  assert.deepEqual(mcpViolations(imports), ["mcp/fixture.ts -> bin/commands/y.ts"]);
+});
+
 test('bin code outside bin/lib and bin/commands imports only library code and commands', () => {
   const violations = otherBinViolations(imports);
   assert.equal(violations.length, 0, ['Forbidden imports from outside bin/lib and bin/commands:', ...violations].join('\n'));
@@ -159,11 +172,12 @@ test('the script layering rule rejects a launcher importing a different script T
   assert.deepEqual(scriptViolations(imports), ["scripts/deps.mjs -> scripts/check-encoding.ts"]);
 });
 
-test('the graph has import edges from library code, commands, hooks and scripts', () => {
+test('the graph has import edges from library code, commands, hooks, MCP entries and scripts', () => {
   const layers = [
     ['bin/lib/', isLib],
     ['bin/commands/', isCommand],
     ['hooks/', isHook],
+    ['mcp/', isMcp],
     ['scripts/', isScript],
   ];
   const missing = layers.filter(([, inLayer]) => !imports.some(({ from }) => inLayer(from)))

@@ -590,7 +590,7 @@ function launcherViolations(files, edges) {
   const launchers = new Map();
   const violations = [];
   for (const file of files) {
-    if (!/^(?:bin|hooks|scripts)\/.*\.mjs$/.test(file)) continue;
+    if (!/^(?:bin|hooks|mcp|scripts)\/.*\.mjs$/.test(file)) continue;
     const source = file.replace(/\.mjs$/, '.ts');
     // Without a sibling the file is not yet converted.
     // at the end of phase 7 this becomes: every .mjs file here is on the list
@@ -620,6 +620,11 @@ test('an unlisted JavaScript file may remain while it has no TypeScript sibling'
 test('a JavaScript and TypeScript pair is rejected outside the launcher list', () => {
   const files = new Set(['bin/lib/node-floor.mjs', "bin/lib/node-floor.ts"]);
   assert.deepEqual(launcherViolations(files, []), ["Unexpected JavaScript and TypeScript pair: bin/lib/node-floor.mjs and bin/lib/node-floor.ts"]);
+});
+
+test('the launcher rule rejects an unlisted MCP pair', () => {
+  const files = new Set(["mcp/example.mjs", "mcp/example.ts"]);
+  assert.deepEqual(launcherViolations(files, []), ["Unexpected JavaScript and TypeScript pair: mcp/example.mjs and mcp/example.ts"]);
 });
 
 test('a launcher may import the floor module, a Node builtin and its own TypeScript source', () => {

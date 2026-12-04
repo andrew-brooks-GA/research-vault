@@ -401,7 +401,7 @@ function reassemble(source, tokens, file) {
 // Named source-scan guard: every tracked plugin JavaScript file must parse in Acorn.
 // Half-open token and comment ranges plus intervening whitespace must reproduce every byte.
 test('source scan: the Acorn parse covers every tracked JavaScript source byte', { timeout: 20000 }, () => {
-  const files = execFileSync('git', ['ls-files', '-z', '--', "bin", "hooks", "scripts", "skills"], {
+  const files = execFileSync('git', ['ls-files', '-z', '--', "bin", "hooks", "mcp", "scripts", "skills"], {
     cwd: REPO_ROOT, env: testEnv(), encoding: 'utf8', timeout: 10000,
   }).split('\0').filter(file => /\.(?:mjs|js)$/.test(file));
   assert.ok(files.length > 0, 'expected tracked JavaScript files');

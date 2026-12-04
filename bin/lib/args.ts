@@ -20,6 +20,7 @@ const TABLES: Record<string, OptionNames> = {
     'ack-data-egress continue discard force json replace scaffold store-body tested'],
   check: ['cwd now', 'check json report'],
   compile: ['', 'stdout'],
+  desk: ['minutes', ''],
   embed: ['cwd', 'ack-data-egress'],
   export: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'],
   gate: ['cwd expect extra packet run', 'changed check json'],

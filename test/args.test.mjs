@@ -225,6 +225,7 @@ const READS = {
   capture: '--answer-summary x --authority-basis x --authority-tier x --batch x --body-file x --by-id x --captured-via x --confidence x --content x --content-file x --content-hash x --contributing-ids x --cwd x --date-run x --domain x --fill x --language x --model-id x --operation-id x --outcome x --provider x --question x --related x --series x --source-type x --sources x --state x --subject-name x --subject-version x --summary x --synthesis-basis x --task x --title x --topics a,b --type x --url x --volatility x --ack-data-egress --continue --discard --force --json --replace --scaffold --store-body --tested true',
   check: '--cwd x --now x --check --json --report',
   compile: '--stdout',
+  desk: '--minutes 30',
   embed: '--cwd x --ack-data-egress',
   export: '--chunk 1 --format x --min-authority x --now x --out x --overlap 1 --scope x --ack-data-egress --fresh-only --include-bodies',
   gate: '--cwd x --expect x --extra x --packet x --run x --changed --check --json',

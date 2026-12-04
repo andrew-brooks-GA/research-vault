@@ -56,9 +56,9 @@ test('the TypeScript project uses exactly the migration compiler options', () =>
   });
 });
 
-test('the TypeScript project includes only converted sources in bin, hooks and scripts', () => {
+test('the TypeScript project includes only converted sources in bin, hooks, mcp and scripts', () => {
   const { include } = readJsonc(repo, 'tsconfig.json');
-  assert.deepEqual(include, ['bin/**/*.ts', 'hooks/**/*.ts', 'scripts/**/*.ts']);
+  assert.deepEqual(include, ['bin/**/*.ts', 'hooks/**/*.ts', 'mcp/**/*.ts', 'scripts/**/*.ts']);
 });
 
 test('the typecheck script starts the TypeScript entry point through Node', () => {
@@ -124,8 +124,8 @@ test('tracked package-manager lockfiles live only under tooling/', { timeout: 10
   assert.deepEqual(trackedFiles().filter((file) => lockfiles.has(posix.basename(file)) && !file.startsWith('tooling/')), []);
 });
 
-test('tracked JavaScript and TypeScript in bin, hooks and scripts use only .mjs or .ts', { timeout: 10000 }, () => {
-  const sources = trackedFiles('bin/', 'hooks/', 'scripts/').filter((file) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file));
+test('tracked JavaScript and TypeScript in bin, hooks, mcp and scripts use only .mjs or .ts', { timeout: 10000 }, () => {
+  const sources = trackedFiles('bin/', 'hooks/', 'mcp/', 'scripts/').filter((file) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file));
   assert.deepEqual(sources.filter((file) => !/\.(?:mjs|ts)$/.test(file)), []);
 });
 
@@ -230,7 +230,7 @@ test('the tooling lockfile exists and uses version 3', async (t) => {
 test('the import graph has no edges from plugin code into tooling/', { timeout: 10000 }, () => {
   const { edges } = build();
   const imports = edges.filter(({ kind, from, to }) =>
-    kind === 'import' && /^(?:bin|hooks|scripts|skills)\//.test(from) && to.startsWith('tooling/'));
+    kind === 'import' && /^(?:bin|hooks|mcp|scripts|skills)\//.test(from) && to.startsWith('tooling/'));
   assert.deepEqual(imports, []);
 });
 
@@ -307,7 +307,7 @@ test('the locked oxlint-tsgolint version satisfies the locked oxlint peer minimu
 // Source-scan guard: a tracked TypeScript conversion cannot suppress Oxlint or compiler checks.
 test('source scan: tracked TypeScript has no lint or compiler suppression directives', { timeout: 10000 }, () => {
   const root = fileURLToPath(repo);
-  assert.deepEqual(findSuppressions(root, trackedFiles('bin/', 'hooks/', 'scripts/')), []);
+  assert.deepEqual(findSuppressions(root, trackedFiles('bin/', 'hooks/', 'mcp/', 'scripts/')), []);
 });
 
 function lintProject(t, folders, parent = tmpdir()) {
@@ -475,7 +475,7 @@ test('the lint launcher names a missing default folder and does not start Oxlint
 });
 
 test('the lint launcher propagates Oxlint failure for an empty default selection', { timeout: 10000 }, (t) => {
-  const project = lintProject(t, ["bin", "hooks", "scripts"]);
+  const project = lintProject(t, ["bin", "hooks", "mcp", "scripts"]);
   const tools = join(project, 'tools');
   const marker = join(project, 'empty-selection-accepted');
   fakeOxlint(tools, marker, "if (!process.argv.includes('--no-error-on-unmatched-pattern')) process.exit(17);\n");
@@ -487,7 +487,7 @@ test('the lint launcher propagates Oxlint failure for an empty default selection
 });
 
 test('the lint launcher gives an install hint without starting Oxlint when the type-aware package is missing', { timeout: 10000 }, (t) => {
-  const project = lintProject(t, ["bin", "hooks", "scripts"]);
+  const project = lintProject(t, ["bin", "hooks", "mcp", "scripts"]);
   const tools = join(project, 'tools');
   const marker = join(project, 'lint-started');
   fakeOxlint(tools, marker);
@@ -500,7 +500,7 @@ test('the lint launcher gives an install hint without starting Oxlint when the t
 });
 
 function lintFixture(t, parent) {
-  const project = lintProject(t, ["bin", "bin/lib", "hooks", "scripts"], parent);
+  const project = lintProject(t, ["bin", "bin/lib", "hooks", "mcp", "scripts"], parent);
   const tools = join(project, 'tools');
   const marker = join(project, 'lint-started');
   fakeOxlint(tools, marker);

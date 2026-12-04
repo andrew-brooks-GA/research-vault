@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { guardType, listTrackedFiles, readCode, readSource } from './guard-type-helper.mjs';
 
-// Source-scan guard: fails when a code file under bin/, hooks/ or scripts/ other than manifest.ts and packet.ts writes the name writeFolderManifest; a string or computed key is not seen.
+// Source-scan guard: fails when a code file under bin/, hooks/, mcp/ or scripts/ other than manifest.ts and packet.ts writes the name writeFolderManifest; a string or computed key is not seen.
 function checkFolderManifestWriter() {
   const folderWriter = /(?<![\w$])writeFolderManifest(?![\w$])/;
   assert.match(readCode('import { writeFolderManifest } from "manifest";'), folderWriter);
@@ -10,7 +10,7 @@ function checkFolderManifestWriter() {
   assert.doesNotMatch(readCode('const name = "writeFolderManifest";'), folderWriter);
 
   const allowed = new Set(['bin/lib/manifest.ts', 'bin/lib/packet.ts']);
-  const findings = listTrackedFiles('bin/', 'hooks/', 'scripts/')
+  const findings = listTrackedFiles('bin/', 'hooks/', 'mcp/', 'scripts/')
     .filter((file) => (/\.[cm]?[jt]s$/.test(file) || file === 'bin/research-vault')
       && !allowed.has(file) && folderWriter.test(readCode(readSource(file))));
   assert.deepEqual(findings, [], 'writeFolderManifest named outside the manifest and packet modules');

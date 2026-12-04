@@ -97,6 +97,7 @@ export function main(): void {
     try {
       const evt = parseJson(input || '{}');
       if (!isRecord(evt)) process.exit(EXIT_OK);
+      if (evt.agent_type === 'research-vault:page-reader') process.exit(EXIT_OK);
       const { cwd, tool_name: toolName, tool_input: toolInput } = evt;
       if (cwd != null && typeof cwd !== 'string') process.exit(EXIT_OK);
       const { path: vaultPath } = resolveVault({ cwd });

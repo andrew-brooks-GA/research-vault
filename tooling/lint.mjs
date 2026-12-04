@@ -14,7 +14,7 @@ if (!existsSync(oxlint)) {
 }
 
 const paths = process.argv.slice(2);
-const defaultFolders = ["bin", "hooks", "scripts"];
+const defaultFolders = ["bin", "hooks", "mcp", "scripts"];
 if (!paths.length) {
   const missing = defaultFolders.find((folder) => !statSync(join(repo, folder), { throwIfNoEntry: false })?.isDirectory());
   if (missing) {

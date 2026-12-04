@@ -365,7 +365,7 @@ test('--order lists the real code files once and puts each importer above its de
   const result = order();
   assert.equal(result.status, 0, result.stderr);
   const lines = result.stdout.trimEnd().split('\n').map((line) => line.split('\t'));
-  const expectedFiles = ctx.files.filter((file) => /^(bin|hooks|scripts|skills)\/.*\.(mjs|js|ts)$/.test(file) && !file.endsWith('.d.ts'));
+  const expectedFiles = ctx.files.filter((file) => /^(bin|hooks|mcp|scripts|skills)\/.*\.(mjs|js|ts)$/.test(file) && !file.endsWith('.d.ts'));
   assert.deepEqual(lines.map(([, file]) => file).sort(), expectedFiles);
   const levels = new Map(lines.map(([level, file]) => [file, Number(level)]));
   for (const { kind, from, to } of build(ctx).edges) {

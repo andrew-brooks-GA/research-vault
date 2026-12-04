@@ -22,5 +22,5 @@
     "allowJs": false,
     "skipLibCheck": true
   },
-  "include": ["bin/**/*.ts", "hooks/**/*.ts", "scripts/**/*.ts"]
+  "include": ["bin/**/*.ts", "hooks/**/*.ts", "mcp/**/*.ts", "scripts/**/*.ts"]
 }

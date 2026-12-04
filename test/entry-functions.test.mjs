@@ -57,6 +57,11 @@ const cases = [
     args: ['PostToolUse'], event: { cwd },
     stdout: jsonLine({ systemMessage: 'research-vault: no edited paths supplied; run lint/check explicitly.' }),
   }), 'hooks/codex.ts'],
+  ['mcp/desk.mjs', (root) => ({
+    env: { RESEARCH_VAULT_PATH: join(root, 'vault') },
+    event: { jsonrpc: '2.0', id: 1, method: 'ping' },
+    stdout: jsonLine({ jsonrpc: '2.0', id: 1, result: {} }),
+  }), 'mcp/desk.ts'],
 ];
 
 function fixture(t, setup) {

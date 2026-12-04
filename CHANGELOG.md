@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Added (R.1):** the Desk ticket server and probe commands for the host boundary test, three Claude Code agents, and a pre-web bypass for the page-reader agent.
+
 ## [0.15.1] - 2026-12-04
 
 - **Changed (R-55):** in one run the session-start hook and the pre-web hook read each entry file of the vault once (it was three times and twice), the post-edit hook for an edited vault entry three times (it was six: the fix, the lint after it and the manifest each read fresh data), and `lint --check` twice (it was four times). No output, exit status or written file changes for a vault whose files can be read. `teach lint`, the gate, `check` and the stop hook are as they were.

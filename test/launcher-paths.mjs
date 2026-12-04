@@ -10,6 +10,7 @@ export const javascriptFiles = new Map([
     'hooks/pre-web.mjs',
     'hooks/stop-gate.mjs',
     'hooks/codex.mjs',
+    'mcp/desk.mjs',
     'scripts/deps.mjs',
     'scripts/check-encoding.mjs',
     'scripts/check-agentsmd-drift.mjs',

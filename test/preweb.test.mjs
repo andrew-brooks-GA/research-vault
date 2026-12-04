@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv } from './helpers.mjs';
+import { resolverTripwire } from './resolver-tripwire.mjs';
 import { vaultContext } from '../hooks/pre-web.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 
@@ -253,7 +254,7 @@ function preWebInputFixture(t) {
   const v = tmpVault('rv-preweb-input-');
   t.after(() => rmSync(v, { recursive: true, force: true }));
   put(v, 'note', '2026-01-01-zig-writer', { title: 'zig writer', verifications: fresh });
-  const run = input => spawnSync(process.execPath, [HOOK], {
+  const run = (input, nodeArgs = []) => spawnSync(process.execPath, [...nodeArgs, HOOK], {
     cwd: v, env: testEnv({ RESEARCH_VAULT_PATH: v }), input, encoding: 'utf8', timeout: 20000,
   });
   return { v, run, usage: join(v, '_index', 'usage.jsonl') };
@@ -288,6 +289,41 @@ test('pre-web prints the matching context and records one usage row for a valid 
   assert.deepEqual({ kind, via, tool, outcome, ids },
     { kind: 'queried', via: 'pre-web', tool: 'WebSearch', outcome: 'hits', ids: ['2026-01-01-zig-writer'] });
 });
+
+const boundaryTime = '2026-01-02T03:04:05.006Z';
+const boundaryClock = ['--import', 'data:text/javascript,' + encodeURIComponent(
+  `globalThis.Date = new Proxy(Date, {
+    construct(target, args) { return new target(...(args.length ? args : [${JSON.stringify(boundaryTime)}])); }
+  });`)];
+
+function webEvent(vault, agentType) {
+  return JSON.stringify({ cwd: vault, tool_name: 'WebSearch', tool_input: { query: 'zig writer' }, agent_type: agentType });
+}
+
+test('pre-web exits silently and leaves a matching vault untouched for the page-reader agent', t => {
+  const { v, run, usage } = preWebInputFixture(t);
+  const names = readdirSync(v, { recursive: true }).sort();
+  const entry = join(v, 'notes', '2026-01-01-zig-writer.md');
+  const bytes = readFileSync(entry);
+  const { status, stdout, stderr, error } = run(webEvent(v, 'research-vault:page-reader'), [...boundaryClock, ...resolverTripwire({ vault: v })]);
+  assert.ifError(error);
+  assert.deepEqual({ status, stdout, stderr }, { status: 0, stdout: '', stderr: '' });
+  assert.equal(existsSync(usage), false);
+  assert.equal(existsSync(join(v, 'resolved')), false);
+  assert.equal(existsSync(join(v, 'path-accessed')), false);
+  assert.deepEqual(readdirSync(v, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(entry), bytes);
+});
+
+for (const [label, agentType] of [['general-purpose', 'general-purpose'], ['no agent type', undefined]]) {
+  test(`pre-web preserves the context and usage row bytes for ${label}`, t => {
+    const { v, run, usage } = preWebInputFixture(t);
+    const { status, stdout, stderr } = run(webEvent(v, agentType), boundaryClock);
+    assert.equal(status, 0, stderr);
+    assert.equal(stdout, '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"Vault entries matching this query:\\n- 2026-01-01-zig-writer [note] zig writer"}}\n');
+    assert.equal(readFileSync(usage, 'utf8'), '{"ts":"2026-01-02T03:04:05.006Z","kind":"queried","via":"pre-web","tool":"WebSearch","outcome":"hits","ids":["2026-01-01-zig-writer"]}\n');
+  });
+}
 
 const unreadable = { toString: 1 };
 for (const [name, fields] of [
