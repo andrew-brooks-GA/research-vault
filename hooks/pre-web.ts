@@ -3,7 +3,8 @@
 // hand the matches to the model as context. Never blocks the call; silent when no vault; always exits 0.
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { walkEntries, readEntry } from '../bin/lib/fsutil.ts';
-import { listStale } from '../bin/lib/stale.ts';
+import { staleness } from '../bin/lib/stale.ts';
+import { lastVerified } from '../bin/lib/manifest.ts';
 import { termsOf } from '../bin/lib/terms.ts';
 import { appendUsage } from '../bin/lib/usagelog.ts';
 import { loadBlocklist, matchBlock } from '../bin/lib/blocklist.ts';
@@ -20,9 +21,10 @@ import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { isoDay } from '../bin/lib/time.ts';
 
 type WebInput = { query?: unknown; prompt?: unknown; url?: unknown };
-type WebOptions = { now?: Date; text?: boolean };
+type WebOptions = { now?: Date; text?: boolean; schema?: ReturnType<typeof loadSchema> };
 type WebEntry = ReturnType<typeof readEntry> & { data: ShapedFields };
 type WebHit = { e: WebEntry; score: number };
+type FreshnessRow = Parameters<typeof staleness>[0] & { id: string };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const QUERY_TERMS_MAX = 12;
@@ -42,12 +44,22 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   const terms = termsOf(text).slice(0, QUERY_TERMS_MAX);
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
   const min = terms.length >= MULTI_MATCH_QUERY_TERMS_MIN ? MULTI_MATCH_SCORE_MIN : 1;
-  const now = opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? isoDay(opts.now) : undefined;
-  const stale = new Set(listStale(vaultPath, { now }).map((staleRow: { id: string }) => staleRow.id));
+  const schema = opts.schema ?? loadSchema(PLUGIN_ROOT);
+  const now = new Date(isoDay(opts.now instanceof Date && Number.isFinite(opts.now.getTime()) ? opts.now : new Date()));
+  if (!Number.isFinite(now.getTime())) throw new Error('buildManifest: now must be a Date');
+  const edgeFields = [...schema.fields.edge_fields.backlink, ...schema.fields.edge_fields.reference_only];
+  const freshness: FreshnessRow[] = [];
   const hits: WebHit[] = [];
   const urlHits: WebEntry[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const entry = readEntry(abs);
+    const entry = readEntry(abs, { vaultPath });
+    // Keep the freshness inputs and edge check from the manifest pass. Matching needs the raw
+    // values and walk order, including the distinction between a false summary and the string 'false'.
+    freshness.push({ id: entry.id, volatility: entry.data.volatility || null, last_verified: lastVerified(entry.data.verifications) });
+    for (const field of edgeFields) {
+      if ([entry.data[field] ?? []].flat().some((ref) => ref && typeof ref !== 'string'))
+        throw new Error('buildManifest: expected a string edge target');
+    }
     if (entry.data.status === 'superseded') continue;
     if (url && normalizeUrlSafe(entry.data.source_url) === url) urlHits.push(entry);
     const topics = (entry.data.topics || []).map((topic: unknown) => textValue(topic ?? '')).join(' ');
@@ -55,6 +67,8 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
     const score = terms.filter((term: string) => hay.includes(term)).length;
     if (score >= min) hits.push({ e: entry, score });
   }
+  freshness.sort((left, right) => left.id.localeCompare(right.id));
+  const stale = new Set(freshness.filter((row) => staleness(row, schema, now)).map((row) => row.id));
   hits.sort((leftHit: WebHit, rightHit: WebHit) => rightHit.score - leftHit.score);
   const line = (entry: WebEntry) => `- ${screenText(entry.id)} [${screenText(entry.data.type)}${stale.has(entry.id) ? ', STALE' : ''}] ${screenText(entry.data.title)}`;
   const top = hits.slice(0, QUERY_HITS_MAX);
@@ -87,8 +101,9 @@ export function main(): void {
       if (cwd != null && typeof cwd !== 'string') process.exit(EXIT_OK);
       const { path: vaultPath } = resolveVault({ cwd });
       if (!hasVaultContent(vaultPath)) process.exit(EXIT_OK);
-      const cfg = loadProjectConfig(cwd || process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config;
-      const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now });
+      const schema = loadSchema(PLUGIN_ROOT);
+      const cfg = loadProjectConfig(cwd || process.cwd(), { schema })?.config;
+      const ctx = vaultContext(vaultPath, toolName, isRecord(toolInput) ? toolInput : {}, { text: cfg?.usage?.text === true, now, schema });
       if (ctx) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ctx } }) + '\n');
     } catch { /* never block the call */ }
     process.exit(EXIT_OK);

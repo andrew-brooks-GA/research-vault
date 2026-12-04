@@ -115,11 +115,12 @@ export function main(): void {
       const inVault = isInside(vaultPath, editedPath);
       let ctx = '';
       if (inVault) {
-        const { fixed } = fixVault(vaultPath, PLUGIN_ROOT);
+        const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
+        const { fixed } = fixVault(vaultPath, PLUGIN_ROOT, { schema });
         const lines = [];
         if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
         try {
-          const { violations, warnings } = lintAndReport(vaultPath, { check: false, now }); // rebuild manifest
+          const { violations, warnings } = lintAndReport(vaultPath, { check: false, now, schema }); // rebuild manifest
           const editedFile = resolve(editedPath);
           for (const findings of [violations, warnings]) {
             const label = findings === warnings ? 'warning ' : '';

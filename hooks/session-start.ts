@@ -23,17 +23,18 @@ import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { isoDay } from '../bin/lib/time.ts';
 
 type CitationInput = Parameters<typeof checkCitations>[0][number];
+type WorkspaceContext = { manifest: ReturnType<typeof buildManifest>; schema: () => ReturnType<typeof loadSchema> };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TASK_SUMMARY_DISPLAY_MAX = 4096;
 
 // name defaults to the workspace folder name; the CLI passes the path relative to the project root.
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
-export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir)): string {
+export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir), context?: WorkspaceContext): string {
   const idx = teachIndex(wsDir, { now });
   const reviewDueCount = idx.records.filter((record) => record.reviewDue).length;
-  const entries = buildManifest(vaultPath, now).entries;
-  const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
+  const entries = (context?.manifest ?? buildManifest(vaultPath, now)).entries;
+  const schema = context ? context.schema() : loadSchema(PLUGIN_ROOT, { vaultPath });
   const staleReferenceCount = idx.reference.filter((referenceDoc) => {
     const cites = [...referenceDoc.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, referenceDoc.file), 'utf8'))];
     return checkCitations(cites, entries, schema, now).some((citationRow) => citationRow.status === 'stale');
@@ -70,7 +71,8 @@ export function main(): void {
         const now = new Date();
         // Preserve listStale's UTC day cutoff while retaining the full timestamp for citations.
         const today = isoDay(now);
-        process.stdout.write(`research-vault: ${buildManifest(vaultPath, now).entries.length} entries; ${listStale(vaultPath, { now: today }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
+        const manifest = buildManifest(vaultPath, now);
+        process.stdout.write(`research-vault: ${manifest.entries.length} entries; ${listStale(vaultPath, { now: today, manifest }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);
         if (hit) {
@@ -86,9 +88,11 @@ export function main(): void {
             if (isRecord(pkg) && pkg.name === 'research-vault' && existsSync(mine) && contentHash(readFileSync(mine)) !== reviewerHash())
               process.stdout.write(`research-vault: this checkout's claims reviewer differs from the plugin running this session (${displayPath(PLUGIN_ROOT)}); verdicts recorded with that plugin will not count for this checkout's gate staged. Load this checkout as the plugin (Claude Code: --plugin-dir ${displayPath(top)}).\n`);
           } catch { /* not a checkout of this plugin */ }
+          let schema: ReturnType<typeof loadSchema> | undefined;
+          const context = { manifest, schema: () => schema ??= loadSchema(PLUGIN_ROOT, { vaultPath }) };
           for (const ws of findWorkspaces(root, vaultPath)) {
             try {
-              const line = workspaceBrief(ws, vaultPath, now, relative(root, ws) || basename(ws));
+              const line = workspaceBrief(ws, vaultPath, now, relative(root, ws) || basename(ws), context);
               if (line) process.stdout.write(line + '\n');
             } catch { /* one bad workspace does not drop the others */ }
           }

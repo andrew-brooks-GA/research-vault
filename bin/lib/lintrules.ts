@@ -1,9 +1,9 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkEntries, readEntry, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
 import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
-import { serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
+import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
 import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
@@ -17,6 +17,9 @@ import type { ShapedFields } from './validate.ts';
 export type Finding = { file: string; code: string; msg: string };
 
 type StringSlot = { field: string; get: () => unknown; set: (replacement: string) => void };
+type VaultSchema = ReturnType<typeof loadSchema>;
+type ContributorType = { type?: 'source' | 'note' | undefined };
+type SynthesisCheck = { file: string; contributors: ContributorType[]; words: number };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MONOLITHIC_SYNTHESIS_WORDS = 1500;
@@ -51,6 +54,34 @@ function entryParseMessage(error: unknown) {
   // If readEntry could not construct its wrapper, preserve the error that escaped it.
   if (!(error instanceof Error) || !(error.cause instanceof Error)) throw error;
   return escapePathControls(error.cause.message);
+}
+
+// Like readEntry, recheck containment for links after the walk. Lint and fix need the
+// original text as well as unvalidated frontmatter, so they parse these same bytes.
+function readLintSource(abs: string): string {
+  const folder = dirname(abs);
+  if (lstatSync(folder).isSymbolicLink() || lstatSync(abs).isSymbolicLink()) assertInsideVault(dirname(folder), abs);
+  return readFileSync(abs, 'utf8');
+}
+
+function inspectEntry(raw: string) {
+  const encoding = {
+    bom: raw.charCodeAt(0) === UTF16_BOM,
+    crlf: /\r/.test(raw),
+    mojibake: /\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw),
+  };
+  let entry;
+  try { entry = parseFrontmatter(raw); } catch (caught) {
+    if (!(caught instanceof Error)) throw caught;
+    return { encoding, error: escapePathControls(caught.message) };
+  }
+  const data: Record<string, unknown> = entry.data;
+  let words = 0;
+  if (data.type === 'synthesis' && data.synthesis_basis !== 'primary-rollup') {
+    const word = /\S+/g;
+    while (word.test(entry.body)) words++;
+  }
+  return { encoding, data, words };
 }
 
 function checkShapes(data: Record<string, unknown>, report: (msg: string) => void): data is ShapedFields {
@@ -96,19 +127,20 @@ function* stringSlots(data: Record<string, unknown>): Generator<StringSlot, void
   }
 }
 
-export function lintVault(vaultPath: string, pluginRoot: string): { violations: Finding[]; warnings: Finding[]; ids: string[] } {
-  const schema = loadSchema(pluginRoot, { vaultPath });
+export function lintVault(vaultPath: string, pluginRoot: string, schema = loadSchema(pluginRoot, { vaultPath })): { violations: Finding[]; warnings: Finding[]; ids: string[] } {
   // Dangling-ref coverage = every declared edge field (backlink-forming + reference-only),
   // shared with the manifest's backlink builder via schema/frontmatter.schema.json.
   const edgeFields = [...schema.fields.edge_fields.backlink, ...schema.fields.edge_fields.reference_only];
   const violations: Finding[] = [];
-  const add = (file: string, code: string, msg: string) => violations.push({ file, code, msg });
-  const warnings: Finding[] = [];
-  const warn = (file: string, code: string, msg: string) => warnings.push({ file, code, msg });
+  // A message can contain a string sliced from the entry. Copy the message so the
+  // finding doesn't keep the source text alive.
+  const add = (file: string, code: string, msg: string) => violations.push({ file, code, msg: structuredClone(msg) });
+  const warnings: (Finding | SynthesisCheck)[] = [];
+  const warn = (file: string, code: string, msg: string) => warnings.push({ file, code, msg: structuredClone(msg) });
   const files = walkEntries(vaultPath, {
     onSkippedLink: (file: string) => warn(file, 'WARN_ENTRY_LINK_SKIPPED', 'skipped entry link: its target is outside the vault or cannot be resolved'),
   });
-  const ids = new Set(files.map((entryPath: string) => basename(entryPath, '.md')));
+  const idTypes = new Map<string, ContributorType>(files.map((abs) => [basename(abs, '.md'), {}]));
   // The source blocklist (spec 32): a list that does not parse is a violation; a match is a warning.
   let blocklist: ReturnType<typeof loadBlocklist> = [];
   try { blocklist = loadBlocklist(vaultPath); } catch (caught) {
@@ -116,30 +148,30 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
     add(join(vaultPath, BLOCKLIST), 'BLOCKLIST_INVALID', caught.message);
   }
 
-  // First pass: build id -> type map for cross-entry checks (e.g. synthesis note-coverage).
-  const idType: Map<string, unknown> = new Map();
   for (const abs of files) {
-    try {
-      const parsedEntry = readEntry(abs, { validateShapes: false });
-      if (parsedEntry.data && parsedEntry.data.type) idType.set(basename(abs, '.md'), parsedEntry.data.type);
-    } catch { /* PARSE will surface in the main loop */ }
-  }
-
-  for (const abs of files) {
+    let firstRead = true;
     let raw;
-    try { raw = readFileSync(abs, 'utf8'); } catch {
-      try { readEntry(abs, { vaultPath }); } catch (caught) { add(abs, 'PARSE', entryParseMessage(caught)); }
-      continue;
+    try { raw = readLintSource(abs); } catch {
+      firstRead = false;
+      try { raw = readLintSource(abs); } catch {
+        try { readEntry(abs, { vaultPath }); } catch (caught) { add(abs, 'PARSE', entryParseMessage(caught)); }
+        continue;
+      }
     }
-    if (raw.charCodeAt(0) === UTF16_BOM) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
-    if (/\r/.test(raw)) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');
-    if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw)) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
-
-    let entry;
-    try { entry = readEntry(abs, { vaultPath, validateShapes: false }); } catch (caught) { add(abs, 'PARSE', entryParseMessage(caught)); continue; }
-    const { folder, data }: { folder: string | undefined; data: Record<string, unknown> } = entry;
+    const { data, encoding, error, words } = inspectEntry(raw);
+    if (encoding?.bom) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
+    if (encoding?.crlf) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');
+    if (encoding?.mojibake) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
+    if (error !== undefined) add(abs, 'PARSE', error);
+    if (!data) continue;
+    // The old type pass ignored failed first reads and accepted truthy types even on
+    // malformed entries. A later duplicate with another truthy type clears this slot.
+    if (firstRead && data.type) {
+      const target = idTypes.get(basename(abs, '.md'));
+      if (target) target.type = data.type === 'source' || data.type === 'note' ? data.type : undefined;
+    }
+    const folder = basename(dirname(abs));
     if (!checkShapes(data, (msg: string) => add(abs, 'FIELD_SHAPE', msg))) continue;
-    if (folder === undefined) throw new Error('lintVault: expected an entry folder');
 
     for (const derivedField of schema.fields.derived_forbidden) if (derivedField in data) add(abs, 'STORED_DERIVED', `stored derived field: ${derivedField}`);
     // An entry value a message quotes (type, stage, enum value, source_url, ref, topic, title, summary,
@@ -180,7 +212,7 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
       add(abs, 'TOOL_OUTPUT_VERSION', 'authority_basis tool-output requires subject.version (the probed tool version)');
     for (const edgeField of edgeFields) {
       const val = data[edgeField]; if (!val) continue;
-      for (const ref of isArray(val) ? val : [val]) if (ref && (typeof ref !== 'string' || !ids.has(ref))) add(abs, 'DANGLING_REF', `${edgeField} -> missing id ${screenText(ref)}`);
+      for (const ref of isArray(val) ? val : [val]) if (ref && (typeof ref !== 'string' || !idTypes.has(ref))) add(abs, 'DANGLING_REF', `${edgeField} -> missing id ${screenText(ref)}`);
     }
     // Types, topics and aliases are strings from the vault: own keys only, so `constructor` is a name like any other (S-13).
     const required = ownValue(schema.fields.required_by_type, data.type) ?? [];
@@ -228,41 +260,44 @@ export function lintVault(vaultPath: string, pluginRoot: string): { violations: 
       if (alias !== undefined) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(topic)}' should be normalized to '${screenText(alias)}'`);
     }
 
-    // Synthesis note-coverage: a synthesis whose contributing_ids contain only sources
-    // (no notes) is non-conforming unless it declares synthesis_basis: primary-rollup.
-    // See AGENTS.md §2.5–2.6.
-    if (data.type === 'synthesis' && Array.isArray(data.contributing_ids) && data.contributing_ids.length > 0 && data.synthesis_basis !== 'primary-rollup') {
-      const types = data.contributing_ids.map((contributorId: string) => idType.get(contributorId)).filter(Boolean);
-      const hasNote = types.includes('note');
-      const hasSource = types.includes('source');
-      if (hasSource && !hasNote)
-        warn(abs, 'WARN_SYNTHESIS_NO_NOTE_COVERAGE', 'synthesis cites sources directly with no contributing note; distill load-bearing sources to notes first, or set synthesis_basis: primary-rollup for a factual rollup');
-    }
-
-    // Monolithic-synthesis heuristic: large body + no note contributors + no primary-rollup
-    // declaration is the empirical shape of a bypassed-distillation report. See AGENTS.md §2.6.
+    // Keep the warning position and the contributor type slots. These are keyed by
+    // filenames, so even a long missing reference needn't survive this entry's checks.
     if (data.type === 'synthesis' && data.synthesis_basis !== 'primary-rollup') {
-      const types = (Array.isArray(data.contributing_ids) ? data.contributing_ids : []).map((contributorId: string) => idType.get(contributorId)).filter(Boolean);
-      const hasNote = types.includes('note');
-      const words = (entry.body || '').split(/\s+/).filter(Boolean).length;
-      if (!hasNote && words > MONOLITHIC_SYNTHESIS_WORDS)
-        warn(abs, 'WARN_SYNTHESIS_MONOLITHIC', `synthesis body is ${words} words with no contributing note; extract notes and trim to cross-source claims, or set synthesis_basis: primary-rollup if this is a factual rollup`);
+      const contributors: ContributorType[] = [];
+      for (const id of new Set(data.contributing_ids || [])) {
+        const target = idTypes.get(id);
+        if (target) contributors.push(target);
+      }
+      if (contributors.length || words > MONOLITHIC_SYNTHESIS_WORDS) warnings.push({ file: abs, contributors, words });
     }
   }
-  return { violations, warnings, ids: [...ids] };
+
+  // Synthesis note-coverage and monolithic-synthesis checks share the absence of a
+  // contributing note and the primary-rollup exemption. See AGENTS.md §2.5–2.6.
+  const resolvedWarnings = warnings.flatMap((warning): Finding | Finding[] => {
+    if ('code' in warning) return warning;
+    const { file, contributors, words } = warning;
+    if (contributors.some(({ type }) => type === 'note')) return [];
+    const findings: Finding[] = [];
+    if (contributors.some(({ type }) => type === 'source'))
+      findings.push({ file, code: 'WARN_SYNTHESIS_NO_NOTE_COVERAGE', msg: 'synthesis cites sources directly with no contributing note; distill load-bearing sources to notes first, or set synthesis_basis: primary-rollup for a factual rollup' });
+    if (words > MONOLITHIC_SYNTHESIS_WORDS)
+      findings.push({ file, code: 'WARN_SYNTHESIS_MONOLITHIC', msg: `synthesis body is ${words} words with no contributing note; extract notes and trim to cross-source claims, or set synthesis_basis: primary-rollup if this is a factual rollup` });
+    return findings;
+  });
+  return { violations, warnings: resolvedWarnings, ids: [...idTypes.keys()] };
 }
 
-export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = false }: { topics?: boolean | undefined } = {}): { fixed: number } {
-  const schema = loadSchema(pluginRoot, { vaultPath });
+export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = false, schema = loadSchema(pluginRoot, { vaultPath }) }: { topics?: boolean | undefined; schema?: VaultSchema } = {}): { fixed: number } {
   const aliases = schema.taxonomy.topic_aliases;
   let fixed = 0;
   for (const abs of walkEntries(vaultPath)) {
     let raw;
-    try { raw = readFileSync(abs, 'utf8'); } catch { continue; } // lint reports the read failure
+    try { raw = readLintSource(abs); } catch { continue; } // lint reports the read failure
     const normalized = raw.replace(/^\uFEFF/, '').replace(/\r/g, '');
     let out = normalized;
     let entry: { data: Parameters<typeof serializeFrontmatter>[0]; body: string } | undefined;
-    try { entry = readEntry(abs, { validateShapes: false }); } catch { }
+    try { entry = parseFrontmatter(raw); } catch { }
     if (entry) {
       for (const slot of stringSlots(entry.data)) {
         const unwrapped = unwrapQuoteArtifact(slot.get());
@@ -282,8 +317,8 @@ export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = fa
   return { fixed };
 }
 
-export function lintAndReport(vaultPath: VaultRoot, { check = false, now }: { check?: boolean | undefined; now?: unknown } = {}): { violations: Finding[]; warnings: Finding[] } {
-  const { violations, warnings } = lintVault(vaultPath, PLUGIN_ROOT);
+export function lintAndReport(vaultPath: VaultRoot, { check = false, now, schema }: { check?: boolean | undefined; now?: unknown; schema?: VaultSchema } = {}): { violations: Finding[]; warnings: Finding[] } {
+  const { violations, warnings } = lintVault(vaultPath, PLUGIN_ROOT, schema);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
   if (violations.some((violation: Finding) => violation.code === 'PARSE' || violation.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT, put, tmpVault } from './helpers.mjs';
@@ -50,6 +50,71 @@ test('warns on monolithic synthesis (>1500 words, no note contributors, no prima
   const { warnings } = lintVault(WARN, REPO_ROOT);
   const codes = warnings.map(w => w.code);
   assert.ok(codes.includes('WARN_SYNTHESIS_MONOLITHIC'), 'expected WARN_SYNTHESIS_MONOLITHIC: ' + codes.join(','));
+});
+
+const longSynthesisBody = 'claim '.repeat(1501);
+
+function synthesisWarnings(dir, file) {
+  const { warnings } = lintVault(dir, REPO_ROOT);
+  return warnings.filter(w => w.file === file && w.code.startsWith('WARN_SYNTHESIS_')).map(w => w.code);
+}
+
+test('a contributing note keeps a long synthesis from being flagged as monolithic', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = put(dir, 'source', '2026-01-01-source', { source_type: 'article', source_url: 'https://example.org/source' });
+  const note = put(dir, 'note', '2026-01-02-note', { sources: [source], confidence: 'medium', summary: 'A note.' });
+  const id = put(dir, 'synthesis', '2026-01-03-synthesis', { contributing_ids: [note], summary: 'A synthesis.' }, longSynthesisBody);
+  const codes = synthesisWarnings(dir, join(dir, 'synthesis', `${id}.md`));
+  assert.ok(!codes.includes('WARN_SYNTHESIS_MONOLITHIC'), codes.join(','));
+});
+
+test('a synthesis citing a source and a note gets neither synthesis warning', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = put(dir, 'source', '2026-01-01-source', { source_type: 'article', source_url: 'https://example.org/source' });
+  const note = put(dir, 'note', '2026-01-02-note', { sources: [source], confidence: 'medium', summary: 'A note.' });
+  const id = put(dir, 'synthesis', '2026-01-03-synthesis', { contributing_ids: [source, note], summary: 'A synthesis.' }, longSynthesisBody);
+  assert.deepEqual(synthesisWarnings(dir, join(dir, 'synthesis', `${id}.md`)), []);
+});
+
+test('a synthesis citing only a question has no note-coverage warning', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const question = put(dir, 'question', '2026-01-01-question', { question: 'What changed?', state: 'open' });
+  const id = put(dir, 'synthesis', '2026-01-02-synthesis', { contributing_ids: [question], summary: 'A synthesis.' });
+  const codes = synthesisWarnings(dir, join(dir, 'synthesis', `${id}.md`));
+  assert.ok(!codes.includes('WARN_SYNTHESIS_NO_NOTE_COVERAGE'), codes.join(','));
+});
+
+test('a long synthesis with no contributing ids warns that it is monolithic', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = put(dir, 'synthesis', '2026-01-01-synthesis', { summary: 'A synthesis.' }, longSynthesisBody);
+  assert.deepEqual(synthesisWarnings(dir, join(dir, 'synthesis', `${id}.md`)), ['WARN_SYNTHESIS_MONOLITHIC']);
+});
+
+test('a short synthesis citing only a source has no monolithic warning', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = put(dir, 'source', '2026-01-01-source', { source_type: 'article', source_url: 'https://example.org/source' });
+  const id = put(dir, 'synthesis', '2026-01-02-synthesis', { contributing_ids: [source], summary: 'A synthesis.' });
+  const codes = synthesisWarnings(dir, join(dir, 'synthesis', `${id}.md`));
+  assert.ok(!codes.includes('WARN_SYNTHESIS_MONOLITHIC'), codes.join(','));
+});
+
+test('a contributing note counts even when its synthesis is read first', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = put(dir, 'source', '2026-01-01-source', { source_type: 'article', source_url: 'https://example.org/source' });
+  const note = put(dir, 'note', '2026-01-03-note', { sources: [source], confidence: 'medium', summary: 'A note.' });
+  const id = put(dir, 'synthesis', '2026-01-02-synthesis', { contributing_ids: [source, note], summary: 'A synthesis.' });
+  // The walk visits notes before synthesis by folder. Put both in notes, where the
+  // synthesis's earlier filename sorts before the note's filename.
+  const file = join(dir, 'notes', `${id}.md`);
+  renameSync(join(dir, 'synthesis', `${id}.md`), file);
+  const codes = synthesisWarnings(dir, file);
+  assert.ok(!codes.includes('WARN_SYNTHESIS_NO_NOTE_COVERAGE'), codes.join(','));
 });
 
 test('clean vault has no warnings', () => {
