@@ -46,6 +46,12 @@ function pathFor(platform: ConfigLocation['platform']) { return platform === 'wi
 
 function isVaultPath(value: unknown): value is VaultRoot { return typeof value === 'string' && value !== ''; }
 
+export function realVaultPath(vault: VaultRoot): VaultRoot {
+  const real = nodeFs.realpathSync.native(vault);
+  if (!isVaultPath(real)) throw new Error('expected a real vault path');
+  return real;
+}
+
 export function defaultVaultPath({ platform, home, env }: ConfigLocation): string {
   const platformPath = pathFor(platform);
   if (platform === 'win32') return platformPath.join(env.LOCALAPPDATA || platformPath.join(home, 'AppData', 'Local'), 'research-vault');

@@ -1,0 +1,551 @@
+import { existsSync, lstatSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { prepareEntry, publishPreparedEntry } from './capture-entry.ts';
+import { checkFetchPolicy } from './fetch-policy.ts';
+import { fetchSource } from './fetchsource.ts';
+import { fillSource } from './fill.ts';
+import { readEntry, TYPE_FOLDER } from './fsutil.ts';
+import { bodyText, MIN_BODY_CHARS } from './gate.ts';
+import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { entryIdOrNull, verKey } from './ids.ts';
+import { buildManifest, writeManifest } from './manifest.ts';
+import { checkQuotes } from './quotes.ts';
+import { researchPages } from './research-pages.ts';
+import type { ResearchPage } from './research-pages.ts';
+import { checkRunTicket, createRunFile, readRunJson, readSlot, replaceRunJson, slotFileName } from './research-run.ts';
+import type { TicketOptions } from './research-run.ts';
+import { isoDay, MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
+import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
+import { takeWriterLock } from './writer-lock.ts';
+
+const FAILURES = Object.freeze({
+  'policy-refused': true, 'invalid-address': true, blocked: true, 'invalid-value': true,
+  'id-taken': true, ambiguous: true, 'error': true,
+});
+const FILLS = Object.freeze({
+  filled: true, 'kept': true, 'not-stored': true, 'other-address': true, refused: true, 'version-floating': true,
+  unreachable: true, 'no-text': true, 'too-large': true, 'policy-refused': true, budget: true,
+});
+type FailureCode = keyof typeof FAILURES;
+type FillCode = keyof typeof FILLS;
+type Source = { status: 'captured' | 'reused'; sourceId: string };
+type QuoteCounts = { quotesChecked: number; quotesFound: number };
+type FinalRow = { i: number } & QuoteCounts & (
+  | { status: 'failed'; code: FailureCode }
+  | { status: 'same-document'; sameAs: number; sourceId: string }
+  | (Source & { fill: FillCode })
+);
+type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
+  | Extract<FinalRow, { status: 'failed' }> | ({ i: number; status: 'pending' } & QuoteCounts);
+
+type Evidence = { n: number; claim: string; quote: string } & (
+  | { found: false; reason: string }
+  | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; context: string }
+);
+
+type Progress = {
+  captureIntent?: string;
+  source?: Source;
+  fillIntent?: { sourceId: string; rows: number; hash: string };
+  fill?: FillCode;
+  quoteIntent?: { sourceId: string; rows: number };
+  compared?: boolean;
+};
+
+const id = (input: unknown): input is string => entryIdOrNull(input) !== null;
+const count = (input: unknown): input is number => typeof input === 'number' && Number.isSafeInteger(input) && input >= 0;
+const sourceStatus = (input: unknown): input is Source['status'] => input === 'captured' || input === 'reused';
+const fillCode = (input: unknown): input is FillCode => typeof input === 'string' && Object.hasOwn(FILLS, input);
+const failureCode = (input: unknown): input is FailureCode => typeof input === 'string' && Object.hasOwn(FAILURES, input);
+const pageFile = (i: number) => `page-${i}.json`;
+const progressFile = (i: number) => `progress-${i}.json`;
+const FETCH_COUNT_FILE = 'fetch-count.json';
+
+function readPageRow(run: string, i: number): FinalRow | undefined {
+  const row = readRunJson(run, pageFile(i));
+  if (row === undefined) return;
+  if (isRecord(row) && row.i === i && count(row.quotesChecked) && count(row.quotesFound)) {
+    const base = { i, quotesChecked: row.quotesChecked, quotesFound: row.quotesFound };
+    const { status, sourceId, fill, code, sameAs } = row;
+    if (status === 'failed' && failureCode(code)) return { ...base, status, code };
+    if (status === 'same-document' && count(sameAs) && sameAs < i && id(sourceId)) return { ...base, status, sameAs, sourceId };
+    if (sourceStatus(status) && id(sourceId) && fillCode(fill)) return { ...base, status, sourceId, fill };
+  }
+  throw new Error('invalid research page row');
+}
+
+function readProgress(run: string, i: number): Progress {
+  const row = readRunJson(run, progressFile(i));
+  if (row === undefined) return {};
+  if (!isRecord(row)) throw new Error('invalid research page progress');
+  const { captureIntent, source, fillIntent, fill, quoteIntent, compared } = row;
+  const validIntent = (intent: unknown): intent is NonNullable<Progress['quoteIntent']> =>
+    isRecord(intent) && id(intent.sourceId) && count(intent.rows);
+  const out: Progress = {};
+  if (id(captureIntent)) out.captureIntent = captureIntent;
+  if (isRecord(source) && sourceStatus(source.status) && id(source.sourceId)) out.source = { status: source.status, sourceId: source.sourceId };
+  if (validIntent(fillIntent) && 'hash' in fillIntent && typeof fillIntent.hash === 'string') out.fillIntent = { ...fillIntent, hash: fillIntent.hash };
+  if (fillCode(fill)) out.fill = fill;
+  if (validIntent(quoteIntent)) out.quoteIntent = quoteIntent;
+  if (compared === true) out.compared = true;
+  return out;
+}
+
+function saveProgress(run: string, i: number, progress: Progress): void {
+  replaceRunJson(run, progressFile(i), progress);
+}
+
+function publishPage(run: string, row: FinalRow, quotes?: Evidence[]): void {
+  if (quotes) replaceRunJson(run, `quotes-${row.i}.json`, quotes);
+  createRunFile(run, pageFile(row.i), row);
+}
+
+function chargeFetch(run: string, limit: number): boolean {
+  const saved = readRunJson(run, FETCH_COUNT_FILE);
+  const used = saved === undefined ? 0 : saved;
+  if (!count(used)) throw new Error('invalid research fetch count');
+  if (used >= limit) return false;
+  // A stop after charging can spend a request without keeping its result.
+  replaceRunJson(run, FETCH_COUNT_FILE, used + 1);
+  return true;
+}
+
+function quoteCounts(quotes: Evidence[]): QuoteCounts {
+  return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
+}
+
+function stepAnswer(status: 'complete' | 'more' | 'waiting' | 'lock-busy', rows: (FinalRow | undefined)[]) {
+  const pages = rows.map((row, i): PublicRow => {
+    if (!row) return { i, status: 'pending', quotesChecked: 0, quotesFound: 0 };
+    const { status, quotesChecked, quotesFound } = row;
+    const base = { i, quotesChecked, quotesFound };
+    if (status === 'failed') return { ...base, status, code: row.code };
+    if (status === 'same-document') return { ...base, status, sameAs: row.sameAs };
+    return { ...base, status, fill: row.fill };
+  });
+  const counts = { pages: pages.length, captured: 0, reused: 0, sameDocument: 0, failed: 0, filled: 0,
+    quotesChecked: 0, quotesFound: 0 };
+  for (const row of pages) {
+    if (row.status === 'same-document') counts.sameDocument++;
+    if (row.status === 'captured' || row.status === 'reused' || row.status === 'failed') counts[row.status]++;
+    if ('fill' in row && row.fill === 'filled') counts.filled++;
+    counts.quotesChecked += row.quotesChecked;
+    counts.quotesFound += row.quotesFound;
+  }
+  return { status, pages, counts };
+}
+
+const REQUEST_LIMIT = 64; // A run can charge 64 fetches.
+const CALL_LIMIT_SECONDS = 240; // A call starts no new page after 240 seconds.
+const LOCK_WAIT_SECONDS = 5; // Wait up to 5 seconds each time.
+const LOCK_POLL_MS = 100; // Poll every 100 milliseconds.
+const CLAIM_LIMIT_MINUTES = 10; // A claim expires after 10 minutes.
+const MIN_GIVE_UP_SLOT = 1;
+const BY_ID = 'research-orchestrate';
+const LOCK_BUSY = new Error('lock-busy');
+const CLAIM_LOST = new Error('research step claim lost');
+const DEFER_FETCH = new Error('deferred fetch');
+type Point = 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
+  | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write';
+export type StepOptions = TicketOptions & {
+  expectedRunKey?: string;
+  transport?: Pick<Parameters<typeof fetchSource>[1], 'request' | 'lookup'>;
+  fetchLimit?: number;
+  timeLimitMs?: number;
+  lockWaitMs?: number;
+  lockPollMs?: number;
+  monotonicNow?: () => number;
+  event?: (point: Point) => void;
+};
+type StepFetch = (address: string, opts: { checkUrl: (url: string) => void }) => ReturnType<typeof fetchSource>;
+type FetchOutcome = { reply: Awaited<ReturnType<StepFetch>> } | { error: unknown };
+type StopFetch = 'other-address' | 'budget';
+const lowered = (value: number | undefined, maximum: number) => isIntegerInRange(value, 0, maximum) ? value : maximum;
+
+function validGiveUp(value: unknown, slots: number): value is number[] {
+  if (!Array.isArray(value) || value.length > slots) return false;
+  const items: unknown[] = Array.from(value);
+  return items.every(item => isIntegerInRange(item, MIN_GIVE_UP_SLOT, slots)) && new Set(items).size === items.length;
+}
+
+function failure(i: number, code: FailureCode): FinalRow {
+  return { i, status: 'failed', code, quotesChecked: 0, quotesFound: 0 };
+}
+
+function captureFailure(error: unknown): FailureCode {
+  const message = error instanceof Error ? error.message : '';
+  if (message.startsWith('id taken:')) return 'id-taken';
+  if (message.startsWith('blocked source:')) return 'blocked';
+  if (message.startsWith('unknown ')) return 'invalid-value';
+  if (errorCode(error) === 'ERR_INVALID_URL') return 'invalid-address';
+  return 'error'; // Capture ends the page with code `error`.
+}
+
+type Checked = Extract<ReturnType<typeof checkRunTicket>, { run: string }>;
+
+const CLAIM_LENGTH_MS = CLAIM_LIMIT_MINUTES * MS_PER_MINUTE;
+const claimFile = (i: number) => `step-lease-${i}.json`;
+
+function nextClaim(run: string, now: number, latestExpiry: number) {
+  for (let i = 0; ; i++) {
+    const file = claimFile(i);
+    const release = `step-release-${i}.json`;
+    // Reading release first avoids mistaking a just-published pair for an orphan release.
+    const released = readRunJson(run, release);
+    const expires = readRunJson(run, file);
+    if (released !== undefined && (released !== true || expires === undefined)) throw new Error('invalid research step release');
+    if (expires === undefined) return { file, release, successor: claimFile(i + 1) };
+    if (!isIntegerInRange(expires, 0, latestExpiry)) throw new Error('invalid research step lease');
+    if (!released && now < expires) return;
+  }
+}
+
+function writerSection({ vault, runKey }: Checked, options: StepOptions, monotonicNow: () => number) {
+  const waitMs = lowered(options.lockWaitMs, LOCK_WAIT_SECONDS * MS_PER_SECOND);
+  const pollMs = lowered(options.lockPollMs, LOCK_POLL_MS);
+  return async function withWriterLock<Result>(work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> {
+    const until = monotonicNow() + waitMs;
+    for (;;) {
+      const acquired = takeWriterLock(vault, runKey + '-sources', options.now ?? new Date(), beforeOwner);
+      if (acquired.stage === undefined) {
+        try { return await work(); }
+        finally { acquired.release(); }
+      }
+      if (acquired.stage !== 'mkdir' || errorCode(acquired.error) !== 'EEXIST') throw acquired.error;
+      const left = until - monotonicNow();
+      if (left <= 0) throw LOCK_BUSY;
+      options.event?.('waiting-for-writer-lock');
+      await delay(Math.min(left, pollMs));
+      if (monotonicNow() >= until) throw LOCK_BUSY;
+    }
+  };
+}
+
+function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void) {
+  const { run, vault, record } = checked;
+  const clock = options.now ?? new Date();
+  const created = new Date(record.created);
+  const now = isoDay(created);
+  const limit = lowered(options.fetchLimit, REQUEST_LIMIT);
+
+  function locked<Result>(work: () => Result | Promise<Result>): Promise<Result> {
+    assertClaim();
+    options.event?.('before-write-lock');
+    return withWriterLock(() => {
+      assertClaim();
+      return work();
+    }, assertClaim);
+  }
+
+  async function withFetch<Result>(url: string, call: (fetch: StepFetch | undefined, outcome?: FetchOutcome) => Promise<Result>,
+    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void): Promise<void> {
+    let asked: { address: string; checkUrl: (address: string) => void } | undefined;
+    const probe: StepFetch = async (address, { checkUrl }) => { asked = { address, checkUrl }; throw DEFER_FETCH; };
+    const request = await locked(async () => {
+      const result = await call(probe);
+      assertClaim();
+      if (!asked) finish(result);
+      else {
+        const stopped = asked.address !== url ? 'other-address' : chargeFetch(run, limit) ? undefined : 'budget';
+        if (!stopped) return asked;
+        const withoutFetch = await call(undefined);
+        assertClaim();
+        finish(withoutFetch, stopped);
+      }
+      return undefined;
+    });
+    if (!request) return;
+    assertClaim();
+    let outcome: FetchOutcome;
+    try {
+      const reply = await fetchSource(request.address, { ...options.transport, checkUrl: address => {
+        assertClaim();
+        checkFetchPolicy(address);
+        request.checkUrl(address);
+      } });
+      outcome = { reply };
+    } catch (error) { outcome = { error: error ?? DEFER_FETCH }; }
+    const replay: StepFetch = async address => {
+      assertClaim();
+      if (address !== url) throw DEFER_FETCH;
+      if ('error' in outcome) throw outcome.error;
+      return outcome.reply;
+    };
+    await locked(async () => {
+      const result = await call(replay, outcome);
+      assertClaim();
+      finish(result, undefined, outcome);
+    });
+  }
+
+  const entryPath = (sourceId: string) => join(vault, TYPE_FOLDER.source, `${sourceId}.md`);
+  const entry = (sourceId: string) => readEntry(entryPath(sourceId), { vaultPath: vault });
+  const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
+  return { ...checked, options, created, now, assertClaim, locked, withFetch, entryPath, entry, repairManifest };
+}
+
+type Context = ReturnType<typeof stepContext>;
+
+function capturedAt(ctx: Context, id: string, page: ResearchPage): boolean {
+  try {
+    if (!lstatSync(ctx.entryPath(id), { throwIfNoEntry: false })) return false;
+  } catch { return false; }
+  const { source_url: sourceUrl, subject } = ctx.entry(id).data;
+  const version = verKey(subject && 'version' in subject ? subject.version : undefined);
+  return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
+}
+
+function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
+  const { run, vault } = ctx;
+  const progress = readProgress(run, page.i);
+  if (progress.source) return progress.source;
+  const intent = progress.captureIntent;
+  let source: Source;
+  if (intent && capturedAt(ctx, intent, page)) {
+    ctx.repairManifest();
+    source = { status: 'captured', sourceId: intent };
+  } else {
+    const { domain, topics, authorityTier, authorityBasis, summary, subjectName, subjectVersion } = page;
+    const opts = { type: 'source', url: page.url, domain, topics, authorityTier, authorityBasis, summary,
+      subjectName, subjectVersion, byId: BY_ID };
+    const capture = (title: string) => {
+      const captureOptions = { ...opts, title };
+      const context = { now: ctx.created };
+      let prepared;
+      try {
+        prepared = prepareEntry(vault, captureOptions, context);
+        if (prepared.dedup) return { dedup: prepared.dedup };
+        // A missing sources folder can hide a name-length error until the folder is created.
+        const probe = existsSync(dirname(prepared.path)) ? prepared.path : join(vault, basename(prepared.path));
+        lstatSync(probe, { throwIfNoEntry: false });
+      } catch (error) { return captureFailure(error); }
+      ctx.assertClaim();
+      saveProgress(run, page.i, { ...progress, captureIntent: prepared.id });
+      try { return publishPreparedEntry(vault, prepared, captureOptions, context); }
+      catch (error) {
+        if (capturedAt(ctx, prepared.id, page)) throw error;
+        return captureFailure(error);
+      }
+    };
+    let result = capture(page.title);
+    if (result === 'id-taken') result = capture(`${url.host}: ${page.title}`);
+    if (typeof result === 'string') return result;
+    if (result.dedup) {
+      if (result.dedup.ambiguous) return 'ambiguous';
+      source = { status: 'reused', sourceId: result.dedup.id };
+    } else {
+      ctx.options.event?.('after-capture-write');
+      source = { status: 'captured', sourceId: result.id };
+    }
+  }
+  ctx.assertClaim();
+  saveProgress(run, page.i, { ...progress, source });
+  return source;
+}
+
+async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promise<void> {
+  const { run, vault, record, now } = ctx;
+  const { i, url } = page;
+  const { sourceId } = source;
+  await ctx.withFetch<FillCode>(url, async (fetch, outcome) => {
+    const progress = readProgress(run, i);
+    if (progress.fill) return progress.fill;
+    const { data, body } = ctx.entry(sourceId);
+    const rows = data.verifications || [];
+    const intent = progress.fillIntent;
+    if (intent?.sourceId === sourceId && data.content_hash === intent.hash
+        && rows[intent.rows]?.method === 'refetched-source' && rows[intent.rows]?.by_id === BY_ID) {
+      ctx.repairManifest();
+      return 'filled';
+    }
+    if (data.source_url !== url) return 'other-address';
+    if (!record.storeText) return 'not-stored';
+    if (!fetch) return 'budget';
+    ctx.assertClaim();
+    if (outcome && 'reply' in outcome && bodyText(body).length < MIN_BODY_CHARS) saveProgress(run, i, { ...progress,
+      fillIntent: { sourceId, rows: rows.length, hash: outcome.reply.hash } });
+    const filled = await fillSource(vault, sourceId, {
+      now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch,
+    });
+    if (filled.result === 'filled') ctx.options.event?.('after-fill-write');
+    return filled.result === 'discarded' ? 'refused' : filled.result;
+  }, (fill, stopped, outcome) => {
+    const progress = readProgress(run, i);
+    if (progress.fill) return;
+    const rejected = outcome && 'error' in outcome && errorCode(outcome.error) === 'policy-refused';
+    saveProgress(run, i, { ...progress, fill: stopped ?? (rejected && fill === 'unreachable' ? 'policy-refused' : fill) });
+  });
+}
+
+async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined): Promise<Evidence[]> {
+  if (!page.claims.length) return [];
+  const { run, vault, runKey, record, now } = ctx;
+  const data = ctx.entry(sourceId).data;
+  const rows = (data.verifications || []).length;
+  const progress = readProgress(run, page.i);
+  // After a stop, a live quote check can reread a page that has changed.
+  const intent = progress.quoteIntent;
+  ctx.assertClaim();
+  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest();
+  saveProgress(run, page.i, { ...progress, quoteIntent: { sourceId, rows } });
+  const live = fetch && record.liveCheck && data.source_url === url;
+  const items = page.claims.map(({ n, quote }) => ({ n, quote }));
+  let checked;
+  try {
+    checked = await checkQuotes(vault, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}) });
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    if (error.message.startsWith('not a source entry of this vault: ')) {
+      if (progress.fill) {
+        ctx.assertClaim();
+        saveProgress(run, page.i, { ...progress, fill: 'refused' });
+      }
+      return page.claims.map(claim => ({ ...claim, found: false, reason: 'not a source entry of this vault' }));
+    }
+    if (live || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
+    return page.claims.map(claim => ({ ...claim, found: false, reason: 'source holds no stored text' }));
+  }
+  if (checked.some(quote => quote.found && quote.rowAdded)) {
+    ctx.options.event?.('after-quotes-write');
+    ctx.assertClaim();
+    saveProgress(run, page.i, { ...progress, quoteIntent: { sourceId, rows: (ctx.entry(sourceId).data.verifications || []).length } });
+  }
+  return page.claims.map((claim, i) => {
+    const result = checked[i];
+    if (!result) throw new Error('missing research quote result');
+    if (!result.found) return { ...claim, found: false, reason: result.reason };
+    const { found, foundIn, lines, occurrences, context } = result;
+    return { ...claim, found, foundIn, lines, occurrences, context };
+  });
+}
+
+async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source, url: string, sameAs?: number): Promise<void> {
+  const { run } = ctx;
+  const { i } = page;
+  await ctx.withFetch<Evidence[] | undefined>(url, async fetch => {
+    if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
+    return quoteEvidence(ctx, page, source.sourceId, url, fetch);
+  }, evidence => {
+    if (!evidence) return;
+    const counts = quoteCounts(evidence);
+    if (sameAs !== undefined) {
+      if (counts.quotesFound + counts.quotesFound > counts.quotesChecked) {
+        publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts }, evidence);
+      } else saveProgress(run, i, { ...readProgress(run, i), compared: true });
+      return;
+    }
+    const fill = readProgress(run, i).fill;
+    if (!fill) throw new Error('missing research fill result');
+    publishPage(run, { i, ...source, fill, ...counts }, evidence);
+  });
+}
+
+async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage[], rows: (FinalRow | undefined)[]): Promise<void> {
+  const { run } = ctx;
+  const { i, maybeSameAs } = page;
+  let url: URL;
+  try { url = checkFetchPolicy(page.url); }
+  catch (error) {
+    await ctx.locked(() => publishPage(run, failure(i,
+      errorCode(error) === 'invalid-address' ? 'invalid-address' : 'policy-refused')));
+    return;
+  }
+  const earlier = maybeSameAs === undefined ? undefined : rows[maybeSameAs];
+  if (earlier?.status === 'captured' || earlier?.status === 'reused') {
+    const original = pages[earlier.i];
+    if (!original) throw new Error('missing earlier research page');
+    await checkPageQuotes(ctx, page, earlier, original.url, earlier.i);
+  }
+  const source = await ctx.locked(() => {
+    if (readPageRow(run, i)) return;
+    const result = capturePage(ctx, page, url);
+    if (typeof result !== 'string') return result;
+    publishPage(run, failure(i, result));
+    return undefined;
+  });
+  if (!source) return;
+  await fillPage(ctx, page, source);
+  await checkPageQuotes(ctx, page, source, page.url);
+}
+
+export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<ReturnType<typeof stepAnswer> | { refusal: string }> {
+  const monotonicNow = options.monotonicNow ?? (() => performance.now());
+  const started = monotonicNow();
+  const deadline = started + lowered(options.timeLimitMs, CALL_LIMIT_SECONDS * MS_PER_SECOND);
+  const claimClock = () => options.now === undefined ? Date.now() : options.now.getTime() + Math.floor(monotonicNow() - started);
+  const checked = checkRunTicket(ticket, 'step', options);
+  if (checked.reason !== undefined) return { refusal: checked.reason };
+  const { run, record } = checked;
+  if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
+  const readSlots = () => record.slots.map((_, i) => readSlot(run, i + 1));
+  const pagesFor = (slots: ReturnType<typeof readSlots>) =>
+    researchPages(slots.flatMap(slot => slot?.result ? [slot.result] : []));
+  const rowsFor = (pages: ResearchPage[]) => pages.map(({ i }) => readPageRow(run, i));
+  const busy = () => stepAnswer('lock-busy', rowsFor(pagesFor(readSlots())));
+
+  const initialSlots = readSlots();
+  const initialRows = initialSlots.every(slot => slot) ? rowsFor(pagesFor(initialSlots)) : undefined;
+  if (initialRows?.every(row => row !== undefined)) return stepAnswer('complete', initialRows);
+
+  const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
+  const candidate = nextClaim(run, claimClock(), latestExpiry);
+  if (!candidate) return busy();
+  if (!initialRows && !giveUp.some(slot => !initialSlots[slot - 1])) return stepAnswer('waiting', []);
+  if (initialRows && monotonicNow() >= deadline) return stepAnswer('more', initialRows);
+
+  const withWriterLock = writerSection(checked, options, monotonicNow);
+  try {
+    options.event?.('after-claim-read');
+    // Successive claims use different names. An expired owner cannot release a later claim.
+    const claim = await withWriterLock(() => {
+      const expires = Math.min(claimClock() + CLAIM_LENGTH_MS, latestExpiry);
+      if (!createRunFile(run, candidate.file, expires)) throw LOCK_BUSY;
+      return { ...candidate, expires };
+    }, () => {
+      // The exclusive directory is held. A losing taker leaves neither owner metadata nor a lease.
+      if (nextClaim(run, claimClock(), latestExpiry)?.file !== candidate.file) throw LOCK_BUSY;
+    });
+    const holdsClaim = () => claimClock() < claim.expires
+      && readRunJson(run, claim.file) === claim.expires
+      && readRunJson(run, claim.release) === undefined
+      && readRunJson(run, claim.successor) === undefined;
+    const assertClaim = () => { if (!holdsClaim()) throw CLAIM_LOST; };
+    const ctx = stepContext(checked, options, withWriterLock, assertClaim);
+    try {
+      if (giveUp.length) await ctx.locked(() => {
+        for (const slot of giveUp) {
+          assertClaim();
+          if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
+        }
+      });
+      const slots = readSlots();
+      if (slots.some(slot => !slot)) return stepAnswer('waiting', []);
+      const pages = pagesFor(slots);
+      const rows = rowsFor(pages);
+      for (const page of pages) {
+        if (rows[page.i]) continue;
+        if (monotonicNow() >= deadline) return stepAnswer('more', rows);
+        await processPage(ctx, page, pages, rows);
+        rows[page.i] = readPageRow(run, page.i);
+      }
+      return stepAnswer('complete', rows);
+    } finally {
+      if (holdsClaim()) {
+        try {
+          await withWriterLock(() => {
+            if (holdsClaim()) createRunFile(run, claim.release, true);
+          }, assertClaim);
+        } catch (error) {
+          if (error !== LOCK_BUSY && error !== CLAIM_LOST) throw error;
+          // An owner that cannot reacquire the lock in time leaves its lease to expire.
+        }
+      }
+    }
+  } catch (error) {
+    if (error === LOCK_BUSY || error === CLAIM_LOST) {
+      return stepAnswer(error === LOCK_BUSY ? 'lock-busy' : 'more', rowsFor(pagesFor(readSlots())));
+    }
+    throw error;
+  }
+}

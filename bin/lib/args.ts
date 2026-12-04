@@ -30,7 +30,7 @@ const TABLES: Record<string, OptionNames> = {
   obsidian: ['out', ''],
   refresh: ['id', 'dry-run json'],
   related: ['depth direction format rel', ''],
-  research: ['question slots store-text live-check', ''],
+  research: ['question slots store-text live-check give-up', ''],
   search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
   teach: ['answered answers body-file by kind lesson minutes needle out pass reason result title topic',
     'cancel certify dry-run fix hints labs no-hints prose skip-ungated start terminal'],
@@ -106,6 +106,9 @@ export function parseArgs(argv: readonly string[], at: number = commandAt(argv))
     // A flag given more than once whose values all count: an array, in order.
     } else out[token.name] = token.name === 'needle' ? [...(out.needle ?? []), back(token.value)] : back(token.value);
   }
-  if (err && !wantsHelp(out)) throw new Error(err);
+  if (err && !wantsHelp(out)) {
+    if (cmd === 'research' && out._[1] === 'step') throw new Error('refused: bad-arguments', { cause: 'research-step' });
+    throw new Error(err);
+  }
   return out;
 }

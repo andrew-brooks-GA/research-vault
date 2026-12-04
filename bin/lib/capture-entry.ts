@@ -1,17 +1,20 @@
 // Entry preparation and skeleton loading shared by legacy capture and capture-operation.ts.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, verKey } from './ids.ts';
 import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
-import { buildManifest } from './manifest.ts';
-import { TYPE_FOLDER } from './fsutil.ts';
+import { buildManifest, writeManifest } from './manifest.ts';
+import { TYPE_FOLDER, writeEntry } from './fsutil.ts';
 import { assertControlledValues } from './validate.ts';
 import { csvList } from './args.ts';
 import { loadBlocklist, matchBlock } from './blocklist.ts';
 import { screenText } from './screen.ts';
+import { assertInsideVault } from './containment.ts';
+import { errorCode } from './unknowns.ts';
+import type { VaultRoot } from './resolve.ts';
 import { isoDay } from './time.ts';
 
 type EntryType = keyof typeof TYPE_FOLDER;
@@ -232,4 +235,31 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     if (unresolved.length) throw Object.assign(new Error(`unresolved reference: ${unresolved[0]}`), { unresolved });
   }
   return { id, path, folder, data, body, order, dedup: null };
+}
+
+type Prepared = Extract<PreparedEntry, { dedup: null }>;
+type CaptureResult = Pick<Prepared, 'id' | 'path' | 'dedup'> | Extract<ReturnType<typeof prepareEntry>, { dedup: object }>;
+
+export function captureEntry(vaultPath: VaultRoot, opts: CaptureOptions, context: CaptureContext = {}): CaptureResult {
+  const prep = prepareEntry(vaultPath, opts, context);
+  if (prep.dedup) return { dedup: prep.dedup };
+  return publishPreparedEntry(vaultPath, prep, opts, context);
+}
+
+export function publishPreparedEntry(vaultPath: VaultRoot, prep: Prepared, opts: CaptureOptions,
+  context: CaptureContext): CaptureResult {
+  const folder = join(vaultPath, prep.folder);
+  assertInsideVault(vaultPath, folder);
+  mkdirSync(folder, { recursive: true });
+  try {
+    writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
+  } catch (error) {
+    if (errorCode(error) !== 'EEXIST') throw error;
+    // Reuse the ordinary duplicate/id-taken classification after losing publication.
+    const raced = prepareEntry(vaultPath, { ...opts, now: prep.data.created }, context);
+    if (raced.dedup) return { dedup: raced.dedup };
+    throw error;
+  }
+  writeManifest(vaultPath, buildManifest(vaultPath, context.now));
+  return { id: prep.id, path: prep.path, dedup: null };
 }

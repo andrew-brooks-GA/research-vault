@@ -11,7 +11,7 @@ import { searchVault, matchRows, semanticSearch, sortRows } from '../bin/command
 import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { relatedTo } from '../bin/commands/related.ts';
-import { captureEntry } from '../bin/commands/capture.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { run as searchRun, STALE_WEIGHT } from '../bin/commands/search.ts';
 import { run as embedRun } from '../bin/commands/embed.ts';
 import { applyVerification } from '../bin/commands/verify.ts';

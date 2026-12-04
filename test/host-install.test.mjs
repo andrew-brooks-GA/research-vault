@@ -73,8 +73,11 @@ test('source scan: the Codex copy contains the paths named by skills, commands a
   ]);
   assert.ok(files.has(`${payload}/docs/REFERENCE.md`), 'command help needs docs/REFERENCE.md');
   const researchFiles = [...files.keys()].filter(name =>
-    name === `${payload}/bin/commands/desk.ts` || /\/bin\/(?:commands\/research|lib\/research-run)\.ts$/.test(name));
-  assert.deepEqual(researchFiles.sort(), [`${payload}/bin/commands/research.ts`, `${payload}/bin/lib/research-run.ts`]);
+    name === `${payload}/bin/commands/desk.ts` || /\/bin\/(?:commands\/research|lib\/(?:fetch-policy|hidden-characters|research-(?:pages|run|step)|writer-lock))\.ts$/.test(name));
+  assert.deepEqual(researchFiles.sort(), [
+    'bin/commands/research.ts', 'bin/lib/fetch-policy.ts', 'bin/lib/hidden-characters.ts', 'bin/lib/research-pages.ts',
+    'bin/lib/research-run.ts', 'bin/lib/research-step.ts', 'bin/lib/writer-lock.ts',
+  ].map(name => `${payload}/${name}`));
   for (const source of ctx.files.filter(name => /^(skills|commands)\//.test(name))) {
     const body = readFileSync(join(REPO_ROOT, source), 'utf8');
     for (const [, target] of body.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([\w.-]+(?:\/[\w.-]+)*)/g)) {

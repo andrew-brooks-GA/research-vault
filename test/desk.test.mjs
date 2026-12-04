@@ -110,13 +110,16 @@ test('initialize defaults to protocol version 2025-06-18', async () => {
   assert.equal((await handleDeskMessage(request('initialize'))).result.protocolVersion, '2025-06-18');
 });
 
-test('tools/list exposes exactly the three desk tools and their hand-in and ticket-only schemas', async () => {
+// At most 8 reader slots.
+test('tools/list exposes exactly the three desk tools and their argument schemas', async () => {
   const ticket = { type: 'string' };
   const schema = { type: 'object', required: ['ticket'], additionalProperties: false, properties: { ticket } };
   assert.deepEqual(await handleDeskMessage(request('tools/list')), response(1, { tools: [
     { name: 'hand_in', inputSchema: { ...schema, required: ['ticket', 'result'], properties: { ticket, result: { type: 'object' } } } },
     { name: 'read_evidence', inputSchema: schema },
-    { name: 'run_step', inputSchema: schema },
+    { name: 'run_step', inputSchema: { ...schema, properties: { ticket, giveUp: {
+      type: 'array', minItems: 0, maxItems: 8, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 8 },
+    } } } },
   ] }));
 });
 
@@ -328,7 +331,7 @@ test('the server answers a call when its log diagnostic hits a closed stderr pip
   const before = runSnapshot(path);
   const { server, done } = startServer(fx);
   server.stderr.destroy();
-  const params = { name: 'run_step', arguments: { ticket: tickets.step } };
+  const params = { name: 'read_evidence', arguments: { ticket: tickets.step } };
   server.stdin.end(jsonLine(request('tools/call', params)));
   const { status, stdout, error } = await done;
   assert.ifError(error);
@@ -378,7 +381,7 @@ test('a FIFO at the log path receives no write and does not block the answer', {
   const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const runBefore = runSnapshot(path);
-  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
+  const input = jsonLine(request('tools/call', { name: 'read_evidence', arguments: { ticket: tickets.step } }));
   const before = statSync(log, { bigint: true });
   const fd = openSync(log, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -399,7 +402,7 @@ test('a directory at the log path produces one diagnostic and one JSON answer', 
   fx.env.RESEARCH_VAULT_DESK_LOG = fx.cwd;
   const { tickets } = createRun(fx.vault, choices);
   const before = treeSnapshot(fx.cwd);
-  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
+  const input = jsonLine(request('tools/call', { name: 'read_evidence', arguments: { ticket: tickets.step } }));
   assert.deepEqual(child(fx, SERVER, { input }), {
     status: 0, stdout: jsonLine(response(1, reply('refused: not-available', true))), stderr: 'desk: could not append to the log\n',
   });
@@ -430,7 +433,7 @@ for (const [description, sink] of [
     fx.env.RESEARCH_VAULT_DESK_LOG = sink(fx, path);
     const before = treeSnapshot(fx.cwd);
     const record = recordSnapshot(path);
-    const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
+    const input = jsonLine(request('tools/call', { name: 'read_evidence', arguments: { ticket: tickets.step } }));
     const result = child(fx, SERVER, { input });
     assert.deepEqual(treeSnapshot(fx.cwd), before);
     assert.deepEqual(recordSnapshot(path), record);
@@ -471,7 +474,7 @@ test('the log cannot append to the regular file receiving protocol stdout', t =>
   const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = runSnapshot(path);
-  const params = { name: 'run_step', arguments: { ticket: tickets.step } };
+  const params = { name: 'read_evidence', arguments: { ticket: tickets.step } };
   const input = jsonLine(request('tools/call', params)) + jsonLine(request('ping', undefined, 2));
   const fd = openSync(output, 'a');
   try {

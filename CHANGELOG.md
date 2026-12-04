@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Added (R.1):** the Desk ticket server, three Claude Code agents that start without the project's instruction files, and a pre-web bypass for the page-reader agent.
 - **Added (R.2):** `research start` creates a six-hour run and issues tickets for its readers and step. If writing the record fails, the command attempts to remove the new run folder. `research cancel` marks the run cancelled.
 - **Added (R.2):** Page readers can hand in pages and claims to their assigned slots. Repeating the same hand-in with a valid ticket leaves the run files unchanged.
+- **Added (R.2):** `research step` turns reader hand-ins into vault sources, stores cleaned page text with consent, and records quote checks. Step calls hold the writer lock when taking or releasing a run claim and check ownership before publishing lock metadata and before writing. Completed runs replay their answer without consulting leases. Entries use the run’s UTC day, the command accepts CRLF ticket lines, and trailing-dot host names are refused. Single-line hand-in fields refuse line breaks. When logging is enabled, Desk attempts one log line for each `tools/call` it dispatches.
+- **Tests (R.2):** pin lock ownership at release, explicit network consent, and ticket refusal with open stdin. Use deterministic overlap and claim expiry in step tests.
+- **Fixed (R.2):** capture recovery checks the subject version before adopting a source, and retries a publication collision at another version with the host-prefixed title. The reference describes how completed answers are rebuilt from stored page rows.
 
 ## [0.15.1] - 2026-12-04
 

@@ -13,7 +13,7 @@ import { embedTexts, cosine, readIndex, INDEX } from '../bin/lib/embed.ts';
 import { EMBEDDING_INDEX_INVALID, EMBEDDING_MAX_BYTES, EMBEDDING_TIMEOUT_MS } from '../bin/lib/embed.ts';
 import { embeddingDestination, embeddingGate } from '../bin/lib/embed.ts';
 import { run as embedRun } from '../bin/commands/embed.ts';
-import { captureEntry } from '../bin/commands/capture.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { applyVerification } from '../bin/commands/verify.ts';
 import { REPO_ROOT, testEnv, tmpVault, put } from './helpers.mjs';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';

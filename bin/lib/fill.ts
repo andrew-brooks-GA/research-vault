@@ -21,6 +21,7 @@ type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'h
 };
 type FillOptions = {
   now?: string;
+  cleanText?: (text: string) => string;
   byId?: string | undefined;
   pluginRoot?: string;
   discard?: boolean;
@@ -126,6 +127,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
       if (finalBlock) return finalBlock;
     }
     text = extractText(response.body, new URL(read).pathname);
+    if (text !== null && opts.cleanText) text = opts.cleanText(text);
     const was = entry.data.content_hash || 'none';
     added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
   }

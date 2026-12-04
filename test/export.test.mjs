@@ -12,7 +12,7 @@ import { buildManifest } from '../bin/lib/manifest.ts';
 import { applyVerification } from '../bin/commands/verify.ts';
 import { run } from '../bin/commands/export.ts';
 import { parseArgs } from '../bin/lib/args.ts';
-import { captureEntry } from '../bin/commands/capture.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';

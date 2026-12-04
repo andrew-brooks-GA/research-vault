@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
-import { captureEntry } from '../bin/commands/capture.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { lintAndReport } from '../bin/commands/lint.ts';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.ts';

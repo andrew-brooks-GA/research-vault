@@ -435,7 +435,7 @@ test('issue 72 item 1: the next lock holder removes the temporary link a killed 
   assert.deepEqual(litter(), ['other.md.tmp']);
 });
 test('issue 72 item 2: an entry takes the mode capture without --operation-id gives one', { skip: process.platform === 'win32' }, async () => {
-  const { captureEntry } = await import('../bin/commands/capture.ts');
+  const { captureEntry } = await import('../bin/lib/capture-entry.ts');
   const f = fixture([{ type: 'question', title: 'By the operation' }]);
   // ponytail: umask is process-wide; fine while this file's tests run one after another.
   const old = process.umask(0o002);

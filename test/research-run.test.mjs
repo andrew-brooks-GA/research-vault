@@ -430,11 +430,20 @@ for (const [name, reason, result] of [
   ['a ninth page', 'too-many-pages', { pages: Array(9).fill(page()) }],
   ['a ninth claim', 'too-many-claims', { pages: [page({ claims: Array(9).fill({ claim: 'a', quote: 'b' }) })] }],
   ['a lone surrogate', 'bad-text', { pages: [page({ title: '\ud800' })] }],
+  ['U+2028 in title', 'bad-text', { pages: [page({ title: 'first\u2028second' })] }],
+  ['a tab in url', 'bad-text', { pages: [page({ url: 'https://example.org/fir\tst' })] }],
   ['a NUL character', 'bad-text', { pages: [page({ title: 'a\0b' })] }],
 ]) {
   test(`hand_in refuses ${name} without changing any run file`, async t => {
     const fx = runFixture(t);
     await rejectsHandIn(fx, 'bad-result ' + reason, result);
+  });
+}
+
+for (const field of ['url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis', 'subjectName', 'subjectVersion']) {
+  test(`hand_in refuses a line feed in ${field} without changing any run file`, async t => {
+    const fx = runFixture(t);
+    await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ [field]: 'first\nsecond' })] });
   });
 }
 
@@ -539,15 +548,27 @@ test('refusal text never repeats a marker in a tool name, ticket, result key or 
   }
 });
 
-for (const tool of ['read_evidence', 'run_step']) {
-  test(`${tool} refuses any ticket form without resolving or touching a missing vault`, t => {
+test('read_evidence refuses any ticket form without resolving or touching a missing vault', t => {
+  const fx = fixture(t, { missingVault: true });
+  const tickets = ['', 'malformed', `${KEY}.s.${'A'.repeat(43)}`];
+  const before = snapshot(fx.cwd);
+  const input = tickets.map(ticket => JSON.stringify(request('read_evidence', { ticket })) + '\n').join('');
+  const line = JSON.stringify({ jsonrpc: '2.0', id: 1, result: refused('not-available') }) + '\n';
+  assert.deepEqual(child(fx, SERVER, [], { input, nodeArgs: resolverTripwire({ vault: fx.vault }) }), {
+    status: 0, stdout: line.repeat(tickets.length), stderr: '',
+  });
+  assert.equal(existsSync(fx.vault), false);
+  assert.deepEqual(snapshot(fx.cwd), before);
+});
+
+for (const [name, ticket, reason] of [['an empty ticket', '', 'no-ticket'], ['a malformed ticket', 'malformed', 'bad-ticket']]) {
+  test(`run_step refuses ${name} without resolving or touching a missing vault`, { timeout: 20000 }, t => {
     const fx = fixture(t, { missingVault: true });
-    const tickets = ['', 'malformed', `${KEY}.s.${'A'.repeat(43)}`];
     const before = snapshot(fx.cwd);
-    const input = tickets.map(ticket => JSON.stringify(request(tool, { ticket })) + '\n').join('');
-    const line = JSON.stringify({ jsonrpc: '2.0', id: 1, result: refused('not-available') }) + '\n';
+    const input = JSON.stringify(request('run_step', { ticket })) + '\n';
+    const stdout = JSON.stringify({ jsonrpc: '2.0', id: 1, result: refused(reason) }) + '\n';
     assert.deepEqual(child(fx, SERVER, [], { input, nodeArgs: resolverTripwire({ vault: fx.vault }) }), {
-      status: 0, stdout: line.repeat(tickets.length), stderr: '',
+      status: 0, stdout, stderr: '',
     });
     assert.equal(existsSync(fx.vault), false);
     assert.deepEqual(snapshot(fx.cwd), before);

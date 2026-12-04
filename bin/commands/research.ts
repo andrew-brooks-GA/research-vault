@@ -1,9 +1,13 @@
+import { readSync } from 'node:fs';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { cancelRun, createRun } from '../lib/research-run.ts';
-import { EXIT_OK } from '../lib/exit-codes.ts';
+import { EXIT_ERROR, EXIT_FAIL, EXIT_OK } from '../lib/exit-codes.ts';
 import { resolveVault } from '../lib/resolve.ts';
 
+const TICKET_BYTES_MAX = 256; // Read one stdin line up to 256 bytes.
+const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
 const DIGITS = /^[0-9]+$/;
 
 function yesNo(value: string | undefined, name: string): boolean {
@@ -12,12 +16,44 @@ function yesNo(value: string | undefined, name: string): boolean {
   throw new Error(`--${name} must be yes or no`);
 }
 
+function readStepTicket(): string {
+  const buffer = Buffer.alloc(TICKET_BYTES_MAX);
+  let size = 0;
+  while (size < buffer.length && readSync(0, buffer, size, 1, null) && buffer[size] !== LINE_FEED) size++;
+  if (buffer[size] === LINE_FEED && size > 0 && buffer[size - 1] === CARRIAGE_RETURN) size--;
+  return buffer.toString('utf8', 0, size);
+}
+
+async function step(args: ReturnType<typeof parseArgs>, runKey: string | undefined, valid: boolean): Promise<number> {
+  try {
+    const raw = textFlag(args, 'give-up');
+    const giveUp = raw?.split(',').map(value => DIGITS.test(value) ? Number(value) : NaN);
+    const flag = textFlag(args, 'vault');
+    const { runResearchStep } = await import('../lib/research-step.ts');
+    const answer = runKey === undefined || !valid ? { refusal: 'bad-arguments' }
+      : await runResearchStep(readStepTicket(), giveUp, { expectedRunKey: runKey, ...(flag !== undefined ? { flag } : {}) });
+    if ('refusal' in answer) {
+      process.stdout.write(`refused: ${answer.refusal}\n`);
+      return EXIT_ERROR;
+    }
+    process.stdout.write(JSON.stringify(answer) + '\n');
+    return answer.status === 'complete' ? EXIT_OK : EXIT_FAIL;
+  } catch {
+    process.stderr.write('internal error\n');
+    return EXIT_ERROR;
+  }
+}
+
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const [, action, runKey, ...extra] = args._;
   const question = textFlag(args, 'question');
   const slots = textFlag(args, 'slots');
   const storeText = textFlag(args, 'store-text');
   const liveCheck = textFlag(args, 'live-check');
+  const giveUp = textFlag(args, 'give-up');
+  const withoutStartFlags = question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined;
+  if (action === 'step') return step(args, runKey, !extra.length && withoutStartFlags);
+  if (giveUp !== undefined) throw new Error('unknown option --give-up');
   if (action === 'start' && runKey === undefined) {
     if (question === undefined) throw new Error('--question is required');
     if (slots === undefined || !DIGITS.test(slots)) throw new Error('--slots must be an integer from 1 to 8');
@@ -25,11 +61,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vault } = resolveVault({ flag: args.vault });
     process.stdout.write(JSON.stringify(createRun(vault, choices)) + '\n');
   } else if (action === 'cancel' && runKey !== undefined && !extra.length
-    && question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined) {
+    && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
     cancelRun(vault, runKey);
   } else {
-    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>]');
+    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>]');
   }
   return EXIT_OK;
 }

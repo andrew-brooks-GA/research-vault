@@ -2,8 +2,10 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertInsideWorkspaceFolder } from './containment.ts';
+import { writeAtomic } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
-import { resolveVault } from './resolve.ts';
+import { realVaultPath, resolveVault } from './resolve.ts';
+import type { VaultRoot } from './resolve.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 export const RUN_FOLDER = '.research-tasks';
@@ -16,16 +18,18 @@ const SCHEMA_VERSION = 1;
 const RUN_KEY_BYTES = 6;
 const TICKET_BYTES = 32;
 const QUESTION_LENGTH_MAX = 2000;
-const SLOTS_MAX = 8;
+export const SLOTS_MAX = 8; // At most 8 reader slots.
 const PAGES_MAX = 8;
 const CLAIMS_MAX = 8;
 const RESULT_BYTES_MAX = 262144;
 const RUN_MINUTES = 360;
 const MS_PER_MINUTE = 60_000;
 export const PRIVATE_MODE = 0o600;
+const SINGLE_LINE_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
 
 export const RESULT_TEXT_LIMITS = Object.freeze({
+  // The limit is 2048 URL characters.
   url: 2048, title: 300, domain: 200, topics: 300, authorityTier: 64, authorityBasis: 64,
   summary: 1000, subjectName: 100, subjectVersion: 64, claim: 600, quote: 1200,
 });
@@ -37,7 +41,7 @@ type RunRecord = Omit<RunChoices, 'slots'> & {
   schemaVersion: typeof SCHEMA_VERSION; vault: string; created: string; expires: string;
   slots: TicketHash[]; step: TicketHash;
 };
-export type TicketOptions = { cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
+export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
 type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
   | 'too-many-pages' | 'too-many-claims' | 'bad-text';
 
@@ -56,7 +60,7 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 function isQuestion(value: unknown): value is string {
-  if (typeof value !== 'string' || !value.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return false;
+  if (typeof value !== 'string' || !value.isWellFormed() || SINGLE_LINE_FORBIDDEN.test(value)) return false;
   return isIntegerInRange([...value.trim()].length, 1, QUESTION_LENGTH_MAX);
 }
 
@@ -202,14 +206,22 @@ export function cancelRun(vault: string, runKey: string): void {
 }
 
 export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
+  const checked = checkRunTicket(ticket, 'reader', options);
+  if (checked.reason !== undefined) return { reason: checked.reason };
+  return { run: checked.run, slot: checked.slot };
+}
+
+export function checkRunTicket(ticket: string, tool: 'reader' | 'step',
+  options: TicketOptions & { expectedRunKey?: string } = {}) {
   if (!ticket) return { reason: 'no-ticket' };
   const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
-  if (!runKey || !kind) return { reason: 'bad-ticket' };
+  if (!runKey || !kind || (options.expectedRunKey !== undefined && options.expectedRunKey !== runKey)) return { reason: 'bad-ticket' };
   const slot = Number(digit);
   let run: string;
   let record: RunRecord;
+  let vault: VaultRoot;
   try {
-    const vault = realpathSync.native(resolveVault(options).path);
+    vault = realVaultPath(resolveVault(options).path);
     run = runFolder(vault, runKey);
     record = readRunFile(vault, run);
   } catch (error) {
@@ -221,11 +233,11 @@ export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
   if (!issued || !timingSafeEqual(Buffer.from(sha256Hex(ticket), 'hex'), Buffer.from(issued.ticketSha256, 'hex'))) {
     return { reason: 'bad-ticket' };
   }
-  if (kind === 's') return { reason: 'wrong-tool' };
+  if ((kind === 's') !== (tool === 'step')) return { reason: 'wrong-tool' };
   // A cancel cannot stop a hand_in that passed its check before the marker was made.
   if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };
   if ((options.now?.getTime() ?? Date.now()) >= Date.parse(record.expires)) return { reason: 'expired' };
-  return { run, slot };
+  return { run, slot, runKey, record, vault };
 }
 
 const RESULT_SHAPE = Symbol('hand-in result shape');
@@ -248,6 +260,8 @@ function required(input: Record<string, unknown>, key: string): unknown {
 function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_LIMITS): string {
   const value = required(input, key);
   if (typeof value !== 'string') return badResult('wrong-type');
+  const singleLine = key !== 'summary' && key !== 'claim' && key !== 'quote';
+  if (singleLine && SINGLE_LINE_FORBIDDEN.test(value)) return badResult('bad-text');
   if ([...value].length > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
   if (!value.trim()) return badResult('empty');
   if (!value.isWellFormed() || value.includes('\0')) return badResult('bad-text');
@@ -323,4 +337,13 @@ export function storeHandIn(run: string, slot: number, result: NonNullable<Retur
   }
   if (existing.kind === 'given-up') return 'slot-closed';
   return existing.resultSha256 === resultSha256 ? 'accepted' : 'already-used';
+}
+
+export function readRunJson(run: string, name: string): unknown {
+  const { path, entry } = runFile(run, name);
+  return entry ? parseJson(readFileSync(path, 'utf8')) : undefined;
+}
+
+export function replaceRunJson(run: string, name: string, data: unknown): void {
+  writeAtomic(runFile(run, name).path, JSON.stringify(data) + '\n', { vaultPath: run, mode: PRIVATE_MODE });
 }

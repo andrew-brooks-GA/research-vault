@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
-import { checkHandInTicket, checkResult, isPlainObject, PRIVATE_MODE, RUN_FOLDER, storeHandIn } from './research-run.ts';
-import type { TicketOptions } from './research-run.ts';
+import { checkHandInTicket, checkResult, isPlainObject, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
+import type { StepOptions } from './research-step.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 const LINE_BYTES_MAX = 1048576;
@@ -16,13 +16,18 @@ const TICKET_PROPERTIES = { ticket: { type: 'string' } };
 const TOOL_SCHEMAS = {
   hand_in: { properties: { ...TICKET_PROPERTIES, result: { type: 'object' } }, required: ['ticket', 'result'] },
   read_evidence: { properties: TICKET_PROPERTIES, required: ['ticket'] },
-  run_step: { properties: TICKET_PROPERTIES, required: ['ticket'] },
+  run_step: {
+    properties: { ...TICKET_PROPERTIES, giveUp: {
+      type: 'array', minItems: 0, maxItems: SLOTS_MAX, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: SLOTS_MAX },
+    } },
+    required: ['ticket'],
+  },
 };
 const TOOLS = Object.entries(TOOL_SCHEMAS).map(([name, schema]) => ({
   name, inputSchema: { type: 'object', ...schema, additionalProperties: false },
 }));
 
-type DeskOptions = TicketOptions & { onLogError?: () => void };
+type DeskOptions = StepOptions & { onLogError?: () => void };
 type ToolResult = { content: [{ type: 'text'; text: string }]; isError?: true };
 
 function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
@@ -33,12 +38,18 @@ function refused(reason: string): ToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
 
-function callTool(name: unknown, args: unknown, options: DeskOptions): ToolResult {
+async function callTool(name: unknown, args: unknown, options: DeskOptions): Promise<ToolResult> {
   if (!isTool(name)) return refused('unknown-tool');
   if (!isRecord(args) || !Object.hasOwn(args, 'ticket') || typeof args.ticket !== 'string'
       || Object.keys(args).some(key => !Object.hasOwn(TOOL_SCHEMAS[name].properties, key))
       || (name === 'hand_in' && (!Object.hasOwn(args, 'result') || !isPlainObject(args.result)))) return refused('bad-arguments');
-  if (name !== 'hand_in') return refused('not-available');
+  if (name === 'read_evidence') return refused('not-available');
+  if (name === 'run_step') {
+    const { runResearchStep } = await import('./research-step.ts');
+    const answer = await runResearchStep(args.ticket, args.giveUp, options);
+    if ('refusal' in answer) return refused(answer.refusal);
+    return { content: [{ type: 'text', text: JSON.stringify(answer) }] };
+  }
   const ticket = checkHandInTicket(args.ticket, options);
   if (ticket.reason !== undefined) return refused(ticket.reason);
   const checked = checkResult(args.result);
@@ -68,7 +79,7 @@ function logCall(path: string, tool: string, acceptedCall: boolean): void {
   }
 }
 
-function answerDeskMessage<Result>(message: unknown, options: DeskOptions, encode: (answer: unknown) => Result): Result | undefined {
+async function answerDeskMessage<Result>(message: unknown, options: DeskOptions, encode: (answer: unknown) => Result): Promise<Result | undefined> {
   let id: string | number | undefined;
   try {
     if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return;
@@ -86,7 +97,7 @@ function answerDeskMessage<Result>(message: unknown, options: DeskOptions, encod
         let acceptedCall = false;
         try {
           if (logPath && typeof params.name === 'string') tool = [...params.name].slice(0, LOG_NAME_LENGTH_MAX).join('');
-          const call = callTool(params.name, params.arguments, options);
+          const call = await callTool(params.name, params.arguments, options);
           const answer = encode({ jsonrpc: '2.0', id, result: call });
           acceptedCall = !call.isError;
           return answer;

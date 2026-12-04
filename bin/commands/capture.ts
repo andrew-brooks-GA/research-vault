@@ -11,7 +11,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
-import { prepareEntry } from '../lib/capture-entry.ts';
+import { captureEntry, prepareEntry } from '../lib/capture-entry.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { fillSource } from '../lib/fill.ts';
@@ -25,9 +25,7 @@ import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
 type CaptureOptions = Parameters<typeof prepareEntry>[1];
-type CaptureContext = NonNullable<Parameters<typeof prepareEntry>[2]>;
 type Prepared = Extract<ReturnType<typeof prepareEntry>, { dedup: null }>;
-type CaptureResult = Pick<Prepared, 'id' | 'path' | 'dedup'> | Extract<ReturnType<typeof prepareEntry>, { dedup: object }>;
 type BatchOptions = {
   ackDataEgress?: unknown;
   continue?: unknown;
@@ -53,25 +51,6 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DISPLAY_LINE_MAX = 4096;
 
 const errorMessage = (error: unknown) => isRecord(error) ? error.message : undefined;
-
-export function captureEntry(vaultPath: VaultRoot, opts: CaptureOptions, context: CaptureContext = {}): CaptureResult {
-  const prep = prepareEntry(vaultPath, opts, context);
-  if (prep.dedup) return { dedup: prep.dedup };
-  const folder = join(vaultPath, prep.folder);
-  assertInsideVault(vaultPath, folder);
-  mkdirSync(folder, { recursive: true });
-  try {
-    writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
-  } catch (error) {
-    if (errorCode(error) !== 'EEXIST') throw error;
-    // Reuse the ordinary duplicate/id-taken classification after losing publication.
-    const raced = prepareEntry(vaultPath, { ...opts, now: prep.data.created }, context);
-    if (raced.dedup) return { dedup: raced.dedup };
-    throw error;
-  }
-  writeManifest(vaultPath, buildManifest(vaultPath, context.now));
-  return { id: prep.id, path: prep.path, dedup: null };
-}
 
 const csv = (field: unknown) => Array.isArray(field) ? field.join(',') : field;
 

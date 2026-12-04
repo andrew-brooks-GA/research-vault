@@ -15,6 +15,7 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
+import { captureOperationsFolder, takeWriterLock } from './writer-lock.ts';
 import { JSON_INDENT } from './units.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
@@ -212,7 +213,7 @@ function planItem<Item>(items: readonly Item[], index: number): Item {
 
 export function captureOperation(vaultPath: VaultRoot, planPath: string, key: unknown, opts: OperationOptions = {}): OperationOutput {
   const clock = new Date();
-  let vault: string = '', receipt: Receipt | undefined, lock: string | undefined, owned = false, recoveryStateCreated = false;
+  let vault: string = '', receipt: Receipt | undefined, release: (() => void) | undefined, recoveryStateCreated = false;
   const errors: Fault[] = [], event = opts.event || (() => {});
   const output = (extra: OutputExtra = {}): OperationOutput => ({ created: (receipt?.results || []).filter((createdCandidate: ReceiptRow) => createdCandidate.state === 'created').map((createdRow: ReceiptRow) => ({ index: createdRow.index, id: createdRow.id, path: join(vault, createdRow.path) })), skipped: (receipt?.results || []).filter((reuseCandidate: ReceiptRow) => reuseCandidate.state === 'reused').map((reusedRow: ReceiptRow) => ({ index: reusedRow.index, id: reusedRow.id, reason: reusedRow.reason })), errors, recoveryStateCreated, ...(receipt ? { operation: receipt } : {}), ...extra });
   try {
@@ -221,7 +222,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     planPath = resolve(planPath);
     const loaded = loadPlan(planPath, opts);
     const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
-    const dir = join(vault, '.capture-operations');
+    const dir = captureOperationsFolder(vault);
     const receiptPath = join(dir, `${key}.json`);
     const save = (receipt: Receipt): void => { event('receipt', receipt); atomicJson(vault, receiptPath, receipt); recoveryStateCreated = true; };
     try { assertInsideVault(vault, receiptPath); }
@@ -236,25 +237,17 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
       if (receipt.phase === 'complete') return output({ replay: true, historical: true });
     }
     event('before-lock', { key });
-    try {
-      assertInsideVault(vault, dir);
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const acquired = takeWriterLock(vault, key, clock);
+    const { lock } = acquired;
+    if (acquired.stage === 'mkdir') {
+      // Issue 72 item 3: a lock with no owner.json names no process.
+      const how = acquired.ownerless ? 'it holds no owner.json, so it names no process: confirm that no --operation-id capture is running' : 'inspect owner.json and confirm the original process is gone';
+      errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: `exclusive writer lock unavailable: ${lock}; ${how} before explicitly removing this lock` }); return output();
     }
-    catch (directoryError) { errors.push(fault('RECEIPT_IO', 'prepared', directoryError)); return output(); }
-    lock = join(dir, 'writer.lock');
-    try { assertInsideVault(vault, lock); }
-    catch (lockPathError) { errors.push(fault('RECEIPT_IO', 'lock', lockPathError)); return output(); }
-    try {
-      fs.mkdirSync(lock, { mode: 0o700 }); owned = true;
-    } catch (lockError) {
-      // Issue 72 item 3: a lock with no owner.json names no process. A writer that has just made it, one of an older
-      // version or a person may have left it.
-      const how = errorCode(lockError) === 'EEXIST' && !fs.existsSync(join(lock, 'owner.json')) ? 'it holds no owner.json, so it names no process: confirm that no --operation-id capture is running' : 'inspect owner.json and confirm the original process is gone';
-      errors.push({ ...fault('LOCK_BUSY', 'lock', lockError), retryable: false, error: `exclusive writer lock unavailable: ${lock}; ${how} before explicitly removing this lock` }); return output();
+    if (acquired.stage !== undefined) {
+      errors.push(fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error)); return output();
     }
-    // The lock is ours from here; without its owner diagnostic we give it back rather than hold it unnamed.
-    try { atomicJson(vault, join(lock, 'owner.json'), { operationId: key, pid: process.pid, vault, started: clock.toISOString() }); }
-    catch (ownerWriteError) { errors.push(fault('RECEIPT_IO', 'lock', ownerWriteError)); return output(); }
+    release = acquired.release;
     // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
     // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
     for (const entryFolder of ENTRY_FOLDERS) {
@@ -370,10 +363,5 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     try { save(receipt); } catch (receiptWriteError) { receipt.phase = 'needs-repair'; errors.push(fault('RECEIPT_IO', 'finalization', receiptWriteError)); }
     return output();
   } catch (operationError) { for (const operationFailure of failuresOf(operationError)) errors.push(fault(receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(operationFailure), operationFailure)); return output(); }
-  finally {
-    if (owned && lock !== undefined) {
-      try { unlinkInside(vault, join(lock, 'owner.json')); } catch {}
-      try { assertInsideVault(vault, lock); fs.rmdirSync(lock); } catch {}
-    }
-  }
+  finally { release?.(); }
 }

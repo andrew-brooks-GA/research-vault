@@ -50,7 +50,16 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
   if (!load) { process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`); process.exit(EXIT_FAIL); }
   // R-23: an unknown option, or an option with no value, exits 2 before the command runs, unless it asks for help.
   let args;
-  try { args = parseArgs(argv, at); } catch (err) { process.stderr.write(`research-vault ${cmd}: ${caughtMessage(err)}\n`); process.exit(EXIT_ERROR); }
+  try { args = parseArgs(argv, at); }
+  catch (err) {
+    if (err instanceof Error && err.cause === 'research-step') {
+      process.stdout.write('refused: bad-arguments\n');
+      process.exitCode = EXIT_ERROR;
+      return;
+    }
+    process.stderr.write(`research-vault ${cmd}: ${caughtMessage(err)}\n`);
+    process.exit(EXIT_ERROR);
+  }
   // Issue 72 item 9: --help or -h after a command prints that command's row of the docs/REFERENCE.md command table,
   // without its evidence comment, and runs nothing.
   if (wantsHelp(args)) {
