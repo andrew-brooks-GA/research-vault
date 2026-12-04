@@ -99,7 +99,7 @@ test('lint --check stays clean when entry frontmatter together exceeds the heap 
   timeout: TIMEOUT,
   skip: Number(process.versions.node.split('.')[0]) < 26
     ? 'on Node below 26 lint --check runs out of a 64 MiB heap on this vault with the code before this change too'
-    : false,
+    : process.env.NODE_V8_COVERAGE !== undefined ? 'skipped when NODE_V8_COVERAGE is set' : false,
 }, (t) => {
   const vault = realpathSync(tmpVault('rv-lint-frontmatter-heap-'));
   t.after(() => rmSync(vault, { recursive: true, force: true }));
