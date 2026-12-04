@@ -12,7 +12,9 @@ import { request } from 'node:http';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { createServer, labStepsHtml, readmeDraft } from '../bin/lib/teach.ts';
+import { labStepsHtml } from '../bin/lib/teach.ts';
+import { readmeDraft } from '../bin/lib/teach-pages.ts';
+import { createServer } from '../bin/lib/teach-server.ts';
 import { readLabs, labPin, lessonLab, lineRedactor, secretHits, isLabText } from '../bin/lib/labs.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -631,7 +633,7 @@ function functionBody(source, name) {
 // Guard the serve-path process boundary and checked launch sites: exercising a finite set of
 // requests cannot establish that no other branch imports or starts a process, or bypasses a check.
 test('source scan: serve-path process imports, call sites and launch options stay confined', () => {
-  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/task-requirements.ts', 'bin/lib/terminal.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
+  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/task-requirements.ts', 'bin/lib/terminal.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/teach-pages.ts', 'bin/lib/teach-export.ts', 'bin/lib/teach-server.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));
@@ -1262,7 +1264,7 @@ test('secretHits skips a declared value under 8 characters, so it gives no start
 });
 
 // SECURITY.md, Lab runs, "Opening it" and check 4: t and the lab cookie are compared with timingSafeEqual once the
-// lengths match. A spy put on node:crypto's timingSafeEqual (syncBuiltinESMExports carries it to teach.ts's import)
+// lengths match. A spy put on node:crypto's timingSafeEqual (syncBuiltinESMExports carries it to teach-server.ts's import)
 // sees each comparison: one per same-length value, none for another length, which is refused without throwing.
 // Each request has a time limit and the server is closed, connections and all, when the test ends, so a comparison
 // that throws fails the test without keeping the file's process alive.

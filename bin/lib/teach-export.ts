@@ -1,0 +1,303 @@
+// research-teach export: build and write a static copy of the workspace.
+
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { escapePathControls, isInside, isInsideWorkspaceFolder } from './containment.ts';
+import { expandFiles } from './files.ts';
+import type { buildManifest } from './manifest.ts';
+import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
+import { HTTP } from './http-status.ts';
+import { LESSON_ID_RE, extractCites, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
+import { readLabs, lessonLab, secretHits } from './labs.ts';
+import type { labRunner } from './labs.ts';
+import { readBrand, withBrand } from './brand.ts';
+import { screenName, screenText } from './screen.ts';
+import { escapeHtml, escapeRegExp } from './escape.ts';
+import { EXIT_FAIL } from './exit-codes.ts';
+import { workspaceKey } from './teach.ts';
+import { WORKSPACE_TEXT_MAX, readLessonIndex, linkable, FENCE_RE, readmeText, withDividers, dividerHtml, indexHtml } from './teach-pages.ts';
+import type { Brand, DividedIndex, Labs, LessonIndex } from './teach-pages.ts';
+
+// Positions in the imported README_SECTIONS tuple.
+const README_HOW_TO_TAKE_INDEX = 2;
+
+type ExportPageOptions = { key: string; index: DividedIndex; brand?: Brand | undefined; year?: number | undefined };
+type SourceEntry = Pick<ReturnType<typeof buildManifest>['entries'][number], 'id' | 'title' | 'summary' | 'source_url'>;
+export type RunnerOptions = Parameters<typeof labRunner>[1];
+export type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
+type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
+type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } | { code: 0; lines: string[]; files: Map<string, ServedBody> };
+
+// Spec 48: `teach export`, a static copy of the workspace that works from file://. An exported page is the
+// served page (serveFile, indexHtml) passed through exportPage; everything is built in memory and checked before
+// the command writes a byte.
+const PLUGIN_ASSETS = fileURLToPath(new URL('../../skills/research-teach/assets/', import.meta.url));
+// D7: what an exported page says in place of FOLLOWUP and CONNECT_LEAD, and the README's How to take it body.
+export const EXPORT_TEXT: { followup: string; connect: string; howToTake: string } = {
+  followup: 'You can ask your instructor follow-up questions.',
+  connect: 'Write your answer down, or send it to your instructor, in a few sentences:',
+  howToTake: 'Open the lessons below in order. Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.',
+};
+export const MENTION_RE: RegExp = /\bin (?:the|your) terminal\b|\bteach serve\b|\bClaude Code\b/i;
+
+// D2: the quiz.js tag made a deferred classic script, on a lesson the bar built here (D3), data-export and
+// data-lesson on <body>, D7's two sentences replaced (not on sources.html), then every root-absolute href and src
+// (one /, not //host) made relative to `path`, the page's path under --out: / is index.html, /progress progress.html.
+// Spec 50 D4: first of all, the workspace's brand (readBrand's, null for none) with the year `year`.
+export function exportPage(html: string, path: string, { key, index, brand = null, year }: ExportPageOptions): string {
+  const name = /^lessons\/([^/]+)\.html$/.exec(path)?.[1];
+  const id = name && LESSON_ID_RE.test(name) ? name : null;
+  let out = withBrand(html, brand, { position: brand && lessonPosition(index, `/${path}`), year }).replace(/<script\b[^>]*quiz\.js[^>]*>/gi, (tag) => {
+    const classicTag = tag.replace(/\s+type\s*=\s*(["'])module\1/i, '');
+    return /\sdefer\b/i.test(classicTag) ? classicTag : classicTag.replace(/^<script\b/i, '<script defer');
+  });
+  if (/<script[^>]*quiz\.js/i.test(out)) out = out.replace(/<body\b[^>]*>/i, (bodyTag) => bodyTag + navHtml(index, id));
+  out = out.replace(/<body\b([^>]*)>/i, (_: string, attrs: string) =>
+    `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
+  if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
+  const up = '../'.repeat(path.split('/').length - 1);
+  return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (_m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
+    const quote = dq === undefined ? "'" : '"';
+    const href = dq ?? sq;
+    const [, targetPath, tail] = href === undefined ? [] : /^([^?#]*)(.*)$/s.exec(href) ?? [];
+    if (targetPath === undefined || tail === undefined) throw new Error('exportPage: expected a root-relative path and suffix');
+    return `${attr}${quote}${up}${targetPath === '' ? 'index.html' : targetPath === 'progress' ? 'progress.html' : targetPath}${tail}${quote}`;
+  });
+}
+
+// Spec 50 D3: [n, m] for the lesson served at `path`, its place among the index's lessons and their count, else null.
+export const lessonPosition = (index: Pick<LessonIndex, 'lessons'>, path: string): [number, number] | null => {
+  const i = index.lessons.findIndex((lesson) => lesson.path === path);
+  return i === -1 ? null : [i + 1, index.lessons.length];
+};
+
+// D1: progress.html of an exported copy. quiz.js fills the progress section from this browser's storage, and
+// exportPage adds the bar, as on any page that loads quiz.js.
+export function localProgressHtml(): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"><script defer src="/assets/quiz.js"></script></head>
+<body><h1>Progress</h1>
+<section data-block="progress"></section>
+</body></html>
+`;
+}
+
+// D5: one <li id> per cited entry, in id order: its title (linked only to an http: or https: source_url), the
+// date its id begins with and its summary, all escaped.
+function sourcesHtml(ids: readonly string[], byId: ReadonlyMap<string, SourceEntry>) {
+  const li = (id: string) => {
+    const entry = byId.get(id);
+    if (!entry) throw new Error('sourcesHtml: expected a cited entry');
+    const url = typeof entry.source_url === 'string' ? entry.source_url : '';
+    const title = escapeHtml(String(entry.title ?? id));
+    const date = /^\d{4}-\d{2}-\d{2}/.exec(id)?.[0];
+    return `<li id="${escapeHtml(id)}">${/^https?:/i.test(url) && linkable(url) ? `<a href="${escapeHtml(url)}">${title}</a>` : title}` +
+      `${date ? ` <small>${date}</small>` : ''}${entry.summary ? `: ${escapeHtml(String(entry.summary))}` : ''}</li>`;
+  };
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sources</title><link rel="stylesheet" href="/assets/lesson.css"></head>
+<body>${navHtml()}<h1>Sources</h1>
+<ul class="sources">${ids.map(li).join('')}</ul>
+</body></html>
+`;
+}
+
+// D7: the body of the README's "## How to take it" section (to the next # or ## heading outside a fence) replaced.
+function exportReadme(text: string) {
+  const lines = text.split(/\r?\n/);
+  let start = -1, end = lines.length, fence = false;
+  for (let i = 0, line; (line = lines[i]) !== undefined; i++) {
+    if (FENCE_RE.test(line)) fence = !fence;
+    if (fence || !/^#{1,2}\s/.test(line)) continue;
+    if (start !== -1) { end = i; break; }
+    if (/^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.toLowerCase() === README_SECTIONS[README_HOW_TO_TAKE_INDEX].toLowerCase()) start = i;
+  }
+  return start === -1 ? text : [...lines.slice(0, start + 1), '', EXPORT_TEXT.howToTake, '', ...lines.slice(end)].join('\n');
+}
+
+// Only descend into contained directories. A nested link is listed for serveFile to check as a file.
+function walk(ws: string, root: string, rel: string, refused: string[]): string[] {
+  const path = join(ws, rel);
+  if (!isInsideWorkspaceFolder(ws, root, path)) { refused.push(rel); return []; }
+  let ents;
+  try { ents = readdirSync(path, { withFileTypes: true }); } catch { return []; }
+  return ents.sort((left, right) => (left.name < right.name ? -1 : 1)).flatMap((entry) => {
+    if (entry.name.startsWith('.')) return [];
+    const child = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) return walk(ws, root, child, refused);
+    if (!isInside(root, join(ws, child))) { refused.push(child); return []; }
+    return [child];
+  });
+}
+const urlOf = (relativePath: string) => '/' + relativePath.split('/').map(encodeURIComponent).join('/');
+export function unservableLine(path: string): string {
+  return `unservable ${escapePathControls(JSON.stringify(path))}`;
+}
+
+function unservableExport(paths: readonly string[]): Extract<ExportResult, { code: typeof EXIT_FAIL }> {
+  return {
+    code: EXIT_FAIL,
+    lines: [...new Set(paths)].map(unservableLine),
+    error: 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written',
+  };
+}
+
+// A fixed sentence matched with any run of whitespace between its words, so a sentence wrapped in the source matches.
+const loose = (sentence: string) => new RegExp(escapeRegExp(sentence).replace(/ /g, '\\s+'), 'g');
+// D7: a page's rendered text: the sources block (vault titles, as on sources.html), <pre> and <code> removed, a
+// non-breaking space a space, every whitespace run one space (a source line break is a space), then a block-level
+// tag a line break and any other tag nothing (script text such as quiz JSON stays); then its sentences, cut at a
+// line break or after . ! ?, that name the terminal, teach serve or Claude Code. GLOSSARY.md is Markdown: a blank
+// line ends a paragraph, a single line break is a space.
+const BLOCK_TAG = /<\/?(?:p|div|section|article|aside|header|footer|main|nav|ul|ol|li|dl|dt|dd|h[1-6]|table|thead|tbody|tr|td|th|figure|figcaption|blockquote|script|style|title|head|body|br|hr)\b[^>]*>/gi;
+const NBSP = /&nbsp;|&#160;|&#x0*a0;/gi;
+// Only the last element whose data-block is sources, and only when it closes (matched by depth, as parseBlocks does);
+// an earlier one, or an unclosed one, is checked like any other text.
+function withoutSources(html: string) {
+  const sourcesTag = [...html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bdata-block\s*=\s*(["'])sources\2[^>]*>/gi)].at(-1);
+  if (!sourcesTag) return html;
+  const [match] = sourcesTag;
+  if (sourcesTag.index === undefined || match === undefined) throw new Error('withoutSources: expected a sources tag and its index');
+  const start = sourcesTag.index + match.length;
+  const re = new RegExp(`<(/?)${sourcesTag[1]}\\b[^>]*>`, 'gi');
+  re.lastIndex = start;
+  for (let depth = 1, tagMatch; (tagMatch = re.exec(html));) if ((depth += tagMatch[1] ? -1 : 1) === 0) return html.slice(0, start) + ' ' + html.slice(tagMatch.index);
+  return html;
+}
+const pageText = (html: string) => withoutSources(html).replace(/<pre\b[\s\S]*?<\/pre>/gi, '<br>').replace(/<code\b[\s\S]*?<\/code>/gi, ' ')
+  .replace(NBSP, ' ').replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<[^>]*>/g, '');
+const markdownText = (md: string) => md.replace(NBSP, ' ').split(/\n[ \t]*\n/).map((paragraph) => paragraph.replace(/\s+/g, ' ')).join('\n');
+const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((sentence) => sentence.trim()).filter((sentence) => MENTION_RE.test(sentence));
+
+// Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
+// teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
+const withCastText = (ws: string, pagePath: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (match: string, _q: string, src: string) => {
+  const target = imageTarget(ws, dirname(join(ws, pagePath)), src);
+  if (!target.ok) return match;
+  if (target.body === undefined) throw new Error('withCastText: expected the cast body');
+  return `${match} data-cast-text="${escapeHtml(target.body.toString('utf8'))}"`;
+});
+
+// The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
+// `entries` is the vault manifest's; nothing is written here.
+export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
+  const key = workspaceKey(ws);
+  const refused: string[] = [];
+  const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused));
+  for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
+    const file = join(ws, name);
+    try {
+      if (lstatSync(file, { throwIfNoEntry: false }) && !isInside(ws, file)) refused.push(name);
+    } catch { refused.push(name); }
+  }
+  if (refused.length) return unservableExport(refused);
+  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
+  const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
+  const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
+  for (const filePath of found) {
+    // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
+    if (['assets/quiz.js', 'assets/reading.html'].includes(filePath.toLowerCase())) continue;
+    if (!/\.html?$/i.test(filePath)) raw.push(filePath);
+    else if (!gated.has(join(ws, filePath))) notGated.push(filePath);
+    else (hasVerdict(join(ws, filePath), vaultPath, ws) ? pages : ungated).push(filePath);
+  }
+  let readme = readmeText(ws);
+  if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
+  if (skipUngated && ungated.includes('README.md')) readme = null;
+  if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md')); // checked too, so one run lists every refusal
+  const kept = new Set(pages);
+  const full = readLessonIndex(ws, (pagePath) => {
+    try { return readFileSync(join(ws, pagePath), 'utf8'); } catch { refused.push(pagePath); return undefined; }
+  });
+  const index = { ...full, lessons: full.lessons.filter((lesson) => kept.has(lesson.path.slice(1))), reference: full.reference.filter((document) => kept.has(document.path.slice(1))) };
+  const { brand, problems: brandProblems } = readBrand(ws);
+  const ctx = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };
+  const titles = Object.fromEntries(entries.map((entry) => [entry.id, entry.title ?? entry.id]));
+  const sourceHref = (id: string) => `/sources.html#${encodeURIComponent(id)}`;
+  const files = new Map<string, ServedBody>();
+  for (const pagePath of pages) {
+    const { body } = serveFile(ws, urlOf(pagePath), { titles, sourceHref });
+    if (body === undefined) refused.push(pagePath);
+    else files.set(pagePath, exportPage(withCastText(ws, pagePath, body.toString('utf8')), pagePath, ctx));
+  }
+  files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme: readme === null ? null : exportReadme(readme) }), 'index.html', ctx));
+  // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
+  for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
+  files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));
+  files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', ctx));
+  files.set('assets/quiz.js', readFileSync(join(PLUGIN_ASSETS, 'quiz.js'), 'utf8').replace(/^export /gm, ''));
+  for (const rawPath of raw) {
+    const { body } = serveFile(ws, urlOf(rawPath));
+    if (body === undefined) refused.push(rawPath);
+    else files.set(rawPath, body);
+  }
+  if (![...files.keys()].some((exportPath) => exportPath.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
+  let glossaryBody;
+  if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok) {
+    glossaryBody = serveFile(ws, '/GLOSSARY.md').body;
+    if (glossaryBody === undefined) refused.push('GLOSSARY.md');
+    else files.set('GLOSSARY.md', glossaryBody);
+  }
+  if (refused.length) return unservableExport(refused);
+
+  const byId = new Map<string, SourceEntry>(entries.map((entry) => [entry.id, entry]));
+  const html = [...files].filter(([exportPath]) => /\.html?$/i.test(exportPath)).map(([pagePath, body]): [string, string] => {
+    if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
+    return [pagePath, body];
+  });
+  const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) => `unknown-source ${screenName(pagePath)}: ${screenText(id)}`));
+  const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
+  files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
+  const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
+  const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary].flatMap(([scannedPath, prose]) => mentions(prose).map((sentence) => `mention ${screenName(scannedPath)}: ${screenText(sentence, WORKSPACE_TEXT_MAX)}`));
+  // Two paths that differ only by case would be one file on a case-insensitive disk.
+  const byCase = new Map<string, string>();
+  const collide = [...files.keys()].flatMap((exportPath) => {
+    const caseKey = exportPath.toLowerCase();
+    const first = byCase.get(caseKey);
+    if (first !== undefined) return [`case-collision ${screenName(first)}: ${screenName(exportPath)}`];
+    byCase.set(caseKey, exportPath);
+    return [];
+  });
+  // Spec 49 D8: a lab page needs a valid manifest, and no file of the copy may hold a declared env value.
+  let manifest: Labs | null = null;
+  try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
+  const lab = manifest === null
+    ? (html.some(([pagePath, pageHtml]) => pagePath.startsWith('lessons/') && lessonLab(pageHtml)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
+    : secretHits([...files], manifest, env).map(([filePath, name]) => `secret ${screenName(filePath)}: ${name}`);
+  const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${screenName(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(ungatedPath)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
+  const error = !skipUngated && ungated.length
+    ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
+  if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+  for (const id of ids) {
+    const entry = byId.get(id);
+    if (!entry) throw new Error('exportWorkspace: expected a cited entry');
+    const url = entry.source_url;
+    lines.push(`source ${screenText(id)} ${typeof url === 'string' && url ? screenText(url, WORKSPACE_TEXT_MAX) : '-'}`);
+  }
+  return { code: 0, lines, files };
+}
+
+// Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.
+// When a write fails, what this run created is removed (`dir` itself when it was absent) and the error rethrown.
+export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>): void {
+  const existed = lstatSync(dir, { throwIfNoEntry: false }) !== undefined; // a dangling link exists: never removed
+  const made = [];
+  try {
+    mkdirSync(dir, { recursive: true });
+    for (const [filePath, body] of files) {
+      const dest = join(dir, filePath);
+      if (!isInside(dir, dest)) throw new Error(`${filePath} would be written outside ${dir}`);
+      const sub = mkdirSync(dirname(dest), { recursive: true });
+      if (sub) made.push(sub);
+      writeFileSync(dest, body, { flag: 'wx' });
+      made.push(dest);
+    }
+  } catch (caught) {
+    for (const createdPath of existed ? made.reverse() : [dir]) rmSync(createdPath, { recursive: true, force: true });
+    throw caught;
+  }
+}

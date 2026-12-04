@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - **Changed (R-55):** in one run the session-start hook and the pre-web hook read each entry file of the vault once (it was three times and twice), the post-edit hook for an edited vault entry three times (it was six: the fix, the lint after it and the manifest each read fresh data), and `lint --check` twice (it was four times). No output, exit status or written file changes for a vault whose files can be read. `teach lint`, the gate, `check` and the stop hook are as they were.
+- **Internal (R-05):** `bin/lib/teach.ts` is split. It keeps the workspace store (records, attempts, the index, progress); the pages moved to `bin/lib/teach-pages.ts`, the export to `bin/lib/teach-export.ts` and the server to `bin/lib/teach-server.ts`. No statement's text changed, but for `export` on sixteen declarations that the other files use. A file that imports only the store (the lesson lint, the task module, the session-start hook) loads fewer modules, and so no longer reads the files that those modules read when they load. With the plugin's files whole, no command's or hook's output or exit status changes, but for the file names in the stack of an uncaught error. `bin/lib/lesson.ts` is not split: it is the lint.
 
 ## [0.15.0] - 2026-12-03
 

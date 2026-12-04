@@ -10,10 +10,11 @@ import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import {
   ATTEMPT_ID_RE, LESSON_ID_RE, RECORD_ID_RE, STORED_DERIVED,
   validateEntry, nextRecordId, attemptId, writeRecord, supersedeRecord, readQuiz,
-  writeAttempt, teachIndex, fixRecordFrontmatter, lessonIndex, indexHtml, missionPrefs, taskSummary,
+  writeAttempt, teachIndex, fixRecordFrontmatter, missionPrefs, taskSummary,
   progress,
 } from '../bin/lib/teach.ts';
 import { footnoteCitations } from '../bin/lib/teach.ts';
+import { lessonIndex, indexHtml } from '../bin/lib/teach-pages.ts';
 
 // Copied from bin/lib/citations.ts (not exported there): the vault citation id pattern.
 const CITATION_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/;

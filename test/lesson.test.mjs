@@ -9,7 +9,8 @@ import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv } from './helpers.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { checkCitations } from '../bin/commands/check.ts';
-import { exportPage, lessonIndex } from '../bin/lib/teach.ts';
+import { lessonIndex } from '../bin/lib/teach-pages.ts';
+import { exportPage } from '../bin/lib/teach-export.ts';
 import {
   lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
   lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,

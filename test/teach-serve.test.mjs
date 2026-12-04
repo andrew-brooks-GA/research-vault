@@ -10,9 +10,11 @@ import { connect } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fixtureVault, testEnv } from './helpers.mjs';
-import { createServer, importAttempts, ATTEMPT_BODY_MAX } from '../bin/lib/teach.ts';
+import { importAttempts, ATTEMPT_BODY_MAX } from '../bin/lib/teach.ts';
+import { createServer } from '../bin/lib/teach-server.ts';
 import { resultsFile } from '../skills/research-teach/assets/quiz.js';
-import { footnoteCitations, markdownHtml } from '../bin/lib/teach.ts';
+import { footnoteCitations } from '../bin/lib/teach.ts';
+import { markdownHtml } from '../bin/lib/teach-pages.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
 import { workspaceBrief } from '../hooks/session-start.ts';
-import { footnoteCitations, progress, progressHtml, progressText, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
+import { footnoteCitations, progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
+import { progressHtml, progressText } from '../bin/lib/teach-pages.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');

@@ -12,7 +12,8 @@ import { run as runTeach } from '../bin/commands/teach.ts';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { cancelRun, endRun, ENDING_FILE, readRun, RUN_FILE, startRun } from '../bin/lib/task.ts';
-import { createServer, fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
+import { fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
+import { createServer } from '../bin/lib/teach-server.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { testEnv } from './helpers.mjs';
 

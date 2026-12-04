@@ -17,8 +17,12 @@ import { sha256Hex } from '../bin/lib/hash.ts';
 import { imageTarget } from '../bin/lib/lesson.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
-import * as teach from '../bin/lib/teach.ts';
+import * as store from '../bin/lib/teach.ts';
+import * as pages from '../bin/lib/teach-pages.ts';
+import * as exported from '../bin/lib/teach-export.ts';
+import * as server from '../bin/lib/teach-server.ts';
 
+const teach = { ...store, ...pages, ...exported, ...server };
 const { createServer, serveFile } = teach;
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { request } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
-import { createServer } from '../bin/lib/teach.ts';
+import { createServer } from '../bin/lib/teach-server.ts';
 import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
 import { inputQueue, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
