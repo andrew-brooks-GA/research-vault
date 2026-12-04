@@ -449,9 +449,10 @@ const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
 // Body text after the first `# ` title line, trimmed.
 export function bodyText(body: string): string {
-  const lines = body.split('\n');
-  const i = lines.findIndex((line: string) => line.startsWith('# '));
-  return lines.slice(i + 1).join('\n').trim();
+  const title = /(?:^|\n)# /.exec(body);
+  if (!title) return body.trim();
+  const end = body.indexOf('\n', title.index + title[0].length);
+  return end < 0 ? '' : body.slice(end + 1).trim();
 }
 
 // A Markdown draft's citations inside the `changed` units' line ranges. A changed row with none takes

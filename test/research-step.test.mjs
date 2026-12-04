@@ -493,6 +493,51 @@ test('quote evidence distinguishes a stored match, a live match and no match', a
   ]);
 });
 
+// The stored evidence keeps the first 50 matching line numbers.
+test('the sources step saves the first 50 quote lines and counts all 60 occurrences', async t => {
+  const fx = fixture(t);
+  oldEntry(fx, ADDRESS, '# Old reference\n' + (QUOTE + '\n').repeat(60));
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  assert.equal((await step(fx, transport(), { monotonicNow: () => 0 })).status, 'complete');
+  const [quote] = readJson(fx, 'quotes-0.json');
+  assert.equal(quote.occurrences, 60);
+  assert.deepEqual(quote.lines, Array.from({ length: 50 }, (_, i) => i + 2));
+});
+
+test('judge evidence gives blocked for a live quote check that redirects to a blocklisted address', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  oldEntry(fx, ADDRESS, `# Old reference\n${PADDING}\n`);
+  const pattern = 'https://docs.example.org/private-pattern-marker';
+  const reason = 'private-blocklist-reason-marker';
+  mkdirSync(join(fx.vault, 'meta'), { recursive: true });
+  writeFileSync(join(fx.vault, 'meta/source-blocklist.json'), JSON.stringify([{ scope: 'url', pattern, reason }]));
+  const fake = transport(() => ({ location: pattern }));
+  await handIn(fx, [page({ claims: [claim(MISSING)] })]);
+  assert.equal((await step(fx, fake, { monotonicNow: () => 0 })).status, 'complete');
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.equal(readJson(fx, 'quotes-0.json')[0].reason,
+    'not on one line or over adjacent lines of the stored text; blocked source: ' + pattern);
+  const reply = await call(fx, 'read_evidence', { ticket: fx.tickets.judge, view: 'page', page: 0 });
+  const text = reply.content[0].text;
+  assert.ok(!text.includes(pattern) && !text.includes(reason));
+  assert.equal(JSON.parse(text).claims[0].reason, 'blocked');
+});
+
+test('judge evidence gives page-unreachable for a live quote check refused by the address guard', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  oldEntry(fx, ADDRESS, `# Old reference\n${PADDING}\n`);
+  const address = '10.73.149.62';
+  const fake = { ...transport(), lookup: async () => [{ address, family: 4 }] };
+  await handIn(fx, [page({ claims: [claim(MISSING)] })]);
+  assert.equal((await step(fx, fake, { monotonicNow: () => 0 })).status, 'complete');
+  assert.deepEqual(fake.asked, []);
+  assert.ok(readJson(fx, 'quotes-0.json')[0].reason.includes('page unreachable: refused private/non-public address ' + address));
+  const reply = await call(fx, 'read_evidence', { ticket: fx.tickets.judge, view: 'page', page: 0 });
+  const text = reply.content[0].text;
+  assert.ok(!text.includes(address));
+  assert.equal(JSON.parse(text).claims[0].reason, 'page-unreachable');
+});
+
 for (const point of ['after-capture-write', 'after-fill-write', 'after-quotes-write']) {
   test(`resuming a stop at ${point} gives the same entries, evidence and page rows`, async t => {
     const fx = fixture(t, { storeText: true });
@@ -515,6 +560,21 @@ for (const point of ['after-capture-write', 'after-fill-write', 'after-quotes-wr
     assert.deepEqual(fake.asked, [ADDRESS]);
   });
 }
+
+test('resuming capture with a subject version and no subject name adopts the single source', async t => {
+  const fx = fixture(t);
+  const { subjectName, ...withoutName } = page();
+  await handIn(fx, [withoutName]);
+  const stop = new Error('test interruption');
+  const fake = transport();
+  const clock = { monotonicNow: () => 0 };
+  await assert.rejects(step(fx, fake, { ...clock, event: point => {
+    if (point === 'after-capture-write') throw stop;
+  } }), error => error === stop);
+  const resumed = await step(fx, fake, clock);
+  assert.deepEqual(resumed.pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
+  assert.deepEqual(entries(fx), [CAPTURED_ID + '.md']);
+});
 
 test('a first step after UTC midnight uses the run creation day for the entry id and seed row', async t => {
   const fx = fixture(t, { now: new Date('2026-01-02T23:59:00Z') });
@@ -1030,6 +1090,16 @@ for (const [code, setup, extra] of [
   });
 }
 
+test('run_step returns the fixed internal error for a cut-short run.json without changing the vault', async t => {
+  const fx = fixture(t);
+  writeFileSync(join(fx.folder, 'run.json'), '{');
+  const before = snapshot(fx.vault, true);
+  const fake = transport();
+  assert.deepEqual(await callStep(fx, {}, { transport: fake }), { code: -32603, message: 'internal error' });
+  assert.deepEqual(snapshot(fx.vault, true), before);
+  assert.deepEqual(fake.asked, []);
+});
+
 test('an internal desk failure uses the fixed JSON-RPC error and hides the thrown text', async t => {
   const fx = fixture(t);
   await handIn(fx, [markerPage()]);
@@ -1418,6 +1488,14 @@ test('research step invalid flags print a fixed refusal without echoing argv', {
   const fx = fixture(t, { now: new Date() });
   const before = snapshot(fx.vault, true);
   assert.deepEqual(runCli(fx, fx.tickets.step, ['--' + MARKER]), { status: 2, stdout: 'refused: bad-arguments\n', stderr: '' });
+  assert.deepEqual(snapshot(fx.vault, true), before);
+});
+
+test('research step prints the fixed internal error for a cut-short run.json without changing the vault', { timeout: 10000 }, t => {
+  const fx = fixture(t, { now: new Date() });
+  writeFileSync(join(fx.folder, 'run.json'), '{');
+  const before = snapshot(fx.vault, true);
+  assert.deepEqual(runCli(fx, fx.tickets.step + '\n'), { status: 2, stdout: '', stderr: 'internal error\n' });
   assert.deepEqual(snapshot(fx.vault, true), before);
 });
 

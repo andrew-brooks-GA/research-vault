@@ -150,8 +150,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Desk tests pin the fixed internal error', "message: 'internal error'"],
   ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the research tests pin the fixed internal error', "message: 'internal error'"],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Desk tests pin the prefix of the unavailable-tool reply', 'refused: '],
-  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Desk tests pin the reason of the unavailable-tool reply', 'not-available'],
-  ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the tests pin tool refusals before ticket checking', /(?=[\s\S]*unknown-tool)(?=[\s\S]*bad-arguments)[\s\S]*not-available/],
+  ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the tests pin the unknown-tool refusal', 'unknown-tool'],
+  ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the tests pin the argument refusal before ticket checking', 'bad-arguments'],
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the Desk tests pin the run, slot and cancellation file names', 'run.json'],
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the research tests pin the run and slot names, lifetime, stored format and ticket and result refusals', 'run.json'],
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the tests pin slot file publication, replay and refusal behavior', /slot-[\s\S]*already-used/],
@@ -174,7 +174,7 @@ export const COUPLINGS: Coupling[] = [
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ['bin/lib/args.ts', 'test/research-run.test.mjs', 'the argv tests use the research-only slot flag to check command discovery', /\bslots\b/],
   ['bin/research-vault.ts', 'test/research-run.test.mjs', 'the removed desk command uses the general unknown-command diagnostic and the new usage', 'unknown command: '],
-  ['test/resolver-tripwire.mjs', 'test/research-run.test.mjs', 'the unavailable tools test leaves no resolver or path-access marker'],
+  ['test/resolver-tripwire.mjs', 'test/research-run.test.mjs', 'the malformed and empty ticket tests leave no resolver or path-access marker'],
   ['bin/commands/research.ts', 'test/host-install.test.mjs', 'the Codex payload ships the new command instead of the old desk command'],
   ['bin/lib/research-run.ts', 'test/host-install.test.mjs', 'the Codex payload ships the run library'],
   ['test/resolver-tripwire.mjs', 'test/desk.test.mjs', 'the at-rest test checks the tripwire filesystem marker', 'path-accessed'],
@@ -281,6 +281,69 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the missing-vault tests pin the step ticket refusals', 'no-ticket'],
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the missing-vault tests pin the step ticket refusals', 'bad-ticket'],
   ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the test pins refusal of a saved invalid slot', 'invalid research slot file'],
+  ...['docs/REFERENCE.md', 'test/research-run.test.mjs'].flatMap(endpoint =>
+    ['tickets.judge', 'ticketSha256'].map<Coupling>(literal =>
+      ['bin/lib/research-run.ts', endpoint, 'the judge ticket and its stored hash use these names', literal])),
+  ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'the fixture uses the run folder', '.research-tasks'],
+  ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'evidence checks the saved run record', 'run.json'],
+  ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'the judge record test pins its hash field', 'ticketSha256'],
+  ...['no-ticket', 'bad-ticket', 'wrong-tool', 'cancelled', 'expired'].map<Coupling>(literal =>
+    ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'evidence exercises the shared ticket refusal', literal]),
+  ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the log sink tests exercise a valid step ticket on the evidence tool', 'wrong-tool'],
+  ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
+    ['read_evidence', 'not-available', 'bad-arguments', 'internal error', 'refused: '].map<Coupling>(literal =>
+      ['bin/lib/desk.ts', endpoint, 'the Desk evidence tool or its fixed response', literal])),
+  ['bin/lib/desk.ts', 'test/research-evidence.test.mjs', 'the evidence tests enable the Desk log', 'RESEARCH_VAULT_DESK_LOG'],
+  ['bin/lib/desk.ts', 'test/research-evidence.test.mjs', 'the evidence fixture checks the accepted reader hand-in response', 'accepted: hand_in'],
+  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the evidence tool name', 'read_evidence'],
+  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the evidence view enum', "'list', 'page', 'text', 'search'"],
+  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the required evidence fields', "'ticket', 'view'"],
+  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Unicode log test pins refusal of the unknown tool', 'unknown-tool'],
+  ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
+    ['evidence-count.json', 'not-ready', 'call-limit', 'no-source', 'no-text', 'cut: true'].map<Coupling>(literal =>
+      ['bin/lib/research-evidence.ts', endpoint, 'the evidence limit, counter or refusal', literal])),
+  ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'evidence checks the requested page and view bounds', 'bad-arguments'],
+  ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'a source whose file access is denied has no readable text', 'EACCES'],
+  ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference describes the counter race', 'Overlapping calls can lose counts.'],
+  ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
+    ['300 evidence calls', '48000 UTF-8 bytes', '2000 code points per line', 'default 100 lines', '500 code points per line',
+      '50 hits', '1 to 200 lines', '1 to 8 single-line strings', '1 to 64 code points']
+      .map<Coupling>(literal => ['bin/lib/research-evidence.ts', endpoint, 'the evidence input, reply or call bounds', literal])),
+  ...['test/research-step.test.mjs', 'test/research-evidence.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/research-step.ts', endpoint, 'the stored quote evidence caps matching lines', 'first 50 matching line numbers']),
+  ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
+    ['page-<i>.json', 'quotes-<i>.json'].map<Coupling>(literal =>
+      ['bin/lib/research-step.ts', endpoint, 'the final page row or quote evidence uses this generated filename', literal])),
+  ...["'policy-refused'", "'captured'", "'reused'",
+    "'failed'", "'same-document'", "'filled'", "'kept'", "'not-stored'", 'after-capture-write'].map<Coupling>(literal =>
+    ['bin/lib/research-step.ts', 'test/research-evidence.test.mjs', 'evidence tests pin the final page row, quote file or interruption point', literal]),
+  ['bin/lib/quotes.ts', 'test/research-evidence.test.mjs', 'the evidence tests pin the quote location field', 'foundIn'],
+  ...['not on one line or over adjacent lines of the stored text', 'not on one line or over adjacent lines of the fetched page',
+    'a quote is one whole sentence of four words and twenty characters or more', 'blocked source: ', 'page unreachable: ',
+    'no fetchable source_url', 'source_url is not https', 'the page gave no text'].map<Coupling>(literal =>
+    ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'Desk maps the quote checker’s diagnostic prefix to a fixed reason', literal]),
+  ['bin/lib/research-step.ts', 'bin/lib/research-evidence.ts', 'Desk maps the step’s saved reason for missing stored text', 'source holds no stored text'],
+  ...["'not-found'", "'too-short'", "'no-stored-text'", "'page-unreachable'", "'blocked'", "'other'"].map<Coupling>(literal =>
+    ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference lists the fixed reasons for an unfound quote', literal]),
+  ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'the unknown saved quote reason maps to a fixed word', "'other'"],
+  ['bin/lib/fsutil.ts', 'bin/lib/research-evidence.ts', 'evidence uses the entry reader’s parse phase to detect all malformed entries', "'ENTRY_PARSE'"],
+  ['bin/lib/projectconfig.ts', 'test/research-evidence.test.mjs', 'the vault selection check observes the ancestor binding', '.research-vault.json'],
+  ...['config.json', 'trusted-bindings.json'].map<Coupling>(literal =>
+    ['bin/lib/trust.ts', 'test/research-evidence.test.mjs', 'the vault selection check observes the user configuration and binding trust record', literal]),
+  ...['schema/taxonomy.json', 'schema/frontmatter.schema.json'].map<Coupling>(literal =>
+    ['bin/lib/schema.ts', 'test/research-evidence.test.mjs', 'the evidence and vault selection check permit the bundled schemas', literal]),
+  ['bin/lib/fsutil.ts', 'test/research-evidence.test.mjs', 'the read allowlist permits the temporary counter file', '.rv-atomic-'],
+  ...['.capture-operations', 'writer.lock', 'owner.json'].map<Coupling>(literal =>
+    ['bin/lib/writer-lock.ts', 'test/research-evidence.test.mjs', 'the evidence tests hold the vault writer lock', literal]),
+  ['bin/lib/research-step.ts', 'test/research-evidence.test.mjs', 'the evidence test sets up a held lease', 'step-lease-'],
+  ['bin/lib/research-pages.ts', 'test/research-pages.test.mjs', 'the differential test preserves the original page normalization and same-document selection', 'page.maybeSameAs = '],
+  ['bin/lib/ssrfguard.ts', 'test/research-step.test.mjs', 'the evidence test pins the saved address refusal',
+    'refused private/non-public address '],
+  ...["'blocked'", "'page-unreachable'"].map<Coupling>(literal =>
+    ['bin/lib/research-evidence.ts', 'test/research-step.test.mjs', 'the live quote tests pin the fixed reasons for a block or fetch refusal', literal]),
+  ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'a live fetch failure after a stored miss uses this separator',
+    "STORED_MISS_SEPARATOR = '; '"],
+  ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'capture recovery uses the version only with a subject name', 'subjectName'],
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000', 'E007F'].map<Coupling>(literal =>
     ['bin/lib/hidden-characters.ts', 'docs/REFERENCE.md', 'the reference names the characters removed before storage', literal]),
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000'].map<Coupling>(literal =>

@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import type { EvidenceOptions } from './research-evidence.ts';
 import { checkHandInTicket, checkResult, isPlainObject, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -15,7 +16,12 @@ const INTERNAL_ERROR = -32603;
 const TICKET_PROPERTIES = { ticket: { type: 'string' } };
 const TOOL_SCHEMAS = {
   hand_in: { properties: { ...TICKET_PROPERTIES, result: { type: 'object' } }, required: ['ticket', 'result'] },
-  read_evidence: { properties: TICKET_PROPERTIES, required: ['ticket'] },
+  read_evidence: {
+    properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search'] },
+      page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
+      words: { type: 'array', items: { type: 'string' } } },
+    required: ['ticket', 'view'],
+  },
   run_step: {
     properties: { ...TICKET_PROPERTIES, giveUp: {
       type: 'array', minItems: 0, maxItems: SLOTS_MAX, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: SLOTS_MAX },
@@ -27,7 +33,7 @@ const TOOLS = Object.entries(TOOL_SCHEMAS).map(([name, schema]) => ({
   name, inputSchema: { type: 'object', ...schema, additionalProperties: false },
 }));
 
-type DeskOptions = StepOptions & { onLogError?: () => void };
+type DeskOptions = StepOptions & EvidenceOptions & { onLogError?: () => void };
 type ToolResult = { content: [{ type: 'text'; text: string }]; isError?: true };
 
 function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
@@ -43,7 +49,12 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   if (!isRecord(args) || !Object.hasOwn(args, 'ticket') || typeof args.ticket !== 'string'
       || Object.keys(args).some(key => !Object.hasOwn(TOOL_SCHEMAS[name].properties, key))
       || (name === 'hand_in' && (!Object.hasOwn(args, 'result') || !isPlainObject(args.result)))) return refused('bad-arguments');
-  if (name === 'read_evidence') return refused('not-available');
+  if (name === 'read_evidence') {
+    const { readEvidence } = await import('./research-evidence.ts');
+    const answer = readEvidence(args.ticket, args, options);
+    if (answer.refusal !== undefined) return refused(answer.refusal);
+    return { content: [{ type: 'text', text: answer.text }] };
+  }
   if (name === 'run_step') {
     const { runResearchStep } = await import('./research-step.ts');
     const answer = await runResearchStep(args.ticket, args.giveUp, options);
@@ -52,6 +63,7 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   }
   const ticket = checkHandInTicket(args.ticket, options);
   if (ticket.reason !== undefined) return refused(ticket.reason);
+  if (ticket.judge) return refused('not-available');
   const checked = checkResult(args.result);
   if (checked.reason !== undefined) return refused(checked.reason);
   const stored = storeHandIn(ticket.run, ticket.slot, checked.result);

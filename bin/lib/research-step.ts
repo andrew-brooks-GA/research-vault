@@ -58,9 +58,12 @@ const count = (input: unknown): input is number => typeof input === 'number' && 
 const sourceStatus = (input: unknown): input is Source['status'] => input === 'captured' || input === 'reused';
 const fillCode = (input: unknown): input is FillCode => typeof input === 'string' && Object.hasOwn(FILLS, input);
 const failureCode = (input: unknown): input is FailureCode => typeof input === 'string' && Object.hasOwn(FAILURES, input);
+// Final rows and quote evidence use page-<i>.json and quotes-<i>.json.
 const pageFile = (i: number) => `page-${i}.json`;
+export const quotesFile = (i: number) => `quotes-${i}.json`;
 const progressFile = (i: number) => `progress-${i}.json`;
 const FETCH_COUNT_FILE = 'fetch-count.json';
+export const QUOTE_LINES_MAX = 50; // first 50 matching line numbers
 
 function readPageRow(run: string, i: number): FinalRow | undefined {
   const row = readRunJson(run, pageFile(i));
@@ -97,7 +100,7 @@ function saveProgress(run: string, i: number, progress: Progress): void {
 }
 
 function publishPage(run: string, row: FinalRow, quotes?: Evidence[]): void {
-  if (quotes) replaceRunJson(run, `quotes-${row.i}.json`, quotes);
+  if (quotes) replaceRunJson(run, quotesFile(row.i), quotes);
   createRunFile(run, pageFile(row.i), row);
 }
 
@@ -416,7 +419,7 @@ async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string,
     if (!result) throw new Error('missing research quote result');
     if (!result.found) return { ...claim, found: false, reason: result.reason };
     const { found, foundIn, lines, occurrences, context } = result;
-    return { ...claim, found, foundIn, lines, occurrences, context };
+    return { ...claim, found, foundIn, lines: lines.slice(0, QUOTE_LINES_MAX), occurrences, context };
   });
 }
 
@@ -469,30 +472,50 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
   await checkPageQuotes(ctx, page, source, page.url);
 }
 
+export function readResearchSlots(run: string, record: Checked['record']) {
+  return record.slots.map((_, i) => readSlot(run, i + 1));
+}
+
+function pagesFor(slots: ReturnType<typeof readResearchSlots>) {
+  return researchPages(slots.flatMap(slot => slot?.result ? [slot.result] : []));
+}
+
+function rowsFor(run: string, pages: ResearchPage[]) {
+  return pages.map(({ i }) => readPageRow(run, i));
+}
+
+function finished(rows: (FinalRow | undefined)[]): rows is FinalRow[] {
+  return rows.every(row => row !== undefined);
+}
+
+export function readFinishedResearch(run: string, slots: ReturnType<typeof readResearchSlots>) {
+  if (slots.some(slot => !slot)) return;
+  const pages = pagesFor(slots);
+  const rows = rowsFor(run, pages);
+  return { pages, rows, finishedRows: finished(rows) ? rows : undefined };
+}
+
 export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<ReturnType<typeof stepAnswer> | { refusal: string }> {
   const monotonicNow = options.monotonicNow ?? (() => performance.now());
   const started = monotonicNow();
   const deadline = started + lowered(options.timeLimitMs, CALL_LIMIT_SECONDS * MS_PER_SECOND);
   const claimClock = () => options.now === undefined ? Date.now() : options.now.getTime() + Math.floor(monotonicNow() - started);
-  const checked = checkRunTicket(ticket, 'step', options);
+  const checked = checkRunTicket(ticket, 'run_step', options);
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
-  const readSlots = () => record.slots.map((_, i) => readSlot(run, i + 1));
-  const pagesFor = (slots: ReturnType<typeof readSlots>) =>
-    researchPages(slots.flatMap(slot => slot?.result ? [slot.result] : []));
-  const rowsFor = (pages: ResearchPage[]) => pages.map(({ i }) => readPageRow(run, i));
-  const busy = () => stepAnswer('lock-busy', rowsFor(pagesFor(readSlots())));
+  const readSlots = () => readResearchSlots(run, record);
+  const busy = () => stepAnswer('lock-busy', rowsFor(run, pagesFor(readSlots())));
 
   const initialSlots = readSlots();
-  const initialRows = initialSlots.every(slot => slot) ? rowsFor(pagesFor(initialSlots)) : undefined;
-  if (initialRows?.every(row => row !== undefined)) return stepAnswer('complete', initialRows);
+  const initial = readFinishedResearch(run, initialSlots);
+  if (initial?.finishedRows) return stepAnswer('complete', initial.finishedRows);
 
   const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
   const candidate = nextClaim(run, claimClock(), latestExpiry);
   if (!candidate) return busy();
-  if (!initialRows && !giveUp.some(slot => !initialSlots[slot - 1])) return stepAnswer('waiting', []);
-  if (initialRows && monotonicNow() >= deadline) return stepAnswer('more', initialRows);
+  if (!initial && !giveUp.some(slot => !initialSlots[slot - 1])) return stepAnswer('waiting', []);
+  if (initial && monotonicNow() >= deadline) return stepAnswer('more', initial.rows);
 
   const withWriterLock = writerSection(checked, options, monotonicNow);
   try {
@@ -522,7 +545,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       const slots = readSlots();
       if (slots.some(slot => !slot)) return stepAnswer('waiting', []);
       const pages = pagesFor(slots);
-      const rows = rowsFor(pages);
+      const rows = rowsFor(run, pages);
       for (const page of pages) {
         if (rows[page.i]) continue;
         if (monotonicNow() >= deadline) return stepAnswer('more', rows);
@@ -544,7 +567,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     }
   } catch (error) {
     if (error === LOCK_BUSY || error === CLAIM_LOST) {
-      return stepAnswer(error === LOCK_BUSY ? 'lock-busy' : 'more', rowsFor(pagesFor(readSlots())));
+      return stepAnswer(error === LOCK_BUSY ? 'lock-busy' : 'more', rowsFor(run, pagesFor(readSlots())));
     }
     throw error;
   }

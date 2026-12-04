@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { repairResearchPage, researchPages } from '../bin/lib/research-pages.ts';
 
 const claim = name => ({ claim: name, quote: name });
@@ -89,4 +90,88 @@ test('the earlier page must itself be unmarked', () => {
     page('https://one.example.org/guide.md', { claims: [claim('second')] }),
   ] }]);
   assert.equal(Object.hasOwn(pages[2], 'maybeSameAs'), false);
+});
+
+// The previous expressions are kept here as an independent comparison for these addresses.
+const MERGED_CLAIMS_MAX = 16;
+const FLOATING_PATH = /\/(latest|master|main|stable|current|head|nightly|dev|trunk)(\/|$)/i;
+const pathOf = (url) => url.replace(/[?#].*$/, '').replace(/^[a-z]+:\/\/[^/]*/i, '');
+const stem = (url) => (pathOf(url).replace(/\/+$/, '').split('/').at(-1) ?? '').replace(/\.[a-z0-9]+$/i, '').toLowerCase();
+const host = (url) => url.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0]?.toLowerCase();
+
+function previousRepair(page) {
+  const url = page.url.replace(/^http:\/\/(?=[^/?#:]*([/?#]|$))/i, 'https://');
+  const { subjectVersion, ...fields } = page;
+  const path = url.replace(/[?#].*$/, '').replace(/^https:\/\/[^/]*/i, '');
+  const floating = FLOATING_PATH.test(path);
+  return { ...fields, url, ...(subjectVersion !== undefined && !floating ? { subjectVersion } : {}) };
+}
+
+function previousPages(handIns) {
+  const byUrl = new Map();
+  for (const handIn of handIns) for (const original of handIn.pages) {
+    const page = previousRepair(original);
+    const seen = byUrl.get(page.url);
+    if (seen) seen.claims.push(...page.claims.slice(0, MERGED_CLAIMS_MAX - seen.claims.length));
+    else byUrl.set(page.url, { ...page, claims: page.claims.slice(0, MERGED_CLAIMS_MAX) });
+  }
+  const pages = [...byUrl.values()];
+  let nextClaim = 0;
+  return pages.map((page, i) => {
+    const name = stem(page.url);
+    if (page.claims.length && name && name !== 'index' && name !== 'readme') {
+      const earlier = pages.findIndex((other, j) => j < i && other.maybeSameAs === undefined
+        && stem(other.url) === name && host(other.url) !== host(page.url)
+        && (other.subjectVersion || '') === (page.subjectVersion || ''));
+      if (earlier >= 0) page.maybeSameAs = earlier;
+    }
+    return { ...page, i, claims: page.claims.map(claim => ({ ...claim, n: nextClaim++ })) };
+  });
+}
+
+test('page repair and same-document lookup match the previous expressions across varied addresses', () => {
+  const slashes = '/'.repeat(4096);
+  const paths = [
+    '', '/', '/.md', '/.md/', '/index', '/INDEX.html', '/readme', '/README.md/', '/Guide', '/GUIDE.md',
+    '/nested/guide.HTML?query=a/b', '/nested/guide.md#fragment/a', '/guide..md', '/guide.tar.gz',
+    '/guide.md?query=one#two', '/guide.md#one?two', '/GUIDE..MD/', '/Guide-MD', '/latest/Guide.MD',
+    '/NIGHTLY/Guide.MD?raw=yes', '/.git/Guide.', '/archive/guide.123', '/guide..', '/file.', '/.',
+    '/some' + slashes + 'Guide.MD?raw=yes', '/some/Guide.MD' + slashes + '#section',
+    '/other' + slashes + 'another.md' + slashes, slashes, '/Guide.MD' + slashes,
+    '/other' + slashes + 'KEEP.md/end', '/docs/Readme.MARKDOWN', '/file.md.extra', '/index.txt#head',
+    '/a/guide.md/?raw=true', '/.file.tar', '/release/1.2/Guide.md', '/.Guide/', '?name=Guide',
+    '#Guide', '/GUIDE.MD?path=/latest', '/trunK/Guide.md',
+  ];
+  const pages = paths.flatMap((path, i) => [
+    page('HTTP://One.example.org' + path, { claims: i % 3 ? [claim('first')] : [] }),
+    page('https://Two.example.org' + path, { claims: i % 5 ? [claim('second')] : [], subjectVersion: i % 4 ? '1' : '2' }),
+    page('https://Three.example.org' + path, { claims: [claim('third')], subjectVersion: '' }),
+  ]);
+  assert.deepEqual(pages.map(repairResearchPage), pages.map(previousRepair));
+  const handIns = [{ pages: pages.slice(0, 40) }, { pages: pages.slice(40) }, { pages: [pages[0], pages[1]] }];
+  assert.deepEqual(researchPages(handIns), previousPages(handIns));
+});
+
+test('same-document lookup lowercases each page stem and host at most once', t => {
+  const pages = Array.from({ length: 8 }, (_, i) => page('https://host' + i + '.example.org/Stem' + i, { claims: [claim('claim')] }));
+  const lower = t.mock.method(String.prototype, 'toLowerCase');
+  try {
+    researchPages([{ pages }]);
+  } finally {
+    lower.mock.restore();
+  }
+  const calls = lower.mock.calls.map(call => String(call.this));
+  for (let i = 0; i < pages.length; i++) {
+    assert.equal(calls.filter(value => value === 'Stem' + i).length, 1);
+    assert.equal(calls.filter(value => value === 'host' + i + '.example.org').length, 1);
+  }
+});
+
+// The old trailing-slash regex retries from each slash on a long run followed by a non-slash.
+// This source-text guard catches literal slash and slash-class spellings. It cannot see
+// regexes built at runtime or establish the complexity of other expressions.
+test('source-scan guard keeps the trailing-slash removal linear', () => {
+  const source = readFileSync(new URL('../bin/lib/research-pages.ts', import.meta.url), 'utf8');
+  assert.ok(!source.includes(String.raw`/\/+$/`));
+  assert.doesNotMatch(source, /\/\[(?:\\?\/|\\x2f|\\u002f|\\u\{0*2f\})+\]\+\$\//i);
 });

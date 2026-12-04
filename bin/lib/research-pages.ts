@@ -9,8 +9,15 @@ const MERGED_CLAIMS_MAX = 16;
 const FLOATING_PATH = new RegExp(`/(${[...FLOATING].join('|')})(/|$)`, 'i');
 
 const pathOf = (url: string) => url.replace(/[?#].*$/, '').replace(/^[a-z]+:\/\/[^/]*/i, '');
-const stem = (url: string) => (pathOf(url).replace(/\/+$/, '').split('/').at(-1) ?? '').replace(/\.[a-z0-9]+$/i, '').toLowerCase();
-const host = (url: string) => url.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0]?.toLowerCase();
+function stem(url: string): string {
+  const path = pathOf(url);
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end--;
+  if (end === 0) return '';
+  const start = path.lastIndexOf('/', end - 1) + 1;
+  return path.slice(start, end).replace(/\.[a-z0-9]+$/i, '').toLowerCase();
+}
+const host = (url: string) => /^(?:[a-z]+:\/\/)?([^/?#]*)/i.exec(url)?.[1]?.toLowerCase();
 
 export function repairResearchPage(page: ReaderPage): ReaderPage {
   const url = page.url.replace(/^http:\/\/(?=[^/?#:]*([/?#]|$))/i, 'https://');
@@ -28,15 +35,23 @@ export function researchPages(handIns: readonly HandIn[]) {
     if (seen) seen.claims.push(...page.claims.slice(0, MERGED_CLAIMS_MAX - seen.claims.length));
     else byUrl.set(page.url, { ...page, claims: page.claims.slice(0, MERGED_CLAIMS_MAX) });
   }
-  const pages = [...byUrl.values()];
+  type Candidate = { i: number; host: string | undefined };
+  // Only unmarked pages can be candidates. The first two distinct hosts suffice
+  // to find the earliest candidate on a host other than the current page's.
+  const candidates = new Map<string, [Candidate, Candidate?]>();
   let nextClaim = 0;
-  return pages.map((page, i) => {
+  return [...byUrl.values()].map((page, i) => {
     const name = stem(page.url);
-    if (page.claims.length && name && name !== 'index' && name !== 'readme') {
-      const earlier = pages.findIndex((other, j) => j < i && other.maybeSameAs === undefined
-        && stem(other.url) === name && host(other.url) !== host(page.url)
-        && (other.subjectVersion || '') === (page.subjectVersion || ''));
-      if (earlier >= 0) page.maybeSameAs = earlier;
+    const hostname = host(page.url);
+    if (name && name !== 'index' && name !== 'readme') {
+      const key = JSON.stringify([name, page.subjectVersion || '']);
+      const earlier = candidates.get(key);
+      if (!earlier) candidates.set(key, [{ i, host: hostname }]);
+      else {
+        const different = earlier[0].host === hostname ? earlier[1] : earlier[0];
+        if (page.claims.length && different) page.maybeSameAs = different.i;
+        else if (different && !earlier[1]) earlier[1] = { i, host: hostname };
+      }
     }
     return { ...page, i, claims: page.claims.map(claim => ({ ...claim, n: nextClaim++ })) };
   });

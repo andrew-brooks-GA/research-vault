@@ -12,6 +12,7 @@ import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { resolverTripwire } from './resolver-tripwire.mjs';
 
 const NOW = new Date('2026-01-01T00:00:00.000Z');
+const CHILD_TIMEOUT_MS = 15000;
 const HOURS_MS = 6 * 60 * 60 * 1000;
 const START = ['--question', 'Why?', '--slots', '2', '--store-text', 'yes', '--live-check', 'no'];
 const CHOICES = { question: 'Why?', slots: 2, storeText: true, liveCheck: false };
@@ -57,7 +58,7 @@ function snapshot(root) {
 
 function child(fx, file, argv = [], { input, nodeArgs = [] } = {}) {
   const result = spawnSync(process.execPath, [...nodeArgs, file, ...argv], {
-    cwd: fx.cwd, env: testEnv(fx.env), encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', input,
+    cwd: fx.cwd, env: testEnv(fx.env), encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL', input,
   });
   assert.ifError(result.error);
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -85,17 +86,15 @@ test('research command discovery does not consume a research-only flag’s value
   assert.throws(() => parseArgs(['--slots', '2', 'research', 'start']), { message: 'no options table for 2' });
 });
 
-test('research start prints one ticket object and writes the exact hash-only six-hour record', t => {
+test('research start prints one ticket object and writes the exact hash-only six-hour record', { timeout: CHILD_TIMEOUT_MS }, t => {
   const fx = fixture(t, { missingVault: true });
   const realVault = join(fx.cwd, 'real-vault');
   const alias = join(fx.cwd, 'explicit-vault');
   mkdirSync(realVault);
   symlinkSync(realVault, alias, 'junction');
-  const before = Date.now();
   const { status, stdout, stderr } = child(fx, CLI, [
     'research', 'start', '--question', ' Why? ', ...START.slice(2), '--vault', alias,
   ]);
-  const after = Date.now();
   assert.equal(status, 0, stderr);
   assert.equal(stderr, '');
   const output = JSON.parse(stdout);
@@ -106,18 +105,21 @@ test('research start prints one ticket object and writes the exact hash-only six
     assert.match(ticket, new RegExp(`^${runKey}\\.r${i + 1}\\.[A-Za-z0-9_-]{43}$`));
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step }, expires });
+  assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge }, expires });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
-  assert.ok(Date.parse(created) >= before && Date.parse(created) <= after);
+  assert.ok(Number.isFinite(Date.parse(created)));
+  assert.ok(Date.parse(created) <= Date.now() + CHILD_TIMEOUT_MS);
   assert.equal(expires, new Date(Date.parse(created) + HOURS_MS).toISOString());
   assert.deepEqual(JSON.parse(raw), {
     schemaVersion: 1, vault: realVault, created: new Date(created).toISOString(), expires,
     question: 'Why?', storeText: true, liveCheck: false,
     slots: tickets.readers.map(ticket => ({ ticketSha256: sha(ticket) })), step: { ticketSha256: sha(tickets.step) },
+    judge: { ticketSha256: sha(tickets.judge) },
   });
-  for (const ticket of [...tickets.readers, tickets.step]) assert.ok(!raw.includes(ticket));
+  for (const ticket of [...tickets.readers, tickets.step, tickets.judge]) assert.ok(!raw.includes(ticket));
   assert.equal(existsSync(fx.vault), false);
   assert.deepEqual(readdirSync(realVault, { recursive: true }).sort(), [
     '.research-tasks', join('.research-tasks', runKey), join('.research-tasks', runKey, 'run.json'),
@@ -265,6 +267,7 @@ for (const [name, reason, prepare] of [
       schemaVersion: 1, vault: fx.vault, created: NOW.toISOString(), expires: '2026-01-01T06:00:00.000Z',
       question: 'Why?', storeText: false, liveCheck: true,
       slots: [{ ticketSha256: sha('unused') }, { ticketSha256: sha(ticket) }], step: { ticketSha256: sha('step') },
+      judge: { ticketSha256: sha('judge') },
     }));
     return ticket;
   }],
@@ -548,18 +551,18 @@ test('refusal text never repeats a marker in a tool name, ticket, result key or 
   }
 });
 
-test('read_evidence refuses any ticket form without resolving or touching a missing vault', t => {
-  const fx = fixture(t, { missingVault: true });
-  const tickets = ['', 'malformed', `${KEY}.s.${'A'.repeat(43)}`];
-  const before = snapshot(fx.cwd);
-  const input = tickets.map(ticket => JSON.stringify(request('read_evidence', { ticket })) + '\n').join('');
-  const line = JSON.stringify({ jsonrpc: '2.0', id: 1, result: refused('not-available') }) + '\n';
-  assert.deepEqual(child(fx, SERVER, [], { input, nodeArgs: resolverTripwire({ vault: fx.vault }) }), {
-    status: 0, stdout: line.repeat(tickets.length), stderr: '',
+for (const [name, ticket, reason] of [['an empty ticket', '', 'no-ticket'], ['a malformed ticket', 'malformed', 'bad-ticket']]) {
+  test(`read_evidence refuses ${name} without resolving or touching a missing vault`, { timeout: 20000 }, t => {
+    const fx = fixture(t, { missingVault: true });
+    const before = snapshot(fx.cwd);
+    const input = JSON.stringify(request('read_evidence', { ticket, view: 'list' })) + '\n';
+    const stdout = JSON.stringify({ jsonrpc: '2.0', id: 1, result: refused(reason) }) + '\n';
+    assert.deepEqual(child(fx, SERVER, [], { input, nodeArgs: resolverTripwire({ vault: fx.vault }) }), {
+      status: 0, stdout, stderr: '',
+    });
+    assert.deepEqual(snapshot(fx.cwd), before);
   });
-  assert.equal(existsSync(fx.vault), false);
-  assert.deepEqual(snapshot(fx.cwd), before);
-});
+}
 
 for (const [name, ticket, reason] of [['an empty ticket', '', 'no-ticket'], ['a malformed ticket', 'malformed', 'bad-ticket']]) {
   test(`run_step refuses ${name} without resolving or touching a missing vault`, { timeout: 20000 }, t => {

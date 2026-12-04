@@ -39,6 +39,7 @@ const QUOTE_CONTEXT_LINES = 2;
 const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
+const STORED_MISS_SEPARATOR = '; ';
 const QUOTE_WORDS_MIN = 4;
 const QUOTE_CHARS_MIN = 20;
 // Caps the quoted excerpt in the note at 300 UTF-16 code units, excluding the prefix.
@@ -138,7 +139,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     let foundIn: 'body' | 'page' = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
     if (!hits.length && fetch) {
       const fetchedPage = await readPage(fetch);
-      if ('error' in fetchedPage) reason = stored ? `${reason}; ${fetchedPage.error}` : fetchedPage.error;
+      if ('error' in fetchedPage) reason = stored ? `${reason}${STORED_MISS_SEPARATOR}${fetchedPage.error}` : fetchedPage.error;
       else { hits = hitsIn(fetchedPage.soft, quote); foundIn = 'page'; src = fetchedPage.lines; reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page'; }
     }
     const first = hits[0];

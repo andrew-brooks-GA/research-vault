@@ -12,7 +12,7 @@ export const RUN_FOLDER = '.research-tasks';
 const RUN_RECORD = 'run.json';
 const RUN_CANCELLED = 'cancelled';
 const RUN_KEY = /^run-[a-z0-9]{12}$/;
-const TICKET = /^(run-[a-z0-9]{12})\.(s|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
+const TICKET = /^(run-[a-z0-9]{12})\.(s|j|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
 const HASH = /^[a-fA-F0-9]{64}$/;
 const SCHEMA_VERSION = 1;
 const RUN_KEY_BYTES = 6;
@@ -39,7 +39,7 @@ type RunChoices = { question: string; slots: number; storeText: boolean; liveChe
 type TicketHash = { ticketSha256: string };
 type RunRecord = Omit<RunChoices, 'slots'> & {
   schemaVersion: typeof SCHEMA_VERSION; vault: string; created: string; expires: string;
-  slots: TicketHash[]; step: TicketHash;
+  slots: TicketHash[]; step: TicketHash; judge: TicketHash;
 };
 export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
 type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
@@ -129,14 +129,14 @@ function readRunFile(vault: string, run: string): RunRecord {
   const { path } = runFile(run, RUN_RECORD);
   const data = parseJson(readFileSync(path, 'utf8'));
   if (!isRecord(data) || !hasKeys(data, 'schemaVersion', 'vault', 'created', 'expires', 'question',
-    'storeText', 'liveCheck', 'slots', 'step')) throw new Error('invalid research run');
-  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step } = data;
+    'storeText', 'liveCheck', 'slots', 'step', 'judge')) throw new Error('invalid research run');
+  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge } = data;
   if (schemaVersion !== SCHEMA_VERSION || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
       || Date.parse(expires) - Date.parse(created) !== RUN_MINUTES * MS_PER_MINUTE
       || !isQuestion(question) || typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean'
       || !Array.isArray(slots) || !isIntegerInRange(slots.length, 1, SLOTS_MAX)
-      || !slots.every(isTicketHash) || !isTicketHash(step)) throw new Error('invalid research run');
-  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step };
+      || !slots.every(isTicketHash) || !isTicketHash(step) || !isTicketHash(judge)) throw new Error('invalid research run');
+  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step, judge };
 }
 
 export function readRun(vault: string, runKey: string): RunRecord {
@@ -158,11 +158,11 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   const created = now.toISOString();
   const expires = new Date(now.getTime() + RUN_MINUTES * MS_PER_MINUTE).toISOString();
   const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
-  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s') };
+  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j') };
   const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
   const record: RunRecord = {
     schemaVersion: SCHEMA_VERSION, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
-    slots: tickets.readers.map(hash), step: hash(tickets.step),
+    slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge),
   };
   const tasks = dirname(run);
   let madeTasks = false;
@@ -206,18 +206,18 @@ export function cancelRun(vault: string, runKey: string): void {
 }
 
 export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
-  const checked = checkRunTicket(ticket, 'reader', options);
+  const checked = checkRunTicket(ticket, 'hand_in', options);
   if (checked.reason !== undefined) return { reason: checked.reason };
-  return { run: checked.run, slot: checked.slot };
+  return { run: checked.run, slot: checked.slot, judge: checked.kind === 'j' };
 }
 
-export function checkRunTicket(ticket: string, tool: 'reader' | 'step',
+export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'read_evidence',
   options: TicketOptions & { expectedRunKey?: string } = {}) {
   if (!ticket) return { reason: 'no-ticket' };
   const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
   if (!runKey || !kind || (options.expectedRunKey !== undefined && options.expectedRunKey !== runKey)) return { reason: 'bad-ticket' };
   const slot = Number(digit);
-  let run: string;
+  let run: string | undefined;
   let record: RunRecord;
   let vault: VaultRoot;
   try {
@@ -225,19 +225,23 @@ export function checkRunTicket(ticket: string, tool: 'reader' | 'step',
     run = runFolder(vault, runKey);
     record = readRunFile(vault, run);
   } catch (error) {
-    // A killed writer on a filesystem without hard links can leave incomplete JSON.
-    if (error instanceof SyntaxError) throw error;
+    // Evidence and judge hand-ins treat incomplete run JSON as a missing record.
+    const hideIncompleteRun = run !== undefined && (tool === 'read_evidence' || (tool === 'hand_in' && kind === 'j'));
+    if (error instanceof SyntaxError && !hideIncompleteRun) throw error;
     return { reason: 'bad-ticket' };
   }
-  const issued = kind === 's' ? record.step : record.slots[slot - 1];
+  let issued = record.slots[slot - 1];
+  if (kind === 's') issued = record.step;
+  if (kind === 'j') issued = record.judge;
   if (!issued || !timingSafeEqual(Buffer.from(sha256Hex(ticket), 'hex'), Buffer.from(issued.ticketSha256, 'hex'))) {
     return { reason: 'bad-ticket' };
   }
-  if ((kind === 's') !== (tool === 'step')) return { reason: 'wrong-tool' };
+  if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && kind !== 'j')
+      || (tool === 'hand_in' && kind === 's')) return { reason: 'wrong-tool' };
   // A cancel cannot stop a hand_in that passed its check before the marker was made.
   if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };
   if ((options.now?.getTime() ?? Date.now()) >= Date.parse(record.expires)) return { reason: 'expired' };
-  return { run, slot, runKey, record, vault };
+  return { run, slot, runKey, record, vault, kind };
 }
 
 const RESULT_SHAPE = Symbol('hand-in result shape');
