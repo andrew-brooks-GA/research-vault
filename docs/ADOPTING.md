@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 26 }
-      - run: git clone --depth 1 --branch v0.15.0 https://github.com/andrew-brooks-GA/research-vault.git /tmp/research-vault
+      - run: git clone --depth 1 --branch v0.15.1 https://github.com/andrew-brooks-GA/research-vault.git /tmp/research-vault
       - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research
       - run: node /tmp/research-vault/bin/research-vault.mjs lint --vault research --check
       - run: node /tmp/research-vault/bin/research-vault.mjs check --check
