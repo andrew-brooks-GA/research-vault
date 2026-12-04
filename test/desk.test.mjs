@@ -1023,14 +1023,24 @@ test('hand_in refuses a receipt link and leaves its outside target and run files
   assert.deepEqual(treeSnapshot(outside), outsideBefore);
 });
 
-// Guard the exact tool lists that the host enforces for these agents.
-for (const [file, tools] of [
+const AGENT_TOOLS = [
   ['agents/page-reader.md', 'WebSearch, WebFetch, mcp__plugin_research-vault_desk__hand_in'],
   ['agents/claim-judge.md', 'mcp__plugin_research-vault_desk__read_evidence, mcp__plugin_research-vault_desk__hand_in'],
   ['agents/run-clerk.md', 'mcp__plugin_research-vault_desk__run_step'],
-]) {
+];
+
+// Guard the exact tool lists that the host enforces for these agents.
+for (const [file, tools] of AGENT_TOOLS) {
   test(`${file} declares exactly its assigned tools`, () => {
     const lines = readFileSync(join(REPO_ROOT, file), 'utf8').split('\n');
     assert.deepEqual(lines.filter(line => line.startsWith('tools:')), [`tools: ${tools}`]);
   });
 }
+
+// Guard the frontmatter field the host uses to omit CLAUDE.md files from the agents' initial context.
+test('the research agents omit CLAUDE.md files from their initial context', () => {
+  for (const [file] of AGENT_TOOLS) {
+    const frontmatter = readFileSync(join(REPO_ROOT, file), 'utf8').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
+    assert.ok(frontmatter?.split('\n').includes('omitClaudeMd: true'), `${file} must set omitClaudeMd: true in frontmatter`);
+  }
+});

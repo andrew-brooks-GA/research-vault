@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **Added (R.1):** the Desk ticket server and probe commands for the host boundary test, three Claude Code agents, and a pre-web bypass for the page-reader agent.
+- **Added (R.1):** the Desk ticket server and probe commands for the host boundary test, three Claude Code agents that start without the project's instruction files, and a pre-web bypass for the page-reader agent.
 
 ## [0.15.1] - 2026-12-04
 
