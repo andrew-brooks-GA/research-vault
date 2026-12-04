@@ -2,26 +2,35 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { REPO_ROOT, noNetworkArgs, testEnv, tmpVault } from './helpers.mjs';
 import { resolverTripwire } from './resolver-tripwire.mjs';
-import { createProbeRun, deskLines, handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
+import { deskLines, handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
+import { createRun } from '../bin/lib/research-run.ts';
 
 const CLI = join(REPO_ROOT, 'bin/research-vault.mjs');
 const SERVER = join(REPO_ROOT, 'mcp/desk.mjs');
-const TOOLS = ['hand_in', 'read_evidence', 'run_step'];
 const NOW = new Date('2026-01-01T00:00:00.000Z');
-const END = '2026-01-01T00:30:00.000Z';
+const RUN_LIFETIME_MS = 6 * 60 * 60 * 1000;
+const choices = { question: 'Why?', slots: 1, storeText: false, liveCheck: false };
+const resultFor = title => ({ pages: title === undefined ? [] : [{
+  url: 'address', title, domain: 'domain', topics: 'topics', authorityTier: 'tier', authorityBasis: 'basis',
+  summary: 'summary', claims: [],
+}] });
+const slotData = title => {
+  const result = resultFor(title);
+  return { kind: 'hand-in', resultSha256: sha(JSON.stringify(result)), result };
+};
 const jsonLine = value => JSON.stringify(value) + '\n';
 const request = (method, params, id = 1) => ({ jsonrpc: '2.0', id, method, params });
 const response = (id, result) => ({ jsonrpc: '2.0', id, result });
 const reply = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
 const sha = value => createHash('sha256').update(value).digest('hex');
-const recordPath = (vault, key) => join(vault, '.research-tasks', key, 'desk-run.json');
+const recordPath = (vault, key) => join(vault, '.research-tasks', key, 'run.json');
 const FILE_LINK_KEY = 'run-abcdefgh1234';
-const receiptPath = path => join(dirname(path), 'receipt-hand_in.json');
+const slotPath = path => join(dirname(path), 'slot-1.json');
 const cancelledPath = path => join(dirname(path), 'cancelled');
 const preloadArgs = code => ['--import', 'data:text/javascript,' + encodeURIComponent(code)];
 const fsPreload = code => preloadArgs(`import fs from 'node:fs';
@@ -31,7 +40,7 @@ const fsPreload = code => preloadArgs(`import fs from 'node:fs';
 const internalError = id => ({ jsonrpc: '2.0', id, error: { code: -32603, message: 'internal error' } });
 
 function fixture(t, { missingVault = false } = {}) {
-  const cwd = tmpVault('rv-desk-');
+  const cwd = realpathSync.native(tmpVault('rv-desk-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const vault = join(cwd, 'vault');
   if (!missingVault) mkdirSync(vault);
@@ -65,7 +74,10 @@ function startServer({ cwd, env }, nodeArgs = []) {
   return { server, done };
 }
 
-function cli(fx, ...args) { return child(fx, CLI, { args: ['desk', ...args] }); }
+function cli(fx, action, ...args) {
+  const defaults = action === 'start' ? ['--question', 'Why?', '--slots', '1', '--store-text', 'no', '--live-check', 'no'] : [];
+  return child(fx, CLI, { args: ['research', action, ...defaults, ...args] });
+}
 const call = async (fx, name, args) => (await handleDeskMessage(request('tools/call', { name, arguments: args }), fx)).result;
 const listing = path => readdirSync(path, { recursive: true }).sort();
 
@@ -75,7 +87,7 @@ function recordSnapshot(path) {
 }
 
 function runSnapshot(path) {
-  return { names: listing(dirname(path)), record: recordSnapshot(path) };
+  return { tree: treeSnapshot(dirname(path)), record: recordSnapshot(path) };
 }
 
 function treeSnapshot(root) {
@@ -98,13 +110,14 @@ test('initialize defaults to protocol version 2025-06-18', async () => {
   assert.equal((await handleDeskMessage(request('initialize'))).result.protocolVersion, '2025-06-18');
 });
 
-test('tools/list exposes exactly the three desk tools and their ticket and value schemas', async () => {
-  const schema = {
-    type: 'object', required: ['ticket'], additionalProperties: false,
-    properties: { ticket: { type: 'string' }, value: { type: 'string' } },
-  };
-  assert.deepEqual(await handleDeskMessage(request('tools/list')),
-    response(1, { tools: TOOLS.map(name => ({ name, inputSchema: schema })) }));
+test('tools/list exposes exactly the three desk tools and their hand-in and ticket-only schemas', async () => {
+  const ticket = { type: 'string' };
+  const schema = { type: 'object', required: ['ticket'], additionalProperties: false, properties: { ticket } };
+  assert.deepEqual(await handleDeskMessage(request('tools/list')), response(1, { tools: [
+    { name: 'hand_in', inputSchema: { ...schema, required: ['ticket', 'result'], properties: { ticket, result: { type: 'object' } } } },
+    { name: 'read_evidence', inputSchema: schema },
+    { name: 'run_step', inputSchema: schema },
+  ] }));
 });
 
 test('notifications/initialized receives no response', async () => {
@@ -128,16 +141,16 @@ for (const [description, envelope] of [
 ]) {
   test(`desk ignores hand_in with ${description} without writing and still answers the next ping`, async t => {
     const fx = fixture(t);
-    const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
+    const { runKey, tickets } = createRun(fx.vault, choices, NOW);
     const path = recordPath(fx.vault, runKey);
     const before = runSnapshot(path);
     const log = join(fx.cwd, 'desk.jsonl');
     fx.env.RESEARCH_VAULT_DESK_LOG = log;
     writeFileSync(log, '');
-    const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in } };
+    const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
     const line = `{${envelope}"method":"tools/call","params":${JSON.stringify(params)}}`;
     const answer = await handleDeskLine(line, fx);
-    assert.equal(existsSync(receiptPath(path)), false);
+    assert.equal(existsSync(slotPath(path)), false);
     assert.equal(readFileSync(log, 'utf8'), '');
     assert.deepEqual(runSnapshot(path), before);
     assert.equal(answer, undefined);
@@ -172,134 +185,8 @@ test('a failure to serialize an answer returns the fixed internal error and leav
   assert.equal(await handleDeskLine(ping), JSON.stringify(response(1, {})));
 });
 
-test('hand_in creates a receipt containing only the value hash and leaves the record unchanged', async t => {
-  const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
-  const path = recordPath(fx.vault, runKey);
-  const before = recordSnapshot(path);
-  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in, value: 'first' }), reply('accepted: hand_in'));
-  assert.deepEqual(JSON.parse(readFileSync(receiptPath(path), 'utf8')), { valueSha256: sha('first') });
-  assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
-});
-
-test('hand_in accepts a repeated value without rewriting any run file', async t => {
-  const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
-  const args = { ticket: tickets.hand_in, value: 'first' };
-  await call(fx, 'hand_in', args);
-  const path = recordPath(fx.vault, runKey);
-  const before = runSnapshot(path);
-  const receipt = recordSnapshot(receiptPath(path));
-  assert.deepEqual(await call(fx, 'hand_in', args), reply('accepted: hand_in'));
-  assert.deepEqual(runSnapshot(path), before);
-  assert.deepEqual(recordSnapshot(receiptPath(path)), receipt);
-});
-
-test('hand_in treats an omitted and an empty value as the same receipt', async t => {
-  const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
-  const path = recordPath(fx.vault, runKey);
-  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in }), reply('accepted: hand_in'));
-  const before = runSnapshot(path);
-  const receipt = recordSnapshot(receiptPath(path));
-  assert.deepEqual(JSON.parse(receipt.bytes), { valueSha256: sha('') });
-  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in, value: '' }), reply('accepted: hand_in'));
-  assert.deepEqual(runSnapshot(path), before);
-  assert.deepEqual(recordSnapshot(receiptPath(path)), receipt);
-});
-
-for (const name of ['read_evidence', 'run_step']) {
-  test(`${name} accepts repeat calls with its own ticket and leaves the record unchanged`, async t => {
-    const fx = fixture(t);
-    const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
-    const path = recordPath(fx.vault, runKey);
-    const before = readFileSync(path);
-    const expected = name === 'read_evidence' ? `accepted: read_evidence run ${runKey}` : 'accepted: run_step';
-    for (const value of ['first', 'second']) {
-      assert.deepEqual(await call(fx, name, { ticket: tickets[name], value }), reply(expected));
-    }
-    assert.deepEqual(readFileSync(path), before);
-  });
-}
-
-const refusals = [
-  ['an already-used hand_in ticket with another value', 'already-used', async (fx, { tickets }) => {
-    assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in, value: 'first' }), reply('accepted: hand_in'));
-    return ['hand_in', { ticket: tickets.hand_in, value: 'second' }];
-  }],
-  ['an empty ticket', 'no-ticket', () => ['hand_in', { ticket: '' }]],
-  ['a well-formed ticket no run has', 'bad-ticket', (_fx, { runKey }) =>
-    ['hand_in', { ticket: `${runKey}.h.${'A'.repeat(43)}` }]],
-  ['a valid ticket for another tool', 'wrong-tool', (_fx, { tickets }) => ['hand_in', { ticket: tickets.read_evidence }]],
-  ['a valid ticket with another run key', 'bad-ticket', (fx, { runKey, tickets }) => {
-    const other = createProbeRun(fx.vault, 30, NOW).runKey;
-    return ['hand_in', { ticket: tickets.hand_in.replace(runKey, other) }];
-  }],
-  ['a ticket past expiry', 'expired', (fx, { tickets }) => {
-    fx.now = new Date('2026-01-01T00:30:00.001Z');
-    return ['hand_in', { ticket: tickets.hand_in }];
-  }],
-  ['a ticket after desk cancel', 'cancelled', (fx, { runKey, tickets }) => {
-    assert.deepEqual(cli(fx, 'cancel', runKey), { status: 0, stdout: '', stderr: '' });
-    return ['hand_in', { ticket: tickets.hand_in }];
-  }],
-  ['an unknown tool name', 'unknown-tool', (_fx, { tickets }) => ['constructor', { ticket: tickets.hand_in }]],
-  ['an extra argument', 'bad-arguments', (_fx, { tickets }) => ['hand_in', { ticket: tickets.hand_in, extra: 'private' }]],
-  ['a 257-character value', 'bad-arguments', (_fx, { tickets }) => ['hand_in', { ticket: tickets.hand_in, value: 'v'.repeat(257) }]],
-  ['non-object arguments', 'bad-arguments', () => ['hand_in', []]],
-  ['a non-string ticket', 'bad-arguments', () => ['hand_in', { ticket: 3 }]],
-  ['a non-string value', 'bad-arguments', (_fx, { tickets }) => ['hand_in', { ticket: tickets.hand_in, value: null }]],
-];
-
-for (const [name, reason, prepare] of refusals) {
-  test(`desk refuses ${name} without changing the vault`, async t => {
-    const fx = fixture(t);
-    const run = createProbeRun(fx.vault, 30, NOW);
-    const [tool, args] = await prepare(fx, run);
-    const names = listing(fx.vault);
-    const records = names.filter(name => name.endsWith('desk-run.json') || name.endsWith('receipt-hand_in.json') || name.endsWith('cancelled'))
-      .map(name => [join(fx.vault, name), recordSnapshot(join(fx.vault, name))]);
-    assert.deepEqual(await call(fx, tool, args), reply(`refused: ${reason}`, true));
-    assert.deepEqual(listing(fx.vault), names);
-    for (const [path, before] of records) assert.deepEqual(recordSnapshot(path), before);
-  });
-}
-
-test('a bad ticket is refused without echoing either the ticket or the value marker', async t => {
-  const fx = fixture(t);
-  const { runKey } = createProbeRun(fx.vault, 30, NOW);
-  const path = recordPath(fx.vault, runKey);
-  const before = runSnapshot(path);
-  const marker = 'private-marker';
-  const args = { ticket: `${runKey}.h.${marker.padEnd(43, 'A')}`, value: `${marker}-value` };
-  const answer = await handleDeskLine(JSON.stringify(request('tools/call', { name: 'hand_in', arguments: args })), fx);
-  assert.ok(!answer.includes(marker));
-  assert.equal(answer, JSON.stringify(response(1, reply('refused: bad-ticket', true))));
-  assert.deepEqual(runSnapshot(path), before);
-});
-
-test('a well-formed ticket for an absent run leaves the task folder untouched', async t => {
-  const fx = fixture(t);
-  const tasks = join(fx.vault, '.research-tasks');
-  mkdirSync(tasks);
-  const before = treeSnapshot(tasks);
-  const ticket = `${FILE_LINK_KEY}.h.${'A'.repeat(43)}`;
-  assert.deepEqual(await call(fx, 'hand_in', { ticket }), reply('refused: bad-ticket', true));
-  assert.deepEqual(treeSnapshot(tasks), before);
-});
-
-test('hand_in refuses a lone surrogate in value without changing any run file', async t => {
-  const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
-  const path = recordPath(fx.vault, runKey);
-  const before = runSnapshot(path);
-  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in, value: '\ud800' }), reply('refused: bad-arguments', true));
-  assert.deepEqual(runSnapshot(path), before);
-});
-
-test('the line reader drops a multi-chunk oversized line without buffering more than 65536 bytes', async () => {
-  const limit = 65536;
+test('the line reader drops a multi-chunk oversized line without buffering more than 1048576 bytes', async () => {
+  const limit = 1048576;
   let retained;
   let peak = 0;
   function checkPull() {
@@ -324,7 +211,7 @@ test('the line reader drops a multi-chunk oversized line without buffering more 
 });
 
 function paddedHandIn(ticket, byteLength) {
-  const params = { name: 'hand_in', arguments: { ticket } };
+  const params = { name: 'hand_in', arguments: { ticket, result: resultFor() } };
   const message = { ...request('tools/call', params), padding: '' };
   const bytesNeeded = byteLength - Buffer.byteLength(JSON.stringify(message));
   message.padding = 'é'.repeat(Math.floor(bytesNeeded / 2)) + 'a'.repeat(bytesNeeded % 2);
@@ -333,28 +220,28 @@ function paddedHandIn(ticket, byteLength) {
   return line;
 }
 
-test('the server drops an oversized hand_in with a valid ticket without creating a receipt', t => {
+test('the server drops an oversized hand_in with a valid ticket without creating a slot file', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = runSnapshot(path);
-  const input = paddedHandIn(tickets.hand_in, 65537) + jsonLine(request('ping', undefined, 2));
+  const input = paddedHandIn(tickets.readers[0], 1048577) + jsonLine(request('ping', undefined, 2));
   const result = child(fx, SERVER, { input });
-  assert.equal(existsSync(receiptPath(path)), false);
+  assert.equal(existsSync(slotPath(path)), false);
   assert.deepEqual(runSnapshot(path), before);
   assert.deepEqual(result, { status: 0, stdout: jsonLine(response(2, {})), stderr: '' });
 });
 
-test('the server creates a receipt for hand_in one byte under the line limit', t => {
+test('the server creates a slot file for hand_in at the 1048576-byte line limit', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
-  const input = paddedHandIn(tickets.hand_in, 65535);
+  const input = paddedHandIn(tickets.readers[0], 1048576);
   assert.deepEqual(child(fx, SERVER, { input }), {
     status: 0, stdout: jsonLine(response(1, reply('accepted: hand_in'))), stderr: '',
   });
-  assert.deepEqual(JSON.parse(readFileSync(receiptPath(path), 'utf8')), { valueSha256: sha('') });
+  assert.deepEqual(JSON.parse(readFileSync(slotPath(path), 'utf8')), slotData());
   assert.deepEqual(recordSnapshot(path), before);
 });
 
@@ -400,7 +287,7 @@ test('the registered desk server answers initialize and tools/list without touch
 
 test('the server refuses a malformed run key before resolving the vault', t => {
   const fx = fixture(t, { missingVault: true });
-  const input = jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: `../outside.h.${'A'.repeat(43)}` } }));
+  const input = jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: `../outside.r1.${'A'.repeat(43)}`, result: resultFor() } }));
   assert.deepEqual(child(fx, SERVER, { input, nodeArgs: resolverTripwire() }),
     { status: 0, stdout: jsonLine(response(1, reply('refused: bad-ticket', true))), stderr: '' });
   assert.deepEqual(listing(fx.cwd), []);
@@ -409,7 +296,7 @@ test('the server refuses a malformed run key before resolving the vault', t => {
 
 test('the server exits zero without stderr when its stdout pipe reader closes', { timeout: 20000 }, async t => {
   const fx = fixture(t);
-  const { tickets } = createProbeRun(fx.vault, 30);
+  const { tickets } = createRun(fx.vault, choices);
   const { server, done } = startServer(fx);
   const firstLine = new Promise(resolve => {
     let output = '';
@@ -423,7 +310,7 @@ test('the server exits zero without stderr when its stdout pipe reader closes', 
     assert.equal(await Promise.race([firstLine, done.then(() => undefined)]), jsonLine(response(1, {})));
   } finally {
     server.stdout.destroy();
-    const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in } };
+    const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
     // Keep stdin open so the pipe error must end the server.
     server.stdin.write(jsonLine(request('ping', undefined, 2)) + jsonLine(request('tools/call', params, 3)));
   }
@@ -436,39 +323,43 @@ test('the server exits zero without stderr when its stdout pipe reader closes', 
 test('the server answers a call when its log diagnostic hits a closed stderr pipe', { timeout: 20000 }, async t => {
   const fx = fixture(t);
   fx.env.RESEARCH_VAULT_DESK_LOG = fx.cwd;
-  const { tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
+  const path = recordPath(fx.vault, runKey);
+  const before = runSnapshot(path);
   const { server, done } = startServer(fx);
   server.stderr.destroy();
-  const params = { name: 'run_step', arguments: { ticket: tickets.run_step } };
+  const params = { name: 'run_step', arguments: { ticket: tickets.step } };
   server.stdin.end(jsonLine(request('tools/call', params)));
   const { status, stdout, error } = await done;
   assert.ifError(error);
-  assert.deepEqual({ status, stdout }, { status: 0, stdout: jsonLine(response(1, reply('accepted: run_step'))) });
+  assert.deepEqual({ status, stdout }, { status: 0, stdout: jsonLine(response(1, reply('refused: not-available', true))) });
+  assert.deepEqual(runSnapshot(path), before);
 });
 
 test('the desk log records each call with only its cut tool name and acceptance', async t => {
   const fx = fixture(t);
   const path = join(fx.cwd, 'desk.jsonl');
   fx.env.RESEARCH_VAULT_DESK_LOG = path;
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
+  const { runKey, tickets } = createRun(fx.vault, choices, NOW);
   const name = 'x'.repeat(65);
-  await call(fx, 'run_step', { ticket: tickets.run_step, value: 'private-value' });
+  await call(fx, 'hand_in', { ticket: tickets.readers[0], result: resultFor('private-value') });
   const record = recordPath(fx.vault, runKey);
   const before = runSnapshot(record);
-  await call(fx, name, { ticket: tickets.hand_in });
+  await call(fx, name, { ticket: tickets.step });
   assert.deepEqual(runSnapshot(record), before);
   const log = readFileSync(path, 'utf8');
-  assert.equal(log, jsonLine({ tool: 'run_step', accepted: true }) + jsonLine({ tool: 'x'.repeat(64), accepted: false }));
-  assert.ok(!log.includes(tickets.run_step) && !log.includes(tickets.hand_in) && !log.includes('private-value'));
+  assert.equal(log, jsonLine({ tool: 'hand_in', accepted: true }) + jsonLine({ tool: 'x'.repeat(64), accepted: false }));
+  assert.ok(!log.includes(tickets.step) && !log.includes(tickets.readers[0]) && !log.includes('private-value'));
   if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test('desk creates no log when RESEARCH_VAULT_DESK_LOG is unset', async t => {
+test('desk writes no log when RESEARCH_VAULT_DESK_LOG is unset', async t => {
   const fx = fixture(t);
-  const { tickets } = createProbeRun(fx.vault, 30, NOW);
-  const before = listing(fx.cwd);
-  await call(fx, 'run_step', { ticket: tickets.run_step });
-  assert.deepEqual(listing(fx.cwd), before);
+  const { tickets } = createRun(fx.vault, choices, NOW);
+  writeFileSync(join(fx.cwd, 'desk.jsonl'), 'existing bytes\n');
+  const before = treeSnapshot(fx.cwd);
+  await call(fx, 'run_step', { ticket: tickets.step });
+  assert.deepEqual(treeSnapshot(fx.cwd), before);
 });
 
 test('a FIFO at the log path receives no write and does not block the answer', {
@@ -484,42 +375,45 @@ test('a FIFO at the log path receives no write and does not block the answer', {
     return;
   }
   fx.env.RESEARCH_VAULT_DESK_LOG = log;
-  const { tickets } = createProbeRun(fx.vault, 30);
-  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.run_step } }));
+  const { runKey, tickets } = createRun(fx.vault, choices);
+  const path = recordPath(fx.vault, runKey);
+  const runBefore = runSnapshot(path);
+  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
   const before = statSync(log, { bigint: true });
   const fd = openSync(log, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const { status, stdout } = child(fx, SERVER, { input });
     assert.equal(readSync(fd, Buffer.alloc(1)), 0, 'the FIFO received log bytes');
-    assert.deepEqual({ status, stdout }, { status: 0, stdout: jsonLine(response(1, reply('accepted: run_step'))) });
+    assert.deepEqual({ status, stdout }, { status: 0, stdout: jsonLine(response(1, reply('refused: not-available', true))) });
   } finally {
     closeSync(fd);
   }
   const after = statSync(log, { bigint: true });
   assert.ok(after.isFIFO());
   assert.deepEqual([after.ino, after.mtimeNs, after.size], [before.ino, before.mtimeNs, before.size]);
+  assert.deepEqual(runSnapshot(path), runBefore);
 });
 
 test('a directory at the log path produces one diagnostic and one JSON answer', t => {
   const fx = fixture(t);
   fx.env.RESEARCH_VAULT_DESK_LOG = fx.cwd;
-  const { tickets } = createProbeRun(fx.vault, 30);
+  const { tickets } = createRun(fx.vault, choices);
   const before = treeSnapshot(fx.cwd);
-  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.run_step } }));
+  const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
   assert.deepEqual(child(fx, SERVER, { input }), {
-    status: 0, stdout: jsonLine(response(1, reply('accepted: run_step'))), stderr: 'desk: could not append to the log\n',
+    status: 0, stdout: jsonLine(response(1, reply('refused: not-available', true))), stderr: 'desk: could not append to the log\n',
   });
   assert.deepEqual(treeSnapshot(fx.cwd), before);
 });
 
 for (const [description, sink] of [
-  ['desk-run.json', (_fx, path) => path],
-  ['receipt-hand_in.json', (_fx, path) => receiptPath(path)],
+  ['run.json', (_fx, path) => path],
+  ['slot-1.json', (_fx, path) => slotPath(path)],
   ['cancelled', (_fx, path) => cancelledPath(path)],
-  ['a receipt through a linked parent', (fx, path) => {
+  ['a slot file through a linked parent', (fx, path) => {
     const alias = join(fx.cwd, 'linked-run');
     symlinkSync(dirname(path), alias, 'junction');
-    return receiptPath(join(alias, 'desk-run.json'));
+    return slotPath(join(alias, 'run.json'));
   }],
   ['a configured .research-tasks parent that links elsewhere', fx => {
     const outside = join(fx.cwd, 'outside');
@@ -531,17 +425,17 @@ for (const [description, sink] of [
 ]) {
   test(`the server refuses ${description} as a log sink and answers normally`, t => {
     const fx = fixture(t);
-    const { runKey, tickets } = createProbeRun(fx.vault, 30);
+    const { runKey, tickets } = createRun(fx.vault, choices);
     const path = recordPath(fx.vault, runKey);
     fx.env.RESEARCH_VAULT_DESK_LOG = sink(fx, path);
     const before = treeSnapshot(fx.cwd);
     const record = recordSnapshot(path);
-    const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.run_step } }));
+    const input = jsonLine(request('tools/call', { name: 'run_step', arguments: { ticket: tickets.step } }));
     const result = child(fx, SERVER, { input });
     assert.deepEqual(treeSnapshot(fx.cwd), before);
     assert.deepEqual(recordSnapshot(path), record);
     assert.deepEqual(result, {
-      status: 0, stdout: jsonLine(response(1, reply('accepted: run_step'))), stderr: 'desk: could not append to the log\n',
+      status: 0, stdout: jsonLine(response(1, reply('refused: not-available', true))), stderr: 'desk: could not append to the log\n',
     });
   });
 }
@@ -552,14 +446,14 @@ test('a throwing hand_in logs one rejected row and returns the fixed internal er
   const fx = fixture(t);
   const log = join(fx.cwd, 'desk.jsonl');
   fx.env.RESEARCH_VAULT_DESK_LOG = log;
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = runSnapshot(path);
   const dir = dirname(path);
   const mode = statSync(dir).mode;
   chmodSync(dir, 0o500);
   try {
-    const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in } };
+    const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
     const result = child(fx, SERVER, { input: jsonLine(request('tools/call', params)) });
     const error = { code: -32603, message: 'internal error' };
     assert.deepEqual(result, { status: 0, stdout: jsonLine({ jsonrpc: '2.0', id: 1, error }), stderr: '' });
@@ -574,8 +468,10 @@ test('the log cannot append to the regular file receiving protocol stdout', t =>
   const fx = fixture(t);
   const output = join(fx.cwd, 'protocol.jsonl');
   fx.env.RESEARCH_VAULT_DESK_LOG = output;
-  const { tickets } = createProbeRun(fx.vault, 30);
-  const params = { name: 'run_step', arguments: { ticket: tickets.run_step } };
+  const { runKey, tickets } = createRun(fx.vault, choices);
+  const path = recordPath(fx.vault, runKey);
+  const before = runSnapshot(path);
+  const params = { name: 'run_step', arguments: { ticket: tickets.step } };
   const input = jsonLine(request('tools/call', params)) + jsonLine(request('ping', undefined, 2));
   const fd = openSync(output, 'a');
   try {
@@ -584,29 +480,30 @@ test('the log cannot append to the regular file receiving protocol stdout', t =>
   } finally {
     closeSync(fd);
   }
-  assert.equal(readFileSync(output, 'utf8'), jsonLine(response(1, reply('accepted: run_step'))) + jsonLine(response(2, {})));
+  assert.equal(readFileSync(output, 'utf8'), jsonLine(response(1, reply('refused: not-available', true))) + jsonLine(response(2, {})));
+  assert.deepEqual(runSnapshot(path), before);
 });
 
 async function raceHandIns(fx, path, ticket, values) {
   const release = join(fx.cwd, 'release');
   const attempts = values.map((value, index) => {
     const ready = join(fx.cwd, `${index}.ready`);
-    // Bring both writers to publication after they have checked for an existing receipt.
+    // Bring both writers to publication after they have checked for an existing slot file.
     const nodeArgs = fsPreload(`const link = fs.linkSync;
       const pause = new Int32Array(new SharedArrayBuffer(4));
       fs.linkSync = (from, to) => {
-        if (to === ${JSON.stringify(receiptPath(path))}) {
+        if (to === ${JSON.stringify(slotPath(path))}) {
           fs.writeFileSync(${JSON.stringify(ready)}, '');
           const deadline = Date.now() + 10000;
           while (!fs.existsSync(${JSON.stringify(release)})) {
-            if (Date.now() >= deadline) throw new Error('timed out at the receipt publication barrier');
+            if (Date.now() >= deadline) throw new Error('timed out at the slot file publication barrier');
             Atomics.wait(pause, 0, 0, 5);
           }
         }
         return link(from, to);
       };`);
     const { server, done } = startServer(fx, nodeArgs);
-    const params = { name: 'hand_in', arguments: { ticket, value } };
+    const params = { name: 'hand_in', arguments: { ticket, result: resultFor(value) } };
     server.stdin.end(jsonLine(request('tools/call', params)));
     return { ready, server, done };
   });
@@ -629,146 +526,146 @@ async function raceHandIns(fx, path, ticket, values) {
   });
 }
 
-test('racing hand_in processes publish only the winning value hash and leave the record unchanged', { timeout: 20000 }, async t => {
+test('racing hand_in processes publish only the winning result and leave the record unchanged', { timeout: 20000 }, async t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
   const values = ['first', 'second'];
-  const replies = await raceHandIns(fx, path, tickets.hand_in, values);
+  const replies = await raceHandIns(fx, path, tickets.readers[0], values);
   const accepted = response(1, reply('accepted: hand_in'));
   const refused = response(1, reply('refused: already-used', true));
   const winner = replies.findIndex(answer => answer.result.content[0].text === 'accepted: hand_in');
   assert.ok(winner >= 0);
   assert.deepEqual(replies[winner], accepted);
   assert.deepEqual(replies[1 - winner], refused);
-  assert.deepEqual(JSON.parse(readFileSync(receiptPath(path), 'utf8')), { valueSha256: sha(values[winner]) });
+  assert.deepEqual(JSON.parse(readFileSync(slotPath(path), 'utf8')), slotData(values[winner]));
   assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
+  assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
 });
 
-test('racing hand_in processes with the same value both succeed and leave one receipt and the original record', { timeout: 20000 }, async t => {
+test('racing hand_in processes with the same result both succeed and leave one slot file and the original record', { timeout: 20000 }, async t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
-  const replies = await raceHandIns(fx, path, tickets.hand_in, ['same', 'same']);
+  const replies = await raceHandIns(fx, path, tickets.readers[0], ['same', 'same']);
   const accepted = response(1, reply('accepted: hand_in'));
   assert.deepEqual(replies, [accepted, accepted]);
-  assert.deepEqual(JSON.parse(readFileSync(receiptPath(path), 'utf8')), { valueSha256: sha('same') });
+  assert.deepEqual(JSON.parse(readFileSync(slotPath(path), 'utf8')), slotData('same'));
   assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
+  assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
 });
 
 for (const [value, result] of [
   ['published', reply('accepted: hand_in')],
   ['different', reply('refused: already-used', true)],
 ]) {
-  test(`a receipt published during the child check gives ${result.content[0].text}`, t => {
+  test(`a slot file published during the child check gives ${result.content[0].text}`, t => {
     const fx = fixture(t);
-    const { runKey, tickets } = createProbeRun(fx.vault, 30);
+    const { runKey, tickets } = createRun(fx.vault, choices);
     const path = recordPath(fx.vault, runKey);
-    const receipt = receiptPath(path);
-    const bytes = JSON.stringify({ valueSha256: sha('published') }, null, 2) + '\n';
+    const slot = slotPath(path);
+    const bytes = JSON.stringify(slotData('published'), null, 2) + '\n';
     const before = recordSnapshot(path);
     const nodeArgs = fsPreload(`const lstat = fs.lstatSync;
       let published = false;
       fs.lstatSync = (path, ...args) => {
-        if (path === ${JSON.stringify(receipt)} && !published) {
+        if (path === ${JSON.stringify(slot)} && !published) {
           fs.writeFileSync(path, ${JSON.stringify(bytes)}, { flag: 'wx' });
           published = true;
         }
         return lstat(path, ...args);
       };`);
-    const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in, value } };
+    const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor(value) } };
     assert.deepEqual(child(fx, SERVER, { input: jsonLine(request('tools/call', params)), nodeArgs }), {
       status: 0, stdout: jsonLine(response(1, result)), stderr: '',
     });
-    assert.equal(readFileSync(receipt, 'utf8'), bytes);
+    assert.equal(readFileSync(slot, 'utf8'), bytes);
     assert.deepEqual(recordSnapshot(path), before);
-    assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
+    assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
   });
 }
 
-function withoutReceiptLinks(receipt, code = '') {
-  return fsPreload(`const receipt = ${JSON.stringify(receipt)};
+function withoutSlotLinks(slot, code = '') {
+  return fsPreload(`const slot = ${JSON.stringify(slot)};
     const link = fs.linkSync;
     fs.linkSync = (from, to) => {
-      if (to === receipt) throw Object.assign(new Error('test filesystem cannot link'), { code: 'ENOTSUP' });
+      if (to === slot) throw Object.assign(new Error('test filesystem cannot link'), { code: 'ENOTSUP' });
       return link(from, to);
     };
     ${code}`);
 }
 
-test('exclusive-open fallback publishes a receipt and refuses a different value without rewriting it', t => {
+test('exclusive-open fallback publishes a slot file and refuses a different result without rewriting it', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
-  const receipt = receiptPath(path);
+  const slot = slotPath(path);
   const before = recordSnapshot(path);
-  const nodeArgs = withoutReceiptLinks(receipt);
-  const handIn = value => jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.hand_in, value } }));
+  const nodeArgs = withoutSlotLinks(slot);
+  const handIn = value => jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor(value) } }));
   assert.deepEqual(child(fx, SERVER, { input: handIn('first'), nodeArgs }), {
     status: 0, stdout: jsonLine(response(1, reply('accepted: hand_in'))), stderr: '',
   });
-  const published = recordSnapshot(receipt);
-  assert.deepEqual(JSON.parse(published.bytes), { valueSha256: sha('first') });
+  const published = recordSnapshot(slot);
+  assert.deepEqual(JSON.parse(published.bytes), slotData('first'));
   assert.deepEqual(child(fx, SERVER, { input: handIn('second'), nodeArgs }), {
     status: 0, stdout: jsonLine(response(1, reply('refused: already-used', true))), stderr: '',
   });
-  assert.deepEqual(recordSnapshot(receipt), published);
+  assert.deepEqual(recordSnapshot(slot), published);
   assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
+  assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
 });
 
-test('a failed fallback receipt write leaves the partial file and later calls return the fixed internal error', t => {
+test('a failed fallback slot file write leaves the partial file and later calls return the fixed internal error', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
-  const receipt = receiptPath(path);
+  const slot = slotPath(path);
   const before = recordSnapshot(path);
-  const nodeArgs = withoutReceiptLinks(receipt, `const open = fs.openSync;
+  const nodeArgs = withoutSlotLinks(slot, `const open = fs.openSync;
     const write = fs.writeFileSync;
-    let receiptFd;
+    let slotFd;
     fs.openSync = (path, ...args) => {
       const fd = open(path, ...args);
-      if (path === receipt && args[0] === 'wx') receiptFd = fd;
+      if (path === slot && args[0] === 'wx') slotFd = fd;
       return fd;
     };
     fs.writeFileSync = (fd, ...args) => {
-      if (fd === receiptFd) {
+      if (fd === slotFd) {
         write(fd, '{');
-        throw Object.assign(new Error('test receipt write failed'), { code: 'EIO' });
+        throw Object.assign(new Error('test slot file write failed'), { code: 'EIO' });
       }
       return write(fd, ...args);
     };`);
-  const handIn = value => jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.hand_in, value } }));
+  const handIn = value => jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor(value) } }));
   const expected = { status: 0, stdout: jsonLine(internalError(1)), stderr: '' };
   assert.deepEqual(child(fx, SERVER, { input: handIn('first'), nodeArgs }), expected);
-  const partial = recordSnapshot(receipt);
+  const partial = recordSnapshot(slot);
   assert.equal(partial.bytes.toString(), '{');
   for (const value of ['first', 'different']) {
-    assert.deepEqual(child(fx, SERVER, { input: handIn(value), nodeArgs: withoutReceiptLinks(receipt) }), expected);
-    assert.deepEqual(recordSnapshot(receipt), partial);
+    assert.deepEqual(child(fx, SERVER, { input: handIn(value), nodeArgs: withoutSlotLinks(slot) }), expected);
+    assert.deepEqual(recordSnapshot(slot), partial);
   }
   assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['desk-run.json', 'receipt-hand_in.json']);
+  assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
 });
 
-test('losing the fallback open with no readable receipt returns the fixed internal error', t => {
+test('losing the fallback open with no readable slot file returns the fixed internal error', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
-  const receipt = receiptPath(path);
+  const slot = slotPath(path);
   const before = runSnapshot(path);
-  const nodeArgs = withoutReceiptLinks(receipt, `const open = fs.openSync;
+  const nodeArgs = withoutSlotLinks(slot, `const open = fs.openSync;
     fs.openSync = (path, ...args) => {
-      if (path === receipt && args[0] === 'wx') {
-        throw Object.assign(new Error('test publication race left no receipt'), { code: 'EEXIST' });
+      if (path === slot && args[0] === 'wx') {
+        throw Object.assign(new Error('test publication race left no slot file'), { code: 'EEXIST' });
       }
       return open(path, ...args);
     };`);
-  const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in } };
+  const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
   assert.deepEqual(child(fx, SERVER, { input: jsonLine(request('tools/call', params)), nodeArgs }), {
     status: 0, stdout: jsonLine(internalError(1)), stderr: '',
   });
@@ -777,7 +674,7 @@ test('losing the fallback open with no readable receipt returns the fixed intern
 
 test('failure to clean up a temporary file after linking preserves the accepted hand_in', t => {
   const fx = fixture(t);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30);
+  const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
   const nodeArgs = fsPreload(`const unlink = fs.unlinkSync;
@@ -787,20 +684,20 @@ test('failure to clean up a temporary file after linking preserves the accepted 
       }
       return unlink(path, ...args);
     };`);
-  const params = { name: 'hand_in', arguments: { ticket: tickets.hand_in } };
+  const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
   assert.deepEqual(child(fx, SERVER, { input: jsonLine(request('tools/call', params)), nodeArgs }), {
     status: 0, stdout: jsonLine(response(1, reply('accepted: hand_in'))), stderr: '',
   });
   const [temporary, ...fixed] = listing(dirname(path));
   assert.match(temporary, /^\.desk-[a-f0-9-]+\.tmp$/);
-  assert.deepEqual(fixed, ['desk-run.json', 'receipt-hand_in.json']);
-  assert.deepEqual(JSON.parse(readFileSync(receiptPath(path), 'utf8')), { valueSha256: sha('') });
+  assert.deepEqual(fixed, ['run.json', 'slot-1.json']);
+  assert.deepEqual(JSON.parse(readFileSync(slotPath(path), 'utf8')), slotData());
   assert.deepEqual(recordSnapshot(path), before);
 });
 
-test('desk cancel succeeds twice and leaves one empty marker and the original record', t => {
+test('research cancel succeeds twice and leaves one empty marker and the original record', t => {
   const fx = fixture(t);
-  const { runKey } = createProbeRun(fx.vault, 30, NOW);
+  const { runKey } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
   assert.deepEqual(cli(fx, 'cancel', runKey), { status: 0, stdout: '', stderr: '' });
@@ -809,13 +706,13 @@ test('desk cancel succeeds twice and leaves one empty marker and the original re
   assert.deepEqual(cli(fx, 'cancel', runKey), { status: 0, stdout: '', stderr: '' });
   assert.deepEqual(recordSnapshot(cancelledPath(path)), marker);
   assert.deepEqual(recordSnapshot(path), before);
-  assert.deepEqual(listing(dirname(path)), ['cancelled', 'desk-run.json']);
+  assert.deepEqual(listing(dirname(path)), ['cancelled', 'run.json']);
 });
 
-test('desk cancel treats a marker link as already cancelled and leaves the link and its target unchanged', t => {
+test('research cancel treats a marker link as already cancelled and leaves the link and its target unchanged', t => {
   const fx = fixture(t);
-  const { record, untouched } = outsideFixture(fx);
-  const { runKey } = createProbeRun(fx.vault, 30, NOW);
+  const { record, untouched } = outsideFixture(fx, new Date());
+  const { runKey } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const marker = cancelledPath(path);
   symlinkSync(record, marker);
@@ -827,72 +724,26 @@ test('desk cancel treats a marker link as already cancelled and leaves the link 
   untouched();
 });
 
-test('desk probe-run prints only its JSON tickets and writes only their hashes and run state', t => {
-  const fx = fixture(t, { missingVault: true });
-  const explicitVault = join(fx.cwd, 'explicit-vault');
-  mkdirSync(explicitVault);
-  const before = Date.now();
-  const result = cli(fx, 'probe-run', '--vault', explicitVault, '--minutes', '1');
-  const after = Date.now();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stderr, '');
-  const output = JSON.parse(result.stdout);
-  const { runKey, tickets, expires } = output;
-  assert.match(runKey, /^run-[a-z0-9]{12}$/);
-  assert.deepEqual(Object.keys(tickets).sort(), [...TOOLS].sort());
-  for (const [name, letter] of [['hand_in', 'h'], ['read_evidence', 'e'], ['run_step', 's']]) {
-    assert.match(tickets[name], new RegExp(`^${runKey}\\.${letter}\\.[A-Za-z0-9_-]{43}$`));
-  }
-  assert.equal(new Date(expires).toISOString(), expires);
-  assert.ok(Date.parse(expires) >= before + 60000 && Date.parse(expires) <= after + 60000);
-  assert.deepEqual(output, { runKey, tickets, expires });
-  assert.equal(result.stdout, jsonLine(output));
-  const raw = readFileSync(recordPath(explicitVault, runKey), 'utf8');
-  assert.deepEqual(JSON.parse(raw), {
-    hashes: Object.fromEntries(TOOLS.map(name => [name, sha(tickets[name])])), expires,
-  });
-  for (const ticket of Object.values(tickets)) assert.ok(!raw.includes(ticket));
-  assert.equal(existsSync(fx.vault), false);
-  assert.deepEqual(listing(explicitVault), [
-    '.research-tasks', join('.research-tasks', runKey), join('.research-tasks', runKey, 'desk-run.json'),
-  ]);
-});
-
-test('desk probe-run defaults to a 30-minute lifetime', t => {
-  const fx = fixture(t);
-  const before = Date.now();
-  const result = cli(fx, 'probe-run');
-  const after = Date.now();
-  assert.equal(result.status, 0, result.stderr);
-  const end = Date.parse(JSON.parse(result.stdout).expires);
-  assert.ok(end >= before + 1800000 && end <= after + 1800000);
-});
-
-for (const minutes of ['0', '121', '0x10', '1e1', ' 5', '2.0']) {
-  test(`desk probe-run refuses --minutes ${JSON.stringify(minutes)} without writing files`, t => {
-    const fx = fixture(t);
-    const before = treeSnapshot(fx.cwd);
-    const { status, stdout } = cli(fx, 'probe-run', '--minutes', minutes);
-    assert.deepEqual({ status, stdout }, { status: 2, stdout: '' });
-    assert.deepEqual(treeSnapshot(fx.cwd), before);
-  });
-}
-
-test('desk probe-run refuses an absent vault without creating it or its parents', t => {
+test('research start refuses an absent vault without creating it or its parents', t => {
   const fx = fixture(t, { missingVault: true });
   const vault = join(fx.vault, 'parent', 'vault');
   const before = treeSnapshot(fx.cwd);
-  const { status, stdout } = cli(fx, 'probe-run', '--vault', vault);
+  const { status, stdout } = cli(fx, 'start', '--vault', vault);
   assert.deepEqual({ status, stdout }, { status: 2, stdout: '' });
   assert.deepEqual(treeSnapshot(fx.cwd), before);
 });
 
-function outsideFixture(fx) {
+function outsideFixture(fx, now = NOW) {
   const outside = join(fx.cwd, 'outside');
   mkdirSync(outside);
-  const record = join(outside, 'desk-run.json');
-  const ticket = `${FILE_LINK_KEY}.e.${'A'.repeat(43)}`;
-  const bytes = Buffer.from(jsonLine({ hashes: { hand_in: sha('h'), read_evidence: sha(ticket), run_step: sha('s') }, expires: END }));
+  const record = join(outside, 'run.json');
+  const ticket = `${FILE_LINK_KEY}.r1.${'A'.repeat(43)}`;
+  const { question, storeText, liveCheck } = choices;
+  const bytes = Buffer.from(jsonLine({
+    schemaVersion: 1, vault: fx.vault, created: now.toISOString(),
+    expires: new Date(now.getTime() + RUN_LIFETIME_MS).toISOString(), question, storeText, liveCheck,
+    slots: [{ ticketSha256: sha(ticket) }], step: { ticketSha256: sha('step') },
+  }));
   writeFileSync(record, bytes);
   const snapshot = recordSnapshot(record);
   const names = listing(outside);
@@ -903,64 +754,21 @@ function outsideFixture(fx) {
   return { outside, record, ticket, untouched };
 }
 
-test('desk probe-run refuses a .research-tasks link without creating or changing outside files', t => {
-  const fx = fixture(t);
-  const { outside, untouched } = outsideFixture(fx);
-  writeFileSync(join(fx.vault, 'kept'), 'inside');
-  symlinkSync(outside, join(fx.vault, '.research-tasks'), 'junction');
-  const before = treeSnapshot(fx.vault);
-  const { status, stdout } = cli(fx, 'probe-run');
-  assert.deepEqual({ status, stdout }, { status: 2, stdout: '' });
-  assert.deepEqual(treeSnapshot(fx.vault), before);
-  untouched();
-});
-
-test('desk probe-run refuses a .research-tasks link into the vault without writing there', t => {
+test('research start refuses a .research-tasks link into the vault without writing there', t => {
   const fx = fixture(t);
   const target = join(fx.vault, 'tasks-target');
   mkdirSync(target);
   writeFileSync(join(target, 'kept'), 'inside');
   symlinkSync(target, join(fx.vault, '.research-tasks'), 'junction');
   const before = treeSnapshot(fx.vault);
-  const { status, stdout } = cli(fx, 'probe-run');
+  const { status, stdout } = cli(fx, 'start');
   assert.deepEqual({ status, stdout }, { status: 2, stdout: '' });
   assert.deepEqual(treeSnapshot(fx.vault), before);
 });
 
-test('desk probe-run refuses a link at the generated run folder and leaves both trees unchanged', t => {
+test('research cancel refuses a linked run directory without creating or changing outside files', t => {
   const fx = fixture(t);
-  const { outside, untouched } = outsideFixture(fx);
-  const tasks = join(fx.vault, '.research-tasks');
-  const key = 'run-012345abcdef';
-  mkdirSync(tasks);
-  symlinkSync(outside, join(tasks, key), 'junction');
-  const before = treeSnapshot(fx.vault);
-
-  const library = new URL('../bin/lib/desk.ts', import.meta.url).href;
-  const replacement = `export * from ${JSON.stringify(library)};
-    import { createProbeRun as create } from ${JSON.stringify(library)};
-    export function createProbeRun(vault, minutes) {
-      return create(vault, minutes, undefined, Buffer.from('012345abcdef', 'hex'));
-    }`;
-  const nodeArgs = preloadArgs(`import { registerHooks } from 'node:module';
-    registerHooks({ resolve(specifier, context, next) {
-      const resolved = next(specifier, context);
-      if (resolved.url === ${JSON.stringify(library)} && !context.parentURL?.startsWith('data:')) {
-        return next(${JSON.stringify('data:text/javascript,' + encodeURIComponent(replacement))}, context);
-      }
-      return resolved;
-    } });`);
-  const { status, stdout, stderr } = child(fx, CLI, { nodeArgs, args: ['desk', 'probe-run'] });
-  assert.deepEqual({ status, stdout }, { status: 2, stdout: '' });
-  // A mkdir collision would also exit 2, so require the containment diagnostic.
-  assert.match(stderr, /path is outside its workspace folder or cannot be resolved/);
-  assert.deepEqual(treeSnapshot(fx.vault), before);
-  untouched();
-});
-
-test('desk cancel refuses a linked run directory without creating or changing outside files', t => {
-  const fx = fixture(t);
-  const { outside, untouched } = outsideFixture(fx);
+  const { outside, untouched } = outsideFixture(fx, new Date());
   const tasks = join(fx.vault, '.research-tasks');
   mkdirSync(tasks);
   writeFileSync(join(fx.vault, 'kept'), 'inside');
@@ -972,16 +780,16 @@ test('desk cancel refuses a linked run directory without creating or changing ou
   untouched();
 });
 
-test('read_evidence refuses a linked record file and leaves its outside target unchanged', async t => {
+test('hand_in refuses a linked record file and leaves its outside target unchanged', async t => {
   const fx = fixture(t);
   const { record, ticket, untouched } = outsideFixture(fx);
   const run = join(fx.vault, '.research-tasks', FILE_LINK_KEY);
   mkdirSync(run, { recursive: true });
-  const path = join(run, 'desk-run.json');
+  const path = join(run, 'run.json');
   symlinkSync(record, path);
   const { ino, mtimeNs } = lstatSync(path, { bigint: true });
   const before = treeSnapshot(run);
-  assert.deepEqual(await call(fx, 'read_evidence', { ticket }), reply('refused: bad-ticket', true));
+  assert.deepEqual(await call(fx, 'hand_in', { ticket, result: resultFor() }), reply('refused: bad-ticket', true));
   const after = lstatSync(path, { bigint: true });
   assert.deepEqual([after.ino, after.mtimeNs], [ino, mtimeNs]);
   assert.deepEqual(treeSnapshot(run), before);
@@ -991,35 +799,36 @@ test('read_evidence refuses a linked record file and leaves its outside target u
 test('a cancellation link refuses hand_in and leaves its outside target and run files unchanged', async t => {
   const fx = fixture(t);
   const { record, untouched } = outsideFixture(fx);
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
+  const { runKey, tickets } = createRun(fx.vault, choices, NOW);
   const path = recordPath(fx.vault, runKey);
   const marker = cancelledPath(path);
   symlinkSync(record, marker);
   const target = readlinkSync(marker);
   const before = runSnapshot(path);
-  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.hand_in }), reply('refused: cancelled', true));
+  const refusal = { reason: 'cancelled' };
+  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.readers[0], result: resultFor() }), reply('refused: ' + refusal.reason, true));
   assert.deepEqual(runSnapshot(path), before);
   assert.equal(readlinkSync(marker), target);
   untouched();
 });
 
-test('hand_in refuses a receipt link and leaves its outside target and run files unchanged', async t => {
+test('hand_in refuses a slot file link and leaves its outside target and run files unchanged', async t => {
   const fx = fixture(t);
   const outside = join(fx.cwd, 'outside');
   mkdirSync(outside);
-  const target = join(outside, 'receipt');
-  writeFileSync(target, jsonLine({ valueSha256: sha('') }));
-  const { runKey, tickets } = createProbeRun(fx.vault, 30, NOW);
+  const target = join(outside, 'slot file');
+  writeFileSync(target, jsonLine(slotData()));
+  const { runKey, tickets } = createRun(fx.vault, choices, NOW);
   const path = recordPath(fx.vault, runKey);
-  const receipt = receiptPath(path);
-  symlinkSync(target, receipt);
-  const link = readlinkSync(receipt);
+  const slot = slotPath(path);
+  symlinkSync(target, slot);
+  const link = readlinkSync(slot);
   const before = runSnapshot(path);
   const outsideBefore = treeSnapshot(outside);
-  const answer = await handleDeskMessage(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.hand_in } }), fx);
+  const answer = await handleDeskMessage(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } }), fx);
   assert.deepEqual(answer, { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal error' } });
   assert.deepEqual(runSnapshot(path), before);
-  assert.equal(readlinkSync(receipt), link);
+  assert.equal(readlinkSync(slot), link);
   assert.deepEqual(treeSnapshot(outside), outsideBefore);
 });
 

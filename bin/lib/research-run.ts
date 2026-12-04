@@ -1,0 +1,326 @@
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { assertInsideWorkspaceFolder } from './containment.ts';
+import { sha256Hex } from './hash.ts';
+import { resolveVault } from './resolve.ts';
+import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
+
+export const RUN_FOLDER = '.research-tasks';
+const RUN_RECORD = 'run.json';
+const RUN_CANCELLED = 'cancelled';
+const RUN_KEY = /^run-[a-z0-9]{12}$/;
+const TICKET = /^(run-[a-z0-9]{12})\.(s|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
+const HASH = /^[a-fA-F0-9]{64}$/;
+const SCHEMA_VERSION = 1;
+const RUN_KEY_BYTES = 6;
+const TICKET_BYTES = 32;
+const QUESTION_LENGTH_MAX = 2000;
+const SLOTS_MAX = 8;
+const PAGES_MAX = 8;
+const CLAIMS_MAX = 8;
+const RESULT_BYTES_MAX = 262144;
+const RUN_MINUTES = 360;
+const MS_PER_MINUTE = 60_000;
+export const PRIVATE_MODE = 0o600;
+const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
+
+export const RESULT_TEXT_LIMITS = Object.freeze({
+  url: 2048, title: 300, domain: 200, topics: 300, authorityTier: 64, authorityBasis: 64,
+  summary: 1000, subjectName: 100, subjectVersion: 64, claim: 600, quote: 1200,
+});
+
+type WriteRunBytes = (fd: number, bytes: string) => void;
+type RunChoices = { question: string; slots: number; storeText: boolean; liveCheck: boolean };
+type TicketHash = { ticketSha256: string };
+type RunRecord = Omit<RunChoices, 'slots'> & {
+  schemaVersion: typeof SCHEMA_VERSION; vault: string; created: string; expires: string;
+  slots: TicketHash[]; step: TicketHash;
+};
+export type TicketOptions = { cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
+type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
+  | 'too-many-pages' | 'too-many-claims' | 'bad-text';
+
+function isHash(value: unknown): value is string {
+  return typeof value === 'string' && HASH.test(value);
+}
+
+function hasKeys(value: Record<string, unknown>, ...keys: string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isQuestion(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return false;
+  return isIntegerInRange([...value.trim()].length, 1, QUESTION_LENGTH_MAX);
+}
+
+function isIsoTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) && time.toISOString() === value;
+}
+
+function isTicketHash(value: unknown): value is TicketHash {
+  return isRecord(value) && hasKeys(value, 'ticketSha256') && isHash(value.ticketSha256);
+}
+
+export function runFolder(vault: string, runKey: string): string {
+  if (!RUN_KEY.test(runKey)) throw new Error('invalid research run key');
+  const tasks = join(vault, RUN_FOLDER);
+  const run = join(tasks, runKey);
+  assertInsideWorkspaceFolder(vault, tasks, run);
+  return run;
+}
+
+export function runFile(run: string, name: string) {
+  assertInsideWorkspaceFolder(dirname(run), run);
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) throw new Error('invalid research run file name');
+  const path = join(run, name);
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  // A marker link cancels the run regardless of its target.
+  if (entry && !entry.isFile() && !(name === RUN_CANCELLED && entry.isSymbolicLink())) {
+    throw new Error('research run file must be a regular file');
+  }
+  return { path, entry };
+}
+
+function writeRunFile(fd: number, bytes: string, write: WriteRunBytes): void {
+  try { write(fd, bytes); }
+  finally { closeSync(fd); }
+}
+
+export function createRunFile(run: string, name: string, data: unknown, write: WriteRunBytes = writeFileSync): boolean {
+  const temporaryName = `.desk-${randomUUID()}.tmp`;
+  const bytes = JSON.stringify(data) + '\n';
+  const temporary = openSync(runFile(run, temporaryName).path, 'wx', PRIVATE_MODE);
+  try {
+    writeRunFile(temporary, bytes, write);
+    const { path } = runFile(run, name);
+    const source = runFile(run, temporaryName).path;
+    try { linkSync(source, path); }
+    catch (error) {
+      if (errorCode(error) === 'EEXIST') return false;
+      if (!LINK_UNSUPPORTED.has(errorCode(error) ?? '')) throw error;
+      // On a filesystem without hard links, a killed writer can leave the destination incomplete.
+      let fd: number;
+      try { fd = openSync(runFile(run, name).path, 'wx', PRIVATE_MODE); }
+      catch (openError) { if (errorCode(openError) === 'EEXIST') return false; throw openError; }
+      writeRunFile(fd, bytes, write);
+    }
+    return true;
+  } finally {
+    // A killed process can leave a .desk-<id>.tmp file in the run folder, and later calls ignore it.
+    try { unlinkSync(runFile(run, temporaryName).path); }
+    catch { /* Cleanup cannot change the publication result. */ }
+  }
+}
+
+function readRunFile(vault: string, run: string): RunRecord {
+  const { path } = runFile(run, RUN_RECORD);
+  const data = parseJson(readFileSync(path, 'utf8'));
+  if (!isRecord(data) || !hasKeys(data, 'schemaVersion', 'vault', 'created', 'expires', 'question',
+    'storeText', 'liveCheck', 'slots', 'step')) throw new Error('invalid research run');
+  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step } = data;
+  if (schemaVersion !== SCHEMA_VERSION || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
+      || Date.parse(expires) - Date.parse(created) !== RUN_MINUTES * MS_PER_MINUTE
+      || !isQuestion(question) || typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean'
+      || !Array.isArray(slots) || !isIntegerInRange(slots.length, 1, SLOTS_MAX)
+      || !slots.every(isTicketHash) || !isTicketHash(step)) throw new Error('invalid research run');
+  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step };
+}
+
+export function readRun(vault: string, runKey: string): RunRecord {
+  const realVault = realpathSync.native(vault);
+  return readRunFile(realVault, runFolder(realVault, runKey));
+}
+
+export function createRun(vault: string, choices: RunChoices, now = new Date(), runKeyBytes = randomBytes(RUN_KEY_BYTES),
+  { writeRecord }: { writeRecord?: WriteRunBytes } = {}) {
+  const { question, slots, storeText, liveCheck } = choices;
+  if (!isQuestion(question)) throw new Error('--question must be 1 to 2000 characters without control characters');
+  if (!isIntegerInRange(slots, 1, SLOTS_MAX)) throw new Error('--slots must be an integer from 1 to 8');
+  if (typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean') throw new Error('research run choices must be booleans');
+  if (!statSync(vault, { throwIfNoEntry: false })?.isDirectory()) throw new Error('research start: vault must be an existing directory');
+  const realVault = realpathSync.native(vault);
+  const runKey = 'run-' + runKeyBytes.toString('hex');
+  const run = runFolder(realVault, runKey);
+  runFile(run, RUN_RECORD);
+  const created = now.toISOString();
+  const expires = new Date(now.getTime() + RUN_MINUTES * MS_PER_MINUTE).toISOString();
+  const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
+  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s') };
+  const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
+  const record: RunRecord = {
+    schemaVersion: SCHEMA_VERSION, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
+    slots: tickets.readers.map(hash), step: hash(tickets.step),
+  };
+  const tasks = dirname(run);
+  let madeTasks = false;
+  let madeRun = false;
+  try {
+    try {
+      mkdirSync(tasks);
+      madeTasks = true;
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+    }
+    mkdirSync(run);
+    madeRun = true;
+    if (!createRunFile(run, RUN_RECORD, record, writeRecord)) throw new Error('research run record already exists');
+  } catch (error) {
+    if (madeRun) {
+      try { rmSync(runFolder(realVault, runKey), { recursive: true }); }
+      catch { /* Keep the original start error. */ }
+    }
+    if (madeTasks) {
+      try {
+        assertInsideWorkspaceFolder(realVault, tasks);
+        rmdirSync(tasks);
+      } catch { /* Keep the original start error and any other runs. */ }
+    }
+    throw error;
+  }
+  return { runKey, tickets, expires };
+}
+
+export function cancelRun(vault: string, runKey: string): void {
+  const realVault = realpathSync.native(vault);
+  const run = runFolder(realVault, runKey);
+  readRunFile(realVault, run);
+  const { path, entry } = runFile(run, RUN_CANCELLED);
+  if (entry) return;
+  let fd: number;
+  try { fd = openSync(path, 'wx', PRIVATE_MODE); }
+  catch (error) { if (errorCode(error) === 'EEXIST') return; throw error; }
+  closeSync(fd);
+}
+
+export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
+  if (!ticket) return { reason: 'no-ticket' };
+  const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
+  if (!runKey || !kind) return { reason: 'bad-ticket' };
+  const slot = Number(digit);
+  let run: string;
+  let record: RunRecord;
+  try {
+    const vault = realpathSync.native(resolveVault(options).path);
+    run = runFolder(vault, runKey);
+    record = readRunFile(vault, run);
+  } catch (error) {
+    // A killed writer on a filesystem without hard links can leave incomplete JSON.
+    if (error instanceof SyntaxError) throw error;
+    return { reason: 'bad-ticket' };
+  }
+  const issued = kind === 's' ? record.step : record.slots[slot - 1];
+  if (!issued || !timingSafeEqual(Buffer.from(sha256Hex(ticket), 'hex'), Buffer.from(issued.ticketSha256, 'hex'))) {
+    return { reason: 'bad-ticket' };
+  }
+  if (kind === 's') return { reason: 'wrong-tool' };
+  // A cancel cannot stop a hand_in that passed its check before the marker was made.
+  if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };
+  if ((options.now?.getTime() ?? Date.now()) >= Date.parse(record.expires)) return { reason: 'expired' };
+  return { run, slot };
+}
+
+const RESULT_SHAPE = Symbol('hand-in result shape');
+
+function badResult(reason: ResultReason): never {
+  throw new Error(reason, { cause: RESULT_SHAPE });
+}
+
+function fields(input: unknown, ...allowed: string[]): Record<string, unknown> {
+  if (!isPlainObject(input)) return badResult('wrong-type');
+  if (Object.keys(input).some(key => !allowed.includes(key))) return badResult('unknown-field');
+  return input;
+}
+
+function required(input: Record<string, unknown>, key: string): unknown {
+  if (!Object.hasOwn(input, key)) return badResult('missing-field');
+  return input[key];
+}
+
+function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_LIMITS): string {
+  const value = required(input, key);
+  if (typeof value !== 'string') return badResult('wrong-type');
+  if ([...value].length > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
+  if (!value.trim()) return badResult('empty');
+  if (!value.isWellFormed() || value.includes('\0')) return badResult('bad-text');
+  return value;
+}
+
+function readArray(input: unknown, limit: number, excess: ResultReason): unknown[] {
+  if (!Array.isArray(input)) return badResult('wrong-type');
+  if (input.length > limit) return badResult(excess);
+  return input;
+}
+
+function readClaim(input: unknown) {
+  const claim = fields(input, 'claim', 'quote');
+  return { claim: readText(claim, 'claim'), quote: readText(claim, 'quote') };
+}
+
+function readPage(input: unknown) {
+  const page = fields(input, 'url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis',
+    'summary', 'claims', 'subjectName', 'subjectVersion');
+  return {
+    url: readText(page, 'url'), title: readText(page, 'title'), domain: readText(page, 'domain'),
+    topics: readText(page, 'topics'), authorityTier: readText(page, 'authorityTier'),
+    authorityBasis: readText(page, 'authorityBasis'), summary: readText(page, 'summary'),
+    claims: Array.from(readArray(required(page, 'claims'), CLAIMS_MAX, 'too-many-claims'), readClaim),
+    ...(Object.hasOwn(page, 'subjectName') ? { subjectName: readText(page, 'subjectName') } : {}),
+    ...(Object.hasOwn(page, 'subjectVersion') ? { subjectVersion: readText(page, 'subjectVersion') } : {}),
+  };
+}
+
+export function checkResult(input: unknown) {
+  try {
+    if (Buffer.byteLength(JSON.stringify(input) ?? '') > RESULT_BYTES_MAX) return { reason: 'too-large' };
+  } catch { /* An excessively nested result can still receive a shape refusal. */ }
+  try {
+    // Walk only the expected levels. Unexpected values are refused without traversing them.
+    const result = fields(input, 'pages');
+    return { result: { pages: Array.from(readArray(required(result, 'pages'), PAGES_MAX, 'too-many-pages'), readPage) } };
+  } catch (error) {
+    if (error instanceof Error && error.cause === RESULT_SHAPE) return { reason: `bad-result ${error.message}` };
+    throw error;
+  }
+}
+
+export function slotFileName(slot: number): string {
+  if (!isIntegerInRange(slot, 1, SLOTS_MAX)) throw new Error('invalid research slot number');
+  return `slot-${slot}.json`;
+}
+
+export function readSlot(run: string, slot: number) {
+  const { path, entry } = runFile(run, slotFileName(slot));
+  if (!entry) return;
+  const data = parseJson(readFileSync(path, 'utf8'));
+  if (isRecord(data)) {
+    if (data.kind === 'given-up' && hasKeys(data, 'kind')) return { kind: 'given-up' };
+    if (data.kind === 'hand-in' && hasKeys(data, 'kind', 'resultSha256', 'result') && isHash(data.resultSha256)) {
+      const { result } = checkResult(data.result);
+      if (result && sha256Hex(JSON.stringify(result)) === data.resultSha256.toLowerCase()) {
+        return { kind: 'hand-in', resultSha256: data.resultSha256.toLowerCase(), result };
+      }
+    }
+  }
+  throw new Error('invalid research slot file');
+}
+
+export function storeHandIn(run: string, slot: number, result: NonNullable<ReturnType<typeof checkResult>['result']>) {
+  const resultSha256 = sha256Hex(JSON.stringify(result));
+  let existing = readSlot(run, slot);
+  if (!existing) {
+    if (createRunFile(run, slotFileName(slot), { kind: 'hand-in', resultSha256, result })) return 'accepted';
+    existing = readSlot(run, slot);
+    if (!existing) throw new Error('missing research slot file after publication race');
+  }
+  if (existing.kind === 'given-up') return 'slot-closed';
+  return existing.resultSha256 === resultSha256 ? 'accepted' : 'already-used';
+}

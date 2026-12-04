@@ -18,7 +18,7 @@ test('CLI prints usage and exits 0 with no args', () => {
 });
 
 const usageText = 'research-vault <command> [options]\n' +
-  'commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|desk\n';
+  'commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|research\n';
 
 test('the CLI prints usage on stdout and exits 0 with an empty argument list', (t) => {
   const cwd = tmpVault('rv-no-command-');

@@ -17,7 +17,7 @@ export async function main(): Promise<void> {
   const { EXIT_OK, EXIT_FAIL, EXIT_ERROR } = await import('./lib/exit-codes.ts');
 
   const USAGE = `research-vault <command> [options]
-commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|desk`;
+commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|research`;
 
   // R-23: flags may come before the command; the command is the first word no flag takes as its value.
   const argv = process.argv.slice(FIRST_USER_ARG_INDEX);
@@ -26,7 +26,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
   if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(EXIT_OK); }
 
   const commands: Record<string, () => Promise<{ run: (args: ReturnType<typeof parseArgs>) => number | void | Promise<number | void> }>> = {
-    desk: () => import('./commands/desk.ts'),
+    research: () => import('./commands/research.ts'),
     trust: () => import('./commands/trust.ts'),
     host: () => import('./commands/host.ts'),
     init: () => import('./commands/init.ts'),

@@ -20,7 +20,6 @@ const TABLES: Record<string, OptionNames> = {
     'ack-data-egress continue discard force json replace scaffold store-body tested'],
   check: ['cwd now', 'check json report'],
   compile: ['', 'stdout'],
-  desk: ['minutes', ''],
   embed: ['cwd', 'ack-data-egress'],
   export: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'],
   gate: ['cwd expect extra packet run', 'changed check json'],
@@ -31,6 +30,7 @@ const TABLES: Record<string, OptionNames> = {
   obsidian: ['out', ''],
   refresh: ['id', 'dry-run json'],
   related: ['depth direction format rel', ''],
+  research: ['question slots store-text live-check', ''],
   search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
   teach: ['answered answers body-file by kind lesson minutes needle out pass reason result title topic',
     'cancel certify dry-run fix hints labs no-hints prose skip-ungated start terminal'],
@@ -47,8 +47,9 @@ const options = ([strings, booleans]: OptionNames): Record<string, Option> => Ob
   ...words(`${strings} vault`).map((flag: string): [string, Option] => [flag, { type: 'string' }]),
   ...words(`${booleans} help`).map((flag: string): [string, Option] => [flag, { type: 'boolean' }]),
 ]);
-// The flags that take a value under some command: before the command, one of them takes the next word as its value.
-const VALUED = new Set(Object.values(TABLES).flatMap(([strings]: OptionNames) => words(strings)).concat('vault'));
+// Before the command, a value-taking flag consumes the next word. Research's new flags
+// must not consume an existing command name that follows an unrecognized option.
+const VALUED = new Set(Object.entries(TABLES).flatMap(([command, [strings]]) => command === 'research' ? [] : words(strings)).concat('vault'));
 export const csvList = (input: unknown): string[] => String(input ?? '').split(',').map((token: string) => token.trim()).filter(Boolean);
 
 export function textFlag(args: Record<string, unknown>, name: string): string | undefined {
@@ -57,7 +58,7 @@ export function textFlag(args: Record<string, unknown>, name: string): string | 
   throw new Error(`textFlag: expected text for --${name}`);
 }
 
-// The index of the command in argv (flags may come first), or -1.
+// The index of the command in argv, or -1.
 export function commandAt(argv: readonly string[]): number {
   const entries = argv.entries();
   for (const [i, tok] of entries) {

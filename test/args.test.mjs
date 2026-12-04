@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, textFlag } from '../bin/lib/args.ts';
 import { fixtureVault, put, testEnv, tmpVault } from './helpers.mjs';
 
+test('research start parses its four flag values after the command', () => {
+  assert.deepEqual(parseArgs([
+    'research', 'start', '--question', 'Why?', '--slots', '2', '--store-text', 'yes', '--live-check', 'no',
+  ]), { _: ['research', 'start'], question: 'Why?', slots: '2', 'store-text': 'yes', 'live-check': 'no' });
+});
+
 test('a value-taking command flag skips its value before the command', () => {
   assert.deepEqual(parseArgs(['--title', 'lint', 'capture']), { _: ['capture'], title: 'lint' });
 });
@@ -217,15 +223,13 @@ test('a flag before the command works as after it', (t) => {
   assert.equal(before.stdout, 'lint: clean\n');
 });
 
-// Guard: every flag each command reads, in the forms the shipped skills, commands and docs pass them, parses (each run
-// carries --help, so nothing else runs). It fails when one of these flags is dropped from a command's table, or a
-// boolean one becomes value-taking (each is followed by another --flag).
+// Guard the flags shipped callers pass to each command. The CLI runs use --help to avoid side effects.
+// Parse the research flags without --help too, since help suppresses unknown-option errors.
 const READS = {
   advise: '--json',
   capture: '--answer-summary x --authority-basis x --authority-tier x --batch x --body-file x --by-id x --captured-via x --confidence x --content x --content-file x --content-hash x --contributing-ids x --cwd x --date-run x --domain x --fill x --language x --model-id x --operation-id x --outcome x --provider x --question x --related x --series x --source-type x --sources x --state x --subject-name x --subject-version x --summary x --synthesis-basis x --task x --title x --topics a,b --type x --url x --volatility x --ack-data-egress --continue --discard --force --json --replace --scaffold --store-body --tested true',
   check: '--cwd x --now x --check --json --report',
   compile: '--stdout',
-  desk: '--minutes 30',
   embed: '--cwd x --ack-data-egress',
   export: '--chunk 1 --format x --min-authority x --now x --out x --overlap 1 --scope x --ack-data-egress --fresh-only --include-bodies',
   gate: '--cwd x --expect x --extra x --packet x --run x --changed --check --json',
@@ -236,12 +240,14 @@ const READS = {
   obsidian: '--out x',
   refresh: '--id x --dry-run --json',
   related: '--depth 2 --direction in --format x --rel x',
+  research: '--question x --slots 1 --store-text yes --live-check no',
   search: '--body x --cwd x --domain x --limit 5 --now x --semantic x --series x --sort x --text x --topic x --type x --ack-data-egress --include-superseded --json',
   teach: '--answered x --answers 1 --body-file x --by x --kind x --lesson x --minutes 1 --needle a --needle b --out x --pass 1 --reason x --result x --title x --topic x --cancel --certify --dry-run --fix --hints --labs --no-hints --prose --skip-ungated --start --terminal',
   trust: '--revoke --show --yes',
   verify: '--answer-summary x --answered-by x --by-id x --id x --method x --notes x --quotes x --result x --run x --superseded-by x --json --stale --succession',
 };
 test('every flag a command reads, as shipped callers pass it, parses', (t) => {
+  assert.doesNotThrow(() => parseArgs(['research', '--vault', 'x', ...READS.research.split(' ')]));
   const { cli } = sandbox(t);
   for (const [cmd, flags] of Object.entries(READS)) {
     const r = cli(cmd, '--vault', 'x', ...flags.split(' '), '--help');

@@ -72,6 +72,9 @@ test('source scan: the Codex copy contains the paths named by skills, commands a
     ['skills/research-orchestrate/workflow', '.agents/skills/research-orchestrate/workflow'],
   ]);
   assert.ok(files.has(`${payload}/docs/REFERENCE.md`), 'command help needs docs/REFERENCE.md');
+  const researchFiles = [...files.keys()].filter(name =>
+    name === `${payload}/bin/commands/desk.ts` || /\/bin\/(?:commands\/research|lib\/research-run)\.ts$/.test(name));
+  assert.deepEqual(researchFiles.sort(), [`${payload}/bin/commands/research.ts`, `${payload}/bin/lib/research-run.ts`]);
   for (const source of ctx.files.filter(name => /^(skills|commands)\//.test(name))) {
     const body = readFileSync(join(REPO_ROOT, source), 'utf8');
     for (const [, target] of body.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([\w.-]+(?:\/[\w.-]+)*)/g)) {

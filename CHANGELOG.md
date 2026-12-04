@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **Added (R.1):** the Desk ticket server and probe commands for the host boundary test, three Claude Code agents that start without the project's instruction files, and a pre-web bypass for the page-reader agent.
+- **Added (R.1):** the Desk ticket server, three Claude Code agents that start without the project's instruction files, and a pre-web bypass for the page-reader agent.
+- **Added (R.2):** `research start` creates a six-hour run and issues tickets for its readers and step. If writing the record fails, the command attempts to remove the new run folder. `research cancel` marks the run cancelled.
+- **Added (R.2):** Page readers can hand in pages and claims to their assigned slots. Repeating the same hand-in with a valid ticket leaves the run files unchanged.
 
 ## [0.15.1] - 2026-12-04
 
