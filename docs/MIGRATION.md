@@ -13,6 +13,7 @@ The steps above import loose notes into a *new* vault.
 
 Read each applicable upgrade note in [CHANGELOG.md](../CHANGELOG.md) for releases after the plugin version that last wrote the vault, up to and including the installed version.
 
+- **0.16.0** — **Upgrading**
 - **0.15.0** — **Upgrading**
 - **0.14.0** — **Upgrading**
 - **0.7.0** — **Upgrading an existing vault**

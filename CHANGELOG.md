@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-05
+
+### Upgrading
+
+- Finish every incomplete `capture --batch --operation-id` operation that stores page text before you update. Stored source text is now written in a different form, so a replay under 0.16.0 of such an operation that 0.15.1 started can fail with `INPUT_CHANGED` or `DESTINATION_CONFLICT`. See [Resumable capture](docs/REFERENCE.md#resumable-capture-opt-in) for what each code means.
+- One sentence of the vault `AGENTS.md` that `init` writes changed, the one in its section 2.7 on the reference orchestrator. An existing vault gets it with `init --refresh-docs`.
+
 - **Added:** the README names the five tools that the workers of a protected research run declare and says what recorded runs showed about Claude Code's permission prompts for them. When the clerk's call is refused for lack of permission, the skill tells the session to name those tools.
 - **Changed:** Stored source text goes inside one outer backtick fence. Every text line keeps its line number when the title is one line. When line breaks previously made the title occupy multiple body lines, the title is written as one heading line and the text starts earlier than it did. Source headings use literal Markdown and the title stays in frontmatter. The 200-character check for an existing body includes the fence lines. Older entries keep their form until the text is stored again, including through an eligible `capture --fill --replace`. Fill measures the text after removing carriage returns.
 - **Added:** protected web research in the `research-orchestrate` skill. The plugin ships the page reader, run clerk, claim judge and run reviewer agents and the Desk tool server. A run record holds the hashes of the tickets issued to those roles. The step makes vault entries from structured hand-ins, checks quotes and runs lint. The run reviewer, whose declared tools are `read_evidence` and `hand_in`, is tasked with checking the draft against the evidence, and the step records the review result. `research report` returns the run state and entry IDs and, once a plan is complete, a view of the synthesis, its contributing notes and the run’s questions.
