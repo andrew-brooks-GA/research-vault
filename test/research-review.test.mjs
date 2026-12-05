@@ -46,7 +46,7 @@ const proposal = () => ({
     notes: [0], questions: [0], answer: [paragraph()], evidence: [], recommendation: [] },
 });
 
-const transport = {
+const fixtureTransport = (body = Buffer.from(PAGE_TEXT.map(line => `<p>${line}</p>`).join(''))) => ({
   lookup: async () => [{ address: '93.184.216.34', family: 4 }],
   request(_options, respond) {
     const request = new EventEmitter();
@@ -56,12 +56,13 @@ const transport = {
       response.statusCode = 200;
       response.headers = {};
       respond(response);
-      response.emit('data', Buffer.from(PAGE_TEXT.map(line => `<p>${line}</p>`).join('')));
+      response.emit('data', body);
       response.emit('end');
     });
     return request;
   },
-};
+});
+const transport = fixtureTransport();
 
 function start(vault, now = new Date()) {
   const issued = createRun(vault, choices, now);
@@ -1212,4 +1213,73 @@ test('report marks an over-budget synthesis cut and preserves a complete UTF-8 p
   assert.ok(full.startsWith(synthesis.text) && synthesis.text.isWellFormed());
   const next = String.fromCodePoint(full.codePointAt(synthesis.text.length));
   assert.ok(Buffer.byteLength(synthesis.text + next) > 200000);
+});
+
+const FENCED_EVIDENCE = '# Evidence reference\n```\nfirst evidence line\nlast evidence line\n' + 'x'.repeat(160) + '\n```\n';
+
+async function fencedEvidence(t) {
+  const fx = await plan(fixture(t));
+  const path = join(fx.vault, 'sources', fx.ids.source + '.md');
+  const raw = readFileSync(path, 'utf8');
+  writeFileSync(path, raw.split('# Evidence reference\n')[0] + FENCED_EVIDENCE);
+  return fx;
+}
+
+test('research text view numbers the title, both fence lines and stored text by body line', async t => {
+  const fx = await fencedEvidence(t);
+  const expected = { view: 'text', i: 0, from: 1, lines: [
+    { n: 1, text: '# Evidence reference' }, { n: 2, text: '```' }, { n: 3, text: 'first evidence line' },
+    { n: 4, text: 'last evidence line' }, { n: 5, text: 'x'.repeat(160) }, { n: 6, text: '```' }, { n: 7, text: '' },
+  ], total: 7 };
+  for (const ticket of [fx.tickets.judge, fx.tickets.reviewer]) {
+    assert.equal(await evidence(fx, { view: 'text', page: 0 }, ticket), JSON.stringify(expected));
+  }
+});
+
+test('research search view returns stored text and fence hits at their body line numbers', async t => {
+  const fx = await fencedEvidence(t);
+  for (const ticket of [fx.tickets.judge, fx.tickets.reviewer]) {
+    assert.deepEqual(JSON.parse(await evidence(fx, { view: 'search', words: ['evidence line'] }, ticket)), {
+      view: 'search', hits: [{ i: 0, n: 3, text: 'first evidence line' }, { i: 0, n: 4, text: 'last evidence line' }], more: false,
+    });
+    assert.deepEqual(JSON.parse(await evidence(fx, { view: 'search', words: ['```'] }, ticket)), {
+      view: 'search', hits: [{ i: 0, n: 2, text: '```' }, { i: 0, n: 6, text: '```' }], more: false,
+    });
+  }
+});
+
+test('a protected store-text run carries a fenced source through judge, plan, review and report', boundCommand, async t => {
+  const fx = fixture(t);
+  const started = command(fx, ['research', 'start', '--question', choices.question, '--slots', '1',
+    '--store-text', 'yes', '--live-check', 'no']);
+  assert.equal(started.status, 0, started.stderr);
+  const { runKey, tickets } = JSON.parse(started.stdout);
+  Object.assign(fx, { runKey, tickets, folder: join(fx.vault, '.research-tasks', runKey) });
+
+  const extra = 'An added sentence from stored text supports the second example.';
+  const payload = [
+    extra, QUOTE, '```dataviewjs', '```', '~~~', 'middle ````` of a line', '~~~', '````',
+    '<iframe></iframe>', '```\r```', 'Enough additional page detail for the verification threshold.',
+  ].join('\n');
+  const expected = [
+    '# Evidence reference', '```````', extra, QUOTE, '```dataviewjs', '```', '~~~', 'middle ````` of a line',
+    '~~~', '````', '<iframe></iframe>', '``````', 'Enough additional page detail for the verification threshold.',
+    '```````', '',
+  ].join('\n');
+  assert.equal(await handIn(fx, { pages: [page] }, tickets.readers[0]), ACCEPTED);
+  await step(fx, { transport: fixtureTransport(Buffer.from(payload)) });
+  const result = proposal();
+  result.added.push({ page: 0, quote: extra });
+  result.notes[0].blocks.push({ quote: 'a0' });
+  assert.equal(await handIn(fx, result, tickets.judge), ACCEPTED);
+  const staged = await step(fx);
+  assert.equal(await handIn(fx), ACCEPTED);
+  const reviewed = await step(fx);
+  const final = reportJson(fx);
+  const entry = readEntry(join(fx.vault, 'sources', final.entries.sources[0] + '.md'));
+  assert.deepEqual({
+    body: entry.body, addedQuoteAt: /^.{8} L(\d+)@/.exec(entry.data.verifications.at(-1).notes)?.[1],
+    plan: staged.plan.status, review: reviewed.review.status, report: final.review.status,
+    reportedQuote: final.view.notes[0].text.includes(extra),
+  }, { body: expected, addedQuoteAt: '3', plan: 'complete', review: 'passed', report: 'passed', reportedQuote: true });
 });

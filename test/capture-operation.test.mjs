@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
 import { readEntry, walkEntries } from '../bin/lib/fsutil.ts';
+import { sha256Tagged } from '../bin/lib/hash.ts';
 import { defaultVaultPath } from '../bin/lib/resolve.ts';
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const now = '2026-11-13';
@@ -749,4 +750,70 @@ test('a reused source resumes with a receipt whose date and fingerprint are sing
   assert.deepEqual(resumed.operation.created, ['2026-11-13']);
   assert.deepEqual(resumed.skipped, [{ index: 0, id: '2026-11-13-source', reason: { custom: true } }]);
   assert.deepEqual(bytes(f.vault), artifacts);
+});
+
+const LEGACY_BODY = '# Old page\n\nPreviously stored page text.\n';
+const LEGACY_STORED = {
+  type: 'source', title: 'Old page', url: 'https://example.test/old', content: 'Previously stored page text.', storeBody: true,
+};
+
+test('a storeBody plan refuses an old-form source with identical text without duplicating it', t => {
+  const f = fixture([LEGACY_STORED]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  put(f.vault, 'source', '2026-01-01-existing', { source_url: LEGACY_STORED.url, content_hash: sha256Tagged(LEGACY_STORED.content) },
+    LEGACY_BODY);
+  const before = vaultFiles(f.vault);
+  const reply = f.run({ ackDataEgress: true });
+  assert.deepEqual(reply.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'unsuitable existing source: 2026-01-01-existing' }]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+
+test('replaying an incomplete old-form receipt refuses the changed rendering without touching artifacts', t => {
+  const f = fixture([LEGACY_STORED]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const { created: [{ path }] } = f.run({ ackDataEgress: true });
+  const old = fs.readFileSync(path, 'utf8').split('# Old page\n')[0] + LEGACY_BODY;
+  fs.writeFileSync(path, old);
+  const receiptPath = join(f.vault, '.capture-operations/stable_key.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  receipt.phase = 'writing';
+  receipt.manifest = 'pending';
+  receipt.results[0].fingerprint = sha256Tagged(old);
+  fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n');
+  fs.unlinkSync(join(f.vault, '.vault-manifest.json'));
+  const before = vaultFiles(f.vault);
+  const reply = f.run({ ackDataEgress: true });
+  assert.deepEqual(reply.errors, [{ code: 'INPUT_CHANGED', index: 0, retryable: false, error: 'prepared content changed; implementation/defaults are incompatible' }]);
+  assert.deepEqual(vaultFiles(f.vault), before);
+});
+
+test('replaying a receipt that reused an old-form source records the conflict without changing entries', t => {
+  const f = fixture([LEGACY_STORED]);
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const id = '2026-01-01-existing';
+  put(f.vault, 'source', id, { source_url: LEGACY_STORED.url, content_hash: sha256Tagged(LEGACY_STORED.content) },
+    '# Old page\n```\nPreviously stored page text.\n```\n');
+  f.run({ ackDataEgress: true, event: (name, receipt) => {
+    if (name === 'receipt' && receipt.phase === 'writing') fail('EIO');
+  } });
+  const source = join(f.vault, 'sources', id + '.md');
+  const receiptPath = join(f.vault, '.capture-operations/stable_key.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  assert.equal(receipt.phase, 'prepared');
+  assert.deepEqual(receipt.results.map(row => [row.id, row.state]), [[id, 'reused']]);
+  // Model the older writer's source and the fingerprint it saved for the reuse.
+  const old = fs.readFileSync(source, 'utf8').split('# Old page\n')[0] + LEGACY_BODY;
+  fs.writeFileSync(source, old);
+  receipt.results[0].fingerprint = sha256Tagged(old);
+  fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n');
+  const before = vaultFiles(f.vault);
+  before.delete(receiptPath);
+
+  const replay = f.run({ ackDataEgress: true });
+  const errors = [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: 'reused source no longer suitable' }];
+  const saved = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  assert.deepEqual([replay.errors, replay.created, saved.phase, saved.errors], [errors, [], 'needs-repair', errors]);
+  const after = vaultFiles(f.vault);
+  after.delete(receiptPath);
+  assert.deepEqual(after, before);
 });

@@ -8,6 +8,7 @@ import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { TYPE_FOLDER, writeEntry } from './fsutil.ts';
+import { fencedBlock, sourceHeading } from './stored-body.ts';
 import { assertControlledValues } from './validate.ts';
 import { csvList } from './args.ts';
 import { loadBlocklist, matchBlock } from './blocklist.ts';
@@ -225,8 +226,9 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     body = `# ${opts.title}\n\n${String(opts.body).trim()}\n`;
   } else {
     const skel = opts.scaffold ? loadSkeleton(pluginRoot, type) : '';
-    body = skel ? `# ${opts.title}\n\n${skel}\n` : `# ${opts.title}\n`;
-    if (opts.storeBody && opts.content) body += `\n${opts.content}\n`;
+    body = type === 'source' ? sourceHeading(opts.title) : `# ${opts.title}\n`;
+    if (skel) body += `\n${skel}\n`;
+    if (opts.storeBody && opts.content) body += type === 'source' ? `${fencedBlock(String(opts.content))}\n` : `\n${opts.content}\n`;
   }
   // Each edge must name a vault entry or an earlier item of the batch; with ignoreExisting the caller checks its own.
   if (!ctx.ignoreExisting) {

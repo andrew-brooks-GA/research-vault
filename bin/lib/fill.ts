@@ -9,6 +9,7 @@ import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
+import { fencedBlock, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
 import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
@@ -54,7 +55,7 @@ function hashBefore(data: ShapedFields, row: Readonly<Record<string, unknown>>) 
 
 export function prepareFillText(body: Buffer, path: string, cleanText?: FillOptions['cleanText']) {
   const extracted = extractText(body, path);
-  const text = (extracted === null ? '' : cleanText ? cleanText(extracted) : extracted).trim();
+  const text = withoutCarriageReturns((extracted === null ? '' : cleanText ? cleanText(extracted) : extracted).trim());
   return { text, textBytes: Buffer.byteLength(text) };
 }
 
@@ -76,14 +77,14 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
   const write = (body: string, added: ReturnType<typeof row>) => {
     entry.data.verifications = [...rows, added];
-    writeEntry(path, entry.data, body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
+    writeEntry(path, entry.data, sourceHeading(`${entry.data.title}`) + body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
     writeManifest(vaultPath, buildManifest(vaultPath, clock));
   };
 
   if (opts.discard) {
     if (!lastFill || !isFill(lastFill)) return refused('no fill wrote this body');
     hashBefore(entry.data, lastFill);
-    write(`# ${entry.data.title}\n`, row('human-spot-check', `discarded: ${now}, the text of the fill of ${lastFill.date}`));
+    write('', row('human-spot-check', `discarded: ${now}, the text of the fill of ${lastFill.date}`));
     return { id, result: 'discarded' };
   }
   const contentFile = opts.contentFile;
@@ -142,6 +143,6 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   if (textBytes > FILL_MAX_BYTES) return { id, result: 'too-large', textBytes };
   const newRow = added(textBytes);
   entry.data.updated = now;
-  write(`# ${entry.data.title}\n\n${text.text}\n`, newRow);
+  write(`${fencedBlock(text.text)}\n`, newRow);
   return { id, result: 'filled', textBytes, ...(fetchedFrom ? { fetchedFrom } : {}) };
 }

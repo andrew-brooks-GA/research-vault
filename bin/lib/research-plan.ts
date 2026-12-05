@@ -5,12 +5,11 @@ import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { isSafeListValue, readRunJson } from './research-run.ts';
 import { quotesFile } from './research-pages.ts';
 import { isRecord } from './unknowns.ts';
+import { fencedBlock as buildFence, literalMarkdown } from './stored-body.ts';
 
 export const PLAN_BY_ID = 'research-orchestrate';
 const TOPICS_MAX = 8; // at most 8 topics
-const MIN_FENCE = 3; // at least three backticks
 const QUOTE_SOURCE = 'Source: '; // Source: <source ID> (fixture: Source: 2025-12-01-first-source)
-const ASCII_PUNCTUATION = /[!-\/:-@\[-`{-~]/g;
 const FENCE_ENDINGS = /[\u2028\u2029]/g;
 
 type Block = Proposal['notes'][number]['blocks'][number];
@@ -58,18 +57,10 @@ export function planQuotes(run: string, proposal: Proposal, finished: ProposalSo
   return quotes;
 }
 
-export function literalMarkdown(text: string): string {
-  return text.trim().replace(ASCII_PUNCTUATION, punctuation => '\\' + punctuation);
-}
-
-const fenceText = (text: string) => text.replace(/\r/g, '').replace(FENCE_ENDINGS, '\n');
+export { literalMarkdown };
 
 export function fencedBlock(text: string, language: string): string {
-  const clean = fenceText(text);
-  let length = MIN_FENCE;
-  for (const [run] of clean.matchAll(/`+/g)) length = Math.max(length, run.length + 1);
-  const fence = '`'.repeat(length);
-  return `${fence}${language}\n${clean}\n${fence}`;
+  return buildFence(text.replace(FENCE_ENDINGS, '\n'), language);
 }
 
 export function citationSetsMatch(scanned: ReadonlySet<string>, written: ReadonlySet<string>): boolean {

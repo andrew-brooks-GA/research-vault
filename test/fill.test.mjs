@@ -102,7 +102,7 @@ test('fill: filled stores the text, the bytes\' hash and one row that does not r
   assert.equal(r.result, 'filled');
   assert.equal(r.fetchedFrom, 'https://raw.example.org/p');
   const e = entry(dir, id);
-  assert.ok(e.body.startsWith(`# ${id}\n\n`) && e.body.includes('it’s stable.'));
+  assert.ok(e.body.startsWith('# 2026\\-01\\-01\\-a\n```\n') && e.body.includes('it’s stable.'));
   assert.equal(e.data.content_hash, sha256Tagged(PAGE));
   assert.equal(e.data.source_url, 'https://example.org/p');
   assert.equal(e.data.updated, '2026-06-12');
@@ -184,7 +184,7 @@ test('fill: --replace refills what a fill wrote and keeps the first hash; --disc
   assert.match(e.data.verifications.at(-1).notes, /content_hash was sha256:old/);
   assert.equal((await fillSource(dir, id, { now: NOW.now, discard: true })).result, 'discarded');
   e = entry(dir, id);
-  assert.equal(e.body, `# ${id}\n`);
+  assert.equal(e.body, '# 2026\\-01\\-01\\-a\n');
   assert.equal(e.data.content_hash, 'sha256:old');
   const row = e.data.verifications.at(-1);
   assert.deepEqual([row.method, row.result], ['human-spot-check', 'inconclusive']);

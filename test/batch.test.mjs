@@ -237,7 +237,7 @@ test('batch: string contentBytes take precedence over object content for hashing
   assert.deepEqual(result.errors, []);
   const entry = readFileSync(join(dir, 'sources', '2026-06-12-explicit-bytes.md'), 'utf8');
   assert.ok(entry.includes('\ncontent_hash: "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"\n'));
-  assert.ok(entry.endsWith('\n---\n# Explicit bytes\n\n[object Object]\n'));
+  assert.ok(entry.endsWith('\n---\n# Explicit bytes\n```\n[object Object]\n```\n'));
 });
 
 test('batch: a numeric subject version is stored as a string', t => {
