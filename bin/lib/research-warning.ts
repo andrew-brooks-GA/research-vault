@@ -1,0 +1,1 @@
+export const UNPROTECTED_RESEARCH_WARNING = 'Unprotected web research. This host could not start the restricted research tools. The session that reads web pages keeps its normal tools. A hostile page could steer it to read or change files or send information out.';

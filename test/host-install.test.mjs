@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { manageCodex, installationFiles, shellQuote } from '../bin/lib/host-install.ts';
 import { context } from '../scripts/deps.ts';
+import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
 
 function project(t) {
   const root = mkdtempSync(join(tmpdir(), "rv codex $' "));
@@ -91,6 +92,10 @@ test('source scan: the Codex copy contains the paths named by skills, commands a
       const generatedName = source.startsWith('skills/') ? `.agents/${source}` : `.agents/skills/${source.slice('commands/'.length, -3)}/SKILL.md`;
       const generated = files.get(generatedName)?.toString().replaceAll("'\\''", "'");
       const packagePath = `${join(root, payload)}/${target}`;
+      if (target === 'skills/research-orchestrate/protected-workflow') {
+        assert.ok(!generated?.includes(packagePath), 'the package ships the protected script for parity, unused by the Codex skill');
+        continue;
+      }
       const path = redirect ? join(root, redirect) : packagePath;
       assert.ok(generated?.includes(path), `${generatedName} must point to ${installed}`);
       if (redirect) assert.ok(!generated.includes(packagePath), `${generatedName} must not point to ${payload}/${target}`);
@@ -500,4 +505,56 @@ test('the Codex orchestrate script runs the pinned launcher, not the path args.c
   assert.ok(script.includes(`const CLI = ${JSON.stringify(launcher)}`), 'the constant in the text is the launcher');
   assert.ok(!script.includes('${args.cli}') && !script.includes('absolute path to research-vault.mjs'), 'the text sends no reader to args.cli');
   assert.ok(script.includes('cli = not read in this Codex copy: every command runs the launcher of section 0'), 'the args comment names the launcher');
+});
+
+test('the Codex adapter in every generated skill carries the fixed research warning', t => {
+  for (const [name, body] of generatedMarkdown(t)) {
+    const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
+    const line = adapter.split('\n').find(line => line.startsWith('This host runs research unprotected.'));
+    assert.equal(line?.slice(line.indexOf('Unprotected web research.')), UNPROTECTED_RESEARCH_WARNING, name);
+  }
+});
+
+test('the Codex research adapter directs the session to sequential unprotected steps with consent', t => {
+  const { skill } = installedSkill(t, 'research-orchestrate');
+  assert.match(skill, /Show this warning before any unprotected web request and ask a user once whether to proceed\. The old flow fetches pages again for quote checks regardless of the page-text choice\. If they agree or no user is present, use the sequential steps in Unprotected mode\./);
+});
+
+test('the Codex page text question describes quote checks in the unprotected flow', t => {
+  const { skill } = installedSkill(t, 'research-orchestrate');
+  const question = skill.split('\n').find(line => line.includes('**Page text**'));
+  assert.match(question ?? '', /Without it, the old flow still fetches pages again for quote checks\./);
+});
+
+test('only the generated research skill and command adapter point to Unprotected mode', t => {
+  for (const [name, body] of generatedMarkdown(t)) {
+    const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
+    assert.equal(adapter.includes('Unprotected mode'), /^\.agents\/skills\/research(?:-orchestrate)?\/SKILL\.md$/.test(name), name);
+  }
+});
+
+test('every generated adapter tells the session to repeat the warning in the final answer', t => {
+  for (const [name, body] of generatedMarkdown(t)) {
+    const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
+    assert.match(adapter, /Repeat the warning in the final answer\./, name);
+  }
+});
+
+test('the generated Codex research skill and command give no protected startup instructions', t => {
+  const { files } = installationFiles(project(t));
+  for (const name of ['research-orchestrate', 'research']) {
+    const skill = files.get(`.agents/skills/${name}/SKILL.md`).toString();
+    assert.doesNotMatch(skill, /research start|protected-workflow|follow the protected workflow/, name);
+  }
+});
+
+test('Codex ships the protected workflow only in the pinned payload and installs no restricted research server or agents', t => {
+  const { files } = installationFiles(project(t));
+  const script = 'skills/research-orchestrate/protected-workflow';
+  assert.ok(files.has('.research-vault-host/codex/package/' + script));
+  assert.equal(files.has('.agents/' + script), false);
+  assert.equal([...files.keys()].some(path => /(?:^|\/)mcp\/desk\.mjs$|(?:^|\/)\.mcp\.json$/.test(path)), false);
+  for (const role of ['page-reader', 'run-clerk', 'claim-judge', 'run-reviewer']) {
+    assert.equal(files.has(`.codex/agents/research-vault-${role}.toml`), false);
+  }
 });

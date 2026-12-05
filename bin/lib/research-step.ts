@@ -89,7 +89,11 @@ function quoteCounts(quotes: Evidence[]): QuoteCounts {
   return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
 }
 
-function stepAnswer(status: 'complete' | 'more' | 'waiting' | 'lock-busy' | 'unfinished', rows: (FinalRow | undefined)[],
+export const STEP_STATUSES: readonly ['complete', 'more', 'waiting', 'lock-busy'] =
+  ['complete', 'more', 'waiting', 'lock-busy'];
+type StepStatus = typeof STEP_STATUSES[number];
+
+function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefined)[],
   plan: ReturnType<typeof planState>, review: ReviewAnswer) {
   const pages = rows.map((row, i): PublicRow => {
     if (!row) return { i, status: 'pending', quotesChecked: 0, quotesFound: 0 };
@@ -456,7 +460,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const readSlots = () => readResearchSlots(run, record);
-  const answer = (status: 'complete' | 'more' | 'waiting' | 'lock-busy', rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>) =>
+  const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>) =>
     stepAnswer(status, rows, plan, reviewState(run, plan.status === 'complete'));
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();

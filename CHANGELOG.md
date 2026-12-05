@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (R.4):** The judge and reviewer prompts clarify paraphrasing a checked quote that contains the run key and finding source IDs in question and synthesis frontmatter. The research capture test covers an allowed domain with a malformed vault taxonomy.
+
+- **Added (R.4):** The protected research workflow dispatches ticketed readers, clerk, claim judge and reviewer. The skill asks about kinds of source, breadth and page text and explains that the protected step may fetch pages again as needed to check quotes when page text is not stored. It reports the entries and verdict, and cancels runs that stop after setup. Question close-out requires a passing review and synthesis text in the report.
+- **Added (R.4):** `research start` returns the plugin's reader taxonomy lists.
+- **Changed (R.4):** Reviewer evidence lists source IDs for pages and marks draft and entry lines cut when they exceed 9000 code points or would alone exceed the answer byte limit. The judge and reviewer instructions cover wrapped quotes, refused plan items, citation forms and findings for shortened vault evidence. Unprotected research logs and returns a fixed warning. The Codex adapter displays it and directs research sessions to the sequential unprotected steps.
+
 - **Added (R.4):** Completed research plans retain entry fingerprints. An evidence-only run reviewer uses a separate ticket to inspect the draft, including reused entries, search the wider vault and hand in a structured verdict. The step records a passing synthesis in the claims ledger with its run key and reports a missing reviewer as `reviewer-missing`.
 - **Added (R.4):** `research report` prints the run's progress, entry IDs including reused entries, and bounded text from the synthesis and its contributing notes, marking shortened synthesis text.
 

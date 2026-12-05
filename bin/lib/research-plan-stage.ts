@@ -15,24 +15,28 @@ import { isIntegerInRange, parseJson } from './unknowns.ts';
 type Operation = ReturnType<typeof captureOperation>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
-type ItemKind = 'added' | 'question' | 'note' | 'synthesis' | 'plan';
+export const DRAFT_KINDS: readonly ['question', 'note', 'synthesis'] = ['question', 'note', 'synthesis'];
+export const ITEM_KINDS: readonly ['added', ...typeof DRAFT_KINDS, 'plan'] = ['added', ...DRAFT_KINDS, 'plan'];
+type ItemKind = typeof ITEM_KINDS[number];
 const REPAIR_CODES = {
   RECEIPT_IO: 'receipt-io', INPUT_CHANGED: 'input-changed', MANIFEST_IO: 'manifest-io', ARTIFACT_IO: 'artifact-io',
 };
-const ITEM_CODES = new Set([
+export const ITEM_CODES = new Set([
   'quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
   ...Object.values(REPAIR_CODES), 'incomplete', 'error',
 ]);
-const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const LINT_FAILED = 'lint-failed';
+export const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+export const LINT_FAILED = 'lint-failed';
 const nonnegative = (value: unknown): value is number => isIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);
 const itemKind = (value: unknown): value is ItemKind =>
-  value === 'added' || value === 'question' || value === 'note' || value === 'synthesis' || value === 'plan';
+  ITEM_KINDS.some(kind => value === kind);
 type Item = { kind: ItemKind; index: number; code: string };
 type LintRow = { code: string; count: number };
-type ResultStatus = 'complete' | 'refused' | 'needs-repair';
+type ResultStatus = typeof PROPOSAL_LIMITS.statuses[number];
+export const PLAN_STATUSES: readonly ['none', 'pending', ...typeof PROPOSAL_LIMITS.statuses] =
+  ['none', 'pending', ...PROPOSAL_LIMITS.statuses];
 export const isDraftKind = (value: unknown): value is EntryKind =>
-  value === 'question' || value === 'note' || value === 'synthesis';
+  DRAFT_KINDS.some(kind => value === kind);
 export type PlanEntry = { kind: EntryKind; id: string; sha256: string; created: boolean };
 type Result = {
   status: ResultStatus; created: string[]; reused: string[];
@@ -88,10 +92,12 @@ function storedPlanLayout(path: string): PlanLayout | undefined {
   return { kinds, contributing };
 }
 function publicResult(value: unknown, proposal: number): PlanAnswer {
-  if (!isPlainObject(value) || (value.status !== 'complete' && value.status !== 'refused' && value.status !== 'needs-repair')
-      || !Array.isArray(value.created) || !Array.isArray(value.reused) || !Array.isArray(value.items) || !Array.isArray(value.lint)) {
+  if (!isPlainObject(value) || !Array.isArray(value.created) || !Array.isArray(value.reused)
+      || !Array.isArray(value.items) || !Array.isArray(value.lint)) {
     throw new Error('invalid research plan result');
   }
+  const status = PROPOSAL_LIMITS.statuses.find(candidate => candidate === value.status);
+  if (!status) throw new Error('invalid research plan result');
   const items = Array.from(value.items, (row: unknown): Item => {
     if (!isPlainObject(row) || !itemKind(row.kind) || !nonnegative(row.index)
         || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) throw new Error('invalid research plan item');
@@ -103,11 +109,11 @@ function publicResult(value: unknown, proposal: number): PlanAnswer {
     }
     return { code: row.code, count: row.count };
   });
-  return { status: value.status, proposal, created: value.created.length, reused: value.reused.length, items, lint };
+  return { status, proposal, created: value.created.length, reused: value.reused.length, items, lint };
 }
 
 type PlanAnswer = {
-  status: 'none' | 'pending' | ResultStatus; proposal: number; created: number; reused: number; items: Item[]; lint: LintRow[];
+  status: typeof PLAN_STATUSES[number]; proposal: number; created: number; reused: number; items: Item[]; lint: LintRow[];
 };
 
 export function completePlan(run: string, plan = planState(run, true)) {

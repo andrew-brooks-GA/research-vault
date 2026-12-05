@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLOATING } from '../bin/lib/fill.ts';
 import { slugify } from '../bin/lib/ids.ts';
+import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
 import { context, extract } from '../scripts/deps.ts';
 import { readFileSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const WORKFLOW = join('skills', 'research-orchestrate', 'workflow');
+const PROTECTED_WORKFLOW = join('skills', 'research-orchestrate', 'protected-workflow');
 const ctx = context();
 const skillMarkdown = ctx.files.filter(f => /^skills\/[^/]+\/.+\.md$/.test(f));
 const skillAndCommandMarkdown = [...skillMarkdown, ...ctx.files.filter(f => /^commands\/[^/]+\.md$/.test(f))];
@@ -191,7 +193,7 @@ test('the claims-gate skill holds the packet rules and the rule for edits after 
 test('the gate rules of research-teach and research-orchestrate sit in an Invariants block within the first 12,000 bytes', () => {
   for (const [skill, names] of [
     ['research-teach', ['teach lint', 'lesson-reader', 'research-claims-gate', 'MERIT']],
-    ['research-orchestrate', ['research-claims-gate', 'Close out', 'MERIT', 'Write step']],
+    ['research-orchestrate', ['research-claims-gate', 'Close out', 'MERIT', 'Write step', 'research report', 'research cancel', 'before any unprotected web request']],
   ]) {
     const bytes = readFileSync(join(ROOT, `skills/${skill}/SKILL.md`));
     const start = bytes.indexOf('\n## Invariants\n');
@@ -215,7 +217,7 @@ test('orchestrate section 2 names a Workflow script file under the plugin root',
   const reference = workflowSection().match(/`(\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/research-orchestrate\/[^`\s]+)`/);
   assert.ok(reference, 'section 2 names the script under the plugin root');
   const path = resolve(reference[1].replace('${CLAUDE_PLUGIN_ROOT}', ROOT));
-  assert.equal(path, join(ROOT, WORKFLOW));
+  assert.equal(path, join(ROOT, PROTECTED_WORKFLOW));
   assert.ok(statSync(path).isFile(), reference[1]);
 });
 
@@ -321,7 +323,7 @@ test('the orchestrate script hands the Write step https addresses and no version
   assert.deepEqual(inScript, inFill);
   for (const s of ['[--subject-name <subjectName>] [--subject-version <subjectVersion>]', 'Pass each of the two only when the page has that field; never make up a version.', 'A PDF may give no text to check (the one PDF probed gave none): where a paper or a report has an HTML page of its full text, read that page and give its address; give a PDF address only when there is none, and its quotes may then stay unchecked.']) assert.ok(script.includes(s), s);
   for (const s of ['A PDF source answers `no-text`', '`capture --fill <id> --content-file <file> --ack-data-egress`']) assert.ok(skill.includes(s), s);
-  // Section 3 gives the same nine words by hand.
+  // The unprotected sequential steps list the same nine words.
   const byHand = skill.slice(skill.indexOf("The script's address repair does not run here")).split('\n')[0];
   assert.deepEqual([...byHand.matchAll(/`([a-z]+)`/g)].map((m) => m[1]), inFill);
   for (const s of ['give an `http://` address with no port in its `https://` form', 'pass no `--subject-version`']) assert.ok(byHand.includes(s), s);
@@ -375,3 +377,104 @@ test('teach profile formats share their markers and interview references', () =>
   const rule = read('skills/research-teach/PATH-FORMAT.md').split('\n').find(line => line.startsWith('- **Cut a profile'));
   assert.ok(rule.includes('PATH_PROJECT_AFTER'));
 });
+
+test('source scan: the unprotected section names its installed workflow file', () => {
+  const unprotected = read('skills/research-orchestrate/SKILL.md').split('\n## Unprotected mode\n')[1];
+  const reference = unprotected.match(/`(\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/research-orchestrate\/workflow)`/);
+  assert.ok(reference);
+  assert.ok(statSync(resolve(reference[1].replace('${CLAUDE_PLUGIN_ROOT}', ROOT))).isFile());
+});
+
+// Guard the research interview and protected run instructions in the sections the session uses.
+for (const [name, pattern] of [
+  ['the source kinds interview limits the run to eight readers', /\*\*Kinds of source\*\*.*one reader for each kind, eight at most/],
+  ['the breadth interview offers two or four pages per lane', /\*\*Breadth\*\*.*two pages a lane, or four/],
+  ['the page text interview describes storing a copy or refetching for quotes', /\*\*Page text\*\*.*--store-text.*may this run store page text.*a copy of someone else's page kept in the vault\. Without it, the protected step may fetch pages again as needed to check quotes\./],
+  ['protected start derives live checking from storage and defaults to no storage', /With `--store-text yes` pass `--live-check no`\. With `--store-text no` pass `--live-check yes`\. With no user use `--store-text no --live-check yes`/],
+  ['the protected skill starts a run with the selected slots and text choices', /`research start --question <text> --slots <count of kinds> --store-text <yes\|no> --live-check <yes\|no>`/],
+  ['the protected skill reports the completed or stopped run', /When the script returns a result, run `research report <run key>`/],
+  ['the protected skill cancels a stopped run', /report the code and the report's state, run `research cancel <run key>`, and stop/],
+  ['the protected skill keeps the server tools out of the session', /The session does not call the server's tools\./],
+]) {
+  test('source scan: ' + name, () => {
+    assert.match(read('skills/research-orchestrate/SKILL.md'), pattern);
+  });
+}
+
+function orchestrateSection(heading) {
+  const section = read('skills/research-orchestrate/SKILL.md').split(`\n## ${heading}\n`)[1];
+  assert.ok(section, heading);
+  return section.split('\n## ')[0];
+}
+
+test('source scan: the research interview has exactly three questions', () => {
+  const interview = orchestrateSection('1. Clarify, then check the vault first');
+  assert.deepEqual([...interview.matchAll(/^   - \*\*(.*?)\*\*/gm)].map(([, title]) => title),
+    ['Kinds of source', 'Breadth', 'Page text']);
+});
+
+test('source scan: protected startup uses the project vault and offers the warned alternative for another vault', () => {
+  const startup = orchestrateSection('2. Run the workflow');
+  assert.match(startup, /vault that resolves for this project with no `--vault` flag.*cannot serve it from this project and offer to stop or continue unprotected with the warning and consent in §3/);
+  assert.match(startup, /using that project vault's absolute path as `--vault`, run `research start/);
+});
+
+test('source scan: the unprotected consent question discloses refetching whatever the storage choice', () => {
+  const stops = orchestrateSection('3. If the protected run cannot start or stops');
+  assert.match(stops, /Show the warning below\..*ask once whether to continue unprotected, saying that the old flow fetches pages again for quote checks regardless of the page-text choice\. Proceed only if they agree\./);
+});
+
+test('source scan: a stop after the readers start never enters unprotected mode', () => {
+  const stops = orchestrateSection('3. If the protected run cannot start or stops');
+  assert.match(stops, /For any other stop code,.*and stop\. A stop after the readers start never leads to Unprotected mode\./);
+});
+
+test('source scan: a missing Workflow result is reported before cancelling even when report fails', () => {
+  const stops = orchestrateSection('3. If the protected run cannot start or stops');
+  assert.match(stops, /Workflow call throws or returns nothing, run `research report <run key>` and tell the user its state, or say that the report failed\. Then run `research cancel <run key>` even if the report failed, and stop/);
+});
+
+test('source scan: protected close-out requires a pass and synthesis text and explains a changed synthesis', () => {
+  const close = orchestrateSection('4. Close out from the protected report');
+  assert.match(close, /close an older question[\s\S]*only when the review is `passed` and the report’s `view.synthesis` contains its `text`\./i);
+  assert.match(close, /If the review is `passed` and `view.synthesis` has `code: "changed"`, say that the recorded pass was for the earlier text\./);
+});
+
+for (const file of ['skills/research-orchestrate/SKILL.md', 'commands/research.md']) {
+  test('source scan: ' + file + ' has the exact unprotected warning', () => {
+    const warnings = read(file).split('\n').filter(line => line.startsWith('> Unprotected web research.'));
+    assert.deepEqual(warnings, ['> ' + UNPROTECTED_RESEARCH_WARNING]);
+  });
+}
+
+async function runUnprotected(lanes, pages) {
+  const actions = [];
+  const AsyncFunction = (async () => {}).constructor;
+  const run = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow',
+    read(WORKFLOW).replace(/^export /, ''));
+  const output = await run(async (_task, { phase }) => {
+    actions.push(['agent', phase]);
+    if (phase === 'Recon') return 'none';
+    if (phase === 'Research') return { pages };
+    return { status: 'complete', lint: '' };
+  }, fns => Promise.all(fns.map(fn => fn())), null, title => actions.push(['phase', title]),
+  message => actions.push(['log', message]), { question: 'q', cli: '/cli', vault: '/v', today: '2026-11-17',
+    runKey: 'run-sample', storeText: false, lanes, pagesPerLane: 2 });
+  return { actions, output };
+}
+
+test('the unprotected workflow logs the fixed warning as its first action', async () => {
+  const { actions } = await runUnprotected([], []);
+  assert.deepEqual(actions[0], ['log', UNPROTECTED_RESEARCH_WARNING]);
+});
+
+for (const [name, lanes, pages] of [
+  ['no lanes', [], []],
+  ['no pages', ['documentation'], []],
+  ['a completed write', ['documentation'], [{ url: 'https://example.org/guide', claims: [] }]],
+]) {
+  test('the unprotected workflow returns the fixed warning with ' + name, async () => {
+    const { output } = await runUnprotected(lanes, pages);
+    assert.equal(output.warning, UNPROTECTED_RESEARCH_WARNING);
+  });
+}

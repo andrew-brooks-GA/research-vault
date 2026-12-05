@@ -62,17 +62,19 @@ export function researchPages(handIns: readonly HandIn[]) {
 
 export type ResearchPage = ReturnType<typeof researchPages>[number];
 
-const FAILURES = Object.freeze({
+export const FAILURES = Object.freeze({
   'policy-refused': true, 'invalid-address': true, blocked: true, 'invalid-value': true,
   'id-taken': true, ambiguous: true, 'error': true,
 });
-const FILLS = Object.freeze({
+export const FILLS = Object.freeze({
   filled: true, 'kept': true, 'not-stored': true, 'other-address': true, refused: true, 'version-floating': true,
   unreachable: true, 'no-text': true, 'too-large': true, 'policy-refused': true, budget: true,
 });
 export type FailureCode = keyof typeof FAILURES;
 export type FillCode = keyof typeof FILLS;
-export type Source = { status: 'captured' | 'reused'; sourceId: string };
+export const SOURCE_STATUSES: readonly ['captured', 'reused'] = ['captured', 'reused'];
+export const PAGE_STATUSES = [...SOURCE_STATUSES, 'same-document', 'failed', 'pending'];
+export type Source = { status: typeof SOURCE_STATUSES[number]; sourceId: string };
 export type QuoteCounts = { quotesChecked: number; quotesFound: number };
 export type FinalRow = { i: number } & QuoteCounts & (
   | { status: 'failed'; code: FailureCode }
@@ -81,7 +83,7 @@ export type FinalRow = { i: number } & QuoteCounts & (
 );
 const id = (input: unknown): input is string => entryIdOrNull(input) !== null;
 const count = (input: unknown): input is number => typeof input === 'number' && Number.isSafeInteger(input) && input >= 0;
-export const sourceStatus = (input: unknown): input is Source['status'] => input === 'captured' || input === 'reused';
+export const sourceStatus = (input: unknown): input is Source['status'] => SOURCE_STATUSES.some(status => status === input);
 export const fillCode = (input: unknown): input is FillCode => typeof input === 'string' && Object.hasOwn(FILLS, input);
 const failureCode = (input: unknown): input is FailureCode => typeof input === 'string' && Object.hasOwn(FAILURES, input);
 export const pageFile = (i: number) => `page-${i}.json`; // page-<i>.json

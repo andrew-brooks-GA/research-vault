@@ -11,6 +11,8 @@ import { quotesFile, readFinishedResearch, readResearchSlots } from './research-
 import { loadSchema } from './schema.ts';
 import { isIntegerInRange } from './unknowns.ts';
 
+const PLAN_RESULT_STATUSES: readonly ['complete', 'refused', 'needs-repair'] = ['complete', 'refused', 'needs-repair'];
+
 export const PROPOSAL_LIMITS = Object.freeze({
   bytes: 262144, // 262144 UTF-8 bytes
   slots: 3, // three proposals
@@ -32,7 +34,7 @@ export const PROPOSAL_LIMITS = Object.freeze({
   reasons: Object.freeze(['not-found', 'other-section', 'version-history', 'quoted-comment', 'several-subjects',
     'says-more', 'not-relevant', 'other']),
   bases: Object.freeze(['interpretive', 'primary-rollup']),
-  statuses: Object.freeze(['complete', 'refused', 'needs-repair']),
+  statuses: Object.freeze(PLAN_RESULT_STATUSES),
   refusalReasons: Object.freeze({
     'unknown-field': true, 'missing-field': true, 'wrong-type': true, 'too-long': true, 'too-many': true,
     empty: true, 'bad-text': true, 'forbidden-text': true, 'bad-verdict': true, 'bad-ref': true,
@@ -323,7 +325,7 @@ function newestProposal(run: string) {
 function planStatus(run: string, slot: number): string | undefined {
   const saved = readRunJson(run, planResultFile(slot));
   if (saved === undefined) return;
-  if (!isPlainObject(saved) || typeof saved.status !== 'string' || !PROPOSAL_LIMITS.statuses.includes(saved.status)) {
+  if (!isPlainObject(saved) || typeof saved.status !== 'string' || !PROPOSAL_LIMITS.statuses.some(status => status === saved.status)) {
     throw new Error('invalid proposal plan result');
   }
   return saved.status;

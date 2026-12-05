@@ -21,7 +21,8 @@ const VAULT_HITS_MAX = 30;
 const TITLE_MAX = 300;
 const CALL_LIMIT = 300; // 300 evidence calls
 const ANSWER_BYTES_MAX = 48000; // 48000 UTF-8 bytes
-const TEXT_LINE_MAX = 2000; // 2000 code points per line
+const TEXT_LINE_MAX = 2000; // 2000 code points per line of stored page text
+const FILE_LINE_MAX = 9000; // 9000 code points per draft or entry line
 const TEXT_LINES_DEFAULT = 100; // default 100 lines
 const TEXT_LINES_MAX = 200; // 1 to 200 lines
 const SEARCH_LINE_MAX = 500; // 500 code points per line
@@ -120,14 +121,15 @@ function storedBody(vault: string, row: FinalRow): string | undefined {
   return undefined;
 }
 
-function listItem(vault: string, page: ResearchPage, row: FinalRow) {
+function listItem(vault: string, page: ResearchPage, row: FinalRow, reviewing: boolean) {
   const base = {
     i: page.i, title: cleanHiddenCharacters(page.title), url: cleanHiddenCharacters(page.url),
     status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: storedBody(vault, row) !== undefined,
   };
   if (row.status === 'failed') return { ...base, code: row.code };
-  if (row.status === 'same-document') return { ...base, sameAs: row.sameAs };
-  return { ...base, fill: row.fill };
+  const source = reviewing ? { sourceId: row.sourceId } : {};
+  if (row.status === 'same-document') return { ...base, ...source, sameAs: row.sameAs };
+  return { ...base, ...source, fill: row.fill };
 }
 
 const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
@@ -255,7 +257,11 @@ function search(vault: string, rows: FinalRow[], page: number | undefined, words
 function fileView(text: string, from: number, limit: number, header: Item): string {
   const lines = fileLines(text);
   const end = Math.min(from + limit, lines.length + 1);
-  return paginate(from, end, lines.length + 1, line => ({ n: line, text: clipped(lines[line - 1] ?? '', TEXT_LINE_MAX) }),
+  return paginate(from, end, lines.length + 1, line => {
+    const text = lines[line - 1] ?? '';
+    const prefix = clipped(text, FILE_LINE_MAX);
+    return prefix === text ? { n: line, text } : { n: line, text: prefix, cut: true };
+  },
     (items, next) => ({ ...header, from, lines: items, total: lines.length, next }));
 }
 
@@ -392,19 +398,19 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   // Overlapping calls can lose counts. No writer lock or run lease is taken.
   if (!reviewing) replaceRunJson(run, counter, used + 1);
 
-  const answer = oldEvidence(vault, run, input, pages, rows);
+  const answer = oldEvidence(vault, run, input, pages, rows, reviewing);
   if (reviewing && answer.refusal === undefined) replaceRunJson(run, counter, used + 1);
   return answer;
 }
 
-function oldEvidence(vault: string, run: string, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[]) {
+function oldEvidence(vault: string, run: string, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean) {
   const { view } = input;
   if (view === 'list') {
     return { text: paginate(input.from, pages.length, pages.length, i => {
       const page = pages[i];
       const row = rows[i];
       if (!page || !row) throw new Error('missing research evidence page');
-      return listItem(vault, page, row);
+      return listItem(vault, page, row, reviewing);
     },
       (items, next) => ({ view, pages: items, total: pages.length, next })) };
   }

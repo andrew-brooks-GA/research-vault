@@ -13,13 +13,19 @@ import { errorCode, isIntegerInRange } from './unknowns.ts';
 const REVIEW_FILE = 'review.json';
 const REVIEW_RESULT_FILE = 'review-result.json';
 const FINDINGS_MAX = 50;
-const FINDING_CODES = ['unsupported', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted', 'other'];
+export const FINDING_CODES = ['unsupported', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted', 'other'];
 
 type Finding = { kind: EntryKind; index: number; line: number; code: string };
 type Verdict = { verdict: 'pass' | 'fail'; findings: Finding[] };
-type RepairCode = 'input-changed' | 'reviewer-missing';
-type ReviewResult = { status: 'passed' | 'failed' } | { status: 'needs-repair'; code: RepairCode };
-export type ReviewAnswer = ReviewResult & { findings: Finding[] } | { status: 'none' | 'pending'; findings: Finding[] };
+export const REVIEW_REPAIR_CODES: readonly ['input-changed', 'reviewer-missing'] = ['input-changed', 'reviewer-missing'];
+export const REVIEW_STATUSES: readonly ['none', 'pending', 'passed', 'failed', 'needs-repair'] =
+  ['none', 'pending', 'passed', 'failed', 'needs-repair'];
+type RepairCode = typeof REVIEW_REPAIR_CODES[number];
+type ReviewAnswerStatus = typeof REVIEW_STATUSES[number];
+type ReviewResult = { status: Extract<ReviewAnswerStatus, 'passed' | 'failed'> }
+  | { status: 'needs-repair'; code: RepairCode };
+export type ReviewAnswer = ReviewResult & { findings: Finding[] }
+  | { status: Extract<ReviewAnswerStatus, 'none' | 'pending'>; findings: Finding[] };
 export type DraftEntry = PlanEntry & { index: number };
 
 export function draftEntries(plan: PlanEntry[]): DraftEntry[] {
@@ -133,9 +139,8 @@ export function reviewState(run: string, planComplete: boolean): ReviewAnswer {
     }
     if (handIn.verdict.verdict === 'pass') {
       if (result.status === 'passed') return { status: 'passed', findings: [] };
-      if (result.status === 'needs-repair' && (result.code === 'input-changed' || result.code === 'reviewer-missing')) {
-        return { status: 'needs-repair', code: result.code, findings: [] };
-      }
+      const code = REVIEW_REPAIR_CODES.find(candidate => candidate === result.code);
+      if (result.status === 'needs-repair' && code) return { status: 'needs-repair', code, findings: [] };
     }
   }
   throw new Error('invalid research review result');

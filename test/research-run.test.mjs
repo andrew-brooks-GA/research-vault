@@ -19,6 +19,7 @@ const CHOICES = { question: 'Why?', slots: 2, storeText: true, liveCheck: false 
 const EMPTY = { pages: [] };
 const KEY = 'run-012345abcdef';
 const CLI = join(REPO_ROOT, 'bin/research-vault.mjs');
+const PLUGIN_TAXONOMY = JSON.parse(readFileSync(join(REPO_ROOT, 'schema/taxonomy.json'), 'utf8'));
 const SERVER = join(REPO_ROOT, 'mcp/desk.mjs');
 const sha = text => createHash('sha256').update(text).digest('hex');
 const request = (name, args) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
@@ -106,7 +107,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
   assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires });
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
@@ -669,4 +670,43 @@ test('desk probe-run receives the normal unknown-command diagnostic and usage li
   assert.ok(commands.includes('research'));
   assert.ok(!commands.includes('desk'));
   assert.deepEqual(snapshot(fx.cwd), before);
+});
+
+test('research start prints plugin reader values even when the vault taxonomy differs', { timeout: CHILD_TIMEOUT_MS }, t => {
+  const fx = fixture(t);
+  writeFileSync(join(fx.vault, 'taxonomy.json'), JSON.stringify({
+    ...PLUGIN_TAXONOMY, domain: ['local-domain'], authority_tier: ['local-tier'], authority_basis: ['local-basis'],
+  }));
+  const { status, stdout, stderr } = child(fx, CLI, ['research', 'start', ...START, '--vault', fx.vault]);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout).values, {
+    domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis,
+  });
+});
+
+test('capture uses plugin domains to refuse an unlisted page and capture a listed page with a malformed vault taxonomy', async t => {
+  const fx = runFixture(t);
+  writeFileSync(join(fx.vault, 'taxonomy.json'), '{');
+  writeFileSync(join(fx.cwd, '.research-vault.json'), JSON.stringify({
+    vault: 'vault', taxonomy_extensions: { domain: ['local-domain'] },
+  }));
+  const allowed = page({ url: 'https://example.org/guide', title: 'Domain guide', domain: 'software-engineering',
+    authorityTier: 'primary', authorityBasis: 'official-docs', claims: [] });
+  assert.deepEqual(await handIn(fx, { pages: [{ ...allowed, domain: 'unlisted-research-domain' }] }), accepted);
+  const refusedNetwork = () => { assert.fail('neither page should make a request'); };
+  const transport = { lookup: refusedNetwork, request: refusedNetwork };
+  const result = await call({ ...fx, transport }, 'run_step', {
+    ticket: fx.tickets.step, giveUp: [2],
+  });
+  assert.deepEqual(JSON.parse(result.content[0].text).pages, [
+    { i: 0, status: 'failed', code: 'invalid-value', quotesChecked: 0, quotesFound: 0 },
+  ]);
+  assert.equal(existsSync(join(fx.vault, 'sources')), false);
+  assert.equal(existsSync(join(fx.folder, 'fetch-count.json')), false);
+
+  const control = { ...fx, ...createRun(fx.vault, { ...CHOICES, storeText: false }, fx.now), transport };
+  assert.deepEqual(await handIn(control, { pages: [allowed] }), accepted);
+  const captured = await call(control, 'run_step', { ticket: control.tickets.step, giveUp: [2] });
+  assert.equal(JSON.parse(captured.content[0].text).pages[0].status, 'captured');
+  assert.ok(statSync(join(fx.vault, 'sources', '2026-01-01-domain-guide.md')).isFile());
 });

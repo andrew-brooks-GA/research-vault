@@ -858,18 +858,23 @@ const AGENT_TOOLS = [
   ['agents/run-clerk.md', 'mcp__plugin_research-vault_desk__run_step'],
 ];
 
-// Guard the exact tool lists that the host enforces for these agents.
+function agentFrontmatter(file) {
+  return readFileSync(join(REPO_ROOT, file), 'utf8').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1].split('\n');
+}
+
+// Guard the exact tool lists and model selection on the run agents.
 for (const [file, tools] of AGENT_TOOLS) {
   test(`${file} declares exactly its assigned tools in frontmatter`, () => {
-    const frontmatter = readFileSync(join(REPO_ROOT, file), 'utf8').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
-    assert.deepEqual(frontmatter?.split('\n').filter(line => line.startsWith('tools:')), [`tools: ${tools}`]);
+    assert.deepEqual(agentFrontmatter(file)?.filter(line => line.startsWith('tools:')), [`tools: ${tools}`]);
+  });
+  test(`${file} pins model opus in frontmatter`, () => {
+    assert.deepEqual(agentFrontmatter(file)?.filter(line => line.startsWith('model:')), ['model: opus']);
   });
 }
 
 // Guard the frontmatter field the host uses to omit CLAUDE.md files from the agents' initial context.
 test('the research agents omit CLAUDE.md files from their initial context', () => {
   for (const [file] of AGENT_TOOLS) {
-    const frontmatter = readFileSync(join(REPO_ROOT, file), 'utf8').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
-    assert.ok(frontmatter?.split('\n').includes('omitClaudeMd: true'), `${file} must set omitClaudeMd: true in frontmatter`);
+    assert.ok(agentFrontmatter(file)?.includes('omitClaudeMd: true'), `${file} must set omitClaudeMd: true in frontmatter`);
   }
 });

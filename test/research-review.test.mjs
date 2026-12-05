@@ -258,7 +258,7 @@ for (const [tool, action] of [
   }
 }
 
-for (const args of [{ view: 'list' }, { view: 'page', page: 0 }, { view: 'text', page: 0 }, { view: 'search', words: [QUOTE] }]) {
+for (const args of [{ view: 'page', page: 0 }, { view: 'text', page: 0 }, { view: 'search', words: [QUOTE] }]) {
   test(`the reviewer and judge get the same ${args.view} evidence`, async t => {
     const fx = await plan(fixture(t));
     const judge = await evidence(fx, args, fx.tickets.judge);
@@ -266,6 +266,15 @@ for (const args of [{ view: 'list' }, { view: 'page', page: 0 }, { view: 'text',
     assert.equal(await evidence(fx, args), judge);
   });
 }
+
+test('list includes sourceId only with the reviewer ticket', async t => {
+  const fx = await plan(fixture(t));
+  const args = { view: 'list' };
+  const judge = JSON.parse(await evidence(fx, args, fx.tickets.judge));
+  const reviewer = JSON.parse(await evidence(fx, args));
+  assert.equal(reviewer.pages[0].sourceId, fx.ids.source);
+  assert.equal(Object.hasOwn(judge.pages[0], 'sourceId'), false);
+});
 
 function lines(path) {
   return readFileSync(path, 'utf8').trimEnd().split('\n');
@@ -311,6 +320,17 @@ test('draft reads selected numbered lines including frontmatter', async t => {
   assert.deepEqual(JSON.parse(await evidence(fx, args)), { ...args,
     lines: lines(fx.paths.unlisted).slice(1, 4).map((text, i) => ({ n: i + 2, text })),
     next: 5, total: lines(fx.paths.unlisted).length });
+});
+
+test('draft returns a 4000-code-point code line whole', async t => {
+  const code = 'print ' + '😀'.repeat(3994);
+  const result = proposal();
+  result.notes[0].blocks.push({ code, language: 'text' });
+  const fx = await plan(fixture(t), result);
+  const { lines: got } = JSON.parse(await evidence(fx, { view: 'draft', kind: 'note', index: 1 }));
+  const line = got.find(row => row.text.startsWith('print '));
+  assert.equal(line?.text, code);
+  assert.equal(Object.hasOwn(line, 'cut'), false);
 });
 
 test('draft marks a modified file changed and leaves its text out of the list', async t => {
@@ -500,13 +520,14 @@ test('entry paginates at 48000 UTF-8 bytes before reaching the line limit', asyn
   assert.ok(result.next > 1 && result.next < result.total);
 });
 
-test('entry cuts each numbered line to 2000 code points', async t => {
+test('entry marks a numbered line cut after 9000 code points', async t => {
   const fx = await plan(fixture(t));
-  other(fx, undefined, {}, MARKER + '😀'.repeat(2200) + '\n');
+  other(fx, undefined, {}, MARKER + '😀'.repeat(9001 - MARKER.length) + '\n');
   await vaultView(fx);
   const { lines: got } = JSON.parse(await entryView(fx));
   const line = got.find(row => row.text.startsWith(MARKER));
-  assert.equal([...line.text].length, 2000);
+  assert.equal(line?.text, MARKER + '😀'.repeat(9000 - MARKER.length));
+  assert.equal(line.cut, true);
 });
 
 test('vault search stops at 30 hits and sets more', async t => {

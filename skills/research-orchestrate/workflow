@@ -3,6 +3,7 @@ export const meta = {
   description: 'Vault-conformant research: one reader per lane, quotes checked by a program, one writer',
   phases: [{ title: 'Recon' }, { title: 'Research' }, { title: 'Write' }],
 }
+log('Unprotected web research. This host could not start the restricted research tools. The session that reads web pages keeps its normal tools. A hostile page could steer it to read or change files or send information out.')
 // args: { question, cli, vault, today, runKey, storeText, lanes, pagesPerLane } — lanes = the kinds of source chosen in section 1; cli = absolute path to research-vault.mjs, vault absolute.
 const CLI = `node "${args.cli}" `
 const V = ` --vault "${args.vault}"`
@@ -18,7 +19,7 @@ const recon = await agent(`Search the research vault for coverage of: ${args.que
 phase('Research')
 // The lanes are the user's choice, made in section 1, step 3: the script holds no list of its own to fall back on.
 const lanes = args.lanes || []
-if (!lanes.length) { log('args.lanes is empty: ask which kinds of source to read, as section 1 step 3 says, and pass them'); return { recon, pages: [], written: null, runDirectory: RUN } }
+if (!lanes.length) { log('args.lanes is empty: ask which kinds of source to read, as section 1 step 3 says, and pass them'); return { recon, pages: [], written: null, runDirectory: RUN, warning: 'Unprotected web research. This host could not start the restricted research tools. The session that reads web pages keeps its normal tools. A hostile page could steer it to read or change files or send information out.' } }
 const PER_LANE = Number(args.pagesPerLane) || 2
 const researched = (await parallel(lanes.map(l => () =>
   agent(`Web-search ${l} for: ${args.question}. Known gaps: ${recon}. Pick up to ${PER_LANE} of the most authoritative URLs of that kind, fetch each with your fetch tool and read it; do NOT use curl, wget or any shell command to fetch or process a page. For a file on a code host give the address of the raw file. A PDF may give no text to check (the one PDF probed gave none): where a paper or a report has an HTML page of its full text, read that page and give its address; give a PDF address only when there is none, and its quotes may then stay unchecked. The official reference pages belong to the official documentation lane only; in any other lane return pages of your lane's own kind, or no page if there is none. Run no command that writes to the vault. Return one page object per URL: its url, a concise title specific to this page, domain and topics (comma-separated), authorityTier and authorityBasis, each a value from the matching list in ${args.vault}/taxonomy.json (domain, authority_tier, authority_basis), summary (the one load-bearing claim), subjectName and subjectVersion if the page is about one version of a tool; and claims: the claims on the page that bear on the question, eight at most. For each claim give claim (one sentence, in your words or the page's) and quote: one whole sentence (never a fragment) copied from the page EXACTLY, character for character, with no markup, that the claim rests on. The claim must say no more than its quote says. The quote will be checked by a program against the page text; a quote that is not on the page makes the claim unverified.`, { phase: 'Research', model: 'opus', schema: PAGES, label: `lane:${l}` })
@@ -45,7 +46,7 @@ pages.forEach((p, j) => {
   const i = pages.findIndex((q, k) => k < j && q.maybeSameAs === undefined && stem(q.url) === s && host(q.url) !== host(p.url) && (q.subjectVersion || '') === (p.subjectVersion || ''))
   if (i >= 0 && p.claims.length && s && s !== 'index' && s !== 'readme') p.maybeSameAs = i
 })
-if (!pages.length) { log('no page was returned, so there is nothing to write'); return { recon, pages: [], written: null, runDirectory: RUN } }
+if (!pages.length) { log('no page was returned, so there is nothing to write'); return { recon, pages: [], written: null, runDirectory: RUN, warning: 'Unprotected web research. This host could not start the restricted research tools. The session that reads web pages keeps its normal tools. A hostile page could steer it to read or change files or send information out.' } }
 let n = 0
 const numbered = pages.map((p, i) => ({ i, ...p, claims: p.claims.map(c => ({ n: n++, ...c })) }))
 const FILL = args.storeText
@@ -70,4 +71,4 @@ ${FILL}
 6. Lint. Run ${CLI}lint${V} and keep every line that names an entry this run created.
 Return status, sources (one row per page with its i, status, sourceId, fill result, quotesChecked and quotesFound for that source, and a reason where one applies), claimsJudged (one line per claim you cut down or dropped, with its n and the reason, joined into one string), claimsAdded (the number of claims added in step 3b), created (ids from the capture output's created rows), reused (ids from its skipped rows), synthesisId and lint.
 PAGES: ${JSON.stringify(numbered)}`, { phase: 'Write', model: 'opus', schema: WRITTEN, label: 'writer' })
-return { recon, pages: numbered.map(p => ({ i: p.i, url: p.url, claims: p.claims.length, maybeSameAs: p.maybeSameAs })), written, runDirectory: RUN }
+return { recon, pages: numbered.map(p => ({ i: p.i, url: p.url, claims: p.claims.length, maybeSameAs: p.maybeSameAs })), written, runDirectory: RUN, warning: 'Unprotected web research. This host could not start the restricted research tools. The session that reads web pages keeps its normal tools. A hostile page could steer it to read or change files or send information out.' }

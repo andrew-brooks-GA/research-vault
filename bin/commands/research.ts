@@ -4,6 +4,8 @@ import type { parseArgs } from '../lib/args.ts';
 import { cancelRun, createRun } from '../lib/research-run.ts';
 import { EXIT_ERROR, EXIT_FAIL, EXIT_OK } from '../lib/exit-codes.ts';
 import { resolveVault } from '../lib/resolve.ts';
+import { loadSchema } from '../lib/schema.ts';
+import { join } from 'node:path';
 
 const TICKET_BYTES_MAX = 256; // Read one stdin line up to 256 bytes.
 const LINE_FEED = 0x0a;
@@ -79,7 +81,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (slots === undefined || !DIGITS.test(slots)) throw new Error('--slots must be an integer from 1 to 8');
     const choices = { question, slots: Number(slots), storeText: yesNo(storeText, 'store-text'), liveCheck: yesNo(liveCheck, 'live-check') };
     const { path: vault } = resolveVault({ flag: args.vault });
-    process.stdout.write(JSON.stringify(createRun(vault, choices)) + '\n');
+    const { domain, authority_tier: authorityTier, authority_basis: authorityBasis } =
+      loadSchema(join(import.meta.dirname, '..', '..')).taxonomy;
+    const values = { domain, authorityTier, authorityBasis };
+    process.stdout.write(JSON.stringify({ ...createRun(vault, choices), values }) + '\n');
   } else if (action === 'cancel' && runKey !== undefined && !extra.length
     && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
