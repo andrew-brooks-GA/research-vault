@@ -109,6 +109,12 @@ Web research runs protected where the host can start the restricted tools for th
 
 Explicit commands are listed in the reference. Agent workflows such as teaching and claims review also require their skill steps.
 
+### Protected research permissions
+
+The workers of a protected web research run declare five tools: `mcp__plugin_research-vault_desk__run_step`, `mcp__plugin_research-vault_desk__read_evidence`, `mcp__plugin_research-vault_desk__hand_in`, `WebFetch`, and `WebSearch`. On one Linux machine, in one interactive run in manual permission mode, the workers' calls to these tools brought permission prompts to the user, 27 of the 31 prompts of that run, and the run completed in protected mode. In one `claude -p` run on that machine with all five tools absent from `--allowedTools`, Claude Code refused the clerk's call, the workflow returned `setup-missing`, and no reader started. The recorded non-interactive runs that completed on that machine included all five tools in `--allowedTools`. In one interactive run on that machine in auto mode, no permission prompt appeared.
+
+Each worker's agent file declares its tools; the flag is about permission to call them. Claude Code's help describes the flag as the list of tool names to allow, and it is given for the session, not for one worker: the recorded `claude -p` runs each supplied one list at launch. So expect a tool on it, `WebFetch` and `WebSearch` among them, to run without a prompt in the main conversation too, which keeps its other tools.
+
 ## Learning something
 
 This section is for someone learning a topic rather than building software, and it assumes Claude Code. You need Node 24.12.0 or newer; the four install lines above are typed into Claude Code, and the command file of the last of them tells the agent to run `init`. On a first install, `init` records the vault as the default and prints a `RESEARCH_VAULT_PATH` line only when the vault would not be found without it (checked on macOS).
