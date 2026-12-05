@@ -345,6 +345,26 @@ test('the plan refuses when the scanner reads an extra ID as well as the written
   await refusal(fx, plan('refused', { items: [item('note', 0, 'citation-mismatch')] }));
 });
 
+test('the plan refuses a scanned URL for an existing source when HTML tags straddle a paragraph', async t => {
+  const fx = await fixture(t);
+  const result = proposal(fx);
+  result.notes[0].blocks.push({ code: '<code>', language: 'text' }, paragraph('A separate paragraph.', []),
+    { code: '</code>\n```\n' + OTHER_URL + '\n````', language: 'text' });
+  // The URL already identifies a source, but the plan should cite only the explicit reference.
+  put(fx.vault, 'source', OTHER, { source_url: OTHER_URL, source_type: 'article' });
+  await handIn(fx, result);
+  await refusal(fx, plan('refused', { items: [item('note', 0, 'citation-mismatch')] }));
+});
+
+test('the plan writes python as the code fence language', async t => {
+  const fx = await fixture(t);
+  const result = proposal(fx);
+  result.notes[0].blocks.push({ code: 'print("example")', language: 'python' });
+  await handIn(fx, result);
+  assert.equal((await ask(fx)).plan.status, 'complete');
+  assert.ok(read(fx, 'notes', NOTE).body.includes('\n```python\nprint("example")\n```\n'));
+});
+
 for (const kind of ['quote', 'code block']) {
   test(`the plan refuses the run key in a fenced ${kind} before capture`, async t => {
     const fx = await fixture(t, kind === 'quote' ? { quote: 'The stored quote mentions run-abcdef012345 in passing.' } : {});

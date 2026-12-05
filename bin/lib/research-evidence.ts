@@ -258,7 +258,7 @@ function fileView(text: string, from: number, limit: number, header: Item): stri
   const lines = fileLines(text);
   const end = Math.min(from + limit, lines.length + 1);
   return paginate(from, end, lines.length + 1, line => {
-    const text = lines[line - 1] ?? '';
+    const text = cleanHiddenCharacters(lines[line - 1] ?? '');
     const prefix = clipped(text, FILE_LINE_MAX);
     return prefix === text ? { n: line, text } : { n: line, text: prefix, cut: true };
   },
@@ -328,7 +328,7 @@ function vaultSearch(run: string, vault: string, words: string[], excluded: Set<
     const name = basename(path);
     const known = handles.findIndex(row => row.folder === folder && row.name === name);
     const handle = 'e' + (known === -1 ? handles.length + 1 : known + 1);
-    const hit = { handle, type, title: clipped(title, TITLE_MAX), n: match.n, text: clipped(match.line, SEARCH_LINE_MAX) };
+    const hit = { handle, type, title: clipped(cleanHiddenCharacters(title), TITLE_MAX), n: match.n, text: clipped(cleanHiddenCharacters(match.line), SEARCH_LINE_MAX) };
     if (hits.length === VAULT_HITS_MAX || bytes({ view: 'vault', hits: [...hits, hit], more: false }) > ANSWER_BYTES_MAX) {
       more = true;
       break;
@@ -359,7 +359,7 @@ function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: Pl
       if (!entry) throw new Error('missing research draft entry');
       const { kind, index } = entry;
       const checked = checkedEntry(vault, entry);
-      return checked ? { kind, index, title: checked.title, lines: fileLines(checked.text).length } : { kind, index, code: 'changed' };
+      return checked ? { kind, index, title: cleanHiddenCharacters(checked.title), lines: fileLines(checked.text).length } : { kind, index, code: 'changed' };
     }, (entries, next) => ({ view, entries, next })) };
   }
   const entry = draft.find(row => row.kind === input.kind && row.index === input.index);

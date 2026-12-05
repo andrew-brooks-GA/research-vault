@@ -11,7 +11,6 @@ const ENT = new Map(Object.entries({
 
 const HEX_ENTITY_PREFIX_LENGTH = 2;
 const UNICODE_CODE_POINT_MAX = 0x10ffff;
-const PRE_SPLIT_STRIDE = 2;
 
 const entities = (text: string) => text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match: string, entity: string) => {
   if (!entity.startsWith('#')) return ENT.get(entity.toLowerCase()) ?? match;
@@ -19,6 +18,8 @@ const entities = (text: string) => text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (ma
   return cp > 0 && cp <= UNICODE_CODE_POINT_MAX ? String.fromCodePoint(cp) : match;
 });
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
+const PRE_OPEN = /<pre\b/gi;
+const PRE_CLOSE = /<\/pre\s*>/gi;
 const SPAN = /<!--|<(script|style|template|svg|noscript)\b/gi;
 
 // Comments and the elements whose content is not text. An unclosed one ends the text there.
@@ -40,13 +41,27 @@ export function htmlToText(html: string): string {
   const visibleHtml = dropSpans(html);
   const fold = (part: string) => entities(part.replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<\/(?:td|th)\s*>/gi, ' ').replace(/<[^<>]*>/g, ''))
     .split('\n').map((line: string) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n');
-  // Line breaks in HTML source mean nothing outside pre: fold them, so a paragraph is one line of text. A pre keeps
-  // its lines and indentation. Past the last </pre> there is no pre to find, so that tail is not searched for one.
+  // Prose folds HTML source whitespace. A pre keeps its line breaks and indentation.
+  let out = '', at = 0, open;
+  PRE_OPEN.lastIndex = 0;
+  while ((open = PRE_OPEN.exec(visibleHtml))) {
+    PRE_CLOSE.lastIndex = PRE_OPEN.lastIndex;
+    const close = PRE_CLOSE.exec(visibleHtml);
+    // Every later opener would need a closer from the same already scanned tail.
+    if (!close) break;
+    out += fold(visibleHtml.slice(at, open.index));
+    at = PRE_OPEN.lastIndex = PRE_CLOSE.lastIndex;
+    const pre = entities(visibleHtml.slice(open.index, at).replace(/<[^<>]*>/g, ''));
+    out += '\n' + pre.replace(/[^\r\n\u2028\u2029]+/g, (line: string) => {
+      let end = line.length;
+      while (line[end - 1] === ' ' || line[end - 1] === '\t') end--;
+      return line.slice(0, end);
+    }) + '\n';
+  }
+  // Preserve the prose boundary used even for a final malformed closing tag.
   const last = visibleHtml.toLowerCase().lastIndexOf('</pre');
   const end = last < 0 ? 0 : visibleHtml.indexOf('>', last) + 1 || visibleHtml.length;
-  return (visibleHtml.slice(0, end).split(/(<pre\b[\s\S]*?<\/pre\s*>)/gi).map((part: string, i: number) => i % PRE_SPLIT_STRIDE
-    ? `\n${entities(part.replace(/<[^<>]*>/g, '')).replace(/[ \t]+$/gm, '')}\n`
-    : fold(part)).join('') + fold(visibleHtml.slice(end))).replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  return (out + fold(visibleHtml.slice(at, end)) + fold(visibleHtml.slice(end))).replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 
 // Markdown as a reader sees it: a link is its text; emphasis marks, code marks and backslash escapes go.

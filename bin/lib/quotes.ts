@@ -9,6 +9,7 @@ import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
+import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
@@ -26,8 +27,10 @@ type QuoteOptions = {
   now?: string | undefined;
   pluginRoot?: string | undefined;
   runKey?: unknown;
+  preparedPage?: LivePage;
 };
-type Page = { lines: string[]; soft: string[] } | { error: string };
+type Match = { lines: number[]; context: string };
+type LivePage = { matches: Map<string, Match> } | { error: string };
 type Verification = Exclude<ShapedFields['verifications'], '' | undefined>[number];
 type QuoteResult = { n?: unknown } & (
   | { found: false; refused?: true; reason: string }
@@ -40,6 +43,8 @@ const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
 const STORED_MISS_SEPARATOR = '; ';
+// Split at most this many live lines before normalizing or matching a page.
+const LIVE_LINES_MAX = 20_000;
 const QUOTE_WORDS_MIN = 4;
 const QUOTE_CHARS_MIN = 20;
 // Caps the quoted excerpt in the note at 300 UTF-16 code units, excluding the prefix.
@@ -48,24 +53,52 @@ const QUOTE_NOTE_EXCERPT_MAX = 300;
 // that read a raw Markdown file quotes `flag` with its backticks; the text stored for that file has
 // none (spec 52 stores Markdown as a reader sees it), and a rendered page has none either.
 const soft = (text: unknown) => String(text).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
-// A quote may run over adjacent lines with no blank line between them, joined by one space, so a
-// sentence that a hard-wrapped file breaks over lines is found (issue 77). A hit is [first line, last line].
-// Each line is tried with only as many of the next lines as the quote needs.
-const hitsIn = (lines: readonly string[], quote: string) => lines.flatMap((line: string, startIndex: number): [number, number][] => {
-  let joinedText = line, joinIndex = startIndex;
-  for (let next; line && (next = lines[joinIndex + 1]) && joinedText.length < line.length + quote.length; joinIndex++) joinedText += ' ' + next;
-  const offset = joinedText.indexOf(quote);
-  if (offset < 0 || offset >= line.length) return [];
-  let end = line.length, endIndex = startIndex;
-  while (end < offset + quote.length) {
-    const next = lines[++endIndex];
-    if (next === undefined) throw new Error('hitsIn: expected the next matched line');
-    end += 1 + next.length;
-  }
-  return [[startIndex + 1, endIndex + 1]];
-});
+// A quote can cross adjacent lines, but cannot match the two spaces around a blank line.
+// Count only the first occurrence that starts on each line.
+function matchText(lines: readonly string[]) {
+  const normalized = lines.map(soft);
+  const text = normalized.join(' ');
+  return (quote: string): Match | undefined => {
+    const hits: number[] = [];
+    let firstEnd = 0, start = 0, line = 0;
+    for (let offset; (offset = text.indexOf(quote, start)) !== -1;) {
+      while (offset >= start + (normalized[line]?.length ?? 0) + 1) start += (normalized[line++]?.length ?? 0) + 1;
+      hits.push(line + 1);
+      if (hits.length === 1) {
+        firstEnd = line + 1;
+        let end = start + (normalized[line]?.length ?? 0);
+        while (end < offset + quote.length) end += 1 + (normalized[firstEnd++]?.length ?? 0);
+      }
+      start += (normalized[line++]?.length ?? 0) + 1;
+      if (line === lines.length) break;
+    }
+    const first = hits[0];
+    if (first !== undefined) return { lines: hits, context: around(lines, first, firstEnd) };
+    return undefined;
+  };
+}
+
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
+
+const quoteText = (item: unknown) => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
+const wordCount = (quote: string) => quote ? quote.split(' ').length : 0;
+
+export function prepareLiveQuotes(body: Buffer, path: string, items: readonly unknown[]): LivePage {
+  const text = extractText(body, path);
+  if (text === null) return { error: 'the page gave no text' };
+  const lines = cleanHiddenCharacters(text).split('\n', LIVE_LINES_MAX + 1);
+  if (lines.length > LIVE_LINES_MAX) return { error: 'not on one line or over adjacent lines of the fetched page' };
+  const match = matchText(lines);
+  const matches = new Map<string, Match>();
+  for (const item of items) {
+    const quote = quoteText(item);
+    if (quote.length < QUOTE_CHARS_MIN || wordCount(quote) < QUOTE_WORDS_MIN || matches.has(quote)) continue;
+    const hit = match(quote);
+    if (hit) matches.set(quote, hit);
+  }
+  return { matches };
+}
 
 // Is each quote on one line of a source's text, or over adjacent lines with no blank line between
 // them (spec 53 point 3; issue 77)? A quote found adds one
@@ -85,15 +118,15 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || isoDay(clock);
   const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
-  const bodyLines = entry.body.split('\n');
-  const softBody = bodyLines.map(soft);
+  const matchBody = stored ? matchText(entry.body.split('\n')) : undefined;
   const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
   if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
-  let page: Page | undefined; // fetched at most once: { lines, soft } or { error }
+  const items: readonly unknown[] = quotes;
+  let page: LivePage | undefined;
   const blocked = (hit: Readonly<Record<string, unknown>>) => ({ error: `blocked source: ${screenText(hit.pattern)}` });
-  const readPage = async (fetch: QuoteFetch): Promise<Page> => {
+  const readPage = async (fetch: QuoteFetch): Promise<LivePage> => {
     if (page) return page;
     const blocklist = loadBlocklist(vaultPath);
     const sourceUrl = entry.data.source_url;
@@ -119,41 +152,40 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `page unreachable: http ${status}` });
     const body = response.body;
     if (body == null) throw new Error('checkQuotes: expected a successful fetch body');
-    const text = extractText(body, new URL(response.url || sourceUrl).pathname);
-    if (text == null) return (page = { error: 'the page gave no text' });
-    const lines = text.split('\n');
-    return (page = { lines, soft: lines.map(soft) });
+    return (page = opts.preparedPage ?? prepareLiveQuotes(body, new URL(response.url || sourceUrl).pathname, items));
   };
 
   const rows = entry.data.verifications || [];
   const have = new Set(rows.filter((verification: Verification) => verification.method === 'quote-matched').map((verification: Verification) => /^[0-9a-f]{8}/.exec(`${verification.notes || ''}`)?.[0]));
   const added: Verification[] = [];
   const out: QuoteResult[] = [];
-  const items: readonly unknown[] = quotes;
   for (const item of items) {
-    const quote = soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
+    const quote = quoteText(item);
     const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
-    const words = quote ? quote.split(' ').length : 0;
+    const words = wordCount(quote);
     if (words < QUOTE_WORDS_MIN || quote.length < QUOTE_CHARS_MIN) { out.push({ ...base, found: false, refused: true, reason: `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` }); continue; }
-    let hits = stored ? hitsIn(softBody, quote) : [];
-    let foundIn: 'body' | 'page' = 'body', src = bodyLines, reason = 'not on one line or over adjacent lines of the stored text';
-    if (!hits.length && fetch) {
+    let hit = matchBody?.(quote);
+    let foundIn: 'body' | 'page' = 'body', reason = 'not on one line or over adjacent lines of the stored text';
+    if (!hit && fetch) {
       const fetchedPage = await readPage(fetch);
       if ('error' in fetchedPage) reason = stored ? `${reason}${STORED_MISS_SEPARATOR}${fetchedPage.error}` : fetchedPage.error;
-      else { hits = hitsIn(fetchedPage.soft, quote); foundIn = 'page'; src = fetchedPage.lines; reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page'; }
+      else {
+        hit = fetchedPage.matches.get(quote);
+        foundIn = 'page';
+        reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page';
+      }
     }
-    const first = hits[0];
-    if (!first) { out.push({ ...base, found: false, reason }); continue; }
-    const lines = hits.map((hit: [number, number]) => hit[0]);
+    if (!hit) { out.push({ ...base, found: false, reason }); continue; }
+    const { lines, context } = hit;
     const qh = sha256Hex(quote).slice(0, QUOTE_HASH_HEX_DIGITS);
     const rowAdded = !have.has(qh);
     if (rowAdded) {
       have.add(qh);
       added.push({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method: 'quote-matched',
         result: foundIn === 'body' ? 'inconclusive' : 'confirmed',
-        notes: `${qh}${foundIn === 'body' ? ` L${first[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, QUOTE_NOTE_EXCERPT_MAX)}` });
+        notes: `${qh}${foundIn === 'body' ? ` L${lines[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, QUOTE_NOTE_EXCERPT_MAX)}` });
     }
-    out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context: around(src, first[0], first[1]) });
+    out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context });
   }
   if (added.length) {
     entry.data.verifications = [...rows, ...added];

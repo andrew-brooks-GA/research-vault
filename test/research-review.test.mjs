@@ -357,6 +357,44 @@ const other = (fx, id = '2025-12-01-other-entry', extra = {}, body = `${MARKER} 
 const vaultView = (fx, words = [MARKER]) => evidence(fx, { view: 'vault', words });
 const entryView = (fx, args = {}) => evidence(fx, { view: 'entry', handle: 'e1', ...args });
 
+function addHiddenDraftLine(fx, from, to) {
+  const raw = readFileSync(fx.paths.note, 'utf8').replace(from, to);
+  writeFileSync(fx.paths.note, raw);
+  const path = join(fx.folder, 'plan-result-1.json');
+  const result = readJson(path);
+  result.hashes.find(entry => entry.id === fx.ids.note).sha256 = sha(raw);
+  writeFileSync(path, JSON.stringify(result));
+}
+
+test('the reviewer draft list cleans the title of a saved entry', async t => {
+  const fx = await plan(fixture(t));
+  addHiddenDraftLine(fx, 'title: Listed finding', 'title: Listed‮󠁉 finding');
+  const { entries } = JSON.parse(await evidence(fx, { view: 'draft' }));
+  assert.equal(entries.find(entry => entry.kind === 'note' && entry.index === 1).title, 'Listed finding');
+});
+
+test('the reviewer draft view cleans numbered lines of a saved entry', async t => {
+  const fx = await plan(fixture(t));
+  addHiddenDraftLine(fx, '# Listed finding', '# Listed‮󠁉 finding');
+  const draft = JSON.parse(await evidence(fx, { view: 'draft', kind: 'note', index: 1 }));
+  assert.equal(draft.lines.find(line => line.text.startsWith('# Listed')).text, '# Listed finding');
+});
+
+test('the reviewer vault view cleans the returned hit title and excerpt', async t => {
+  const fx = await plan(fixture(t));
+  other(fx, undefined, { title: 'Other‮󠁉 evidence' }, `${MARKER} before‮󠁉after\n`);
+  const [{ title, text }] = JSON.parse(await vaultView(fx)).hits;
+  assert.deepEqual({ title, text }, { title: 'Other evidence', text: `${MARKER} beforeafter` });
+});
+
+test('the reviewer entry view cleans numbered lines of another entry', async t => {
+  const fx = await plan(fixture(t));
+  other(fx, undefined, {}, `${MARKER} before‮󠁉after\n`);
+  const [{ handle }] = JSON.parse(await vaultView(fx)).hits;
+  const entry = JSON.parse(await entryView(fx, { handle }));
+  assert.equal(entry.lines.find(line => line.text.startsWith(MARKER)).text, `${MARKER} beforeafter`);
+});
+
 test('vault requires every search word across the title, summary and body without case sensitivity', async t => {
   const fx = await plan(fixture(t));
   other(fx, undefined, { title: 'First Match', summary: 'Second Match' }, 'Third Match\n');

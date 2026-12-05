@@ -1,6 +1,8 @@
 // Shared temp-vault builder for graph tests: hand-writes lint-shaped entries by id.
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -42,6 +44,20 @@ export function testEnv(overrides = {}) {
     else env[target] = value;
   }
   return env;
+}
+
+// Give a CPU-bound test a deadline even while the code under test is synchronous.
+export async function inTestWorker(t, work, workerData) {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads');
+    (${work.toString()})(workerData).then(result => parentPort.postMessage(result));
+  `, { eval: true, workerData });
+  try {
+    const [result] = await once(worker, 'message', { signal: t.signal });
+    return result;
+  } finally {
+    await worker.terminate();
+  }
 }
 
 export function tmpVault(prefix = 'rv-graph-') { return mkdtempSync(join(tmpdir(), prefix)); }

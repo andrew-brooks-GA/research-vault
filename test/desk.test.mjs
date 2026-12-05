@@ -344,7 +344,7 @@ test('the server answers a call when its log diagnostic hits a closed stderr pip
   assert.deepEqual(runSnapshot(path), before);
 });
 
-test('the desk log records each call with only its cut tool name and acceptance', async t => {
+test('the desk log records known calls and unknown calls with fixed names and acceptance', async t => {
   const fx = fixture(t);
   const path = join(fx.cwd, 'desk.jsonl');
   fx.env.RESEARCH_VAULT_DESK_LOG = path;
@@ -356,19 +356,19 @@ test('the desk log records each call with only its cut tool name and acceptance'
   await call(fx, name, { ticket: tickets.step });
   assert.deepEqual(runSnapshot(record), before);
   const log = readFileSync(path, 'utf8');
-  assert.equal(log, jsonLine({ tool: 'hand_in', accepted: true }) + jsonLine({ tool: 'x'.repeat(64), accepted: false }));
+  assert.equal(log, jsonLine({ tool: 'hand_in', accepted: true }) + jsonLine({ tool: 'unknown', accepted: false }));
   assert.ok(!log.includes(tickets.step) && !log.includes(tickets.readers[0]) && !log.includes('private-value'));
   if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test('the desk log cuts a tool name outside the Basic Multilingual Plane to 64 code points', async t => {
+test('the desk log replaces a tool name containing a Desk ticket with unknown', async t => {
   const fx = fixture(t);
   const path = join(fx.cwd, 'desk.jsonl');
   fx.env.RESEARCH_VAULT_DESK_LOG = path;
   const before = treeSnapshot(fx.vault);
-  const name = '𐐀'.repeat(65);
+  const name = `run-012345abcdef.r1.${'A'.repeat(43)}`;
   assert.deepEqual(await call(fx, name, { ticket: '' }), reply('refused: unknown-tool', true));
-  assert.equal(readFileSync(path, 'utf8'), jsonLine({ tool: '𐐀'.repeat(64), accepted: false }));
+  assert.equal(readFileSync(path, 'utf8'), jsonLine({ tool: 'unknown', accepted: false }));
   assert.deepEqual(treeSnapshot(fx.vault), before);
 });
 

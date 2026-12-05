@@ -1,10 +1,9 @@
 // The Codex host payload includes bin/lib/research-proposal.ts.
 import { join } from 'node:path';
-import { ID_RE } from './citations.ts';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
-import { codePointLength, createRunFile, FRONTMATTER_START, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
+import { codePointLength, containsTicket, createRunFile, FRONTMATTER_START, hasProhibitedProse, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
   readRunJson, resultTooLarge, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
 import type { checkHandInTicket } from './research-run.ts';
 import { quotesFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
@@ -40,14 +39,7 @@ export const PROPOSAL_LIMITS = Object.freeze({
     empty: true, 'bad-text': true, 'forbidden-text': true, 'bad-verdict': true, 'bad-ref': true,
     'bad-page': true, 'no-support': true, 'invalid-value': true, 'duplicate-title': true, 'bad-position': true,
   }),
-  language: /^[a-z0-9+#.-]{1,20}$/, // language up to 20 characters
-  forbiddenText: /<[\p{L}/!?]|!\[|\]\(|\[\[|:\/\//u, // <letter, </, <!, <?, ![, ](, [[, ://
-  inlineMarkup: /[`]|\]:|<.*>|%%/u,
-  webAddress: /[wW][wW][wW]\./,
-  // A sentence-ending dot can follow the host.
-  mailAddress: /\S@[\p{L}\p{Nd}.-]+\.\p{L}{2,}(?!\.*[\p{L}\p{Nd}-])/u,
-  blockMarker: /^(?:[#>|]|[-+*](?: |$)|\d{1,9}[.)] |[-*_=~]{3})/u,
-  idLookalike: /\d{4}-\d{2}-\d{2}-[\p{L}\p{N}]/u,
+  languages: Object.freeze('text plaintext js javascript ts typescript jsx tsx json jsonc yaml yml toml ini xml html css scss sh bash zsh shell console powershell python py ruby rb go rust rs java kotlin swift c cpp c++ csharp cs php sql diff markdown md dockerfile makefile lua r perl haskell elixir erlang scala zig graphql proto'.split(' ')),
 });
 
 type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
@@ -59,8 +51,8 @@ type TextField = keyof typeof PROPOSAL_LIMITS.text;
 const { text: textLimits, counts, minimum } = PROPOSAL_LIMITS;
 const SHAPE = Symbol('proposal shape');
 const PLUGIN_ROOT = join(import.meta.dirname, '..', '..');
+
 const VISIBLE_TEXT = /(?![\u115F\u1160\u3164\uFFA0])[\p{L}\p{N}]/u;
-const LOOKALIKE_IGNORABLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
 function bad(reason: Reason): never {
   throw new Error(reason, { cause: SHAPE });
@@ -84,6 +76,7 @@ function required(item: Fields, key: string): unknown {
 
 function string(value: unknown): string {
   if (typeof value !== 'string') return bad('wrong-type');
+  if (containsTicket(value)) return bad('forbidden-text');
   return value;
 }
 
@@ -113,22 +106,12 @@ function text(value: unknown, key: TextField, runKey: string): string {
   if (!isWellFormedText(original) || (oneLine ? SINGLE_LINE_FORBIDDEN : MULTILINE_FORBIDDEN).test(original)) return bad('bad-text');
   if ((key === 'quote' || key === 'code') && YAML_NONCHARACTER.test(original)) return bad('bad-text');
   if (codePointLength(clean) > textLimits[key]) return bad('too-long');
+  if (containsTicket(clean)) return bad('forbidden-text');
   const frontmatter = key === 'title' || key === 'summary' || key === 'question';
   if (frontmatter && hasYamlScalarForm(clean)) return bad('forbidden-text');
   if (key === 'quote' && clean.includes('`')) return bad('forbidden-text');
   if (!VISIBLE_TEXT.test(clean)) return bad('empty');
-  if (oneLine && key !== 'quote') {
-    const trimmed = clean.trim();
-    const folded = clean.replace(LOOKALIKE_IGNORABLE, '').toLowerCase();
-    if (PROPOSAL_LIMITS.forbiddenText.test(clean) || clean.includes(runKey)
-        || !clean.matchAll(ID_RE).next().done || PROPOSAL_LIMITS.inlineMarkup.test(clean)
-        || PROPOSAL_LIMITS.webAddress.test(clean) || PROPOSAL_LIMITS.mailAddress.test(clean)
-        || PROPOSAL_LIMITS.blockMarker.test(trimmed)
-        || folded.includes(runKey) || PROPOSAL_LIMITS.idLookalike.test(folded)
-        || (frontmatter && FRONTMATTER_START.test(trimmed))) {
-      return bad('forbidden-text');
-    }
-  }
+  if (oneLine && key !== 'quote' && (hasProhibitedProse(clean, runKey) || (frontmatter && FRONTMATTER_START.test(clean.trim())))) return bad('forbidden-text');
   return clean;
 }
 
@@ -208,8 +191,9 @@ function block(value: unknown, valid: ReadonlySet<string>, runKey: string): Bloc
   if (!Object.hasOwn(item, 'code') && !Object.hasOwn(item, 'language')) return bad('missing-field');
   fields(item, 'code', 'language');
   const code = text(required(item, 'code'), 'code', runKey);
-  const language = string(required(item, 'language'));
-  if (!PROPOSAL_LIMITS.language.test(language)) return bad('invalid-value');
+  const language = required(item, 'language');
+  if (typeof language !== 'string') return bad('wrong-type');
+  if (!PROPOSAL_LIMITS.languages.includes(language)) return bad('invalid-value');
   return { code, language };
 }
 

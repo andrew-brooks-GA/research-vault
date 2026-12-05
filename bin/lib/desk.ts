@@ -8,7 +8,6 @@ import { isRecord, parseJson } from './unknowns.ts';
 const LINE_BYTES_MAX = 1048576;
 const LINE_FEED = 0x0a;
 const ID_LENGTH_MAX = 128;
-const LOG_NAME_LENGTH_MAX = 64;
 const DEFAULT_PROTOCOL = '2025-06-18';
 const METHOD_NOT_FOUND = -32601;
 const INTERNAL_ERROR = -32603;
@@ -76,7 +75,7 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     const { handInVerdict } = await import('./research-review.ts');
     return handInAnswer(handInVerdict(ticket, args.result));
   }
-  const checked = checkResult(args.result);
+  const checked = checkResult(args.result, ticket.runKey);
   if (checked.reason !== undefined) return refused(checked.reason);
   return handInAnswer(storeHandIn(ticket.run, ticket.slot, checked.result));
 }
@@ -116,10 +115,9 @@ async function answerDeskMessage<Result>(message: unknown, options: DeskOptions,
       case 'notifications/initialized': return;
       case 'tools/call': {
         const logPath = (options.env ?? process.env).RESEARCH_VAULT_DESK_LOG;
-        let tool = '';
+        const tool = isTool(params.name) ? params.name : 'unknown';
         let acceptedCall = false;
         try {
-          if (logPath && typeof params.name === 'string') tool = [...params.name].slice(0, LOG_NAME_LENGTH_MAX).join('');
           const call = await callTool(params.name, params.arguments, options);
           const answer = encode({ jsonrpc: '2.0', id, result: call });
           acceptedCall = !call.isError;

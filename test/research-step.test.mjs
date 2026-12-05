@@ -405,6 +405,38 @@ test('live-check consent alone leaves the captured body at its title line', asyn
   assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
 });
 
+const hiddenLiveQuote = 'A whole sentence‮󠁉 appears inside the stored page.';
+
+test('a live-only reader quote containing a bidi override and a tag leaves the run unchanged', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  const before = snapshot(fx.folder);
+  const rejected = await call(fx, 'hand_in', { ticket: fx.tickets.readers[0],
+    result: { pages: [page({ claims: [claim(hiddenLiveQuote)] })] } });
+  assert.deepEqual(snapshot(fx.folder), before);
+  assert.deepEqual(rejected, refusal('bad-result bad-text'));
+});
+
+test('a live-only quote row matches cleaned page text and stores clean context', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const fake = transport(() => ({ body: Buffer.from(`<html><p>${hiddenLiveQuote}</p></html>`) }));
+  await step(fx, fake);
+  const [quote] = readJson(fx, 'quotes-0.json');
+  assert.deepEqual(quote, { n: 0, ...claim(QUOTE), found: true, foundIn: 'page', lines: [1], occurrences: 1, context: QUOTE });
+});
+
+test('a live-only match writes a clean verification row to the source entry', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  await step(fx, transport(() => ({ body: Buffer.from(`<html><p>${hiddenLiveQuote}</p></html>`) })));
+  const data = readEntry(entryPath(fx)).data;
+  assert.deepEqual(data.verifications.at(-1), {
+    date: '2026-01-02', by_type: 'agent', by_id: 'research-orchestrate', method: 'quote-matched', result: 'confirmed',
+    notes: sha256(QUOTE).slice(0, 8) + ': ' + QUOTE,
+  });
+  assert.doesNotMatch(readFileSync(entryPath(fx), 'utf8'), /[‮󠁉]/u);
+});
+
 test('with live checking off, a missing quote causes no request and is counted as not found', async t => {
   const fx = fixture(t);
   oldEntry(fx, ADDRESS, `# Old reference\n\n${PADDING}\n`);
@@ -978,6 +1010,37 @@ test('the transport sees no writer lock while a fill and a live check request ar
   assert.deepEqual(seenLocks, [false, false]);
 });
 
+for (const liveCheck of [false, true]) {
+  const stage = liveCheck ? 'live quote' : 'fill';
+  test(`the step extracts a ${stage} reply outside the writer lock`, async t => {
+    const fx = fixture(t, { storeText: !liveCheck, liveCheck });
+    await handIn(fx, [page({ claims: liveCheck ? [claim(QUOTE)] : [] })]);
+    const raw = Buffer.from(QUOTE + '\n' + PADDING);
+    const observed = [];
+    const toString = Buffer.prototype.toString;
+    t.mock.method(Buffer.prototype, 'toString', function (...args) {
+      if (args[0] === 'utf8' && this.equals(raw)) observed.push(existsSync(fx.lock));
+      return Reflect.apply(toString, this, args);
+    });
+    await step(fx, transport(() => ({ body: raw })));
+    assert.ok(observed.length > 0 && observed.every(held => !held));
+  });
+}
+
+test('the step matches a live quote outside the writer lock', async t => {
+  const fx = fixture(t, { liveCheck: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const raw = QUOTE + '\n' + PADDING.trim();
+  const observed = [];
+  const indexOf = String.prototype.indexOf;
+  t.mock.method(String.prototype, 'indexOf', function (...args) {
+    if (args[0] === QUOTE && String(this) === raw.replace('\n', ' ')) observed.push(existsSync(fx.lock));
+    return Reflect.apply(indexOf, this, args);
+  });
+  await step(fx, transport(() => ({ body: Buffer.from(raw) })));
+  assert.ok(observed.length > 0 && observed.every(held => !held));
+});
+
 test('the run fetch limit spans pages and makes a second fill report budget', async t => {
   const fx = fixture(t, { storeText: true });
   await handIn(fx, [page(), page({ url: 'https://docs.example.org/second', title: 'Second guide' })]);
@@ -1281,7 +1344,7 @@ test('a second occupied source id returns id-taken without leaking the title or 
 
 test('an overlong entry name fails without an intent and the next page completes', async t => {
   const fx = fixture(t);
-  await handIn(fx, [page({ title: 'a'.repeat(300), url: 'https://docs.example.org/long' }), page()]);
+  await handIn(fx, [page({ title: 'z'.repeat(300), url: 'https://docs.example.org/long' }), page()]);
   const fake = transport();
   const answer = { status: 'complete', pages: [statusRow('failed', 0, { code: 'error' }),
     statusRow('captured', 1, { fill: 'not-stored' })], counts: counts(2, { captured: 1, failed: 1 }), plan: NO_PLAN, review: NO_REVIEW };

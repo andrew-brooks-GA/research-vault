@@ -168,6 +168,14 @@ for (const key of ['vault', 'cli', 'unused']) {
   });
 }
 
+test('the reader task explains the one-line title rule and gives a title with a colon', async () => {
+  const { calls } = await run();
+  const { task } = calls.find(({ tag }) => tag === 'Read');
+  assert.match(task, /Use one line per field except claim and quote/);
+  assert.match(task, /Keep titles, summaries, subject names and versions as plain text with no hidden characters/);
+  assert.match(task, /Use a title like Node releases: current support/);
+});
+
 test('every Sources call gives up a throwing reader and an empty reader by slot and keeps the remaining reader', async () => {
   const { calls, result } = await run({ Read: [failure, handedIn, nothingFound], Sources: [answer('more'), answer()] },
     { lanes: [...args.lanes, 'standards'], tickets: { ...args.tickets, readers: [...args.tickets.readers, 'third-ticket'] } });

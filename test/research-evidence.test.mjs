@@ -1025,15 +1025,22 @@ test('text refuses a sources folder linked outside the vault without reading its
   assert.deepEqual(state(outside), before);
 });
 
+async function finishLegacySlot(fx, pages) {
+  const result = { pages };
+  const resultSha256 = createHash('sha256').update(JSON.stringify(result)).digest('hex');
+  writeJson(fx, 'slot-1.json', { kind: 'hand-in', resultSha256, result });
+  assert.equal(answer(await complete(fx)).status, 'complete');
+}
+
 test('page removes hidden bidi and tag characters from a claim', async t => {
   const fx = fixture(t);
-  await finish(fx, [page({ url: FAIL, claims: [{ claim: 'before\u202E\u{E0049}after', quote: QUOTE }] })]);
+  await finishLegacySlot(fx, [page({ url: FAIL, claims: [{ claim: 'before\u202E\u{E0049}after', quote: QUOTE }] })]);
   assert.equal(answer(await evidence(fx, { view: 'page', page: 0 })).claims[0].claim, 'beforeafter');
 });
 
-test('list removes U+202E from a title handed in by a reader', async t => {
+test('list removes U+202E from a saved legacy reader title', async t => {
   const fx = fixture(t);
-  await finish(fx, [page({ title: 'before\u202Eafter' })]);
+  await finishLegacySlot(fx, [page({ title: 'before\u202Eafter' })]);
   assert.equal(answer(await evidence(fx, { view: 'list' })).pages[0].title, 'beforeafter');
 });
 
@@ -1053,7 +1060,7 @@ test('search removes hidden bidi and tag characters from a hit line', async t =>
 
 test('page removes hidden bidi and tag characters from a quote', async t => {
   const fx = fixture(t);
-  await finish(fx, [page({ url: FAIL, claims: [claim('before\u202E\u{E0049}after')] })]);
+  await finishLegacySlot(fx, [page({ url: FAIL, claims: [claim('before\u202E\u{E0049}after')] })]);
   assert.equal(answer(await evidence(fx, { view: 'page', page: 0 })).claims[0].quote, 'beforeafter');
 });
 

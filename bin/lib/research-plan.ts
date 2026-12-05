@@ -126,8 +126,9 @@ export function buildResearchPlan({ now, runKey, question, proposal, quotes, sou
     const { title, type, body } = spec;
     const id = makeId(now, title);
     const stored = planBody(title, body);
-    const scanned = new Set(extractCitations(stored).filter(cite => cite.type === 'id').map(cite => cite.value));
-    if (stored.includes(runKey) || !citationSetsMatch(scanned, new Set(ids))) {
+    const citations = extractCitations(stored);
+    const scanned = new Set(citations.filter(cite => cite.type === 'id').map(cite => cite.value));
+    if (stored.includes(runKey) || citations.some(cite => cite.type === 'url') || !citationSetsMatch(scanned, new Set(ids))) {
       mismatches.push({ kind: type, index, code: 'citation-mismatch' });
     }
     items.push({ spec, index });

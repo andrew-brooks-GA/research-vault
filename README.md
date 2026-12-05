@@ -98,12 +98,14 @@ Skills declare descriptions for the following requests. The table summarizes the
 |---|---|
 | "capture this page" | A source entry is written with the URL, version and topics. Duplicates are caught. |
 | "what do I know about X?" | The vault is searched first. You're told how fresh the answer is and offered a re-check if it's past its interval. |
-| "research X" | Answered from the vault if possible. Otherwise the agent searches the web and files every source, note and open question as entries, not a one-off report. |
+| "research X" | The skill checks the vault first and uses the web when more evidence is needed. It files durable findings as vault entries. |
 | "what needs attention?" | A report of entries past their interval, conclusions resting on aged evidence, entries nothing links to, and sources nobody has written up yet. |
 | "teach me X" | A teaching workspace: mission, short lessons with quizzes, reference sheets. Every fact comes from the vault or a kept probe run, and a fresh reviewer agent fails any lesson that claims more than the evidence shows. |
 | "gate this draft" | A fresh reviewer agent checks every claim against the vault entries on its evidence list, plus any contradicting entry it finds in the vault; the verdict is stored per unit of the file, so an edit reopens only the units it touches (the whole file for a draft with no units). |
 | "verify this" | The entry is checked by a suitable method (re-fetching, cross-referencing, a local probe, or your say-so) and the result recorded. A wrong entry is marked as replaced by a corrected one. |
 | "this function follows that entry" | A comment line above the declaration cites the entry, pinned to the version your project declares when the call is to a versioned dependency. The link is checked with the rest of the repo, and the gate reviews that one symbol, by its own line range, when its body changes. |
+
+Web research runs protected where the host can start the restricted tools for the project vault. Where protected setup is unavailable, the skill warns before proceeding in unprotected mode and asks for consent if a user is present. See [Research and web pages](SECURITY.md#research-and-web-pages).
 
 Explicit commands are listed in the reference. Agent workflows such as teaching and claims review also require their skill steps.
 

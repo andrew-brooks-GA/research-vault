@@ -1,3 +1,4 @@
+import { inTestWorker } from './helpers.mjs';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -2278,6 +2279,21 @@ for (const [kind, script] of [['missing', '{"x":1}'], ['numeric', '{"items":3}']
     assert.deepEqual(Object.keys(unitHashes(page)), ['quiz', 'rest']);
   });
 }
+
+test('three equal Markdown headings keep the released unit names', () => {
+  assert.deepEqual(mdUnits('# Repeat\n# Repeat\n# Repeat\n').map(unit => unit.unit),
+    ['sec:repeat', 'sec:repeat#', 'sec:repeat##']);
+});
+
+test('repeated Markdown headings keep their suffixes without rescanning prior units', { timeout: 4000 }, async t => {
+  // The previous repeated search examines all earlier headings for each candidate suffix.
+  const result = await inTestWorker(t, async url => {
+    const { mdUnits } = await import(url);
+    const headings = mdUnits('# Repeat\n'.repeat(8000));
+    return [headings.slice(0, 3).map(unit => unit.unit), headings.at(-1).unit.length];
+  }, new URL('../bin/lib/gate.ts', import.meta.url).href);
+  assert.deepEqual(result, [['sec:repeat', 'sec:repeat#', 'sec:repeat##'], 'sec:repeat'.length + 7999]);
+});
 
 test('mdUnits drops a blank line before the first heading', () => {
   assert.deepEqual(mdUnits('\n# A\n'), [{ unit: 'sec:a', start: 2, end: 2 }]);

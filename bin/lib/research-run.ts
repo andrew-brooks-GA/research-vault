@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { ID_RE } from './citations.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
@@ -14,7 +15,8 @@ const RUN_RECORD = 'run.json';
 // The step ticket refusals include `wrong-tool`, `cancelled`, `expired` and `bad-arguments`.
 const RUN_CANCELLED = 'cancelled'; // research cancel writes an empty `cancelled` marker.
 const RUN_KEY = /^run-[a-z0-9]{12}$/;
-const TICKET = /^(run-[a-z0-9]{12})\.(s|j|v|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
+const TICKET_SHAPE = /(run-[a-z0-9]{12})\.(s|j|v|r([1-8]))\.[A-Za-z0-9_-]{43}/;
+const TICKET = new RegExp('^' + TICKET_SHAPE.source + '$');
 const HASH = /^[a-fA-F0-9]{64}$/;
 const SCHEMA_VERSION = 1;
 const RUN_KEY_BYTES = 6;
@@ -40,6 +42,18 @@ const LIST_VALUE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u;
 export const YAML_NONCHARACTER = /[\uFFFE\uFFFF]/u;
 // The emitter does not escape U+FEFF as YAML requires.
 const YAML_BOM = /\uFEFF/u;
+// A subject version can be decimal components such as 22.6.0.
+const DECIMAL_VERSION = /^\d+(?:\.\d+)*$/;
+const LOOKALIKE_IGNORABLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+const PROSE = {
+  forbiddenText: /<[\p{L}/!?]|!\[|\]\(|\[\[|:\/\//u, // <letter, </, <!, <?, ![, ](, [[, ://
+  inlineMarkup: /[`]|\]:|<.*>|%%/u,
+  webAddress: /[wW][wW][wW]\./,
+  // A sentence-ending dot can follow the host.
+  mailAddress: /\S@[\p{L}\p{Nd}.-]+\.\p{L}{2,}(?!\.*[\p{L}\p{Nd}-])/u,
+  blockMarker: /^(?:[#>|]|[-+*](?: |$)|\d{1,9}[.)] |[-*_=~]{3})/u,
+  idLookalike: /\d{4}-\d{2}-\d{2}-[\p{L}\p{N}]/u,
+};
 const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
 
 export const RESULT_TEXT_LIMITS = Object.freeze({
@@ -88,6 +102,16 @@ export function isSafeListValue(value: string): boolean {
 export function hasProhibitedFrontmatter(value: string): boolean {
   const clean = cleanHiddenCharacters(value);
   return FRONTMATTER_START.test(clean.trim()) || hasYamlScalarForm(clean);
+}
+
+export const containsTicket = (value: string) => TICKET_SHAPE.test(value);
+
+export function hasProhibitedProse(value: string, runKey: string): boolean {
+  const folded = value.replace(LOOKALIKE_IGNORABLE, '').toLowerCase();
+  return PROSE.forbiddenText.test(value) || (runKey !== '' && folded.includes(runKey))
+    || !value.matchAll(ID_RE).next().done || PROSE.inlineMarkup.test(value)
+    || PROSE.webAddress.test(value) || PROSE.mailAddress.test(value) || PROSE.blockMarker.test(value.trim())
+    || PROSE.idLookalike.test(folded);
 }
 
 function isQuestion(value: unknown): value is string {
@@ -294,10 +318,11 @@ function required(input: Record<string, unknown>, key: string): unknown {
   return input[key];
 }
 
-function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_LIMITS): string {
+function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_LIMITS, runKey: string | undefined): string {
   const value = required(input, key);
   if (typeof value !== 'string') return badResult('wrong-type');
-  const singleLine = key !== 'summary' && key !== 'claim' && key !== 'quote';
+  const frontmatter = key === 'title' || key === 'summary' || key === 'subjectName' || key === 'subjectVersion';
+  const singleLine = key !== 'claim' && key !== 'quote' && (runKey !== undefined || key !== 'summary');
   if ((singleLine ? SINGLE_LINE_FORBIDDEN : MULTILINE_FORBIDDEN).test(value)) return badResult('bad-text');
   if ((key === 'topics' || key === 'domain') && value.split(',').some(item => !isSafeListValue(item.trim()))) {
     return badResult('bad-text');
@@ -305,6 +330,14 @@ function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_
   if (codePointLength(value) > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
   if (!value.trim()) return badResult('empty');
   if (!isWellFormedText(value) || YAML_NONCHARACTER.test(value)) return badResult('bad-text');
+  if (runKey !== undefined) {
+    if (containsTicket(value)) return badResult('bad-text');
+    if ((frontmatter || !singleLine) && cleanHiddenCharacters(value) !== value) return badResult('bad-text');
+    if (frontmatter && (hasProhibitedProse(value, runKey)
+        || (hasProhibitedFrontmatter(value) && !(key === 'subjectVersion' && DECIMAL_VERSION.test(value.trim()))))) {
+      return badResult('bad-text');
+    }
+  }
   return value;
 }
 
@@ -314,21 +347,21 @@ function readArray(input: unknown, limit: number, excess: ResultReason): unknown
   return input;
 }
 
-function readClaim(input: unknown) {
+function readClaim(input: unknown, runKey: string | undefined) {
   const claim = fields(input, 'claim', 'quote');
-  return { claim: readText(claim, 'claim'), quote: readText(claim, 'quote') };
+  return { claim: readText(claim, 'claim', runKey), quote: readText(claim, 'quote', runKey) };
 }
 
-function readPage(input: unknown) {
+function readPage(input: unknown, runKey: string | undefined) {
   const page = fields(input, 'url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis',
     'summary', 'claims', 'subjectName', 'subjectVersion');
   return {
-    url: readText(page, 'url'), title: readText(page, 'title'), domain: readText(page, 'domain'),
-    topics: readText(page, 'topics'), authorityTier: readText(page, 'authorityTier'),
-    authorityBasis: readText(page, 'authorityBasis'), summary: readText(page, 'summary'),
-    claims: Array.from(readArray(required(page, 'claims'), CLAIMS_MAX, 'too-many-claims'), readClaim),
-    ...(Object.hasOwn(page, 'subjectName') ? { subjectName: readText(page, 'subjectName') } : {}),
-    ...(Object.hasOwn(page, 'subjectVersion') ? { subjectVersion: readText(page, 'subjectVersion') } : {}),
+    url: readText(page, 'url', runKey), title: readText(page, 'title', runKey), domain: readText(page, 'domain', runKey),
+    topics: readText(page, 'topics', runKey), authorityTier: readText(page, 'authorityTier', runKey),
+    authorityBasis: readText(page, 'authorityBasis', runKey), summary: readText(page, 'summary', runKey),
+    claims: Array.from(readArray(required(page, 'claims'), CLAIMS_MAX, 'too-many-claims'), claim => readClaim(claim, runKey)),
+    ...(Object.hasOwn(page, 'subjectName') ? { subjectName: readText(page, 'subjectName', runKey) } : {}),
+    ...(Object.hasOwn(page, 'subjectVersion') ? { subjectVersion: readText(page, 'subjectVersion', runKey) } : {}),
   };
 }
 
@@ -368,13 +401,14 @@ export function resultTooLarge(input: unknown, limit: number, countDeep = false)
   }
 }
 
-export function checkResult(input: unknown) {
+// A run key selects the current hand-in rules. Saved slots can predate those rules.
+export function checkResult(input: unknown, runKey?: string) {
   if (resultTooLarge(input, RESULT_BYTES_MAX)) return { reason: 'too-large' };
   try {
     // An extra top-level key gives bad-result unknown-field.
     // Walk only the expected levels. Unexpected values are refused without traversing them.
     const result = fields(input, 'pages');
-    return { result: { pages: Array.from(readArray(required(result, 'pages'), PAGES_MAX, 'too-many-pages'), readPage) } };
+    return { result: { pages: Array.from(readArray(required(result, 'pages'), PAGES_MAX, 'too-many-pages'), page => readPage(page, runKey)) } };
   } catch (error) {
     if (error instanceof Error && error.cause === RESULT_SHAPE) return { reason: `bad-result ${error.message}` };
     throw error;

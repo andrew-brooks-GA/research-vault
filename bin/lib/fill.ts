@@ -22,6 +22,7 @@ type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'h
 type FillOptions = {
   now?: string;
   cleanText?: (text: string) => string;
+  preparedText?: ReturnType<typeof prepareFillText>;
   byId?: string | undefined;
   pluginRoot?: string;
   discard?: boolean;
@@ -49,6 +50,12 @@ function hashBefore(data: ShapedFields, row: Readonly<Record<string, unknown>>) 
   const was = /^filled: [^,]*, \d+ bytes of text, content_hash was ([^,\s]+)/.exec(`${row.notes}`)?.[1];
   if (was === 'none') delete data.content_hash;
   else if (was) data.content_hash = was;
+}
+
+export function prepareFillText(body: Buffer, path: string, cleanText?: FillOptions['cleanText']) {
+  const extracted = extractText(body, path);
+  const text = (extracted === null ? '' : cleanText ? cleanText(extracted) : extracted).trim();
+  return { text, textBytes: Buffer.byteLength(text) };
 }
 
 // Page text for a source that holds none (spec 52 points 2, 3, 6 and 7). One result per call;
@@ -98,7 +105,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   if (contentFile) {
     if (!FILE_TYPES.test(contentFile)) return refused('--content-file takes a .html, .htm, .txt or .md file');
     const bytes = readFileSync(contentFile);
-    text = extractText(bytes, contentFile);
+    text = prepareFillText(bytes, contentFile);
     added = (byteCount: number) => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${byteCount} bytes of text`);
   } else {
     if (sourceUrl === undefined) return refused('no fetchable source_url');
@@ -126,17 +133,15 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
       const finalBlock = blocked(read);
       if (finalBlock) return finalBlock;
     }
-    text = extractText(response.body, new URL(read).pathname);
-    if (text !== null && opts.cleanText) text = opts.cleanText(text);
+    text = opts.preparedText ?? prepareFillText(response.body, new URL(read).pathname, opts.cleanText);
     const was = entry.data.content_hash || 'none';
     added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
   }
-  text = (text ?? '').trim();
-  if (text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };
-  const textBytes = Buffer.byteLength(text);
+  if (text.text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };
+  const { textBytes } = text;
   if (textBytes > FILL_MAX_BYTES) return { id, result: 'too-large', textBytes };
   const newRow = added(textBytes);
   entry.data.updated = now;
-  write(`# ${entry.data.title}\n\n${text}\n`, newRow);
+  write(`# ${entry.data.title}\n\n${text.text}\n`, newRow);
   return { id, result: 'filled', textBytes, ...(fetchedFrom ? { fetchedFrom } : {}) };
 }

@@ -181,6 +181,27 @@ test('verify --quotes context: the lines around a quote are cut at 900 character
   assert.equal(r.context, `# ${ID} / The quoted sentence sits on this line. ${'y'.repeat(840)}\u2026`);
 });
 
+test('live matching finds a quote on a page of exactly 20,000 lines', async t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '');
+  const quote = 'The page contains this sentence.';
+  const [result] = await checkQuotes(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_998) + quote + '\n') });
+  assert.deepEqual([result.found, result.foundIn, result.lines, result.rowAdded], [true, 'page', [19_999], true]);
+});
+
+test('live matching gives no match or verification on a page of exactly 20,001 lines', async t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, '');
+  const path = join(dir, 'sources', ID + '.md');
+  const before = readFileSync(path);
+  const quote = 'The page contains this sentence.';
+  const [result] = await checkQuotes(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_999) + quote + '\n') });
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(result, { found: false, reason: 'not on one line or over adjacent lines of the fetched page' });
+});
+
 test('checkQuotes reads the clock once and uses that day for the row, entry and manifest', async t => {
   const dir = realpathSync(tmpVault());
   t.after(() => rmSync(dir, { recursive: true, force: true }));

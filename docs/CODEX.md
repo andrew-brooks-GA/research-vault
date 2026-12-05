@@ -40,7 +40,7 @@ The installer checks ownership before replacing destination files; tests cover e
 
 Use `$research` for the orchestration entry point. The other explicit aliases are `$research-init`, `$research-search`, `$research-related`, `$research-lint`, `$research-compile`, and `$research-obsidian`. They are generated from the Claude command bodies and marked explicit-only in their Codex policy metadata.
 
-The nine full workflow skills retain their research names. Codex-generated instructions resolve CLI/assets to the installed package, use the host's question dialog or conversational questions, and select sequential research when Workflow is unavailable. Teaching format files and assets are copied with the skills. The learner interview remains in the parent conversation.
+The nine full workflow skills retain their research names. Codex-generated instructions resolve CLI and asset paths to the installation and use the host's question dialog or conversational questions. The Codex research skill and alias use the sequential unprotected flow. They call for the [unprotected web research warning](../SECURITY.md#research-and-web-pages) before any web request and again in the final answer, and ask once for consent when a user is present. The pinned package omits the Desk server and its registration. The installer creates no Codex agent for any of the four protected run roles. Teaching format files and assets are copied with the skills. The learner interview remains in the parent conversation.
 
 There is no automatic interception guarantee for hosted web search. Search the vault explicitly before web research. The generated instructions and session hook repeat this requirement.
 

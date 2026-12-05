@@ -8,12 +8,12 @@ import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readd
 import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
-import { handInProposal } from '../bin/lib/research-proposal.ts';
+import { handInProposal, PROPOSAL_LIMITS } from '../bin/lib/research-proposal.ts';
 import { cancelRun, checkHandInTicket, createRun } from '../bin/lib/research-run.ts';
 import { testEnv, tmpVault, watchFileOpens } from './helpers.mjs';
 
 // Contract limits in code points: title 200, summary 300, question 600, claim 600,
-// p 2000, quote 1200, code 4000. A code block specifies a language up to 20 characters.
+// p 2000, quote 1200, code 4000.
 // There are up to 8 added claims, up to 12 notes, up to 12 questions, up to 16 references.
 // There are 1 to 40 note blocks, 0 to 20 question blocks and 1 to 20 list items.
 // There are 1 to 20 answer blocks, 0 to 60 evidence blocks and 0 to 20 recommendation blocks.
@@ -714,7 +714,30 @@ test('a vault binding can extend the confidence values used by a proposal', asyn
 });
 refuses('the synthesis refuses a basis outside its list', 'invalid-value', result => { result.synthesis.basis = 'unknown'; });
 accepts('the synthesis accepts the primary-rollup basis', result => { result.synthesis.basis = 'primary-rollup'; });
-accepts('code accepts a language of 20 characters', result => { result.notes[0].blocks[3].language = 'x'.repeat(20); });
+test('the list of plain code fence languages is fixed', () => {
+  assert.deepEqual(PROPOSAL_LIMITS.languages, 'text plaintext js javascript ts typescript jsx tsx json jsonc yaml yml toml ini xml html css scss sh bash zsh shell console powershell python py ruby rb go rust rs java kotlin swift c cpp c++ csharp cs php sql diff markdown md dockerfile makefile lua r perl haskell elixir erlang scala zig graphql proto'.split(' '));
+});
+
+for (const language of ['dataviewjs', 'dataview', 'query', 'mermaid', 'tasks', 'Python', 'unknownlang']) {
+  refuses(`code refuses the ${language} fence language`, 'invalid-value', result => { result.notes[0].blocks[3].language = language; });
+}
+
+for (const [name, path] of [
+  ['title', ['notes', 0, 'title']], ['summary', ['notes', 0, 'summary']],
+  ['question', ['questions', 0, 'question']], ['paragraph', ['notes', 0, 'blocks', 0, 'p']],
+  ['cut claim', ['claims', 1, 'claim']], ['code', ['notes', 0, 'blocks', 3, 'code']], ['added quote', ['added', 0, 'quote']],
+]) {
+  refuses(`judge hand-in refuses a ticket-shaped substring in ${name}`, 'forbidden-text',
+    result => set(result, path, `Before run-012345abcdef.s.${'A'.repeat(43)} after`));
+}
+for (const language of ['js {run}', 'js run', 'js ']) {
+  refuses(`code refuses the ${JSON.stringify(language)} fence language`, 'invalid-value',
+    result => { result.notes[0].blocks[3].language = language; });
+}
+
+refuses('judge hand-in refuses a ticket-shaped substring revealed by cleaning code', 'forbidden-text',
+  result => { result.notes[0].blocks[3].code = `Before ru\u202en-012345abcdef.\u200es.${'A'.repeat(43)} after`; });
+
 refuses('code refuses an uppercase language letter', 'invalid-value', result => { result.notes[0].blocks[3].language = 'jsX'; });
 refuses('code refuses an exclamation mark in its language', 'invalid-value', result => { result.notes[0].blocks[3].language = 'js!'; });
 refuses('code refuses a language with a space', 'invalid-value', result => { result.notes[0].blocks[3].language = 'js code'; });

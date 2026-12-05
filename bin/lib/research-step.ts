@@ -4,13 +4,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { prepareEntry, publishPreparedEntry } from './capture-entry.ts';
 import { checkFetchPolicy } from './fetch-policy.ts';
 import { fetchSource } from './fetchsource.ts';
-import { fillSource } from './fill.ts';
+import { fillSource, prepareFillText } from './fill.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
-import { checkQuotes } from './quotes.ts';
+import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -219,8 +220,10 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     }, assertClaim);
   }
 
-  async function withFetch<Result>(url: string, call: (fetch: StepFetch | undefined, outcome?: FetchOutcome) => Promise<Result>,
-    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void): Promise<void> {
+  async function withFetch<Result, Prepared>(url: string,
+    call: (fetch: StepFetch | undefined, outcome?: FetchOutcome, prepared?: Prepared) => Promise<Result>,
+    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void,
+    prepare: (reply: Awaited<ReturnType<StepFetch>>) => Prepared): Promise<void> {
     let asked: { address: string; checkUrl: (address: string) => void } | undefined;
     const probe: StepFetch = async (address, { checkUrl }) => { asked = { address, checkUrl }; throw DEFER_FETCH; };
     const request = await locked(async () => {
@@ -253,8 +256,10 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
       if ('error' in outcome) throw outcome.error;
       return outcome.reply;
     };
+    assertClaim();
+    const prepared = 'reply' in outcome && (outcome.reply.status === undefined || outcome.reply.status < HTTP_ERROR_MIN) ? prepare(outcome.reply) : undefined;
     await locked(async () => {
-      const result = await call(replay, outcome);
+      const result = await call(replay, outcome, prepared);
       assertClaim();
       finish(result, undefined, outcome);
     });
@@ -329,7 +334,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
   const { run, vault, record, now } = ctx;
   const { i, url } = page;
   const { sourceId } = source;
-  await ctx.withFetch<FillCode>(url, async (fetch, outcome) => {
+  await ctx.withFetch<FillCode, ReturnType<typeof prepareFillText>>(url, async (fetch, outcome, preparedText) => {
     const progress = readProgress(run, i);
     if (progress.fill) return progress.fill;
     const { data, body } = ctx.entry(sourceId);
@@ -347,7 +352,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     if (outcome && 'reply' in outcome && bodyText(body).length < MIN_BODY_CHARS) saveProgress(run, i, { ...progress,
       fillIntent: { sourceId, rows: rows.length, hash: outcome.reply.hash } });
     const filled = await fillSource(vault, sourceId, {
-      now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch,
+      now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch, ...(preparedText === undefined ? {} : { preparedText }),
     });
     if (filled.result === 'filled') ctx.options.event?.('after-fill-write');
     return filled.result === 'discarded' ? 'refused' : filled.result;
@@ -356,10 +361,11 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     if (progress.fill) return;
     const rejected = outcome && 'error' in outcome && errorCode(outcome.error) === 'policy-refused';
     saveProgress(run, i, { ...progress, fill: stopped ?? (rejected && fill === 'unreachable' ? 'policy-refused' : fill) });
-  });
+  }, reply => prepareFillText(reply.body, new URL(reply.url).pathname, cleanHiddenCharacters));
 }
 
-async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined): Promise<Evidence[]> {
+async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined,
+  preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined): Promise<Evidence[]> {
   if (!page.claims.length) return [];
   const { run, vault, runKey, record, now } = ctx;
   const data = ctx.entry(sourceId).data;
@@ -374,7 +380,7 @@ async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string,
   const items = page.claims.map(({ n, quote }) => ({ n, quote }));
   let checked;
   try {
-    checked = await checkQuotes(vault, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}) });
+    checked = await checkQuotes(vault, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     if (error.message.startsWith('not a source entry of this vault: ')) {
@@ -404,9 +410,9 @@ async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string,
 async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source, url: string, sameAs?: number): Promise<void> {
   const { run } = ctx;
   const { i } = page;
-  await ctx.withFetch<Evidence[] | undefined>(url, async fetch => {
+  await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (fetch, _outcome, preparedPage) => {
     if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
-    return quoteEvidence(ctx, page, source.sourceId, url, fetch);
+    return quoteEvidence(ctx, page, source.sourceId, url, fetch, preparedPage);
   }, evidence => {
     if (!evidence) return;
     const counts = quoteCounts(evidence);
@@ -419,7 +425,7 @@ async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source,
     const fill = readProgress(run, i).fill;
     if (!fill) throw new Error('missing research fill result');
     publishPage(run, { i, ...source, fill, ...counts }, evidence);
-  });
+  }, reply => prepareLiveQuotes(reply.body, new URL(reply.url).pathname, page.claims));
 }
 
 async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage[], rows: (FinalRow | undefined)[]): Promise<void> {

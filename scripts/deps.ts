@@ -158,9 +158,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row pins the run lifetime in minutes', /\b360\b/],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names temporary files that may be left by a killed process', '.desk-<id>.tmp'],
   ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the research help row names the optional Desk log environment variable', 'RESEARCH_VAULT_DESK_LOG'],
-  ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the research help row states the Desk log tool name cut length'],
-  ...['CHANGELOG.md', 'docs/REFERENCE.md'].map<Coupling>(file =>
-    ['bin/lib/desk.ts', file, 'only dispatched tool calls reach Desk logging', 'tools/call']),
+  ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the Desk log uses unknown for an unrecognized tool name', /params\.name : 'unknown'|tool name or `unknown`/],
+  ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'only dispatched tool calls reach Desk logging', 'tools/call'],
   ['vault-template/.gitignore', 'docs/REFERENCE.md', 'the research help row names the run folder ignored by the vault template', '.research-tasks/'],
   ['bin/lib/research-run.ts', 'vault-template/.gitignore', 'the vault template ignores the folder holding the research run records', '.research-tasks'],
   ['bin/research-vault.ts', 'test/smoke.test.mjs', 'the smoke tests pin research in the usage line', /\|research(?=`|\\n)/],
@@ -332,6 +331,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-pages.ts', 'bin/lib/fill.ts', 'the page list drops a version using the fill library floating set', 'FLOATING'],
   ['bin/lib/research-pages.ts', 'skills/research-orchestrate/workflow', 'the address and same-document rules follow the workflow', 'maybeSameAs'],
   ['bin/lib/research-pages.ts', 'test/research-pages.test.mjs', 'the page-list test pins the same-document mark', 'maybeSameAs'],
+  ['bin/lib/research-step.ts', 'bin/lib/quotes.ts', 'the sources step supplies matches prepared before it reacquires the writer lock', 'preparedPage'],
+  ['bin/lib/research-step.ts', 'bin/lib/fill.ts', 'the sources step supplies text prepared before it reacquires the writer lock', 'preparedText'],
   ['bin/lib/research-step.ts', 'bin/lib/fill.ts', 'a fill cleanup hook runs before storage', 'cleanText'],
   ['bin/lib/research-step.ts', 'bin/lib/fill.ts', 'the step handles the fill result unreachable', 'unreachable'],
   ['bin/lib/research-step.ts', 'bin/lib/fill.ts', 'the step handles the fill result refused', "'refused'"],
@@ -470,9 +471,12 @@ export const COUPLINGS: Coupling[] = [
       'title 200', 'summary 300', 'question 600', 'claim 600', 'p 2000', 'quote 1200', 'code 4000',
       'up to 8 added claims', 'up to 12 notes', 'up to 12 questions', 'up to 16 references',
       '1 to 40 note blocks', '0 to 20 question blocks', '1 to 20 list items', '1 to 20 answer blocks',
-      '0 to 60 evidence blocks', '0 to 20 recommendation blocks', 'language up to 20 characters',
+      '0 to 60 evidence blocks', '0 to 20 recommendation blocks',
       'resultSha256', "'empty'", "'says-more'", 'interpretive', "kind: 'proposal'"]
       .map<Coupling>(literal => ['bin/lib/research-proposal.ts', endpoint, 'the judge proposal contract', literal])),
+  ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge task lists the permitted code fence languages',
+    'text plaintext js javascript ts typescript jsx tsx json jsonc yaml yml toml ini xml html css scss sh bash zsh shell console powershell python py ruby rb go rust rs java kotlin swift c cpp c++ csharp cs php sql diff markdown md dockerfile makefile lua r perl haskell elixir erlang scala zig graphql proto'],
+  ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the reader task describes the decimal subject version exception', '22.6.0'],
   ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'a judge proposal requires a finished sources step', "'not-ready'"],
   ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'a judge proposal requires a finished sources step',
     'refused: not-ready'],
@@ -485,7 +489,7 @@ export const COUPLINGS: Coupling[] = [
   ...['complete', 'refused', 'needs-repair'].map<Coupling>(status =>
     ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the plan status', "'" + status + "'"]),
   ...['other-section', 'version-history', 'quoted-comment', 'several-subjects',
-    'not-relevant', 'primary-rollup', '^[a-z0-9+#.-]{1,20}$'].map<Coupling>(literal =>
+    'not-relevant', 'primary-rollup'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal reference pins its file names or allowed values', literal]),
   ...['proposal-<k>.json', 'plan-result-<k>.json'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal and plan result use numbered files', literal]),
@@ -504,7 +508,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-pages.ts', 'test/research-proposal.test.mjs', 'the proposal tests remove a run quote file', 'quotes-<i>.json'],
   ['bin/lib/research-step.ts', 'bin/lib/research-proposal.ts', 'the proposal reads whether the sources step found a quote', 'quote.found'],
   ['bin/lib/ids.ts', 'bin/lib/research-proposal.ts', 'proposal titles use the ordinary slug without its no-word fallback', 'hashEmpty'],
-  ['bin/lib/citations.ts', 'bin/lib/research-proposal.ts', 'proposal prose uses the citation ID pattern', 'ID_RE'],
+  ['bin/lib/citations.ts', 'bin/lib/research-run.ts', 'reader and judge prose use the citation ID pattern', 'ID_RE'],
   ['bin/lib/projectconfig.ts', 'test/research-proposal.test.mjs', 'the proposal tests use the vault taxonomy binding', 'taxonomy_extensions'],
   ['bin/lib/research-proposal.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the proposal library', 'bin/lib/research-proposal.ts'],
   ['bin/lib/desk.ts', 'test/research-evidence.test.mjs', 'the evidence tests enable the Desk log', 'RESEARCH_VAULT_DESK_LOG'],

@@ -464,7 +464,7 @@ for (const [name, reason, result] of [
   });
 }
 
-for (const field of ['url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis', 'subjectName', 'subjectVersion']) {
+for (const field of ['url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis', 'summary', 'subjectName', 'subjectVersion']) {
   test(`hand_in refuses a line feed in ${field} without changing any run file`, async t => {
     const fx = runFixture(t);
     await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ [field]: 'first\nsecond' })] });
@@ -498,8 +498,50 @@ for (const field of ['topics', 'domain']) {
   }
 }
 
+const frontmatterFields = ['title', 'summary', 'subjectName', 'subjectVersion'];
+for (const field of frontmatterFields) {
+  for (const [name, value] of [
+    ['a YAML keyword', 'false'],
+    ['a leading quote mark', '"Quoted heading'],
+    ['Markdown markup', 'Details [here](guide)'],
+    ['an HTML opener', 'Details <em'],
+    ['an address', 'Details https://example.org'],
+    ['hidden characters', 'Guide‮󠁉 details'],
+  ]) {
+    test(`hand_in refuses ${name} in reader ${field}`, async t => {
+      const fx = runFixture(t);
+      await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ [field]: value })] });
+    });
+  }
+}
+
+for (const [field, value] of [['title', 'Reference guide: examples'], ['subjectVersion', '22.6.0'], ['title', '日本語の資料']]) {
+  test(`hand_in accepts ${value} as reader ${field}`, async t => {
+    const fx = runFixture(t);
+    const result = { pages: [page({ [field]: value })] };
+    assert.deepEqual(await handIn(fx, result), accepted);
+    assert.deepEqual(JSON.parse(readFileSync(fx.slot, 'utf8')), handInFile(result));
+  });
+}
+
+const ticketText = `run-012345abcdef.v.${'A'.repeat(43)}`;
+for (const field of ['url', 'domain', 'topics', 'authorityTier', 'authorityBasis', ...frontmatterFields, 'claim', 'quote']) {
+  test(`hand_in refuses a ticket-shaped substring in reader ${field}`, async t => {
+    const fx = runFixture(t);
+    // A ticket from another run tests the shape independently of ticket validity.
+    const text = field === 'url' ? 'https://example.org/' + ticketText : 'X ' + ticketText;
+    const result = ['claim', 'quote'].includes(field) ? multilineResult(field, text) : { pages: [page({ [field]: text })] };
+    await rejectsHandIn(fx, 'bad-result bad-text', result);
+  });
+}
+
 const multilineResult = (field, text) => ({ pages: [page(field === 'summary' ? { summary: text }
   : { claims: [{ claim: 'The claim.', quote: 'The quotation.', [field]: text }] })] });
+
+test('hand_in refuses hidden characters in a reader claim', async t => {
+  const fx = runFixture(t);
+  await rejectsHandIn(fx, 'bad-result bad-text', multilineResult('claim', 'before‮󠁉after'));
+});
 
 for (const field of ['summary', 'claim', 'quote']) {
   for (const [name, character] of [['U+000B', '\u000B'], ['U+000C', '\u000C']]) {
@@ -509,6 +551,14 @@ for (const field of ['summary', 'claim', 'quote']) {
     });
   }
   for (const [name, character] of [['tab', '\t'], ['line feed', '\n'], ['carriage return', '\r']]) {
+    if (field === 'summary') {
+      if (name === 'line feed') continue; // The single-line field loop covers this case.
+      test(`hand_in refuses a ${name} in summary without changing any run file`, async t => {
+        const fx = runFixture(t);
+        await rejectsHandIn(fx, 'bad-result bad-text', multilineResult(field, 'first' + character + 'second'));
+      });
+      continue;
+    }
     test(`hand_in preserves a ${name} in ${field}`, async t => {
       const fx = runFixture(t);
       const result = multilineResult(field, 'first' + character + 'second');

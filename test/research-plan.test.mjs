@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
-import { citationSetsMatch, fencedBlock, literalMarkdown, planBody } from '../bin/lib/research-plan.ts';
+import { buildResearchPlan, citationSetsMatch, fencedBlock, literalMarkdown, planBody } from '../bin/lib/research-plan.ts';
 import { tmpVault } from './helpers.mjs';
 
 for (const [name, body] of [['with a body', '  An example.\nMore detail.\n  '], ['without a body', '']]) {
@@ -59,3 +59,15 @@ for (const [name, scanned, written, expected] of [
     assert.equal(citationSetsMatch(new Set(scanned), new Set(written)), expected);
   });
 }
+
+
+test('the plan flags a body that scans to a URL even when the written IDs agree', () => {
+  const proposal = { claims: [], added: [], notes: [],
+    questions: [{ title: 'Guide https://docs.example.org/guide.html', question: 'What is open?', blocks: [] }],
+    synthesis: { title: 'Overall finding', summary: 'Summary text.', confidence: 'high', basis: 'interpretive',
+      notes: [], questions: [], answer: [{ p: 'A summary.', refs: ['c0'] }], evidence: [], recommendation: [] } };
+  const quotes = new Map([['c0', { sourceId: SOURCE, quote: 'This is the quote.' }]]);
+  const result = buildResearchPlan({ now: '2026-01-02', runKey: 'run-abcdef012345', question: 'What is open?',
+    proposal, quotes, sourceTags: () => ({}) });
+  assert.deepEqual(result.mismatches, [{ kind: 'question', index: 0, code: 'citation-mismatch' }]);
+});

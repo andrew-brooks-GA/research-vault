@@ -120,7 +120,12 @@ export function mdUnits(text: string): MarkdownUnit[] {
   const lines = text.split(/\r?\n/);
   const out: MarkdownUnit[] = [];
   let fence = false, table = false, cur: UnitStart | null = null, rows: MarkdownUnit[] = [];
-  const freeUnitName = (name: string) => { while (out.some((closedUnit: MarkdownUnit) => closedUnit.unit === name) || rows.some((tableRow: MarkdownUnit) => tableRow.unit === name)) name += '#'; return name; };
+  const unitCounts = new Map<string, number>();
+  const freeUnitName = (name: string) => {
+    const count = unitCounts.get(name) ?? 0;
+    unitCounts.set(name, count + 1);
+    return name + '#'.repeat(count);
+  };
   const close = (end: number) => {
     // Trailing blank lines belong to no section.
     while (cur && end >= cur.start) {
@@ -129,7 +134,10 @@ export function mdUnits(text: string): MarkdownUnit[] {
       if (line.trim()) break;
       end--;
     }
-    if (cur && end >= cur.start) out.push({ ...cur, end });
+    if (cur && end >= cur.start) {
+      if (!unitCounts.has(cur.unit)) unitCounts.set(cur.unit, 1); // The synthetic preamble.
+      out.push({ ...cur, end });
+    }
     out.push(...rows);
     cur = null; rows = [];
   };
