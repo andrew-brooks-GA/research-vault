@@ -51,7 +51,7 @@ export function checkedEntry(vault: string, entry: PlanEntry) {
   const text = bytes.toString('utf8');
   const { data, body } = parseFrontmatter(text);
   if (typeof data.title !== 'string') throw new Error('invalid research entry title');
-  return { title: data.title, body, text };
+  return { title: data.title, question: typeof data.question === 'string' ? data.question : undefined, body, text };
 }
 
 export function fileLines(text: string): string[] {

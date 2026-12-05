@@ -41,10 +41,19 @@ const stepResult = object({
   }, ['status', 'findings']),
 })
 
-const clerkResult = { anyOf: [
-  object({ result: choice('answer'), answer: stepResult }),
-  object({ result: choice('refused', 'error') }),
-] }
+const clerkResult = object({ result: choice('answer', 'refused', 'error'), answer: stepResult }, ['result'])
+
+function completeAnswer(value, schema) {
+  if (schema.anyOf) return schema.anyOf.some(field => completeAnswer(value, field))
+  if (schema.type === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      && schema.required.every(key => Object.hasOwn(value, key))
+      && Object.entries(schema.properties).every(([key, field]) => !Object.hasOwn(value, key) || completeAnswer(value[key], field))
+  }
+  if (schema.type === 'array') return Array.isArray(value) && value.every(item => completeAnswer(item, schema.items))
+  if (schema.type === 'integer') return Number.isInteger(value)
+  return typeof value === 'string' && (schema.enum ? schema.enum.includes(value) : value.match(schema.pattern) !== null)
+}
 
 function copyAnswer(value, schema) {
   if (schema.type === 'object') {
@@ -62,9 +71,11 @@ async function clerk(stage, giveUp) {
 Pass this giveUp list: ${JSON.stringify(giveUp)}`
   const reply = await agent(`Call your one tool run_step with exactly this ticket.
 ticket: "${tickets.step}"${list}
-Report {result: "answer", answer: <step JSON>} only when the tool returned the step's JSON. Copy its fields exactly and never make up a field. If the tool returned a line beginning refused:, report only {result: "refused"}. For anything else, including a missing tool, report only {result: "error"}. Do nothing else. ${material}`,
+Report {result: "answer", answer: <step JSON>} only when the tool returned the step's JSON. Include the answer field only with result: "answer". Copy its fields exactly and never make up a field. If the tool returned a line beginning refused:, report only {result: "refused"}. For anything else, including a missing tool, report only {result: "error"}. Do nothing else. ${material}`,
     { model: 'opus', agentType: 'research-vault:run-clerk', phase: stage, label: 'clerk', schema: clerkResult })
-  if (reply?.result === 'answer' && reply.answer) return copyAnswer(reply.answer, stepResult)
+  if (reply?.result === 'answer' && completeAnswer(reply.answer, stepResult)) {
+    return copyAnswer(reply.answer, stepResult)
+  }
 }
 
 async function reader(lane, i) {

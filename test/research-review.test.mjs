@@ -855,7 +855,7 @@ test('a complete report uses exactly the specified keys at the top level, in ent
   assert.deepEqual([result, result.entries, result.view].map(value => Object.keys(value).sort()), [
     ['counts', 'entries', 'pages', 'plan', 'review', 'runKey', 'status', 'view'],
     ['notes', 'questions', 'reused', 'sources', 'synthesis'],
-    ['notes', 'synthesis'],
+    ['notes', 'questions', 'synthesis'],
   ]);
 });
 
@@ -895,22 +895,62 @@ test('report lists reused IDs from the completed capture receipt', boundCommand,
   assert.deepEqual(reportJson(fx).entries.reused, [fx.ids.question, fx.ids.note, fx.ids.unlisted, fx.ids.synthesis]);
 });
 
-test('report shows the reused synthesis and each reused contributing note', boundCommand, async t => {
+test('report shows the reused synthesis, contributing note and question', boundCommand, async t => {
   const first = await plan(fixture(t));
   const fx = await plan({ ...start(first.vault, first.now), root: first.root });
   assert.deepEqual(reportJson(fx).view, {
     synthesis: { id: fx.ids.synthesis, title: 'Overall finding', text: readEntry(fx.paths.synthesis).body },
     notes: [{ id: fx.ids.note, title: 'Listed finding', text: readEntry(fx.paths.note).body }],
+    questions: [{ id: fx.ids.question, title: 'Open issue', question: `${MARKER} needs further checking?`, text: '# Open issue\n' }],
   });
 });
 
-test('report gives body text for only the synthesis and its listed notes', boundCommand, async t => {
+test('report gives body text for the synthesis and its listed notes', boundCommand, async t => {
   const fx = await plan(fixture(t));
-  const result = reportJson(fx);
-  assert.deepEqual(result.view, {
+  const { synthesis, notes } = reportJson(fx).view;
+  assert.deepEqual({ synthesis, notes }, {
     synthesis: { id: fx.ids.synthesis, title: 'Overall finding', text: readEntry(fx.paths.synthesis).body },
     notes: [{ id: fx.ids.note, title: 'Listed finding', text: readEntry(fx.paths.note).body }],
   });
+});
+
+test('report gives the question ID, title and body text after frontmatter', boundCommand, async t => {
+  const result = proposal();
+  result.questions[0].blocks = [{ p: 'Check which versions the result covers', refs: [] }];
+  const fx = await plan(fixture(t), result);
+  assert.deepEqual(reportJson(fx).view.questions, [
+    { id: fx.ids.question, title: 'Open issue', question: `${MARKER} needs further checking?`,
+      text: '# Open issue\n\nCheck which versions the result covers\n' },
+  ]);
+});
+
+test('report gives the frontmatter question sentence for a question with no blocks', boundCommand, async t => {
+  const fx = await plan(fixture(t));
+  assert.equal(reportJson(fx).view.questions[0].question, `${MARKER} needs further checking?`);
+});
+
+test('a report question row has exactly the ID, title, question and text keys', boundCommand, async t => {
+  const fx = await plan(fixture(t));
+  assert.deepEqual(Object.keys(reportJson(fx).view.questions[0]).sort(), ['id', 'question', 'text', 'title']);
+});
+
+test('report marks a changed question without showing its text', boundCommand, async t => {
+  const fx = await plan(fixture(t));
+  appendFileSync(fx.paths.question, '\nChangedQuestionText\n');
+  const result = reportJson(fx);
+  assert.deepEqual(result.view.questions, [{ id: fx.ids.question, code: 'changed' }]);
+  assert.ok(!JSON.stringify(result).includes('ChangedQuestionText'));
+});
+
+test('report omits the ID and text of a vault question outside the run', boundCommand, async t => {
+  const fx = await plan(fixture(t));
+  const sentence = 'Which unrelated cases remain open?';
+  const body = 'UnrelatedQuestionBody';
+  const id = put(fx.vault, 'question', '2025-12-01-other-question',
+    { title: 'Other question', question: sentence, state: 'open' }, body + '\n');
+  const { status, stdout } = report(fx);
+  assert.equal(status, 0);
+  for (const value of [id, sentence, body]) assert.ok(!stdout.includes(value), value);
 });
 
 test('report leaves unquoted page text and vault search hits out of its output', boundCommand, async t => {
@@ -1079,6 +1119,47 @@ test('report budgets contributing notes together with the synthesis', boundComma
   const { view } = reportJson(fx);
   assert.ok(Buffer.byteLength(view.synthesis.text) + Buffer.byteLength(view.notes[0].text) <= 200000);
   assert.deepEqual(view.notes[1], { id: fx.ids.unlisted, code: 'too-large' });
+});
+
+test('report budgets questions in plan order after the synthesis and contributing notes', boundCommand, async t => {
+  const result = proposal();
+  result.notes[0].blocks = Array.from({ length: 19 }, (_, i) => paragraph('Evidence ' + i + ' ' + '😀'.repeat(1500)));
+  result.questions.push({
+    title: 'Another open issue', question: 'Which versions were tested?',
+    blocks: Array.from({ length: 15 }, (_, i) => ({ p: 'Question context ' + i + ' ' + '😀'.repeat(1500), refs: [] })),
+  });
+  const fx = await plan(fixture(t), result);
+  const { synthesis, notes, questions } = reportJson(fx).view;
+  const textBytes = [synthesis, ...notes, ...questions].reduce((total, row) => total + Buffer.byteLength(row.text ?? ''), 0);
+  assert.ok(textBytes <= 200000, `report shows ${textBytes} body bytes`);
+  assert.deepEqual(questions, [
+    { id: fx.ids.question, title: 'Open issue', question: `${MARKER} needs further checking?`, text: '# Open issue\n' },
+    { id: fx.ids.question.replace('open-issue', 'another-open-issue'), code: 'too-large' },
+  ]);
+});
+
+test('report charges both question sentences against the remaining UTF-8 byte budget', boundCommand, async t => {
+  const result = proposal();
+  result.notes[0].blocks = Array.from({ length: 19 }, (_, i) => paragraph('Evidence ' + i + ' ' + '😀'.repeat(1500)));
+  result.questions.push({ title: 'Another open issue', question: '', blocks: [] });
+  for (const [i, question] of result.questions.entries()) {
+    question.question = 'Which cases were tested? ' + '😀'.repeat(80);
+    question.blocks = Array.from({ length: 7 }, () => ({ p: 'Context ' + i + ' ' + '😀'.repeat(1500), refs: [] }));
+  }
+  const fx = await plan(fixture(t), result);
+  const secondId = fx.ids.question.replace('open-issue', 'another-open-issue');
+  const secondPath = join(fx.vault, 'questions', secondId + '.md');
+  const bytes = path => Buffer.byteLength(readEntry(path).body);
+  const remaining = 200000 - bytes(fx.paths.synthesis) - bytes(fx.paths.note);
+  const bodies = [bytes(fx.paths.question), bytes(secondPath)];
+  const sentenceSize = Buffer.byteLength(result.questions[0].question);
+  assert.ok(bodies[0] + bodies[1] + sentenceSize <= remaining);
+  assert.ok(bodies[0] + bodies[1] + 2 * sentenceSize > remaining);
+
+  const { questions } = reportJson(fx).view;
+  assert.equal(questions[0].id, fx.ids.question);
+  assert.equal(questions[0].question, result.questions[0].question);
+  assert.deepEqual(questions[1], { id: secondId, code: 'too-large' });
 });
 
 test('report marks an over-budget synthesis cut and preserves a complete UTF-8 prefix', boundCommand, async t => {

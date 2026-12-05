@@ -558,7 +558,9 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
     const { id } = entry;
     const checked = checkedEntry(vault, entry);
     if (!checked) return { id, code: 'changed' };
-    const size = Buffer.byteLength(checked.body);
+    const question = entry.kind === 'question' ? checked.question : undefined;
+    if (entry.kind === 'question' && question === undefined) throw new Error('invalid research entry question');
+    const size = Buffer.byteLength(checked.body) + Buffer.byteLength(question ?? '');
     if (size > remaining) {
       if (entry.kind !== 'synthesis') return { id, code: 'too-large' };
       let end = 0;
@@ -571,12 +573,13 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
       return { id, title: checked.title, text: checked.body.slice(0, end), cut: true };
     }
     remaining -= size;
-    return { id, title: checked.title, text: checked.body };
+    return { id, title: checked.title, ...(question === undefined ? {} : { question }), text: checked.body };
   }
   const synthesis = entries.find(row => row.kind === 'synthesis');
   return {
     synthesis: synthesis ? entryView(synthesis) : null,
     notes: entries.filter(row => row.kind === 'note' && contributing.includes(row.id)).map(entryView),
+    questions: entries.filter(row => row.kind === 'question').map(entryView),
   };
 }
 

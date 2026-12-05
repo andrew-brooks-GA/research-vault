@@ -82,6 +82,14 @@ test('a protected run checks setup, reads both lanes together, and records a rev
   assert.deepEqual(result, stop('complete', complete));
 });
 
+test('every protected agent schema has an object root on complete and stopped runs', async () => {
+  const stops = ['Check', 'Sources', 'Judge', 'Plan', 'reviewer', 'Review'].map(stage => ({ [stage]: [failure] }));
+  for (const overrides of [{}, ...stops]) {
+    const { calls } = await run(overrides);
+    for (const { tag, options } of calls) assert.equal(options.schema?.type, 'object', tag);
+  }
+});
+
 function inspectSchema(schema) {
   if (schema.anyOf) {
     assert.equal(schema.type, undefined);
@@ -116,6 +124,10 @@ for (const [name, reply] of [
   ...['complete', 'more', 'lock-busy'].map(status => [`answers ${status}`, answer(status)]),
   ['reports refused', { result: 'refused' }],
   ['reports error', { result: 'error' }],
+  ['reports refused with a valid waiting answer', { result: 'refused', answer: waiting }],
+  ['reports error with a valid waiting answer', { result: 'error', answer: waiting }],
+  ['reports answer without step JSON', { result: 'answer' }],
+  ['reports an answer with only a waiting status', clerkAnswer({ status: 'waiting' })],
   ['throws', failure],
 ]) {
   test(`the protected setup check starts no readers when its clerk ${name}`, async () => {
@@ -189,6 +201,14 @@ test('when all readers fail Sources gives up every slot and the run stops before
   assert.deepEqual(result, stop('no-pages', empty));
 });
 
+test('Sources stops with the last valid step when a page row omits quotesFound', async () => {
+  const incomplete = answer();
+  delete incomplete.pages[0].quotesFound;
+  const { calls, result } = await run({ Sources: [incomplete] });
+  assert.deepEqual(result, stop('sources-stopped', waiting));
+  assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 4));
+});
+
 test('a run with only failed pages stops before calling the protected judge', async () => {
   const failed = answer('complete', 1);
   failed.pages = [{ i: 0, status: 'failed', code: 'policy-refused', quotesChecked: 0, quotesFound: 0 }];
@@ -209,6 +229,28 @@ test('a refused plan gives the next judge the step’s exact refused items', asy
   assert.ok(judges[1].task.includes(JSON.stringify(refused.plan.items)));
   assert.ok(!judges[1].task.includes(marker));
   assert.deepEqual(result, stop('complete', complete));
+});
+
+test('a refused plan with an unknown item code stops with the last valid step before another judge call', async () => {
+  const invalid = { ...refused, plan: { ...refused.plan, items: [{ ...refused.plan.items[0], code: 'unknown-code' }] } };
+  const { calls, result } = await run({ Judge: [handedIn, handedIn], Plan: [invalid, plan] });
+  assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 6));
+  assert.deepEqual(result, stop('plan-stopped', answer()));
+});
+
+test('a plan lint row with code lint-failed lets the run finish Review', async () => {
+  const withLint = { ...plan, plan: { ...plan.plan, lint: [{ code: 'lint-failed', count: 1 }] } };
+  const reviewed = { ...withLint, review: complete.review };
+  const { calls, result } = await run({ Plan: [withLint], Review: [reviewed] });
+  assert.deepEqual(result, stop('complete', reviewed));
+  assert.deepEqual(calls.map(call => call.tag), tags);
+});
+
+test('Plan stops with the last valid step when a lint row has code lower-case', async () => {
+  const invalid = { ...plan, plan: { ...plan.plan, lint: [{ code: 'lower-case', count: 1 }] } };
+  const { calls, result } = await run({ Plan: [invalid] });
+  assert.deepEqual(result, stop('plan-stopped', answer()));
+  assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 6));
 });
 
 test('three refused plans stop without calling the reviewer', async () => {
@@ -261,6 +303,37 @@ for (const [stage, code, last] of [
   });
 }
 
+for (const [name, reply] of [
+  ['without step JSON', { result: 'answer' }],
+  ['with an unknown step status', clerkAnswer(answer('unknown'))],
+]) {
+  test(`a Sources clerk result of answer ${name} stops with the last valid step`, async () => {
+    const { calls, result } = await run({ Sources: [reply] });
+    assert.deepEqual(result, stop('sources-stopped', waiting));
+    assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 4));
+  });
+}
+
+for (const [name, reply] of [
+  ['reports refused with a valid answer', { result: 'refused', answer: complete }],
+  ['reports error with a valid answer', { result: 'error', answer: complete }],
+  ['reports an answer with only a step status and a review status', clerkAnswer({ status: 'complete', review: { status: 'passed' } })],
+  ['reports an answer with a string count', clerkAnswer({ ...complete, counts: { ...complete.counts, pages: '1' } })],
+]) {
+  test(`Review stops with the last valid step when its clerk ${name}`, async () => {
+    const { calls, result } = await run({ Review: [reply] });
+    assert.deepEqual(result, stop('review-stopped', plan));
+    assert.deepEqual(calls.map(call => call.tag), tags);
+  });
+}
+
+test('Review stops with the last valid step when a passed review omits findings', async () => {
+  const incomplete = { ...complete, review: { status: 'passed' } };
+  const { calls, result } = await run({ Review: [incomplete] });
+  assert.deepEqual(result, stop('review-stopped', plan));
+  assert.deepEqual(calls.map(call => call.tag), tags);
+});
+
 for (const [stage, code] of [['Judge', 'plan-stopped'], ['reviewer', 'review-stopped']]) {
   test(`a throwing ${stage} stops its phase without another call or leaking the thrown marker`, async () => {
     const { calls, result } = await run({ [stage]: [failure] });
@@ -300,18 +373,13 @@ test('Review keeps asking when the step review is none, up to twelve calls', asy
   assert.deepEqual(result, stop('review-stopped', plan));
 });
 
-test('the clerk schema only allows an answer with step JSON or a bare refused or error result', async () => {
+test('the clerk schema requires a result enum and allows optional step JSON', async () => {
   const { calls } = await run();
-  const { anyOf } = calls[0].options.schema;
-  assert.deepEqual(anyOf.map(variant => ({
-    ...variant,
-    properties: { ...variant.properties, ...(Object.hasOwn(variant.properties, 'answer') ? { answer: variant.properties.answer.type } : {}) },
-  })), [
-    { type: 'object', properties: { result: { type: 'string', enum: ['answer'] }, answer: 'object' },
-      required: ['result', 'answer'], additionalProperties: false },
-    { type: 'object', properties: { result: { type: 'string', enum: ['refused', 'error'] } },
-      required: ['result'], additionalProperties: false },
-  ]);
+  const { properties, ...schema } = calls[0].options.schema;
+  assert.deepEqual({ ...schema, properties: { ...properties, answer: properties.answer.type } }, {
+    type: 'object', properties: { result: { type: 'string', enum: ['answer', 'refused', 'error'] }, answer: 'object' },
+    required: ['result'], additionalProperties: false,
+  });
 });
 
 test('a recorded failed review finishes the workflow with its findings intact', async () => {
@@ -343,7 +411,7 @@ for (const [name, select, expected] of [
 ]) {
   test(`the clerk schema copies ${name} from the research code`, async () => {
     const { calls } = await run();
-    assert.deepEqual(select(calls[0].options.schema.anyOf[0].properties.answer.properties).enum, expected);
+    assert.deepEqual(select(calls[0].options.schema.properties.answer.properties).enum, expected);
   });
 }
 
@@ -359,7 +427,7 @@ for (const [name, select, fields] of [
   for (const field of fields) {
     test(`the clerk schema requires an integer for ${name}.${field}`, async () => {
       const { calls } = await run();
-      const schema = calls[0].options.schema.anyOf[0].properties.answer.properties;
+      const schema = calls[0].options.schema.properties.answer.properties;
       assert.equal(select(schema)[field]?.type, 'integer');
     });
   }
