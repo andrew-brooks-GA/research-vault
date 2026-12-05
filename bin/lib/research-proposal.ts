@@ -1,0 +1,347 @@
+// The Codex host payload includes bin/lib/research-proposal.ts.
+import { join } from 'node:path';
+import { ID_RE } from './citations.ts';
+import { sha256Hex } from './hash.ts';
+import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { slugify } from './ids.ts';
+import { codePointLength, createRunFile, isPlainObject, isWellFormedText, readRunJson, resultTooLarge,
+  SINGLE_LINE_FORBIDDEN } from './research-run.ts';
+import type { checkHandInTicket } from './research-run.ts';
+import { quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
+import { loadSchema } from './schema.ts';
+import { isIntegerInRange } from './unknowns.ts';
+
+export const PROPOSAL_LIMITS = Object.freeze({
+  bytes: 262144, // 262144 UTF-8 bytes
+  slots: 3, // three proposals
+  // Code points, measured after cleaning.
+  text: Object.freeze({
+    title: 200, summary: 300, question: 600, claim: 600, p: 2000, quote: 1200, code: 4000,
+    // title 200, summary 300, question 600, claim 600, p 2000, quote 1200, code 4000
+  }),
+  // There are up to 8 added claims, up to 12 notes, up to 12 questions, up to 16 references.
+  // 1 to 40 note blocks, 0 to 20 question blocks, 1 to 20 list items.
+  // 1 to 20 answer blocks, 0 to 60 evidence blocks, 0 to 20 recommendation blocks.
+  counts: Object.freeze({
+    added: 8, notes: 12, questions: 12, noteBlocks: 40, questionBlocks: 20,
+    list: 20, refs: 16, answer: 20, evidence: 60, recommendation: 20,
+  }),
+  minimum: Object.freeze({ list: 1, noteBlocks: 1, answer: 1 }),
+  verdicts: Object.freeze(['verified', 'cut', 'dropped']),
+  // Example dropped rows use verdict: 'dropped', reason: 'not-found' or verdict: 'dropped', reason: 'other'.
+  reasons: Object.freeze(['not-found', 'other-section', 'version-history', 'quoted-comment', 'several-subjects',
+    'says-more', 'not-relevant', 'other']),
+  bases: Object.freeze(['interpretive', 'primary-rollup']),
+  statuses: Object.freeze(['complete', 'refused', 'needs-repair']),
+  refusalReasons: Object.freeze({
+    'unknown-field': true, 'missing-field': true, 'wrong-type': true, 'too-long': true, 'too-many': true,
+    empty: true, 'bad-text': true, 'forbidden-text': true, 'bad-verdict': true, 'bad-ref': true,
+    'bad-page': true, 'no-support': true, 'invalid-value': true, 'duplicate-title': true, 'bad-position': true,
+  }),
+  language: /^[a-z0-9+#.-]{1,20}$/, // language up to 20 characters
+  forbiddenText: /<[\p{L}/!?]|!\[|\]\(|\[\[|:\/\//u, // <letter, </, <!, <?, ![, ](, [[, ://
+  inlineMarkup: /[`]|\]:|<.*>|%%/u,
+  webAddress: /[wW][wW][wW]\./,
+  // A sentence-ending dot can follow the host.
+  mailAddress: /\S@[\p{L}\p{Nd}.-]+\.\p{L}{2,}(?!\.*[\p{L}\p{Nd}-])/u,
+  blockMarker: /^(?:[#>|]|[-+*](?: |$)|\d{1,9}[.)] |[-*_=~]{3})/u,
+  idLookalike: /\d{4}-\d{2}-\d{2}-[\p{L}\p{N}]/u,
+  frontmatter: /^(?:[-?:,\[\]{}#&*!|>'"%@`]|(?:null|~|true|false|yes|no|on|off|[0-9+.,:_e-]+)$)/iu,
+});
+
+type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
+type Finished = NonNullable<ReturnType<typeof readFinishedResearch>>;
+type Pages = NonNullable<Finished['finishedRows']>;
+type Reason = keyof typeof PROPOSAL_LIMITS.refusalReasons;
+type Fields = Record<string, unknown>;
+type TextField = keyof typeof PROPOSAL_LIMITS.text;
+const { text: textLimits, counts, minimum } = PROPOSAL_LIMITS;
+const SHAPE = Symbol('proposal shape');
+const PLUGIN_ROOT = join(import.meta.dirname, '..', '..');
+const VISIBLE_TEXT = /(?![\u115F\u1160\u3164\uFFA0])[\p{L}\p{N}]/u;
+const LOOKALIKE_IGNORABLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+function bad(reason: Reason): never {
+  throw new Error(reason, { cause: SHAPE });
+}
+
+function object(value: unknown): Fields {
+  if (!isPlainObject(value)) return bad('wrong-type');
+  return value;
+}
+
+function fields(value: unknown, ...keys: string[]): Fields {
+  const item = object(value);
+  if (Object.keys(item).some(key => !keys.includes(key))) return bad('unknown-field');
+  return item;
+}
+
+function required(item: Fields, key: string): unknown {
+  if (!Object.hasOwn(item, key)) return bad('missing-field');
+  return item[key];
+}
+
+function string(value: unknown): string {
+  if (typeof value !== 'string') return bad('wrong-type');
+  return value;
+}
+
+function number(value: unknown): number {
+  if (typeof value !== 'number') return bad('wrong-type');
+  return value;
+}
+
+function choice(value: unknown, choices: readonly string[], reason: Reason = 'invalid-value'): string {
+  const selected = string(value);
+  if (!choices.includes(selected)) return bad(reason);
+  return selected;
+}
+
+function array(value: unknown, max: number, min = 0): readonly unknown[] {
+  if (!Array.isArray(value)) return bad('wrong-type');
+  if (value.length > max) return bad('too-many');
+  if (value.length < min) return bad('empty');
+  return value;
+}
+
+function text(value: unknown, key: TextField, runKey: string): string {
+  const original = string(value);
+  const clean = cleanHiddenCharacters(original);
+  const oneLine = key !== 'quote' && key !== 'code';
+  if (!isWellFormedText(original) || (oneLine && SINGLE_LINE_FORBIDDEN.test(original))) return bad('bad-text');
+  if (codePointLength(clean) > textLimits[key]) return bad('too-long');
+  if (!VISIBLE_TEXT.test(clean)) return bad('empty');
+  if (oneLine) {
+    const trimmed = clean.trim();
+    const folded = clean.replace(LOOKALIKE_IGNORABLE, '').toLowerCase();
+    if (PROPOSAL_LIMITS.forbiddenText.test(clean) || clean.includes(runKey)
+        || !clean.matchAll(ID_RE).next().done || PROPOSAL_LIMITS.inlineMarkup.test(clean)
+        || PROPOSAL_LIMITS.webAddress.test(clean) || PROPOSAL_LIMITS.mailAddress.test(clean)
+        || PROPOSAL_LIMITS.blockMarker.test(trimmed)
+        || folded.includes(runKey) || PROPOSAL_LIMITS.idLookalike.test(folded)
+        || ((key === 'title' || key === 'summary') && PROPOSAL_LIMITS.frontmatter.test(trimmed))) {
+      return bad('forbidden-text');
+    }
+  }
+  return clean;
+}
+
+function claimVerdict(value: unknown, expected: number, found: boolean, runKey: string) {
+  const item = fields(value, 'n', 'verdict', 'claim', 'reason');
+  const claimNumber = number(required(item, 'n'));
+  if (claimNumber !== expected) return bad('bad-verdict');
+  const verdict = choice(required(item, 'verdict'), PROPOSAL_LIMITS.verdicts, 'bad-verdict');
+  const hasClaim = Object.hasOwn(item, 'claim');
+  const hasReason = Object.hasOwn(item, 'reason');
+  if ((!found && verdict !== 'dropped') || hasClaim !== (verdict === 'cut')) return bad('bad-verdict');
+  const wording = hasClaim ? { claim: text(item.claim, 'claim', runKey) } : {};
+  if (hasReason !== (verdict !== 'verified')) return bad('bad-verdict');
+  if (verdict === 'verified') return { n: claimNumber, verdict };
+  const reason = choice(item.reason, PROPOSAL_LIMITS.reasons, 'bad-verdict');
+  return { n: claimNumber, verdict, ...wording, reason };
+}
+
+function readClaims(input: unknown, run: string, runKey: string, { pages, finishedRows }: Finished) {
+  if (!Array.isArray(input)) return bad('wrong-type');
+  const values: readonly unknown[] = input;
+  const claims = [];
+  for (const page of pages) {
+    if (!page.claims.length) continue;
+    const saved = finishedRows?.[page.i]?.status === 'failed' ? undefined : readRunJson(run, quotesFile(page.i));
+    if (saved !== undefined && (!Array.isArray(saved) || saved.length !== page.claims.length)) {
+      throw new Error('invalid research quotes for proposal');
+    }
+    const quotes: readonly unknown[] | undefined = saved;
+    for (const [i, { n }] of page.claims.entries()) {
+      if (n >= values.length) return bad('bad-verdict');
+      const quote = quotes?.[i];
+      if (quotes && (!isPlainObject(quote) || quote.n !== n || typeof quote.found !== 'boolean')) {
+        throw new Error('invalid research quote for proposal');
+      }
+      claims.push(claimVerdict(values[n], n, isPlainObject(quote) && quote.found === true, runKey));
+    }
+  }
+  if (values.length !== claims.length) return bad('bad-verdict');
+  return claims;
+}
+
+function addedClaim(value: unknown, pages: Pages, runKey: string) {
+  const item = fields(value, 'page', 'quote');
+  const page = number(required(item, 'page'));
+  if (!isIntegerInRange(page, 0, pages.length - 1) || pages[page]?.status === 'failed') return bad('bad-page');
+  return { page, quote: text(required(item, 'quote'), 'quote', runKey) };
+}
+
+type Paragraph = { p: string; refs: string[] };
+type Block = Paragraph | { quote: string } | { list: Paragraph[] } | { code: string; language: string };
+
+function reference(value: unknown, valid: ReadonlySet<string>): string {
+  const ref = string(value);
+  if (!valid.has(ref)) return bad('bad-ref');
+  return ref;
+}
+
+function paragraph(value: unknown, valid: ReadonlySet<string>, runKey: string): Paragraph {
+  const item = fields(value, 'p', 'refs');
+  const prose = text(required(item, 'p'), 'p', runKey);
+  const refs = Array.from(array(required(item, 'refs'), counts.refs), ref => reference(ref, valid));
+  if (new Set(refs).size !== refs.length) return bad('bad-ref');
+  return { p: prose, refs };
+}
+
+function block(value: unknown, valid: ReadonlySet<string>, runKey: string): Block {
+  const item = fields(value, 'p', 'refs', 'quote', 'list', 'code', 'language');
+  if (Object.hasOwn(item, 'p') || Object.hasOwn(item, 'refs')) return paragraph(item, valid, runKey);
+  if (Object.hasOwn(item, 'quote')) {
+    return { quote: reference(fields(item, 'quote').quote, valid) };
+  }
+  if (Object.hasOwn(item, 'list')) {
+    const list = array(fields(item, 'list').list, counts.list, minimum.list);
+    return { list: Array.from(list, entry => paragraph(entry, valid, runKey)) };
+  }
+  if (!Object.hasOwn(item, 'code') && !Object.hasOwn(item, 'language')) return bad('missing-field');
+  fields(item, 'code', 'language');
+  const code = text(required(item, 'code'), 'code', runKey);
+  const language = string(required(item, 'language'));
+  if (!PROPOSAL_LIMITS.language.test(language)) return bad('invalid-value');
+  return { code, language };
+}
+
+function hasSupport(blocks: readonly Block[]): boolean {
+  return blocks.some(item => 'quote' in item || ('refs' in item && item.refs.length > 0)
+    || ('list' in item && item.list.some(paragraph => paragraph.refs.length > 0)));
+}
+
+function positions(value: unknown, length: number): number[] {
+  if (!Array.isArray(value)) return bad('wrong-type');
+  const items: readonly unknown[] = value;
+  const seen = new Set<number>();
+  for (const item of items) {
+    const index = number(item);
+    if (!isIntegerInRange(index, 0, length - 1) || seen.has(index)) return bad('bad-position');
+    seen.add(index);
+  }
+  return [...seen];
+}
+
+function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>) {
+  const titles = new Set<string>();
+  let confidences: readonly string[] | undefined;
+  const read = (item: Fields, key: TextField) => text(required(item, key), key, runKey);
+  function title(item: Fields) {
+    const value = read(item, 'title');
+    const slug = slugify(value, { hashEmpty: false });
+    if (!slug || titles.has(slug)) return bad('duplicate-title');
+    titles.add(slug);
+    return value;
+  }
+  function confidence(item: Fields) {
+    const value = required(item, 'confidence');
+    confidences ??= loadSchema(PLUGIN_ROOT, { vaultPath: vault }).taxonomy.confidence;
+    return choice(value, confidences);
+  }
+  function blocks(item: Fields, key: string, max: number, min = 0) {
+    return Array.from(array(required(item, key), max, min), value => block(value, valid, runKey));
+  }
+  function note(value: unknown) {
+    const item = fields(value, 'title', 'summary', 'confidence', 'blocks');
+    const entry = { title: title(item), summary: read(item, 'summary'), confidence: confidence(item),
+      blocks: blocks(item, 'blocks', counts.noteBlocks, minimum.noteBlocks) };
+    if (!hasSupport(entry.blocks)) return bad('no-support');
+    return entry;
+  }
+  function question(value: unknown) {
+    const item = fields(value, 'title', 'question', 'blocks');
+    return { title: title(item), question: read(item, 'question'), blocks: blocks(item, 'blocks', counts.questionBlocks) };
+  }
+  function synthesis(value: unknown, noteCount: number, questionCount: number) {
+    const item = fields(value, 'title', 'summary', 'confidence', 'basis', 'notes', 'questions', 'answer', 'evidence', 'recommendation');
+    const entry = {
+      title: title(item), summary: read(item, 'summary'), confidence: confidence(item),
+      basis: choice(required(item, 'basis'), PROPOSAL_LIMITS.bases),
+      notes: positions(required(item, 'notes'), noteCount), questions: positions(required(item, 'questions'), questionCount),
+      answer: blocks(item, 'answer', counts.answer, minimum.answer), evidence: blocks(item, 'evidence', counts.evidence),
+      recommendation: blocks(item, 'recommendation', counts.recommendation),
+    };
+    if (!entry.notes.length && !hasSupport(entry.answer) && !hasSupport(entry.evidence) && !hasSupport(entry.recommendation)) {
+      return bad('no-support');
+    }
+    return entry;
+  }
+  return { note, question, synthesis };
+}
+
+function rebuildProposal(input: unknown, checked: Checked, finished: Finished, pages: Pages) {
+  const { run, runKey, vault } = checked;
+  const item = fields(input, 'claims', 'added', 'notes', 'questions', 'synthesis');
+  const claims = readClaims(required(item, 'claims'), run, runKey, finished);
+  const added = Array.from(array(required(item, 'added'), counts.added), value => addedClaim(value, pages, runKey));
+  const valid = new Set(claims.filter(claim => claim.verdict !== 'dropped').map(claim => `c${claim.n}`));
+  for (const i of added.keys()) valid.add(`a${i}`);
+  const read = entryReaders(vault, runKey, valid);
+  const notes = Array.from(array(required(item, 'notes'), counts.notes), read.note);
+  const questions = Array.from(array(required(item, 'questions'), counts.questions), read.question);
+  const synthesis = read.synthesis(required(item, 'synthesis'), notes.length, questions.length);
+  return { claims, added, notes, questions, synthesis };
+}
+
+type Proposal = ReturnType<typeof rebuildProposal>;
+
+// proposal-<k>.json and plan-result-<k>.json, with slots numbered from 1.
+const proposalFile = (slot: number) => `proposal-${slot}.json`;
+// Concrete names include proposal-1.json, proposal-2.json, proposal-3.json,
+// plan-result-1.json, plan-result-2.json and plan-result-3.json.
+const planFile = (slot: number) => `plan-result-${slot}.json`;
+
+function newestProposal(run: string) {
+  for (let slot = PROPOSAL_LIMITS.slots; slot >= 1; slot--) {
+    const saved = readRunJson(run, proposalFile(slot));
+    if (saved === undefined) continue;
+    if (!isPlainObject(saved) || Object.keys(saved).some(key => !['kind', 'resultSha256', 'result'].includes(key))
+        || saved.kind !== 'proposal' || !isPlainObject(saved.result)
+        || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result))) {
+      throw new Error('invalid stored proposal');
+    }
+    return { slot, resultSha256: saved.resultSha256 };
+  }
+  return undefined;
+}
+
+function planStatus(run: string, slot: number): string | undefined {
+  const saved = readRunJson(run, planFile(slot));
+  if (saved === undefined) return;
+  if (!isPlainObject(saved) || typeof saved.status !== 'string' || !PROPOSAL_LIMITS.statuses.includes(saved.status)) {
+    throw new Error('invalid proposal plan result');
+  }
+  return saved.status;
+}
+
+function storeProposal(run: string, result: Proposal): string {
+  const resultSha256 = sha256Hex(JSON.stringify(result));
+  const saved = { kind: 'proposal', resultSha256, result };
+  for (;;) {
+    const newest = newestProposal(run);
+    const slot = newest?.slot ?? 0;
+    if (newest) {
+      const status = planStatus(run, slot);
+      if (status === undefined) return newest.resultSha256 === resultSha256 ? 'accepted' : 'already-used';
+      if (status !== 'refused') return 'slot-closed';
+      if (slot === PROPOSAL_LIMITS.slots) return 'no-proposal-left';
+    }
+    if (createRunFile(run, proposalFile(slot + 1), saved)) return 'accepted';
+  }
+}
+
+export function handInProposal(checked: Checked, input: unknown): string {
+  const { run, record } = checked;
+  const finished = readFinishedResearch(run, readResearchSlots(run, record));
+  // An unfinished run gives refused: not-ready.
+  if (!finished?.finishedRows) return 'not-ready';
+  if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
+  try {
+    return storeProposal(run, rebuildProposal(input, checked, finished, finished.finishedRows));
+  } catch (error) {
+    if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
+    throw error;
+  }
+}

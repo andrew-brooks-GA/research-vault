@@ -7,11 +7,10 @@ import fs, { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readl
   rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath, URL as FileURL } from 'node:url';
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { configPath } from '../bin/lib/trust.ts';
-import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault, watchFileOpens as watchOpens, watchFs } from './helpers.mjs';
 
 const NOW = new Date('2026-01-02T03:04:00.000Z');
 const URL = 'https://docs.example.org/guide.html';
@@ -168,7 +167,7 @@ test('a record without judge is refused before evidence is read', async t => {
 });
 
 for (const [name, tool, extra, ticket, reason] of [
-  ['a valid judge hand-in', 'hand_in', { result: { pages: [] } }, fx => fx.tickets.judge, 'not-available'],
+  ['a reader result sent with a valid judge ticket', 'hand_in', { result: { pages: [] } }, fx => fx.tickets.judge, 'bad-proposal unknown-field'],
   ['a malformed judge hand-in', 'hand_in', { result: { pages: [] } }, fx => fx.tickets.judge + MARKER, 'bad-ticket'],
   ['a judge ticket on run_step', 'run_step', {}, fx => fx.tickets.judge, 'wrong-tool'],
   ['a reader ticket on read_evidence', 'read_evidence', { view: 'list' }, fx => fx.tickets.readers[0], 'wrong-tool'],
@@ -881,40 +880,10 @@ test('every view excludes evidence from another run in the same vault', async t 
   await onlyRunEvidence(fx);
 });
 
-async function watchFs(t, methods, ask, promiseMethods = []) {
-  const access = [];
-  const watches = [...methods.map(method => [fs, method]), ...promiseMethods.map(method => [fs.promises, method])];
-  const mocks = watches.map(([api, method]) => {
-    const original = api[method];
-    return t.mock.method(api, method, (...args) => {
-      access.push([api === fs ? method : 'promises.' + method, ...args]);
-      return original(...args);
-    });
-  });
-  syncBuiltinESMExports();
-  try { await ask(); }
-  finally {
-    for (const mock of mocks) mock.mock.restore();
-    syncBuiltinESMExports();
-  }
-  return access;
-}
-
 async function watchFileOpens(t, ask) {
   // Load the tool before observing its data-file opens through ordinary Desk dispatch.
   await import('../bin/lib/research-evidence.ts');
-  const methods = ['open', 'readFile', 'writeFile', 'appendFile', 'truncate', 'copyFile', 'cp'];
-  const access = await watchFs(t, [...methods, ...methods.map(method => method + 'Sync'),
-    'openAsBlob', 'createReadStream', 'createWriteStream'], ask, methods);
-  return access.flatMap(([method, first, second]) => {
-    const pair = /(?:copyFile|cp)(?:Sync)?$/.test(method);
-    return (pair ? [first, second] : [first]).flatMap(path => {
-      if (path instanceof FileURL) path = fileURLToPath(path);
-      if (Buffer.isBuffer(path)) path = path.toString();
-      // File descriptors have already gone through an open. They do not open another path.
-      return typeof path === 'string' ? [[method, path, pair ? undefined : second]] : [];
-    });
-  });
+  return watchOpens(t, ask);
 }
 
 async function trackReads(t, ask) {

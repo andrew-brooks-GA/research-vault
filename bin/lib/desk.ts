@@ -44,6 +44,10 @@ function refused(reason: string): ToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
 
+function handInAnswer(stored: string): ToolResult {
+  return stored === 'accepted' ? { content: [{ type: 'text', text: 'accepted: hand_in' }] } : refused(stored);
+}
+
 async function callTool(name: unknown, args: unknown, options: DeskOptions): Promise<ToolResult> {
   if (!isTool(name)) return refused('unknown-tool');
   if (!isRecord(args) || !Object.hasOwn(args, 'ticket') || typeof args.ticket !== 'string'
@@ -63,11 +67,13 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   }
   const ticket = checkHandInTicket(args.ticket, options);
   if (ticket.reason !== undefined) return refused(ticket.reason);
-  if (ticket.judge) return refused('not-available');
+  if (ticket.judge) {
+    const { handInProposal } = await import('./research-proposal.ts');
+    return handInAnswer(handInProposal(ticket, args.result));
+  }
   const checked = checkResult(args.result);
   if (checked.reason !== undefined) return refused(checked.reason);
-  const stored = storeHandIn(ticket.run, ticket.slot, checked.result);
-  return stored === 'accepted' ? { content: [{ type: 'text', text: 'accepted: hand_in' }] } : refused(stored);
+  return handInAnswer(storeHandIn(ticket.run, ticket.slot, checked.result));
 }
 
 function logCall(path: string, tool: string, acceptedCall: boolean): void {

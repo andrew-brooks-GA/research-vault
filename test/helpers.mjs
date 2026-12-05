@@ -1,6 +1,7 @@
 // Shared temp-vault builder for graph tests: hand-writes lint-shaped entries by id.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +62,40 @@ dns.promises.lookup = async () => record('dns.promises.lookup');
 globalThis.fetch = async () => record('fetch');
 syncBuiltinESMExports();`;
 export const noNetworkArgs = ['--import', `data:text/javascript,${encodeURIComponent(NO_NETWORK)}`];
+
+export async function watchFs(t, methods, ask, promiseMethods = []) {
+  const access = [];
+  const watches = [...methods.map(method => [fs, method]), ...promiseMethods.map(method => [fs.promises, method])];
+  const mocks = watches.map(([api, method]) => {
+    const original = api[method];
+    return t.mock.method(api, method, (...args) => {
+      access.push([api === fs ? method : 'promises.' + method, ...args]);
+      return original(...args);
+    });
+  });
+  syncBuiltinESMExports();
+  try { await ask(); }
+  finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return access;
+}
+
+export async function watchFileOpens(t, ask) {
+  const methods = ['open', 'readFile', 'writeFile', 'appendFile', 'truncate', 'copyFile', 'cp'];
+  const access = await watchFs(t, [...methods, ...methods.map(method => method + 'Sync'),
+    'openAsBlob', 'createReadStream', 'createWriteStream'], ask, methods);
+  return access.flatMap(([method, first, second]) => {
+    const pair = /(?:copyFile|cp)(?:Sync)?$/.test(method);
+    return (pair ? [first, second] : [first]).flatMap(path => {
+      if (path instanceof URL) path = fileURLToPath(path);
+      if (Buffer.isBuffer(path)) path = path.toString();
+      // File descriptors have already gone through an open. They do not open another path.
+      return typeof path === 'string' ? [[method, path, pair ? undefined : second]] : [];
+    });
+  });
+}
 
 export function put(dir, type, id, extra = {}, body = `# ${id}\n`) {
   const folder = TYPE_FOLDER[type];

@@ -103,6 +103,7 @@ const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
 
 const STORED_MISS_SEPARATOR = '; ';
 
+// The page view lists `'not-found'`, `'too-short'` and its last two reasons as `'blocked'` or `'other'`.
 function evidenceReason(saved: string): string {
   const afterStoredMiss = STORED_MISS + STORED_MISS_SEPARATOR;
   const reason = saved.startsWith(afterStoredMiss) ? saved.slice(afterStoredMiss.length) : saved;
@@ -227,6 +228,7 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const used = usedCalls(run);
   if (used >= limit) return { refusal: 'call-limit' };
   const finished = readFinishedResearch(run, readResearchSlots(run, record));
+  // The evidence refusals include `expired`, `not-ready`, `call-limit`.
   if (!finished?.finishedRows) return { refusal: 'not-ready' };
   const { pages, finishedRows: rows } = finished;
   if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };

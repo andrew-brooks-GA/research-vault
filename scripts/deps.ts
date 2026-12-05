@@ -114,7 +114,7 @@ export const COUPLINGS: Coupling[] = [
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the run record', 'run.json'],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the slot files', 'slot-'],
-  ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the cancellation marker', 'cancelled'],
+  ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the cancellation marker', 'writes an empty `cancelled` marker'],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row pins the run lifetime in minutes', /\b360\b/],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names temporary files that may be left by a killed process', '.desk-<id>.tmp'],
   ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the research help row names the optional Desk log environment variable', 'RESEARCH_VAULT_DESK_LOG'],
@@ -200,10 +200,12 @@ export const COUPLINGS: Coupling[] = [
   ]),
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the empty fill code', 'no-text'],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the single-line character classes', String.raw`[\p{Cc}\p{Zl}\p{Zp}]`],
-  ...['no-ticket', 'bad-ticket', 'wrong-tool', 'cancelled', 'expired'].flatMap<Coupling>(literal => [
-    ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the step tests pin the shared ticket refusal', literal],
-    ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the step ticket refusal', literal],
-  ]),
+  ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the step ticket cancellation refusal',
+    '`wrong-tool`, `cancelled`, `expired` and `bad-arguments`.'],
+  ...['no-ticket', 'bad-ticket', 'wrong-tool', "'cancelled'", 'expired'].map<Coupling>(literal =>
+    ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the step tests pin the shared ticket refusal', literal]),
+  ...['no-ticket', 'bad-ticket', 'wrong-tool', 'expired'].map<Coupling>(literal =>
+    ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the step ticket refusal', literal]),
   ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the step tests pin the slot format or refusal slot-', 'slot-'],
   ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the step tests pin the slot format or refusal slot-closed', 'slot-closed'],
   ['bin/lib/research-run.ts', 'test/research-step.test.mjs', 'the step tests pin the slot format or refusal given-up', 'given-up'],
@@ -287,12 +289,55 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'the fixture uses the run folder', '.research-tasks'],
   ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'evidence checks the saved run record', 'run.json'],
   ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'the judge record test pins its hash field', 'ticketSha256'],
-  ...['no-ticket', 'bad-ticket', 'wrong-tool', 'cancelled', 'expired'].map<Coupling>(literal =>
+  ...['no-ticket', 'bad-ticket', 'wrong-tool', "'cancelled'", 'expired'].map<Coupling>(literal =>
     ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'evidence exercises the shared ticket refusal', literal]),
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the log sink tests exercise a valid step ticket on the evidence tool', 'wrong-tool'],
   ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
-    ['read_evidence', 'not-available', 'bad-arguments', 'internal error', 'refused: '].map<Coupling>(literal =>
+    ['read_evidence', 'bad-arguments', 'internal error', 'refused: '].map<Coupling>(literal =>
       ['bin/lib/desk.ts', endpoint, 'the Desk evidence tool or its fixed response', literal])),
+  ...['test/research-proposal.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
+    ['too-large', 'bad-proposal ', 'unknown-field', 'missing-field', 'wrong-type', 'too-long', 'too-many',
+      'bad-text', 'forbidden-text', 'bad-verdict', 'bad-ref', 'bad-page', 'no-support', 'invalid-value', 'duplicate-title',
+      'bad-position', 'already-used', 'no-proposal-left', 'slot-closed', 'three proposals', '262144 UTF-8 bytes',
+      'title 200', 'summary 300', 'question 600', 'claim 600', 'p 2000', 'quote 1200', 'code 4000',
+      'up to 8 added claims', 'up to 12 notes', 'up to 12 questions', 'up to 16 references',
+      '1 to 40 note blocks', '0 to 20 question blocks', '1 to 20 list items', '1 to 20 answer blocks',
+      '0 to 60 evidence blocks', '0 to 20 recommendation blocks', 'language up to 20 characters',
+      'resultSha256', "'empty'", "'says-more'", 'interpretive', "kind: 'proposal'"]
+      .map<Coupling>(literal => ['bin/lib/research-proposal.ts', endpoint, 'the judge proposal contract', literal])),
+  ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'a judge proposal requires a finished sources step', "'not-ready'"],
+  ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'a judge proposal requires a finished sources step',
+    'refused: not-ready'],
+  ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal fixture drops a claim without a quote',
+    "verdict: 'dropped', reason: 'not-found'"],
+  ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal fixture uses the other verdict reason',
+    "verdict: 'dropped', reason: 'other'"],
+  ...["'not-found', 'other-section'", "'not-relevant', 'other'", "'verified', 'cut', 'dropped'", "'complete', 'refused', 'needs-repair'"]
+    .map<Coupling>(literal => ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal reference pins the allowed values', literal]),
+  ...['complete', 'refused', 'needs-repair'].map<Coupling>(status =>
+    ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the plan status', "'" + status + "'"]),
+  ...['proposal-<k>.json', 'plan-result-<k>.json', 'other-section', 'version-history', 'quoted-comment', 'several-subjects',
+    'not-relevant', 'primary-rollup', '^[a-z0-9+#.-]{1,20}$'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal reference pins its file names or allowed values', literal]),
+  ...['proposal-1.json', 'proposal-2.json', 'proposal-3.json', 'plan-result-1.json', 'plan-result-2.json', 'plan-result-3.json']
+    .map<Coupling>(literal => ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs',
+      'the proposal tests pin the numbered files', literal]),
+  ...['bad-proposal ', 'unknown-field'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'test/research-evidence.test.mjs', 'judge hand-in refuses the reader result shape', literal]),
+  ...['hand_in', 'accepted: hand_in', 'internal error', 'refused: '].flatMap(literal =>
+    ['test/research-proposal.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+      ['bin/lib/desk.ts', endpoint, 'Desk serves the proposal tool and its fixed responses', literal])),
+  ...['RESEARCH_VAULT_DESK_LOG', 'bad-arguments', '-32603'].map<Coupling>(literal =>
+    ['bin/lib/desk.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the log or tool argument contract', literal]),
+  ...['wrong-tool', 'bad-ticket', "'cancelled'", 'expired', 'bad-result unknown-field', 'run.json', '.research-tasks']
+    .map<Coupling>(literal => ['bin/lib/research-run.ts', 'test/research-proposal.test.mjs',
+      'the proposal tests pin the shared ticket and reader contracts', literal]),
+  ['bin/lib/research-step.ts', 'test/research-proposal.test.mjs', 'the proposal tests remove a run quote file', 'quotes-<i>.json'],
+  ['bin/lib/research-step.ts', 'bin/lib/research-proposal.ts', 'the proposal reads whether the sources step found a quote', 'quote.found'],
+  ['bin/lib/ids.ts', 'bin/lib/research-proposal.ts', 'proposal titles use the ordinary slug without its no-word fallback', 'hashEmpty'],
+  ['bin/lib/citations.ts', 'bin/lib/research-proposal.ts', 'proposal prose uses the citation ID pattern', 'ID_RE'],
+  ['bin/lib/projectconfig.ts', 'test/research-proposal.test.mjs', 'the proposal tests use the vault taxonomy binding', 'taxonomy_extensions'],
+  ['bin/lib/research-proposal.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the proposal library', 'bin/lib/research-proposal.ts'],
   ['bin/lib/desk.ts', 'test/research-evidence.test.mjs', 'the evidence tests enable the Desk log', 'RESEARCH_VAULT_DESK_LOG'],
   ['bin/lib/desk.ts', 'test/research-evidence.test.mjs', 'the evidence fixture checks the accepted reader hand-in response', 'accepted: hand_in'],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the evidence tool name', 'read_evidence'],
@@ -300,8 +345,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the required evidence fields', "'ticket', 'view'"],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Unicode log test pins refusal of the unknown tool', 'unknown-tool'],
   ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
-    ['evidence-count.json', 'not-ready', 'call-limit', 'no-source', 'no-text', 'cut: true'].map<Coupling>(literal =>
+    ['evidence-count.json', 'call-limit', 'no-source', 'no-text', 'cut: true'].map<Coupling>(literal =>
       ['bin/lib/research-evidence.ts', endpoint, 'the evidence limit, counter or refusal', literal])),
+  ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'evidence requires a finished sources step', "'not-ready'"],
+  ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'evidence requires a finished sources step',
+    '`expired`, `not-ready`, `call-limit`'],
   ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'evidence checks the requested page and view bounds', 'bad-arguments'],
   ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'a source whose file access is denied has no readable text', 'EACCES'],
   ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference describes the counter race', 'Overlapping calls can lose counts.'],
@@ -323,7 +371,11 @@ export const COUPLINGS: Coupling[] = [
     'no fetchable source_url', 'source_url is not https', 'the page gave no text'].map<Coupling>(literal =>
     ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'Desk maps the quote checker’s diagnostic prefix to a fixed reason', literal]),
   ['bin/lib/research-step.ts', 'bin/lib/research-evidence.ts', 'Desk maps the step’s saved reason for missing stored text', 'source holds no stored text'],
-  ...["'not-found'", "'too-short'", "'no-stored-text'", "'page-unreachable'", "'blocked'", "'other'"].map<Coupling>(literal =>
+  ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the evidence page lists the fixed not-found reason',
+    "`'not-found'`, `'too-short'`"],
+  ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the evidence page lists the fallback reason',
+    "`'blocked'` or `'other'`"],
+  ...["'too-short'", "'no-stored-text'", "'page-unreachable'", "'blocked'"].map<Coupling>(literal =>
     ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference lists the fixed reasons for an unfound quote', literal]),
   ['bin/lib/research-evidence.ts', 'test/research-evidence.test.mjs', 'the unknown saved quote reason maps to a fixed word', "'other'"],
   ['bin/lib/fsutil.ts', 'bin/lib/research-evidence.ts', 'evidence uses the entry reader’s parse phase to detect all malformed entries', "'ENTRY_PARSE'"],

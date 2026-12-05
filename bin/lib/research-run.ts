@@ -10,7 +10,8 @@ import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts'
 
 export const RUN_FOLDER = '.research-tasks';
 const RUN_RECORD = 'run.json';
-const RUN_CANCELLED = 'cancelled';
+// The step ticket refusals include `wrong-tool`, `cancelled`, `expired` and `bad-arguments`.
+const RUN_CANCELLED = 'cancelled'; // research cancel writes an empty `cancelled` marker.
 const RUN_KEY = /^run-[a-z0-9]{12}$/;
 const TICKET = /^(run-[a-z0-9]{12})\.(s|j|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
 const HASH = /^[a-fA-F0-9]{64}$/;
@@ -25,7 +26,7 @@ const RESULT_BYTES_MAX = 262144;
 const RUN_MINUTES = 360;
 const MS_PER_MINUTE = 60_000;
 export const PRIVATE_MODE = 0o600;
-const SINGLE_LINE_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+export const SINGLE_LINE_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
 
 export const RESULT_TEXT_LIMITS = Object.freeze({
@@ -58,6 +59,9 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
+
+export const codePointLength = (value: string) => [...value].length;
+export const isWellFormedText = (value: string) => value.isWellFormed() && !value.includes('\0');
 
 function isQuestion(value: unknown): value is string {
   if (typeof value !== 'string' || !value.isWellFormed() || SINGLE_LINE_FORBIDDEN.test(value)) return false;
@@ -208,7 +212,7 @@ export function cancelRun(vault: string, runKey: string): void {
 export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
   const checked = checkRunTicket(ticket, 'hand_in', options);
   if (checked.reason !== undefined) return { reason: checked.reason };
-  return { run: checked.run, slot: checked.slot, judge: checked.kind === 'j' };
+  return { ...checked, judge: checked.kind === 'j' };
 }
 
 export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'read_evidence',
@@ -266,9 +270,9 @@ function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_
   if (typeof value !== 'string') return badResult('wrong-type');
   const singleLine = key !== 'summary' && key !== 'claim' && key !== 'quote';
   if (singleLine && SINGLE_LINE_FORBIDDEN.test(value)) return badResult('bad-text');
-  if ([...value].length > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
+  if (codePointLength(value) > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
   if (!value.trim()) return badResult('empty');
-  if (!value.isWellFormed() || value.includes('\0')) return badResult('bad-text');
+  if (!isWellFormedText(value)) return badResult('bad-text');
   return value;
 }
 
@@ -296,11 +300,46 @@ function readPage(input: unknown) {
   };
 }
 
+// The wire input is JSON. When it is too deep for JSON.stringify, count its
+// compact encoding without recursion or assembling a second copy of the input.
+function deepJsonTooLarge(input: unknown, limit: number): boolean {
+  const pending = [input];
+  let bytes = 0;
+  while (pending.length) {
+    const value = pending.pop();
+    if (Array.isArray(value)) {
+      const items: readonly unknown[] = value;
+      bytes += '[]'.length + Math.max(0, items.length - 1);
+      for (const item of items) pending.push(item);
+    } else if (isPlainObject(value)) {
+      bytes += '{}'.length;
+      let separator = '';
+      for (const key of Object.keys(value)) {
+        if (value[key] === undefined) continue;
+        bytes += Buffer.byteLength(JSON.stringify(key)) + ':'.length + separator.length;
+        separator = ',';
+        pending.push(value[key]);
+      }
+    } else {
+      bytes += Buffer.byteLength(JSON.stringify(value) ?? 'null');
+    }
+    if (bytes > limit) return true;
+  }
+  return false;
+}
+
+export function resultTooLarge(input: unknown, limit: number, countDeep = false): boolean {
+  try { return Buffer.byteLength(JSON.stringify(input) ?? '') > limit; }
+  catch {
+    // Readers keep their existing shape refusal for inputs too deep to stringify.
+    return countDeep && deepJsonTooLarge(input, limit);
+  }
+}
+
 export function checkResult(input: unknown) {
+  if (resultTooLarge(input, RESULT_BYTES_MAX)) return { reason: 'too-large' };
   try {
-    if (Buffer.byteLength(JSON.stringify(input) ?? '') > RESULT_BYTES_MAX) return { reason: 'too-large' };
-  } catch { /* An excessively nested result can still receive a shape refusal. */ }
-  try {
+    // An extra top-level key gives bad-result unknown-field.
     // Walk only the expected levels. Unexpected values are refused without traversing them.
     const result = fields(input, 'pages');
     return { result: { pages: Array.from(readArray(required(result, 'pages'), PAGES_MAX, 'too-many-pages'), readPage) } };
