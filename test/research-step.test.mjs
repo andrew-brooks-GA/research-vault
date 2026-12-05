@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import fs, { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -71,7 +71,9 @@ function transport(reply = () => ({ body: HTML }), observe) {
 }
 
 function fixture(t, { storeText = false, liveCheck = false, slots = 1, root, now = NOW, key = 'abcdef123456' } = {}) {
-  const cwd = root?.cwd ?? tmpVault('rv-research-step-');
+  // The code under test resolves the vault's path. The fixture does the same, so a test that compares a path it built
+  // with one the code used also holds where the temporary folder is reached through a link (macOS).
+  const cwd = root?.cwd ?? realpathSync.native(tmpVault('rv-research-step-'));
   if (!root) t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const vault = join(cwd, 'vault');
   mkdirSync(vault, { recursive: true });

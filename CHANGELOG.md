@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal:** the fixture of the research step's tests resolves its temporary folder and the test tripwire of the pre-web hook watches a root under both of its names, so these tests also hold where the temporary folder is reached through a link, as on macOS. No shipped code changes.
+
 ## [0.16.0] - 2026-12-05
 
 ### Upgrading

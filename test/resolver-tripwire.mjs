@@ -1,3 +1,11 @@
+import { realpathSync } from 'node:fs';
+
+// A root under both of its names: the one given and the resolved one. A host whose temporary folder is reached
+// through a link (macOS) reads the vault under the resolved name.
+function bothNames(root) {
+  try { return [...new Set([root, realpathSync(root)])]; } catch { return [root]; }
+}
+
 // Keep the resolver's real dependency graph visible so top-level vault reads reach the tripwire.
 export function resolverTripwire({ vault, home } = {}) {
   const resolver = JSON.stringify(new URL('../bin/lib/resolve.ts', import.meta.url).href);
@@ -12,7 +20,7 @@ export function resolverTripwire({ vault, home } = {}) {
     import { registerHooks, syncBuiltinESMExports } from 'node:module';
     import { isAbsolute, relative, resolve, sep } from 'node:path';
     import { fileURLToPath } from 'node:url';
-    const roots = ${JSON.stringify([vault, home].filter(Boolean))};
+    const roots = ${JSON.stringify([vault, home].filter(Boolean).flatMap(bothNames))};
     if (roots.length) {
       const observe = read => function (path, ...args) {
         const file = path instanceof URL ? fileURLToPath(path) : Buffer.isBuffer(path) ? path.toString() : path;
