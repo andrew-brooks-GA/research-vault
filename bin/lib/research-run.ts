@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
+import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
@@ -27,6 +28,18 @@ const RUN_MINUTES = 360;
 const MS_PER_MINUTE = 60_000;
 export const PRIVATE_MODE = 0o600;
 export const SINGLE_LINE_FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+export const MULTILINE_FORBIDDEN = /[\p{Cc}--[\t\n\r]]/v;
+export const FRONTMATTER_START = /^[-?:,\[\]{}#&*!|>'"%@`]/u;
+// YAML words: null, ~, true, false, yes, no, on, off, y, n, .inf, -.inf, +.inf, .nan.
+// The whole values `<<` and `=` also have YAML tags.
+// The number alphabet includes digits and a-f A-F x X o O b B _ . , : + -.
+const YAML_SCALAR = /^(?:null|~|true|false|yes|no|on|off|y|n|[+-]?\.inf|\.nan|<<|=|[0-9a-fxob_.,:+-]+)$/i;
+// A list value is at most 64 code points.
+const LIST_VALUE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u;
+// YAML excludes U+FFFE and U+FFFF entirely.
+export const YAML_NONCHARACTER = /[\uFFFE\uFFFF]/u;
+// The emitter does not escape U+FEFF as YAML requires.
+const YAML_BOM = /\uFEFF/u;
 const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
 
 export const RESULT_TEXT_LIMITS = Object.freeze({
@@ -62,6 +75,20 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 
 export const codePointLength = (value: string) => [...value].length;
 export const isWellFormedText = (value: string) => value.isWellFormed() && !value.includes('\0');
+
+export function hasYamlScalarForm(value: string): boolean {
+  return YAML_SCALAR.test(value.trim()) || YAML_BOM.test(value) || YAML_NONCHARACTER.test(value);
+}
+
+export function isSafeListValue(value: string): boolean {
+  // Capture trims trailing spaces before writing list values.
+  return LIST_VALUE.test(value) && !hasYamlScalarForm(value);
+}
+
+export function hasProhibitedFrontmatter(value: string): boolean {
+  const clean = cleanHiddenCharacters(value);
+  return FRONTMATTER_START.test(clean.trim()) || hasYamlScalarForm(clean);
+}
 
 function isQuestion(value: unknown): value is string {
   if (typeof value !== 'string' || !value.isWellFormed() || SINGLE_LINE_FORBIDDEN.test(value)) return false;
@@ -152,6 +179,7 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   { writeRecord }: { writeRecord?: WriteRunBytes } = {}) {
   const { question, slots, storeText, liveCheck } = choices;
   if (!isQuestion(question)) throw new Error('--question must be 1 to 2000 characters without control characters');
+  if (hasProhibitedFrontmatter(question)) throw new Error('--question contains a prohibited frontmatter form');
   if (!isIntegerInRange(slots, 1, SLOTS_MAX)) throw new Error('--slots must be an integer from 1 to 8');
   if (typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean') throw new Error('research run choices must be booleans');
   if (!statSync(vault, { throwIfNoEntry: false })?.isDirectory()) throw new Error('research start: vault must be an existing directory');
@@ -269,10 +297,13 @@ function readText(input: Record<string, unknown>, key: keyof typeof RESULT_TEXT_
   const value = required(input, key);
   if (typeof value !== 'string') return badResult('wrong-type');
   const singleLine = key !== 'summary' && key !== 'claim' && key !== 'quote';
-  if (singleLine && SINGLE_LINE_FORBIDDEN.test(value)) return badResult('bad-text');
+  if ((singleLine ? SINGLE_LINE_FORBIDDEN : MULTILINE_FORBIDDEN).test(value)) return badResult('bad-text');
+  if ((key === 'topics' || key === 'domain') && value.split(',').some(item => !isSafeListValue(item.trim()))) {
+    return badResult('bad-text');
+  }
   if (codePointLength(value) > RESULT_TEXT_LIMITS[key]) return badResult('too-long');
   if (!value.trim()) return badResult('empty');
-  if (!isWellFormedText(value)) return badResult('bad-text');
+  if (!isWellFormedText(value) || YAML_NONCHARACTER.test(value)) return badResult('bad-text');
   return value;
 }
 

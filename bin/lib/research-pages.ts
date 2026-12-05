@@ -1,5 +1,8 @@
 import { FLOATING } from './fill.ts';
+import { entryIdOrNull } from './ids.ts';
+import { readRunJson, readSlot } from './research-run.ts';
 import type { checkResult } from './research-run.ts';
+import { isRecord } from './unknowns.ts';
 
 type HandIn = NonNullable<ReturnType<typeof checkResult>['result']>;
 type ReaderPage = HandIn['pages'][number];
@@ -58,3 +61,64 @@ export function researchPages(handIns: readonly HandIn[]) {
 }
 
 export type ResearchPage = ReturnType<typeof researchPages>[number];
+
+const FAILURES = Object.freeze({
+  'policy-refused': true, 'invalid-address': true, blocked: true, 'invalid-value': true,
+  'id-taken': true, ambiguous: true, 'error': true,
+});
+const FILLS = Object.freeze({
+  filled: true, 'kept': true, 'not-stored': true, 'other-address': true, refused: true, 'version-floating': true,
+  unreachable: true, 'no-text': true, 'too-large': true, 'policy-refused': true, budget: true,
+});
+export type FailureCode = keyof typeof FAILURES;
+export type FillCode = keyof typeof FILLS;
+export type Source = { status: 'captured' | 'reused'; sourceId: string };
+export type QuoteCounts = { quotesChecked: number; quotesFound: number };
+export type FinalRow = { i: number } & QuoteCounts & (
+  | { status: 'failed'; code: FailureCode }
+  | { status: 'same-document'; sameAs: number; sourceId: string }
+  | (Source & { fill: FillCode })
+);
+const id = (input: unknown): input is string => entryIdOrNull(input) !== null;
+const count = (input: unknown): input is number => typeof input === 'number' && Number.isSafeInteger(input) && input >= 0;
+export const sourceStatus = (input: unknown): input is Source['status'] => input === 'captured' || input === 'reused';
+export const fillCode = (input: unknown): input is FillCode => typeof input === 'string' && Object.hasOwn(FILLS, input);
+const failureCode = (input: unknown): input is FailureCode => typeof input === 'string' && Object.hasOwn(FAILURES, input);
+export const pageFile = (i: number) => `page-${i}.json`; // page-<i>.json
+export const quotesFile = (i: number) => `quotes-${i}.json`; // quotes-<i>.json
+
+export function readPageRow(run: string, i: number): FinalRow | undefined {
+  const row = readRunJson(run, pageFile(i));
+  if (row === undefined) return;
+  if (isRecord(row) && row.i === i && count(row.quotesChecked) && count(row.quotesFound)) {
+    const base = { i, quotesChecked: row.quotesChecked, quotesFound: row.quotesFound };
+    const { status, sourceId, fill, code, sameAs } = row;
+    if (status === 'failed' && failureCode(code)) return { ...base, status, code };
+    if (status === 'same-document' && count(sameAs) && sameAs < i && id(sourceId)) return { ...base, status, sameAs, sourceId };
+    if (sourceStatus(status) && id(sourceId) && fillCode(fill)) return { ...base, status, sourceId, fill };
+  }
+  throw new Error('invalid research page row');
+}
+
+export function readResearchSlots(run: string, record: { slots: readonly unknown[] }) {
+  return record.slots.map((_, i) => readSlot(run, i + 1));
+}
+
+export function pagesFor(slots: ReturnType<typeof readResearchSlots>) {
+  return researchPages(slots.flatMap(slot => slot?.result ? [slot.result] : []));
+}
+
+export function rowsFor(run: string, pages: ResearchPage[]) {
+  return pages.map(({ i }) => readPageRow(run, i));
+}
+
+export function finished(rows: (FinalRow | undefined)[]): rows is FinalRow[] {
+  return rows.every(row => row !== undefined);
+}
+
+export function readFinishedResearch(run: string, slots: ReturnType<typeof readResearchSlots>) {
+  if (slots.some(slot => !slot)) return;
+  const pages = pagesFor(slots);
+  const rows = rowsFor(run, pages);
+  return { pages, rows, finishedRows: finished(rows) ? rows : undefined };
+}

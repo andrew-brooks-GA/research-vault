@@ -181,7 +181,7 @@ export const COUPLINGS: Coupling[] = [
   ['test/resolver-tripwire.mjs', 'test/preweb.test.mjs', 'the pre-web bypass test checks the tripwire filesystem marker', 'path-accessed'],
   ['test/helpers.mjs', 'test/desk.test.mjs', 'the at-rest test checks that the network tripwire only recorded its load', 'loaded'],
   ...['complete', 'more', 'waiting', 'lock-busy', 'captured', 'reused', 'same-document', 'failed', 'pending',
-    'policy-refused', 'invalid-address', 'blocked', 'invalid-value', 'id-taken', 'filled', 'kept', 'not-stored',
+    'policy-refused', 'invalid-address', 'blocked', 'invalid-value', 'id-taken', 'filled', 'not-stored',
     'other-address', 'refused', 'unreachable', 'budget'].flatMap<Coupling>(code => [
       ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference states the sources-step result contract', code],
       ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the sources-step result contract', `'${code}'`],
@@ -192,13 +192,18 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference states the sources-step result contract', literal],
     ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the sources-step result contract', literal],
   ]),
-  ...['ambiguous', 'version-floating', 'no-text', 'too-large'].map<Coupling>(code =>
+  ...['ambiguous'].map<Coupling>(code =>
     ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference states the sources-step result contract', code]),
-  ...['page-', 'quotes-', 'progress-', 'step-lease-', 'step-release-'].flatMap<Coupling>(prefix => [
+  ...['progress-', 'step-lease-', 'step-release-'].flatMap<Coupling>(prefix => [
     ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the run files the step writes', prefix],
     ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the name of the run file', prefix],
   ]),
-  ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the empty fill code', 'no-text'],
+  ...['kept', 'version-floating', 'no-text', 'too-large'].map<Coupling>(literal =>
+    ['bin/lib/research-pages.ts', 'docs/REFERENCE.md', 'the page row accepts this sources-step fill code', literal]),
+  ...["'kept'", 'no-text', 'page-', 'quotes-'].map<Coupling>(literal =>
+    ['bin/lib/research-pages.ts', 'test/research-step.test.mjs', 'the tests pin a stored source row code or file', literal]),
+  ...['page-', 'quotes-'].map<Coupling>(literal =>
+    ['bin/lib/research-pages.ts', 'docs/REFERENCE.md', 'the reference names the final source row or quote file', literal]),
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the single-line character classes', String.raw`[\p{Cc}\p{Zl}\p{Zp}]`],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the reference names the step ticket cancellation refusal',
     '`wrong-tool`, `cancelled`, `expired` and `bad-arguments`.'],
@@ -253,6 +258,81 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-run.ts', 'the fetch policy and hand-in use the same URL character limit', 'The limit is 2048 URL characters'],
   ['bin/lib/fetch-policy.ts', 'docs/REFERENCE.md', 'the reference pins the allowed explicit HTTPS port', 'explicit HTTPS port 443'],
   ['bin/lib/fetch-policy.ts', 'test/fetch-policy.test.mjs', 'the test pins the allowed explicit HTTPS port', 'explicit HTTPS port 443'],
+  ...['quote-not-found', 'bad-proposal-file', 'receipt-io', 'input-changed', 'manifest-io', 'artifact-io',
+    'incomplete', 'citation-mismatch', 'invalid-value', 'id-taken', 'lint-failed'].flatMap(literal =>
+    ['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/research-plan-stage.ts', endpoint, 'the plan reports this fixed item or lint code', literal])),
+  ...['LOCK_BUSY', 'RECEIPT_IO', 'INPUT_CHANGED', 'MANIFEST_IO', 'ARTIFACT_IO'].flatMap(literal =>
+    ['docs/REFERENCE.md', 'bin/lib/capture-operation.ts'].map<Coupling>(endpoint =>
+      ['bin/lib/research-plan-stage.ts', endpoint, 'the step maps this batch operation error', literal])),
+  ...['plan-1.json', 'plan-progress-1.json'].flatMap(literal =>
+    ['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/research-plan-stage.ts', endpoint, 'the plan stage names the input or progress file', literal])),
+  ['bin/lib/research-plan-stage.ts', 'docs/REFERENCE.md', 'the capture lock records the plan operation ID', '<run key>-plan-<k>'],
+  ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the batch operation ID includes the run key and plan slot', 'run-abcdef012345-plan-1'],
+  ...['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/research-proposal.ts', endpoint, 'the step records the result in a numbered file', 'plan-result-1.json']),
+  ...['after-plan-file', 'after-plan-capture', 'after-plan-result'].map<Coupling>(literal =>
+    ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the tests stop and resume at a named plan event', literal]),
+  ...['## Answer', '## What the pages say', '## Recommendation', '## Entries of this run']
+    .flatMap(literal => ['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/research-plan.ts', endpoint, 'the emitted body structure', literal])),
+  ['bin/lib/research-plan.ts', 'docs/REFERENCE.md', 'quotations end with a source citation line', 'Source: <source ID>'],
+  ['bin/lib/research-plan.ts', 'test/research-plan-stage.test.mjs', 'quotations end with a source citation line', 'Source: 2025-12-01-first-source'],
+  ...['at most 8 topics', 'at least three backticks'].map<Coupling>(literal =>
+    ['bin/lib/research-plan.ts', 'docs/REFERENCE.md', 'the emitted topic and fence size limits', literal]),
+  ['bin/lib/research-plan.ts', 'test/research-plan.test.mjs', 'the minimum fence length', 'at least three backticks'],
+  ['bin/lib/research-plan.ts', 'bin/lib/capture-entry.ts', 'capture and the scanner use the same body heading and layout', '# ${'],
+  ['bin/lib/research-plan.ts', 'bin/lib/research-plan-stage.ts', 'a body mismatch becomes a fixed item code', 'citation-mismatch'],
+  ['bin/lib/research-plan.ts', 'test/research-plan-stage.test.mjs', 'the plan uses the code-owned verification actor', 'research-orchestrate'],
+  ['bin/lib/research-plan.ts', 'bin/lib/research-step.ts', 'plan and source verification rows share the fixed actor', 'research-orchestrate'],
+  ['bin/lib/research-plan.ts', 'docs/REFERENCE.md', 'the plan uses the code-owned verification actor', 'research-orchestrate'],
+  ...['title 200', 'summary 300'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'test/research-plan-stage.test.mjs', 'accepted field lengths round-trip through capture', literal]),
+  ...['none', 'pending', 'complete', 'refused', 'needs-repair', 'added', 'question', 'note', 'synthesis', 'plan']
+    .flatMap(literal => [
+      ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the plan answer exposes a fixed status or item kind', "'" + literal + "'"],
+      ['bin/lib/research-plan-stage.ts', 'docs/REFERENCE.md', 'the plan answer documents a fixed status or item kind', literal],
+    ] satisfies Coupling[]),
+  ...['quote-matched', "'inconclusive'"].map<Coupling>(literal =>
+    ['bin/lib/quotes.ts', 'test/research-plan-stage.test.mjs', 'added quotes inherit the stored quote verification row', literal]),
+  ...['step-lease-', 'step-release-'].map<Coupling>(literal =>
+    ['bin/lib/research-step.ts', 'test/research-plan-stage.test.mjs', 'the plan uses the original step claim files', literal]),
+  ...['page-', 'quotes-', 'same-document'].map<Coupling>(literal =>
+    ['bin/lib/research-pages.ts', 'test/research-plan-stage.test.mjs', 'the plan uses stored page rows and quote evidence', literal]),
+  ['bin/lib/writer-lock.ts', 'test/research-plan-stage.test.mjs', 'the plan retry tests hold the vault writer lock', 'writer.lock'],
+  ['bin/lib/research-proposal.ts', 'test/research-plan-stage.test.mjs', 'the plan starts from a numbered proposal file', 'proposal-1.json'],
+  ['bin/lib/research-proposal.ts', 'test/research-plan-stage.test.mjs', 'a successful final plan closes judge hand-in', 'slot-closed'],
+  ['bin/lib/capture-operation.ts', 'test/research-plan-stage.test.mjs', 'the capture tests inspect the partial operation phase', "'needs-repair'"],
+  ...['before-lock', 'artifact'].map<Coupling>(literal =>
+    ['bin/lib/capture-operation.ts', 'test/research-plan-stage.test.mjs', 'the stage injects a fault at this capture event', "'" + literal + "'"]),
+  ['bin/lib/writer-lock.ts', 'test/research-plan-stage.test.mjs', 'the stage tests inspect capture receipts and the writer lock', "'.capture-operations'"],
+  ['bin/lib/capture-operation.ts', 'test/research-plan-stage.test.mjs', 'the replay tests compare the immutable operation inputs', 'inputDigest'],
+  ['bin/lib/research-plan.ts', 'test/research-plan-stage.test.mjs', 'the question state is open', "state: 'open'"],
+  ['bin/lib/research-plan-stage.ts', 'test/research-step.test.mjs', 'the sources-only tests pin the absent plan status', "'none'"],
+  ['bin/lib/research-plan-stage.ts', 'bin/lib/quotes.ts', 'a stored-only quote check handles a source without stored text', 'network access is off: this source holds no stored text'],
+  ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'the operation reports partial publication', 'recoveryStateCreated'],
+  ['bin/lib/research-plan-stage.ts', 'bin/lib/validate.ts', 'the batch error identifies a controlled value', ' (allowed: '],
+  ['bin/lib/research-plan-stage.ts', 'bin/lib/research-proposal.ts', 'the hand-in looks for the numbered plan result', 'planResultFile'],
+  ...['unresolved reference: ', 'ambiguous reference: ', 'reference disappeared or became ambiguous:'].map<Coupling>(literal =>
+    ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'capture identifies a changed reference', literal]),
+  ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'the plan handles a failure during capture reconciliation', 'reconciliation'],
+  ['bin/lib/research-plan.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan builder', 'bin/lib/research-plan.ts'],
+  ['bin/lib/research-plan-stage.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan stage', 'bin/lib/research-plan-stage.ts'],
+  ...['WARN_SYNTHESIS_MONOLITHIC', 'WARN_SYNTHESIS_NO_NOTE_COVERAGE', 'WARN_TOPIC_ALIAS'].map<Coupling>(literal =>
+    ['bin/lib/lintrules.ts', 'test/research-plan-stage.test.mjs', 'the plan reports the lint rule code', literal]),
+  ...['U+FEFF', 'U+FFFE', 'U+FFFF'].flatMap(literal => ['docs/REFERENCE.md', 'test/research-proposal.test.mjs', 'test/research-run.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/research-run.ts', endpoint, 'frontmatter text refuses this YAML character', literal])),
+  ['bin/lib/research-run.ts', 'bin/lib/research-proposal.ts', 'reader and judge hand-ins refuse invalid YAML characters', 'YAML_NONCHARACTER'],
+  ['bin/lib/research-run.ts', 'bin/lib/research-plan-stage.ts', 'start and plan creation check the same question forms', 'hasProhibitedFrontmatter'],
+  ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'reader lists have an item length limit', 'at most 64 code points'],
+  ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'reader lists use the shared YAML scalar check', 'hasYamlScalarForm'],
+  ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'invalid reader list values receive the fixed refusal reason', 'bad-text'],
+  ['bin/lib/capture-entry.ts', 'docs/REFERENCE.md', 'capture applies topic aliases to plan topics', 'topic_aliases'],
+  ...['null, ~, true, false, yes, no, on, off, y, n, .inf, -.inf, +.inf, .nan', 'a-f A-F x X o O b B _ . , : + -', '`<<` and `=`']
+    .map<Coupling>(literal => ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'frontmatter text refuses the specified words and number alphabet', literal]),
+  ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'start refuses invalid frontmatter before writing a run', 'contains a prohibited frontmatter form'],
+  ['bin/commands/research.ts', 'CHANGELOG.md', 'the research step processes judge proposals', 'research step'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code policy-refused', 'policy-refused'],
@@ -260,7 +340,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the step time limit', 'starts no new page after 240 seconds'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the writer lock poll interval', 'every 100 milliseconds'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the run claim lifetime', 'A claim expires after 10 minutes'],
-  ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the step setting -sources', '-sources'],
+  ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the step lock records the sources operation ID', '<run key>-sources'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the research command reference names the verification row by_id',
     "'research-orchestrate'"],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests control elapsed time with the step clock', 'monotonicNow'],
@@ -316,12 +396,13 @@ export const COUPLINGS: Coupling[] = [
     .map<Coupling>(literal => ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal reference pins the allowed values', literal]),
   ...['complete', 'refused', 'needs-repair'].map<Coupling>(status =>
     ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the plan status', "'" + status + "'"]),
-  ...['proposal-<k>.json', 'plan-result-<k>.json', 'other-section', 'version-history', 'quoted-comment', 'several-subjects',
+  ...['other-section', 'version-history', 'quoted-comment', 'several-subjects',
     'not-relevant', 'primary-rollup', '^[a-z0-9+#.-]{1,20}$'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal reference pins its file names or allowed values', literal]),
-  ...['proposal-1.json', 'proposal-2.json', 'proposal-3.json', 'plan-result-1.json', 'plan-result-2.json', 'plan-result-3.json']
-    .map<Coupling>(literal => ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs',
-      'the proposal tests pin the numbered files', literal]),
+  ...['proposal-<k>.json', 'plan-result-<k>.json'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'the proposal and plan result use numbered files', literal]),
+  ...['proposal-1.json', 'plan-result-1.json'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal and plan result use numbered files', literal]),
   ...['bad-proposal ', 'unknown-field'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'test/research-evidence.test.mjs', 'judge hand-in refuses the reader result shape', literal]),
   ...['hand_in', 'accepted: hand_in', 'internal error', 'refused: '].flatMap(literal =>
@@ -332,7 +413,7 @@ export const COUPLINGS: Coupling[] = [
   ...['wrong-tool', 'bad-ticket', "'cancelled'", 'expired', 'bad-result unknown-field', 'run.json', '.research-tasks']
     .map<Coupling>(literal => ['bin/lib/research-run.ts', 'test/research-proposal.test.mjs',
       'the proposal tests pin the shared ticket and reader contracts', literal]),
-  ['bin/lib/research-step.ts', 'test/research-proposal.test.mjs', 'the proposal tests remove a run quote file', 'quotes-<i>.json'],
+  ['bin/lib/research-pages.ts', 'test/research-proposal.test.mjs', 'the proposal tests remove a run quote file', 'quotes-<i>.json'],
   ['bin/lib/research-step.ts', 'bin/lib/research-proposal.ts', 'the proposal reads whether the sources step found a quote', 'quote.found'],
   ['bin/lib/ids.ts', 'bin/lib/research-proposal.ts', 'proposal titles use the ordinary slug without its no-word fallback', 'hashEmpty'],
   ['bin/lib/citations.ts', 'bin/lib/research-proposal.ts', 'proposal prose uses the citation ID pattern', 'ID_RE'],
@@ -361,10 +442,11 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-step.ts', endpoint, 'the stored quote evidence caps matching lines', 'first 50 matching line numbers']),
   ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
     ['page-<i>.json', 'quotes-<i>.json'].map<Coupling>(literal =>
-      ['bin/lib/research-step.ts', endpoint, 'the final page row or quote evidence uses this generated filename', literal])),
+      ['bin/lib/research-pages.ts', endpoint, 'the final page row or quote evidence uses this generated filename', literal])),
   ...["'policy-refused'", "'captured'", "'reused'",
     "'failed'", "'same-document'", "'filled'", "'kept'", "'not-stored'", 'after-capture-write'].map<Coupling>(literal =>
-    ['bin/lib/research-step.ts', 'test/research-evidence.test.mjs', 'evidence tests pin the final page row, quote file or interruption point', literal]),
+    [literal === "'kept'" ? 'bin/lib/research-pages.ts' : 'bin/lib/research-step.ts', 'test/research-evidence.test.mjs',
+      'evidence tests pin the final page row, quote file or interruption point', literal]),
   ['bin/lib/quotes.ts', 'test/research-evidence.test.mjs', 'the evidence tests pin the quote location field', 'foundIn'],
   ...['not on one line or over adjacent lines of the stored text', 'not on one line or over adjacent lines of the fetched page',
     'a quote is one whole sentence of four words and twenty characters or more', 'blocked source: ', 'page unreachable: ',

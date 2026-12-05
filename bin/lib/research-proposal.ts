@@ -4,10 +4,10 @@ import { ID_RE } from './citations.ts';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
-import { codePointLength, createRunFile, isPlainObject, isWellFormedText, readRunJson, resultTooLarge,
-  SINGLE_LINE_FORBIDDEN } from './research-run.ts';
+import { codePointLength, createRunFile, FRONTMATTER_START, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
+  readRunJson, resultTooLarge, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
 import type { checkHandInTicket } from './research-run.ts';
-import { quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
+import { quotesFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
 import { loadSchema } from './schema.ts';
 import { isIntegerInRange } from './unknowns.ts';
 
@@ -46,7 +46,6 @@ export const PROPOSAL_LIMITS = Object.freeze({
   mailAddress: /\S@[\p{L}\p{Nd}.-]+\.\p{L}{2,}(?!\.*[\p{L}\p{Nd}-])/u,
   blockMarker: /^(?:[#>|]|[-+*](?: |$)|\d{1,9}[.)] |[-*_=~]{3})/u,
   idLookalike: /\d{4}-\d{2}-\d{2}-[\p{L}\p{N}]/u,
-  frontmatter: /^(?:[-?:,\[\]{}#&*!|>'"%@`]|(?:null|~|true|false|yes|no|on|off|[0-9+.,:_e-]+)$)/iu,
 });
 
 type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
@@ -106,12 +105,17 @@ function array(value: unknown, max: number, min = 0): readonly unknown[] {
 
 function text(value: unknown, key: TextField, runKey: string): string {
   const original = string(value);
-  const clean = cleanHiddenCharacters(original);
-  const oneLine = key !== 'quote' && key !== 'code';
-  if (!isWellFormedText(original) || (oneLine && SINGLE_LINE_FORBIDDEN.test(original))) return bad('bad-text');
+  const oneLine = key !== 'code';
+  const cleaned = cleanHiddenCharacters(original);
+  const clean = oneLine ? cleaned : cleaned.replace(/\r/g, '');
+  if (!isWellFormedText(original) || (oneLine ? SINGLE_LINE_FORBIDDEN : MULTILINE_FORBIDDEN).test(original)) return bad('bad-text');
+  if ((key === 'quote' || key === 'code') && YAML_NONCHARACTER.test(original)) return bad('bad-text');
   if (codePointLength(clean) > textLimits[key]) return bad('too-long');
+  const frontmatter = key === 'title' || key === 'summary' || key === 'question';
+  if (frontmatter && hasYamlScalarForm(clean)) return bad('forbidden-text');
+  if (key === 'quote' && clean.includes('`')) return bad('forbidden-text');
   if (!VISIBLE_TEXT.test(clean)) return bad('empty');
-  if (oneLine) {
+  if (oneLine && key !== 'quote') {
     const trimmed = clean.trim();
     const folded = clean.replace(LOOKALIKE_IGNORABLE, '').toLowerCase();
     if (PROPOSAL_LIMITS.forbiddenText.test(clean) || clean.includes(runKey)
@@ -119,7 +123,7 @@ function text(value: unknown, key: TextField, runKey: string): string {
         || PROPOSAL_LIMITS.webAddress.test(clean) || PROPOSAL_LIMITS.mailAddress.test(clean)
         || PROPOSAL_LIMITS.blockMarker.test(trimmed)
         || folded.includes(runKey) || PROPOSAL_LIMITS.idLookalike.test(folded)
-        || ((key === 'title' || key === 'summary') && PROPOSAL_LIMITS.frontmatter.test(trimmed))) {
+        || (frontmatter && FRONTMATTER_START.test(trimmed))) {
       return bad('forbidden-text');
     }
   }
@@ -271,7 +275,7 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
   return { note, question, synthesis };
 }
 
-function rebuildProposal(input: unknown, checked: Checked, finished: Finished, pages: Pages) {
+function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages) {
   const { run, runKey, vault } = checked;
   const item = fields(input, 'claims', 'added', 'notes', 'questions', 'synthesis');
   const claims = readClaims(required(item, 'claims'), run, runKey, finished);
@@ -285,30 +289,39 @@ function rebuildProposal(input: unknown, checked: Checked, finished: Finished, p
   return { claims, added, notes, questions, synthesis };
 }
 
-type Proposal = ReturnType<typeof rebuildProposal>;
+export type Proposal = ReturnType<typeof rebuildProposal>;
+export type ProposalSources = Finished & { finishedRows: Pages };
+type ProposalRun = Pick<Checked, 'run' | 'runKey' | 'vault'>;
 
-// proposal-<k>.json and plan-result-<k>.json, with slots numbered from 1.
-const proposalFile = (slot: number) => `proposal-${slot}.json`;
-// Concrete names include proposal-1.json, proposal-2.json, proposal-3.json,
-// plan-result-1.json, plan-result-2.json and plan-result-3.json.
-const planFile = (slot: number) => `plan-result-${slot}.json`;
+export const proposalFile = (slot: number) => `proposal-${slot}.json`; // proposal-<k>.json (first: proposal-1.json)
+export const planResultFile = (slot: number) => `plan-result-${slot}.json`; // plan-result-<k>.json (first: plan-result-1.json)
+
+function checkEnvelope(saved: unknown) {
+  if (!isPlainObject(saved) || Object.keys(saved).some(key => !['kind', 'resultSha256', 'result'].includes(key))
+      || saved.kind !== 'proposal' || !isPlainObject(saved.result)
+      || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result))) {
+    throw new Error('invalid stored proposal');
+  }
+  return { resultSha256: saved.resultSha256, result: saved.result };
+}
+
+export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources): Proposal {
+  const { result } = checkEnvelope(readRunJson(checked.run, proposalFile(slot)));
+  if (resultTooLarge(result, PROPOSAL_LIMITS.bytes, true)) throw new Error('stored proposal too large');
+  return rebuildProposal(result, checked, finished, finished.finishedRows);
+}
 
 function newestProposal(run: string) {
   for (let slot = PROPOSAL_LIMITS.slots; slot >= 1; slot--) {
     const saved = readRunJson(run, proposalFile(slot));
     if (saved === undefined) continue;
-    if (!isPlainObject(saved) || Object.keys(saved).some(key => !['kind', 'resultSha256', 'result'].includes(key))
-        || saved.kind !== 'proposal' || !isPlainObject(saved.result)
-        || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result))) {
-      throw new Error('invalid stored proposal');
-    }
-    return { slot, resultSha256: saved.resultSha256 };
+    return { slot, resultSha256: checkEnvelope(saved).resultSha256 };
   }
   return undefined;
 }
 
 function planStatus(run: string, slot: number): string | undefined {
-  const saved = readRunJson(run, planFile(slot));
+  const saved = readRunJson(run, planResultFile(slot));
   if (saved === undefined) return;
   if (!isPlainObject(saved) || typeof saved.status !== 'string' || !PROPOSAL_LIMITS.statuses.includes(saved.status)) {
     throw new Error('invalid proposal plan result');

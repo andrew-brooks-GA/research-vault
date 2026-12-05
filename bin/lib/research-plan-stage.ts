@@ -1,0 +1,284 @@
+// The Codex host payload includes bin/lib/research-plan-stage.ts.
+import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { captureOperation } from './capture-operation.ts';
+import { lintAndReport } from './lintrules.ts';
+import { checkQuotes } from './quotes.ts';
+import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
+import type { BuiltPlan, SourceTags } from './research-plan.ts';
+import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
+import type { Proposal, ProposalSources } from './research-proposal.ts';
+import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile } from './research-run.ts';
+import { isIntegerInRange, parseJson } from './unknowns.ts';
+
+type Operation = ReturnType<typeof captureOperation>;
+type Fault = Operation['errors'][number];
+type EntryKind = BuiltPlan['items'][number]['spec']['type'];
+type ItemKind = 'added' | 'question' | 'note' | 'synthesis' | 'plan';
+const REPAIR_CODES = {
+  RECEIPT_IO: 'receipt-io', INPUT_CHANGED: 'input-changed', MANIFEST_IO: 'manifest-io', ARTIFACT_IO: 'artifact-io',
+};
+const ITEM_CODES = new Set([
+  'quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
+  ...Object.values(REPAIR_CODES), 'incomplete', 'error',
+]);
+const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+const LINT_FAILED = 'lint-failed';
+const nonnegative = (value: unknown): value is number => isIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);
+const itemKind = (value: unknown): value is ItemKind =>
+  value === 'added' || value === 'question' || value === 'note' || value === 'synthesis' || value === 'plan';
+type Item = { kind: ItemKind; index: number; code: string };
+type LintRow = { code: string; count: number };
+type ResultStatus = 'complete' | 'refused' | 'needs-repair';
+type Result = {
+  status: ResultStatus; created: string[]; reused: string[];
+  entries: { questions: string[]; notes: string[]; synthesis: string | null };
+  items: Item[]; lint: LintRow[];
+};
+export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-result';
+export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
+type PlanContext = {
+  run: string; vault: Parameters<typeof captureOperation>[0]; runKey: string; now: string;
+  record: { question: string }; options: { event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  assertClaim: () => void;
+  locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>;
+  entry: (id: string) => { data: SourceTags };
+};
+const planFile = (slot: number) => `plan-${slot}.json`; // plan-<k>.json (first: plan-1.json)
+const progressFile = (slot: number) => `plan-progress-${slot}.json`; // plan-progress-<k>.json (first: plan-progress-1.json)
+// <run key>-plan-<k> (fixture: run-abcdef012345-plan-1) is the capture owner.json operation ID.
+const operationId = (runKey: string, slot: number) => `${runKey}-plan-${slot}`;
+
+const PLAN_FIELDS = new Set(['type', 'title', 'body', 'domain', 'topics', 'byId']);
+const KIND_FIELDS = {
+  question: ['question', 'state', 'related'],
+  note: ['summary', 'confidence', 'sources'],
+  synthesis: ['summary', 'confidence', 'synthesisBasis', 'question', 'contributingIds'],
+};
+
+function storedPlanKinds(path: string): EntryKind[] | undefined {
+  const bytes = readFileSync(path);
+  let specs;
+  try { specs = parseJson(bytes.toString('utf8')); } catch { return; }
+  if (!Array.isArray(specs) || !specs.length || !bytes.equals(Buffer.from(JSON.stringify(specs) + '\n'))) return;
+  const kinds: EntryKind[] = [];
+  for (const spec of specs) {
+    if (!isPlainObject(spec)) return;
+    const { type } = spec;
+    if (type !== 'question' && type !== 'note' && type !== 'synthesis') return;
+    // Capture also accepts file inputs. Pass only the fields the research plan writes.
+    if (Object.keys(spec).some(key => !PLAN_FIELDS.has(key) && !KIND_FIELDS[type].includes(key))) return;
+    kinds.push(type);
+  }
+  return kinds;
+}
+function publicResult(value: unknown, proposal: number): PlanAnswer {
+  if (!isPlainObject(value) || (value.status !== 'complete' && value.status !== 'refused' && value.status !== 'needs-repair')
+      || !Array.isArray(value.created) || !Array.isArray(value.reused) || !Array.isArray(value.items) || !Array.isArray(value.lint)) {
+    throw new Error('invalid research plan result');
+  }
+  const items = Array.from(value.items, (row: unknown): Item => {
+    if (!isPlainObject(row) || !itemKind(row.kind) || !nonnegative(row.index)
+        || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) throw new Error('invalid research plan item');
+    return { kind: row.kind, index: row.index, code: row.code };
+  });
+  const lint = Array.from(value.lint, (row: unknown): LintRow => {
+    if (!isPlainObject(row) || !nonnegative(row.count) || typeof row.code !== 'string' || (row.code !== LINT_FAILED && !LINT_CODE.test(row.code))) {
+      throw new Error('invalid research plan lint');
+    }
+    return { code: row.code, count: row.count };
+  });
+  return { status: value.status, proposal, created: value.created.length, reused: value.reused.length, items, lint };
+}
+
+type PlanAnswer = {
+  status: 'none' | 'pending' | ResultStatus; proposal: number; created: number; reused: number; items: Item[]; lint: LintRow[];
+};
+
+export function planState(run: string, sourcesFinished: boolean): PlanAnswer {
+  if (sourcesFinished) {
+    for (let slot = PROPOSAL_LIMITS.slots; slot >= 1; slot--) {
+      // Inspect only the directory entry here. Invalid proposals are handled under the claim.
+      if (!lstatSync(join(run, proposalFile(slot)), { throwIfNoEntry: false })) continue;
+      const result = readRunJson(run, planResultFile(slot));
+      if (result !== undefined) return publicResult(result, slot);
+      return { status: 'pending', proposal: slot, created: 0, reused: 0, items: [], lint: [] };
+    }
+  }
+  return { status: 'none', proposal: 0, created: 0, reused: 0, items: [], lint: [] };
+}
+
+function emptyResult(status: Exclude<ResultStatus, 'complete'>, items: Item[]): Result {
+  return { status, created: [], reused: [], entries: { questions: [], notes: [], synthesis: null }, items, lint: [] };
+}
+
+const repair = (code: string) => emptyResult('needs-repair', [{ kind: 'plan', index: 0, code }]);
+
+async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
+  const items: Item[] = [];
+  for (const [index, { page, quote }] of proposal.added.entries()) {
+    ctx.assertClaim();
+    const sourceId = addedSource(finished, page);
+    let found;
+    try {
+      [found] = await checkQuotes(ctx.vault, sourceId, [{ n: proposal.claims.length + index, quote }],
+        { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now });
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
+    }
+    if (!found?.found) items.push({ kind: 'added', index, code: 'quote-not-found' });
+  }
+  return items;
+}
+
+type Prepared = { result: Result } | ({ path: string; kinds: EntryKind[] } &
+  ({ wrote: true; built: BuiltPlan } | { wrote: false }));
+
+async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<Prepared> {
+  const name = planFile(slot);
+  try {
+    const { path, entry } = runFile(ctx.run, name);
+    if (entry) {
+      const kinds = storedPlanKinds(path);
+      return kinds ? { path, kinds, wrote: false } : { result: repair('input-changed') };
+    }
+  } catch { return { result: repair('artifact-io') }; }
+
+  if (hasProhibitedFrontmatter(ctx.record.question)) return { result: repair('invalid-value') };
+  let proposal;
+  let quotes;
+  try {
+    proposal = readPlanProposal(ctx, slot, finished);
+    quotes = planQuotes(ctx.run, proposal, finished);
+  } catch { return { result: repair('bad-proposal-file') }; }
+
+  const sourceReadFailed = Symbol();
+  let built;
+  try {
+    built = buildResearchPlan({ now: ctx.now, runKey: ctx.runKey, question: ctx.record.question, proposal, quotes,
+      sourceTags(id) {
+        try { return ctx.entry(id).data; }
+        catch { throw sourceReadFailed; }
+      } });
+  } catch (error) {
+    if (error !== sourceReadFailed) throw error;
+    return { result: repair('input-changed') };
+  }
+  let missed;
+  try { missed = await checkAdded(ctx, proposal, finished); }
+  catch {
+    ctx.assertClaim();
+    return { result: repair('error') };
+  }
+  ctx.assertClaim();
+  if (missed.length) return { result: emptyResult('refused', missed) };
+  if (built.mismatches.length) return { result: emptyResult('refused', built.mismatches) };
+  const specs = built.items.map(item => item.spec);
+  try {
+    const { path } = runFile(ctx.run, name);
+    if (createRunFile(ctx.run, name, specs)) return { built, path, kinds: specs.map(spec => spec.type), wrote: true };
+    const kinds = storedPlanKinds(path);
+    return kinds ? { path, kinds, wrote: false } : { result: repair('input-changed') };
+  } catch { return { result: repair('artifact-io') }; }
+}
+
+const lintFailed = () => [{ code: LINT_FAILED, count: 1 }];
+
+export function planLintCounts(codes: Iterable<string>): LintRow[] {
+  const counts = new Map<string, number>();
+  for (const code of codes) {
+    if (!LINT_CODE.test(code)) return lintFailed();
+    counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  return [...counts.keys()].sort().map(code => ({ code, count: counts.get(code) ?? 0 }));
+}
+
+function lintCreated(vault: PlanContext['vault'], created: Operation['created'], now: Date): LintRow[] {
+  try {
+    const paths = new Set(created.map(row => row.path));
+    const { violations, warnings } = lintAndReport(vault, { check: true, now });
+    return planLintCounts([...violations, ...warnings].filter(row => paths.has(row.file)).map(row => row.code));
+  } catch { return lintFailed(); }
+}
+
+function completeResult(ctx: PlanContext, operation: Operation, kinds: EntryKind[]): Result {
+  const entries: Result['entries'] = { questions: [], notes: [], synthesis: null };
+  const { created, skipped } = operation;
+  for (const { id, index } of [...created, ...skipped].sort((left, right) => left.index - right.index)) {
+    const kind = kinds[index];
+    if (kind === 'synthesis') entries.synthesis = id;
+    else if (kind === 'note') entries.notes.push(id);
+    else if (kind === 'question') entries.questions.push(id);
+  }
+  return { status: 'complete', created: created.map(row => row.id), reused: skipped.map(row => row.id), entries, items: [],
+    lint: lintCreated(ctx.vault, created, ctx.created) };
+}
+
+function repairCode(code: Fault['code']): string | undefined {
+  if (code === 'RECEIPT_IO' || code === 'INPUT_CHANGED' || code === 'MANIFEST_IO' || code === 'ARTIFACT_IO') return REPAIR_CODES[code];
+  return undefined;
+}
+
+function changedCaptureInput(fault: Fault, finished: ProposalSources): boolean {
+  if (!('index' in fault) || fault.index < 0) return true;
+  if (typeof fault.error !== 'string') return false;
+  const reference = /^(?:unresolved reference: |ambiguous reference: )([^;]+);/.exec(fault.error)?.[1];
+  return reference !== undefined && finished.finishedRows.some(row => row.status !== 'failed' && row.sourceId === reference);
+}
+
+function refusedOperation(errors: Fault[], built: BuiltPlan): Result {
+  const items: Item[] = [];
+  for (const fault of errors) {
+    const item = 'index' in fault ? built.items[fault.index] : undefined;
+    if (!item) continue;
+    const code = fault.code === 'DESTINATION_CONFLICT' ? 'id-taken'
+      : fault.code === 'INPUT_INVALID' && typeof fault.error === 'string' && fault.error.startsWith('unknown ')
+        && fault.error.includes(' (allowed: ') ? 'invalid-value' : 'error';
+    items.push({ kind: item.spec.type, index: item.index, code });
+  }
+  return emptyResult('refused', items);
+}
+
+async function saveResult(ctx: PlanContext, slot: number, result: Result): Promise<'complete'> {
+  await ctx.locked(() => createRunFile(ctx.run, planResultFile(slot), result));
+  ctx.options.event?.('after-plan-result');
+  return 'complete';
+}
+
+export async function runPlanStage(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<'complete' | 'more' | 'lock-busy'> {
+  const prepared = await ctx.locked(() => preparePlan(ctx, slot, finished));
+  if ('result' in prepared) return saveResult(ctx, slot, prepared.result);
+  if (prepared.wrote) ctx.options.event?.('after-plan-file');
+
+  // captureOperation takes the writer lock itself. A killed writer can leave that lock behind.
+  ctx.assertClaim();
+  const operation = captureOperation(ctx.vault, prepared.path, operationId(ctx.runKey, slot),
+    { now: ctx.now, ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}) });
+  const { errors } = operation;
+  if (!errors.length && operation.operation?.phase === 'complete') {
+    ctx.options.event?.('after-plan-capture');
+    return saveResult(ctx, slot, completeResult(ctx, operation, prepared.kinds));
+  }
+  if (errors.some(fault => fault.code === 'LOCK_BUSY')) return 'lock-busy';
+  // The operation checks every vault reference after publishing. A dangling reference
+  // anywhere can leave this run's entries written with a manifest-io result.
+  for (const fault of errors) {
+    const code = repairCode(fault.code);
+    if (code) return saveResult(ctx, slot, repair(code));
+  }
+  if (!prepared.wrote && errors.some(fault => fault.code === 'DESTINATION_CONFLICT'
+    && (('phase' in fault && fault.phase === 'reconciliation')
+      || (typeof fault.error === 'string' && fault.error.startsWith('reference disappeared or became ambiguous:'))))) {
+    return saveResult(ctx, slot, repair('input-changed'));
+  }
+  const progress = progressFile(slot);
+  if (readRunJson(ctx.run, progress) === true) return saveResult(ctx, slot, repair('incomplete'));
+  if (operation.recoveryStateCreated) {
+    await ctx.locked(() => createRunFile(ctx.run, progress, true));
+    return 'more';
+  }
+  if (!prepared.wrote || errors.some(fault => changedCaptureInput(fault, finished))) {
+    return saveResult(ctx, slot, repair('input-changed'));
+  }
+  return saveResult(ctx, slot, refusedOperation(errors, prepared.built));
+}

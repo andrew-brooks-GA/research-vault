@@ -137,6 +137,26 @@ test('research start records store-text no and live-check yes', t => {
   assert.deepEqual({ storeText, liveCheck }, { storeText: false, liveCheck: true });
 });
 
+for (const [name, question] of [
+  ...'-?:,[]{}#&*!|>\'"%@\x60'.split('').map(character => ['leading ' + character, character + 'value']),
+  ['a YAML word', 'oFf'], ['a cleaned YAML word', 'N\u200eULL'], ['a YAML number', '0xFA'],
+  ['a YAML numeric alphabet', '1,2:3E+4'], ['a YAML date', '2026-12-04'],
+  ['whole <<', '<<'], ['whole =', '='],
+  ['U+FEFF', 'Text \uFEFF here'], ['U+FFFE', 'Text \uFFFE here'], ['U+FFFF', 'Text \uFFFF here'],
+]) {
+  test('research start refuses a question with ' + name + ' before creating a run', { timeout: CHILD_TIMEOUT_MS }, t => {
+    const fx = fixture(t);
+    const before = snapshot(fx.cwd);
+    const { status, stdout, stderr } = child(fx, CLI, [
+      'research', 'start', '--question', '  ' + question + '  ', ...START.slice(2), '--vault', fx.vault,
+    ]);
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, /--question contains a prohibited frontmatter form/);
+    assert.deepEqual(snapshot(fx.cwd), before);
+  });
+}
+
 for (const [name, flag, value] of [
   ['an absent question', '--question'],
   ['an empty question', '--question', '   '],
@@ -448,6 +468,67 @@ for (const field of ['url', 'title', 'domain', 'topics', 'authorityTier', 'autho
     const fx = runFixture(t);
     await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ [field]: 'first\nsecond' })] });
   });
+}
+
+for (const field of ['topics', 'domain']) {
+  for (const [name, value] of [
+    ...['release]', 'a[b', '{x}', '- x', 'x: y', 'x #y', '"x"', 'true', 'oFf', '1.5', 'http,,tls',
+      '0xFF', '0o17', '0b101', '2025-12-04', '1e3', '1_000', '12:30', '.5', '-.inf', 'deadbeef', 'x86-64']
+      .map(value => [JSON.stringify(value), value]),
+    ['a blank list', '  '], ['a value of 65 code points', '𐐀'.repeat(65)],
+  ]) {
+    test(`hand_in refuses ${name} in ${field} without changing any run file`, async t => {
+      const fx = runFixture(t);
+      await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ [field]: value })] });
+    });
+  }
+  for (const [name, value] of [
+    ...['test-driven-development', 'C sharp', 'node.js', 'my_topic', '日本語', 'v2', 'es2025 modules', 'beta']
+      .map(value => [value, value]),
+    ['two comma-separated values with surrounding spaces', ' http , tls '],
+    ['a value of 64 code points', '𐐀'.repeat(64)],
+  ]) {
+    test(`hand_in accepts ${name} in ${field}`, async t => {
+      const fx = runFixture(t);
+      const result = { pages: [page({ domain: 'learning', topics: 'http', [field]: value })] };
+      assert.deepEqual(await handIn(fx, result), accepted);
+      assert.deepEqual(JSON.parse(readFileSync(fx.slot, 'utf8')), handInFile(result));
+    });
+  }
+}
+
+const multilineResult = (field, text) => ({ pages: [page(field === 'summary' ? { summary: text }
+  : { claims: [{ claim: 'The claim.', quote: 'The quotation.', [field]: text }] })] });
+
+for (const field of ['summary', 'claim', 'quote']) {
+  for (const [name, character] of [['U+000B', '\u000B'], ['U+000C', '\u000C']]) {
+    test(`hand_in refuses ${name} in ${field} without changing any run file`, async t => {
+      const fx = runFixture(t);
+      await rejectsHandIn(fx, 'bad-result bad-text', multilineResult(field, 'first' + character + 'second'));
+    });
+  }
+  for (const [name, character] of [['tab', '\t'], ['line feed', '\n'], ['carriage return', '\r']]) {
+    test(`hand_in preserves a ${name} in ${field}`, async t => {
+      const fx = runFixture(t);
+      const result = multilineResult(field, 'first' + character + 'second');
+      assert.deepEqual(await handIn(fx, result), accepted);
+      assert.deepEqual(JSON.parse(readFileSync(fx.slot, 'utf8')), handInFile(result));
+    });
+  }
+}
+
+for (const [name, character] of [['U+FFFE', '\uFFFE'], ['U+FFFF', '\uFFFF']]) {
+  for (const field of ['url', 'title', 'domain', 'topics', 'authorityTier', 'authorityBasis', 'summary',
+    'subjectName', 'subjectVersion', 'claim', 'quote']) {
+    test(`hand_in refuses ${name} in ${field} without changing any run file`, async t => {
+      const fx = runFixture(t);
+      const text = 'first' + character + 'second';
+      const fields = field === 'claim' || field === 'quote'
+        ? { claims: [{ claim: 'The claim.', quote: 'The quotation.', [field]: text }] }
+        : { [field]: text };
+      await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page(fields)] });
+    });
+  }
 }
 
 // A JSON toJSON property also exercises the recursive serializer on Node versions with a fast path.

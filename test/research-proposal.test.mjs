@@ -357,8 +357,8 @@ test('a note title accepts 200 code points after removing U+202E from 201', asyn
   const fx = await finishedFixture(t);
   const result = proposal();
   const expected = proposal();
-  result.notes[0].title = 'x\u202e' + 'x'.repeat(199);
-  expected.notes[0].title = 'x'.repeat(200);
+  result.notes[0].title = 'r\u202e' + 'r'.repeat(199);
+  expected.notes[0].title = 'r'.repeat(200);
   await accept(fx, result, FIRST, expected);
 });
 
@@ -502,8 +502,13 @@ const extraLookalikeIgnorables = [
 ];
 const splitWith = (value, character) => value.slice(0, 2) + character + value.slice(2);
 const frontmatterForms = [
-  ...'-?:,[]{}&*!\'"%@'.split('').map(character => ['leading ' + character, character + 'value']),
+  ...'-?:,[]{}#&*!|>\'"%@\x60'.split('').map(character => ['leading ' + character, character + 'value']),
   ...['NuLl', 'TrUe', 'FaLsE', 'YeS', 'No', 'On', 'oFf'].map(word => ['YAML word ' + word, word]),
+  ...['~', 'Y', 'n', '.InF', '-.INF', '+.inf', '.NaN'].map(word => ['YAML word ' + word, word]),
+  ...['0xFA', '0O17', '0b101', 'deadbeef', '1:03:12'].map(word => ['YAML number-like value ' + word, word]),
+  ['U+FEFF in a scalar', 'Bo\uFEFFm text'],
+  ['U+FFFE in a scalar', 'Invalid \uFFFE text'],
+  ['U+FFFF in a scalar', 'Invalid \uFFFF text'],
   ['YAML word NULL exposed by cleaning U+200E', 'N\u200eULL'],
   ['YAML number', '+1_000.2e-3'], ['YAML date', '2026-12-04'], ['YAML numeric punctuation', '1,2:3E+4'],
 ];
@@ -546,8 +551,8 @@ for (const [name, path] of oneLineFields) {
     set(result, path, MARKER + ' ' + splitWith(fx.runKey, '\u200e')));
   refuses(`${name} refuses an entry ID split by removable U+200E`, 'forbidden-text', result =>
     set(result, path, MARKER + ' ' + splitWith('2026-12-04-some-entry', '\u200e')));
-  if (['title', 'summary'].includes(path.at(-1))) {
-    for (const [form, value] of frontmatterForms) {
+  if (['title', 'summary', 'question'].includes(path.at(-1))) {
+    for (const [form, value] of [...frontmatterForms, ['whole <<', '<<'], ['whole =', '=']]) {
       refuses(`${name} refuses ${form} as a frontmatter value`, 'forbidden-text', result => set(result, path, '  ' + value + '  '));
     }
   }
@@ -578,7 +583,7 @@ accepts('a note paragraph accepts only a non-ASCII digit', result => { result.no
 
 for (const [name, path] of rawFields) {
   accepts(`${name} accepts only non-Latin letters`, result => set(result, path, '漢字'));
-  for (const [form, value] of [...forbidden, ...layout.map(([label, text]) => [label, () => text])]) {
+  for (const [form, value] of [...forbidden, ...(name === 'code text' ? layout.map(([label, text]) => [label, () => text]) : [])]) {
     test(`${name} accepts ${article(form)} ${form}`, async t => {
       const fx = await finishedFixture(t);
       const result = proposal();
@@ -600,10 +605,39 @@ for (const [name, path] of rawFields) {
   refuses(`${name} refuses an empty string`, 'empty', result => set(result, path, ''));
 }
 
-accepts('code text and an added quote accept a run of backticks', result => {
-  result.notes[0].blocks[3].code = 'const fence = "```"';
-  result.added[0].quote = 'The example starts with ```.';
+test('code text stores text without carriage returns', async t => {
+  const fx = await finishedFixture(t);
+  const result = proposal();
+  const expected = proposal();
+  result.notes[0].blocks[3].code = 'left\rright\r\nnext';
+  expected.notes[0].blocks[3].code = 'leftright\nnext';
+  await accept(fx, result, FIRST, expected);
 });
+
+accepts('code text accepts a run of backticks', result => {
+  result.notes[0].blocks[3].code = 'const fence = "```"';
+});
+for (const [form, value] of [...layout, ['carriage return', '\r'], ['control character', '\u0085']]) {
+  refuses('an added quote refuses ' + form, 'bad-text', result => { result.added[0].quote = 'Page text' + value; });
+}
+for (const [form, value] of [['U+FFFE', '\uFFFE'], ['U+FFFF', '\uFFFF']]) {
+  refuses('an added quote refuses ' + form, 'bad-text', result => { result.added[0].quote = 'Page' + value + ' text'; });
+  refuses('code text refuses ' + form, 'bad-text', result => { result.notes[0].blocks[3].code = 'Code' + value + ' text'; });
+}
+for (const [form, value] of [['U+000B', '\u000B'], ['U+000C', '\u000C']]) {
+  refuses('code text refuses ' + form, 'bad-text', result => { result.notes[0].blocks[3].code = 'Code' + value + ' text'; });
+}
+refuses('an added quote refuses a backtick', 'forbidden-text', result => {
+  result.added[0].quote = 'The example uses `flag`.';
+});
+for (const [form, value] of [
+  ...inlineForms.filter(([form]) => !['backtick', 'link definition exposed by cleaning U+200E'].includes(form)),
+  ...blockForms.map(([form, value]) => [form, () => value]),
+  ...frontmatterForms.filter(([form]) => !['YAML word ~', 'leading `', 'YAML word NULL exposed by cleaning U+200E',
+    'U+FFFE in a scalar', 'U+FFFF in a scalar'].includes(form)).map(([form, value]) => [form, () => value]),
+]) {
+  accepts('an added quote accepts page text with ' + form, result => { result.added[0].quote = value(); });
+}
 
 refuses('a note needs at least one claim reference', 'no-support', result => { result.notes[0].blocks = [paragraph('Unsourced.', [])]; });
 refuses('a synthesis without a note needs at least one claim reference', 'no-support', result => {
