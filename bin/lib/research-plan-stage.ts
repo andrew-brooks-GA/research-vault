@@ -2,6 +2,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
+import { entryIdOrNull } from './ids.ts';
 import { lintAndReport } from './lintrules.ts';
 import { checkQuotes } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
@@ -13,7 +14,7 @@ import { isIntegerInRange, parseJson } from './unknowns.ts';
 
 type Operation = ReturnType<typeof captureOperation>;
 type Fault = Operation['errors'][number];
-type EntryKind = BuiltPlan['items'][number]['spec']['type'];
+export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
 type ItemKind = 'added' | 'question' | 'note' | 'synthesis' | 'plan';
 const REPAIR_CODES = {
   RECEIPT_IO: 'receipt-io', INPUT_CHANGED: 'input-changed', MANIFEST_IO: 'manifest-io', ARTIFACT_IO: 'artifact-io',
@@ -30,10 +31,15 @@ const itemKind = (value: unknown): value is ItemKind =>
 type Item = { kind: ItemKind; index: number; code: string };
 type LintRow = { code: string; count: number };
 type ResultStatus = 'complete' | 'refused' | 'needs-repair';
+export const isDraftKind = (value: unknown): value is EntryKind =>
+  value === 'question' || value === 'note' || value === 'synthesis';
+export type PlanEntry = { kind: EntryKind; id: string; sha256: string; created: boolean };
 type Result = {
   status: ResultStatus; created: string[]; reused: string[];
   entries: { questions: string[]; notes: string[]; synthesis: string | null };
   items: Item[]; lint: LintRow[];
+  hashes?: PlanEntry[];
+  contributing?: string[];
 };
 export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-result';
 export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
@@ -56,21 +62,30 @@ const KIND_FIELDS = {
   synthesis: ['summary', 'confidence', 'synthesisBasis', 'question', 'contributingIds'],
 };
 
-function storedPlanKinds(path: string): EntryKind[] | undefined {
+type PlanLayout = { kinds: EntryKind[]; contributing: string[] };
+
+function storedPlanLayout(path: string): PlanLayout | undefined {
   const bytes = readFileSync(path);
   let specs;
   try { specs = parseJson(bytes.toString('utf8')); } catch { return; }
   if (!Array.isArray(specs) || !specs.length || !bytes.equals(Buffer.from(JSON.stringify(specs) + '\n'))) return;
   const kinds: EntryKind[] = [];
+  let contributing: string[] = [];
   for (const spec of specs) {
     if (!isPlainObject(spec)) return;
     const { type } = spec;
     if (type !== 'question' && type !== 'note' && type !== 'synthesis') return;
     // Capture also accepts file inputs. Pass only the fields the research plan writes.
     if (Object.keys(spec).some(key => !PLAN_FIELDS.has(key) && !KIND_FIELDS[type].includes(key))) return;
+    if (type === 'synthesis') {
+      if (!Array.isArray(spec.contributingIds)) return;
+      const ids: unknown[] = spec.contributingIds;
+      if (!ids.every((id): id is string => typeof id === 'string' && entryIdOrNull(id) !== null)) return;
+      contributing = ids;
+    }
     kinds.push(type);
   }
-  return kinds;
+  return { kinds, contributing };
 }
 function publicResult(value: unknown, proposal: number): PlanAnswer {
   if (!isPlainObject(value) || (value.status !== 'complete' && value.status !== 'refused' && value.status !== 'needs-repair')
@@ -94,6 +109,25 @@ function publicResult(value: unknown, proposal: number): PlanAnswer {
 type PlanAnswer = {
   status: 'none' | 'pending' | ResultStatus; proposal: number; created: number; reused: number; items: Item[]; lint: LintRow[];
 };
+
+export function completePlan(run: string, plan = planState(run, true)) {
+  if (plan.status !== 'complete') return;
+  const result = readRunJson(run, planResultFile(plan.proposal));
+  if (!isPlainObject(result) || !Array.isArray(result.hashes)) throw new Error('invalid research plan hashes');
+  const entries = Array.from(result.hashes, (row: unknown) => {
+    if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.id !== 'string' || !entryIdOrNull(row.id)
+        || typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256) || typeof row.created !== 'boolean') {
+      throw new Error('invalid research plan hash');
+    }
+    return { kind: row.kind, id: row.id, sha256: row.sha256, created: row.created };
+  });
+  if (!Array.isArray(result.contributing)) throw new Error('invalid research plan contributors');
+  const contributing: unknown[] = result.contributing;
+  if (!contributing.every((id): id is string => typeof id === 'string' && entryIdOrNull(id) !== null)) {
+    throw new Error('invalid research plan contributor');
+  }
+  return { entries, contributing };
+}
 
 export function planState(run: string, sourcesFinished: boolean): PlanAnswer {
   if (sourcesFinished) {
@@ -131,7 +165,7 @@ async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: Propos
   return items;
 }
 
-type Prepared = { result: Result } | ({ path: string; kinds: EntryKind[] } &
+type Prepared = { result: Result } | ({ path: string } & PlanLayout &
   ({ wrote: true; built: BuiltPlan } | { wrote: false }));
 
 async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<Prepared> {
@@ -139,8 +173,8 @@ async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSou
   try {
     const { path, entry } = runFile(ctx.run, name);
     if (entry) {
-      const kinds = storedPlanKinds(path);
-      return kinds ? { path, kinds, wrote: false } : { result: repair('input-changed') };
+      const layout = storedPlanLayout(path);
+      return layout ? { path, ...layout, wrote: false } : { result: repair('input-changed') };
     }
   } catch { return { result: repair('artifact-io') }; }
 
@@ -176,9 +210,12 @@ async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSou
   const specs = built.items.map(item => item.spec);
   try {
     const { path } = runFile(ctx.run, name);
-    if (createRunFile(ctx.run, name, specs)) return { built, path, kinds: specs.map(spec => spec.type), wrote: true };
-    const kinds = storedPlanKinds(path);
-    return kinds ? { path, kinds, wrote: false } : { result: repair('input-changed') };
+    if (createRunFile(ctx.run, name, specs)) {
+      const synthesis = specs.find(spec => spec.type === 'synthesis');
+      return { built, path, kinds: specs.map(spec => spec.type), contributing: synthesis?.contributingIds ?? [], wrote: true };
+    }
+    const layout = storedPlanLayout(path);
+    return layout ? { path, ...layout, wrote: false } : { result: repair('input-changed') };
   } catch { return { result: repair('artifact-io') }; }
 }
 
@@ -201,7 +238,7 @@ function lintCreated(vault: PlanContext['vault'], created: Operation['created'],
   } catch { return lintFailed(); }
 }
 
-function completeResult(ctx: PlanContext, operation: Operation, kinds: EntryKind[]): Result {
+function completeResult(ctx: PlanContext, operation: Operation, { kinds, contributing }: PlanLayout): Result {
   const entries: Result['entries'] = { questions: [], notes: [], synthesis: null };
   const { created, skipped } = operation;
   for (const { id, index } of [...created, ...skipped].sort((left, right) => left.index - right.index)) {
@@ -210,7 +247,15 @@ function completeResult(ctx: PlanContext, operation: Operation, kinds: EntryKind
     else if (kind === 'note') entries.notes.push(id);
     else if (kind === 'question') entries.questions.push(id);
   }
-  return { status: 'complete', created: created.map(row => row.id), reused: skipped.map(row => row.id), entries, items: [],
+  // The receipt fingerprints the published bytes even if a file changes before a retry.
+  const hashes = operation.operation?.results.map(({ index, id, fingerprint, state }) => {
+    const kind = kinds[index];
+    const hash = typeof fingerprint === 'string' && /^sha256:([a-f0-9]{64})$/.exec(fingerprint)?.[1];
+    if (!kind || !hash) throw new Error('missing research plan fingerprint');
+    return { kind, id, sha256: hash, created: state === 'created' };
+  });
+  if (!hashes) throw new Error('missing research plan receipt');
+  return { status: 'complete', hashes, contributing, created: created.map(row => row.id), reused: skipped.map(row => row.id), entries, items: [],
     lint: lintCreated(ctx.vault, created, ctx.created) };
 }
 
@@ -257,7 +302,7 @@ export async function runPlanStage(ctx: PlanContext, slot: number, finished: Pro
   const { errors } = operation;
   if (!errors.length && operation.operation?.phase === 'complete') {
     ctx.options.event?.('after-plan-capture');
-    return saveResult(ctx, slot, completeResult(ctx, operation, prepared.kinds));
+    return saveResult(ctx, slot, completeResult(ctx, operation, prepared));
   }
   if (errors.some(fault => fault.code === 'LOCK_BUSY')) return 'lock-busy';
   // The operation checks every vault reference after publishing. A dangling reference

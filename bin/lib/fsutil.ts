@@ -12,8 +12,8 @@ export const UTF16_BOM = 0xFEFF;
 const ENTRY_FOLDER_FROM_END = 2;
 const FILE_PERMISSIONS_MASK = 0o7777;
 
-type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined };
-type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean };
+type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined; includeRaw?: boolean };
+type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string };
 type ShapedEntry = Entry & { data: ShapedFields };
 type EntryData = Parameters<typeof serializeFrontmatter>[0];
 type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: number };
@@ -48,9 +48,10 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
 }
 
 // Pass folderChecked only for paths returned by walkEntries in the same synchronous call.
+export function readEntry(absPath: string, options: ReadEntryOptions & { validateShapes?: true | undefined; includeRaw: true }): ShapedEntry & { raw: string };
 export function readEntry(absPath: string, options?: ReadEntryOptions & { validateShapes?: true | undefined }): ShapedEntry;
 export function readEntry(absPath: string, options?: ReadEntryOptions): Entry;
-export function readEntry(absPath: string, { folderChecked = false, vaultPath, validateShapes = true }: ReadEntryOptions = {}): Entry {
+export function readEntry(absPath: string, { folderChecked = false, vaultPath, validateShapes = true, includeRaw = false }: ReadEntryOptions = {}): Entry {
   let phase = 'ENTRY_READ';
   try {
     const folderPath = dirname(absPath);
@@ -66,7 +67,7 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
     const parts = absPath.split(sep);
     const folder = parts[parts.length - ENTRY_FOLDER_FROM_END];
     const id = parts.slice(-1).join('').replace(/\.md$/, '');
-    return { id, folder, data, body, hasBom, hasCrlf };
+    return { id, folder, data, body, hasBom, hasCrlf, ...(includeRaw ? { raw } : {}) };
   } catch (cause) {
     if (!(cause instanceof Error)) throw cause;
     const path = escapePathControls(vaultPath ? relative(vaultPath, absPath) : absPath);

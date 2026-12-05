@@ -176,7 +176,12 @@ test('the plan captures two notes and a question before the synthesis with exact
   quiet(response);
   assert.equal(saved(fx, 'page-2.json').status, 'same-document');
   assert.deepEqual(saved(fx, PLAN).map(spec => spec.type), ['question', 'note', 'note', 'synthesis']);
-  assert.deepEqual(saved(fx, RESULT), { status: 'complete', created: [QUESTION, NOTE, SECOND, SYNTHESIS], reused: [],
+  const { hashes, contributing, ...storedResult } = saved(fx, RESULT);
+  assert.deepEqual(hashes, [['question', QUESTION, 'questions'], ['note', NOTE, 'notes'], ['note', SECOND, 'notes'],
+    ['synthesis', SYNTHESIS, 'synthesis']].map(([kind, id, folder]) =>
+    ({ kind, id, sha256: createHash('sha256').update(readFileSync(join(fx.vault, folder, id + '.md'))).digest('hex'), created: true })));
+  assert.deepEqual(contributing, [SECOND, NOTE, QUESTION, SOURCE, OTHER]);
+  assert.deepEqual(storedResult, { status: 'complete', created: [QUESTION, NOTE, SECOND, SYNTHESIS], reused: [],
     entries: { questions: [QUESTION], notes: [NOTE, SECOND], synthesis: SYNTHESIS }, items: [], lint: [] });
   const primaryTopics = ['http', 'tls', 'alpha-topic', 'beta-topic', 'gamma-topic'];
   const secondaryTopics = ['tls', 'delta-topic', 'epsilon-topic', 'zeta-topic', 'eta-topic'];
@@ -1203,6 +1208,7 @@ for (const [code, prepare, nodeArgs = []] of [
         status: 'complete', pages: [{ i: 0, status: 'reused', fill: 'not-stored', quotesChecked: 1, quotesFound: 1 }],
         counts: { pages: 1, captured: 0, reused: 1, sameDocument: 0, failed: 0, filled: 0, quotesChecked: 1, quotesFound: 1 },
         plan: plan('needs-repair', { items: [item('plan', 0, code)] }),
+        review: { status: 'none', findings: [] },
       });
       assert.deepEqual(entryFiles(), before);
     });

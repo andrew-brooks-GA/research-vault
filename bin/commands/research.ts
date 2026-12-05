@@ -52,6 +52,26 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const liveCheck = textFlag(args, 'live-check');
   const giveUp = textFlag(args, 'give-up');
   const withoutStartFlags = question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined;
+  if (action === 'report') {
+    if (runKey === undefined || extra.length || !withoutStartFlags || giveUp !== undefined || args.vault === '') {
+      process.stdout.write('refused: bad-arguments\n');
+      return EXIT_ERROR;
+    }
+    try {
+      const { researchReport } = await import('../lib/research-step.ts');
+      const flag = textFlag(args, 'vault');
+      const answer = researchReport(runKey, flag === undefined ? {} : { flag });
+      if (answer.refusal !== undefined) {
+        process.stdout.write(`refused: ${answer.refusal}\n`);
+        return EXIT_ERROR;
+      }
+      process.stdout.write(JSON.stringify(answer) + '\n');
+      return EXIT_OK;
+    } catch {
+      process.stderr.write('internal error\n');
+      return EXIT_ERROR;
+    }
+  }
   if (action === 'step') return step(args, runKey, !extra.length && withoutStartFlags);
   if (giveUp !== undefined) throw new Error('unknown option --give-up');
   if (action === 'start' && runKey === undefined) {
@@ -65,7 +85,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vault } = resolveVault({ flag: args.vault });
     cancelRun(vault, runKey);
   } else {
-    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>]');
+    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
   }
   return EXIT_OK;
 }

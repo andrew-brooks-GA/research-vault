@@ -11,13 +11,16 @@ import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { entryIdOrNull, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes } from './quotes.ts';
-import { planState, runPlanStage } from './research-plan-stage.ts';
-import type { PlanCaptureEvent, PlanPoint } from './research-plan-stage.ts';
+import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
+import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
   sourceStatus } from './research-pages.ts';
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
-import { checkRunTicket, createRunFile, readRunJson, readSlot, replaceRunJson, slotFileName } from './research-run.ts';
+import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
+import type { ReviewAnswer } from './research-review.ts';
+import { checkRunTicket, createRunFile, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
+import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 import { takeWriterLock } from './writer-lock.ts';
@@ -86,7 +89,8 @@ function quoteCounts(quotes: Evidence[]): QuoteCounts {
   return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
 }
 
-function stepAnswer(status: 'complete' | 'more' | 'waiting' | 'lock-busy', rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>) {
+function stepAnswer(status: 'complete' | 'more' | 'waiting' | 'lock-busy' | 'unfinished', rows: (FinalRow | undefined)[],
+  plan: ReturnType<typeof planState>, review: ReviewAnswer) {
   const pages = rows.map((row, i): PublicRow => {
     if (!row) return { i, status: 'pending', quotesChecked: 0, quotesFound: 0 };
     const { status, quotesChecked, quotesFound } = row;
@@ -104,7 +108,7 @@ function stepAnswer(status: 'complete' | 'more' | 'waiting' | 'lock-busy', rows:
     counts.quotesChecked += row.quotesChecked;
     counts.quotesFound += row.quotesFound;
   }
-  return { status, pages, counts, plan };
+  return { status, pages, counts, plan, review };
 }
 
 const REQUEST_LIMIT = 64; // A run can charge 64 fetches.
@@ -118,7 +122,7 @@ const LOCK_BUSY = new Error('lock-busy');
 const CLAIM_LOST = new Error('research step claim lost');
 const DEFER_FETCH = new Error('deferred fetch');
 type Point = 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
-  | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | PlanPoint;
+  | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-review-row' | PlanPoint;
 export type StepOptions = TicketOptions & {
   expectedRunKey?: string;
   transport?: Pick<Parameters<typeof fetchSource>[1], 'request' | 'lookup'>;
@@ -452,22 +456,27 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const readSlots = () => readResearchSlots(run, record);
+  const answer = (status: 'complete' | 'more' | 'waiting' | 'lock-busy', rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>) =>
+    stepAnswer(status, rows, plan, reviewState(run, plan.status === 'complete'));
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();
     const rows = rowsFor(run, pagesFor(slots));
-    return stepAnswer(status, rows, planState(run, !slots.some(slot => !slot) && finished(rows)));
+    return answer(status, rows, planState(run, !slots.some(slot => !slot) && finished(rows)));
   };
 
   const initialSlots = readSlots();
   const initial = readFinishedResearch(run, initialSlots);
   const plan = planState(run, initial?.finishedRows !== undefined);
-  if (initial?.finishedRows && plan.status !== 'pending') return stepAnswer('complete', initial.finishedRows, plan);
+  if (initial?.finishedRows && plan.status !== 'pending') {
+    const current = answer('complete', initial.finishedRows, plan);
+    if (current.review.status !== 'pending') return current;
+  }
 
   const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
   const candidate = nextClaim(run, claimClock(), latestExpiry);
   if (!candidate) return currentAnswer('lock-busy');
-  if (!initial && !giveUp.some(slot => !initialSlots[slot - 1])) return stepAnswer('waiting', [], planState(run, false));
-  if (initial && monotonicNow() >= deadline) return stepAnswer('more', initial.rows, plan);
+  if (!initial && !giveUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planState(run, false));
+  if (initial && monotonicNow() >= deadline) return answer('more', initial.rows, plan);
 
   const withWriterLock = writerSection(checked, options, monotonicNow);
   try {
@@ -495,21 +504,28 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
         }
       });
       const slots = readSlots();
-      if (slots.some(slot => !slot)) return stepAnswer('waiting', [], planState(run, false));
+      if (slots.some(slot => !slot)) return answer('waiting', [], planState(run, false));
       const pages = pagesFor(slots);
       const rows = rowsFor(run, pages);
       for (const page of pages) {
         if (rows[page.i]) continue;
-        if (monotonicNow() >= deadline) return stepAnswer('more', rows, planState(run, false));
+        if (monotonicNow() >= deadline) return answer('more', rows, planState(run, false));
         await processPage(ctx, page, pages, rows);
         rows[page.i] = readPageRow(run, page.i);
       }
-      const plan = planState(run, true);
-      if (plan.status !== 'pending') return stepAnswer('complete', rows, plan);
-      if (!finished(rows) || monotonicNow() >= deadline) return stepAnswer('more', rows, plan);
-      const status = await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
-      const answer = planState(run, true);
-      return stepAnswer(status === 'complete' && answer.status === 'pending' ? 'more' : status, rows, answer);
+      let plan = planState(run, true);
+      if (plan.status === 'pending') {
+        if (!finished(rows) || monotonicNow() >= deadline) return answer('more', rows, plan);
+        const status = await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
+        plan = planState(run, true);
+        if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
+      }
+      if (reviewState(run, plan.status === 'complete').status === 'pending') {
+        if (monotonicNow() >= deadline) return answer('more', rows, plan);
+        await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
+      }
+      const current = answer('complete', rows, plan);
+      return current.review.status === 'pending' ? { ...current, status: 'more' } : current;
     } finally {
       if (holdsClaim()) {
         try {
@@ -528,4 +544,59 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     }
     throw error;
   }
+}
+
+const REPORT_TEXT_BYTES_MAX = 200_000;
+
+function reportView(vault: string, { entries, contributing }: NonNullable<ReturnType<typeof completePlan>>) {
+  let remaining = REPORT_TEXT_BYTES_MAX;
+  function entryView(entry: PlanEntry) {
+    const { id } = entry;
+    const checked = checkedEntry(vault, entry);
+    if (!checked) return { id, code: 'changed' };
+    const size = Buffer.byteLength(checked.body);
+    if (size > remaining) {
+      if (entry.kind !== 'synthesis') return { id, code: 'too-large' };
+      let end = 0;
+      for (const point of checked.body) {
+        const width = Buffer.byteLength(point);
+        if (width > remaining) break;
+        remaining -= width;
+        end += point.length;
+      }
+      return { id, title: checked.title, text: checked.body.slice(0, end), cut: true };
+    }
+    remaining -= size;
+    return { id, title: checked.title, text: checked.body };
+  }
+  const synthesis = entries.find(row => row.kind === 'synthesis');
+  return {
+    synthesis: synthesis ? entryView(synthesis) : null,
+    notes: entries.filter(row => row.kind === 'note' && contributing.includes(row.id)).map(entryView),
+  };
+}
+
+export function researchReport(runKey: string, options: TicketOptions = {}) {
+  let vault, run, record;
+  try {
+    vault = realVaultPath(resolveVault(options).path);
+    run = runFolder(vault, runKey);
+    record = readRun(vault, runKey);
+  } catch { return { refusal: 'no-run' }; }
+
+  const slots = readResearchSlots(run, record);
+  const rows = slots.every(Boolean) ? rowsFor(run, pagesFor(slots)) : [];
+  const sourcesFinished = slots.every(Boolean) && finished(rows);
+  const plan = planState(run, sourcesFinished);
+  const review = reviewState(run, plan.status === 'complete');
+  const status = sourcesFinished && plan.status !== 'pending' && review.status !== 'pending' ? 'complete' : 'unfinished';
+  const saved = completePlan(run, plan);
+  const entries = saved?.entries ?? [];
+  return { runKey, ...stepAnswer(status, rows, plan, review), entries: {
+    sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
+    questions: entries.filter(row => row.kind === 'question').map(row => row.id),
+    notes: entries.filter(row => row.kind === 'note').map(row => row.id),
+    synthesis: entries.find(row => row.kind === 'synthesis')?.id ?? null,
+    reused: [...new Set(entries.filter(row => !row.created).map(row => row.id))],
+  }, ...(saved ? { view: reportView(vault, saved) } : {}) };
 }

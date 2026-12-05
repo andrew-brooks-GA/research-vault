@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { recordVerdict } from '../bin/lib/gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,6 +46,18 @@ test('gate staged with no binding reports nothing gated, with or without --check
     assert.equal(r.stdout, unbound);
     assert.equal(r.stderr, '');
   }
+});
+
+test('gate staged --check accepts staged bytes covered by the run reviewer', { timeout: 20000 }, t => {
+  const { root, cli } = repo(t);
+  mkdirSync(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['*.md'] } }));
+  const digest = createHash('sha256').update(readFileSync(join(plugin, 'agents/run-reviewer.md'))).digest('hex');
+  recordVerdict(root, join(root, 'draft.md'), 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
+  writeFileSync(join(root, 'draft.md'), 'Unreviewed working copy.\n');
+  const reply = cli('--check');
+  assert.ifError(reply.error);
+  assert.deepEqual([reply.status, reply.stdout, reply.stderr], [0, 'draft.md: PASS\n', '']);
 });
 
 test('gate staged refuses an unreviewed filename that could print a forged PASS line', { skip: process.platform === 'win32' ? 'requires a filename with a line feed and a colon' : false }, (t) => {

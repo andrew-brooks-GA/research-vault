@@ -15,6 +15,7 @@ import { runResearchStep } from '../bin/lib/research-step.ts';
 import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 // A sources-only step reports no plan.
+const NO_REVIEW = { status: 'none', findings: [] };
 const NO_PLAN = { status: 'none', proposal: 0, created: 0, reused: 0, items: [], lint: [] };
 const NOW = new Date('2026-01-02T03:04:00.000Z');
 const ADDRESS = 'https://docs.example.org/guide.html';
@@ -126,7 +127,7 @@ test('a run captures the hand-in fields and reports its source without a fetch',
   await handIn(fx, [page()]);
   const fake = transport();
   assert.deepEqual(await step(fx, fake), {
-    status: 'complete', pages: [statusRow('captured', 0, { fill: 'not-stored' })], counts: counts(1, { captured: 1 }), plan: NO_PLAN,
+    status: 'complete', pages: [statusRow('captured', 0, { fill: 'not-stored' })], counts: counts(1, { captured: 1 }), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.deepEqual(fake.asked, []);
   const { data, body } = readEntry(entryPath(fx));
@@ -191,7 +192,7 @@ test('a reused legacy entry id survives fill and quote refusals and a repeated s
   await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
   const fake = transport();
   const expected = { status: 'complete', pages: [statusRow('reused', 0, { fill: 'refused', quotesChecked: 1 })],
-    counts: counts(1, { reused: 1, quotesChecked: 1 }), plan: NO_PLAN };
+    counts: counts(1, { reused: 1, quotesChecked: 1 }), plan: NO_PLAN, review: NO_REVIEW };
   assert.deepEqual(await step(fx, fake), expected);
   assert.equal(readJson(fx, 'page-0.json').sourceId, id);
   assert.deepEqual(await step(fx, fake), expected);
@@ -685,7 +686,7 @@ test('a held writer lock through the release wait prevents a release marker and 
     },
   });
   assert.deepEqual(answer, {
-    status: 'complete', pages: [statusRow('captured', 0, { fill: 'not-stored' })], counts: counts(1, { captured: 1 }), plan: NO_PLAN,
+    status: 'complete', pages: [statusRow('captured', 0, { fill: 'not-stored' })], counts: counts(1, { captured: 1 }), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.equal(existsSync(join(fx.folder, 'step-release-0.json')), false);
   assert.equal(readFileSync(join(fx.lock, 'owner.json'), 'utf8'), MARKER);
@@ -755,7 +756,7 @@ test('overlapping steps for one run request the page once and keep the ordinary 
   const before = snapshot(fx.vault, true);
   const log = join(fx.cwd, 'desk.jsonl');
   const second = await callStep(fx, {}, { transport: fake, env: testEnv({ ...fx.env, RESEARCH_VAULT_DESK_LOG: log }) });
-  assert.deepEqual(JSON.parse(second.content[0].text), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(JSON.parse(second.content[0].text), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.equal(readFileSync(log, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   assert.deepEqual(snapshot(fx.vault, true), before);
   const expected = await step(baseline, transport());
@@ -790,7 +791,7 @@ test('of two takers that read the same free lease, the loser creates no run file
     // Even a temporary file that is immediately unlinked changes the directory's modification time.
     utimesSync(fx.folder, NOW, NOW);
     const stamp = statSync(fx.folder, { bigint: true }).mtimeNs;
-    assert.deepEqual(await loser, { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+    assert.deepEqual(await loser, { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
     assert.deepEqual(readdirSync(fx.folder).sort(), before);
     assert.equal(statSync(fx.folder, { bigint: true }).mtimeNs, stamp);
     assert.deepEqual(losingTransport.asked, []);
@@ -827,7 +828,7 @@ test('a claim that expires during a write lock wait publishes no owner metadata'
       }
     },
   });
-  assert.deepEqual(answer, { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(answer, { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(atRefusal, [whileLocked]);
   assert.equal(existsSync(join(fx.lock, 'owner.json')), false);
   assert.equal(existsSync(fx.lock), false);
@@ -851,7 +852,7 @@ test('a claim that expires after owner publication is checked again before the w
   const answer = await step(fx, fake, { monotonicNow: () => 0, event: point => {
     if (point === 'before-write-lock') before = snapshot(fx.vault);
   } });
-  assert.deepEqual(answer, { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(answer, { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault), before);
   assert.deepEqual(fake.asked, []);
 });
@@ -880,7 +881,7 @@ test('an abandoned run claim blocks another step until its expiry', async t => {
   const fake = transport();
   const clock = { monotonicNow: () => 0 };
   const before = snapshot(fx.vault, true);
-  assert.deepEqual(await step(fx, fake, clock), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(await step(fx, fake, clock), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.deepEqual(fake.asked, []);
   assert.equal((await step(fx, fake, { ...clock, now: new Date(expires) })).status, 'complete');
@@ -898,7 +899,7 @@ test('a step that loses its run claim during a fetch returns more before writing
     now.setTime(now.getTime() + 10 * 60_000);
     before = snapshot(fx.vault, true);
   });
-  assert.deepEqual(await step(fx, fake, clock), { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(await step(fx, fake, clock), { status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
   assert.equal((await step(fx, transport(), clock)).status, 'complete');
@@ -930,7 +931,7 @@ test('the step leaves a contended lock untouched and completes after its owner r
   writeFileSync(join(fx.lock, 'owner.json'), MARKER);
   const before = snapshot(fx.vault, true);
   assert.deepEqual(await step(fx, fake, { lockWaitMs: 4, lockPollMs: 1 }), {
-    status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN,
+    status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.deepEqual(fake.asked, []);
@@ -962,7 +963,7 @@ test('a writer lock released after the deadline is not taken on retry', async t 
       rmdirSync(fx.lock);
     }
   } });
-  assert.deepEqual(answer, { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN });
+  assert.deepEqual(answer, { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.folder, true), before);
   noRequestOrEntry(fx, fake);
 });
@@ -1003,7 +1004,7 @@ test('a zero time budget leaves the first page pending and a later call complete
   const fake = transport();
   const before = snapshot(fx.vault);
   assert.deepEqual(await step(fx, fake, { timeLimitMs: 0 }), {
-    status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN,
+    status: 'more', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.deepEqual(snapshot(fx.vault), before);
   assert.equal((await step(fx, fake)).status, 'complete');
@@ -1032,7 +1033,7 @@ test('a positive time budget that expires on the first page leaves the next pend
   let elapsed = 0;
   const fake = transport(undefined, () => { elapsed = 2; });
   assert.deepEqual(await step(fx, fake, { timeLimitMs: 1, monotonicNow: () => elapsed }), { status: 'more',
-    pages: [statusRow('captured', 0, { fill: 'filled' }), statusRow('pending', 1)], counts: counts(2, { captured: 1, filled: 1 }), plan: NO_PLAN,
+    pages: [statusRow('captured', 0, { fill: 'filled' }), statusRow('pending', 1)], counts: counts(2, { captured: 1, filled: 1 }), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.deepEqual(fake.asked, [ADDRESS]);
   assert.equal(existsSync(join(fx.folder, 'page-1.json')), false);
@@ -1123,7 +1124,7 @@ test('a missing slot makes the desk step wait without changing the vault or fetc
   const before = snapshot(fx.vault, true);
   const fake = transport();
   const result = await callStep(fx, {}, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN });
+  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.equal(readFileSync(fx.env.RESEARCH_VAULT_DESK_LOG, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   noRequestOrEntry(fx, fake);
@@ -1145,7 +1146,7 @@ test('giving up one slot writes its marker while the step waits for another slot
   const fx = fixture(t, { slots: 2 });
   const fake = transport();
   const result = await callStep(fx, { giveUp: [1] }, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN });
+  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
   assert.equal(existsSync(join(fx.folder, 'slot-2.json')), false);
   assert.equal(readJson(fx, 'step-release-0.json'), true);
@@ -1283,7 +1284,7 @@ test('an overlong entry name fails without an intent and the next page completes
   await handIn(fx, [page({ title: 'a'.repeat(300), url: 'https://docs.example.org/long' }), page()]);
   const fake = transport();
   const answer = { status: 'complete', pages: [statusRow('failed', 0, { code: 'error' }),
-    statusRow('captured', 1, { fill: 'not-stored' })], counts: counts(2, { captured: 1, failed: 1 }), plan: NO_PLAN };
+    statusRow('captured', 1, { fill: 'not-stored' })], counts: counts(2, { captured: 1, failed: 1 }), plan: NO_PLAN, review: NO_REVIEW };
   assert.deepEqual(await step(fx, fake), answer);
   assert.equal(existsSync(join(fx.folder, 'progress-0.json')), false);
   assert.deepEqual(entries(fx), [CAPTURED_ID + '.md']);
@@ -1379,7 +1380,7 @@ test('research step uses the first stdin line and prints a marker-free complete 
   assert.equal(result.stderr, '');
   assert.doesNotMatch(result.stdout, new RegExp(MARKER));
   assert.deepEqual(JSON.parse(result.stdout), { status: 'complete',
-    pages: [statusRow('captured', 0, { fill: 'not-stored', quotesChecked: 1 })], counts: counts(1, { captured: 1, quotesChecked: 1 }), plan: NO_PLAN,
+    pages: [statusRow('captured', 0, { fill: 'not-stored', quotesChecked: 1 })], counts: counts(1, { captured: 1, quotesChecked: 1 }), plan: NO_PLAN, review: NO_REVIEW,
   });
 });
 
@@ -1400,7 +1401,7 @@ test('research step gets no network consent from RESEARCH_VAULT_ALLOW_NETWORK', 
   assert.equal(result.status, 0);
   assert.deepEqual(JSON.parse(result.stdout), {
     status: 'complete', pages: [statusRow('captured', 0, { fill: 'not-stored', quotesChecked: 1 })],
-    counts: counts(1, { captured: 1, quotesChecked: 1 }), plan: NO_PLAN,
+    counts: counts(1, { captured: 1, quotesChecked: 1 }), plan: NO_PLAN, review: NO_REVIEW,
   });
   const date = fx.now.toISOString().slice(0, 10);
   assert.equal(readEntry(entryPath(fx, date + '-reference-guide')).body, '# Reference guide\n');
@@ -1471,7 +1472,7 @@ test('research step parses comma-separated give-ups and closes each named slot',
   const fx = fixture(t, { now: new Date(), slots: 2 });
   const result = runCli(fx, fx.tickets.step + '\n', ['--give-up', '1,2']);
   assert.equal(result.status, 0);
-  assert.deepEqual(JSON.parse(result.stdout), { status: 'complete', pages: [], counts: counts(0), plan: NO_PLAN });
+  assert.deepEqual(JSON.parse(result.stdout), { status: 'complete', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
   assert.deepEqual(readJson(fx, 'slot-2.json'), { kind: 'given-up' });
 });
@@ -1482,7 +1483,7 @@ test('research step waiting exits one with the waiting answer and performs no wr
   const result = runCli(fx, fx.tickets.step);
   assert.equal(result.status, 1);
   assert.equal(result.stderr, '');
-  assert.deepEqual(JSON.parse(result.stdout), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN });
+  assert.deepEqual(JSON.parse(result.stdout), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault, true), before);
 });
 

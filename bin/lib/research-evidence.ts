@@ -1,8 +1,12 @@
-import { join } from 'node:path';
-import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
-import { readEntry, TYPE_FOLDER } from './fsutil.ts';
+import { realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { assertInsideVault, assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
+import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { completePlan, isDraftKind } from './research-plan-stage.ts';
+import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
+import { checkedEntry, draftEntries, fileLines } from './research-review.ts';
 import { checkRunTicket, readRunJson, replaceRunJson } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { QUOTE_LINES_MAX, quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
@@ -10,6 +14,11 @@ import type { ResearchPage } from './research-pages.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
+const REVIEW_COUNT_FILE = 'review-evidence-count.json';
+const HANDLE_FILE = 'review-handles.json';
+const HANDLE = /^e([1-9][0-9]*)$/;
+const VAULT_HITS_MAX = 30;
+const TITLE_MAX = 300;
 const CALL_LIMIT = 300; // 300 evidence calls
 const ANSWER_BYTES_MAX = 48000; // 48000 UTF-8 bytes
 const TEXT_LINE_MAX = 2000; // 2000 code points per line
@@ -33,6 +42,12 @@ type EvidenceInput =
   | { view: 'text'; page: number; from: number; lines: number }
   | { view: 'search'; words: string[]; page: number | undefined };
 
+type ReviewInput =
+  | { view: 'draft'; kind?: undefined }
+  | { view: 'draft'; kind: EntryKind; index: number; from: number; lines: number }
+  | { view: 'vault'; words: string[] }
+  | { view: 'entry'; handle: string; from: number; lines: number };
+
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const index = (value: unknown, min: number) => isIntegerInRange(value, min, Number.MAX_SAFE_INTEGER);
 const JSON_STRING_QUOTES = bytes('');
@@ -47,8 +62,30 @@ function clipped(text: string, max: number): string {
   return text;
 }
 
-function readArguments(args: Record<string, unknown>): EvidenceInput | undefined {
-  const { view, page, from, lines, words } = args;
+function validWords(words: unknown): words is string[] {
+  if (!Array.isArray(words) || !isIntegerInRange(words.length, 1, SEARCH_WORDS_MAX)) return false;
+  const terms: unknown[] = Array.from(words);
+  return terms.every(word => typeof word === 'string' && word.isWellFormed() && !SINGLE_LINE_FORBIDDEN.test(word)
+    && isIntegerInRange([...word].length, 1, WORD_LENGTH_MAX));
+}
+
+function readArguments(args: Record<string, unknown>): EvidenceInput | ReviewInput | undefined {
+  const { view, page, from, lines, words, kind, index: ordinal, handle } = args;
+  const lineRange = (from === undefined || index(from, 1)) && (lines === undefined || isIntegerInRange(lines, 1, TEXT_LINES_MAX));
+  if (view === 'draft' && page === undefined && words === undefined && handle === undefined) {
+    if (kind === undefined && ordinal === undefined && from === undefined && lines === undefined) return { view };
+    if (isDraftKind(kind) && index(ordinal, 1) && lineRange) {
+      return { view, kind, index: ordinal, from: from ?? 1, lines: lines ?? TEXT_LINES_DEFAULT };
+    }
+    return;
+  }
+  if (view === 'vault' && page === undefined && kind === undefined && ordinal === undefined && handle === undefined
+      && from === undefined && lines === undefined && validWords(words)) return { view, words };
+  if (view === 'entry' && page === undefined && kind === undefined && ordinal === undefined && words === undefined
+      && typeof handle === 'string' && HANDLE.test(handle) && lineRange) {
+    return { view, handle, from: from ?? 1, lines: lines ?? TEXT_LINES_DEFAULT };
+  }
+  if (kind !== undefined || ordinal !== undefined || handle !== undefined) return;
   if (lines === undefined && words === undefined && (from === undefined || index(from, 0))) {
     if (view === 'list' && page === undefined) return { view, from: from ?? 0 };
     if (view === 'page' && index(page, 0)) return { view, page, from: from ?? 0 };
@@ -58,18 +95,12 @@ function readArguments(args: Record<string, unknown>): EvidenceInput | undefined
     return { view, page, from: from ?? 1, lines: lines ?? TEXT_LINES_DEFAULT };
   }
   if (view === 'search' && from === undefined && lines === undefined && (page === undefined || index(page, 0))
-      && Array.isArray(words) && isIntegerInRange(words.length, 1, SEARCH_WORDS_MAX)) {
-    const terms: unknown[] = Array.from(words);
-    if (terms.every((word): word is string => typeof word === 'string' && word.isWellFormed() && !SINGLE_LINE_FORBIDDEN.test(word)
-        && isIntegerInRange([...word].length, 1, WORD_LENGTH_MAX))) {
-      return { view, page, words: terms };
-    }
-  }
+      && validWords(words)) return { view, page, words };
   return undefined;
 }
 
-function usedCalls(run: string): number {
-  const saved = readRunJson(run, EVIDENCE_COUNT_FILE);
+function usedCalls(run: string, file: string): number {
+  const saved = readRunJson(run, file);
   const used = saved === undefined ? 0 : saved;
   if (!index(used, 0)) throw new Error('invalid research evidence count');
   return used;
@@ -195,10 +226,14 @@ function paginate(from: number, end: number, totalEnd: number, itemAt: (i: numbe
   return JSON.stringify(packet(items, end < totalEnd ? end : undefined));
 }
 
+function searchTerms(words: string[]): RegExp[] {
+  return words.map(word => new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu'));
+}
+
 function search(vault: string, rows: FinalRow[], page: number | undefined, words: string[]): string {
   const hits: Item[] = [];
   const seen = new Set<string>();
-  const terms = words.map(word => new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu'));
+  const terms = searchTerms(words);
   for (const row of page === undefined ? rows : rows.slice(page, page + 1)) {
     if (row.status === 'failed' || seen.has(row.sourceId)) continue;
     seen.add(row.sourceId);
@@ -217,24 +252,152 @@ function search(vault: string, rows: FinalRow[], page: number | undefined, words
   return JSON.stringify({ view: 'search', hits, more: false });
 }
 
+function fileView(text: string, from: number, limit: number, header: Item): string {
+  const lines = fileLines(text);
+  const end = Math.min(from + limit, lines.length + 1);
+  return paginate(from, end, lines.length + 1, line => ({ n: line, text: clipped(lines[line - 1] ?? '', TEXT_LINE_MAX) }),
+    (items, next) => ({ ...header, from, lines: items, total: lines.length, next }));
+}
+
+type HandleEntry = { folder: string; name: string };
+function readHandles(run: string): HandleEntry[] {
+  const saved = readRunJson(run, HANDLE_FILE);
+  if (saved === undefined) return [];
+  if (!Array.isArray(saved)) throw new Error('invalid research entry handles');
+  return Array.from(saved, (item: unknown) => {
+    if (!isRecord(item) || typeof item.folder !== 'string' || !ENTRY_FOLDERS.includes(item.folder)
+        || typeof item.name !== 'string' || !item.name.endsWith('.md') || /[\\/]/.test(item.name)) {
+      throw new Error('invalid research entry handle');
+    }
+    return { folder: item.folder, name: item.name };
+  });
+}
+
+function otherEntry(vault: string, path: string) {
+  try {
+    assertInsideVault(vault, path);
+    if (!statSync(path).isFile()) return;
+    const entry = readEntry(path, { vaultPath: vault, includeRaw: true });
+    if (typeof entry.data.title !== 'string' || typeof entry.data.type !== 'string') return;
+    const canonical = realpathSync.native(path);
+    return { entry, title: entry.data.title, type: entry.data.type, canonical };
+  } catch { return undefined; }
+}
+
+function matchingLine(raw: string, body: string, terms: RegExp[]) {
+  const lines = fileLines(raw);
+  const bodyStart = lines.length - (body === '' ? 0 : fileLines(body).length);
+  const candidates: { n: number; line: string }[] = [];
+  let titleLine = { n: 1, line: lines[0] ?? '' };
+  let inSearchField = false;
+  for (const [i, line] of lines.entries()) {
+    if (i >= bodyStart) candidates.push({ n: i + 1, line });
+    else {
+      const field = /^([A-Za-z_][\w]*):/.exec(line)?.[1];
+      if (field === 'title') titleLine = { n: i + 1, line };
+      if (field !== undefined || line === '---') inSearchField = field === 'title' || field === 'summary';
+      if (inSearchField) candidates.push({ n: i + 1, line });
+    }
+  }
+  return candidates.find(({ line }) => terms.every(term => term.test(line)))
+    ?? candidates.find(({ line }) => terms.some(term => term.test(line)))
+    ?? titleLine;
+}
+
+function vaultSearch(run: string, vault: string, words: string[], excluded: Set<string>): string {
+  const handles = readHandles(run);
+  const priorCount = handles.length;
+  const terms = searchTerms(words);
+  const hits: Item[] = [];
+  const seen = new Set<string>();
+  let more = false;
+  for (const path of walkEntries(vault)) {
+    const read = otherEntry(vault, path);
+    if (!read || seen.has(read.canonical) || excluded.has(read.entry.id) || excluded.has(basename(read.canonical, '.md'))) continue;
+    const { entry: { data, body, raw }, title, type } = read;
+    const searchable = [title, typeof data.summary === 'string' ? data.summary : '', body].join('\n');
+    if (!terms.every(term => term.test(searchable))) continue;
+    const match = matchingLine(raw, body, terms);
+    const folder = basename(dirname(path));
+    const name = basename(path);
+    const known = handles.findIndex(row => row.folder === folder && row.name === name);
+    const handle = 'e' + (known === -1 ? handles.length + 1 : known + 1);
+    const hit = { handle, type, title: clipped(title, TITLE_MAX), n: match.n, text: clipped(match.line, SEARCH_LINE_MAX) };
+    if (hits.length === VAULT_HITS_MAX || bytes({ view: 'vault', hits: [...hits, hit], more: false }) > ANSWER_BYTES_MAX) {
+      more = true;
+      break;
+    }
+    if (known === -1) handles.push({ folder, name });
+    hits.push(hit);
+    seen.add(read.canonical);
+  }
+  if (handles.length > priorCount) replaceRunJson(run, HANDLE_FILE, handles);
+  return JSON.stringify({ view: 'vault', hits, more });
+}
+
+function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: PlanEntry[], rows: FinalRow[]) {
+  const { view } = input;
+  const excluded = new Set([...plan.map(entry => entry.id), ...rows.flatMap(row => row.status === 'failed' ? [] : [row.sourceId])]);
+  if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded) };
+  if (view === 'entry') {
+    const ordinal = Number(HANDLE.exec(input.handle)?.[1]);
+    const handle = readHandles(run)[ordinal - 1];
+    const read = handle && otherEntry(vault, join(vault, handle.folder, handle.name));
+    if (!read || excluded.has(read.entry.id) || excluded.has(basename(read.canonical, '.md'))) return { refusal: 'bad-arguments' };
+    return { text: fileView(read.entry.raw, input.from, input.lines, { view, handle: input.handle }) };
+  }
+  const draft = draftEntries(plan);
+  if (input.kind === undefined) {
+    return { text: paginate(0, draft.length, draft.length, i => {
+      const entry = draft[i];
+      if (!entry) throw new Error('missing research draft entry');
+      const { kind, index } = entry;
+      const checked = checkedEntry(vault, entry);
+      return checked ? { kind, index, title: checked.title, lines: fileLines(checked.text).length } : { kind, index, code: 'changed' };
+    }, (entries, next) => ({ view, entries, next })) };
+  }
+  const entry = draft.find(row => row.kind === input.kind && row.index === input.index);
+  if (!entry) return { refusal: 'bad-arguments' };
+  const checked = checkedEntry(vault, entry);
+  if (!checked) return { refusal: 'changed' };
+  return { text: fileView(checked.text, input.from, input.lines, { view, kind: input.kind, index: input.index }) };
+}
+
 export function readEvidence(ticket: string, args: Record<string, unknown>, options: EvidenceOptions = {}) {
   const input = readArguments(args);
   if (!input) return { refusal: 'bad-arguments' };
   const checked = checkRunTicket(ticket, 'read_evidence', options);
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record, vault } = checked;
+  const reviewing = checked.kind === 'v';
+  const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
+  if (newView && !reviewing) return { refusal: 'bad-arguments' };
+  const entries = reviewing ? completePlan(run)?.entries : [];
+  if (!entries) return { refusal: 'not-ready' };
+  const counter = reviewing ? REVIEW_COUNT_FILE : EVIDENCE_COUNT_FILE;
   const requestedLimit = options.evidenceCallLimit;
   const limit = isIntegerInRange(requestedLimit, 0, CALL_LIMIT) ? requestedLimit : CALL_LIMIT;
-  const used = usedCalls(run);
+  const used = usedCalls(run, counter);
   if (used >= limit) return { refusal: 'call-limit' };
   const finished = readFinishedResearch(run, readResearchSlots(run, record));
   // The evidence refusals include `expired`, `not-ready`, `call-limit`.
   if (!finished?.finishedRows) return { refusal: 'not-ready' };
   const { pages, finishedRows: rows } = finished;
+  if (newView) {
+    const answer = reviewEvidence(run, vault, input, entries, rows);
+    if (answer.refusal === undefined) replaceRunJson(run, counter, used + 1);
+    return answer;
+  }
   if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };
   // Overlapping calls can lose counts. No writer lock or run lease is taken.
-  replaceRunJson(run, EVIDENCE_COUNT_FILE, used + 1);
+  if (!reviewing) replaceRunJson(run, counter, used + 1);
 
+  const answer = oldEvidence(vault, run, input, pages, rows);
+  if (reviewing && answer.refusal === undefined) replaceRunJson(run, counter, used + 1);
+  return answer;
+}
+
+function oldEvidence(vault: string, run: string, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[]) {
   const { view } = input;
   if (view === 'list') {
     return { text: paginate(input.from, pages.length, pages.length, i => {

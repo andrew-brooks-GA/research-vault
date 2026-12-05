@@ -41,7 +41,7 @@ type RemovedSpan = { start: number; end: number; replacement: string };
 type ImageRef = { shipped: boolean; src: string; markup: string; path: string; file: string; ok: boolean; body: Buffer | null };
 type DraftState = { sha256: string; units: UnitHashes; reviewHash: string };
 type RecordedVerdict = Omit<DraftState, 'reviewHash'> & {
-  ts: string; event: 'claims'; file: string; verdict: unknown; reviewer?: string; note?: unknown; manual?: true;
+  ts: string; event: 'claims'; file: string; verdict: unknown; reviewer?: string; note?: unknown; manual?: true; run?: string;
 };
 type GateStatus = { file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true };
 type StagedGate = Pick<GateStatus, 'file' | 'verdict' | 'reviewerChanged'> & { missing?: number; differs?: string[] };
@@ -77,15 +77,21 @@ export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-
 export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
 const SATISFIES = new Set(['PASS', 'MERIT']);
 const REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'claims-reviewer.md');
+const RUN_REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'run-reviewer.md');
 
 // The reviewer is the agent file: its frontmatter pins the model and effort, its body is the
 // procedure. Its hash goes into every row (spec 18 D3); null when the file is not shipped.
-export function reviewerHash(): string | null { return existsSync(REVIEWER_FILE) ? contentHash(readFileSync(REVIEWER_FILE)) : null; }
+const hashReviewer = (file: string) => existsSync(file) ? contentHash(readFileSync(file)) : null;
+export function reviewerHash(): string | null { return hashReviewer(REVIEWER_FILE); }
+export function runReviewerHash(): string | null { return hashReviewer(RUN_REVIEWER_FILE); }
+const reviewers = () => [reviewerHash(), runReviewerHash()];
+const knownReviewer = (value: unknown, hashes: (string | null)[]) => value == null || hashes.some(hash => hash === value);
 
 const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
 // A row counts for a file while its verdict passes and the reviewer that gave it is the one
 // installed; a row written before the reviewer field keeps standing.
-const isPassingRow = (row: LedgerRow, file: string, reviewer: string | null) => row.event === 'claims' && row.file === file && passing(row.verdict) && (row.reviewer == null || row.reviewer === reviewer);
+const isPassingRow = (row: LedgerRow, file: string, hashes: (string | null)[]) =>
+  row.event === 'claims' && row.file === file && passing(row.verdict) && knownReviewer(row.reviewer, hashes);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
@@ -349,6 +355,12 @@ function ledgerRows(repoRoot: string): LedgerRow[] {
     }) : [];
 }
 
+export function hasRecordedPass(repoRoot: string, filePath: string, sha256: string, run: string, reviewer: string): boolean {
+  const file = ledgerKey(repoRoot, filePath);
+  return ledgerRows(repoRoot).some(row =>
+    isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
+}
+
 // Units of the draft's current content that no PASS or MERIT row for this file has covered,
 // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
 export function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
@@ -357,11 +369,11 @@ export function changedUnits(repoRoot: string, filePath: string, opts?: GateOpti
   return pendingUnitNames(repoRoot, filePath, content, units);
 }
 
-function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, units: UnitHashes, reviewer: string | null = reviewerHash()): string[] {
+function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, units: UnitHashes, reviewerHashes = reviewers()): string[] {
   const file = ledgerKey(repoRoot, filePath);
   const covered = new Set<unknown>();
   for (const row of ledgerRows(repoRoot)) {
-    if (!isPassingRow(row, file, reviewer)) continue;
+    if (!isPassingRow(row, file, reviewerHashes)) continue;
     const hashes = row.units;
     // Array values can also cover a hash. A string's enumerable values are single characters.
     if (isRecord(hashes) || Array.isArray(hashes)) {
@@ -386,22 +398,23 @@ function draftStateFor(repoRoot: string, filePath: string, content: Buffer): Dra
 
 // `expect` is the review hash `gate evidence` printed: a mismatch throws (code DRAFT_CHANGED, `actual` the current
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
-export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date()): RecordedVerdict {
+export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date(), runReview?: { run: string; reviewer: string }): RecordedVerdict {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
   const content = readFileSync(resolve(repoRoot, filePath));
   const { sha256, units, reviewHash } = draftStateFor(repoRoot, filePath, content);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
-  const reviewer = reviewerHash();
   if (passing(verdict) && Object.keys(units).some((unit) => !isPlainName(unit))) {
-    const marked = pendingUnitNames(repoRoot, filePath, content, units, reviewer).filter((unit) => !isPlainName(unit));
+    const marked = pendingUnitNames(repoRoot, filePath, content, units).filter((unit) => !isPlainName(unit));
     if (marked.length) {
       throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
     }
   }
   const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
+  const reviewer = runReview?.reviewer ?? reviewerHash();
   if (reviewer) row.reviewer = reviewer;
+  if (runReview) row.run = runReview.run;
   if (note !== undefined) row.note = note;
   if (expect === undefined) row.manual = true;
   const ledger = join(repoRoot, LEDGER_FILENAME);
@@ -417,20 +430,20 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
-  const reviewer = reviewerHash();
-  const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, reviewer) && row.sha256 === sha256);
+  const hashes = reviewers();
+  const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.sha256 === sha256);
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
-  const hashes = hit?.units;
-  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') || (unitId === 'step' && isRecord(hashes) && hashes.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  const hitUnits = hit?.units;
+  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') || (unitId === 'step' && isRecord(hitUnits) && hitUnits.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
   if (pending.length) {
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
-    const reviewerChanged = rows.some((row: LedgerRow) => row.event === 'claims' && row.file === file && passing(row.verdict) && row.reviewer != null && row.reviewer !== reviewer);
+    const reviewerChanged = rows.some((row: LedgerRow) => row.event === 'claims' && row.file === file && passing(row.verdict) && !knownReviewer(row.reviewer, hashes));
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }) };
   }
-  const last = rows.findLast((row: LedgerRow) => isPassingRow(row, file, reviewer) && row.units);
+  const last = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.units);
   return { file, sha256, verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [] };
 }
 

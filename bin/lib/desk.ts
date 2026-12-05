@@ -17,9 +17,10 @@ const TICKET_PROPERTIES = { ticket: { type: 'string' } };
 const TOOL_SCHEMAS = {
   hand_in: { properties: { ...TICKET_PROPERTIES, result: { type: 'object' } }, required: ['ticket', 'result'] },
   read_evidence: {
-    properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search'] },
+    properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
-      words: { type: 'array', items: { type: 'string' } } },
+      words: { type: 'array', items: { type: 'string' } },
+      kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' } },
     required: ['ticket', 'view'],
   },
   run_step: {
@@ -70,6 +71,10 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   if (ticket.judge) {
     const { handInProposal } = await import('./research-proposal.ts');
     return handInAnswer(handInProposal(ticket, args.result));
+  }
+  if (ticket.kind === 'v') {
+    const { handInVerdict } = await import('./research-review.ts');
+    return handInAnswer(handInVerdict(ticket, args.result));
   }
   const checked = checkResult(args.result);
   if (checked.reason !== undefined) return refused(checked.reason);

@@ -14,7 +14,7 @@ const RUN_RECORD = 'run.json';
 // The step ticket refusals include `wrong-tool`, `cancelled`, `expired` and `bad-arguments`.
 const RUN_CANCELLED = 'cancelled'; // research cancel writes an empty `cancelled` marker.
 const RUN_KEY = /^run-[a-z0-9]{12}$/;
-const TICKET = /^(run-[a-z0-9]{12})\.(s|j|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
+const TICKET = /^(run-[a-z0-9]{12})\.(s|j|v|r([1-8]))\.[A-Za-z0-9_-]{43}$/;
 const HASH = /^[a-fA-F0-9]{64}$/;
 const SCHEMA_VERSION = 1;
 const RUN_KEY_BYTES = 6;
@@ -23,7 +23,7 @@ const QUESTION_LENGTH_MAX = 2000;
 export const SLOTS_MAX = 8; // At most 8 reader slots.
 const PAGES_MAX = 8;
 const CLAIMS_MAX = 8;
-const RESULT_BYTES_MAX = 262144;
+export const RESULT_BYTES_MAX = 262144;
 const RUN_MINUTES = 360;
 const MS_PER_MINUTE = 60_000;
 export const PRIVATE_MODE = 0o600;
@@ -53,7 +53,7 @@ type RunChoices = { question: string; slots: number; storeText: boolean; liveChe
 type TicketHash = { ticketSha256: string };
 type RunRecord = Omit<RunChoices, 'slots'> & {
   schemaVersion: typeof SCHEMA_VERSION; vault: string; created: string; expires: string;
-  slots: TicketHash[]; step: TicketHash; judge: TicketHash;
+  slots: TicketHash[]; step: TicketHash; judge: TicketHash; reviewer: TicketHash;
 };
 export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
 type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
@@ -160,14 +160,14 @@ function readRunFile(vault: string, run: string): RunRecord {
   const { path } = runFile(run, RUN_RECORD);
   const data = parseJson(readFileSync(path, 'utf8'));
   if (!isRecord(data) || !hasKeys(data, 'schemaVersion', 'vault', 'created', 'expires', 'question',
-    'storeText', 'liveCheck', 'slots', 'step', 'judge')) throw new Error('invalid research run');
-  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge } = data;
+    'storeText', 'liveCheck', 'slots', 'step', 'judge', 'reviewer')) throw new Error('invalid research run');
+  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer } = data;
   if (schemaVersion !== SCHEMA_VERSION || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
       || Date.parse(expires) - Date.parse(created) !== RUN_MINUTES * MS_PER_MINUTE
       || !isQuestion(question) || typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean'
       || !Array.isArray(slots) || !isIntegerInRange(slots.length, 1, SLOTS_MAX)
-      || !slots.every(isTicketHash) || !isTicketHash(step) || !isTicketHash(judge)) throw new Error('invalid research run');
-  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step, judge };
+      || !slots.every(isTicketHash) || !isTicketHash(step) || !isTicketHash(judge) || !isTicketHash(reviewer)) throw new Error('invalid research run');
+  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer };
 }
 
 export function readRun(vault: string, runKey: string): RunRecord {
@@ -190,11 +190,11 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   const created = now.toISOString();
   const expires = new Date(now.getTime() + RUN_MINUTES * MS_PER_MINUTE).toISOString();
   const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
-  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j') };
+  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j'), reviewer: issue('v') };
   const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
   const record: RunRecord = {
     schemaVersion: SCHEMA_VERSION, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
-    slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge),
+    slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge), reviewer: hash(tickets.reviewer),
   };
   const tasks = dirname(run);
   let madeTasks = false;
@@ -258,17 +258,18 @@ export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'r
     record = readRunFile(vault, run);
   } catch (error) {
     // Evidence and judge hand-ins treat incomplete run JSON as a missing record.
-    const hideIncompleteRun = run !== undefined && (tool === 'read_evidence' || (tool === 'hand_in' && kind === 'j'));
+    const hideIncompleteRun = run !== undefined && (tool === 'read_evidence' || (tool === 'hand_in' && (kind === 'j' || kind === 'v')));
     if (error instanceof SyntaxError && !hideIncompleteRun) throw error;
     return { reason: 'bad-ticket' };
   }
   let issued = record.slots[slot - 1];
   if (kind === 's') issued = record.step;
   if (kind === 'j') issued = record.judge;
+  if (kind === 'v') issued = record.reviewer;
   if (!issued || !timingSafeEqual(Buffer.from(sha256Hex(ticket), 'hex'), Buffer.from(issued.ticketSha256, 'hex'))) {
     return { reason: 'bad-ticket' };
   }
-  if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && kind !== 'j')
+  if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && kind !== 'j' && kind !== 'v')
       || (tool === 'hand_in' && kind === 's')) return { reason: 'wrong-tool' };
   // A cancel cannot stop a hand_in that passed its check before the marker was made.
   if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };

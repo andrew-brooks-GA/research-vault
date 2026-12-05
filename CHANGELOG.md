@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Added (R.4):** Completed research plans retain entry fingerprints. An evidence-only run reviewer uses a separate ticket to inspect the draft, including reused entries, search the wider vault and hand in a structured verdict. The step records a passing synthesis in the claims ledger with its run key and reports a missing reviewer as `reviewer-missing`.
+- **Added (R.4):** `research report` prints the run's progress, entry IDs including reused entries, and bounded text from the synthesis and its contributing notes, marking shortened synthesis text.
+
 - **Added (R.1):** the Desk ticket server, three Claude Code agents that start without the project's instruction files, and a pre-web bypass for the page-reader agent.
 - **Added (R.2):** `research start` creates a six-hour run and issues tickets for its readers and step. If writing the record fails, the command attempts to remove the new run folder. `research cancel` marks the run cancelled.
 - **Added (R.2):** Page readers can hand in pages and claims to their assigned slots. Repeating the same hand-in with a valid ticket leaves the run files unchanged.

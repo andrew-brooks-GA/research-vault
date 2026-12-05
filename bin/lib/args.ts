@@ -107,7 +107,7 @@ export function parseArgs(argv: readonly string[], at: number = commandAt(argv))
     } else out[token.name] = token.name === 'needle' ? [...(out.needle ?? []), back(token.value)] : back(token.value);
   }
   if (err && !wantsHelp(out)) {
-    if (cmd === 'research' && out._[1] === 'step') throw new Error('refused: bad-arguments', { cause: 'research-step' });
+    if (cmd === 'research' && (out._[1] === 'step' || out._[1] === 'report')) throw new Error('refused: bad-arguments', { cause: 'research-step' });
     throw new Error(err);
   }
   return out;

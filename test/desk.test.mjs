@@ -117,9 +117,10 @@ test('tools/list exposes exactly the three desk tools and their argument schemas
   assert.deepEqual(await handleDeskMessage(request('tools/list')), response(1, { tools: [
     { name: 'hand_in', inputSchema: { ...schema, required: ['ticket', 'result'], properties: { ticket, result: { type: 'object' } } } },
     { name: 'read_evidence', inputSchema: { ...schema, required: ['ticket', 'view'], properties: {
-      ticket, view: { type: 'string', enum: ['list', 'page', 'text', 'search'] },
+      ticket, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
       words: { type: 'array', items: { type: 'string' } },
+      kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' },
     } } },
     { name: 'run_step', inputSchema: { ...schema, properties: { ticket, giveUp: {
       type: 'array', minItems: 0, maxItems: 8, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 8 },
@@ -853,14 +854,15 @@ test('hand_in refuses a slot file link and leaves its outside target and run fil
 const AGENT_TOOLS = [
   ['agents/page-reader.md', 'WebSearch, WebFetch, mcp__plugin_research-vault_desk__hand_in'],
   ['agents/claim-judge.md', 'mcp__plugin_research-vault_desk__read_evidence, mcp__plugin_research-vault_desk__hand_in'],
+  ['agents/run-reviewer.md', 'mcp__plugin_research-vault_desk__read_evidence, mcp__plugin_research-vault_desk__hand_in'],
   ['agents/run-clerk.md', 'mcp__plugin_research-vault_desk__run_step'],
 ];
 
 // Guard the exact tool lists that the host enforces for these agents.
 for (const [file, tools] of AGENT_TOOLS) {
-  test(`${file} declares exactly its assigned tools`, () => {
-    const lines = readFileSync(join(REPO_ROOT, file), 'utf8').split('\n');
-    assert.deepEqual(lines.filter(line => line.startsWith('tools:')), [`tools: ${tools}`]);
+  test(`${file} declares exactly its assigned tools in frontmatter`, () => {
+    const frontmatter = readFileSync(join(REPO_ROOT, file), 'utf8').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
+    assert.deepEqual(frontmatter?.split('\n').filter(line => line.startsWith('tools:')), [`tools: ${tools}`]);
   });
 }
 

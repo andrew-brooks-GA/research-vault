@@ -106,7 +106,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
   assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge }, expires });
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
@@ -117,9 +117,9 @@ test('research start prints one ticket object and writes the exact hash-only six
     schemaVersion: 1, vault: realVault, created: new Date(created).toISOString(), expires,
     question: 'Why?', storeText: true, liveCheck: false,
     slots: tickets.readers.map(ticket => ({ ticketSha256: sha(ticket) })), step: { ticketSha256: sha(tickets.step) },
-    judge: { ticketSha256: sha(tickets.judge) },
+    judge: { ticketSha256: sha(tickets.judge) }, reviewer: { ticketSha256: sha(tickets.reviewer) },
   });
-  for (const ticket of [...tickets.readers, tickets.step, tickets.judge]) assert.ok(!raw.includes(ticket));
+  for (const ticket of [...tickets.readers, tickets.step, tickets.judge, tickets.reviewer]) assert.ok(!raw.includes(ticket));
   assert.equal(existsSync(fx.vault), false);
   assert.deepEqual(readdirSync(realVault, { recursive: true }).sort(), [
     '.research-tasks', join('.research-tasks', runKey), join('.research-tasks', runKey, 'run.json'),

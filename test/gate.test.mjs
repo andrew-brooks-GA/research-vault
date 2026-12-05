@@ -611,6 +611,18 @@ test('a Markdown draft is one unit per heading section, and an edit reopens only
   assert.equal(gateStatus(root, file).verdict, 'MERIT');
 });
 
+test('a run reviewer row keeps the unchanged unit covered after a Markdown edit', t => {
+  const root = tmpVault('rv-gate-run-unit-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'draft.md');
+  const text = '# Stable\n\nStill the same.\n\n## Edited\n\nOriginal.\n';
+  writeFileSync(file, text);
+  const digest = createHash('sha256').update(readFileSync(join(REPO_ROOT, 'agents/run-reviewer.md'))).digest('hex');
+  recordVerdict(root, file, 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
+  writeFileSync(file, text.replace('Original.', 'Revised.'));
+  assert.deepEqual(changedUnits(root, file), ['sec:edited']);
+});
+
 test('a Markdown table row is its own unit keyed by its first cell, and gate evidence --changed after a one-row edit lists that row only', () => {
   const vault = fixtureVault();
   const root = boundRepo(vault);
