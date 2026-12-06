@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (B.1):** Docker lab scripts reset inherited Bash options, report a start lock during stop, and explain how to change the image choice. Baseline Docker tests require a local `alpine:3`, which Linux CI supplies.
+- **Added (B.1):** research-teach ships reference Docker lab scripts that print and check the lab plan, use local images by default with a learner override, start limited containers with shares mounted read-only with bind-recursive=disabled, refuse shared folders on non-local Docker contexts, lock concurrent starts, and stop the lab’s containers after a failed or interrupted start. The start script rejects secret values embedded in lab settings and checks the ownership label of each named volume before mounting it. The stop script removes the lab’s containers, networks and volumes and reports retained images by ID and size, using a marked image record when no containers remain. Both scripts disable Bash tracing and verbose mode and print removal commands for labs started from other folders. Integration tests use the real Docker daemon.
 - **Internal:** the fixture of the research step's tests resolves its temporary folder and the test tripwire of the pre-web hook watches a root under both of its names, so these tests also hold where the temporary folder is reached through a link, as on macOS. No shipped code changes.
 
 ## [0.16.0] - 2026-12-05

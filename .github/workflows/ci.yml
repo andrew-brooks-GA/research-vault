@@ -26,6 +26,10 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
         working-directory: tooling
+      # The baseline Docker tests run only when alpine:3 is present.
+      # They never pull it themselves.
+      - run: docker pull alpine:3
+        if: runner.os == 'Linux'
       - run: npm test
       # Report once on Linux; both systems already run the suite without coverage.
       - run: npm run coverage
