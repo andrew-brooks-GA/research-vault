@@ -27,9 +27,9 @@
 
 ## Constraints
 - Draft: {the profile entry id; only while awaiting the learner's confirmation}
-- Depth: {one of the three answers in SKILL.md section 2, item 3; when set}
+- Depth: {one of the two values in SKILL.md section 2, item 3, which also says how to read older values; when set}
 - {Time, budget, prior commitments, learning preferences, anything that bounds the approach}
-- Task environment: {kind on this machine, a cluster I can reset; written only when the depth answer was "do it unaided" and the learner named one}
+- Task environment: {kind on this machine, a cluster I can reset; written only when item 3 of the interview in SKILL.md asks the task question and the learner names one}
 - Hints: {always or on request}
 - Path reviews: {yes or no}
 - Reminders: {none or every <N> days}
@@ -55,11 +55,11 @@ A profile is a draft mission with `## Why`, `## Success looks like` and `## Out 
 
 Keep it as a vault snippet with the topic `teach-profile`, the mission in a fenced block and an optional path in a second fenced block. Write the blocks to a file, with one line of prose above them if wanted, both fenced as `md`. Run `capture --type snippet --language markdown --title "Profile: <subject>" --topics teach-profile --domain <a domain from the vault's taxonomy.json> --summary <one sentence> --body-file <file>`. With no `--domain`, one trial's entry got `software-engineering`. Before capture, write the mission block to `MISSION.md` and the path block, if present, to `PATH.md` in an empty folder and run `teach lint <folder>`. Capture when it prints `lint: clean`. Give that topic to profiles and to no other entry, and give a profile no topic of its subject. In one probe, `search --topic teach-profile` then listed the profile and no other entry, and `search --topic <the subject's topic>` did not list it; `search --text` on a word of its title did. Name the subject in the profile's title. To replace a profile with a newer one, capture the newer one and run `verify --id <old> --method human-spot-check --result outdated --superseded-by <new>`. In one probe, on a profile kept as a snippet, `search` then listed the newer one and not the older.
 
-When a workspace starts from a profile, write `- Draft: <entry id>` under `## Constraints`; remove it when the learner confirms. A profile may set `- Depth: <value>` there. Its three values are defined in `SKILL.md` section 2, item 3.
+When a workspace starts from a profile, write `- Draft: <entry id>` under `## Constraints`; remove it when the learner confirms. A profile may set `- Depth: <value>` there using one of the values in `SKILL.md` section 2, item 3.
 
 | Option | Where it is written | When not set, ask the learner |
 |---|---|---|
-| Depth | `Depth:` under `## Constraints` | Item 3 of the interview in `SKILL.md` |
+| Depth | `Depth:` under `## Constraints` | Item 3 of the interview in `SKILL.md` proposes a starting point and asks whether it suits the learner |
 | Session length and how the learner learns best | Free bullets under `## Constraints` | Item 6: session length and how they learn best |
 | Hints | `Hints:` under `## Constraints`, in the form above | Whether to show a hint straight away when a check fails |
 | Path reviews | `Path reviews:` under `## Constraints`, in the form above | Whether to plan reviews into the path |
