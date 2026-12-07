@@ -457,21 +457,33 @@ export function fixRecordFrontmatters(workspaceDir: string, files: readonly stri
   return fixes.length;
 }
 
-function missionCriteria(workspaceDir: string) {
+function* missionBullets(workspaceDir: string, heading: RegExp): Generator<{ text: string; lineNumber: number }> {
   const missionFile = join(workspaceDir, 'MISSION.md');
-  if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return [];
-  const out = [];
+  if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return;
   let inSection = false;
-  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
-    if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+success looks like\b/i.test(line); continue; }
-    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
-    if (match) {
-      const [, criterion] = match;
-      if (criterion === undefined) throw new Error('missionCriteria: expected a criterion capture');
-      out.push(criterion);
-    }
+  for (const [lineIndex, line] of readFileSync(missionFile, 'utf8').split(/\r?\n/).entries()) {
+    if (/^#{1,6}\s/.test(line)) { inSection = heading.test(line); continue; }
+    const text = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line)?.[1];
+    if (text) yield { text, lineNumber: lineIndex + 1 };
   }
-  return out;
+}
+
+function missionCriteria(workspaceDir: string) {
+  return Array.from(missionBullets(workspaceDir, /^#{1,6}\s+success looks like\b/i), ({ text }) => text);
+}
+
+const CONSTRAINTS_HEADING = /^#{1,6}\s+constraints\b/i;
+
+function valueAfterLabel(text: string, label: string): string | undefined {
+  return text.startsWith(label) ? text.slice(label.length).trim() : undefined;
+}
+
+export function isReadingCourse(workspaceDir: string): boolean {
+  for (const { text } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
+    const value = valueAfterLabel(text, 'Depth:');
+    if (value !== undefined) return value === 'reading';
+  }
+  return false;
 }
 
 // Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
@@ -486,26 +498,22 @@ const PREFS: Preference[] = [
 ];
 
 export function missionPrefs(workspaceDir: string): MissionPrefs {
-  const missionFile = join(workspaceDir, 'MISSION.md');
   const seen = new Set<PreferenceName>();
   const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
   const invalid: string[] = [];
-  let inSection = false;
-  (isInside(workspaceDir, missionFile) && existsSync(missionFile) ? readFileSync(missionFile, 'utf8').split(/\r?\n/) : []).forEach((line, lineIndex) => {
-    if (/^#{1,6}\s/.test(line)) { inSection = /^#{1,6}\s+constraints\b/i.test(line); return; }
-    const text = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line)?.[1];
-    if (!text) return;
+  for (const { text, lineNumber } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
     const colon = text.indexOf(':');
     const key = (colon === -1 ? text : text.slice(0, colon)).trim().toLowerCase();
     const pref = PREFS.find(([name]) => key === name);
-    if (!pref) return;
+    if (!pref) continue;
     const [name, label, read, forms] = pref;
-    const value = text.startsWith(`${label}:`) ? read(text.slice(label.length + 1).trim()) : undefined;
-    if (seen.has(name)) invalid.push(`line ${lineIndex + 1}: a second ${label}: bullet is not read`);
-    else if (value === undefined) invalid.push(`line ${lineIndex + 1}: ${show(text)} is not ${forms}`);
+    const choice = valueAfterLabel(text, `${label}:`);
+    const value = choice === undefined ? undefined : read(choice);
+    if (seen.has(name)) invalid.push(`line ${lineNumber}: a second ${label}: bullet is not read`);
+    else if (value === undefined) invalid.push(`line ${lineNumber}: ${show(text)} is not ${forms}`);
     else got[name] = value;
     seen.add(name);
-  });
+  }
   const { hints, 'path reviews': pathReviews, reminders } = got;
   return {
     hints: typeof hints === 'string' ? hints : 'always',

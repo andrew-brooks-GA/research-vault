@@ -11,7 +11,7 @@ import { traverse } from './graph.ts';
 import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget } from './serve-file.ts';
-import { validateEntry, missionPrefs } from './teach.ts';
+import { validateEntry, missionPrefs, isReadingCourse } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { readLabs, labPin, lessonLab, LAB_MANIFEST, SHEBANG_BYTES } from './labs.ts';
 import { sha256Hex } from './hash.ts';
@@ -116,6 +116,7 @@ const UNSHAPED = {
   review: [...FRAME, 'quiz'],
   reference: ['note', 'sources'],
 };
+const ASKING_BLOCKS = new Set(['quiz', 'predict', 'connect', 'complete', 'step']);
 const WITHHELD = /<mark\b[^>]*\baria-label\s*=\s*(["'])withheld\1[^>]*>[\s\S]*?<\/mark>/i;
 
 const textOf = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -629,7 +630,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (shape && !shaped) add('LESSON_SHAPE_UNKNOWN', `data-shape ${shape} is not one of ${Object.keys(SHAPES).join(', ')}`);
   const middle = shaped ? SHAPES[shape] : undefined;
   if (shaped && middle === undefined) throw new Error('lintLesson: expected blocks for an own shape');
-  const required = middle ? [...FRAME, ...middle] : shape ? FRAME : UNSHAPED[cls];
+  const shapeRequired = middle ? [...FRAME, ...middle] : shape ? FRAME : UNSHAPED[cls];
+  const required = cls !== 'reference' && isReadingCourse(ws) ? shapeRequired.filter((name) => !ASKING_BLOCKS.has(name)) : shapeRequired;
   for (const blockName of required) if (!blocks.has(blockName)) add('LESSON_SHAPE_BLOCK_MISSING', `missing block: ${blockName}${shape ? ` (shape ${shape})` : ''}`);
   const teaches = teachesList(raw);
   if (shaped && (shape === 'tool') !== (teaches.length > 0)) add('LESSON_SHAPE_MISMATCH', shape === 'tool' ? 'shape tool needs data-teaches naming the tool it teaches' : `shape ${shape} carries data-teaches; only a tool lesson does`);

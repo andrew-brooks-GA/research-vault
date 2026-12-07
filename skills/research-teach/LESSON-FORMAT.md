@@ -34,7 +34,7 @@ Each block is an element with a unique `data-block="<name>"`, normally a `<secti
 | `followup` | follow up | lesson, review | Exactly the sentence `You can ask follow-up questions in the terminal.`, after one sentence stating the win now held |
 | `note` | reference | reference | The rendered vault note body, with `data-cite` on the block element |
 
-A lesson with no `data-shape` needs `mission`, `model`, `fact`, `example`, `quiz`, `step`, `sources` and `followup`. A missing required block is `LESSON_SHAPE_BLOCK_MISSING`; a repeated name is `LESSON_BLOCK_REPEATED`.
+A lesson with no `data-shape` needs `mission`, `model`, `fact`, `example`, `quiz`, `step`, `sources` and `followup`. A missing required block is `LESSON_SHAPE_BLOCK_MISSING`; a repeated name is `LESSON_BLOCK_REPEATED`. In a reading course (`SKILL.md` section 2, item 3), `quiz`, `predict`, `connect`, `complete` and `step` are not required, and a new lesson leaves them out, whatever the tables and rules of this file ask for those blocks, and has no activity sentence in its `mission` block.
 
 In `step`, state the command exactly as the experiment's Result quotes it, so the claims gate can match it. A checked task's `./check N` line is the one exception (Checked task). When the step names the probe's path, keep that path in the captured snippet.
 

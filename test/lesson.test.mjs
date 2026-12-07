@@ -172,6 +172,49 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
   assert.deepEqual(run('lessons/0003-review-good.html', (h) => h.replace('<body ', '<body data-shape="tool" ')), []);
 });
 
+function readingFixture(t) {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth: reading\n');
+  return dir;
+}
+
+test('lintWorkspace accepts a reading concept lesson without asking blocks', (t) => {
+  const dir = readingFixture(t);
+  const file = 'lessons/0001-good.html';
+  const path = join(dir, file);
+  const html = readFileSync(path, 'utf8').replace('<body ', '<body data-shape="concept" ')
+    .replace(/<section data-block="(?:quiz|step)"[\s\S]*?<\/section>/g, '');
+  writeFileSync(path, html);
+  const missing = lintWorkspace(dir, ctxFor(dir))
+    .filter((f) => f.file === file && f.code === 'LESSON_SHAPE_BLOCK_MISSING');
+  assert.deepEqual(missing.map((f) => f.message), []);
+});
+
+test('lintLesson still requires a model block in a reading concept lesson', (t) => {
+  const dir = readingFixture(t);
+  const file = 'lessons/0001-good.html';
+  const path = join(dir, file);
+  const html = readFileSync(path, 'utf8').replace('<body ', '<body data-shape="concept" ')
+    .replace(/<section data-block="model"[\s\S]*?<\/section>/, '');
+  writeFileSync(path, html);
+  const missing = lintFile(dir, file).filter((f) => f.code === 'LESSON_SHAPE_BLOCK_MISSING');
+  assert.ok(missing.some((f) => f.message === 'missing block: model (shape concept)'), 'expected a missing model block finding');
+});
+
+test('lintLesson still reports a two-item quiz in a reading course', (t) => {
+  const dir = readingFixture(t);
+  const file = 'lessons/0002-bad.html';
+  const findings = lintFile(dir, file).filter((f) => f.code === 'QUIZ_TOO_FEW');
+  assert.deepEqual(findings.map((f) => f.message), ['quiz has 2 item(s), need at least 3']);
+});
+
+test('lintWorkspace accepts Depth: reading without a mission preference finding', (t) => {
+  const dir = readingFixture(t);
+  const findings = lintWorkspace(dir, ctxFor(dir)).filter((f) => f.code === 'MISSION_PREF_INVALID');
+  assert.deepEqual(findings.map((f) => f.message), []);
+});
+
 test('malformed quiz JSON is QUIZ_JSON_INVALID, not a throw', () => {
   const dir = copyFixture();
   const path = join(dir, 'lessons', '0001-good.html');

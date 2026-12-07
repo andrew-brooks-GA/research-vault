@@ -16,7 +16,7 @@ import { readBrand, withBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp } from './escape.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
-import { workspaceKey } from './teach.ts';
+import { isReadingCourse, workspaceKey } from './teach.ts';
 import { WORKSPACE_TEXT_MAX, readLessonIndex, linkable, FENCE_RE, readmeText, withDividers, dividerHtml, indexHtml } from './teach-pages.ts';
 import type { Brand, DividedIndex, Labs, LessonIndex } from './teach-pages.ts';
 
@@ -34,11 +34,12 @@ type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | n
 // served page (serveFile, indexHtml) passed through exportPage; everything is built in memory and checked before
 // the command writes a byte.
 const PLUGIN_ASSETS = fileURLToPath(new URL('../../skills/research-teach/assets/', import.meta.url));
+const LESSON_ORDER = 'Open the lessons below in order.';
 // D7: what an exported page says in place of FOLLOWUP and CONNECT_LEAD, and the README's How to take it body.
 export const EXPORT_TEXT: { followup: string; connect: string; howToTake: string } = {
   followup: 'You can ask your instructor follow-up questions.',
   connect: 'Write your answer down, or send it to your instructor, in a few sentences:',
-  howToTake: 'Open the lessons below in order. Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.',
+  howToTake: `${LESSON_ORDER} Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.`,
 };
 export const MENTION_RE: RegExp = /\bin (?:the|your) terminal\b|\bteach serve\b|\bClaude Code\b/i;
 
@@ -105,7 +106,7 @@ function sourcesHtml(ids: readonly string[], byId: ReadonlyMap<string, SourceEnt
 }
 
 // D7: the body of the README's "## How to take it" section (to the next # or ## heading outside a fence) replaced.
-function exportReadme(text: string) {
+function exportReadme(text: string, howToTake: string) {
   const lines = text.split(/\r?\n/);
   let start = -1, end = lines.length, fence = false;
   for (let i = 0, line; (line = lines[i]) !== undefined; i++) {
@@ -114,7 +115,7 @@ function exportReadme(text: string) {
     if (start !== -1) { end = i; break; }
     if (/^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.toLowerCase() === README_SECTIONS[README_HOW_TO_TAKE_INDEX].toLowerCase()) start = i;
   }
-  return start === -1 ? text : [...lines.slice(0, start + 1), '', EXPORT_TEXT.howToTake, '', ...lines.slice(end)].join('\n');
+  return start === -1 ? text : [...lines.slice(0, start + 1), '', howToTake, '', ...lines.slice(end)].join('\n');
 }
 
 // Only descend into contained directories. A nested link is listed for serveFile to check as a file.
@@ -222,7 +223,8 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     if (body === undefined) refused.push(pagePath);
     else files.set(pagePath, exportPage(withCastText(ws, pagePath, body.toString('utf8')), pagePath, ctx));
   }
-  files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme: readme === null ? null : exportReadme(readme) }), 'index.html', ctx));
+  if (readme !== null) readme = exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
+  files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
   // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
   for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
   files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));

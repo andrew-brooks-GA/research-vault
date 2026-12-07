@@ -10,7 +10,7 @@ import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import {
   ATTEMPT_ID_RE, LESSON_ID_RE, RECORD_ID_RE, STORED_DERIVED,
   validateEntry, nextRecordId, attemptId, writeRecord, supersedeRecord, readQuiz,
-  writeAttempt, teachIndex, fixRecordFrontmatter, missionPrefs, taskSummary,
+  writeAttempt, teachIndex, fixRecordFrontmatter, missionPrefs, isReadingCourse, taskSummary,
   progress,
 } from '../bin/lib/teach.ts';
 import { footnoteCitations } from '../bin/lib/teach.ts';
@@ -376,6 +376,41 @@ test('missionPrefs reads the Hints, Path reviews and Reminders bullets (issue 79
   assert.equal(tooMany.reminders, null);
   const elsewhere = prefsOf('', '\n## Out of scope\n- Hints: on request\n- Reminders: every 7 days\n');
   assert.deepEqual(elsewhere, { hints: 'always', pathReviews: false, reminders: null, unset: ['hints', 'path reviews', 'reminders'], invalid: [] });
+});
+
+test('isReadingCourse recognizes Depth: reading under Constraints', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth:    reading\n');
+  assert.equal(isReadingCourse(dir), true);
+});
+
+test('isReadingCourse recognizes Depth: reading under a level-three Constraints heading', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '### Constraints\n- Depth: reading\n');
+  assert.equal(isReadingCourse(dir), true);
+});
+
+test('isReadingCourse returns false for Depth: quizzes under Constraints', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth: quizzes\n');
+  assert.equal(isReadingCourse(dir), false);
+});
+
+test('isReadingCourse returns false when the mission has no Depth bullet', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Hints: always\n');
+  assert.equal(isReadingCourse(dir), false);
+});
+
+test('isReadingCourse ignores Depth: reading outside Constraints', (t) => {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Hints: always\n## Out of scope\n- Depth: reading\n');
+  assert.equal(isReadingCourse(dir), false);
 });
 
 test('teachIndex: a record 30 days old with no attempt is review-due only with reminders of 30 days or fewer (issue 79 D2)', () => {

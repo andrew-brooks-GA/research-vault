@@ -27,7 +27,7 @@
 
 ## Constraints
 - Draft: {the profile entry id; only while awaiting the learner's confirmation}
-- Depth: {one of the two values in SKILL.md section 2, item 3, which also says how to read older values; when set}
+- Depth: {one of the three values in SKILL.md section 2, item 3, which also says how to read older values; when set}
 - {Time, budget, prior commitments, learning preferences, anything that bounds the approach}
 - Task environment: {kind on this machine, a cluster I can reset; written only when item 3 of the interview in SKILL.md asks the task question and the learner names one}
 - Hints: {always or on request}
@@ -59,7 +59,7 @@ When a workspace starts from a profile, write `- Draft: <entry id>` under `## Co
 
 | Option | Where it is written | When not set, ask the learner |
 |---|---|---|
-| Depth | `Depth:` under `## Constraints` | Item 3 of the interview in `SKILL.md` proposes a starting point and asks whether it suits the learner |
+| Depth | `Depth:` under `## Constraints` | Item 3 of the interview in `SKILL.md` asks which of the three kinds the learner wants, with one suggested; a value that a profile set is the suggestion |
 | Session length and how the learner learns best | Free bullets under `## Constraints` | Item 6: session length and how they learn best |
 | Hints | `Hints:` under `## Constraints`, in the form above | Whether to show a hint straight away when a check fails |
 | Path reviews | `Path reviews:` under `## Constraints`, in the form above | Whether to plan reviews into the path |

@@ -427,6 +427,17 @@ test('no exported page sends the learner to the terminal, teach serve or Claude 
   assert.ok(!existsSync(out2));
 });
 
+test('a reading course export gives only the lesson order under How to take it', (t) => {
+  const { repo, ws, vault } = exportRepo({ edit(dir) {
+    writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth: reading\n');
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const result = exportWorkspace(ws, { vaultPath: vault, entries: buildManifest(vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const section = result.files.get('index.html').match(/<h2>How to take it<\/h2>\n([\s\S]*?)\n<h2>/);
+  assert.equal(section?.[1], '<p>Open the lessons below in order.</p>');
+});
+
 test('every cited vault entry is on sources.html with a source line; an unknown cited id refuses the export (spec 48 test 4)', () => {
   const { ws } = exportRepo();
   const out = outDir();
