@@ -13,7 +13,7 @@ import { escapeRegExp } from './escape.ts';
 import { imageTarget } from './serve-file.ts';
 import { validateEntry, missionPrefs, isReadingCourse } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
-import { readLabs, labPin, lessonLab, LAB_MANIFEST, SHEBANG_BYTES } from './labs.ts';
+import { checkPinnedScript, labScripts, readLabs, labPin, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
@@ -568,15 +568,14 @@ function lintLabManifest(ws: string): Finding[] {
   }
   const seen = new Set<string>();
   for (const lab of Object.values(labs)) {
-    for (const scriptPin of [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : [])]) {
+    for (const scriptPin of labScripts(lab)) {
       if (seen.has(`${scriptPin.script}\0${scriptPin.sha256}`)) continue;
       seen.add(`${scriptPin.script}\0${scriptPin.sha256}`);
-      let bytes;
-      try { bytes = readFileSync(join(ws, scriptPin.script)); } catch { add('LAB_HASH_MISMATCH', `${scriptPin.script} cannot be read`); continue; }
+      const script = checkPinnedScript(ws, scriptPin);
+      if (script === null) { add('LAB_HASH_MISMATCH', `${scriptPin.script} cannot be read`); continue; }
       if (!(statSync(join(ws, scriptPin.script)).mode & OWNER_EXECUTE)) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} has no owner executable bit`);
-      if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} does not start with #!`);
-      const actual = sha256Hex(bytes);
-      if (actual !== scriptPin.sha256) add('LAB_HASH_MISMATCH', `${scriptPin.script} changed: read the change, then copy sha256 ${actual} into labs.json`);
+      if (!script.hasShebang) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} does not start with #!`);
+      if (!script.matchesPin) add('LAB_HASH_MISMATCH', `${scriptPin.script} changed: read the change, then copy sha256 ${script.hash} into labs.json`);
     }
   }
   return findings;

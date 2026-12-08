@@ -7,12 +7,14 @@ import {
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { testEnv } from './helpers.mjs';
 
 const UP = new URL('../skills/research-teach/baseline/docker/up.sh', import.meta.url);
 const DOWN = new URL('../skills/research-teach/baseline/docker/down.sh', import.meta.url);
+const SHELL = new URL('../skills/research-teach/baseline/docker/shell.sh', import.meta.url);
 const SETTINGS_START = '# Settings.';
 const SETTINGS_END = '# End settings.';
 const IMAGE_RECORD_HEADER = '# research-vault lab images v1\n';
@@ -130,18 +132,19 @@ function shellString(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-// The spec's tests set the settings and, when needed, the prepare step by writing
-// a copy of up.sh. They run that copy to check its behavior.
+// The tests write copies of the baseline scripts with their lab's settings and,
+// for up.sh when needed, a prepare step. They run those copies.
 function install(script, workspace, settings, prepare, id = 'example', settingsComment = '') {
   const folder = join(workspace, 'labs', id);
   mkdirSync(folder, { recursive: true });
-  const path = join(folder, script === UP ? 'up.sh' : 'down.sh');
+  const path = join(folder, basename(fileURLToPath(script)));
   let source = readFileSync(script, 'utf8');
-  if (script === UP && settings) {
+  if (settings && (script === UP || script === SHELL)) {
     const start = source.indexOf(SETTINGS_START);
     const end = source.indexOf(SETTINGS_END, start);
-    assert.ok(start >= 0 && end > start, 'the start script has a replaceable settings block');
-    const block = Object.entries({ ...defaults, lab_id: id, ...settings }).map(([name, value]) =>
+    assert.ok(start >= 0 && end > start, 'the script has a replaceable settings block');
+    const values = script === UP ? { ...defaults, lab_id: id, ...settings } : settings;
+    const block = Object.entries(values).map(([name, value]) =>
       name + '=' + (Array.isArray(value)
         ? '(' + Object.entries(value).map(([index, item]) => '[' + index + ']=' + shellString(item)).join(' ') + ')'
         : shellString(value))
@@ -153,7 +156,7 @@ function install(script, workspace, settings, prepare, id = 'example', settingsC
       source = source.replace(body, () => 'prepare() {\n  ' + prepare + '\n}');
     }
   }
-  writeFileSync(path, source, { mode: 0o755 });
+  writeFileSync(path, source, { mode: lstatSync(script).mode & 0o777 });
   return path;
 }
 
@@ -227,16 +230,16 @@ function startGroup(program, args, cwd, env) {
   return group;
 }
 
-function fixture(t, settings = {}, { prepare, choice, requireDocker = true } = {}) {
+function fixture(t, settings = {}, { id = 'example', prepare, choice, requireDocker = true } = {}) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'rv-baseline-docker-'));
   const workspace = join(root, 'workspace with spaces');
-  const folder = join(workspace, 'labs', 'example');
+  const folder = join(workspace, 'labs', id);
   const tools = join(root, 'tools');
   const log = join(root, 'docker.calls');
   const release = join(root, 'release');
   const groups = [];
   const cleanups = [];
-  const label = LABEL_KEY + '=example-' + posixCksum(workspace);
+  const label = LABEL_KEY + '=' + id + '-' + posixCksum(workspace);
   t.after(async () => {
     const failures = [];
     const verify = async action => {
@@ -262,8 +265,8 @@ function fixture(t, settings = {}, { prepare, choice, requireDocker = true } = {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  const up = install(UP, workspace, settings, prepare);
-  const down = install(DOWN, workspace);
+  const up = install(UP, workspace, settings, prepare, id);
+  const down = install(DOWN, workspace, undefined, undefined, id);
   if (choice !== undefined) writeFileSync(join(folder, 'image-choice.local'), choice);
   mkdirSync(tools);
   writeFileSync(log, '');
@@ -280,6 +283,7 @@ function fixture(t, settings = {}, { prepare, choice, requireDocker = true } = {
   const calls = () => readFileSync(log, 'utf8').split('\n').map(line => line.trimEnd()).filter(Boolean);
   return {
     root, workspace, folder, up, down, label, calls, start,
+    shell: role => install(SHELL, workspace, role === undefined ? undefined : { container_role: role }, undefined, id),
     lock: join(folder, '.start.lock'),
     name: suffix => label.split('=')[1] + '-' + suffix,
     release: () => writeFileSync(release, ''),
@@ -1004,6 +1008,56 @@ const ptyProgram = [
   'os.close(master)',
   'sys.exit(status)',
 ].join('\n');
+
+const shellPtyTest = {
+  ...dockerTest,
+  skip: dockerTest.skip || (run('python3', ['-c', 'import pty']).status !== 0 && 'not run: Python pty is unavailable'),
+};
+
+function shellInPty(lab, script, ...input) {
+  return lab.command('python3', ['-c', ptyProgram, script, ...input]);
+}
+
+test('T.1a shell.sh opens the running default container in a pseudo-terminal', shellPtyTest, async t => {
+  const lab = fixture(t);
+  passed(await lab.run());
+  const hostname = container(lab).Config.Hostname;
+  const output = passed(await shellInPty(lab, lab.shell(), 'hostname; exit'));
+  assert.ok(output.split(/\r?\n/).includes(hostname), output);
+});
+
+test('T.1a shell.sh explains how to start the absent lab', shellPtyTest, async t => {
+  const lab = fixture(t, {}, { id: 'shell-test' });
+  assert.deepEqual(listings(lab.label), ['', '', '']);
+  const result = await shellInPty(lab, lab.shell());
+  assert.deepEqual(listings(lab.label), ['', '', '']);
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.equal(result.output.trimEnd(), "The lab is not started. Start it with the Run button of the lab on the lesson's page (`teach serve --labs`), or run `labs/shell-test/up.sh` from the course's folder.");
+});
+
+test('T.1a shell.sh opens the configured role', shellPtyTest, async t => {
+  const role = 'client';
+  const lab = fixture(t, { container_roles: [role], named_volumes: [] });
+  passed(await lab.run());
+  const hostname = container(lab, role).Config.Hostname;
+  const output = passed(await shellInPty(lab, lab.shell(role), 'hostname; exit'));
+  assert.ok(output.split(/\r?\n/).includes(hostname), output);
+});
+
+test('T.1a shell.sh refuses non-terminal input without attempting docker exec', dockerTest, async t => {
+  const lab = fixture(t);
+  passed(await lab.run());
+  const top = () => passed(docker(['top', lab.name('main'), '-eo', 'pid,args']));
+  const before = top();
+  const calls = lab.calls().length;
+  const result = await lab.run(lab.shell());
+  assert.equal(top(), before);
+  assert.deepEqual(lab.calls().slice(calls).filter(call => call.startsWith('exec ')), []);
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.equal(result.output, 'Input is not a terminal.\n');
+});
 
 test('an offline start saves the learner answer before a failing check and does not ask again', dockerTest, async t => {
   if (run('python3', ['-c', 'import pty']).error?.code === 'ENOENT') {

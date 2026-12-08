@@ -453,7 +453,7 @@ test('readLabs: the shape D1 lists, the pin over the entry as returned, and ever
   assert.deepEqual(bad({ version: 2, labs: {}, x: 1 }), ['the top level must have exactly version and labs', 'version must be 1']);
   assert.deepEqual(bad({ version: 1, labs: { Bad: {}, ['a'.repeat(41)]: {} } }), ['lab "Bad": the id does not match ^[a-z][a-z0-9-]{0,39}$', `lab "${'a'.repeat(41)}": the id does not match ^[a-z][a-z0-9-]{0,39}$`]);
   assert.deepEqual(bad({ version: 1, labs: { demo: { ...entry, cost: '', timeout: 7201, env: ['A', 'A', 'b'], checks: Array(11).fill({}), extra: 1 } } }), [
-    'lab demo: must have cost, timeout, up and down, and may have env, checks and verify, and nothing else',
+    'lab demo: must have cost, timeout, up and down, and may have env, checks, verify and shell, and nothing else',
     'lab demo: cost must be 1 to 200 characters, with no control, line-separator or bidi character', 'lab demo: timeout must be whole seconds, 1 to 7200',
     'lab demo: env must be distinct names matching ^[A-Z_][A-Z0-9_]*$', 'lab demo: checks must be a list of at most 10']);
   assert.deepEqual(bad({ version: 1, labs: { demo: { ...entry, checks: [{ ...ok, message: '' }] } } }), ['lab demo: check 1 message must be 1 to 200 characters, with no control, line-separator or bidi character']);
@@ -463,6 +463,32 @@ test('readLabs: the shape D1 lists, the pin over the entry as returned, and ever
   assert.deepEqual(bad({ version: 1, labs: { "x\u0085y": {} } }), ['lab "x\\u0085y": the id does not match ^[a-z][a-z0-9-]{0,39}$']);
   mkdirSync(join(ws, 'labs', 'dir.sh'));
   assert.deepEqual(problems({ script: 'labs/dir.sh' }), ['lab demo: up labs/dir.sh is not a regular file']);
+});
+
+test('T.1a readLabs accepts shell and returns it after verify', () => {
+  const { ws, entry, script } = labWorkspace();
+  const shell = script('labs/shell.sh', '#!/bin/sh\nexit 0\n');
+  const verify = script('labs/verify.sh', '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({ version: 1, labs: { demo: { shell, ...entry, verify } } }));
+  const lab = readLabs(ws).labs.demo;
+  assert.deepEqual(lab.shell, shell);
+  assert.deepEqual(Object.keys(lab), ['cost', 'timeout', 'up', 'down', 'verify', 'shell']);
+});
+
+test('T.1a readLabs refuses a malformed shell as it refuses a malformed up', () => {
+  const { ws, entry } = labWorkspace();
+  const file = join(ws, 'labs', 'labs.json');
+  const raw = JSON.stringify({ version: 1, labs: { demo: { ...entry, shell: { script: 'labs/shell.sh' } } } });
+  writeFileSync(file, raw);
+  assert.throws(() => readLabs(ws), { problems: ['lab demo: shell must have exactly script, sha256'] });
+  assert.deepEqual(readdirSync(join(ws, 'labs')), ['labs.json']);
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
+test('T.1a a lab without shell keeps its legacy pin', () => {
+  const { ws } = labWorkspace();
+  // SHA-256 of the fixture's pre-shell canonical JSON, computed independently.
+  assert.equal(labPin('demo', readLabs(ws).labs.demo), '2d86f510289937f3e283ca2567e5a3c2108748e3c4a973b4eed93a4542fef0ca');
 });
 
 test('readLabs attaches LAB_MANIFEST_INVALID and the individual problems to the joined error', () => {
@@ -585,6 +611,19 @@ test('teach lint: every LAB_* code, and lintLab reads labs/ (spec 49 D3)', () =>
   assert.ok(lab({ lab: { docs: ['LAB.txt'], uses: ['lab/lib.sh'], bypass: ['kind create cluster'] } }).includes("WARN_LAB_BYPASSED  labs/wrap.sh: line 2: kind create cluster; the binding's lab is LAB.txt"));
 });
 
+test('T.1a teach lint reports shell bytes that differ from the pinned hash', () => {
+  const { ws, entry, script } = labWorkspace();
+  const shell = script('labs/shell.sh', '#!/bin/sh\necho original\n');
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({ version: 1, labs: { demo: { ...entry, shell } } }));
+  const changed = '#!/bin/sh\necho changed > shell-ran\n';
+  writeFileSync(join(ws, shell.script), changed);
+  const findings = lintWorkspace(ws, { entries: [], schema: loadSchema(ROOT), teachSchema: SCHEMA, now: '2026-11-11' });
+  assert.deepEqual(findings.filter(finding => finding.code === 'LAB_HASH_MISMATCH').map(finding => finding.message),
+    ['labs/shell.sh changed: read the change, then copy sha256 ' + sha(changed) + ' into labs.json']);
+  assert.equal(existsSync(join(ws, 'shell-ran')), false);
+  assert.equal(readFileSync(join(ws, shell.script), 'utf8'), changed);
+});
+
 test('teach lint reports each manifest problem as its own LAB_MANIFEST_INVALID finding', () => {
   const { ws } = labWorkspace();
   writeFileSync(join(ws, 'labs', 'labs.json'), '{"version":2,"labs":{},"extra":true}');
@@ -685,9 +724,14 @@ test('source scan: serve-path process imports, call sites and launch options sta
   assert.match(functionBody(terminal, 'ptyAvailable'), /\bstdio\s*:\s*['"]ignore['"]/);
   const shell = functionBody(terminal, 'startShell');
   for (const token of [/\bHELPER\b/, /\bworkspace\b/, /\.\.\.\s*launcherArgs\b/, /['"]--['"]/, /\.\.\.\s*shell\b/, /\bstdio\s*:\s*\[\s*['"]pipe['"]\s*,\s*['"]pipe['"]\s*,\s*['"]ignore['"]\s*,\s*['"]pipe['"]\s*,?\s*\]/]) assert.match(shell, token);
-  const launch = functionBody(read('bin/lib/labs.ts'), 'launch');
-  assert.match(launch, /\bscriptProblem\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)/);
-  assert.match(launch, /\bsha256Hex\s*\(\s*bytes\s*,?\s*\)\s*!==\s*cmd\s*\.\s*sha256/);
+  const labs = read('bin/lib/labs.ts');
+  const check = functionBody(labs, 'checkPinnedScript');
+  assert.match(check, /\bscriptProblem\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)/);
+  assert.match(check, /\bconst hash = sha256Hex\(bytes\)/);
+  assert.match(check, /\bmatchesPin: hash === cmd\.sha256\b/);
+  assert.doesNotMatch(check, /\bawait\b/);
+  const launch = functionBody(labs, 'launch');
+  assert.match(launch, /\bconst script = checkPinnedScript\(ws, cmd\);[\s\S]*?if \(!script\?\.matchesPin\) return [^\n]+[\s\S]*?\bspawn\s*\(/);
   assert.match(launch, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
   assert.doesNotMatch(launch, /\bawait\b/);
 });

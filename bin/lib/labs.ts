@@ -16,12 +16,12 @@ import { MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
 
 const LAB_ENV_VALUE_MIN = 8;
-export const SHEBANG_BYTES = '#!'.length;
+const SHEBANG = '#!';
 export const EXITED_GROUP_PIPE_CLOSE_DELAY_MS = 200;
 
 type Command = { script: string; sha256: string };
 type Check = Command & { message: string };
-type Lab = { cost: string; timeout: number; env?: string[]; checks?: Check[]; up: Command; down: Command; verify?: Command };
+type Lab = { cost: string; timeout: number; env?: string[]; checks?: Check[]; up: Command; down: Command; verify?: Command; shell?: Command };
 type Labs = Record<string, Lab>;
 type Manifest = { version: 1; labs: Labs };
 type LessonLab = { id: string | null; pin: string | null; start: number; html: string };
@@ -85,6 +85,17 @@ function scriptProblem(ws: string, path: unknown) {
   return null;
 }
 
+// Null for an unreadable or disallowed path. Lint can report both a changed pin and a missing shebang.
+export function checkPinnedScript(ws: string, cmd: Command) {
+  let bytes: Buffer;
+  try {
+    if (scriptProblem(ws, cmd.script)) return null;
+    bytes = readFileSync(join(ws, cmd.script));
+  } catch { return null; }
+  const hash = sha256Hex(bytes);
+  return { bytes, hash, matchesPin: hash === cmd.sha256, hasShebang: bytes.subarray(0, SHEBANG.length).toString('latin1') === SHEBANG };
+}
+
 // D1: the validated manifest, its keys in the order the spec lists them; a missing file is a manifest with no labs.
 // Throws with one line per problem.
 export function readLabs(ws: string): Manifest {
@@ -109,7 +120,7 @@ export function readLabs(ws: string): Manifest {
     const add = (problem: string) => problems.push(`${at}: ${problem}`);
     if (!LAB_ID_RE.test(id)) { add('the id does not match ^[a-z][a-z0-9-]{0,39}$'); continue; }
     if (!isRecord(entry)) { add('must be an object'); continue; }
-    if (!keysOk(entry, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify'])) add('must have cost, timeout, up and down, and may have env, checks and verify, and nothing else');
+    if (!keysOk(entry, ['cost', 'timeout', 'up', 'down'], ['env', 'checks', 'verify', 'shell'])) add('must have cost, timeout, up and down, and may have env, checks, verify and shell, and nothing else');
     const { cost, timeout } = entry;
     const costOk = typeof cost === 'string' && isLabText(cost, LAB_COST_MAX);
     if (!costOk) add(`cost must be 1 to ${LAB_COST_MAX} characters, with no control, line-separator or bidi character`);
@@ -151,6 +162,7 @@ export function readLabs(ws: string): Manifest {
     const up = command(entry.up, 'up');
     const down = command(entry.down, 'down');
     const verify = entry.verify === undefined ? undefined : command(entry.verify, 'verify');
+    const shell = entry.shell === undefined ? undefined : command(entry.shell, 'shell');
     if (!costOk || !timeoutOk || !up || !down) continue;
     labs[id] = {
       cost, timeout,
@@ -158,6 +170,7 @@ export function readLabs(ws: string): Manifest {
       ...(checks !== undefined ? { checks } : {}),
       up, down,
       ...(verify !== undefined ? { verify } : {}),
+      ...(shell !== undefined ? { shell } : {}),
     };
   }
   if (problems.length) fail();
@@ -166,6 +179,9 @@ export function readLabs(ws: string): Manifest {
 
 // D2: the lab's pin, SHA-256 hex of JSON.stringify([id, lab]) with the entry as readLabs returns it.
 export const labPin = (id: string, lab: Lab): string => sha256Hex(JSON.stringify([id, lab]));
+
+export const labScripts = (lab: Lab): Command[] =>
+  [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : []), ...(lab.shell ? [lab.shell] : [])];
 
 // The scripts an action hashes before it runs (D2): run, each check then up; reset, down; verify, verify; stop, none.
 export const actionScripts = (lab: Lab, action: LabAction): (Command | undefined)[] =>
@@ -223,9 +239,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
   if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const command of actionScripts(lab, action)) {
     if (command === undefined) throw new Error('labRefusal: expected an action script');
-    let actual = null;
-    try { actual = sha256Hex(readFileSync(join(ws, command.script))); } catch { /* unreadable: a mismatch */ }
-    if (actual !== command.sha256) return [HTTP.conflict, `pin mismatch: ${command.script}`];
+    if (!checkPinnedScript(ws, command)?.matchesPin) return [HTTP.conflict, `pin mismatch: ${command.script}`];
   }
   for (const name of lab.env ?? []) {
     const envValue = env[name];
@@ -327,10 +341,9 @@ export async function stopGroup(pgid: number, effectiveLimits: StopLimits): Prom
 // stdin ignored, leading a process group of its own, with only `env`. { child }, or { error } with the line's text.
 // A script whose first two bytes are not #! is refused here, before spawn, as lint's LAB_SCRIPT_NOT_RUNNABLE does.
 function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchResult {
-  let bytes = null;
-  try { if (!scriptProblem(ws, cmd.script)) bytes = readFileSync(join(ws, cmd.script)); } catch { /* a mismatch */ }
-  if (bytes === null || sha256Hex(bytes) !== cmd.sha256) return { error: `not started, pin mismatch: ${cmd.script}` };
-  if (bytes.subarray(0, SHEBANG_BYTES).toString('latin1') !== '#!') return { error: 'could not start: ENOEXEC' };
+  const script = checkPinnedScript(ws, cmd);
+  if (!script?.matchesPin) return { error: `not started, pin mismatch: ${cmd.script}` };
+  if (!script.hasShebang) return { error: 'could not start: ENOEXEC' };
   try {
     return { child: spawn(join(ws, cmd.script), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }) };
   } catch (caught) {
