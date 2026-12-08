@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **Added (T.1a):** research-teach lab manifests accept a pinned `shell` script, and the Docker baseline ships `shell.sh` to open a running lab container from a terminal. The lesson page's terminal does not use it yet.
+- **Added (T.1b):** The research-teach terminal opens a lesson's pinned lab shell. While the stream is open, it offers Run in the lab and Copy in the learner's own shell.
+- **Added (T.1a):** research-teach lab manifests accept a pinned `shell` script, and the Docker baseline ships `shell.sh` to open a running lab container from a terminal.
 - **Changed (D.3):** research-teach: for a course about a repository's code the interview checks with an anonymous `git ls-remote` whether the repository can be read with no sign-in, tells the learner what is stored and where it can travel, and suggests a reading course; code in a lesson is named by path, line range and commit (D.3, #149).
 - **Changed (D.2):** research-teach offers tasks, quizzes or just reading in one depth question. Reading courses leave asking blocks optional in lesson lint and shorten the export's How to take it section.
 - **Changed (D.1):** research-teach proposes a starting depth for new learners, including those starting from profiles, based on what they need to do and what the lessons can check. It asks once when a depth choice is needed. When the depth does not call for tasks, the path plans a `Project:` line only where the learner asks for one.

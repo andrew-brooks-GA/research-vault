@@ -1,4 +1,4 @@
-// Plan 2026-11-18 browser terminal D2: one shell for `teach serve --terminal`, in a pseudo-terminal. Node has no pty of
+// Plan 2026-11-18 browser terminal D2: a shell for `teach serve --terminal`, in a pseudo-terminal. Node has no pty of
 // its own, so a python3 helper (`pty.fork`) holds it: standard input goes to the terminal, the terminal's output to
 // standard output, and lines of `<rows> <cols>` on fd 3 set the window size.
 import { spawn, spawnSync } from 'node:child_process';
@@ -103,7 +103,8 @@ export const ptyAvailable = (python: string): boolean => {
   }
 };
 
-type ShellOptions = { shell: readonly string[]; python?: string | undefined; env?: NodeJS.ProcessEnv | undefined };
+type ShellStart = () => { command: readonly string[]; env: NodeJS.ProcessEnv } | string;
+type ShellOptions = { shell: readonly string[] | ShellStart; python?: string | undefined; env?: NodeJS.ProcessEnv | undefined };
 
 type ShellTerminal = {
   stream(res: ServerResponse): void;
@@ -113,12 +114,12 @@ type ShellTerminal = {
   killShell(): void;
 };
 
-// The server's one shell. `stream(res)` starts it when none runs, replays the output this shell has made (the last
+// One target's shell. `stream(res)` starts it when none runs, replays the output this shell has made (the last
 // 256 KiB) and sends what comes; when the shell exits every stream ends, and the next `stream` starts a new one, whose
 // replay holds none of the old shell's output. `input` returns false when no shell runs; a
 // size given then is used at the next start. `stopShell` sends SIGHUP to the helper's process group, `killShell`
 // SIGKILL; either closes the terminal, which hangs the shell up. The environment is `env` without names that start with
-// CLAUDE, with TERM=xterm-256color.
+// CLAUDE, with TERM=xterm-256color. A start function supplies the command and environment or one refusal line.
 export function shellTerminal(cwd: string, { shell, python = 'python3', env = process.env }: ShellOptions): ShellTerminal {
   let child: ReturnType<typeof spawn> | null = null;
   let shellInput: Writable | null = null;
@@ -132,12 +133,18 @@ export function shellTerminal(cwd: string, { shell, python = 'python3', env = pr
   };
   const startShell = () => {
     kept = Buffer.alloc(0); // the kept output is this shell's
+    const start = typeof shell === 'function' ? shell() : { command: shell, env };
+    if (typeof start === 'string') {
+      for (const res of streams) res.write(`${start}\r\n`);
+      endStreams();
+      return;
+    }
     const workspace = resolve(cwd);
-    const pythonEnv = { ...Object.fromEntries(Object.entries(env).filter(([envName]: [string, string | undefined]) => !envName.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
+    const pythonEnv = { ...Object.fromEntries(Object.entries(start.env).filter(([envName]: [string, string | undefined]) => !envName.startsWith('CLAUDE'))), TERM: 'xterm-256color' };
     const launcherArgs = takeLauncherEnv(pythonEnv);
     let shellProcess: ReturnType<typeof spawn>;
     try {
-      shellProcess = spawn(python, ['-I', '-c', HELPER, workspace, ...launcherArgs, '--', ...shell], { cwd: PYTHON_CWD, env: pythonEnv, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
+      shellProcess = spawn(python, ['-I', '-c', HELPER, workspace, ...launcherArgs, '--', ...start.command], { cwd: PYTHON_CWD, env: pythonEnv, stdio: ['pipe', 'pipe', 'ignore', 'pipe'], detached: true });
     } catch {
       endStreams();
       return;

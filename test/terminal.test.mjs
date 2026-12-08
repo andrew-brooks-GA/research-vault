@@ -3,7 +3,7 @@
 // its pty module. Every shell a test starts is stopped, and every connection closed, before the file ends.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join, dirname, parse } from 'node:path';
@@ -12,8 +12,9 @@ import { request } from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
 import { createServer } from '../bin/lib/teach-server.ts';
+import { labPin, readLabs } from '../bin/lib/labs.ts';
 import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
-import { inputQueue, runText } from '../skills/research-teach/terminal/terminal.mjs';
+import { buttonKind, inputQueue, paneLine, parseTarget, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
 
@@ -23,11 +24,20 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const SCHEMA = loadTeachSchema(ROOT);
 const SHELL = ['/bin/bash', '--noprofile', '--norc', '-i'];
 const TERM_DIR = join(ROOT, 'skills', 'research-teach', 'terminal');
+const OWN_LESSON = '0001-intro';
+const LAB_LESSON = '0002-lab';
+const TERM_TARGET_HEADER = 'x-terminal-target';
 const skip = spawnSync('python3', ['-I', '-c', 'import pty'], { cwd: PYTHON_CWD, env: testEnv() }).status !== 0 && 'needs python3 with its pty module';
 const newT = () => randomBytes(32).toString('hex');
 const made = [];
 const tempDir = (prefix) => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); made.push(d); return d; };
-const workspace = () => { const ws = tempDir('rv-term-'); writeFileSync(join(ws, 'MISSION.md'), '# Mission\n'); return ws; };
+const workspace = () => {
+  const ws = tempDir('rv-term-');
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n');
+  mkdirSync(join(ws, 'lessons'));
+  writeFileSync(join(ws, 'lessons', `${OWN_LESSON}.html`), '<!doctype html><title>Intro</title>\n');
+  return ws;
+};
 const servers = [];
 
 async function start(ws, opts = {}) {
@@ -36,7 +46,7 @@ async function start(ws, opts = {}) {
   servers.push(result);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { server, port: server.address().port };
+  return { ...result, port: server.address().port };
 }
 
 // node:http rather than fetch: fetch will not send a caller-chosen Host header.
@@ -57,8 +67,9 @@ function req(port, { method = 'GET', path = '/', headers = {}, body }) {
     r.end();
   });
 }
-const post = (port, route, body, { cookie, origin = `http://127.0.0.1:${port}`, headers = {} } = {}) => req(port, {
-  method: 'POST', path: `/term/${route}`, body: typeof body === 'string' ? body : JSON.stringify(body),
+const terminalPath = (route, lesson) => `/term/${route}${lesson === null ? '' : '?lesson=' + encodeURIComponent(lesson)}`;
+const post = (port, route, body, { cookie, origin = `http://127.0.0.1:${port}`, headers = {}, lesson = OWN_LESSON } = {}) => req(port, {
+  method: 'POST', path: terminalPath(route, lesson), body: typeof body === 'string' ? body : JSON.stringify(body),
   headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie, ...headers },
 });
 const openCookie = async (port, t) => (await req(port, { path: `/labs/open?t=${t}` })).headers['set-cookie']?.[0]?.split(';')[0];
@@ -76,10 +87,10 @@ for (const [kind, body] of [['a number', '3'], ['text', '"echo untouched"']]) {
 }
 
 // A streamed GET /term/stream: `s.text` grows as output comes; `s.ended` once the server ends it.
-function openStream(port, cookie) {
+function openStream(port, cookie, lesson = OWN_LESSON) {
   return new Promise((resolve) => {
     const s = { text: '', ended: false };
-    const r = request({ host: '127.0.0.1', port, path: '/term/stream', headers: { Host: `127.0.0.1:${port}`, ...(cookie && { Cookie: cookie }) }, setHost: false, agent: false }, (res) => {
+    const r = request({ host: '127.0.0.1', port, path: terminalPath('stream', lesson), headers: { Host: `127.0.0.1:${port}`, ...(cookie && { Cookie: cookie }) }, setHost: false, agent: false }, (res) => {
       Object.assign(s, { status: res.statusCode, headers: res.headers });
       res.setEncoding('utf8');
       res.on('data', (c) => { s.text += c; });
@@ -152,7 +163,7 @@ test('without --terminal the three routes are 404, as at 15e6685', { skip }, asy
   for (const opts of [{}, { labs: true, openToken: newT(), env: {} }]) {
     const { port } = await start(workspace(), opts);
     const cookie = opts.openToken && await openCookie(port, opts.openToken);
-    const got = [await req(port, { path: '/term/stream', headers: { Cookie: cookie } }),
+    const got = [await req(port, { path: terminalPath('stream', OWN_LESSON), headers: { Cookie: cookie } }),
       await post(port, 'input', { data: 'x' }, { cookie }), await post(port, 'resize', { rows: 2, cols: 2 }, { cookie })];
     assert.deepEqual(got.map((r) => [r.status, r.text]), Array(3).fill([404, 'not found\n']), JSON.stringify(opts));
   }
@@ -165,7 +176,7 @@ test('the framing headers: SAMEORIGIN and self with --terminal, with or without 
     const t = newT();
     const { port } = await start(workspace(), { ...opts, openToken: t, env: {} });
     for (const r of [await req(port, { path: '/' }), await req(port, { path: '/nope' }), await req(port, { path: '/', headers: { Host: 'localhost' } }),
-      await req(port, { path: `/labs/open?t=${t}` }), await req(port, { path: '/term/stream' })]) {
+      await req(port, { path: `/labs/open?t=${t}` }), await req(port, { path: terminalPath('stream', OWN_LESSON) })]) {
       assert.deepEqual(frame(r), want, `${JSON.stringify(opts)} ${r.status}`);
     }
   }
@@ -447,7 +458,7 @@ test('a stream that is not read is cut once its unsent output passes 4 MiB: it a
   const watch = await openStream(port, cookie);
   const events = [];
   const stalled = await new Promise((resolve) => {
-    const r = request({ host: '127.0.0.1', port, path: '/term/stream', headers: { Host: `127.0.0.1:${port}`, Cookie: cookie }, setHost: false, agent: false }, (res) => {
+    const r = request({ host: '127.0.0.1', port, path: terminalPath('stream', OWN_LESSON), headers: { Host: `127.0.0.1:${port}`, Cookie: cookie }, setHost: false, agent: false }, (res) => {
       res.pause(); // read nothing until the shell is done
       for (const e of ['end', 'aborted', 'error', 'close']) res.on(e, () => events.push(e));
       resolve(res);
@@ -579,21 +590,21 @@ test('ptyAvailable returns false when the Python start throws or returns an erro
   assert.equal(ptyAvailable(join(tempDir('rv-term-probe-'), 'missing-python')), false);
 });
 
-test('a missing workspace refuses the shell start, ends the stream and leaves no helper', { skip }, async () => {
-  const dir = tempDir('rv-term-missing-');
-  const pidFile = join(dir, 'helper-pid');
+function markHelperStart(dir) {
   const python = join(dir, 'python');
   // Record the helper's PID before exec keeps it for Python.
-  writeFileSync(python, '#!/bin/sh\nprintf "%s\\n" "$$" > "$RV_TERM_HELPER_PID_FILE"\nexec python3 "$@"\n', { mode: 0o700 });
-  const t = newT();
+  writeFileSync(python, '#!/bin/sh\nprintf "%s\\n" "$$" > "${0%/*}/helper-pid"\nexec python3 "$@"\n', { mode: 0o700 });
+  return { python, pidFile: join(dir, 'helper-pid') };
+}
+
+test('a missing workspace refuses the shell start, ends the stream and leaves no helper', { skip, timeout: 10000 }, async (t) => {
+  const dir = tempDir('rv-term-missing-');
+  const { python, pidFile } = markHelperStart(dir);
   const shell = ['/bin/sh', '-c', 'echo "shell""-started"'];
-  const { port } = await start(join(dir, 'absent-workspace'), { terminal: true, openToken: t, shell, python, env: testEnv({ RV_TERM_HELPER_PID_FILE: pidFile }) });
-  const cookie = await openCookie(port, t);
-  const s = await openStream(port, cookie);
+  const { s, terminal } = directTerminal(t, join(dir, 'absent-workspace'), shell, { python });
   await until(() => s.ended, 'the refused shell stream to end');
-  assert.deepEqual([s.status, s.text], [200, '']);
-  const r = await post(port, 'input', { data: 'exit\n' }, { cookie });
-  assert.deepEqual([r.status, r.text], [409, 'terminal not running\n']);
+  assert.equal(s.text, '');
+  assert.equal(terminal.input('exit\n'), false);
   const pid = Number(readFileSync(pidFile, 'utf8').trim());
   assert.ok(Number.isSafeInteger(pid) && pid > 0, 'the helper PID was recorded');
   assert.equal(alive(pid), false, 'the helper has ended');
@@ -631,8 +642,8 @@ const nonReader = ['/bin/sh', '-c', `stty raw -echo || exit 1
 printf 'input-ready %s\\n' "$$"
 exec sleep 30`];
 
-function directTerminal(t, ws, shell) {
-  const terminal = shellTerminal(ws, { shell, env: testEnv() });
+function directTerminal(t, ws, shell, options) {
+  const terminal = shellTerminal(ws, { shell, env: testEnv(), ...options });
   const s = { text: '', ended: false };
   t.after(terminal.killShell);
   terminal.stream({ writeHead() {}, flushHeaders() {}, on() {}, write(data) { s.text += data; }, end() { s.ended = true; } });
@@ -835,6 +846,250 @@ test('/term/lessons/<lesson id>.html: with the cookie, the page framing /lessons
   const labs = await start(ws, { labs: true, openToken: t, env: {} });
   const labsCookie = await openCookie(labs.port, t);
   assert.equal((await req(labs.port, { path: '/term/lessons/0001-intro.html', headers: { Cookie: labsCookie } })).status, 404, 'without --terminal');
+});
+
+const targetTest = { skip, timeout: 12000 };
+const labScript = '#!/bin/sh\ntouch lab-started\nPS1="lab> " exec /bin/sh -i\n';
+const markerLabScript = '#!/bin/sh\ntouch lab-started\n';
+const markerShell = ['/bin/sh', '-c', 'touch own-started'];
+
+function installLab(ws, { shell = true, script = labScript, env, currentPin = true } = {}) {
+  const folder = join(ws, 'labs');
+  mkdirSync(folder, { recursive: true });
+  const install = (name, text) => {
+    const path = `labs/${name}.sh`;
+    writeFileSync(join(ws, path), text, { mode: 0o700 });
+    return { script: path, sha256: createHash('sha256').update(text).digest('hex') };
+  };
+  const entry = { cost: 'none', timeout: 10, env, up: install('action', '#!/bin/sh\nexit 1\n') };
+  entry.down = entry.up;
+  if (shell) entry.shell = install('shell', script);
+  const manifest = join(folder, 'labs.json');
+  writeFileSync(manifest, JSON.stringify({ version: 1, labs: { demo: entry } }));
+  const pin = currentPin ? labPin('demo', readLabs(ws).labs.demo) : '0'.repeat(64);
+  writeFileSync(join(ws, 'lessons', `${LAB_LESSON}.html`), `<section data-block="lab" data-lab="demo"><data class="lab-pin" value="${pin}"></data></section>\n`);
+  return manifest;
+}
+
+async function targetServer(t, ws, options) {
+  const token = newT();
+  const result = await start(ws, { terminal: true, openToken: token, ...options });
+  const { server, port, killShell } = result;
+  t.after(() => { killShell(); server.closeAllConnections(); server.close(); });
+  const cookie = await openCookie(port, token);
+  return { ...result, cookie };
+}
+
+async function expectRefusal(s, message, ws, helperPidFile) {
+  await until(() => s.ended, 'the refused stream to end', 3000);
+  if (helperPidFile) assert.equal(existsSync(helperPidFile), false, 'the terminal helper did not start');
+  assert.equal(existsSync(join(ws, 'lab-started')), false);
+  assert.equal(existsSync(join(ws, 'own-started')), false);
+  assert.deepEqual([s.status, s.headers[TERM_TARGET_HEADER], s.text, s.complete], [200, 'lab:demo', `${message}\r\n`, true]);
+}
+
+test('T.1b a lesson with no lab types into the workspace shell', targetTest, async t => {
+  const ws = workspace();
+  const { port, cookie } = await targetServer(t, ws);
+  const s = await openStream(port, cookie);
+  assert.equal(s.status, 200);
+  assert.equal((await post(port, 'input', { data: 'pwd -P > own-marker; exit\n' }, { cookie })).status, 200);
+  await until(() => s.ended, 'the workspace shell to exit');
+  assert.equal(readFileSync(join(ws, 'own-marker'), 'utf8'), ws + '\n');
+});
+
+test('T.1b a lab lesson without a shell entry uses the workspace shell', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { shell: false });
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  const s = await openStream(port, cookie, LAB_LESSON);
+  await until(() => s.ended, 'the workspace shell to exit');
+  assert.equal(existsSync(join(ws, 'own-started')), true);
+});
+
+for (const [label, lesson] of [['no lesson id', null], ['an unknown lesson id', '0900-unknown'], ['a malformed lesson id', 'intro']]) {
+  test(`T.1b a stream with ${label} starts no shell`, targetTest, async t => {
+    const ws = workspace();
+    writeFileSync(join(ws, 'lessons', 'intro.html'), '<title>Invalid ID</title>');
+    const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+    const s = await openStream(port, cookie, lesson);
+    await until(() => s.ended, 'the refused stream to end');
+    assert.equal(existsSync(join(ws, 'own-started')), false);
+    assert.equal(s.status, 404);
+  });
+}
+
+test('T.1b input with a missing or unknown lesson reaches no running shell', targetTest, async t => {
+  const ws = workspace();
+  const { port, cookie } = await targetServer(t, ws);
+  const s = await openStream(port, cookie);
+  const invalid = [];
+  for (const [lesson, marker] of [[null, 'missing-marker'], ['0900-unknown', 'unknown-marker']]) {
+    invalid.push(await post(port, 'input', { data: `touch ${marker}\n` }, { cookie, lesson }));
+  }
+  assert.equal((await post(port, 'input', { data: 'exit\n' }, { cookie })).status, 200);
+  await until(() => s.ended, 'the workspace shell to exit');
+  assert.equal(existsSync(join(ws, 'missing-marker')), false);
+  assert.equal(existsSync(join(ws, 'unknown-marker')), false);
+  assert.deepEqual(invalid.map(({ status }) => status), [404, 404]);
+});
+
+test('T.1b input for one target reaches only that target', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws);
+  const { port, cookie } = await targetServer(t, ws);
+  const own = await openStream(port, cookie);
+  const lab = await openStream(port, cookie, LAB_LESSON);
+  await waitFor(lab, /lab> /, 3000);
+  assert.equal((await post(port, 'input', { data: 'echo "lab-only""-output"\n' }, { cookie, lesson: LAB_LESSON })).status, 200);
+  assert.equal((await post(port, 'input', { data: 'echo "own-only""-output"\n' }, { cookie })).status, 200);
+  await waitFor(lab, shellOutput(/lab-only-output\r?\n/), 3000);
+  await waitFor(own, shellOutput(/own-only-output\r?\n/), 3000);
+  assert.doesNotMatch(own.text, /lab-only-output/);
+  assert.doesNotMatch(lab.text, /own-only-output/);
+});
+
+test('T.1b page input is refused if a manifest edit changes the stream target', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws);
+  const { port, cookie } = await targetServer(t, ws);
+  const own = await openStream(port, cookie);
+  const lab = await openStream(port, cookie, LAB_LESSON);
+  installLab(ws, { shell: false });
+  const reply = await post(port, 'input', { data: 'touch misrouted\n' }, {
+    cookie, lesson: LAB_LESSON, headers: { [TERM_TARGET_HEADER]: lab.headers[TERM_TARGET_HEADER] },
+  });
+  assert.equal((await post(port, 'input', { data: 'exit\n' }, { cookie })).status, 200);
+  await until(() => own.ended, 'the workspace shell to exit');
+  assert.equal(existsSync(join(ws, 'misrouted')), false);
+  assert.deepEqual([reply.status, reply.text], [409, 'terminal target changed\n']);
+});
+
+test('T.1b resize is stored for the lesson target and leaves the other size alone', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws);
+  const { port, cookie } = await targetServer(t, ws);
+  const own = await openStream(port, cookie);
+  assert.equal((await post(port, 'resize', { rows: 37, cols: 91 }, { cookie, lesson: LAB_LESSON })).status, 200);
+  const lab = await openStream(port, cookie, LAB_LESSON);
+  await waitFor(lab, /lab> /, 3000);
+  assert.equal((await post(port, 'input', { data: 'stty size\n' }, { cookie, lesson: LAB_LESSON })).status, 200);
+  assert.equal((await post(port, 'input', { data: 'stty size\n' }, { cookie })).status, 200);
+  await waitFor(lab, shellOutput(/37 91\r?\n/), 3000);
+  await waitFor(own, shellOutput(/24 80\r?\n/), 3000);
+});
+
+test('T.1b a changed shell script is refused before it runs', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: markerLabScript });
+  writeFileSync(join(ws, 'labs/shell.sh'), markerLabScript + '# Changed\n');
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), 'pin mismatch: labs/shell.sh', ws);
+});
+
+test('T.1b a pinned shell script without a shebang is refused before it runs', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: 'touch lab-started\n' });
+  const { python, pidFile } = markHelperStart(tempDir('rv-term-helper-'));
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell, python });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), 'could not start: ENOEXEC', ws, pidFile);
+});
+
+test('T.1b a shell script is refused when no lesson stores the current lab pin', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: markerLabScript, currentPin: false });
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), "no lesson stores this lab's current pin", ws);
+});
+
+test('T.1b a shell script is refused when a declared environment name is unset', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: markerLabScript, env: ['RV_TERM_DECLARED'] });
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), 'env RV_TERM_DECLARED is unset, shorter than 8 characters or multi-line', ws);
+});
+
+test('T.1b a lab lesson with an invalid manifest starts neither shell', targetTest, async t => {
+  const ws = workspace();
+  const manifest = installLab(ws, { script: markerLabScript });
+  writeFileSync(manifest, 'invalid manifest\n');
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), 'labs/labs.json is invalid; run teach lint', ws);
+});
+
+test('T.1b a fresh stream starts the same lab shell once its refusal is resolved', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: markerLabScript });
+  const path = join(ws, 'labs/shell.sh');
+  writeFileSync(path, markerLabScript + '# Changed\n');
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  await expectRefusal(await openStream(port, cookie, LAB_LESSON), 'pin mismatch: labs/shell.sh', ws);
+  writeFileSync(path, markerLabScript);
+  const s = await openStream(port, cookie, LAB_LESSON);
+  await until(() => s.ended, 'the recovered shell to exit');
+  assert.equal(existsSync(join(ws, 'lab-started')), true);
+});
+
+test('T.1b the lab shell receives allow-listed and declared values and drops other names', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { env: ['RV_TERM_DECLARED', 'CLAUDE_TERM_DECLARED'], script:
+    '#!/bin/sh\nprintf "%s\\n" "$LOGNAME" "$RV_TERM_DECLARED" "${RV_TERM_PRIVATE-unset}" "${CLAUDE_TERM_DECLARED-unset}" "$TERM" > shell-env\n' });
+  const env = testEnv({ LOGNAME: 'from-allow-list', RV_TERM_DECLARED: 'from-manifest', RV_TERM_PRIVATE: 'not-declared', CLAUDE_TERM_DECLARED: 'from-manifest' });
+  const { port, cookie } = await targetServer(t, ws, { env });
+  const s = await openStream(port, cookie, LAB_LESSON);
+  await until(() => s.ended, 'the lab shell to exit');
+  assert.equal(readFileSync(join(ws, 'shell-env'), 'utf8'), 'from-allow-list\nfrom-manifest\nunset\nunset\nxterm-256color\n');
+});
+
+test('T.1b the stream header names the workspace and lab targets', targetTest, async t => {
+  const ws = workspace();
+  installLab(ws, { script: '#!/bin/sh\nexit 0\n' });
+  const { port, cookie } = await targetServer(t, ws, { shell: markerShell });
+  const own = await openStream(port, cookie);
+  const lab = await openStream(port, cookie, LAB_LESSON);
+  assert.deepEqual([own.headers[TERM_TARGET_HEADER], lab.headers[TERM_TARGET_HEADER]], ['own', 'lab:demo']);
+});
+
+for (const method of ['stopShell', 'killShell']) {
+  test(`T.1b ${method} ends both running targets`, targetTest, async t => {
+    const ws = workspace();
+    const script = '#!/bin/sh\nprintf "shell-pid %s\\n" "$$"\nread -r line\n';
+    installLab(ws, { script });
+    const result = await targetServer(t, ws, { shell: ['/bin/sh', '-c', script] });
+    t.after(result.stopShell);
+    const own = await openStream(result.port, result.cookie);
+    const lab = await openStream(result.port, result.cookie, LAB_LESSON);
+    const shellPid = shellOutput(/shell-pid (\d+)\r?\n/);
+    const pids = (await Promise.all([waitFor(own, shellPid, 3000), waitFor(lab, shellPid, 3000)])).map(([, pid]) => Number(pid));
+    assert.notEqual(pids[0], pids[1]);
+    assert.ok(pids.every(alive), 'both shells are running before shutdown');
+    result[method]();
+    await until(() => own.ended && lab.ended && pids.every(pid => !alive(pid)),
+      () => `both shell streams to end and both shell processes (${pids.join(', ')}) to be gone`, 3000);
+    for (const lesson of [OWN_LESSON, LAB_LESSON]) {
+      assert.equal((await post(result.port, 'input', { data: 'echo still running\n' }, { cookie: result.cookie, lesson })).status, 409);
+    }
+  });
+}
+
+test('T.1b the page parses the stream target header', () => {
+  assert.deepEqual(['lab:%64emo', 'own', null, 'other', 'lab:', 'lab:%'].map(parseTarget), [
+    { kind: 'lab', id: 'demo', header: 'lab:%64emo' },
+    { kind: 'own', header: 'own' },
+    null, null, null, null,
+  ]);
+});
+
+test('T.1b the page chooses Run, Copy or no button from the stream target', () => {
+  assert.deepEqual([{ kind: 'lab', id: 'demo' }, { kind: 'own' }, null].map(buttonKind), ['Run', 'Copy', null]);
+});
+
+test('T.1b the pane line describes the target and defaults to the folder name', () => {
+  assert.deepEqual([{ kind: 'lab', id: 'demo' }, { kind: 'own' }, null].map(target => paneLine(target, 'my workspace')), [
+    'This terminal types into the lab demo, not into your own machine. A command you start there keeps running until the lab stops.',
+    'This terminal types into a shell on your own machine, in the folder my workspace.',
+    'my workspace',
+  ]);
 });
 
 test('the input queue sends one request at a time, joins what is typed while one is out, and splits text into bodies of at most 65536 bytes', async () => {

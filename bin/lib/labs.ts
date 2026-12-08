@@ -26,6 +26,7 @@ type Labs = Record<string, Lab>;
 type Manifest = { version: 1; labs: Labs };
 type LessonLab = { id: string | null; pin: string | null; start: number; html: string };
 type LabAction = 'run' | 'stop' | 'reset' | 'verify';
+type LabScriptAction = LabAction | 'shell';
 type Env = Record<string, unknown>;
 type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
 type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
@@ -180,12 +181,18 @@ export function readLabs(ws: string): Manifest {
 // D2: the lab's pin, SHA-256 hex of JSON.stringify([id, lab]) with the entry as readLabs returns it.
 export const labPin = (id: string, lab: Lab): string => sha256Hex(JSON.stringify([id, lab]));
 
+export const manifestLab = (labs: Labs, id: string): Lab | undefined => Object.hasOwn(labs, id) ? labs[id] : undefined;
+
 export const labScripts = (lab: Lab): Command[] =>
   [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : []), ...(lab.shell ? [lab.shell] : [])];
 
-// The scripts an action hashes before it runs (D2): run, each check then up; reset, down; verify, verify; stop, none.
-export const actionScripts = (lab: Lab, action: LabAction): (Command | undefined)[] =>
-  (action === 'run' ? [...(lab.checks ?? []), lab.up] : action === 'reset' ? [lab.down] : action === 'verify' ? [lab.verify] : []);
+// The scripts an action hashes before it runs (D2): run, each check then up; reset, down; verify or shell, its script.
+export function actionScripts(lab: Lab, action: LabScriptAction): (Command | undefined)[] {
+  if (action === 'run') return [...(lab.checks ?? []), lab.up];
+  if (action === 'reset') return [lab.down];
+  if (action === 'stop') return [];
+  return [lab[action]];
+}
 
 // D2: the lab block parseBlocks returns, the one the gate hashes: data-lab from its opening tag, and the value of
 // the first <data> element of class lab-pin in its inner HTML; nothing else on the page counts. null with no lab block.
@@ -229,12 +236,12 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
 // Check 13's set: the lab's running run (any phase) and verify; Reset's down cannot be stopped from the page.
 const stoppable = (job: Pick<Job, 'id' | 'action'>, id: string) => job.id === id && job.action !== 'reset';
 const stoppedLine = (gone: boolean) => `lab: stopped${gone ? '' : ' (processes remain)'}`;
-export function labRefusal(ws: string, action: LabAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
+export function labRefusal(ws: string, action: LabScriptAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
   let labs: Labs;
   try { ({ labs } = readLabs(ws)); } catch { return [HTTP.internalServerError, 'labs/labs.json is invalid; run teach lint']; }
-  const lab = Object.hasOwn(labs, id) ? labs[id] : undefined;
+  const lab = manifestLab(labs, id);
   if (!lab) return [HTTP.notFound, 'no lab'];
-  if (action === 'verify' && !lab.verify) return [HTTP.notFound, 'no verify'];
+  if ((action === 'verify' || action === 'shell') && !lab[action]) return [HTTP.notFound, `no ${action}`];
   if (action === 'stop') return jobs.some((job: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(job, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
   if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const command of actionScripts(lab, action)) {
@@ -245,6 +252,7 @@ export function labRefusal(ws: string, action: LabAction, id: string, env: Env, 
     const envValue = env[name];
     if (typeof envValue !== 'string' || envValue.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(envValue)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
   }
+  if (action === 'shell') return [HTTP.ok, lab];
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
   const busy = jobs.find((job: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && job.id === id && job.action === 'run' && job.phase === 'up'));
   if (busy) return [HTTP.conflict, `busy: ${busy.id} ${busy.action}`];
@@ -265,6 +273,14 @@ export const labEnv = (env: Env, lab: Pick<Lab, 'env'>): Record<string, string> 
     const value = env[envName];
     return typeof value === 'string' ? [[envName, value]] : [];
   }));
+
+export function labShell(ws: string, id: string, env: Env) {
+  const [status, lab] = labRefusal(ws, 'shell', id, env);
+  if (status !== HTTP.ok) return lab;
+  const script = lab.shell;
+  if (!script) throw new Error('labShell: expected a shell script');
+  return scriptStartRefusal(ws, script) ?? { command: [join(ws, script.script)], env: labEnv(env, lab) };
+}
 
 // D6: one output stream's lines. write() decodes with a streaming UTF-8 decoder and passes on each complete line;
 // end() the final partial one. In a line every character inside any match of any value is marked, and each run of
@@ -336,14 +352,18 @@ export async function stopGroup(pgid: number, effectiveLimits: StopLimits): Prom
   return !groupAlive(pgid);
 }
 
-// D5 start: the one spawn. The script's path is checked against readLabs' rules and its bytes hashed against the pin
-// here, immediately before it starts; it runs by its absolute path, no shell, no argument, from the workspace root,
-// stdin ignored, leading a process group of its own, with only `env`. { child }, or { error } with the line's text.
-// A script whose first two bytes are not #! is refused here, before spawn, as lint's LAB_SCRIPT_NOT_RUNNABLE does.
-function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchResult {
+// Recheck path and pin immediately before start. A script whose first two bytes are not #! is refused, as in lint.
+export function scriptStartRefusal(ws: string, cmd: Command): string | null {
   const script = checkPinnedScript(ws, cmd);
-  if (!script?.matchesPin) return { error: `not started, pin mismatch: ${cmd.script}` };
-  if (!script.hasShebang) return { error: 'could not start: ENOEXEC' };
+  if (!script?.matchesPin) return `not started, pin mismatch: ${cmd.script}`;
+  return script.hasShebang ? null : 'could not start: ENOEXEC';
+}
+
+// D5 start: run the script by its absolute path, with no shell or argument, from the workspace root. It leads a
+// process group, with only `env` and stdin ignored. Return { child } or { error } with the refusal line.
+function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchResult {
+  const refusal = scriptStartRefusal(ws, cmd);
+  if (refusal !== null) return { error: refusal };
   try {
     return { child: spawn(join(ws, cmd.script), [], { cwd: ws, env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }) };
   } catch (caught) {

@@ -1,16 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { testEnv } from './helpers.mjs';
+import { labPin, readLabs } from '../bin/lib/labs.ts';
+import { createServer } from '../bin/lib/teach-server.ts';
 
 const UP = new URL('../skills/research-teach/baseline/docker/up.sh', import.meta.url);
 const DOWN = new URL('../skills/research-teach/baseline/docker/down.sh', import.meta.url);
@@ -1024,6 +1027,54 @@ test('T.1a shell.sh opens the running default container in a pseudo-terminal', s
   const hostname = container(lab).Config.Hostname;
   const output = passed(await shellInPty(lab, lab.shell(), 'hostname; exit'));
   assert.ok(output.split(/\r?\n/).includes(hostname), output);
+});
+
+test('T.1b typing hostname through the lesson terminal reaches the baseline lab container', shellPtyTest, async t => {
+  const lab = fixture(t, { named_volumes: [] });
+  const ws = lab.workspace;
+  const pinScript = path => ({ script: relative(ws, path), sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
+  const entry = { cost: 'none', timeout: 30, up: pinScript(lab.up), down: pinScript(lab.down), shell: pinScript(lab.shell()) };
+  writeFileSync(join(ws, 'labs/labs.json'), JSON.stringify({ version: 1, labs: { example: entry } }));
+  const pin = labPin('example', readLabs(ws).labs.example);
+  mkdirSync(join(ws, 'lessons'));
+  const lesson = '0001-lab';
+  writeFileSync(join(ws, 'lessons', `${lesson}.html`), `<section data-block="lab" data-lab="example"><data class="lab-pin" value="${pin}"></data></section>\n`);
+  passed(await lab.run());
+  const hostname = container(lab).Config.Hostname;
+
+  const token = randomUUID().replaceAll('-', '').repeat(2);
+  const env = testEnv({ HOME: process.env.HOME });
+  const { server, killShell } = createServer(ws, { terminal: true, openToken: token, env, shell: ['/bin/sh', '-i'] });
+  try {
+    const signal = AbortSignal.timeout(CALL_MS);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening', { signal });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const open = await fetch(`${origin}/labs/open?t=${token}`, { redirect: 'manual', signal });
+    assert.equal(open.status, 303);
+    const cookie = open.headers.get('set-cookie').split(';')[0];
+    const stream = await fetch(`${origin}/term/stream?lesson=${lesson}`, { signal, headers: { Cookie: cookie } });
+    assert.equal(stream.status, 200);
+    const reader = stream.body.getReader();
+    let next = await reader.read();
+    assert.equal(next.done, false, 'the shell produced a prompt');
+    const input = await fetch(`${origin}/term/input?lesson=${lesson}`, {
+      method: 'POST', signal, headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: 'hostname; exit\r' }),
+    });
+    assert.equal(input.status, 200);
+    let output = '';
+    while (!next.done) {
+      output += Buffer.from(next.value).toString();
+      assert.ok(output.length <= MAX_OUTPUT, 'terminal output exceeded the capture limit');
+      next = await reader.read();
+    }
+    assert.ok(output.split(/\r?\n/).includes(hostname), JSON.stringify(output.slice(-600)));
+  } finally {
+    killShell();
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test('T.1a shell.sh explains how to start the absent lab', shellPtyTest, async t => {

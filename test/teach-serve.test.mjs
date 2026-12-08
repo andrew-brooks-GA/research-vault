@@ -925,13 +925,13 @@ test('the route list without --labs or --terminal: each listed route answers as 
     ['GET /dividers/1.html', () => send({ path: '/dividers/1.html' })],
     ['GET /labs/labs.json', () => send({ path: '/labs/labs.json' })],
     ['GET /labs/open', () => send({ path: `/labs/open?t=${'0'.repeat(64)}` })],
-    ['GET /term/stream', () => send({ path: '/term/stream' })],
+    ['GET /term/stream', () => send({ path: '/term/stream?lesson=0001-good' })],
     ['GET /terminal/terminal.mjs', () => send({ path: '/terminal/terminal.mjs' })],
     ['POST /progress', () => post('/progress', body)],
     ['POST /progress.json', () => post('/progress.json', body)],
     ['POST /', () => post('/', body)],
     ['POST /lab/run', () => post('/lab/run', '{"lab":"demo"}')],
-    ['POST /term/input', () => post('/term/input', '{"data":"x"}')],
+    ['POST /term/input', () => post('/term/input?lesson=0001-good', '{"data":"x"}')],
   ];
   const before = attempts(ws);
   for (const [label, run] of unlisted) {

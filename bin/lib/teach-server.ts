@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { CONTENT_TYPES, serveFile } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE } from './lesson-format.ts';
-import { labRunner, labCookie, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
+import { labRunner, labCookie, labShell, lessonLab, manifestLab, readLabs, LAB_ACTIONS, LAB_BODY_MAX, LAB_ID_RE } from './labs.ts';
 import { readBrand, withBrand } from './brand.ts';
 import { shellTerminal } from './terminal.ts';
 import { escapeHtml } from './escape.ts';
@@ -37,7 +37,7 @@ type ServeOptions = {
   env?: ShellOptions['env'];
   log?: RunnerOptions['log'] | undefined;
   limits?: RunnerOptions['limits'];
-  shell?: ShellOptions['shell'] | undefined;
+  shell?: readonly string[] | undefined;
   python?: ShellOptions['python'];
 };
 type ServeResult = {
@@ -111,6 +111,7 @@ function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: st
 // Plan 2026-11-18 browser terminal D3: the largest /term/ POST body, and the refusal without the cookie.
 const TERM_BODY_MAX = 65536;
 const NO_TERM_COOKIE = 'no terminal cookie; open the address teach serve printed\n';
+const TERM_TARGET_HEADER = 'x-terminal-target';
 // D5: GET /terminal/<file> sends these files of the plugin's terminal folder, with their types, and nothing else.
 const TERMINAL_DIR = fileURLToPath(new URL('../../skills/research-teach/terminal/', import.meta.url));
 const TERMINAL_FILES: Record<string, string | undefined> = {
@@ -126,19 +127,42 @@ const termPage = (ws: string, id: string) => `<!doctype html>
 <link rel="stylesheet" href="/terminal/terminal.css">
 <script type="module" src="/terminal/terminal.mjs"></script>
 </head><body>
-<div class="term-lesson"><iframe src="/lessons/${id}.html" title="Lesson ${id}"></iframe></div>
+<div class="term-lesson"><iframe src="/lessons/${id}.html" title="Lesson ${id}" data-lesson-pattern="${escapeHtml(LESSON_ID_RE.source)}"></iframe></div>
 <section class="term-pane" aria-label="Terminal"><p class="term-folder">${escapeHtml(basename(ws))}</p><div class="term-screen"></div></section>
 </body></html>
 `;
 
-export function terminalLessonPage(ws: string, id: string | undefined): string | null {
+function terminalLessonFile(ws: string, id: string | undefined): string | null {
   if (!id || !LESSON_ID_RE.test(id)) return null;
   try {
     const file = lessonFile(ws, id);
-    if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+    return file && statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+  } catch { return null; }
+}
+
+export function terminalLessonPage(ws: string, id: string | undefined): string | null {
+  const file = terminalLessonFile(ws, id);
+  if (!file || id === undefined) return null;
+  try {
     closeSync(openSync(file, 'r'));
     return termPage(ws, id);
   } catch { return null; }
+}
+
+type TerminalTarget = { kind: 'own' } | { kind: 'lab'; id: string };
+
+function terminalLessonTarget(ws: string, id: string | undefined): TerminalTarget | null {
+  const file = terminalLessonFile(ws, id);
+  if (!file) return null;
+  let block;
+  try { block = lessonLab(readFileSync(file, 'utf8')); } catch { return null; }
+  if (!block) return { kind: 'own' };
+  const labId = block.id ?? '';
+  try {
+    const lab = manifestLab(readLabs(ws).labs, labId);
+    if (lab && !lab.shell) return { kind: 'own' };
+  } catch { /* the start check gives the manifest refusal */ }
+  return { kind: 'lab', id: labId };
 }
 
 // Spec 49 D4: equal strings, compared in constant time once their byte lengths match.
@@ -164,8 +188,8 @@ function serverPort(server: Server) {
 // the result includes stopLabs (the Stop sequence on every running group) and killLabs (SIGKILL to each) for the
 // caller's signal and exit handlers.
 // Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): openToken, the lab address and the
-// cookie as under labs; the three /term/ routes on one shell (terminal.mjs), started as `python` running `shell` from
-// the workspace root; framing only by a page of this server. The result includes stopShell and killShell.
+// cookie as under labs; the three /term/ routes select a shell by lesson, with one shell per target. Framing only by
+// a page of this server. The result includes stopShell and killShell for every target.
 export function createServer(workspaceDir: string, { schema, now = () => new Date(), titles = {}, labs = false, terminal = false, openToken, env = process.env, log = () => {}, limits,
   shell = env.SHELL ? [env.SHELL, '-l'] : ['/bin/bash', '-l'], python = 'python3' }: ServeOptions = {}): ServeResult {
   const ws = resolve(workspaceDir);
@@ -174,7 +198,23 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
   if ((labs || terminal) && !/^[0-9a-f]{64}$/.test(openToken ?? '')) throw new Error('teach serve --labs or --terminal needs a lab address value of 64 hex characters');
   let session: string | null = null;
   const runner = labs ? labRunner(ws, { env, log, limits }) : null;
-  const term = terminal ? shellTerminal(ws, { shell, python, env }) : null;
+  const terminals = new Map<string, Terminal>();
+  const termForLesson = (query: string) => {
+    const lessons = new URLSearchParams(query).getAll('lesson');
+    if (lessons.length !== 1) return null;
+    const target = terminalLessonTarget(ws, lessons[0]);
+    if (!target) return null;
+    const name = target.kind === 'own' ? 'own' : `lab:${encodeURIComponent(target.id)}`;
+    let term = terminals.get(name);
+    if (!term) {
+      term = shellTerminal(ws, { shell: target.kind === 'own' ? shell : () => labShell(ws, target.id, env), python, env });
+      terminals.set(name, term);
+    }
+    return { term, name };
+  };
+  const endShells = (method: 'stopShell' | 'killShell') => () => {
+    for (const term of terminals.values()) term[method]();
+  };
   const hasCookie = (req: IncomingMessage, port: number) => session !== null && String(req.headers.cookie ?? '').split(';').some((cookiePair) => {
     const i = cookiePair.indexOf('=');
     return i !== -1 && cookiePair.slice(0, i).trim() === labCookie(port) && same(cookiePair.slice(i + 1).trim(), session);
@@ -227,13 +267,19 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     });
   };
   // D3: POST /term/input and /term/resize, with the lab POST checks, then their body.
-  const postTerm = (term: Terminal, req: IncomingMessage, res: ServerResponse, route: unknown, port: number) => {
+  const postTerm = (req: IncomingMessage, res: ServerResponse, route: unknown, port: number, query: string) => {
     if (refusePost(req, res, port, TERM_BODY_MAX, NO_TERM_COOKIE)) return;
     readBody(req, res, TERM_BODY_MAX, (text) => {
+      const target = termForLesson(query);
+      if (!target) return send(req, res, HTTP.notFound, 'not found\n');
+      const { term, name } = target;
       let body = null;
       try { body = parseJson(text); } catch { /* the 400 below */ }
       if (route === 'input') {
         if (!keysAre(body, ['data']) || typeof body.data !== 'string') return send(req, res, HTTP.badRequest, 'body must be {"data": "<text>"}\n');
+        // A command in the page can outlast a manifest edit that changes the lesson's target.
+        const expected = req.headers[TERM_TARGET_HEADER];
+        if (expected !== undefined && expected !== name) return send(req, res, HTTP.conflict, 'terminal target changed\n');
         const accepted = term.input(body.data);
         if (accepted === 'full') return send(req, res, HTTP.serviceUnavailable, 'terminal input not accepted: the shell is not reading\n');
         return accepted ? send(req, res, HTTP.ok, 'ok\n') : send(req, res, HTTP.conflict, 'terminal not running\n');
@@ -260,8 +306,9 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     if (req.headers.host !== base) return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, !isBodyless);
     const url = req.url;
     if (url === undefined) throw new Error('createServer: expected the HTTP request URL');
-    const query = url.indexOf('?');
-    const path = query === -1 ? url : url.slice(0, query);
+    const queryStart = url.indexOf('?');
+    const path = queryStart === -1 ? url : url.slice(0, queryStart);
+    const query = queryStart === -1 ? '' : url.slice(queryStart + 1);
     if (req.method === 'POST') {
       if (path === '/attempt') return postAttempt(req, res, ws, workspaceRoot, `http://${base}`, schema, clock);
       const name = /^\/lab\/([a-z]+)$/.exec(path)?.[1];
@@ -269,14 +316,18 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
       if (runner && action) return postLab(runner, req, res, action, port);
       const routes: Record<string, unknown> = { '/term/input': 'input', '/term/resize': 'resize' };
       const route = routes[path];
-      if (term && route) return postTerm(term, req, res, route, port);
+      if (terminal && route) return postTerm(req, res, route, port, query);
       return send(req, res, HTTP.notFound, 'not found\n', undefined, true);
     }
     if (!isBodyless) return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n', undefined, true);
     if ((labs || terminal) && path === '/labs/open') return openLabs(req, res, port);
-    if (term && path === '/term/stream') {
+    if (terminal && path === '/term/stream') {
       if (req.method !== 'GET') return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n');
-      return hasCookie(req, port) ? term.stream(res) : send(req, res, HTTP.forbidden, NO_TERM_COOKIE);
+      if (!hasCookie(req, port)) return send(req, res, HTTP.forbidden, NO_TERM_COOKIE);
+      const target = termForLesson(query);
+      if (!target) return send(req, res, HTTP.notFound, 'not found\n');
+      res.setHeader(TERM_TARGET_HEADER, target.name);
+      return target.term.stream(res);
     }
     if (terminal && path.startsWith('/term/lessons/')) {
       if (!hasCookie(req, port)) return send(req, res, HTTP.forbidden, NO_TERM_COOKIE);
@@ -312,5 +363,6 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     const body = served.body;
     send(req, res, HTTP.ok, served.type.startsWith('text/html') ? branded(body.toString('utf8')) : body, served.type); // HEAD: node:http drops the body itself
   });
-  return { server, stopLabs: runner?.stopAll, killLabs: runner?.killAll, stopShell: term?.stopShell, killShell: term?.killShell };
+  return { server, stopLabs: runner?.stopAll, killLabs: runner?.killAll,
+    stopShell: terminal ? endShells('stopShell') : undefined, killShell: terminal ? endShells('killShell') : undefined };
 }
