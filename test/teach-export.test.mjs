@@ -1,7 +1,7 @@
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync } from 'node:fs';
+import { constants, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -684,9 +684,8 @@ test('only the last element whose data-block is sources, and only a closed one, 
   assert.deepEqual(lines(r2, 'mention'), ['mention lessons/0002-two.html: Ask Claude Code.']);
 });
 
-// Spec 49 test 7 and D8: the export reads pages without --labs, so a lab section exports as its steps and the author's
-// captured output; a page holding a declared env value, or a lab section beside an invalid manifest, refuses.
-test('an exported lab is the steps and captured output with no buttons; labs/ and evidence/ are not copied; the secret and lab-manifest refusals (spec 49 test 7)', () => {
+// Spec 49 test 7 and D8, updated for S.1b's exported scripts and instructions.
+test('an exported lab keeps the cost and captured output with no buttons; the secret and lab-manifest refusals (spec 49 test 7)', () => {
   const value = 'made-up-value-0123';
   const sha = (b) => createHash('sha256').update(b).digest('hex');
   const { vault, ws } = exportRepo({ edit: (w) => {
@@ -706,10 +705,12 @@ test('an exported lab is the steps and captured output with no buttons; labs/ an
   const page = ok.files.get('lessons/0001-one.html');
   const lab = /<section data-block="lab"[\s\S]*?<\/section>/.exec(page)[0];
   console.log(`exported lab section: ${lab}`);
-  assert.equal(lab, `<section data-block="lab" aria-label="lab" data-lab="demo"><p class="lab-cost">About a second, no downloads</p><p>The author ran:</p><pre>labs/up.sh</pre><pre>evidence/0001/verify.sh</pre><pre>lessons/files/0002-lab/down.sh</pre><data class="lab-pin" value="${/value="([0-9a-f]{64})"/.exec(lab)[1]}"></data><p>It prints one line.</p><pre>up</pre></section>`);
+  assert.match(lab, /^<section data-block="lab" aria-label="lab" data-lab="demo"><p class="lab-cost">About a second, no downloads<\/p>/);
+  assert.match(lab, /<p>Check your work<\/p><pre>\.\/evidence\/0001\/verify\.sh<\/pre>/);
+  assert.match(lab, /<data class="lab-pin" value="[0-9a-f]{64}"><\/data><p>It prints one line\.<\/p><pre>up<\/pre><\/section>$/);
   assert.doesNotMatch(page, /<button|data-lab-live|lab-open/);
-  assert.deepEqual([...ok.files.keys()].filter((p) => /^(labs|evidence)\//.test(p)), []);
-  assert.ok(ok.files.has('lessons/files/0002-lab/down.sh'), 'a script under lessons/files/ is copied as any file there is');
+  assert.deepEqual([...ok.files.keys()].filter((p) => /^(labs|evidence)\//.test(p)).sort(), ['evidence/0001/verify.sh', 'labs/up.sh']);
+  assert.ok(ok.files.has('lessons/files/0002-lab/down.sh'), 'the named script under lessons/files/ is copied');
   // The value of a declared name, set in the export's environment, in an exported page.
   const leak = exportWorkspace(ws, { vaultPath: vault, entries, env: { LAB_TOKEN: value } });
   console.log(`LAB_TOKEN set: exit ${leak.code} ${leak.lines.filter((l) => l.startsWith('secret')).join('; ')}`);
@@ -719,6 +720,7 @@ test('an exported lab is the steps and captured output with no buttons; labs/ an
   writeFileSync(join(ws, 'labs', 'labs.json'), '{');
   const bad = exportWorkspace(ws, { vaultPath: vault, entries, env: { LAB_TOKEN: value } });
   assert.deepEqual([bad.code, bad.lines.filter((l) => l.startsWith('lab-manifest'))], [1, ['lab-manifest labs/labs.json: invalid; run teach lint']]);
+  assert.deepEqual(bad.lines.filter((l) => /^lab-(pin|script) /.test(l)), []);
   const plain = exportRepo();
   mkdirSync(join(plain.ws, 'labs'));
   writeFileSync(join(plain.ws, 'labs', 'labs.json'), '{');
@@ -730,6 +732,222 @@ test('an exported lab is the steps and captured output with no buttons; labs/ an
 });
 
 const EXPORT_TOKEN = 'AKIAIOSFODNN7EXAMPLE'; // AWS's documented example key
+
+const LAB_LESSON = 'lessons/0001-one.html';
+const LAB_SCRIPT = 'labs/demo/up.sh';
+const labHash = (body) => createHash('sha256').update(body).digest('hex');
+
+function labExportRepo(t, {
+  ungated = [], lessonId = 'demo', storedPin, upPath = LAB_SCRIPT, upBody = '#!/bin/sh\necho up\n',
+  shell = false, verify = false, env, checks = [],
+} = {}) {
+  const course = exportRepo({ ungated, edit(ws) {
+    const script = (path, body) => {
+      mkdirSync(dirname(join(ws, path)), { recursive: true });
+      writeFileSync(join(ws, path), body, { mode: 0o755 });
+      return { script: path, sha256: labHash(body) };
+    };
+    const entry = {
+      cost: 'One second & no downloads', timeout: 5,
+      ...(env ? { env } : {}),
+      ...(checks.length ? { checks: checks.map(([path, body, message]) => ({ ...script(path, body), message })) } : {}),
+      up: script(upPath, upBody),
+      down: script('labs/demo/down.sh', '#!/bin/sh\necho down\n'),
+      ...(verify ? { verify: script('evidence/0001/verify.sh', '#!/bin/sh\necho verify\n') } : {}),
+      ...(shell ? { shell: script('labs/demo/shell.sh', '#!/bin/sh\necho shell\n') } : {}),
+    };
+    const unused = { cost: 'Unused', timeout: 5, up: script('labs/unused/up.sh', '#!/bin/sh\n'), down: script('lessons/files/unused/down.sh', '#!/bin/sh\n') };
+    writeFileSync(join(ws, 'labs/labs.json'), JSON.stringify({ version: 1, labs: { demo: entry, unused } }));
+    writeFileSync(join(ws, 'labs/demo/state.local'), 'local state\n');
+    const lesson = join(ws, LAB_LESSON);
+    const pin = storedPin ?? labHash(JSON.stringify(['demo', entry]));
+    writeFileSync(lesson, readFileSync(lesson, 'utf8').replace('<section data-block="sources">', `<section data-block="lab" data-lab="${lessonId}"><data class="lab-pin" value="${pin}"></data><pre>Captured output</pre></section><section data-block="sources">`));
+  } });
+  t.after(() => rmSync(course.repo, { recursive: true, force: true }));
+  return { ...course, out: join(course.repo, 'copy') };
+}
+
+function refusedLabCopy({ ws, out }, expectedLine, env) {
+  const before = snapshot(ws);
+  const result = exportCli([ws, '--out', out], { env });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.deepEqual(lines(result, expectedLine.split(' ')[0] + ' '), [expectedLine]);
+  assert.equal(existsSync(out), false, 'the refusal did not create the copy');
+  assert.deepEqual(snapshot(ws), before);
+  return result.stdout + result.stderr;
+}
+
+function copiedLabBlock({ ws, out }, env) {
+  const result = exportCli([ws, '--out', out], { env });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const block = /<section data-block="lab"[^>]*>[\s\S]*?<\/section>/.exec(read(out, LAB_LESSON));
+  assert.ok(block);
+  return block[0];
+}
+
+test('S.1b copies every named lab script with its bytes and leaves other lab files out', (t) => {
+  const { ws, out } = labExportRepo(t, { shell: true, verify: true, checks: [['labs/demo/check.sh', '#!/bin/sh\necho check\n', 'Check it']] });
+  const result = cli(ws, '--out', out);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const expected = {
+    'evidence/0001/verify.sh': '#!/bin/sh\necho verify\n',
+    'labs/demo/check.sh': '#!/bin/sh\necho check\n',
+    'labs/demo/down.sh': '#!/bin/sh\necho down\n',
+    'labs/demo/shell.sh': '#!/bin/sh\necho shell\n',
+    'labs/demo/up.sh': '#!/bin/sh\necho up\n',
+  };
+  assert.deepEqual(tree(out).filter((path) => /^(evidence|labs)\//.test(path)), Object.keys(expected));
+  for (const [path, body] of Object.entries(expected)) assert.deepEqual(readFileSync(join(out, path)), Buffer.from(body));
+  assert.equal(existsSync(join(out, 'lessons/files/unused/down.sh')), false);
+});
+
+test("S.1b keeps a copied lab script's owner executable bit", (t) => {
+  const { ws, out } = labExportRepo(t);
+  chmodSync(join(ws, 'assets/fig.svg'), 0o755);
+  chmodSync(join(ws, 'labs/demo/down.sh'), 0o644);
+  const result = cli(ws, '--out', out);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.notEqual(statSync(join(out, LAB_SCRIPT)).mode & constants.S_IXUSR, 0);
+  assert.equal(statSync(join(out, 'assets/fig.svg')).mode & constants.S_IXUSR, 0);
+  assert.equal(statSync(join(out, 'labs/demo/down.sh')).mode & constants.S_IXUSR, 0);
+});
+
+test('S.1b refuses a stale lesson lab pin before writing', (t) => {
+  const stalePin = 'a'.repeat(64);
+  const course = labExportRepo(t, { storedPin: stalePin });
+  const output = refusedLabCopy(course, "lab-pin lessons/0001-one.html: lesson does not store the lab's current pin; run teach lint");
+  assert.ok(!output.includes(stalePin));
+});
+
+test('S.1b refuses an unknown lesson lab before writing', (t) => {
+  const course = labExportRepo(t, { lessonId: EXPORT_TOKEN });
+  const output = refusedLabCopy(course, 'lab-pin lessons/0001-one.html: lab is not in the manifest; run teach lint');
+  assert.ok(!output.includes(EXPORT_TOKEN));
+});
+
+test('S.1b refuses changed script bytes before writing', (t) => {
+  const script = `labs/demo/${EXPORT_TOKEN}.sh`;
+  const course = labExportRepo(t, { upPath: script });
+  writeFileSync(join(course.ws, script), '#!/bin/sh\necho changed\n');
+  const output = refusedLabCopy(course, 'lab-script [redacted]: script does not match its pin; run teach lint');
+  assert.ok(!output.includes(EXPORT_TOKEN));
+});
+
+test('S.1b refuses a lab script symlink and leaves its target untouched', (t) => {
+  const upPath = 'lessons/files/0002-lab/up.sh';
+  const course = labExportRepo(t, { upPath });
+  const target = join(course.repo, 'outside.sh');
+  const script = join(course.ws, upPath);
+  writeFileSync(target, readFileSync(script));
+  const before = [readFileSync(target), statSync(target).mode];
+  rmSync(script);
+  symlinkSync(target, script);
+  refusedLabCopy(course, 'lab-script lessons/files/0002-lab/up.sh: script path is invalid or unreadable; run teach lint');
+  assert.ok(lstatSync(script).isSymbolicLink());
+  assert.equal(realpathSync(script), target);
+  assert.deepEqual([readFileSync(target), statSync(target).mode], before);
+});
+
+test('S.1b skips scripts and script refusals for a skipped ungated lab lesson', (t) => {
+  const upPath = 'lessons/files/0002-lab/up.sh';
+  const { ws, out } = labExportRepo(t, { ungated: [LAB_LESSON], upPath });
+  writeFileSync(join(ws, upPath), '#!/bin/sh\necho changed\n');
+  const result = cli(ws, '--out', out, '--skip-ungated');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(lines(result, 'lab-script '), []);
+  assert.deepEqual(lines(result, 'skipped '), ['skipped lessons/0001-one.html']);
+  assert.ok(!tree(out).some((path) => path.startsWith('labs/') || path === upPath));
+});
+
+test('S.1b excludes a manifest-named script with a space when its lab lesson is skipped', (t) => {
+  const upPath = 'lessons/files/0002-lab/start lab.sh';
+  const { ws, out } = labExportRepo(t, { ungated: [LAB_LESSON], upPath });
+  const result = cli(ws, '--out', out, '--skip-ungated');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(lines(result, 'skipped '), [`skipped ${LAB_LESSON}`]);
+  assert.equal(existsSync(join(out, upPath)), false);
+});
+
+test('S.1b keeps a published lesson asset named by a skipped lab lesson', (t) => {
+  const upPath = 'assets/setup.sh';
+  const upBody = '#!/bin/sh\necho setup\n';
+  const { repo, ws, out } = labExportRepo(t, { ungated: [LAB_LESSON], upPath, upBody });
+  const published = 'lessons/0002-two.html';
+  const page = join(ws, published);
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<h1>Two</h1>', '<h1>Two</h1><p><a href="/assets/setup.sh">Download setup</a>.</p>'));
+  recordVerdict(repo, page, 'PASS');
+
+  const result = cli(ws, '--out', out, '--skip-ungated');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(lines(result, 'skipped '), [`skipped ${LAB_LESSON}`]);
+  assert.match(read(out, published), /href="\.\.\/assets\/setup\.sh"/);
+  assert.deepEqual(readFileSync(join(out, upPath)), Buffer.from(upBody));
+});
+
+test('S.1b writes a script under lessons/files once with its owner executable bit', (t) => {
+  const upPath = 'lessons/files/0002-lab/up.sh';
+  const { ws, out } = labExportRepo(t, { upPath });
+  const result = cli(ws, '--out', out);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(tree(join(out, 'lessons/files/0002-lab')), ['check.sh', 'up.sh']);
+  assert.equal(read(out, upPath), '#!/bin/sh\necho up\n');
+  assert.notEqual(statSync(join(out, upPath)).mode & constants.S_IXUSR, 0);
+});
+
+test('S.1b refuses a secret token in a pinned script before writing', (t) => {
+  const course = labExportRepo(t, { upBody: `#!/bin/sh\necho ${EXPORT_TOKEN}\n` });
+  const output = refusedLabCopy(course, 'secret labs/demo/up.sh: aws-access-key');
+  assert.ok(!output.includes(EXPORT_TOKEN));
+});
+
+test('S.1b refuses an HTML-escaped declared secret in a lab check message before writing', (t) => {
+  const value = 'fixture&env-value';
+  const escaped = 'fixture&amp;env-value';
+  const course = labExportRepo(t, {
+    env: ['LAB_TOKEN'], checks: [['labs/demo/check.sh', '#!/bin/sh\nexit 0\n', `Confirm ${value}`]],
+  });
+  writeFileSync(join(course.ws, 'assets', `${escaped}.html`), '<p>Extra</p>');
+  const output = refusedLabCopy(course, `secret ${LAB_LESSON}: LAB_TOKEN`, { LAB_TOKEN: value });
+  assert.ok(!output.includes(value));
+  assert.ok(!output.includes(escaped));
+});
+
+test('S.1b shows copy instructions and start, shell and stop commands', (t) => {
+  const block = copiedLabBlock(labExportRepo(t, { shell: true }));
+  assert.match(block, /scripts are in this copy, so read each one before running it from the folder that holds index\.html/);
+  assert.match(block, /If a script fails to start because it is not executable, use <code>chmod \+x<\/code>/);
+  assert.match(block, /<p>Start<\/p><pre>\.\/labs\/demo\/up\.sh<\/pre><p>Open a shell<\/p><pre>\.\/labs\/demo\/shell\.sh<\/pre><p>Stop<\/p><pre>\.\/labs\/demo\/down\.sh<\/pre>/);
+  assert.doesNotMatch(block, /The author ran:/);
+});
+
+test('S.1b shows only start and stop when shell and verify are absent', (t) => {
+  const block = copiedLabBlock(labExportRepo(t));
+  assert.deepEqual([...block.matchAll(/<pre>(\.\/[^<]+)<\/pre>/g)].map((match) => match[1]), ['./labs/demo/up.sh', './labs/demo/down.sh']);
+  assert.doesNotMatch(block, /Open a shell|Check your work/);
+});
+
+test('S.1b names the environment variables to set before starting', (t) => {
+  const block = copiedLabBlock(labExportRepo(t, { env: ['LAB_TOKEN', 'LAB_REGION'] }), { LAB_TOKEN: 'fixture-env-value' });
+  assert.match(block, /Before starting the lab, set these environment variables: <code>LAB_TOKEN<\/code>, <code>LAB_REGION<\/code>\./);
+  assert.ok(!block.includes('fixture-env-value'));
+});
+
+test('S.1b shows each check message and command before start', (t) => {
+  const block = copiedLabBlock(labExportRepo(t, { checks: [
+    ['labs/demo/check.sh', '#!/bin/sh\necho first\n', 'Confirm <input> & access'],
+    ['evidence/0001/check.sh', '#!/bin/sh\necho second\n', 'Check the inputs'],
+  ] }));
+  assert.match(block, /<p>Before you start<\/p><p>Confirm &lt;input&gt; &amp; access<\/p><pre>\.\/labs\/demo\/check\.sh<\/pre><p>Check the inputs<\/p><pre>\.\/evidence\/0001\/check\.sh<\/pre><p>Start<\/p>/);
+});
+
 test('teach export omits a mention sentence that contains a secret next to an HTML tag', (t) => {
   const { repo, ws } = exportRepo({ step: 'Run teach serve and look for <span>' + EXPORT_TOKEN + '</span>_backup.' });
   t.after(() => rmSync(repo, { recursive: true, force: true }));

@@ -15,7 +15,7 @@ import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { MIB } from './units.ts';
 import { validateEntry, missionPrefs, isReadingCourse } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
-import { checkPinnedScript, labScripts, readLabs, labPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
+import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
@@ -92,7 +92,6 @@ const EXAMPLE_PROMPT_LENGTH = 2;
 const FIGURE_LABEL_ADVANCE_RATIO = 0.5;
 const CENTERED_LABEL_DIVISOR = 2;
 const FIGURE_BOX_LABEL_INSET = 4;
-const OWNER_EXECUTE = 0o100;
 const FINDING_EXCERPT_MAX_CHARS = 60;
 const CHECKED_TASK_SCRIPT_COUNT = 3;
 const PROJECT_PREREQUISITES_MIN = 2;
@@ -582,7 +581,7 @@ function lintLabManifest(ws: string, manifest: LabManifest): Finding[] {
       seen.add(`${scriptPin.script}\0${scriptPin.sha256}`);
       const script = checkPinnedScript(ws, scriptPin);
       if (script === null) { add('LAB_HASH_MISMATCH', `${scriptPin.script} cannot be read`); continue; }
-      if (!(statSync(join(ws, scriptPin.script)).mode & OWNER_EXECUTE)) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} has no owner executable bit`);
+      if (!script.ownerExecutable) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} has no owner executable bit`);
       if (!script.hasShebang) add('LAB_SCRIPT_NOT_RUNNABLE', `${scriptPin.script} does not start with #!`);
       if (!script.matchesPin) add('LAB_HASH_MISMATCH', `${scriptPin.script} changed: read the change, then copy sha256 ${script.hash} into labs.json`);
     }
@@ -610,9 +609,9 @@ function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: stri
   if (!Object.hasOwn(labs, labRef.id)) { add('LAB_UNKNOWN', `data-lab ${labRef.id} is not in ${LAB_MANIFEST}`); return; }
   const lab = labs[labRef.id];
   if (lab === undefined) throw new Error('labSectionFindings: expected an own lab entry');
-  const pin = labPin(labRef.id, lab);
+  const { pin, matchesPin } = checkLessonLabPin(labRef.id, lab, labRef.pin);
   if (labRef.pin === null) add('LAB_PIN_STALE', `lab section has no lab-pin element; the lab's pin is ${pin}`);
-  else if (labRef.pin !== pin) add('LAB_PIN_STALE', `the stored pin is ${labRef.pin}; the lab's pin is ${pin}`);
+  else if (!matchesPin) add('LAB_PIN_STALE', `the stored pin is ${labRef.pin}; the lab's pin is ${pin}`);
   if (shape === 'project' && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${labRef.id} has no verify; a project lesson's lab needs one`);
 }
 

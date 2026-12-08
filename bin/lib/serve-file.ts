@@ -5,7 +5,7 @@ import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { HTTP } from './http-status.ts';
 import { extractCites } from './lesson-format.ts';
-import { lessonLab, readLabs } from './labs.ts';
+import { lessonLab, manifestLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
 
@@ -13,10 +13,15 @@ type NavRow = LessonRow & { path: string; title: string };
 type NavIndex = LessonIndex<NavRow> & { pages?: readonly NavRow[] | null | undefined };
 type Titles = Readonly<Record<string, unknown>>;
 type SourceHref = (id: string) => unknown;
-type LabMode = 'open' | 'live';
+type LabMode = 'open' | 'live' | CopyLabMode;
 type LabStep = { script: string };
 type LabSteps = { cost: string; up: LabStep; down: LabStep; verify?: LabStep | undefined };
 type Labs = ReturnType<typeof readLabs>['labs'];
+type CopyLabMode = {
+  mode: 'copy';
+  manifest: Labs | null;
+  onLab: (block: NonNullable<ReturnType<typeof lessonLab>>, lab: Labs[string] | undefined) => void;
+};
 type ServeOptions = { titles?: Titles | undefined; sourceHref?: SourceHref | undefined; bytes?: boolean | undefined; lab?: LabMode | undefined };
 type ServeResult = { status: typeof HTTP.badRequest | typeof HTTP.notFound; body?: never; type?: never } |
   { status: typeof HTTP.ok; body?: never; type?: never } |
@@ -82,28 +87,47 @@ export function footnoteCitations(html: string, titles: Titles = {}, sourceHref:
   return body + opening + srcBody + closing + after;
 }
 
+const labCostHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml(lab.cost)}</p>`;
 // Spec 49 D3: what the server shows of a lab: its cost line and the paths of the steps the author ran, escaped.
-export const labStepsHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml(lab.cost)}</p><p>The author ran:</p>` +
+export const labStepsHtml = (lab: LabSteps): string => labCostHtml(lab) + '<p>The author ran:</p>' +
   [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('');
+
+function labCopyHtml(lab: Labs[string]): string {
+  const command = (label: string, step: LabStep) => `<p>${escapeHtml(label)}</p><pre>./${escapeHtml(step.script)}</pre>`;
+  return labCostHtml(lab) +
+    "<p>The lab's scripts are in this copy, so read each one before running it from the folder that holds index.html.</p>" +
+    '<p>If a script fails to start because it is not executable, use <code>chmod +x</code> on that script.</p>' +
+    (lab.env?.length ? `<p>Before starting the lab, set these environment variables: ${lab.env.map((name) => `<code>${escapeHtml(name)}</code>`).join(', ')}.</p>` : '') +
+    (lab.checks?.length ? '<p>Before you start</p>' + lab.checks.map((check) => command(check.message, check)).join('') : '') +
+    command('Start', lab.up) + (lab.shell ? command('Open a shell', lab.shell) : '') +
+    (lab.verify ? command('Check your work', lab.verify) : '') + command('Stop', lab.down);
+}
+
 export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
 // After the opening tag of the lab block parseBlocks returns, when labs/labs.json is valid and names its data-lab:
 // the steps, then under --labs on a request without the lab cookie (`lab: 'open'`) the lab-open line. With the
 // cookie (`lab: 'live'`) the opening tag gains data-lab-live, and data-lab-verify when the lab has one, which the
-// widget's buttons need. Else nothing.
+// widget's buttons need. A copy uses the manifest already read by export and shows commands for the reader.
 function withLabSteps(ws: string, html: string, mode: LabMode | undefined): string {
   const lessonBlock = lessonLab(html);
-  if (!lessonBlock?.id) return html;
-  let labs: Labs;
-  try { ({ labs } = readLabs(ws)); } catch { return html; }
-  const entry = Object.entries(labs).find(([id]: [string, Labs[string]]) => id === lessonBlock.id);
-  if (!entry) return html;
-  const [, lab] = entry;
+  if (!lessonBlock) return html;
+  const copy = typeof mode === 'object' && mode.mode === 'copy' ? mode : undefined;
+  let labs: Labs | null;
+  if (copy) labs = copy.manifest;
+  else {
+    if (!lessonBlock.id) return html;
+    try { ({ labs } = readLabs(ws)); } catch { return html; }
+  }
+  const lab = labs && lessonBlock.id ? manifestLab(labs, lessonBlock.id) : undefined;
+  copy?.onLab(lessonBlock, lab);
+  if (!lab) return html;
   const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
-  return html.slice(0, lessonBlock.start - 1) + live + '>' + labStepsHtml(lab) + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(lessonBlock.start);
+  const steps = copy ? labCopyHtml(lab) : labStepsHtml(lab);
+  return html.slice(0, lessonBlock.start - 1) + live + '>' + steps + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(lessonBlock.start);
 }
 
 // The resolved file to serve for a URL path, or a status: 400 undecodable, 404 anything not allowlisted.
-// `lab` is 'open' or 'live' under teach serve --labs (withLabSteps), else undefined.
+// `lab` selects teach serve --labs options or the lab steps for a copy.
 export function serveFile(workspaceDir: string, urlPath: string, { titles, sourceHref, bytes = true, lab }: ServeOptions = {}): ServeResult {
   let decoded: string;
   try { decoded = decodeURIComponent(urlPath); } catch { return { status: HTTP.badRequest }; }

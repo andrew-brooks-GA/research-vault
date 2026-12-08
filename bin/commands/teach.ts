@@ -174,7 +174,7 @@ function exportCopy(ws: string, args: Args, now: Date) {
     if (exported.error) process.stderr.write(exported.error + '\n');
     return exported.code;
   }
-  try { writeExport(dir, exported.files); } catch (caught) {
+  try { writeExport(dir, exported.files, exported.executable); } catch (caught) {
     return refuse(`cannot write under ${shownDir} (${readError(caught)}); removed what this run wrote`);
   }
   out(`wrote ${exported.files.size} files to ${shownDir}`);

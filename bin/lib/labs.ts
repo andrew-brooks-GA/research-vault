@@ -1,7 +1,7 @@
 // Spec 49: the lab manifest `labs/labs.json`, its reader and the pins (D1, D2), and the runner (D4 to D7). Here
 // `launch` is the one function that calls spawn. task.mjs also imports node:child_process: it starts a checked
 // task's checker for `teach check` (issue 79 D4), and stops its group with stopGroup.
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
@@ -73,13 +73,18 @@ const keysOk = (candidate: Record<string, unknown>, required: string[], optional
 export const LAB_TEXT_BAD_RE: RegExp = /[\p{Cc}\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 export const isLabText = (text: unknown, max: number): boolean => typeof text === 'string' && text.length >= 1 && text.length <= max && !LAB_TEXT_BAD_RE.test(text);
 
-// A script path's problem, or null: the pattern, no empty or dot segment, one of the three roots, the root inside
-// the workspace (a symlinked root leading out is refused), the script inside its root and a regular file (lstat).
-function scriptProblem(ws: string, path: unknown) {
-  if (typeof path !== 'string' || !PATH_RE.test(path)) return 'does not match ^[A-Za-z0-9._/-]+$';
-  if (path.split('/').some((segment: string) => segment === '' || segment.startsWith('.'))) return 'has an empty segment or one starting with .';
+function scriptLocation(path: unknown) {
+  if (typeof path !== 'string' || !PATH_RE.test(path)) return { problem: 'does not match ^[A-Za-z0-9._/-]+$' };
+  if (path.split('/').some((segment: string) => segment === '' || segment.startsWith('.'))) return { problem: 'has an empty segment or one starting with .' };
   const root = LAB_ROOTS.find((rootPrefix: string) => path.startsWith(rootPrefix));
-  if (!root) return `is not under ${LAB_ROOTS.join(', ')}`;
+  return root ? { root, path } : { problem: `is not under ${LAB_ROOTS.join(', ')}` };
+}
+
+// A script path's problem, or null: the root inside the workspace (a symlinked root leading out is refused),
+// the script inside its root and a regular file (lstat).
+function scriptProblem(ws: string, name: unknown) {
+  const { problem, root, path } = scriptLocation(name);
+  if (problem !== undefined) return problem;
   if (!isInside(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
   if (!isInside(join(ws, root), join(ws, path))) return `resolves outside ${root}`;
   const st = lstatSync(join(ws, path), { throwIfNoEntry: false });
@@ -90,17 +95,24 @@ function scriptProblem(ws: string, path: unknown) {
 // Null for an unreadable or disallowed path. Lint can report both a changed pin and a missing shebang.
 export function checkPinnedScript(ws: string, cmd: Command) {
   let bytes: Buffer;
+  let ownerExecutable: boolean;
   try {
     if (scriptProblem(ws, cmd.script)) return null;
-    bytes = readFileSync(join(ws, cmd.script));
+    const fd = openSync(join(ws, cmd.script), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return null;
+      ownerExecutable = (st.mode & constants.S_IXUSR) !== 0;
+      bytes = readFileSync(fd);
+    } finally { closeSync(fd); }
   } catch { return null; }
   const hash = sha256Hex(bytes);
-  return { bytes, hash, matchesPin: hash === cmd.sha256, hasShebang: bytes.subarray(0, SHEBANG.length).toString('latin1') === SHEBANG };
+  return { bytes, ownerExecutable, hash, matchesPin: hash === cmd.sha256, hasShebang: bytes.subarray(0, SHEBANG.length).toString('latin1') === SHEBANG };
 }
 
 // D1: the validated manifest, its keys in the order the spec lists them; a missing file is a manifest with no labs.
-// Throws with one line per problem.
-export function readLabs(ws: string): Manifest {
+// Throws with one line per problem. Export defers path checks to checkPinnedScript for the labs it copies.
+export function readLabs(ws: string, { checkScriptPaths = true } = {}): Manifest {
   const file = join(ws, LAB_MANIFEST);
   const problems: string[] = [];
   const fail: () => never = () => { throw Object.assign(new Error(problems.join('\n')), { code: 'LAB_MANIFEST_INVALID', problems }); };
@@ -140,7 +152,7 @@ export function readLabs(ws: string): Manifest {
         return undefined;
       }
       const { script, sha256 } = commandEntry;
-      const problem = scriptProblem(ws, script);
+      const problem = checkScriptPaths || typeof script !== 'string' ? scriptProblem(ws, script) : null;
       if (problem) add(`${name} ${typeof script === 'string' && PATH_RE.test(script) ? script : 'script'} ${problem}`);
       const hashOk = typeof sha256 === 'string' && HEX_RE.test(sha256);
       if (!hashOk) add(`${name} sha256 must be 64 lowercase hex characters`);
@@ -182,6 +194,11 @@ export function readLabs(ws: string): Manifest {
 // D2: the lab's pin, SHA-256 hex of JSON.stringify([id, lab]) with the entry as readLabs returns it.
 export const labPin = (id: string, lab: Lab): string => sha256Hex(JSON.stringify([id, lab]));
 
+export function checkLessonLabPin(id: string, lab: Lab, storedPin: string | null) {
+  const pin = labPin(id, lab);
+  return { pin, matchesPin: storedPin === pin };
+}
+
 export const manifestLab = (labs: Labs, id: string): Lab | undefined => Object.hasOwn(labs, id) ? labs[id] : undefined;
 
 export const labScripts = (lab: Lab): Command[] =>
@@ -215,8 +232,8 @@ export const LAB_ACTIONS: LabAction[] = ['run', 'stop', 'reset', 'verify'];
 export const LAB_BODY_MAX: number = 256;
 export const labCookie = (port: number): string => `rv-labs-${port}`;
 
-// Check 9: a regular file lessons/<lesson id>.html whose lab block names `id` and stores `pin`.
-function lessonStoresPin(ws: string, id: string, pin: string) {
+// Check 9: a regular file lessons/<lesson id>.html whose lab block names `id` and stores its current pin.
+function lessonStoresPin(ws: string, id: string, lab: Lab) {
   const dir = join(ws, 'lessons');
   if (!isInsideWorkspaceFolder(ws, dir)) return false;
   let names: string[] = [];
@@ -226,7 +243,7 @@ function lessonStoresPin(ws: string, id: string, pin: string) {
     try {
       if (!lstatSync(file).isFile() || !isInsideWorkspaceFolder(ws, dir, file)) return false;
       const labBlock = lessonLab(readFileSync(file, 'utf8'));
-      return labBlock?.id === id && labBlock.pin === pin;
+      return labBlock?.id === id && checkLessonLabPin(id, lab, labBlock.pin).matchesPin;
     } catch { return false; }
   });
 }
@@ -244,7 +261,7 @@ export function labRefusal(ws: string, action: LabScriptAction, id: string, env:
   if (!lab) return [HTTP.notFound, 'no lab'];
   if ((action === 'verify' || action === 'shell') && !lab[action]) return [HTTP.notFound, `no ${action}`];
   if (action === 'stop') return jobs.some((job: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(job, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
-  if (!lessonStoresPin(ws, id, labPin(id, lab))) return [HTTP.conflict, "no lesson stores this lab's current pin"];
+  if (!lessonStoresPin(ws, id, lab)) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const command of actionScripts(lab, action)) {
     if (command === undefined) throw new Error('labRefusal: expected an action script');
     if (!checkPinnedScript(ws, command)?.matchesPin) return [HTTP.conflict, `pin mismatch: ${command.script}`];

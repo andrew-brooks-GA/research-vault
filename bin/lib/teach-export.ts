@@ -10,7 +10,7 @@ import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-f
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, extractCites, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
-import { readLabs, lessonLab, labSecretValues } from './labs.ts';
+import { readLabs, checkLessonLabPin, labScripts, checkPinnedScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
@@ -25,13 +25,15 @@ import type { Brand, DividedIndex, Labs, LessonIndex } from './teach-pages.ts';
 
 // Positions in the imported README_SECTIONS tuple.
 const README_HOW_TO_TAKE_INDEX = 2;
+const EXECUTABLE_MODE = 0o755;
 
 type ExportPageOptions = { key: string; index: DividedIndex; brand?: Brand | undefined; year?: number | undefined };
 type SourceEntry = Pick<ReturnType<typeof buildManifest>['entries'][number], 'id' | 'title' | 'summary' | 'source_url'>;
 export type RunnerOptions = Parameters<typeof labRunner>[1];
 export type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
 type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
-type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } | { code: 0; lines: string[]; files: Map<string, ServedBody> };
+type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } |
+  { code: 0; lines: string[]; files: Map<string, ServedBody>; executable: Set<string> };
 
 // Spec 48: `teach export`, a static copy of the workspace that works from file://. An exported page is the
 // served page (serveFile, indexHtml) passed through exportPage; everything is built in memory and checked before
@@ -122,7 +124,7 @@ function exportReadme(text: string, howToTake: string) {
 }
 
 // Only descend into contained directories. A nested link is listed for serveFile to check as a file.
-function walk(ws: string, root: string, rel: string, refused: string[]): string[] {
+function walk(ws: string, root: string, rel: string, refused: string[], scriptPaths: ReadonlySet<string>): string[] {
   const path = join(ws, rel);
   if (!isInsideWorkspaceFolder(ws, root, path)) { refused.push(rel); return []; }
   let ents;
@@ -130,7 +132,8 @@ function walk(ws: string, root: string, rel: string, refused: string[]): string[
   return ents.sort((left, right) => (left.name < right.name ? -1 : 1)).flatMap((entry) => {
     if (entry.name.startsWith('.')) return [];
     const child = `${rel}/${entry.name}`;
-    if (entry.isDirectory()) return walk(ws, root, child, refused);
+    if (entry.isDirectory()) return walk(ws, root, child, refused, scriptPaths);
+    if (scriptPaths.has(child)) return [];
     if (!isInside(root, join(ws, child))) { refused.push(child); return []; }
     return [child];
   });
@@ -191,11 +194,20 @@ const withCastText = (ws: string, pagePath: string, html: string, onCast: (path:
 export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
   const key = workspaceKey(ws);
   let manifest: Labs | null = null;
-  try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
+  try { ({ labs: manifest } = readLabs(ws, { checkScriptPaths: false })); } catch { /* refused below when a page has a lab section */ }
   const values = manifest === null ? [] : labSecretValues(manifest, env);
-  const safe = (text: string) => secretSafe(text, values);
+  const escapedValues = values.flatMap(([name, value]): [string, string][] => {
+    const escaped = escapeHtml(value);
+    return escaped === value ? [] : [[name, escaped]];
+  });
+  const pageValues = [...values, ...escapedValues];
+  const safe = (text: string) => secretSafe(text, pageValues);
+  const nameOf = (path: string) => screenName(safe(path));
   const refused: string[] = [];
-  const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused));
+  // Read manifest-named scripts under lessons/files/ through the pin check.
+  const scriptPaths = new Set(Object.values(manifest ?? {}).flatMap(labScripts)
+    .map(({ script }) => script).filter((script) => script.startsWith('lessons/files/')));
+  const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused, scriptPaths));
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
     const file = join(ws, name);
     try {
@@ -229,8 +241,19 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const files = new Map<string, ServedBody>();
   const casts = new Map<string, string>();
   const replayPages = new Map<string, string>();
+  const selectedLabs = new Set<Labs[string]>();
+  const pinRefusals: string[] = [];
+  let invalidManifest = false;
   for (const pagePath of pages) {
-    const { body } = serveFile(ws, urlOf(pagePath), { titles, sourceHref });
+    const { body } = serveFile(ws, urlOf(pagePath), {
+      titles, sourceHref,
+      lab: { mode: 'copy', manifest, onLab: ({ id, pin }, lab) => {
+        if (manifest === null) invalidManifest = true;
+        else if (!id || !lab) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe('lab is not in the manifest')}; run teach lint`);
+        else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe("lesson does not store the lab's current pin")}; run teach lint`);
+        else selectedLabs.add(lab);
+      } },
+    });
     if (body === undefined) { refused.push(pagePath); continue; }
     const page = body.toString('utf8');
     const inlined = withCastText(ws, pagePath, page, (path, replay) => {
@@ -265,6 +288,19 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
     return [pagePath, body];
   });
+  const executable = new Set<string>();
+  const scriptRefusals = new Map<string, string>();
+  for (const lab of selectedLabs) for (const command of labScripts(lab)) {
+    const path = command.script;
+    const script = checkPinnedScript(ws, command);
+    if (!script?.matchesPin) {
+      const problem = script ? 'script does not match its pin' : 'script path is invalid or unreadable';
+      scriptRefusals.set(path, problem);
+      continue;
+    }
+    files.set(path, script.bytes);
+    if (script.ownerExecutable) executable.add(path);
+  }
   const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
   const examples = courseSecretExamples(pages.flatMap((path) => {
@@ -280,14 +316,14 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   for (const [path, body] of files) {
     const shapeText = casts.has(path) ? null : replayPages.get(path) ?? body;
-    for (const { kind } of findSecrets(body, values, examples, { shapeText, first: true })) {
+    const valuesForFile = typeof body === 'string' && /\.html?$/i.test(path) ? pageValues : values;
+    for (const { kind } of findSecrets(body, valuesForFile, examples, { shapeText, first: true })) {
       const kinds = hitsByFile.get(path) ?? new Set<string>();
       kinds.add(kind);
       hitsByFile.set(path, kinds);
     }
   }
   const quoteCourse = hitsByFile.size === 0;
-  const nameOf = (path: string) => screenName(safe(path));
   const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${safe(kind)}`));
   const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) =>
     `unknown-source ${nameOf(pagePath)}: ${quoteCourse ? screenText(safe(id)) : 'citation has no matching vault entry'}`));
@@ -305,25 +341,25 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     return [];
   });
   // Spec 49 D8: a lab page needs a valid manifest. The copy is checked even when the manifest is invalid.
-  const lab = manifest === null && html.some(([pagePath, pageHtml]) => pagePath.startsWith('lessons/') && lessonLab(pageHtml))
-    ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [];
+  const scriptLines = [...scriptRefusals].map(([path, problem]) => `lab-script ${nameOf(path)}: ${safe(problem)}; run teach lint`);
+  const labLines = invalidManifest ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [...pinRefusals, ...scriptLines];
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}`), ...mention, ...unknown, ...collide, ...lab, ...secrets, ...brandLine];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || lab.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+  if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
     const url = entry.source_url;
     lines.push(`source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`);
   }
-  return { code: 0, lines, files };
+  return { code: 0, lines, files, executable };
 }
 
 // Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.
 // When a write fails, what this run created is removed (`dir` itself when it was absent) and the error rethrown.
-export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>): void {
+export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>, executable: ReadonlySet<string>): void {
   const existed = lstatSync(dir, { throwIfNoEntry: false }) !== undefined; // a dangling link exists: never removed
   const made = [];
   try {
@@ -333,7 +369,7 @@ export function writeExport(dir: string, files: Iterable<readonly [string, Serve
       if (!isInside(dir, dest)) throw new Error(`${filePath} would be written outside ${dir}`);
       const sub = mkdirSync(dirname(dest), { recursive: true });
       if (sub) made.push(sub);
-      writeFileSync(dest, body, { flag: 'wx' });
+      writeFileSync(dest, body, { flag: 'wx', mode: executable.has(filePath) ? EXECUTABLE_MODE : undefined });
       made.push(dest);
     }
   } catch (caught) {
