@@ -1,11 +1,12 @@
 // Lesson parser and lint: lessons, reference docs and the workspace store (spec 12 "Lesson lint").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, renameSync, chmodSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, renameSync, chmodSync, readdirSync, symlinkSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv } from './helpers.mjs';
+import { createHash } from 'node:crypto';
+import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv, watchFileOpens } from './helpers.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { checkCitations } from '../bin/commands/check.ts';
@@ -691,6 +692,164 @@ const checkedTask = () => {
   return dir;
 };
 const editTask = (dir, rel, from, to) => { const p = join(dir, rel); writeFileSync(p, readFileSync(p, 'utf8').replace(from, to)); };
+
+
+const EXAMPLE_KEY = 'AKIAIOSFODNN7EXAMPLE'; // AWS's documented example key
+const DECLARED_LICENSE = 'made-up-license-value';
+const TOKEN_LESSON = 'lessons/0001-files.html';
+const TOKEN_EVIDENCE = 'evidence/0001/secret-test.txt';
+const secretFinding = (file, line, kind = 'aws-access-key') =>
+  ({ code: 'LESSON_SECRET', file, message: 'line ' + line + ': ' + kind, warning: false });
+function secretWorkspace(t, html = '') {
+  const ws = checkedTask();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  if (html) {
+    const path = join(ws, TOKEN_LESSON);
+    writeFileSync(path, html + '\n' + readFileSync(path, 'utf8'));
+  }
+  return ws;
+}
+function lintSecrets(ws, values = [EXAMPLE_KEY]) {
+  const findings = lintWorkspace(ws, ctxFor(ws));
+  for (const value of values) assert.ok(!JSON.stringify(findings).includes(value));
+  return findings;
+}
+function declareLicense(ws, scriptBody = '#!/bin/sh\nexit 0\n') {
+  mkdirSync(join(ws, 'labs'));
+  writeFileSync(join(ws, 'labs/up.sh'), scriptBody, { mode: 0o755 });
+  const command = { script: 'labs/up.sh', sha256: createHash('sha256').update(scriptBody).digest('hex') };
+  writeFileSync(join(ws, 'labs/labs.json'), JSON.stringify({
+    version: 1, labs: { demo: { cost: 'Free', timeout: 5, env: ['LAB_LICENSE'], up: command, down: command } },
+  }));
+}
+function lintSecretCli(ws) {
+  const { status, stdout, stderr, error } = spawnSync(process.execPath,
+    [join(REPO_ROOT, 'bin/research-vault.mjs'), 'teach', 'lint', '--vault', VAULT, ws], {
+      env: testEnv({ LAB_LICENSE: DECLARED_LICENSE }), encoding: 'utf8', timeout: 30000,
+    });
+  assert.ifError(error);
+  assert.ok(!(stdout + stderr).includes(DECLARED_LICENSE));
+  return [status, stdout.split('\n').filter((line) => line.startsWith('LESSON_SECRET '))];
+}
+
+test('teach lint names the line of a token shape in a lesson', (t) => {
+  const ws = secretWorkspace(t, '<pre>\nkey ' + EXAMPLE_KEY + '\n</pre>');
+  assert.deepEqual(lintSecrets(ws).filter((finding) => finding.code === 'LESSON_SECRET'), [secretFinding(TOKEN_LESSON, 2)]);
+});
+
+test('teach lint names the line of a token shape in evidence', (t) => {
+  const ws = secretWorkspace(t);
+  writeFileSync(join(ws, TOKEN_EVIDENCE), 'Output:\n' + EXAMPLE_KEY);
+  assert.deepEqual(lintSecrets(ws).filter((finding) => finding.code === 'LESSON_SECRET'), [secretFinding(TOKEN_EVIDENCE, 2)]);
+});
+
+test('teach lint finds a declared environment value in a lab script', (t) => {
+  const ws = secretWorkspace(t);
+  declareLicense(ws, '#!/bin/sh\n# ' + DECLARED_LICENSE + '\nexit 0\n');
+  assert.deepEqual(lintSecretCli(ws), [1, ['LESSON_SECRET  labs/up.sh: line 2: LAB_LICENSE']]);
+});
+
+test('the course secret scan skips dot names', async (t) => {
+  const ws = secretWorkspace(t);
+  const file = join(ws, 'evidence/.hidden');
+  writeFileSync(file, EXAMPLE_KEY);
+  let findings;
+  const opened = await watchFileOpens(t, () => { findings = lintSecrets(ws); });
+  assert.ok(!opened.some(([, path]) => path === file), 'the dot file was not read');
+  assert.deepEqual(findings, []);
+});
+
+test('the course secret scan skips folders outside the named places', async (t) => {
+  const ws = secretWorkspace(t);
+  mkdirSync(join(ws, 'src'));
+  const file = join(ws, 'src/config.txt');
+  writeFileSync(file, EXAMPLE_KEY);
+  let findings;
+  const opened = await watchFileOpens(t, () => { findings = lintSecrets(ws); });
+  assert.ok(!opened.some(([, path]) => path === file), 'the file outside the named places was not read');
+  assert.deepEqual(findings, []);
+});
+
+test('the course secret scan leaves outside files behind file and directory links untouched', async (t) => {
+  const ws = secretWorkspace(t);
+  const outside = mkdtempSync(join(tmpdir(), 'rv-lesson-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  mkdirSync(join(outside, 'dir'));
+  const paths = ['file.txt', 'dir/file.txt'];
+  for (const path of paths) writeFileSync(join(outside, path), EXAMPLE_KEY);
+  const snapshot = () => [readdirSync(outside).sort(), readdirSync(join(outside, 'dir')).sort(),
+    paths.map((path) => readFileSync(join(outside, path)))];
+  const before = snapshot();
+  const fileLink = join(ws, 'evidence/file-link.txt');
+  const dirLink = join(ws, 'evidence/dir-link');
+  symlinkSync(join(outside, 'file.txt'), fileLink, 'file');
+  symlinkSync(join(outside, 'dir'), dirLink, 'dir');
+  let findings;
+  const opened = await watchFileOpens(t, () => { findings = lintSecrets(ws); });
+  assert.ok(!opened.some(([, path]) => path === fileLink || path.startsWith(dirLink + '/') || path.startsWith(outside + '/')),
+    'a file behind a link was not read');
+  assert.deepEqual(findings, []);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('the course secret scan warns and skips a file over 8 MiB', async (t) => {
+  const ws = secretWorkspace(t);
+  const file = join(ws, TOKEN_EVIDENCE);
+  writeFileSync(file, EXAMPLE_KEY);
+  truncateSync(file, 8 * 1024 * 1024 + 1);
+  let findings;
+  const opened = await watchFileOpens(t, () => { findings = lintSecrets(ws); });
+  assert.ok(!opened.some(([, path]) => path === file), 'the file over the size cap was not read');
+  assert.deepEqual(findings, [{
+    code: 'WARN_SECRET_FILE_TOO_LARGE', file: TOKEN_EVIDENCE, message: 'over 8 MiB and skipped by the secret check', warning: true,
+  }]);
+});
+
+test('the course secret scan warns when a file cannot be read', (t) => {
+  const ws = secretWorkspace(t);
+  const file = join(ws, TOKEN_EVIDENCE);
+  writeFileSync(file, EXAMPLE_KEY);
+  chmodSync(file, 0o000);
+  try {
+    readFileSync(file);
+    t.skip('this process can read the file after chmod');
+    return;
+  } catch (error) {
+    assert.equal(error.code, 'EACCES');
+  }
+  assert.deepEqual(lintSecrets(ws), [{
+    code: 'WARN_SECRET_FILE_UNREADABLE', file: TOKEN_EVIDENCE, message: 'cannot be read by the secret check', warning: true,
+  }]);
+});
+
+test('a token inside a longer marked pre is cleared there and in evidence', (t) => {
+  const ws = secretWorkspace(t, '<pre data-example-secret>Authorization: Bearer <code>' + EXAMPLE_KEY + '</code>\nNext line.</pre>');
+  writeFileSync(join(ws, TOKEN_EVIDENCE), EXAMPLE_KEY);
+  assert.deepEqual(lintSecrets(ws), []);
+});
+
+test('the same unmarked token is a finding in both files', (t) => {
+  const ws = secretWorkspace(t, '<pre>Authorization: Bearer ' + EXAMPLE_KEY + '</pre>');
+  writeFileSync(join(ws, TOKEN_EVIDENCE), EXAMPLE_KEY);
+  assert.deepEqual(lintSecrets(ws).filter((finding) => finding.code === 'LESSON_SECRET'),
+    [secretFinding(TOKEN_EVIDENCE, 1), secretFinding(TOKEN_LESSON, 1)]);
+});
+
+test('a declared environment value still counts in a marked element', (t) => {
+  const ws = secretWorkspace(t, '<pre data-example-secret>' + EXAMPLE_KEY + '</pre>');
+  declareLicense(ws);
+  const findings = lintWorkspace(ws, ctxFor(ws, { env: { LAB_LICENSE: EXAMPLE_KEY } }));
+  assert.ok(!JSON.stringify(findings).includes(EXAMPLE_KEY));
+  assert.deepEqual(findings, [secretFinding(TOKEN_LESSON, 1, 'LAB_LICENSE')]);
+});
+
+test('a marked private key does not clear another private key with a different body', (t) => {
+  const key = '-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----';
+  const otherKey = '-----BEGIN PRIVATE KEY-----\nb3RoZXI=\n-----END PRIVATE KEY-----';
+  const ws = secretWorkspace(t, '<pre data-example-secret>' + key + '</pre>');
+  writeFileSync(join(ws, TOKEN_EVIDENCE), 'Output:\n' + otherKey);
+  assert.deepEqual(lintSecrets(ws, [key, otherKey, '-----BEGIN PRIVATE KEY-----']), [secretFinding(TOKEN_EVIDENCE, 2, 'private-key')]);
+});
 
 test('the fixture task lints clean, with no LESSON_TOOL_NOT_INTRODUCED for ./check; ./other 1 still gives one', () => {
   const dir = checkedTask();

@@ -14,6 +14,7 @@ import { HTTP } from './http-status.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
+import { findSecrets } from './secrets.ts';
 
 const LAB_ENV_VALUE_MIN = 8;
 const SHEBANG = '#!';
@@ -505,16 +506,20 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
   };
 }
 
-// D6, D8: [path, name] for each declared env name of `labs` whose value is set in `env` and occurs in a file of
-// `files` ([path, text or bytes]): the start warning of teach serve --labs and the export's secret refusal.
 // A value shorter than LAB_ENV_VALUE_MIN would match too much, and check 11 refuses it for a run.
-export function secretHits(files: readonly (readonly [string, unknown])[], labs: Record<string, Pick<Lab, 'env'>>, env: Env): [string, string][] {
-  const names = [...new Set(Object.values(labs).flatMap((lab: Pick<Lab, 'env'>) => lab.env ?? []))].flatMap((envName: string): [string, string][] => {
+export function labSecretValues(labs: Record<string, Pick<Lab, 'env'>>, env: Env): [string, string][] {
+  return [...new Set(Object.values(labs).flatMap((lab: Pick<Lab, 'env'>) => lab.env ?? []))].flatMap((envName: string): [string, string][] => {
     const value = env[envName];
     return typeof value === 'string' && value.length >= LAB_ENV_VALUE_MIN ? [[envName, value]] : [];
   });
+}
+
+// D6: one [path, name] per file and declared value for the start warning of teach serve --labs.
+export function secretHits(files: readonly (readonly [string, unknown])[], labs: Record<string, Pick<Lab, 'env'>>, env: Env): [string, string][] {
+  const values = labSecretValues(labs, env);
   return files.flatMap(([filePath, body]: readonly [string, unknown]) => {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-    return names.filter(([, value]: [string, string]) => bytes.includes(value)).map(([envName]: [string, string]): [string, string] => [filePath, envName]);
+    return findSecrets(bytes, values, undefined, { shapeText: null, first: true })
+      .map(({ kind }): [string, string] => [filePath, kind]);
   });
 }

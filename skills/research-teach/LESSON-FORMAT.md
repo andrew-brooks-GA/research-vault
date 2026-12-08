@@ -131,6 +131,14 @@ When a lab uses Docker containers and the builder brings no tools of their own, 
 
 `LAB_UNKNOWN`, `LAB_PIN_STALE` and `LAB_VERIFY_MISSING` are checked only while the manifest is valid.
 
+## Secret checks
+
+Use `data-example-secret` on an element in a lesson or reference page whose text contains a made-up token, such as `<code data-example-secret>…</code>`. The check accepts matching example text throughout the course, including in parsed replays. A private-key example must include its body through the END line, and the text comparison ignores carriage returns. The cast scanner checks token shapes in parsed replays, including replays inlined by export. The raw file check still looks for declared lab `env` values, even inside marked examples.
+
+- `LESSON_SECRET` (file and line) reports a token kind or a declared environment name.
+- `WARN_SECRET_FILE_TOO_LARGE` reports a file over 8 MiB that the secret check skipped.
+- `WARN_SECRET_FILE_UNREADABLE` reports an input the secret check could not read.
+
 ## Replays
 
 A replay plays a recorded terminal session (an asciicast v2 or v3 file) in the lesson, normally in the `example` block, with its transcript beside it. It is an empty element, normally a `<div>`, whose `data-cast` names the cast under the workspace's `assets/` by a relative path, followed after whitespace only by the transcript in a `<pre>`:
@@ -164,7 +172,7 @@ quiz.js then starts a player in each element that has `data-cast`; without the f
 
 - `LESSON_CAST_MISSING` (the lesson): `data-cast` names no file under `assets/` that `teach serve` returns.
 - `LESSON_CAST_INVALID` (the lesson): the file is not an asciicast v2 or v3 file.
-- `LESSON_CAST_SECRET` (the lesson): the cast matches a token shape of `TOKEN_SHAPES` in `bin/lib/cast.ts`. The line names the kind and the event, or the header, never the value; record the session again with the value masked. The kinds are `aws-access-key` (`AKIA` or `ASIA` and 16 more), `github-token` (`ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 or more, or `github_pat_` and 22 or more), `slack-token` (`xoxa-`, `xoxb-`, `xoxp-`, `xoxo-`, `xoxr-` or `xoxs-` and 10 or more), `jwt` (two `eyJ` segments and a third) or `private-key` (a `-----BEGIN ... PRIVATE KEY-----` line).
+- `LESSON_CAST_SECRET` (the lesson): the cast matches an unmarked token shape of `TOKEN_SHAPES` in `bin/lib/secrets.ts`. The line names the kind and the event, or the header, never the value; record the session again with the value masked. The kinds are `aws-access-key` (`AKIA` or `ASIA` and 16 more), `github-token` (`ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 or more, or `github_pat_` and 22 or more), `slack-token` (`xoxa-`, `xoxb-`, `xoxp-`, `xoxo-`, `xoxr-` or `xoxs-` and 10 or more), `jwt` (two `eyJ` segments and a third) or `private-key` (a `-----BEGIN ... PRIVATE KEY-----` line).
 - `LESSON_CAST_TRANSCRIPT_MISSING` (the lesson): the element is not followed, after whitespace only, by a `<pre>`.
 - `LESSON_CAST_PLAYER_HASH` (`assets/<file>`): `assets/asciinema-player.min.js` or `assets/asciinema-player.css` exists and its SHA-256 is not the pinned value.
 

@@ -1,6 +1,6 @@
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
@@ -10,10 +10,12 @@ import { mayBeInside } from './containment.ts';
 import { traverse } from './graph.ts';
 import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
-import { imageTarget } from './serve-file.ts';
+import { imageTarget, STATIC_DIRS } from './serve-file.ts';
+import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
+import { MIB } from './units.ts';
 import { validateEntry, missionPrefs, isReadingCourse } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
-import { checkPinnedScript, labScripts, readLabs, labPin, lessonLab, LAB_MANIFEST } from './labs.ts';
+import { checkPinnedScript, labScripts, readLabs, labPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
@@ -39,8 +41,11 @@ type LintContext = {
   now: Parameters<typeof checkCitations>[3];
   vaultPath?: string | null | undefined;
   lab?: LabConfig | undefined;
+  env?: Parameters<typeof labSecretValues>[1] | undefined;
 };
-type LessonContext = LintContext & { workspaceDir: string; brand?: BrandResult | null | undefined };
+type ReplayScan = { files: ReadonlyMap<string, number>; examples: ReadonlySet<string>; paths: Set<string> };
+type LabManifest = ReturnType<typeof readLabs> | Error;
+type LessonContext = LintContext & { workspaceDir: string; brand?: BrandResult | null | undefined; manifest?: LabManifest | undefined; replayScan?: ReplayScan | undefined };
 type ParsedLesson = { blocks: Blocks; quiz: Quiz; cites: string[]; links: string[] };
 type MissionFloor = { knownTerms: Set<string> | null; newTerms: Set<string> | null };
 type PathUse = { term: string; via: 'uses' | 'runs' | 'names' };
@@ -465,7 +470,7 @@ function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string
 // Issue 65: each element carrying data-cast (a replay). Its cast must be a file under assets/ that teach serve returns
 // (LESSON_CAST_MISSING), parse (LESSON_CAST_INVALID) and match none of the scan's token shapes (LESSON_CAST_SECRET), and
 // the element must be followed, after whitespace only, by its transcript in a <pre> (LESSON_CAST_TRANSCRIPT_MISSING).
-function castFindings(html: string, ws: string, fromDir: string, add: AddFinding) {
+function castFindings(html: string, ws: string, fromDir: string, add: AddFinding, scan?: ReplayScan) {
   let replayCount = 0;
   let afterReplay = 0;
   for (const { name, attrs, offset, end, complete } of openingTags(html)) {
@@ -479,11 +484,16 @@ function castFindings(html: string, ws: string, fromDir: string, add: AddFinding
     afterReplay = close.lastIndex;
     const replayPrefix = `replay ${++replayCount}`;
     if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${replayPrefix}: no <pre> transcript right after the element naming ${cast}`);
+    const target = imageTarget(ws, fromDir, cast, { bytes: false });
+    if (scan && target.ok && target.path.startsWith('assets/')
+      && overSecretCap(scan.files.get(target.path) ?? statSync(join(ws, target.path), { throwIfNoEntry: false })?.size)) continue;
     const castTarget = imageTarget(ws, fromDir, cast);
     if (!castTarget.ok || !castTarget.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${replayPrefix}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
     if (castTarget.body === undefined) throw new Error('castFindings: expected the served cast body');
+    scan?.paths.add(castTarget.path);
     let hits;
-    try { hits = scanCast(castTarget.body.toString('utf8')); } catch { add('LESSON_CAST_INVALID', `${replayPrefix}: ${castTarget.path} is not an asciicast v2 or v3 file`); continue; }
+    try { hits = scanCast(castTarget.body.toString('utf8'), [], scan?.examples); }
+    catch { add('LESSON_CAST_INVALID', `${replayPrefix}: ${castTarget.path} is not an asciicast v2 or v3 file`); continue; }
     for (const hit of hits) add('LESSON_CAST_SECRET', `${replayPrefix}: ${castTarget.path} matches ${hit.kind} at ${hit.at === 'header' ? 'the header' : `event ${hit.at}`}; record it again with the value masked`);
   }
 }
@@ -556,18 +566,17 @@ function lintLab(ws: string, lab: LabConfig): Finding[] {
 
 // Spec 49 D3: labs/labs.json, never run. LAB_MANIFEST_INVALID per problem readLabs reports; else for each script the
 // manifest names, LAB_SCRIPT_NOT_RUNNABLE (no owner executable bit, or no #! first line) and LAB_HASH_MISMATCH.
-function lintLabManifest(ws: string): Finding[] {
+function lintLabManifest(ws: string, manifest: LabManifest): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: LAB_MANIFEST, message, warning: false });
-  let labs;
-  try { ({ labs } = readLabs(ws)); } catch (caught) {
-    const problems: unknown[] = errorCode(caught) === 'LAB_MANIFEST_INVALID' && isRecord(caught) && Array.isArray(caught.problems)
-      ? caught.problems : [caught instanceof Error ? caught.message : String(caught)];
+  if (manifest instanceof Error) {
+    const problems: unknown[] = errorCode(manifest) === 'LAB_MANIFEST_INVALID' && isRecord(manifest) && Array.isArray(manifest.problems)
+      ? manifest.problems : [manifest.message];
     for (const problem of problems) if (typeof problem === 'string') add('LAB_MANIFEST_INVALID', problem);
     return findings;
   }
   const seen = new Set<string>();
-  for (const lab of Object.values(labs)) {
+  for (const lab of Object.values(manifest.labs)) {
     for (const scriptPin of labScripts(lab)) {
       if (seen.has(`${scriptPin.script}\0${scriptPin.sha256}`)) continue;
       seen.add(`${scriptPin.script}\0${scriptPin.sha256}`);
@@ -584,16 +593,17 @@ function lintLabManifest(ws: string): Finding[] {
 // Spec 49 D3: a lesson's lab section. LAB_SECTION_DUPLICATE and LAB_OUTPUT_MISSING always; with a valid manifest,
 // LAB_UNKNOWN, LAB_PIN_STALE and, for a project lesson, LAB_VERIFY_MISSING.
 const LAB_OPEN_RE = /<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])lab\1[^>]*>/i;
-function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: string, entries: LintContext['entries'], add: AddFinding) {
+function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: string, ctx: LessonContext, add: AddFinding) {
   const opens = (raw.match(new RegExp(LAB_OPEN_RE.source, 'gi')) ?? []).length;
   if (opens > 1) add('LAB_SECTION_DUPLICATE', `${opens} opening tags whose data-block is lab; a lesson has one lab section`);
   if ([...raw.matchAll(/<!--[\s\S]*?-->/g)].some((match: RegExpExecArray) => LAB_OPEN_RE.test(match[0]))) add('LAB_SECTION_DUPLICATE', 'a lab section inside an HTML comment');
   const section = blocks.get('lab');
   if (!section) return;
   if (!/<pre\b/i.test(section.html)) add('LAB_OUTPUT_MISSING', "lab section has no <pre> of the author's run");
-  if (!extractCites(section.html).some((cite: string) => entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type === 'experiment')) add('LAB_OUTPUT_MISSING', 'lab section cites no experiment entry');
-  let labs;
-  try { ({ labs } = readLabs(ws)); } catch { return; } // LAB_MANIFEST_INVALID says why
+  if (!extractCites(section.html).some((cite: string) => ctx.entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type === 'experiment')) add('LAB_OUTPUT_MISSING', 'lab section cites no experiment entry');
+  const manifest = ctx.manifest ?? readLabManifest(ws);
+  if (manifest instanceof Error) return; // LAB_MANIFEST_INVALID says why
+  const { labs } = manifest;
   const labRef = lessonLab(raw);
   if (labRef === null) throw new Error('labSectionFindings: expected a lab section');
   if (!labRef.id) { add('LAB_UNKNOWN', 'lab section has no data-lab'); return; }
@@ -696,14 +706,14 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     }
   }
   imageFindings(raw, blocks, ws, dirname(filePath), add);
-  castFindings(raw, ws, dirname(filePath), add);
+  castFindings(raw, ws, dirname(filePath), add, ctx.replayScan);
   pairFindings(raw, add);
   for (const href of new Set(links)) {
     if (!linkResolves(ws, dirname(filePath), href)) add('LESSON_LINK_DANGLING', `href ${href} does not resolve`);
   }
 
   if (cls !== 'reference' && blocks.has('quiz')) quizFindings(quiz, cls, ws, add);
-  if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx.entries, add);
+  if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add);
 
   if (cls === 'lesson') {
     const html = raw;
@@ -1151,17 +1161,103 @@ function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
   return findings;
 }
 
+export const COURSE_SECRET_PLACES = {
+  dirs: [...STATIC_DIRS, 'labs', 'evidence', 'attempts', 'learning-records'],
+  files: ['MISSION.md', 'GLOSSARY.md', 'NOTES.md', 'GATE-LOG.md', 'PATH.md', 'README.md'],
+};
+const COURSE_SECRET_MAX_MIB = 8;
+const COURSE_SECRET_MAX = COURSE_SECRET_MAX_MIB * MIB;
+const overSecretCap = (size = 0): boolean => size > COURSE_SECRET_MAX;
+const MARKED_TAG_NAME_GROUP = 2;
+
+function courseSecretFiles(ws: string, unreadable: (path: string) => void): Map<string, number> {
+  const files = new Map<string, number>();
+  function visit(path: string, descend: boolean, fileAllowed: boolean) {
+    try {
+      const st = lstatSync(join(ws, path), { throwIfNoEntry: false });
+      if (fileAllowed && st?.isFile()) files.set(path, st.size);
+      if (!descend || !st?.isDirectory()) return;
+      for (const name of readdirSync(join(ws, path))) if (!name.startsWith('.')) visit(path + '/' + name, true, true);
+    } catch { unreadable(path); }
+  }
+  for (const dir of COURSE_SECRET_PLACES.dirs) visit(dir, true, false);
+  for (const file of COURSE_SECRET_PLACES.files) visit(file, false, true);
+  return files;
+}
+
+// Marked elements in authored pages only. Count nested tags of the same name and take their text,
+// omitting markup and comments. openingTags keeps a mark in a comment or attribute from opening an example.
+export function courseSecretExamples(pages: Iterable<string>): Set<string> {
+  function* markedTexts() {
+    for (const html of pages) for (const { name, attrs, end, complete } of openingTags(html)) {
+      if (!complete || attrOf(attrs, 'data-example-secret') === null) continue;
+      const tags = /<!--[\s\S]*?(?:--!?>|$)|<(\/?)([a-z][^\t\n\f\r />]*)(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
+      tags.lastIndex = end;
+      let start = end;
+      let depth = 1;
+      let body = '';
+      for (let match; (match = tags.exec(html));) {
+        body += html.slice(start, match.index);
+        if (match[MARKED_TAG_NAME_GROUP]?.toLowerCase() === name) depth += match[1] ? -1 : 1;
+        if (depth === 0) { yield unescapeHtml(body); break; }
+        start = tags.lastIndex;
+      }
+    }
+  }
+  return secretExamples(markedTexts());
+}
+
+function readLabManifest(ws: string): LabManifest {
+  try { return readLabs(ws); } catch (caught) { return caught instanceof Error ? caught : new Error('cannot read ' + LAB_MANIFEST); }
+}
+
 export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspaceDir?: string | undefined }): Finding[] {
   // Spec 50 D7: the brand is read once, and only a workspace with a brand/ folder gets the BRAND_ codes.
   const brand = existsSync(join(workspaceDir, 'brand')) ? readBrand(workspaceDir) : null;
-  const workspaceContext = { ...ctx, workspaceDir, brand };
-  const findings = ['lessons', 'reference'].flatMap((folder: string) =>
-    listDir(join(workspaceDir, folder), '.html').flatMap((fileName: string) => lintLesson(join(workspaceDir, folder, fileName), workspaceContext)));
+  const findings: Finding[] = [];
+  const unreadable = (file: string) => findings.push({
+    code: 'WARN_SECRET_FILE_UNREADABLE', file, message: 'cannot be read by the secret check', warning: true,
+  });
+  const read = (file: string): string | undefined => {
+    try { return readFileSync(join(workspaceDir, file), 'utf8'); }
+    catch { unreadable(file); return undefined; }
+  };
+  const files = courseSecretFiles(workspaceDir, unreadable);
+  const pages = new Map<string, string | undefined>();
+  for (const [path, size] of files) {
+    if (!overSecretCap(size) && dirname(dirname(path)) === '.' && lessonClass(path)) {
+      pages.set(path, read(path));
+    }
+  }
+  const readablePages = [...pages.values()].filter((page) => page !== undefined);
+  const replayScan: ReplayScan = { files, examples: courseSecretExamples(readablePages), paths: new Set() };
+  const manifest = readLabManifest(workspaceDir);
+  const workspaceContext = { ...ctx, workspaceDir, brand, manifest, replayScan };
+  for (const folder of ['lessons', 'reference']) {
+    for (const file of listDir(join(workspaceDir, folder), '.html')) findings.push(...lintLesson(join(workspaceDir, folder, file), workspaceContext));
+  }
+  const values = manifest instanceof Error ? [] : labSecretValues(manifest.labs, ctx.env ?? {});
+  for (const [file, size] of files) {
+    if (overSecretCap(size)) {
+      findings.push({ code: 'WARN_SECRET_FILE_TOO_LARGE', file, message: `over ${COURSE_SECRET_MAX_MIB} MiB and skipped by the secret check`, warning: true });
+      continue;
+    }
+    const body = pages.has(file) ? pages.get(file) : read(file);
+    if (body === undefined) continue;
+    const shapeText = replayScan.paths.has(file) ? null : body;
+    let fromIndex = 0, line = 1;
+    const hits = findSecrets(body, values, replayScan.examples, { shapeText }).sort((left, right) => left.index - right.index);
+    for (const { kind, index } of hits) {
+      line = lineOf(body, index, fromIndex, line);
+      fromIndex = index;
+      findings.push({ code: 'LESSON_SECRET', file, message: `line ${line}: ${kind}`, warning: false });
+    }
+  }
   if (brand) findings.push(...lintBrand(workspaceDir, brand));
   findings.push(...lintStore(workspaceDir, workspaceContext));
   // Issue 79 D1: a preference bullet that is not read.
   for (const message of missionPrefs(workspaceDir).invalid) findings.push({ code: 'MISSION_PREF_INVALID', file: 'MISSION.md', message, warning: false });
-  findings.push(...lintLabManifest(workspaceDir));
+  findings.push(...lintLabManifest(workspaceDir, manifest));
   // Issue 65 (spec 47 D1): a player file in assets/ must be the pinned release's.
   for (const [name, want] of Object.entries(PLAYER_FILES)) {
     const playerFile = join(workspaceDir, 'assets', name);
@@ -1178,5 +1274,6 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   } else if (listDir(join(workspaceDir, 'lessons'), '.html').length) {
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
-  return findings.sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
+  return findings.map((finding) => ({ ...finding, file: secretSafe(finding.file, values), message: secretSafe(finding.message, values) }))
+    .sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
 }

@@ -729,6 +729,83 @@ test('an exported lab is the steps and captured output with no buttons; labs/ an
   assert.deepEqual([r.status, lines(r, 'lab-manifest'), existsSync(out)], [1, ['lab-manifest labs/labs.json: invalid; run teach lint'], false]);
 });
 
+const EXPORT_TOKEN = 'AKIAIOSFODNN7EXAMPLE'; // AWS's documented example key
+test('teach export omits a mention sentence that contains a secret next to an HTML tag', (t) => {
+  const { repo, ws } = exportRepo({ step: 'Run teach serve and look for <span>' + EXPORT_TOKEN + '</span>_backup.' });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const target = join(repo, 'destination');
+  mkdirSync(target);
+  const before = snapshot(ws);
+  const result = cli(ws, '--out', target);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes(EXPORT_TOKEN), 'the refusal does not quote the key');
+  assert.deepEqual([result.status, lines(result, 'mention '), lines(result, 'secret '), readdirSync(target)], [
+    1, ['mention lessons/0002-two.html: mentions the terminal, teach serve or Claude Code'],
+    ['secret lessons/0002-two.html: aws-access-key'], [],
+  ]);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('teach export omits a reference title containing a secret from the index refusal', (t) => {
+  const { repo, ws } = exportRepo({ edit(path) {
+    const note = join(path, 'reference/note.html');
+    writeFileSync(note, readFileSync(note, 'utf8').replace('<title>The note</title>', '').replace('<h1>The note</h1>',
+      '<h1>Run teach serve with <span>' + EXPORT_TOKEN + '</span>_backup.</h1>'));
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const target = join(repo, 'destination');
+  mkdirSync(target);
+  const before = snapshot(ws);
+  const result = cli(ws, '--out', target);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes(EXPORT_TOKEN), 'the refusal does not quote the key');
+  assert.deepEqual([result.status, lines(result, 'mention '), lines(result, 'secret '), readdirSync(target)], [
+    1, [
+      'mention reference/note.html: mentions the terminal, teach serve or Claude Code',
+      'mention index.html: mentions the terminal, teach serve or Claude Code',
+    ], ['secret reference/note.html: aws-access-key'], [],
+  ]);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+function exportSecretPage(t, { marked = false, invalidManifest = false } = {}) {
+  const element = '<code' + (marked ? ' data-example-secret' : '') + '>' + EXPORT_TOKEN + '</code>';
+  const { repo, ws } = exportRepo({ step: 'Read ' + element + '.', edit(path) {
+    if (!invalidManifest) return;
+    mkdirSync(join(path, 'labs'));
+    writeFileSync(join(path, 'labs/labs.json'), '{');
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const target = join(repo, 'destination');
+  mkdirSync(target);
+  const before = snapshot(ws);
+  const result = cli(ws, '--out', target);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes(EXPORT_TOKEN));
+  assert.deepEqual(snapshot(ws), before);
+  return { result, target };
+}
+
+test('teach export refuses a token shape in a copied page before writing', (t) => {
+  const { result, target } = exportSecretPage(t);
+  assert.deepEqual([result.status, lines(result, 'secret '), readdirSync(target)], [
+    1, ['secret lessons/0002-two.html: aws-access-key'], [],
+  ]);
+});
+
+test('teach export copies a page with a marked example', (t) => {
+  const { result, target } = exportSecretPage(t, { marked: true });
+  assert.equal(result.status, 0);
+  assert.equal(read(target, 'lessons/0002-two.html').includes('<code data-example-secret>' + EXPORT_TOKEN + '</code>'), true);
+});
+
+test('teach export refuses a token shape with an unreadable manifest and no lab block', (t) => {
+  const { result, target } = exportSecretPage(t, { invalidManifest: true });
+  assert.deepEqual([result.status, lines(result, 'secret '), lines(result, 'lab-manifest '), readdirSync(target)], [
+    1, ['secret lessons/0002-two.html: aws-access-key'], [], [],
+  ]);
+});
+
 test('R10 export refuses a residual edit and writes nothing', () => {
   const { ws } = exportRepo();
   assert.equal(cli(ws, '--out', outDir()).status, 0);

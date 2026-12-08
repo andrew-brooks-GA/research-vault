@@ -119,7 +119,7 @@ function lint(ws: string, args: Args, now: Date) {
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const findings = lintWorkspace(ws, {
     workspaceDir: ws, vaultPath, entries: buildManifest(vaultPath, now).entries,
-    schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now,
+    schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now, env: process.env,
     lab: labRules(loadProjectConfig(ws, { schema })?.config.lab),
   });
   const violations = findings.filter((finding: Finding) => !finding.warning);

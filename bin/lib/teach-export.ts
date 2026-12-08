@@ -10,7 +10,10 @@ import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-f
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, extractCites, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
-import { readLabs, lessonLab, secretHits } from './labs.ts';
+import { readLabs, lessonLab, labSecretValues } from './labs.ts';
+import { scanCast } from './cast.ts';
+import { courseSecretExamples } from './lesson.ts';
+import { findSecrets, secretSafe } from './secrets.ts';
 import type { labRunner } from './labs.ts';
 import { readBrand, withBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
@@ -137,10 +140,10 @@ export function unservableLine(path: string): string {
   return `unservable ${escapePathControls(JSON.stringify(path))}`;
 }
 
-function unservableExport(paths: readonly string[]): Extract<ExportResult, { code: typeof EXIT_FAIL }> {
+function unservableExport(paths: readonly string[], safe: (path: string) => string): Extract<ExportResult, { code: typeof EXIT_FAIL }> {
   return {
     code: EXIT_FAIL,
-    lines: [...new Set(paths)].map(unservableLine),
+    lines: [...new Set(paths.map(safe))].map(unservableLine),
     error: 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written',
   };
 }
@@ -174,17 +177,23 @@ const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((sentence) 
 
 // Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
 // teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
-const withCastText = (ws: string, pagePath: string, html: string) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (match: string, _q: string, src: string) => {
+const withCastText = (ws: string, pagePath: string, html: string, onCast: (path: string, text: string) => void) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (match: string, _q: string, src: string) => {
   const target = imageTarget(ws, dirname(join(ws, pagePath)), src);
   if (!target.ok) return match;
   if (target.body === undefined) throw new Error('withCastText: expected the cast body');
-  return `${match} data-cast-text="${escapeHtml(target.body.toString('utf8'))}"`;
+  const text = target.body.toString('utf8');
+  onCast(target.path, text);
+  return `${match} data-cast-text="${escapeHtml(text)}"`;
 });
 
 // The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
 // `entries` is the vault manifest's; nothing is written here.
 export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
   const key = workspaceKey(ws);
+  let manifest: Labs | null = null;
+  try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
+  const values = manifest === null ? [] : labSecretValues(manifest, env);
+  const safe = (text: string) => secretSafe(text, values);
   const refused: string[] = [];
   const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused));
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
@@ -193,7 +202,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
       if (lstatSync(file, { throwIfNoEntry: false }) && !isInside(ws, file)) refused.push(name);
     } catch { refused.push(name); }
   }
-  if (refused.length) return unservableExport(refused);
+  if (refused.length) return unservableExport(refused, safe);
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
   const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
@@ -218,10 +227,17 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const titles = Object.fromEntries(entries.map((entry) => [entry.id, entry.title ?? entry.id]));
   const sourceHref = (id: string) => `/sources.html#${encodeURIComponent(id)}`;
   const files = new Map<string, ServedBody>();
+  const casts = new Map<string, string>();
+  const replayPages = new Map<string, string>();
   for (const pagePath of pages) {
     const { body } = serveFile(ws, urlOf(pagePath), { titles, sourceHref });
-    if (body === undefined) refused.push(pagePath);
-    else files.set(pagePath, exportPage(withCastText(ws, pagePath, body.toString('utf8')), pagePath, ctx));
+    if (body === undefined) { refused.push(pagePath); continue; }
+    const page = body.toString('utf8');
+    const inlined = withCastText(ws, pagePath, page, (path, replay) => {
+      casts.set(path, replay);
+      if (!replayPages.has(pagePath)) replayPages.set(pagePath, exportPage(page, pagePath, ctx));
+    });
+    files.set(pagePath, exportPage(inlined, pagePath, ctx));
   }
   if (readme !== null) readme = exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
   files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
@@ -242,43 +258,65 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     if (glossaryBody === undefined) refused.push('GLOSSARY.md');
     else files.set('GLOSSARY.md', glossaryBody);
   }
-  if (refused.length) return unservableExport(refused);
+  if (refused.length) return unservableExport(refused, safe);
 
   const byId = new Map<string, SourceEntry>(entries.map((entry) => [entry.id, entry]));
   const html = [...files].filter(([exportPath]) => /\.html?$/i.test(exportPath)).map(([pagePath, body]): [string, string] => {
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
     return [pagePath, body];
   });
-  const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) => `unknown-source ${screenName(pagePath)}: ${screenText(id)}`));
   const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
+  const examples = courseSecretExamples(pages.flatMap((path) => {
+    const page = replayPages.get(path) ?? files.get(path);
+    return typeof page === 'string' ? [page] : [];
+  }));
+  const hitsByFile = new Map<string, Set<string>>();
+  for (const [path, replay] of casts) {
+    let hits;
+    try { hits = scanCast(replay, [], examples); }
+    catch { hits = findSecrets(replay, [], examples, { first: true }); } // An invalid cast still has text in the copy.
+    if (hits.length) hitsByFile.set(path, new Set(hits.map(({ kind }) => kind)));
+  }
+  for (const [path, body] of files) {
+    const shapeText = casts.has(path) ? null : replayPages.get(path) ?? body;
+    for (const { kind } of findSecrets(body, values, examples, { shapeText, first: true })) {
+      const kinds = hitsByFile.get(path) ?? new Set<string>();
+      kinds.add(kind);
+      hitsByFile.set(path, kinds);
+    }
+  }
+  const quoteCourse = hitsByFile.size === 0;
+  const nameOf = (path: string) => screenName(safe(path));
+  const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${safe(kind)}`));
+  const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) =>
+    `unknown-source ${nameOf(pagePath)}: ${quoteCourse ? screenText(safe(id)) : 'citation has no matching vault entry'}`));
   const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
-  const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary].flatMap(([scannedPath, prose]) => mentions(prose).map((sentence) => `mention ${screenName(scannedPath)}: ${screenText(sentence, WORKSPACE_TEXT_MAX)}`));
+  const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary]
+    .flatMap(([scannedPath, prose]) => mentions(prose).map((sentence) =>
+      `mention ${nameOf(scannedPath)}: ${quoteCourse ? screenText(safe(sentence), WORKSPACE_TEXT_MAX) : 'mentions the terminal, teach serve or Claude Code'}`));
   // Two paths that differ only by case would be one file on a case-insensitive disk.
   const byCase = new Map<string, string>();
   const collide = [...files.keys()].flatMap((exportPath) => {
     const caseKey = exportPath.toLowerCase();
     const first = byCase.get(caseKey);
-    if (first !== undefined) return [`case-collision ${screenName(first)}: ${screenName(exportPath)}`];
+    if (first !== undefined) return [`case-collision ${nameOf(first)}: ${nameOf(exportPath)}`];
     byCase.set(caseKey, exportPath);
     return [];
   });
-  // Spec 49 D8: a lab page needs a valid manifest, and no file of the copy may hold a declared env value.
-  let manifest: Labs | null = null;
-  try { ({ labs: manifest } = readLabs(ws)); } catch { /* refused below when a page has a lab section */ }
-  const lab = manifest === null
-    ? (html.some(([pagePath, pageHtml]) => pagePath.startsWith('lessons/') && lessonLab(pageHtml)) ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [])
-    : secretHits([...files], manifest, env).map(([filePath, name]) => `secret ${screenName(filePath)}: ${name}`);
+  // Spec 49 D8: a lab page needs a valid manifest. The copy is checked even when the manifest is invalid.
+  const lab = manifest === null && html.some(([pagePath, pageHtml]) => pagePath.startsWith('lessons/') && lessonLab(pageHtml))
+    ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [];
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${screenName(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${screenName(ungatedPath)}`), ...mention, ...unknown, ...collide, ...lab, ...brandLine];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}`), ...mention, ...unknown, ...collide, ...lab, ...secrets, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || lab.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+  if (error || mention.length || unknown.length || collide.length || lab.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
     const url = entry.source_url;
-    lines.push(`source ${screenText(id)} ${typeof url === 'string' && url ? screenText(url, WORKSPACE_TEXT_MAX) : '-'}`);
+    lines.push(`source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`);
   }
   return { code: 0, lines, files };
 }

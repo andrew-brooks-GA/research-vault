@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Added (S.1a):** `teach lint` checks course files for token shapes and declared lab environment values, and `teach export` checks the files of its copy. Lesson and reference pages can mark made-up tokens with `data-example-secret`. Replay scans also check individual events for token shapes, and export refusals use generic messages for course text when any copied file has a secret hit.
 - **Added (T.1b):** The research-teach terminal opens a lesson's pinned lab shell. While the stream is open, it offers Run in the lab and Copy in the learner's own shell.
 - **Added (T.1a):** research-teach lab manifests accept a pinned `shell` script, and the Docker baseline ships `shell.sh` to open a running lab container from a terminal.
 - **Changed (D.3):** research-teach: for a course about a repository's code the interview checks with an anonymous `git ls-remote` whether the repository can be read with no sign-in, tells the learner what is stored and where it can travel, and suggests a reading course; code in a lesson is named by path, line range and commit (D.3, #149).

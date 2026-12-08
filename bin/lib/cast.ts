@@ -1,6 +1,8 @@
 // Issue 65 (spec 47 D2): an asciicast (v3, or v2, whose events have the same shape) read as text: the secret scan
 // and the transcript. Pure; `teach cast` and `teach lint` call it.
 
+import { findSecrets, secretSafe, TOKEN_SHAPES } from './secrets.ts';
+import type { SecretValues } from './secrets.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 const ASCIICAST_V2 = 2;
@@ -9,7 +11,6 @@ const ASCIICAST_V3 = 3;
 type CastEvent = [number, string, string, ...unknown[]];
 const CAST_EVENT_DATA_INDEX = 2;
 type CastHit = { kind: string; at: number | 'header' };
-type CastTest = [string, (text: string) => number];
 
 // Spec 47 F3 and D1: the one player release a workspace may hold in assets/, by file name and sha256.
 export const PLAYER_VERSION: '3.18.0' = '3.18.0';
@@ -18,33 +19,27 @@ export const PLAYER_FILES: Record<'asciinema-player.min.js' | 'asciinema-player.
   'asciinema-player.css': '981fe7bc6042048b2a373b6da297f747e324e90a8b6264e833e3a92cec22dfb9',
 };
 
-// Token shapes the scan always looks for, by kind. ponytail: a handful of well-known prefixes, not a secret scanner;
-// add a shape when a probe prints a kind of token not listed here.
-export const TOKEN_SHAPES: Record<'aws-access-key' | 'github-token' | 'slack-token' | 'jwt' | 'private-key', RegExp> = {
-  'aws-access-key': /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
-  'github-token': /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/,
-  'slack-token': /\bxox[abpors]-[A-Za-z0-9-]{10,}/,
-  jwt: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/,
-  'private-key': /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-};
-
 // CSI and OSC sequences, and the charset designations tput sgr0 prints (ESC ( B).
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1b[()*+][0-9A-Za-z]/g;
 
+function parseCastLine(line: string): unknown {
+  try { return parseJson(line); } catch { throw new Error('asciicast line is not JSON'); }
+}
+
 // { header, events }, each event [time, code, data]; throws on a cast that does not parse.
-export function parseCast(text: string): { header: Record<string, unknown>; events: CastEvent[] } {
+export function parseCast(text: string, values: SecretValues = []): { header: Record<string, unknown>; events: CastEvent[] } {
   const lines = text.split('\n').filter((line: string) => line.trim() && !line.startsWith('#'));
-  const parsed = parseJson(lines[0] ?? '');
+  const parsed = parseCastLine(lines[0] ?? '');
   const header = isRecord(parsed) ? parsed : undefined;
   const version = header?.version;
-  if (!header || (version !== ASCIICAST_V2 && version !== ASCIICAST_V3)) throw new Error(`asciicast version ${version} (expected 2 or 3)`);
+  if (!header || (version !== ASCIICAST_V2 && version !== ASCIICAST_V3)) throw new Error(`asciicast version ${secretSafe(String(version), values)} (expected 2 or 3)`);
   const isEvent = (value: unknown): value is CastEvent => {
     const eventFields: unknown[] = Array.isArray(value) ? value : [];
     const [time, code, data] = eventFields;
     return typeof time === 'number' && Number.isFinite(time) && typeof code === 'string' && typeof data === 'string';
   };
   const events = lines.slice(1).map((eventLine: string, i: number) => {
-    const parsedEvent = parseJson(eventLine);
+    const parsedEvent = parseCastLine(eventLine);
     if (!isEvent(parsedEvent)) throw new Error(`event ${i} is not [time, code, data]`);
     return parsedEvent;
   });
@@ -55,29 +50,45 @@ const strings = (value: unknown): string[] => (typeof value === 'string' ? [valu
 
 // Each needle found: { kind, at }, `at` the index (from 0) of the event where the match starts, or 'header'. `needles`
 // are literal values; a hit on one has kind `needle N` (from 1), so a hit line never repeats the value. The o and i
-// events are joined in order with escape sequences removed, so a token split across events or coloured is found.
-export function scanCast(text: string, needles: readonly string[] = []): CastHit[] {
+// events are joined in order with escape sequences removed. Individual events also supply token shapes whose
+// boundaries are lost in the join.
+export function scanCast(text: string, needles: readonly string[] = [], examples?: ReadonlySet<string>): CastHit[] {
   const empty = needles.indexOf('');
   if (empty !== -1) throw new Error(`needle ${empty + 1} is empty`);
-  const { header, events } = parseCast(text);
+  const values = needles.map((needle: string, i: number): [string, string] => [`needle ${i + 1}`, needle]);
+  const { header, events } = parseCast(text, values);
   let joined = '';
-  const starts: [number, number][] = [];
+  const chunks: { offset: number; event: number; text: string }[] = [];
   events.forEach(([, code, data]: CastEvent, i: number) => {
     if (code !== 'o' && code !== 'i') return;
-    starts.push([joined.length, i]);
-    joined += data.replace(ESCAPES, '');
+    const eventText = data.replace(ESCAPES, '');
+    chunks.push({ offset: joined.length, event: i, text: eventText });
+    joined += eventText;
   });
   const heads = strings(header).map((headerText: string) => headerText.replace(ESCAPES, ''));
-  const tests = [...Object.entries(TOKEN_SHAPES).map(([kind, re]: [string, RegExp]): CastTest => [kind, (candidateText: string) => re.exec(candidateText)?.index ?? -1]),
-    ...needles.map((needle: string, i: number): CastTest => [`needle ${i + 1}`, (candidateText: string) => candidateText.indexOf(needle)])];
+  const scan = (candidateText: string) => findSecrets(candidateText, values, examples, { first: true });
+  const headerKinds = new Set(heads.flatMap((head: string) => scan(head).map(({ kind }) => kind)));
+  const eventMatches = new Map(scan(joined).map(({ kind, index }) => [kind, index]));
+  // A marked example in the joined text can look like an unmarked fragment in a single event.
+  const joinedShapes = examples?.size ? new Set(findSecrets(joined).map(({ kind, index }) => `${kind}:${index}`)) : undefined;
+  const eventShapes = new Map<string, number>();
+  for (const chunk of chunks) {
+    for (const { kind, index } of findSecrets(chunk.text, [], examples)) {
+      if (eventMatches.has(kind) || eventShapes.has(kind) || joinedShapes?.has(`${kind}:${chunk.offset + index}`)) continue;
+      eventShapes.set(kind, chunk.event);
+    }
+  }
   const hits: CastHit[] = [];
-  for (const [kind, find] of tests) {
-    if (heads.some((plainHeaderText: string) => find(plainHeaderText) !== -1)) hits.push({ kind, at: 'header' });
-    const pos = find(joined);
-    if (pos !== -1) {
-      const start = starts.findLast(([offset]: [number, number]) => offset <= pos);
-      if (!start) throw new Error('scanCast: no event starts at or before a match');
-      hits.push({ kind, at: start[1] });
+  for (const kind of [...Object.keys(TOKEN_SHAPES), ...values.map(([name]) => name)]) {
+    if (headerKinds.has(kind)) hits.push({ kind, at: 'header' });
+    const pos = eventMatches.get(kind);
+    if (pos === undefined) {
+      const at = eventShapes.get(kind);
+      if (at !== undefined) hits.push({ kind, at });
+    } else {
+      const chunk = chunks.findLast(({ offset }) => offset <= pos);
+      if (!chunk) throw new Error('scanCast: no event starts at or before a match');
+      hits.push({ kind, at: chunk.event });
     }
   }
   return hits;

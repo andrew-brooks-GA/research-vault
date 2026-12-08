@@ -30,6 +30,7 @@ const WHOLE = cast([0.1, 'o', `token ${TOKEN}\r\n`]);
 const SPLIT = cast([0.1, 'o', 'token rvtest_FAKE01234'], [0.3, 'o', '56789abcdef\r\n']);
 const COLOURED = cast([0.1, 'o', 'token rvtest_\u001b[31mFAKE0123456789abcdef\u001b[0m\r\n']);
 const AWS = cast([0.1, 'o', 'ok\r\n'], [0.1, 'o', 'key AKIAIOSFODNN7EXAMPLE\r\n']); // AWS's documented example key
+const AWS_BEFORE_PROMPT = cast([0.1, 'o', 'ok\r\n'], [0.1, 'o', 'key \u001b[31mAKIAIOSFODNN7EXAMPLE\u001b[0m'], [0.1, 'o', 'prompt$ ']);
 
 test('parseCast refuses a null header', () => {
   assert.throws(() => parseCast('null'), { message: 'asciicast version undefined (expected 2 or 3)' });
@@ -78,6 +79,10 @@ test('scanCast finds a needle whole, split across two events and coloured, at th
   assert.equal(castTranscript(CLEAN), '$ fxctl run 7\n42\n');
 });
 
+test('scanCast finds a key at the end of an event before a letter in the next event', () => {
+  assert.deepEqual(scanCast(AWS_BEFORE_PROMPT), [{ kind: 'aws-access-key', at: 1 }]);
+});
+
 test('scanCast refuses an empty needle on a recording with events', () => {
   let hits;
   assert.throws(() => { hits = scanCast(CLEAN, ['']); }, { name: 'Error', message: 'needle 1 is empty' });
@@ -105,7 +110,7 @@ test('scanCast returns no hit for a non-empty needle on a recording without even
 });
 
 function tmp(prefix) { return mkdtempSync(join(tmpdir(), prefix)); }
-const cli = (...a) => spawnSync(process.execPath, [BIN, 'teach', ...a], { env: testEnv(), encoding: 'utf8' });
+const cli = (...a) => spawnSync(process.execPath, [BIN, 'teach', ...a], { env: testEnv(), encoding: 'utf8', timeout: 30000 });
 
 test('teach cast check exits 0 when clean, 1 with a hit line per needle that never holds the token, 2 on no asciicast; transcript is escaped', () => {
   const dir = tmp('rv-cast-cli-');
@@ -181,6 +186,69 @@ test('teach lint: LESSON_CAST_MISSING, _INVALID, _SECRET, _TRANSCRIPT_MISSING an
     writeFileSync(join(ws, 'assets', 'asciinema-player.css'), 'not the release\n');
     assert.deepEqual(castLines(ws, vault), [`LESSON_CAST_PLAYER_HASH  assets/asciinema-player.css: sha256 ${createHash('sha256').update('not the release\n').digest('hex')} is not the pinned asciinema-player 3.18.0 value ${PLAYER_FILES['asciinema-player.css']}`]);
   } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('a marked transcript example clears the token in its recorded replay', (t) => {
+  const token = 'AKIAIOSFODNN7EXAMPLE';
+  const { repo, ws, vault } = replayRepo({
+    castText: AWS, replay: REPLAY.replace('42', '<span data-example-secret>' + token + '</span>'),
+  });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const result = cli('lint', ws, '--vault', vault);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes(token));
+  assert.deepEqual(result.stdout.split('\n').filter((line) => /^LESSON_(?:CAST_)?SECRET /.test(line)), []);
+});
+
+const EXAMPLE_PRIVATE_KEY = '-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----';
+function privateKeyReplay(t) {
+  const fixture = replayRepo({
+    castText: cast([0.1, 'o', '$ fxctl run 7\r\n42\r\n'], [0.1, 'o', EXAMPLE_PRIVATE_KEY.replaceAll('\n', '\r\n') + '\r\n']),
+    replay: REPLAY.replace('</pre>', () => '<span data-example-secret>' + EXAMPLE_PRIVATE_KEY + '</span>\n</pre>'),
+  });
+  t.after(() => rmSync(fixture.repo, { recursive: true, force: true }));
+  return fixture;
+}
+
+test('teach lint clears a replay private key marked in the transcript', (t) => {
+  const { ws, vault } = privateKeyReplay(t);
+  const result = cli('lint', ws, '--vault', vault);
+  assert.ifError(result.error);
+  assert.ok(result.status === 0 || result.status === 1, result.stderr);
+  assert.ok(!(result.stdout + result.stderr).includes('-----BEGIN PRIVATE KEY-----'));
+  assert.deepEqual(result.stdout.split('\n').filter((line) => /^LESSON_(?:CAST_)?SECRET /.test(line)), []);
+});
+
+test('teach export copies a replay private key marked in the transcript', (t) => {
+  const { repo, vault, ws } = privateKeyReplay(t);
+  const out = join(repo, 'export');
+  const result = cli('export', ws, '--vault', vault, '--skip-ungated', '--out', out);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(readFileSync(join(out, 'lessons/0004-tool-fxctl.html'), 'utf8').includes(EXAMPLE_PRIVATE_KEY));
+});
+
+test('a token in an unmarked replay has a cast finding only', (t) => {
+  const token = 'AKIAIOSFODNN7EXAMPLE';
+  const { repo, ws, vault } = replayRepo({ castText: AWS });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const result = cli('lint', ws, '--vault', vault);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes(token));
+  assert.deepEqual(result.stdout.split('\n').filter((line) => /^LESSON_(?:CAST_)?SECRET /.test(line)), [
+    'LESSON_CAST_SECRET  lessons/0004-tool-fxctl.html: replay 1: assets/fx.cast matches aws-access-key at event 1; record it again with the value masked',
+  ]);
+});
+
+test('teach lint reports a replay key at the end of an event before a prompt', (t) => {
+  const { repo, ws, vault } = replayRepo({ castText: AWS_BEFORE_PROMPT });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const result = cli('lint', ws, '--vault', vault);
+  assert.ifError(result.error);
+  assert.ok(!(result.stdout + result.stderr).includes('AKIAIOSFODNN7EXAMPLE'));
+  assert.deepEqual(result.stdout.split('\n').filter((line) => /^LESSON_(?:CAST_)?SECRET /.test(line)), [
+    'LESSON_CAST_SECRET  lessons/0004-tool-fxctl.html: replay 1: assets/fx.cast matches aws-access-key at event 1; record it again with the value masked',
+  ]);
 });
 
 function get(port, path) {
