@@ -1,9 +1,9 @@
 # Lab script contract
 
 A lab is an `up` script, a `down` script and an optional `shell` script.
-The baselines under `baseline/docker/` and `baseline/kind/` are the reference.
+The baselines under `baseline/docker/`, `baseline/kind/` and `baseline/lima/` are the reference.
 
-Every rule applies to you. **R** follows from how the plugin's runner, terminal or export works. **S** follows both baselines. **A** is a project requirement.
+Every rule applies to you. **R** follows from how the plugin's runner, terminal or export works. **S** follows the Docker and kind baselines. **A** is a project requirement.
 
 1. **R.** Put each script in its own file under `labs/<lab id>/`, start it with `#!`, make it executable by its owner
    and name it as described in [Labs](LESSON-FORMAT.md#labs).

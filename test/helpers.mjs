@@ -46,6 +46,23 @@ export function testEnv(overrides = {}) {
   return env;
 }
 
+// POSIX cksum starts at zero and folds in the byte count, least significant byte first.
+const crcTable = Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte << 24;
+  for (let bit = 0; bit < 8; bit++) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
+  return crc;
+});
+
+export function posixCksum(path) {
+  const bytes = Buffer.from(path);
+  let crc = 0;
+  for (const byte of bytes) crc = (crc << 8) ^ crcTable[(crc >>> 24) ^ byte];
+  for (let length = bytes.length; length > 0; length >>>= 8) {
+    crc = (crc << 8) ^ crcTable[(crc >>> 24) ^ (length & 0xff)];
+  }
+  return ~crc >>> 0;
+}
+
 // Give a CPU-bound test a deadline even while the code under test is synchronous.
 export async function inTestWorker(t, work, workerData) {
   const worker = new Worker(`

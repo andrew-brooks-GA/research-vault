@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { testEnv } from './helpers.mjs';
+import { posixCksum, testEnv } from './helpers.mjs';
 import { labPin, readLabs } from '../bin/lib/labs.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
 
@@ -171,23 +171,6 @@ function listings(label) {
 
 function inspect(args) {
   return JSON.parse(passed(docker([...args, '--format', '{{json .}}'])));
-}
-
-// POSIX cksum starts at zero and folds in the byte count, least significant byte first.
-const crcTable = Array.from({ length: 256 }, (_, byte) => {
-  let crc = byte << 24;
-  for (let bit = 0; bit < 8; bit++) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
-  return crc;
-});
-
-function posixCksum(path) {
-  const bytes = Buffer.from(path);
-  let crc = 0;
-  for (const byte of bytes) crc = (crc << 8) ^ crcTable[(crc >>> 24) ^ byte];
-  for (let length = bytes.length; length > 0; length >>>= 8) {
-    crc = (crc << 8) ^ crcTable[(crc >>> 24) ^ (length & 0xff)];
-  }
-  return ~crc >>> 0;
 }
 
 function startGroup(program, args, cwd, env) {

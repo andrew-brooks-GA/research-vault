@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Added (L.1):** Standalone Lima baseline scripts start and stop a lesson's virtual machine and open a shell in the guest. The baseline pins x86_64 and aarch64 images, disables guest proxy inheritance, and reports the lesson instances, the searched cache, and Lima diagnostics.
 - **Added (C.1):** research-teach documents the lab script contract, how to choose a baseline and how to swap in your own scripts.
 - **Added (K.1):** Standalone kind baseline scripts start and stop a lesson's single-node Kubernetes cluster and open a shell in its node.
 - **Added (S.1b):** `teach export` checks lab pins and copies the named scripts with their owner executable bit. The exported lesson shows how to run them by hand. With `--skip-ungated`, ordinary assets still export when a skipped lesson's lab names them.
