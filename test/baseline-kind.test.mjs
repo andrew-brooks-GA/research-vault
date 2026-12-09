@@ -320,14 +320,19 @@ test('the running node has the configured memory and swap limits', clusterTest, 
   assert.equal(config.MemorySwap, config.Memory);
 });
 
-test('up prints the cluster notice before its first mutation', clusterTest, async () => {
+test('up prints the cluster plan before its first mutation', clusterTest, async () => {
   const lab = await runningLab();
   const firstMutation = lab.startOutput.indexOf('First Docker mutation: network create');
   assert.ok(firstMutation > 0, lab.startOutput);
-  const notice = lab.startOutput.slice(0, firstMutation);
-  assert.match(notice, /privileged Docker container/);
-  assert.match(notice, /node and its shell as root on this machine/);
-  assert.match(notice, /no process limit/);
+  const plan = lab.startOutput.slice(0, firstMutation);
+  assert.match(plan, /privileged Docker container/);
+  assert.match(plan, /node and its shell as root on this machine/);
+  assert.match(plan, /no process limit/);
+  const lines = plan.split('\n');
+  for (const line of [`Cluster: ${lab.name}`, `Node container: ${lab.node}`,
+    `Network: ${lab.net}`, `Kubeconfig file: ${lab.kubeconfig}`, `Node image: ${IMAGE}`]) {
+    assert.ok(lines.includes(line), 'Missing plan line: ' + line);
+  }
   assert.match(lab.calls(), /^docker network create /m);
   assert.match(lab.calls(), /^kind create cluster /m);
 });
@@ -439,6 +444,61 @@ test('down removes the cluster, its network and the kubeconfig and can run twice
   assert.ok(!existsSync(lab.kubeconfig));
 });
 
+test('down reports no resources remaining and names the kept node image', clusterTest, async t => {
+  const lab = fixture(t);
+  passed(await lab.run());
+  const node = inspect(['container', 'inspect', lab.node]);
+  const image = inspect(['image', 'inspect', IMAGE]);
+  const report = passed(await lab.run(lab.down)).split('\n');
+  for (const line of [`Remaining clusters with ${KIND_LABEL}=${lab.name}: none`, `Remaining networks with ${lab.label}: none`,
+    'Remaining kubeconfig: none', `Image kept: ${node.Config.Image} (${image.Id}, ${image.Size} bytes)`]) {
+    assert.ok(report.includes(line), 'Missing stop report line: ' + line);
+  }
+});
+
+test('down reports no resources or known image on an empty lab', clusterTest, async t => {
+  const lab = fixture(t);
+  const before = snapshot(lab.folder);
+  const report = passed(await lab.run(lab.down)).split('\n');
+  noChanges(lab, before);
+  for (const line of [`Remaining clusters with ${KIND_LABEL}=${lab.name}: none`, `Remaining networks with ${lab.label}: none`,
+    'Remaining kubeconfig: none', 'The stop script removes no image.']) {
+    assert.ok(report.includes(line), 'Missing stop report line: ' + line);
+  }
+});
+
+test('down reports a lab network that is still attached to a container and exits 1', clusterTest, async t => {
+  const lab = fixture(t);
+  const network = lab.addNetwork(lab.net, lab.label);
+  const blockerName = lab.name + '-blocker';
+  const containers = () => passed(docker(['ps', '-aq', '--no-trunc', '--filter', 'name=^/' + blockerName + '$',
+    '--filter', 'label=' + lab.label]));
+  assert.equal(containers(), '');
+  try {
+    const blocker = passed(docker(['create', '--pull=never', '--name', blockerName, '--label', lab.label,
+      '--network', network, '--entrypoint', 'sleep', IMAGE, '180']));
+    passed(docker(['start', blocker]));
+    const before = snapshot(lab.folder);
+    const beforeNetworks = lab.listings();
+    const [, listedNetwork] = beforeNetworks;
+    assert.ok(listedNetwork && network.startsWith(listedNetwork), listedNetwork);
+    const callsBefore = lab.calls();
+    const result = await lab.run(lab.down);
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, output(result));
+    assert.deepEqual(lab.listings(), beforeNetworks);
+    assert.equal(containers(), blocker);
+    assert.equal(inspect(['container', 'inspect', blocker]).State.Running, true);
+    assert.doesNotMatch(lab.calls().slice(callsBefore.length), MAKE_CALL);
+    assert.deepEqual(snapshot(lab.folder), before);
+    const report = output(result).trimEnd().split('\n');
+    assert.ok(report.includes(`Remaining networks with ${lab.label}: ${listedNetwork}`), output(result));
+  } finally {
+    const blocker = containers();
+    if (blocker) passed(docker(['rm', '-f', '-v', blocker]));
+  }
+});
+
 test('down leaves networks that lack the exact lab name and label', clusterTest, async t => {
   const lab = fixture(t);
   const otherLabel = LABEL_KEY + '=' + lab.name + '-other';
@@ -469,6 +529,7 @@ test('pull policy finishes its explicit pull before invoking kind', clusterTest,
   const creating = calls.findIndex(call => call.startsWith('kind create cluster '));
   assert.ok(pulling >= 0 && creating > pulling, lab.calls());
   assert.match(output(result), /simulated pull completed/);
+  assert.match(output(result), /^Image policy: pull\n[\s\S]*^simulated pull completed$/m);
 });
 
 test('a failed kind create removes the lab network and partial kubeconfig', clusterTest, async t => {

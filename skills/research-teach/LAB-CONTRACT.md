@@ -40,5 +40,3 @@ Every rule applies to you. **R** follows from how the plugin's runner, terminal 
 15. **R.** The plugin does not check what a script does. Lint checks the lab manifest and script pins.
     Own scripts are trusted, and an exported lesson tells the reader to read each script before running it.
 16. **R.** Write `verify` and checks for the same runner as `up` and `down` and follow [Labs](LESSON-FORMAT.md#labs) and the [skill's author instructions](SKILL.md#3-knowledge-comes-from-the-vault-or-the-probe-never-memory).
-
-The kind baseline does not yet meet the rules for the plan (8) and the closing report from `down` (11), including the report of what the tool keeps (13).

@@ -68,6 +68,8 @@ workspace=$PWD
 checksum=$(printf '%s' "$workspace" | cksum)
 lab_name=$lab_id-${checksum%% *}
 label=research-vault.lab=$lab_name
+cluster_label=io.x-k8s.kind.cluster=$lab_name
+node=$lab_name-control-plane
 network_name=$lab_name-net
 kubeconfig=$script_folder/kubeconfig.local
 
@@ -87,6 +89,18 @@ lab_networks() {
   docker_command network ls -q --filter "name=^$network_name$" --filter "label=$label"
 }
 
+lab_nodes() {
+  docker_command ps -aq --no-trunc --filter "label=$cluster_label" "$@"
+}
+
+lab_clusters() {
+  local nodes
+  nodes=$(lab_nodes) || return 1
+  if [[ -n "$nodes" ]]; then
+    printf '%s\n' "$lab_name"
+  fi
+}
+
 remove_networks() {
   local networks id status=0
   networks=$(lab_networks) || return 1
@@ -96,9 +110,37 @@ remove_networks() {
   return "$status"
 }
 
+show_remaining() {
+  local kind=$1 list=$2 resource_label=$3 objects
+  objects=$("$list") || return 1
+  printf 'Remaining %s with %s: %s\n' "$kind" "$resource_label" "${objects:-none}"
+  [[ -z "$objects" ]]
+}
+
 status=0
 # Unlink the local file before kind can follow a link or read its contents.
 rm -f -- "$kubeconfig" || fail 'Could not remove the lab kubeconfig.'
+image=
+if node_id=$(lab_nodes --filter "name=^/$node$" 2>/dev/null) && [[ -n "$node_id" ]]; then
+  image=$(docker_command container inspect --format '{{.Image}}{{"\t"}}{{.Config.Image}}' "$node_id" 2>/dev/null) || image=
+fi
 kind_command 60 delete cluster || status=1
 remove_networks || status=1
+
+show_remaining clusters lab_clusters "$cluster_label" || status=1
+show_remaining networks lab_networks "$label" || status=1
+remaining_config=none
+if [[ -e "$kubeconfig" || -L "$kubeconfig" ]]; then
+  remaining_config=$kubeconfig
+fi
+printf 'Remaining kubeconfig: %s\n' "$remaining_config"
+
+IFS=$'\t' read -r image_id image_name <<< "$image"
+if [[ -n "$image_id" && -n "$image_name" ]] &&
+  details=$(docker_command image inspect --format '{{.Id}}{{"\t"}}{{.Size}}' -- "$image_id" 2>/dev/null); then
+  IFS=$'\t' read -r image_id size <<< "$details"
+  printf 'Image kept: %s (%s, %s bytes)\n' "$image_name" "$image_id" "$size"
+else
+  printf '%s\n' 'The stop script removes no image.'
+fi
 exit "$status"

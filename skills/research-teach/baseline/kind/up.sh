@@ -133,6 +133,13 @@ printf '%s\n' 'The node is a privileged Docker container. Treat the node and its
   'Pods have reached the internet and listeners on host bridge addresses in an earlier probe. Access to the local network was not measured.' \
   'Expect the node to fetch pod images it does not have from a registry.'
 printf 'The start script sets the memory limit to %s MiB after the node is ready. There is no process limit.\n' "$memory_mib"
+node=$lab_name-control-plane
+printf 'Docker context: %s\nLab label: %s\nCluster: %s\nNode container: %s\nNetwork: %s\nKubeconfig file: %s\n' \
+  "$context" "$label" "$lab_name" "$node" "$network_name" "$kubeconfig"
+printf '%s\n' "The node mounts the host's /lib/modules read-only and publishes the Kubernetes API on 127.0.0.1."
+printf 'Node image: %s\n' "$node_image"
+printf 'Image policy: %s\n' "$image_policy"
+printf '%s\n' 'The stop script removes no image.'
 
 image_is_local() {
   local image_check status
@@ -199,7 +206,6 @@ step='create the kind cluster'
 creating_cluster=1
 KIND_EXPERIMENTAL_DOCKER_NETWORK="$network_name" kind_command 60 create cluster --image "$node_image" --retain
 step='wait for the node to be Ready'
-node=$lab_name-control-plane
 with_limit "$wait_seconds" docker --context "$context" exec "$node" kubectl \
   --kubeconfig /etc/kubernetes/admin.conf wait --for=condition=Ready --timeout="${wait_seconds}s" "node/$node"
 step='set the node memory limit'
