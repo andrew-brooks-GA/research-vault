@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Added (C.1):** research-teach documents the lab script contract, how to choose a baseline and how to swap in your own scripts.
 - **Added (K.1):** Standalone kind baseline scripts start and stop a lesson's single-node Kubernetes cluster and open a shell in its node.
 - **Added (S.1b):** `teach export` checks lab pins and copies the named scripts with their owner executable bit. The exported lesson shows how to run them by hand. With `--skip-ungated`, ordinary assets still export when a skipped lesson's lab names them.
 - **Added (S.1a):** `teach lint` checks course files for token shapes and declared lab environment values, and `teach export` checks the files of its copy. Lesson and reference pages can mark made-up tokens with `data-example-secret`. Replay scans also check individual events for token shapes, and export refusals use generic messages for course text when any copied file has a secret hit.

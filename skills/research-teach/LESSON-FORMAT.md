@@ -102,6 +102,8 @@ Judgment, not measured: for a Kubernetes environment, `run.sh` sets a read-only 
 
 ## Labs
 
+Follow the [lab script contract](LAB-CONTRACT.md) when writing lab scripts.
+
 A lesson may carry one lab section, optional in any shape: an element whose `data-block` is `lab`, normally a `<section>`, with `aria-label="lab"` and `data-lab="<id>"`. It holds `<data class="lab-pin" value="<pin>"></data>`, a cited sentence or two on what the lab builds, and at least one `<pre>` of output from the author's run, cited to the experiment whose log holds that run.
 
 The id names an entry of the workspace's `labs/labs.json`, which holds exactly `"version": 1` and `labs`, a map from id to entry; a workspace with no `labs/labs.json` has no labs.
