@@ -232,9 +232,21 @@ export function labStatus(text, done) {
   return done && last.startsWith('lab: ') ? last : LAB_ENDED_EARLY;
 }
 
+// Separate complete lines from the partial line at the end, and keep only the newest sign of life.
+export function labOutput(pending, chunk) {
+  const lines = (pending + chunk).split('\n');
+  const rest = lines.pop();
+  let append = '', activity = null;
+  for (const line of lines) {
+    if (/^lab: still running, \d+ s$/.test(line)) activity = line;
+    else append += `${line}\n`;
+  }
+  return { append, activity, pending: rest };
+}
+
 // Spec 49 D3: the lab buttons, only on a lesson teach serve --labs served through the lab address (data-lab-live on
 // the first element whose data-block is lab), never on an exported copy, and only from the server's own origin. Each
-// button posts {"lab": "<id>"} and appends the reply, chunk by chunk, to the output through textContent only. Stop is
+// button posts {"lab": "<id>"}. Output and the latest sign of life are shown through textContent only. Stop is
 // enabled while a Run or Check my work reply is open; Run and Reset only while nothing is open; Check my work also
 // beside Run, not beside Reset or itself. A 4xx or 5xx reply's body becomes the status.
 export function renderLab(section) {
@@ -245,6 +257,8 @@ export function renderLab(section) {
   const output = el('pre', 'lab-output');
   const status = el('p', 'lab-status');
   status.setAttribute('role', 'status');
+  const activity = el('p', 'lab-activity');
+  let activityOwner;
   const bar = el('div', 'lab-buttons');
   const buttons = {};
   const update = () => {
@@ -256,13 +270,14 @@ export function renderLab(section) {
   };
   const act = async (action) => {
     const own = action !== 'stop';
+    const reply = Symbol();
     if (own) {
       open[action] = true;
       if (action !== 'verify') output.textContent = '';
       status.textContent = '';
       update();
     }
-    let text = '', done = false, ok = false;
+    let text = '', pending = '', done = false, ok = false;
     try {
       const res = await fetch(`/lab/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lab: id }) });
       ok = res.ok;
@@ -273,10 +288,23 @@ export function renderLab(section) {
         if (chunk.done) { done = true; break; }
         const s = dec.decode(chunk.value, { stream: true });
         text += s;
-        if (ok && own) output.textContent += s;
+        if (ok) {
+          const part = labOutput(pending, s);
+          pending = part.pending;
+          if (own && part.append) output.textContent += part.append;
+          if (part.activity !== null) {
+            activity.textContent = part.activity;
+            activityOwner = reply;
+          }
+        }
       }
     } catch { /* the reply ended early */ }
+    if (activityOwner === reply) {
+      activity.textContent = '';
+      activityOwner = undefined;
+    }
     if (own) {
+      if (pending) output.textContent += pending;
       open[action] = false;
       update();
     }
@@ -291,7 +319,7 @@ export function renderLab(section) {
     bar.append(b);
   }
   update();
-  section.append(bar, output, status);
+  section.append(bar, output, status, activity);
 }
 
 // Issue 65 (spec 47 D1): each element carrying data-cast gets the asciinema player, when the page loaded it from assets/

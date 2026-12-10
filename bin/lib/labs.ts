@@ -31,7 +31,7 @@ type LabScriptAction = LabAction | 'shell';
 type Env = Record<string, unknown>;
 type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
 type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
-type RunnerLimits = StopLimits & { CHECK_TIMEOUT: number; LAB_OUTPUT_MAX: number };
+type RunnerLimits = StopLimits & { CHECK_TIMEOUT: number; LAB_OUTPUT_MAX: number; LAB_QUIET: number };
 type LineEmitter = (line: string, own: boolean) => void;
 type OutputChunk = Parameters<StringDecoder['write']>[0];
 type LineRedactor = { write: (chunk: OutputChunk) => void; end: () => void };
@@ -282,6 +282,7 @@ export const STOP_GRACE: number = 5000;
 export const KILL_WAIT: number = 2000;
 export const CHECK_TIMEOUT: number = 10000;
 export const LAB_OUTPUT_MAX: number = MIB;
+export const LAB_QUIET: number = 2000;
 export const LAB_LINE_MAX: number = 65536;
 const POLL = 20;
 // D5: the names a script gets from the server's environment, when set, besides the lab's own `env` names.
@@ -437,18 +438,28 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
 // The runner of one `teach serve --labs` server: `post` answers a lab POST that passed checks 1 to 5, `stopAll`
 // runs the Stop sequence on every running group (SIGINT, SIGTERM, SIGHUP), and `killAll` sends SIGKILL to each (exit).
 export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions): LabRunner {
-  const effectiveLimits = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, ...limits };
+  const effectiveLimits = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, LAB_QUIET, ...limits };
   const jobs: Job[] = [];
   let closing = false;
-  const reply = (res: LabResponse) => res.writeHead(HTTP.ok, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-  const out = (res: LabResponse, text: string) => { if (!res.destroyed && !res.writableEnded) res.write(`${text}\n`); };
+  const reply = (res: LabResponse) => {
+    res.writeHead(HTTP.ok, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+    const opened = performance.now();
+    const out = (text: string) => {
+      if (res.destroyed || res.writableEnded) return;
+      res.write(`${text}\n`);
+      timer.refresh();
+    };
+    const timer = setTimeout(() => out(`lab: still running, ${Math.floor((performance.now() - opened) / MS_PER_SECOND)} s`), effectiveLimits.LAB_QUIET).unref();
+    res.on('close', () => clearTimeout(timer));
+    return out;
+  };
   // At most LAB_OUTPUT_MAX bytes of script output per reply, then one line; the rest is read and dropped.
-  const capped = (res: LabResponse) => {
+  const capped = (out: (line: string) => void) => {
     let sent = 0, over = false;
     return (line: string, own: boolean) => {
       if (over) return;
       if (!own && (sent += Buffer.byteLength(line) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; line = `lab: output over ${LAB_OUTPUT_MAX / MIB} MiB not shown`; }
-      out(res, line);
+      out(line);
     };
   };
   const stopJob = (job: Job, reason: NonNullable<Job['reason']>) => {
@@ -456,7 +467,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     return job.halt ? job.halt() : Promise.resolve(true);
   };
 
-  async function steps(job: Job, lab: Lab, res: LabResponse, put: LineEmitter, values: string[], runEnv: Record<string, string>) {
+  async function steps(job: Job, lab: Lab, out: (line: string) => void, put: LineEmitter, values: string[], runEnv: Record<string, string>) {
     const ms = lab.timeout * MS_PER_SECOND;
     const ending = (outcome: ScriptResult, verify?: boolean) => {
       if (outcome.error) return `lab: ${outcome.error}`;
@@ -476,7 +487,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
       if (checkOutcome.stopped && !checkOutcome.timedOut) return stoppedLine(checkOutcome.gone);
       const ok = !checkOutcome.error && !checkOutcome.timedOut && checkOutcome.code === 0;
       if (!ok) failed++;
-      out(res, ok ? `lab: check ${i + 1} ok` : `lab: check ${i + 1} failed: ${check.message}`);
+      out(ok ? `lab: check ${i + 1} ok` : `lab: check ${i + 1} failed: ${check.message}`);
     }
     if (failed) return `lab: not started, ${failed} check(s) failed`;
     if (job.reason) return 'lab: stopped';
@@ -490,7 +501,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
     if (closing) return [HTTP.serviceUnavailable, 'the server is stopping'];
     const [status, lab] = labRefusal(ws, action, id, env, jobs);
     if (status !== HTTP.ok) return [status, lab];
-    reply(res);
+    const out = reply(res);
     if (action === 'stop') {
       Promise.all(jobs.filter((runningJob: Job) => stoppable(runningJob, id)).map((runningJob: Job) => stopJob(runningJob, 'stopped'))).then((gone: boolean[]) => {
         const line = stoppedLine(gone.every(Boolean));
@@ -508,7 +519,7 @@ export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions):
       if (typeof value !== 'string') throw new Error('post: expected a checked environment value');
       return value;
     });
-    steps(job, lab, res, capped(res), values, labEnv(env, lab)).then((line: string) => {
+    steps(job, lab, out, capped(out), values, labEnv(env, lab)).then((line: string) => {
       jobs.splice(jobs.indexOf(job), 1);
       log(`lab ${id} ${action}: 200 ${line}`);
       if (!res.destroyed && !res.writableEnded) res.end(`${line}\n`);

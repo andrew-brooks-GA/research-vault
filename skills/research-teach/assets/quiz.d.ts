@@ -86,6 +86,7 @@ export function renderQuiz(parts: readonly RenderQuizPart[], options?: RenderQui
 
 export const LAB_ENDED_EARLY: 'The reply ended before the lab finished.';
 export function labStatus(text: string, done: boolean): `lab: ${string}` | typeof LAB_ENDED_EARLY;
+export function labOutput(pending: string, chunk: string): { append: string; activity: string | null; pending: string };
 
 export interface LabSection extends AppendTarget {
   readonly dataset?: {

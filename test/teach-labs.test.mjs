@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request } from 'node:http';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { labStepsHtml } from '../bin/lib/teach.ts';
@@ -19,6 +19,7 @@ import { readLabs, labPin, lessonLab, lineRedactor, secretHits, isLabText } from
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
+import { labOutput } from '../skills/research-teach/assets/quiz.js';
 import { fixtureVault, testEnv } from './helpers.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -741,7 +742,7 @@ test('source scan: serve-path process imports, call sites and launch options sta
 });
 
 const ENV = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmpdir(), LANG: 'C' };
-const FAST = { STOP_GRACE: 300, KILL_WAIT: 1000, CHECK_TIMEOUT: 2000 };
+const FAST = { STOP_GRACE: 300, KILL_WAIT: 1000, CHECK_TIMEOUT: 2000, LAB_QUIET: 600_000 };
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const gone = async (pid, group = true, ms = 3000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) {
@@ -1200,6 +1201,81 @@ test('the output limit: script output past LAB_OUTPUT_MAX is dropped with one li
     assert.ok(Buffer.byteLength(lines.slice(0, -3).join('\n') + '\n') <= 1000);
     assert.ok(existsSync(join(ws, 'finished')));
   } finally { await s.close(); }
+});
+
+const QUIET_LIMITS = { ...FAST, LAB_QUIET: 250 };
+const QUIET_SCRIPT = '#!/bin/sh\nsleep 2\n';
+const SIGN_OF_LIFE = /^lab: still running, \d+ s$/m;
+
+// Capture the runner's reply without an HTTP listener. The lab scripts still run in their own groups.
+async function runReply(t, ws, action, limits = QUIET_LIMITS) {
+  const { labRunner } = await import('../bin/lib/labs.ts');
+  const runner = labRunner(ws, { env: ENV, limits, log() {} });
+  t.after(() => runner.stopAll());
+  let body = '';
+  return new Promise((resolve) => {
+    const res = Object.assign(new EventEmitter(), {
+      writeHead() {},
+      write(line) { body += line; },
+      end(line) {
+        body += line;
+        res.writableEnded = res.writableFinished = true;
+        res.emit('close');
+        resolve(body);
+      },
+    });
+    assert.equal(runner.post(action, 'demo', res), undefined);
+  });
+}
+
+test('a quiet start gets a sign of life before its final line', { timeout: 20000 }, async (t) => {
+  const { ws } = runWs({ up: QUIET_SCRIPT });
+  const body = await runReply(t, ws, 'run');
+  assert.match(body, SIGN_OF_LIFE);
+  assert.ok(body.endsWith('lab: exit 0\n'));
+});
+
+test('a quiet start sends a sign of life while its HTTP reply is still open', { timeout: 20000 }, async () => {
+  const { ws } = runWs({ up: '#!/bin/sh\nsleep 5\necho done > finished\n' });
+  const s = await labServer(ws, { limits: QUIET_LIMITS });
+  try {
+    const run = read(s.act('run', AbortSignal.timeout(10000)));
+    await run.until(/^lab: still running, \d+ s\n/m);
+    assert.equal(existsSync(join(ws, 'finished')), false);
+    assert.equal(run.end, undefined);
+    assert.doesNotMatch(run.text, /^lab: exit /m);
+    await run.done;
+    assert.ok(existsSync(join(ws, 'finished')));
+    assert.ok(run.text.endsWith('lab: exit 0\n'));
+  } finally { await s.close(); }
+});
+
+test('a script that prints often gets no sign of life', { timeout: 20000 }, async (t) => {
+  const { ws } = runWs({ up: '#!/bin/sh\ni=0\nwhile [ "$i" -lt 50 ]; do\n  echo working\n  sleep 0.1\n  i=$((i+1))\ndone\n' });
+  const body = await runReply(t, ws, 'run', { ...FAST, LAB_QUIET: 3000 });
+  assert.match(body, /^working$/m);
+  assert.doesNotMatch(body, SIGN_OF_LIFE);
+});
+
+test('a quiet reply still gets a sign of life after reaching the output limit', { timeout: 20000 }, async (t) => {
+  const { ws } = runWs({ up: '#!/bin/sh\necho working\nsleep 2\n' });
+  const body = await runReply(t, ws, 'run', { ...QUIET_LIMITS, LAB_OUTPUT_MAX: 1 });
+  const afterLimit = body.split('lab: output over 1 MiB not shown\n')[1] ?? '';
+  assert.match(afterLimit, SIGN_OF_LIFE);
+});
+
+test('a quiet reset reply gets a sign of life', { timeout: 20000 }, async (t) => {
+  const { ws } = runWs({ up: '#!/bin/sh\nexit 0\n', down: QUIET_SCRIPT });
+  const body = await runReply(t, ws, 'reset');
+  assert.match(body, SIGN_OF_LIFE);
+});
+
+test('labOutput recognises a sign of life from the runner', { timeout: 20000 }, async (t) => {
+  const { ws } = runWs({ up: QUIET_SCRIPT });
+  const body = await runReply(t, ws, 'run');
+  const line = body.match(SIGN_OF_LIFE)?.[0];
+  assert.ok(line, 'the runner sent a sign of life');
+  assert.deepEqual(labOutput('', `${line}\n`), { append: '', activity: line, pending: '' });
 });
 
 test('teach serve --labs: SIGTERM, SIGHUP and SIGINT during a run leave no process of the group; the start warning names a page holding a declared value', async () => {

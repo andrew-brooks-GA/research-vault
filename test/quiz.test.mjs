@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, labStatus, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
+import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, labOutput, labStatus, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
 
 const QUIZ = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills/research-teach/assets/quiz.js');
 
@@ -66,7 +66,7 @@ test('importing quiz.js in Node touches no DOM', (t) => {
   writeFileSync(entry, script);
   const out = JSON.parse(execFileSync(process.execPath, [entry], { env: testEnv(), encoding: 'utf8', timeout: 10000 }));
   console.log(`exports=${out.exports.length} dom_accesses=${out.touched}`);
-  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
+  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labOutput', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
   assert.equal(out.touched, 0);
   assert.equal(out.hasDocument, false);
 });
@@ -285,6 +285,105 @@ test('served mode: the default submit posts once, with no export button, no loca
   } finally {
     for (const k of ['document', 'location', 'fetch', 'localStorage']) delete globalThis[k];
   }
+});
+
+test('labOutput routes sign-of-life lines to the newest activity', () => {
+  const latest = 'lab: still running, 4 s';
+  assert.deepEqual(labOutput('', `lab: still running, 2 s\nworking\n${latest}\n`), {
+    append: 'working\n', activity: latest, pending: '',
+  });
+});
+
+test('labOutput only recognises a whole runner line', () => {
+  const line = 'lab: still running, 2 s';
+  const output = `prefix ${line}\n> ${line}\n${line} suffix\n${line}\r\n`;
+  assert.deepEqual(labOutput('', output), { append: output, activity: null, pending: '' });
+});
+
+test('labOutput holds an unfinished line until its end arrives', () => {
+  const first = labOutput('', 'lab: still run');
+  assert.deepEqual(first, { append: '', activity: null, pending: 'lab: still run' });
+  assert.deepEqual(labOutput(first.pending, 'ning, 2 s\n'), {
+    append: '', activity: 'lab: still running, 2 s', pending: '',
+  });
+});
+
+test('labOutput appends plain complete lines unchanged', () => {
+  const output = '  working\n\nfinished  \n';
+  assert.deepEqual(labOutput('', output), { append: output, activity: null, pending: '' });
+});
+
+function openLabReplies(t) {
+  globalThis.document = fakeDocument();
+  globalThis.location = { origin: 'http://127.0.0.1:8080' };
+  const previousFetch = globalThis.fetch;
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.location;
+    if (previousFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = previousFetch;
+  });
+  const section = document.createElement('section');
+  section.dataset = { lab: 'demo', labLive: '', labVerify: '' };
+  const replies = new Map();
+  const enc = new TextEncoder();
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    body: new ReadableStream({ start(c) { replies.set(url, c); } }),
+  });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  renderLab(section);
+  const [bar, output] = section.children;
+  const activity = section.children.find((node) => node.className === 'lab-activity');
+  const start = (label, action) => {
+    const done = bar.children.find((b) => b.textContent === label).listeners.click();
+    const reply = replies.get(`/lab/${action}`);
+    let ended = false;
+    const end = () => {
+      if (!ended) reply.close();
+      ended = true;
+      return done;
+    };
+    t.after(end);
+    return { push: (chunk) => reply.enqueue(enc.encode(chunk)), end };
+  };
+  return { run: start('Run', 'run'), verify: start('Check my work', 'verify'), output, activity, tick };
+}
+
+test('renderLab keeps sign-of-life lines out of the output while Run and Check my work are open', { timeout: 5000 }, async (t) => {
+  const { run, verify, output, tick } = openLabReplies(t);
+  run.push('run output\nlab: still running, 4 s\n');
+  verify.push('checked\nlab: still running, 2 s\n');
+  await tick();
+  assert.doesNotMatch(output.textContent, /^lab: still running, \d+ s$/m);
+});
+
+test('renderLab clears the newest sign of life when its reply ends', { timeout: 5000 }, async (t) => {
+  const { run, verify, activity, tick } = openLabReplies(t);
+  verify.push('lab: still running, 2 s\n');
+  await tick();
+  assert.equal(activity.textContent, 'lab: still running, 2 s');
+  run.push('lab: still running, 4 s\n');
+  await tick();
+  assert.equal(activity.textContent, 'lab: still running, 4 s');
+  await verify.end();
+  assert.equal(activity.textContent, 'lab: still running, 4 s');
+  await run.end();
+  assert.equal(activity.textContent, '');
+});
+
+test('renderLab gives the sign-of-life element no role', { timeout: 5000 }, (t) => {
+  const { activity } = openLabReplies(t);
+  assert.equal(Object.hasOwn(activity.attrs, 'role'), false);
+});
+
+test('renderLab appends an unfinished last line when its reply ends', { timeout: 5000 }, async (t) => {
+  const { run, output, tick } = openLabReplies(t);
+  run.push('tail');
+  await tick();
+  assert.equal(output.textContent, '');
+  await run.end();
+  assert.equal(output.textContent, 'tail');
 });
 
 // Spec 49 test 2, browser side, and test 7's widget half: renderLab on a fake section with a stub fetch whose replies

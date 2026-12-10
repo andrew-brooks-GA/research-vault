@@ -183,8 +183,8 @@ function serverPort(server: Server) {
 // caller prints; every GET /labs/open?t=<openToken> for the life of the server sets the lab cookie to one session value, made at
 // the first. Under labs every response forbids framing. `env` is the
 // environment check 11 reads, the scripts' environment comes from and redaction takes its values from; `log` gets one
-// line per lab request that passes check 5; `limits` replaces labs.mjs's STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT or
-// LAB_OUTPUT_MAX. openToken and the session value are never written to a page, a response body or a log line. Under labs
+// line per lab request that passes check 5; `limits` replaces labs.ts's STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT,
+// LAB_OUTPUT_MAX or LAB_QUIET. openToken and the session value are never written to a page, a response body or a log line. Under labs
 // the result includes stopLabs (the Stop sequence on every running group) and killLabs (SIGKILL to each) for the
 // caller's signal and exit handlers.
 // Plan 2026-11-18 browser terminal D1 to D3, under teach serve --terminal only (`terminal`): openToken, the lab address and the
