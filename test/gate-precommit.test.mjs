@@ -233,6 +233,22 @@ test('gate staged refuses an unreadable binding without changing files', { skip:
 
 const CLI = join(plugin, 'bin/research-vault.mjs');
 
+test('gate staged --check finds the verdict through a symlinked repository path', { timeout: 20_000, skip: process.platform === 'win32' ? 'requires a symbolic link' : false }, (t) => {
+  const { root } = repo(t);
+  mkdirSync(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}');
+  recordVerdict(root, join(root, 'draft.md'), 'PASS');
+  const cwd = `${root}-link`;
+  symlinkSync(root, cwd, 'dir');
+  t.after(() => unlinkSync(cwd));
+  // Node's process.cwd() resolves the link, so pass its spelling through --cwd too.
+  const result = spawnSync(process.execPath, [CLI, 'gate', 'staged', '--check', '--cwd', cwd], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 20_000,
+  });
+  assert.ifError(result.error);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'draft.md: PASS\n', '']);
+});
+
 test('gate staged screens the path of a binding it cannot follow', { skip: process.platform === 'win32' ? 'requires a symbolic link' : false }, (t) => {
   const root = realpathSync(tmpVault('rv-broken-binding-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

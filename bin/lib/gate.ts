@@ -2,7 +2,7 @@
 // so any edit to the draft invalidates the record. Also derives a draft's evidence list
 // from what it cites, and finds the files the gate covers. A code file the binding's
 // code.globs name is keyed by linked symbol (spec 15); everything else as before.
-import { readFileSync, appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, appendFileSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { join, resolve, relative, dirname, extname, basename, isAbsolute, matchesGlob, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -627,7 +627,7 @@ export function findWorkspaces(repoRoot: string, vaultPath: string): string[] {
 // The index is the one git finds from cwd, so a worktree that inherits the binding above it is
 // judged by its own index and the binding's globs matched at its own top; the ledger key stays
 // relative to the bound root, as `gate record` writes it.
-export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = repoRoot, now: Date = new Date()): StagedGate[] {
+export function stagedGates(bindingRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = bindingRoot, now: Date = new Date()): StagedGate[] {
   function git(args: readonly string[], encoding?: BufferEncoding): string;
   function git(args: readonly string[], encoding: 'buffer'): Buffer;
   function git(args: readonly string[], encoding?: NonNullable<GitOptions['encoding']>): string | Buffer {
@@ -681,6 +681,8 @@ export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfi
     for (const dirtyDependency of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(dirtyDependency);
     for (const untrackedDependency of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(untrackedDependency);
   }
+  // Git reports physical paths. Use the physical binding root for ledger keys and output paths too.
+  const repoRoot = realpathSync(bindingRoot);
   const cache: ManifestCache = {};
   return pages.map((pagePath: string) => {
     const content = read(pagePath) ?? undefined;

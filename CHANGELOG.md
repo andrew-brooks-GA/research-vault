@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed (D.4d):** `gate staged` finds claims verdicts and prints binding-relative paths when it is given the repository's path through a symlink, for example with `--cwd`.
 - **Added (D.4c):** Task lessons state the results to reach, offer closed hints and a solution, check the learner's work, and explain the results afterwards.
 - **Fixed (D.4c):** `teach export` includes each task lesson's setup script and explains how to compare results in the exported copy.
 - **Changed (D.4c):** An unmet rubric line is a lint warning on a published lesson and a violation on a draft.
