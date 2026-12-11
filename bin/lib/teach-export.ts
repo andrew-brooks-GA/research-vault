@@ -11,7 +11,7 @@ import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
-import { readLabs, checkLessonLabPin, labScripts, checkPinnedScript, labSecretValues } from './labs.ts';
+import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
@@ -249,17 +249,22 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const casts = new Map<string, string>();
   const replayPages = new Map<string, string>();
   const selectedLabs = new Set<Labs[string]>();
+  const taskSetups = new Set<string>();
   const pinRefusals: string[] = [];
   let invalidManifest = false;
   for (const pagePath of pages) {
     const { body } = serveFile(ws, urlOf(pagePath), {
       titles, sourceHref,
-      lab: { mode: 'copy', manifest, onLab: ({ id, pin }, lab) => {
-        if (manifest === null) invalidManifest = true;
-        else if (!id || !lab) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe('lab is not in the manifest')}; run teach lint`);
-        else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe("lesson does not store the lab's current pin")}; run teach lint`);
-        else selectedLabs.add(lab);
-      } },
+      lab: {
+        mode: 'copy', manifest,
+        onLab: ({ id, pin }, lab) => {
+          if (manifest === null) invalidManifest = true;
+          else if (!id || !lab) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe('lab is not in the manifest')}; run teach lint`);
+          else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe("lesson does not store the lab's current pin")}; run teach lint`);
+          else selectedLabs.add(lab);
+        },
+        onTask: (lessonNumber) => { taskSetups.add(`evidence/${lessonNumber}/setup.sh`); },
+      },
     });
     if (body === undefined) { refused.push(pagePath); continue; }
     const page = body.toString('utf8');
@@ -297,9 +302,11 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   });
   const executable = new Set<string>();
   const scriptRefusals = new Map<string, string>();
-  for (const lab of selectedLabs) for (const command of labScripts(lab)) {
-    const path = command.script;
-    const script = checkPinnedScript(ws, command);
+  const scripts: { script: string; sha256?: string }[] = [...selectedLabs].flatMap(labScripts);
+  const pinnedPaths = new Set(scripts.map(({ script }) => script));
+  for (const script of taskSetups) if (!pinnedPaths.has(script)) scripts.push({ script });
+  for (const { script: path, sha256 } of scripts) {
+    const script = readLabScript(ws, path, sha256);
     if (!script?.matchesPin) {
       const problem = script ? 'script does not match its pin' : 'script path is invalid or unreadable';
       scriptRefusals.set(path, problem);

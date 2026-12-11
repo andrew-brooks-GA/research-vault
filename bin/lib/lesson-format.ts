@@ -154,6 +154,11 @@ export function lessonShape(html: string): string | null {
   return lessonBodyAttr(html, 'data-shape')?.trim().toLowerCase() ?? null;
 }
 
+// Older lessons also pin requirements in their step, including steps without a declared shape.
+export const taskRequirementsBlock = (shape: string | null) => shape === 'task' ? 'task' : 'step';
+
+export const isReviewLesson = (id: string): boolean => /^\d{4}-review-/.test(id);
+
 export function extractQuizJson(html: string): string | null {
   for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     const [, attrs, json] = match;
@@ -187,7 +192,7 @@ export function lessonPage(filePath: string) {
   const name = basename(filePath);
   if ((folder !== LESSONS_DIR && folder !== DRAFTS_DIR) || !name.endsWith(HTML_EXT)) return null;
   const id = lessonIdOf(name);
-  return LESSON_ID_RE.test(id) ? { workspace: dirname(dir), id, draft: folder === DRAFTS_DIR, review: /^\d{4}-review-/.test(id) } : null;
+  return LESSON_ID_RE.test(id) ? { workspace: dirname(dir), id, draft: folder === DRAFTS_DIR, review: isReviewLesson(id) } : null;
 }
 
 export function isLessonWorkspace(workspace: string): boolean {
@@ -207,7 +212,7 @@ export function lessonClass(filePath: string): 'reference' | 'review' | 'lesson'
 }
 
 type Block = { attrs: string; html: string; start: number };
-type BlockSpan = Block & { name: string; end: number };
+type BlockSpan = Block & { name: string; offset: number; end: number };
 
 // Each `data-block` element: its opening tag's attributes and its inner HTML, matched to the
 // closing tag of the same name by depth. First occurrence of a block name wins.
@@ -234,7 +239,7 @@ export function blockSpans(html: string): BlockSpan[] {
       depth += tagMatch[1] ? -1 : 1;
       if (depth === 0) { end = tagMatch.index; break; }
     }
-    blocks.push({ name, attrs, html: html.slice(start, end), start, end });
+    blocks.push({ name, attrs, html: html.slice(start, end), offset: match.index, start, end });
   }
   return blocks;
 }
@@ -272,7 +277,7 @@ function quizText(json: string): string[] {
   return text;
 }
 
-type VisibleElement = { name: string; visible: boolean; closedDetails: boolean; summarySeen: boolean; namespace: TagScope['namespace'] };
+type VisibleElement = { name: string; offset: number; visible: boolean; closedDetails: boolean; summarySeen: boolean; namespace: TagScope['namespace'] };
 const NONVISIBLE = /^(?:head|title|desc|defs|symbol|template|style|script|iframe|noembed|noframes|noscript)$/;
 // Stop at each rule's containing element so a nested list or table cannot close an outer entry.
 const OMITTED_END_TAGS = [
@@ -284,8 +289,27 @@ const OMITTED_END_TAGS = [
   { open: /^option$/, next: /^(?:option|optgroup)$/, boundary: /^(?:select|datalist)$/ },
 ];
 
-// Use the same tag boundaries as the metadata reader. A fragment has an implicit body.
 export function visibleLessonText(html: string, unsupportedReferences?: Set<string>): string {
+  return readVisibleLesson(html, unsupportedReferences);
+}
+
+// Read visibility in the full page so an enclosing disclosure or hidden element also covers blocks inside it.
+export function taskBlocksWithVisiblePre(html: string, spans: readonly BlockSpan[]): Set<string> {
+  const blocks = spans.filter(({ name }) => name === 'model' || name === 'task' || name === 'lab');
+  const found = new Set<string>();
+  readVisibleLesson(html, undefined, (offset, figureOffset) => {
+    for (const { name, offset: blockOffset, start, end } of blocks) {
+      if (offset < blockOffset || offset >= end) continue;
+      if (name === 'model' && figureOffset !== undefined && figureOffset >= start) continue;
+      found.add(name);
+    }
+  });
+  return found;
+}
+
+// Use the same tag boundaries as the metadata reader. A fragment has an implicit body.
+function readVisibleLesson(html: string, unsupportedReferences?: Set<string>,
+  onPre?: (offset: number, figureOffset: number | undefined) => void): string {
   const stack: VisibleElement[] = [];
   const text: string[] = [];
   const quizLoaded = loadsQuizScript(html);
@@ -341,6 +365,9 @@ export function visibleLessonText(html: string, unsupportedReferences?: Set<stri
     if (summary) parent.summarySeen = true;
     const exposed = (!parent || (parent.visible && (!parent.closedDetails || summary))) && attrOf(attrs, 'hidden') === null;
     const visible = exposed && !NONVISIBLE.test(name);
+    if (onPre && visible && name === 'pre' && namespace === 'html') {
+      onPre(offset, stack.findLast((element) => element.name === 'figure' && element.namespace === 'html')?.offset);
+    }
     if (visible && isHtmlTextBlock(name)) text.push(' ');
     if (quizLoaded && exposed && name === 'script' && rawEnd !== undefined && attrOf(attrs, 'data-quiz') !== null &&
         attrOf(attrs, 'type')?.toLowerCase() === 'application/json') {
@@ -350,7 +377,7 @@ export function visibleLessonText(html: string, unsupportedReferences?: Set<stri
       if (name === 'textarea') appendDecoded(value);
       else text.push(value);
     }
-    if (!leaf) stack.push({ name, visible, closedDetails: name === 'details' && attrOf(attrs, 'open') === null, summarySeen: false, namespace });
+    if (!leaf) stack.push({ name, offset, visible, closedDetails: name === 'details' && attrOf(attrs, 'open') === null, summarySeen: false, namespace });
   }
   if (textVisible()) appendDecoded(html.slice(at));
   return text.join('');

@@ -76,6 +76,10 @@ table.progress th { color: var(--muted); font-size: 0.78rem; text-transform: upp
 [data-block="quiz"]::before { content: "check yourself"; }
 [data-block="step"] { border-left-color: var(--c-step); }
 [data-block="step"]::before { content: "do it yourself"; }
+[data-block="task"] { border-left-color: var(--c-step); }
+[data-block="task"]::before { content: "your task"; }
+[data-block="debrief"] { border-left-color: var(--c-fact); }
+[data-block="debrief"]::before { content: "what you saw"; }
 [data-block="sources"] { border-left-color: var(--c-sources); font-size: 0.9em; }
 [data-block="sources"]::before { content: "sources"; }
 [data-block="followup"] { border-left-color: var(--c-followup); font-style: italic; }
@@ -139,7 +143,7 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
 /* Two columns from 1100px: quiz beside step; everything else spans, fact above example. */
 @media (min-width: 1100px) {
   body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.5rem; padding: 2.5rem 2rem 4rem; }
-  h1, .lesson-nav, [data-block="prereq"], [data-block="mission"], [data-block="model"], [data-block="fact"], [data-block="example"], [data-block="sources"], [data-block="followup"], [data-block="note"], [data-block="complete"], [data-block="predict"], [data-block="connect"], [data-block="scaffold"], [data-block="index"], [data-block="reference-index"], [data-block="progress"], [data-block="timeline"] { grid-column: 1 / -1; }
+  h1, .lesson-nav, [data-block="prereq"], [data-block="mission"], [data-block="model"], [data-block="fact"], [data-block="example"], [data-block="sources"], [data-block="followup"], [data-block="note"], [data-block="complete"], [data-block="predict"], [data-block="connect"], [data-block="scaffold"], [data-block="task"], [data-block="debrief"], [data-block="index"], [data-block="reference-index"], [data-block="progress"], [data-block="timeline"] { grid-column: 1 / -1; }
   /* Command output keeps its columns; a wide table scrolls inside its own block instead of wrapping. */
   pre { white-space: pre; overflow-x: auto; font-size: 0.76rem; }
   .pair { display: block; }

@@ -15,7 +15,8 @@ import { SKIP_DIRS, expandFiles, insideFileFilter, isFitScratchPath } from './fi
 import { runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
-import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, publishedPagePath } from './lesson-format.ts';
+import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
+import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
@@ -180,8 +181,7 @@ export function mdUnits(text: string): MarkdownUnit[] {
 // (the tag itself outside one) and the file's bytes, so a pixel change reopens it alone and a caption or alt change also
 // reopens the data-block holding the figure (for a fact block, the paragraph holding it; none for a figure between fact paragraphs);
 // a missing file hashes differently from a present one. Given the page's path, so src can be resolved as the image lint does.
-// A checked task's `step` unit is hashed over the block and its requirements file's bytes (taskFile), so an edit to
-// the file reopens the step alone.
+// The `task` or `step` block of a checked task includes the requirements file's bytes in its unit hash.
 // With a language, one `sym:<name>` unit per linked declaration; a Markdown draft without data-block
 // elements is one unit per heading section and per table row (mdUnits); anything else, or a code file without an
 // attached link, is one unit, "all". A page whose path ends in .md is never cut as a lesson (pageBlocks).
@@ -202,6 +202,7 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     return Object.keys(units).length ? units : { all: contentHash(html) };
   }
   const task = page && taskFile(page);
+  const requirementsBlock = taskRequirementsBlock(lessonShape(html));
   const spans = blockSpans(html);
   const names = new Set(spans.map((span: ReturnType<typeof blockSpans>[number]) => span.name));
   const seen = new Set<string>();
@@ -235,7 +236,7 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
         cover(offset, offset + scriptText.length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
       } else { units[unique(name)] = contentHash(inner); cover(start, end); }
     } else {
-      units[unique(name, repeated)] = name === 'step' && task
+      units[unique(name, repeated)] = name === requirementsBlock && task
         ? contentHash(Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)])) : contentHash(inner);
       cover(start, end);
     }
@@ -327,7 +328,7 @@ export function taskFile(page: string): string | null {
   return file && existsSync(file) ? file : null;
 }
 
-// The requirements file path a lesson page's step unit reads, present or not; null for a page that has none.
+// The path to the requirements file a lesson page reads, present or not.
 function taskPath(page: string): string | null {
   const abs = resolve(page);
   const lesson = lessonPage(abs);
@@ -337,7 +338,7 @@ function taskPath(page: string): string | null {
   if (!lessonNumber) return null;
   if (lesson?.draft && !isLessonWorkspace(lesson.workspace)) return null;
   const ws = lesson?.draft ? lesson.workspace : workspaceOf(abs);
-  const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
+  const file = join(ws, 'evidence', lessonNumber, TASK_REQUIREMENTS_FILE);
   return isInside(ws, file) ? file : null;
 }
 
@@ -456,7 +457,11 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
   // since. Only step keeps the legacy exception for rows without its hash.
   const hitUnits = hit?.units;
-  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') || (unitId === 'step' && isRecord(hitUnits) && hitUnits.step))) return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  const requirementsBlock = taskRequirementsBlock(lessonShape(content.toString('utf8')));
+  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') ||
+    (unitId === requirementsBlock && (requirementsBlock === 'task' || (isRecord(hitUnits) && hitUnits.step))))) {
+    return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
+  }
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
   if (pending.length) {
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.

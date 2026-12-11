@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "requirements": [
+    { "id": "prediction", "text": "The file teach-0007/prediction.txt contains the predicted value of fx for input 8.", "read": "0007-task-fx.html", "records": [] },
+    { "id": "output", "text": "The file teach-0007/output.txt contains the output of running fx on 8.", "read": "0007-task-fx.html", "records": [] }
+  ]
+}

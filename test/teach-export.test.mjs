@@ -771,11 +771,22 @@ const EXPORT_TOKEN = 'AKIAIOSFODNN7EXAMPLE'; // AWS's documented example key
 
 const LAB_LESSON = 'lessons/0001-one.html';
 const LAB_SCRIPT = 'labs/demo/up.sh';
+const TASK_SETUP = 'evidence/0001/setup.sh';
+const TASK_SETUP_BODY = '#!/bin/sh\nmkdir -p teach-0001\n';
 const labHash = (body) => createHash('sha256').update(body).digest('hex');
+
+function writeTaskPage(ws, { lab = false, setup = TASK_SETUP_BODY } = {}) {
+  const page = join(ws, LAB_LESSON);
+  const start = lab ? '' : `<p>First run <code>${TASK_SETUP}</code> from the course folder.</p>`;
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-shape="task" ')
+    .replace('<section data-block="sources">', `<section data-block="task">${start}<p>Run <code>./check 1</code> in the original workspace.</p></section>$&`));
+  writeFileSync(join(ws, TASK_SETUP), setup, { mode: 0o755 });
+  for (const name of ['check.sh', 'solution.sh', 'requirements.json']) writeFileSync(join(ws, 'evidence/0001', name), 'Local task evidence\n');
+}
 
 function labExportRepo(t, {
   ungated = [], lessonId = 'demo', storedPin, upPath = LAB_SCRIPT, upBody = '#!/bin/sh\necho up\n',
-  shell = false, verify = false, env, checks = [],
+  shell = false, verify = false, env, checks = [], task = false,
 } = {}) {
   const course = exportRepo({ ungated, edit(ws) {
     const script = (path, body) => {
@@ -789,7 +800,7 @@ function labExportRepo(t, {
       ...(checks.length ? { checks: checks.map(([path, body, message]) => ({ ...script(path, body), message })) } : {}),
       up: script(upPath, upBody),
       down: script('labs/demo/down.sh', '#!/bin/sh\necho down\n'),
-      ...(verify ? { verify: script('evidence/0001/verify.sh', '#!/bin/sh\necho verify\n') } : {}),
+      ...(verify ? { verify: script(task ? 'labs/demo/verify.sh' : 'evidence/0001/verify.sh', '#!/bin/sh\necho verify\n') } : {}),
       ...(shell ? { shell: script('labs/demo/shell.sh', '#!/bin/sh\necho shell\n') } : {}),
     };
     const unused = { cost: 'Unused', timeout: 5, up: script('labs/unused/up.sh', '#!/bin/sh\n'), down: script('lessons/files/unused/down.sh', '#!/bin/sh\n') };
@@ -798,10 +809,74 @@ function labExportRepo(t, {
     const lesson = join(ws, LAB_LESSON);
     const pin = storedPin ?? labHash(JSON.stringify(['demo', entry]));
     writeFileSync(lesson, readFileSync(lesson, 'utf8').replace('<section data-block="sources">', `<section data-block="lab" data-lab="${lessonId}"><data class="lab-pin" value="${pin}"></data><pre>Captured output</pre></section><section data-block="sources">`));
+    if (task) writeTaskPage(ws, { lab: true });
   } });
   t.after(() => rmSync(course.repo, { recursive: true, force: true }));
   return { ...course, out: join(course.repo, 'copy') };
 }
+
+test('an exported task gives check guidance once in its task block, with or without a lab', (t) => {
+  const plain = exportRepo({ edit: (workspace) => writeTaskPage(workspace) });
+  t.after(() => rmSync(plain.repo, { recursive: true, force: true }));
+  const { repo, ws, vault } = labExportRepo(t, { verify: true });
+  const page = join(ws, LAB_LESSON);
+  const labInstruction = '<p>Run <code>./check 1</code> from the course folder to check the result. On the live lesson, you can also use Check my work.</p>';
+  writeFileSync(join(ws, TASK_SETUP), TASK_SETUP_BODY, { mode: 0o755 });
+  const verify = '#!/usr/bin/env bash\ncd "$(dirname "$0")/.." && exec ./check 1\n';
+  writeFileSync(join(ws, 'evidence/0001/verify.sh'), verify, { mode: 0o755 });
+  const manifestPath = join(ws, 'labs/labs.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const { demo } = manifest.labs;
+  const oldPin = labHash(JSON.stringify(['demo', demo]));
+  demo.verify.sha256 = labHash(verify);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-shape="task" ')
+    .replace(oldPin, labHash(JSON.stringify(['demo', demo])))
+    .replace('<section data-block="model">', `<section data-block="task">${labInstruction}</section>$&`));
+  recordVerdict(repo, page, 'PASS');
+  acceptFixtureFit(repo, page);
+
+  const guidance = 'This copy has no automatic check. <code>./check 1</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.';
+  for (const [label, course, instruction] of [
+    ['without a lab', plain, '<p>Run <code>./check 1</code> in the original workspace.</p>'],
+    ['with a lab', { ws, vault }, labInstruction],
+  ]) {
+    const copy = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+    assert.equal(copy.code, 0, copy.lines.join('\n'));
+    const html = copy.files.get(LAB_LESSON);
+    assert.equal(html.split(guidance).length - 1, 1, label);
+    const task = /<section data-block="task">([\s\S]*?)<\/section>/.exec(html)?.[1];
+    assert.ok(task?.includes(guidance) && task.includes(instruction), label);
+    assert.doesNotMatch(html, /<pre>\.\/evidence\/0001\/verify\.sh<\/pre>|The Check my work button runs on the live lesson\./);
+  }
+});
+
+function assertCopiedTaskSetup({ ws, out }) {
+  const result = cli(ws, '--out', out);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(tree(out).filter((path) => path.startsWith('evidence/0001/')), [TASK_SETUP]);
+  assert.equal(read(out, TASK_SETUP), TASK_SETUP_BODY);
+  assert.notEqual(statSync(join(out, TASK_SETUP)).mode & constants.S_IXUSR, 0);
+}
+
+test('a task lesson with a lab exports its executable setup script as its only evidence file', (t) => {
+  const course = labExportRepo(t, { task: true, verify: true, upBody: `#!/bin/sh\nexec ./${TASK_SETUP}\n` });
+  assertCopiedTaskSetup(course);
+});
+
+test('a task lesson without a lab exports its executable setup script as its only evidence file', (t) => {
+  const { repo, ws } = exportRepo({ edit: (workspace) => writeTaskPage(workspace) });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  assertCopiedTaskSetup({ ws, out: join(repo, 'copy') });
+});
+
+test('teach export refuses a secret in a task setup script before writing', (t) => {
+  const { repo, ws } = exportRepo({ edit: (workspace) => writeTaskPage(workspace, { setup: `#!/bin/sh\necho ${EXPORT_TOKEN}\n` }) });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const output = refusedLabCopy({ ws, out: join(repo, 'copy') }, `secret ${TASK_SETUP}: aws-access-key`);
+  assert.ok(!output.includes(EXPORT_TOKEN));
+});
 
 function refusedLabCopy({ ws, out }, expectedLine, env) {
   const before = snapshot(ws);

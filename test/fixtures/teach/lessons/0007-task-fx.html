@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Predict and check fx on 8</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+</head>
+<body data-lesson="0007-task-fx" data-shape="task">
+<h1>Predict and check fx on 8</h1>
+
+<section data-block="mission" aria-label="why this lesson">
+<p>Run fx on a new input and check the prediction. You will save a prediction for 8 and compare it with a run.</p>
+</section>
+
+<section data-block="model" aria-label="the model">
+<p>Like any function with one input and one output, fx takes a number and returns a number. <a data-cite="2026-01-01-fx-doc">[1]</a></p>
+<figure>
+<svg viewBox="0 0 220 60" role="img" aria-label="An input flows through fx to its output">
+<rect x="80" y="15" width="60" height="30" fill="none" stroke="currentColor"/>
+<text x="40" y="35" text-anchor="middle" font-size="14" fill="currentColor">input</text>
+<text x="110" y="35" text-anchor="middle" font-size="14" fill="currentColor">fx</text>
+<text x="180" y="35" text-anchor="middle" font-size="14" fill="currentColor">output</text>
+<path d="M62 30H80m-5-4 5 4-5 4 M140 30H155m-5-4 5 4-5 4" fill="none" stroke="currentColor"/>
+</svg>
+<figcaption>One input produces one output.</figcaption>
+</figure>
+</section>
+
+<section data-block="task" aria-label="your task">
+<p>First run <code>evidence/0007/setup.sh</code> from the course folder. Run it again to start over.</p>
+<ul>
+<li>The file <code>teach-0007/prediction.txt</code> contains the predicted value of fx for input 8.</li>
+<li>The file <code>teach-0007/output.txt</code> contains the output of running fx on 8.</li>
+</ul>
+<p>Run <code>./check 7</code> from the workspace to check both files.</p>
+<details data-hint="prediction"><summary>Hint for the prediction</summary><p>Recall the factor fx multiplies by, then multiply it by 8.</p></details>
+<details data-hint="output"><summary>Hint for the output</summary><p>In Node, print the value the function returns and redirect that line to the output file.</p></details>
+<details data-solution><summary>Show the solution</summary>
+<pre><code>printf '48\n' &gt; teach-0007/prediction.txt
+node -e 'const fx = (input) =&gt; input * 6; console.log(fx(8))' &gt; teach-0007/output.txt</code></pre>
+</details>
+</section>
+
+<section data-block="debrief" aria-label="what you saw">
+<p>Both files contain 48 because fx multiplies its input by six. The check reads the saved values from the two files. <a data-cite="2026-01-01-fx-doc">[1]</a> <a data-cite="2026-01-01-fx-experiment">[2]</a></p>
+</section>
+
+<section data-block="sources" aria-label="sources">
+<ul>
+<li><a data-cite="2026-01-01-fx-doc" href="https://example.org/fx">2026-01-01-fx-doc</a></li>
+<li><a data-cite="2026-01-01-fx-experiment">2026-01-01-fx-experiment</a></li>
+</ul>
+</section>
+
+<section data-block="followup" aria-label="follow up">
+<p>You can now compare a prediction against what fx returns.</p>
+<p>You can ask follow-up questions in the terminal.</p>
+</section>
+
+<script type="module" src="../assets/quiz.js"></script>
+</body>
+</html>

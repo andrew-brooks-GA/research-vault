@@ -96,12 +96,12 @@ function scriptProblem(ws: string, name: unknown) {
 }
 
 // Null for an unreadable or disallowed path. Lint can report both a changed pin and a missing shebang.
-export function checkPinnedScript(ws: string, cmd: Command) {
+export function readLabScript(ws: string, path: string, pin?: string) {
   let bytes: Buffer;
   let ownerExecutable: boolean;
   try {
-    if (scriptProblem(ws, cmd.script)) return null;
-    const fd = openSync(join(ws, cmd.script), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    if (scriptProblem(ws, path)) return null;
+    const fd = openSync(join(ws, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const st = fstatSync(fd);
       if (!st.isFile()) return null;
@@ -110,7 +110,11 @@ export function checkPinnedScript(ws: string, cmd: Command) {
     } finally { closeSync(fd); }
   } catch { return null; }
   const hash = sha256Hex(bytes);
-  return { bytes, ownerExecutable, hash, matchesPin: hash === cmd.sha256, hasShebang: bytes.subarray(0, SHEBANG.length).toString('latin1') === SHEBANG };
+  return { bytes, ownerExecutable, hash, matchesPin: pin === undefined || hash === pin, hasShebang: bytes.subarray(0, SHEBANG.length).toString('latin1') === SHEBANG };
+}
+
+export function checkPinnedScript(ws: string, cmd: Command) {
+  return readLabScript(ws, cmd.script, cmd.sha256);
 }
 
 // D1: the validated manifest, its keys in the order the spec lists them; a missing file is a manifest with no labs.

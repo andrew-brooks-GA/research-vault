@@ -1,14 +1,14 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isInside } from './containment.ts';
-import { attrOf, lessonNumberOf, openingTags } from './lesson-format.ts';
+import { attrOf, isProject, isReviewLesson, lessonNumberOf, lessonShape, openingTags, parseBlocks } from './lesson-format.ts';
 import type { readPath } from './lesson-format.ts';
 import { CONSTRAINTS_HEADING, KNOWN_TOOLS_HEADING, courseKind, missionBulletKey, missionBullets, missionCriteria, missionKnownTools, missionPrefs } from './teach.ts';
 import { isRecord } from './unknowns.ts';
 import { missingTaskFiles, parseRequirementsDocument, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 
 type PathLine = NonNullable<ReturnType<typeof readPath>>[number];
-export type RubricLine = { id: string; from: string; text: string; by: 'code' | 'reader'; absence: boolean };
+export type RubricLine = { id: string; from: string; text: string; by: 'code' | 'reader'; absence: boolean; shape?: 'task' };
 
 const bullets = (answers: readonly string[]) => answers.map((answer) => `- ${answer}`).join('\n');
 type Rule<Args extends unknown[]> = { absence: boolean; by?: RubricLine['by']; text: (...args: Args) => string };
@@ -48,12 +48,16 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
   const add = <Args extends unknown[]>(id: string, from: string, { absence, by = 'reader', text }: Rule<Args>, ...args: Args) =>
     result.push({ id, from, text: text(...args), by, absence });
   const { kind, answer } = courseKind(ws, true);
+  const constraints = answers(ws, CONSTRAINTS_HEADING);
   if (kind === 'tasks') {
-    add('task-checked', answer, RUBRIC.taskChecked);
+    const needsTaskShape = !isProject(line) && !isReviewLesson(line.lesson ?? '') &&
+      constraints.some((bullet) => /^task environment\s*:\s*\S/i.test(bullet));
+    const { absence, text } = RUBRIC.taskChecked;
+    result.push({ id: 'task-checked', from: answer, by: 'code', absence,
+      ...(needsTaskShape ? { shape: 'task', text: `${text()} The lesson uses data-shape="task".` } : { text: text() }) });
     add('task-result', answer, RUBRIC.taskResult);
     add('task-first', answer, RUBRIC.taskFirst);
   }
-  const constraints = answers(ws, CONSTRAINTS_HEADING);
   const prefs = missionPrefs(ws);
   if (prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
     const hint = constraints.find((bullet) => missionBulletKey(bullet) === 'hints');
@@ -73,10 +77,7 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
   return result;
 }
 
-function closedHints(html: string, requirementsFile: Buffer | null | undefined): boolean {
-  if (!requirementsFile) return false;
-  const data = parseRequirementsDocument(requirementsFile.toString('utf8'));
-  if ('problem' in data || !data.requirements.length) return false;
+export function taskHints(html: string) {
   const closed = new Set<string>();
   const invalid = new Set<string>();
   for (const { name, attrs, complete } of openingTags(html)) {
@@ -86,11 +87,21 @@ function closedHints(html: string, requirementsFile: Buffer | null | undefined):
     if (closed.has(id) || attrOf(attrs, 'open') !== null) invalid.add(id);
     else closed.add(id);
   }
+  return { closed, invalid };
+}
+
+function closedHints(html: string, requirementsFile: Buffer | null | undefined): boolean {
+  if (!requirementsFile) return false;
+  const data = parseRequirementsDocument(requirementsFile.toString('utf8'));
+  if ('problem' in data || !data.requirements.length) return false;
+  const hintHtml = lessonShape(html) === 'task' ? parseBlocks(html).get('task')?.html ?? '' : html;
+  const { closed, invalid } = taskHints(hintHtml);
   return data.requirements.every((req) => isRecord(req) && typeof req.id === 'string' && closed.has(req.id) && !invalid.has(req.id));
 }
 
 export function decideCodeLines(lines: readonly RubricLine[], html: string, files: ReadonlyMap<string, Buffer | null>) {
-  return lines.filter(({ by }) => by === 'code').map(({ id }) => ({
-    id, met: id === 'task-checked' ? missingEvidence(files).length === 0 : id === 'hints' && closedHints(html, files.get(TASK_REQUIREMENTS_FILE)),
+  return lines.filter(({ by }) => by === 'code').map(({ id, shape }) => ({
+    id, met: id === 'task-checked' ? missingEvidence(files).length === 0 && (!shape || lessonShape(html) === shape)
+      : id === 'hints' && closedHints(html, files.get(TASK_REQUIREMENTS_FILE)),
   }));
 }

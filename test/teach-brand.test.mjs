@@ -57,7 +57,7 @@ function setBrand(ws, brand, files = {}) {
     writeFileSync(join(ws, 'brand', p), body);
   }
 }
-const LESSONS = ['0001-good', '0002-bad', '0003-review-good', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx'].map((id) => `/lessons/${id}.html`);
+const LESSONS = ['0001-good', '0002-bad', '0003-review-good', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-task-fx'].map((id) => `/lessons/${id}.html`);
 const HTML_PATHS = ['/', '/progress', ...LESSONS, '/reference/good.html', '/assets/reading.html'];
 const get = (port, path) => new Promise((res) => request({ host: '127.0.0.1', port, path, headers: { Host: `127.0.0.1:${port}` }, setHost: false }, (r) => {
   const c = [];
@@ -122,6 +122,8 @@ const BASE_EXPORTED = [
   'lessons/0004-tool-fxctl.html',
   'lessons/0005-diagnose-fx.html',
   'lessons/0006-project-fx.html',
+  'lessons/0007-task-fx.html',
+  'evidence/0007/setup.sh',
   'reference/good.html',
   'index.html',
   'progress.html',
@@ -307,7 +309,7 @@ test('the footer: the audience\'s classification, the copyright with the server\
     for (const p of HTML_PATHS) assert.equal(two[p], one[p].replace('<span>Internal &lt;only&gt;</span>', '<span>Customer copy</span>'), p);
     const ex = exported(repo);
     assert.equal(ex.code, 0, ex.lines.join('\n'));
-    assert.ok(ex.files.get('lessons/0002-bad.html').includes(`<span>(c) ${new Date().getFullYear()} Acme &amp; Co</span> <span>lesson 2 of 6</span></footer></body>`));
+    assert.ok(ex.files.get('lessons/0002-bad.html').includes(`<span>(c) ${new Date().getFullYear()} Acme &amp; Co</span> <span>lesson 2 of 7</span></footer></body>`));
   } finally { rmSync(repo.repo, { recursive: true, force: true }); }
 });
 
@@ -508,17 +510,17 @@ test('brand text in the header and footer is read by the export\'s phrase check 
 });
 
 // Spec 51: section divider pages. groupRepo is brandRepo's workspace with PATH.md given a second Project: line after line 3
-// (so 0001 to 0003 close on it and 0004 to 0006 on line 9) and a seventh lesson, 0007-extra, on no PATH.md line, gated PASS.
+// (so 0001 to 0003 close on it and 0004 to 0006 on line 9) and an extra lesson on no PATH.md line, gated PASS.
 function groupRepo(brand, files) {
   const r = brandRepo();
   edit(r.ws, 'PATH.md', '| lesson: 0003-review-good\n', '| lesson: 0003-review-good\n10. Project: Use fx on <one> & "two" | after: 3\n');
   const l1 = readFileSync(join(r.ws, 'lessons/0001-good.html'), 'utf8');
-  writeFileSync(join(r.ws, 'lessons/0007-extra.html'), l1.replace(/<title>[\s\S]*?<\/title>/, '<title>An extra lesson</title>'));
-  recordVerdict(r.repo, join(r.ws, 'lessons/0007-extra.html'), 'PASS');
+  writeFileSync(join(r.ws, 'lessons/0008-extra.html'), l1.replace(/<title>[\s\S]*?<\/title>/, '<title>An extra lesson</title>'));
+  recordVerdict(r.repo, join(r.ws, 'lessons/0008-extra.html'), 'PASS');
   if (brand !== undefined) setBrand(r.ws, brand, files);
   return r;
 }
-const GROUP_LESSONS = [...LESSONS, '/lessons/0007-extra.html'];
+const GROUP_LESSONS = [...LESSONS, '/lessons/0008-extra.html'].sort();
 const DIVIDED = { ...TWO_COLOURS, footer: { copyright: '(c) {year} Acme' }, dividers: { image: 'divider.svg', alt: 'Section <art> & "co"' } };
 const DIVIDER_FILES = { ...LOGO_FILES, 'divider.svg': SVG('#fdba74') };
 const TITLE_1 = 'Project: Use fx on &lt;one&gt; &amp; &quot;two&quot;';
@@ -543,7 +545,9 @@ const GROUP_EXPORTED = [
   'lessons/0004-tool-fxctl.html',
   'lessons/0005-diagnose-fx.html',
   'lessons/0006-project-fx.html',
-  'lessons/0007-extra.html',
+  'lessons/0007-task-fx.html',
+  'lessons/0008-extra.html',
+  'evidence/0007/setup.sh',
   'reference/good.html',
   'index.html',
   'progress.html',
@@ -586,7 +590,7 @@ test('a brand with no dividers key exports branded pages without divider files o
 test('a brand with no dividers key serves only lesson entries and /dividers/1.html is 404 (spec 51 test 1)', { timeout: 10000 }, async () => {
   const repo = groupRepo(TWO_COLOURS, LOGO_FILES);
   try {
-    const s = await served(repo.ws, [...HTML_PATHS, '/lessons/0007-extra.html', '/lessons.json']);
+    const s = await served(repo.ws, [...HTML_PATHS, '/lessons/0008-extra.html', '/lessons.json']);
     assert.equal(/<title>[\s\S]*?<\/title>/.exec(s['/'])?.[0], '<title>Lessons</title>');
     assert.deepEqual(JSON.parse(s['/lessons.json']).lessons.map((l) => l.path), GROUP_LESSONS);
     for (const [p, html] of Object.entries(s)) {
@@ -602,7 +606,7 @@ test('with dividers, /lessons.json lists a divider entry of id, title and path b
   const repo = groupRepo(DIVIDED, DIVIDER_FILES);
   try {
     const index = JSON.parse((await served(repo.ws, ['/lessons.json']))['/lessons.json']);
-    assert.deepEqual(index.lessons.map((e) => e.id), ['divider-1', '0001-good', '0002-bad', '0003-review-good', 'divider-2', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-extra']);
+    assert.deepEqual(index.lessons.map((e) => e.id), ['divider-1', '0001-good', '0002-bad', '0003-review-good', 'divider-2', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-task-fx', '0008-extra']);
     assert.deepEqual(index.lessons[0], { id: 'divider-1', title: 'Project: Use fx on <one> & "two"', path: '/dividers/1.html' });
     assert.deepEqual(Object.keys(index.lessons[4]), ['id', 'title', 'path']);
     assert.deepEqual(Object.keys(index), ['lines', 'lessons', 'reference']);
@@ -635,12 +639,12 @@ test('exported, previous and next pass through a divider page with relative link
     assert.equal(hrefOf(f('lessons/0004-tool-fxctl.html'), 'lesson-nav-prev'), '../dividers/2.html');
     assert.deepEqual([hrefOf(f('dividers/2.html'), 'lesson-nav-prev'), hrefOf(f('dividers/2.html'), 'lesson-nav-next')], ['../lessons/0003-review-good.html', '../lessons/0004-tool-fxctl.html']);
     // The footer's lesson N of M counts the lessons only, as served.
-    assert.ok(f('lessons/0004-tool-fxctl.html').includes(`<span>lesson 4 of 7</span></footer>`));
+    assert.ok(f('lessons/0004-tool-fxctl.html').includes(`<span>lesson 4 of 8</span></footer>`));
     assert.ok(!f('dividers/2.html').includes('<span>lesson'));
   } finally { rmSync(repo.repo, { recursive: true, force: true }); }
 });
 
-test('a divider page carries the brand: the two divider rules, the header after the bar, the footer without lesson N of M; the image, the escaped title and the group\'s lessons; each lesson still lesson N of 7 (spec 51 test 5)', async () => {
+test('a divider page carries the brand: the two divider rules, the header after the bar, the footer without lesson N of M; the image, the escaped title and the group\'s lessons; each lesson still carries its position (spec 51 test 5)', async () => {
   const repo = groupRepo(DIVIDED, DIVIDER_FILES);
   try {
     const s = await served(repo.ws, ['/dividers/1.html', ...GROUP_LESSONS]);
@@ -652,7 +656,7 @@ test('a divider page carries the brand: the two divider rules, the header after 
     assert.ok(d.includes(`<title>${TITLE_1}</title>`));
     const list = /<section data-block="index">([\s\S]*?)<\/section>/.exec(d)[1];
     assert.deepEqual([...list.matchAll(/<li><a href="([^"]*)"/g)].map((m) => m[1]), ['/lessons/0001-good.html', '/lessons/0002-bad.html', '/lessons/0003-review-good.html']);
-    GROUP_LESSONS.forEach((p, i) => assert.ok(s[p].includes(`<span>lesson ${i + 1} of 7</span></footer>`), p));
+    GROUP_LESSONS.forEach((p, i) => assert.ok(s[p].includes(`<span>lesson ${i + 1} of 8</span></footer>`), p));
     // Without dividers the style has neither rule.
     setBrand(repo.ws, TWO_COLOURS, LOGO_FILES);
     assert.doesNotMatch(styleOf((await served(repo.ws, ['/']))['/']), /brand-divider/);
@@ -681,7 +685,7 @@ test('the export holds the divider pages with relative links; --skip-ungated dro
     assert.equal(sk.code, 0, sk.lines.join('\n'));
     assert.deepEqual([...sk.files.keys()].filter((p) => p.startsWith('dividers/')), ['dividers/1.html']);
     assert.equal(sk.files.get('index.html').toString('utf8').split('<h2><a href=').length, 2);
-    assert.equal(hrefOf(sk.files.get('lessons/0003-review-good.html').toString('utf8'), 'lesson-nav-next'), '../lessons/0007-extra.html');
+    assert.equal(hrefOf(sk.files.get('lessons/0003-review-good.html').toString('utf8'), 'lesson-nav-next'), '../lessons/0007-task-fx.html');
   } finally { rmSync(repo.repo, { recursive: true, force: true }); }
 });
 

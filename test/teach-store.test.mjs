@@ -547,7 +547,8 @@ test('lessonIndex carries the PATH.md line count, each lesson line, shape and cl
   assert.equal(fx.lines, 9);
   assert.deepEqual(fx.lessons.map((l) => [l.id, l.line, l.shape, l.project]), [
     ['0001-good', 1, null, P], ['0002-bad', 2, null, P], ['0003-review-good', 3, null, P],
-    ['0004-tool-fxctl', 7, 'tool', P], ['0005-diagnose-fx', 8, 'diagnose', P], ['0006-project-fx', 9, 'project', P]]);
+    ['0004-tool-fxctl', 7, 'tool', P], ['0005-diagnose-fx', 8, 'diagnose', P], ['0006-project-fx', 9, 'project', P],
+    ['0007-task-fx', null, 'task', null]]);
   const dir = ws();
   lesson(dir, '0001-a', [item(0)], 'A');
   lesson(dir, '0002-b', [item(0)], 'B');

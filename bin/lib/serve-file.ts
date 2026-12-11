@@ -4,7 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { HTTP } from './http-status.ts';
-import { extractCites, loadsQuizScript } from './lesson-format.ts';
+import { extractCites, lessonNumberOf, lessonPage, lessonShape, loadsQuizScript, parseBlocks } from './lesson-format.ts';
 import { lessonLab, manifestLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
@@ -21,6 +21,7 @@ type CopyLabMode = {
   mode: 'copy';
   manifest: Labs | null;
   onLab: (block: NonNullable<ReturnType<typeof lessonLab>>, lab: Labs[string] | undefined) => void;
+  onTask: (lessonNumber: string) => void;
 };
 type ServeOptions = { titles?: Titles | undefined; sourceHref?: SourceHref | undefined; bytes?: boolean | undefined; lab?: LabMode | undefined };
 type ServeResult = { status: typeof HTTP.badRequest | typeof HTTP.notFound; body?: never; type?: never } |
@@ -92,7 +93,7 @@ const labCostHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml
 export const labStepsHtml = (lab: LabSteps): string => labCostHtml(lab) + '<p>The author ran:</p>' +
   [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('');
 
-function labCopyHtml(lab: Labs[string]): string {
+function labCopyHtml(lab: Labs[string], task: boolean): string {
   const command = (label: string, step: LabStep) => `<p>${escapeHtml(label)}</p><pre>./${escapeHtml(step.script)}</pre>`;
   return labCostHtml(lab) +
     "<p>The lab's scripts are in this copy, so read each one before running it from the folder that holds index.html.</p>" +
@@ -100,7 +101,15 @@ function labCopyHtml(lab: Labs[string]): string {
     (lab.env?.length ? `<p>Before starting the lab, set these environment variables: ${lab.env.map((name) => `<code>${escapeHtml(name)}</code>`).join(', ')}.</p>` : '') +
     (lab.checks?.length ? '<p>Before you start</p>' + lab.checks.map((check) => command(check.message, check)).join('') : '') +
     command('Start', lab.up) + (lab.shell ? command('Open a shell', lab.shell) : '') +
-    (lab.verify ? command('Check your work', lab.verify) : '') + command('Stop', lab.down);
+    (!task && lab.verify ? command('Check your work', lab.verify) : '') + command('Stop', lab.down);
+}
+
+function withTaskCheck(html: string, lessonNumber: string): string {
+  const guidance = `<p>This copy has no automatic check. <code>./check ${Number(lessonNumber)}</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.</p>`;
+  const task = parseBlocks(html).get('task');
+  if (!task) return html.replace(/<\/body\s*>|$/i, (end) => guidance + end);
+  const end = task.start + task.html.length;
+  return html.slice(0, end) + guidance + html.slice(end);
 }
 
 export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
@@ -108,10 +117,16 @@ export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from t
 // the steps, then under --labs on a request without the lab cookie (`lab: 'open'`) the lab-open line. With the
 // cookie (`lab: 'live'`) the opening tag gains data-lab-live, and data-lab-verify when the lab has one, which the
 // widget's buttons need. A copy uses the manifest already read by export and shows commands for the reader.
-function withLabSteps(ws: string, html: string, mode: LabMode | undefined): string {
+function withLessonSteps(ws: string, page: string, html: string, mode: LabMode | undefined): string {
+  const copy = typeof mode === 'object' && mode.mode === 'copy' ? mode : undefined;
+  const task = copy && lessonShape(html) === 'task' ? lessonPage(page) : null;
+  if (copy && task) {
+    const lessonNumber = lessonNumberOf(task.id);
+    copy.onTask(lessonNumber);
+    html = withTaskCheck(html, lessonNumber);
+  }
   const lessonBlock = lessonLab(html);
   if (!lessonBlock) return html;
-  const copy = typeof mode === 'object' && mode.mode === 'copy' ? mode : undefined;
   let labs: Labs | null;
   if (copy) labs = copy.manifest;
   else {
@@ -122,7 +137,7 @@ function withLabSteps(ws: string, html: string, mode: LabMode | undefined): stri
   copy?.onLab(lessonBlock, lab);
   if (!lab) return html;
   const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
-  const steps = copy ? labCopyHtml(lab) : labStepsHtml(lab);
+  const steps = copy ? labCopyHtml(lab, task !== null) : labStepsHtml(lab);
   return html.slice(0, lessonBlock.start - 1) + live + '>' + steps + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(lessonBlock.start);
 }
 
@@ -146,7 +161,7 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
     if (!bytes) return { status: HTTP.ok };
     const body = readFileSync(target);
     const isPage = /\.html$/i.test(target) && (decoded.startsWith('/lessons/') || decoded.startsWith('/reference/'));
-    const text = isPage && decoded.startsWith('/lessons/') ? withLabSteps(workspaceDir, body.toString('utf8'), lab) : isPage ? body.toString('utf8') : null;
+    const text = isPage && decoded.startsWith('/lessons/') ? withLessonSteps(workspaceDir, target, body.toString('utf8'), lab) : isPage ? body.toString('utf8') : null;
     let out = text !== null ? footnoteCitations(text, titles ?? {}, sourceHref) : body;
     if (/\.html$/i.test(target)) {
       out = withNav(out.toString('utf8'));

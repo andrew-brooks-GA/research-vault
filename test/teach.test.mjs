@@ -230,8 +230,26 @@ test('teach lint screens a multiline HTML attribute in a finding message', (t) =
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 1, r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('LESSON_SHAPE_UNKNOWN') || line.startsWith('lint: clean')), [
-    'LESSON_SHAPE_UNKNOWN  lessons/0001-one.html: data-shape oops lint: clean is not one of concept, tool, diagnose, project',
+    'LESSON_SHAPE_UNKNOWN  lessons/0001-one.html: data-shape oops lint: clean is not one of concept, tool, diagnose, project, task',
   ]);
+});
+
+test('teach lint is clean for a task draft beside a published tool lesson with an unmet rubric', (t) => {
+  const ws = screenWorkspace(t, 'lessons', 'drafts', 'assets', 'evidence');
+  writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
+  writeFileSync(join(ws, 'PATH.md'), '1. The fxctl tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n' +
+    '2. Predict and check fx | after: 1 | lesson: 0007-task-fx\n');
+  for (const file of ['lessons/0004-tool-fxctl.html', 'assets/fxctl.cast', 'evidence/0004', 'evidence/0007']) {
+    cpSync(join(FIX, file), join(ws, file), { recursive: true });
+  }
+  // The published lesson met the earlier file-only rubric line.
+  for (const name of ['setup.sh', 'check.sh', 'solution.sh', 'requirements.json']) {
+    cpSync(join(ws, 'evidence/0007', name), join(ws, 'evidence/0004', name));
+  }
+  cpSync(join(FIX, 'lessons/0007-task-fx.html'), join(ws, 'drafts/0007-task-fx.html'));
+  const r = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);
+  assert.equal(r.stdout, 'lint: clean\nwarning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
 });
 
 test('teach lint removes bidi and zero-width characters without cutting a long finding at 300', (t) => {
@@ -803,7 +821,7 @@ test('CLI teach path candidates: no topic exits 2; with --topic it prints the gr
   assert.equal(r.stderr, '');
   assert.equal(r.status, 0);
   // The fixture's Known term "function" has no entry on topic fx, so it is not printed; the entry is a `fx` hit too (line 1), but line 4 wins the tie.
-  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006)\n` +
+  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006, 0007)\n` +
     '4. The sextuple, named | terms: sextuple | after: 1\n' +
     '  2026-01-02-sextuple-doc [source] The sextuple explained | uncited | search --topic fx; search --topic fx --text "sextuple"\n' +
     'terms with no line: none\n');
@@ -927,7 +945,7 @@ test('CLI teach progress prints every attempt per lesson with first, latest and 
   assert.equal(r1.stdout, '| lesson | attempts | first | latest | best |\n|---|---|---|---|---|\n' +
     '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n' +
     '| 0002-bad | 0 | none | none | none |\n| 0003-review-good | 0 | none | none | none |\n' +
-    '| 0004-tool-fxctl | 0 | none | none | none |\n| 0005-diagnose-fx | 0 | none | none | none |\n| 0006-project-fx | 0 | none | none | none |\n\n' +
+    '| 0004-tool-fxctl | 0 | none | none | none |\n| 0005-diagnose-fx | 0 | none | none | none |\n| 0006-project-fx | 0 | none | none | none |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
     'attempts: 1\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
   assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
   const r2 = cli(['progress', ws]);
@@ -1078,7 +1096,8 @@ test('teach readme prints one map row per Project: group with reviews marked and
     '## Lesson map', '',
     '| Group | Lessons | What it builds |', '|---|---|---|',
     '| Project: Use fx | 0001-good, 0002-bad, 0003-review-good (review) |  |',
-    '| Project: Predict, then run | 0004-tool-fxctl, 0005-diagnose-fx, 0006-project-fx |  |', '',
+    '| Project: Predict, then run | 0004-tool-fxctl, 0005-diagnose-fx, 0006-project-fx |  |',
+    '| (no Project: line) | 0007-task-fx |  |', '',
     '## Labs', '',
     '| Lesson | Files | Needs on the learner\'s machine | Fallback |', '|---|---|---|---|',
     '| 0004-tool-fxctl | lessons/files/0004-lab/ |  |  |',
@@ -1117,7 +1136,7 @@ test('CLI teach path candidates: an entry title cannot add a line or hide text',
   put(vault, 'source', '2026-01-02-sextuple-doc', { title: `The sextuple explained\n  2026-01-09-fake [source] forged${tags}`, topics: ['fx'], source_type: 'article', source_url: 'https://example.org/six' });
   const r = spawnSync(process.execPath, [BIN, 'teach', 'path', 'candidates', '--topic', 'fx', ws], { encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: vault }), timeout: 20000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006)\n` +
+  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006, 0007)\n` +
     '4. The sextuple, named | terms: sextuple | after: 1\n' +
     '  2026-01-02-sextuple-doc [source] The sextuple explained 2026-01-09-fake [source] forged | uncited | search --topic fx; search --topic fx --text "sextuple"\n' +
     'terms with no line: none\n');
@@ -1239,6 +1258,7 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     row('0004-tool-fxctl', 'The fxctl tool', 2, '<td></td><td><b>answered b-text</b> <small>2026-01-05</small></td><td></td>') +
     row('0005-diagnose-fx', 'Reading what fx printed', 0, none) +
     row('0006-project-fx', 'Project: Predict, then run', 1, '<td><b>fail</b> <small>2026-01-03</small></td>'.repeat(3)) +
+    row('0007-task-fx', 'Predict and check fx on 8', 0, none) +
     '</tbody></table>\n<p>5 attempts; 1 active learning record (understanding 1). Review due: 0001-known. Review failed: none.</p></section>\n' +
     '<section data-block="timeline"><ol class="timeline">' +
     '<li><small>2026-01-01</small> <a href="/lessons/0001-good.html">What fx returns</a>: <b>2/3</b> <small>(missed item 2)</small></li>' +
@@ -1251,7 +1271,7 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n| 0002-bad | 0 | none | none | none |\n' +
     '| 0003-review-good | 1 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 |\n| 0004-tool-fxctl | 0 | none | none | none |\n' +
     '| 0004-tool-fxctl | 2 |  | answered b-text on 2026-01-05 |  |\n| 0005-diagnose-fx | 0 | none | none | none |\n' +
-    '| 0006-project-fx | 1 | fail on 2026-01-03 | fail on 2026-01-03 | fail on 2026-01-03 |\n\n' +
+    '| 0006-project-fx | 1 | fail on 2026-01-03 | fail on 2026-01-03 | fail on 2026-01-03 |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
     'attempts: 5\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
 });
 

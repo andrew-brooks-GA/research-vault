@@ -1594,6 +1594,41 @@ function taskRepo(vault = 'vault') {
 }
 const editRequirements = (req) => writeFileSync(req, readFileSync(req, 'utf8').replace('holds the word hello', 'holds the word goodbye'));
 
+test('editing requirements.json changes only the task unit hash', (t) => {
+  const { root, page, req } = taskRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const html = readFileSync(page, 'utf8').replace('data-shape="project"', 'data-shape="task"').replace('data-block="step"', 'data-block="task"');
+  const { task: before, ...other } = unitHashes(html, null, page);
+  editRequirements(req);
+  const { task: after, ...otherAfter } = unitHashes(html, null, page);
+  assert.notEqual(after, before);
+  assert.deepEqual(otherAfter, other);
+});
+
+test('a claims verdict for a task is stale after its requirements change', (t) => {
+  const { root, page, req } = taskRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const html = readFileSync(page, 'utf8').replace('data-shape="project"', 'data-shape="task"').replace('data-block="step"', 'data-block="task"');
+  writeFileSync(page, html);
+  recordVerdict(root, page, 'PASS');
+  assert.equal(gateStatus(root, page).verdict, 'PASS');
+  editRequirements(req);
+  assert.equal(gateStatus(root, page).verdict, null);
+});
+
+test('a checked project keeps the unit hashes from before the task shape', () => {
+  const page = join(TASK_FIXTURE, 'lessons/0001-files.html');
+  // Recorded with unitHashes on base commit 1f179e1.
+  assert.deepEqual(unitHashes(readFileSync(page), null, page), {
+    mission: '73acde4a392d6309b74573c73cecb1ddc000a23a444ed00c7573435eacfcbae0',
+    step: 'aa5cf1b604e007f45211766001f84627cad6f7605842d93f38d414202e0634ff',
+    sources: '53a2292e807e0468f8e7b352c6101cbd3c52a7affc03b9b4a80ccceac2117029',
+    followup: '60713363e743d60699e5abf54b334c91bb2b58ed7ffa2227bfde71eec06f949e',
+    rest: 'f1b20cf909b60c0b11841864d8deeadebb8d94bcab8d9eb269fe32f39e0b9216',
+    'script:../assets/quiz.js': 'c88961ca29f62717915122a4abd516711ad16cd1ba0cce1eb03b62409a6d38b7',
+  });
+});
+
 test('an edit to requirements.json reopens the step unit alone, and gate status --check exits 1', () => {
   const vault = fixtureVault();
   const { root, page, req } = taskRepo(vault);

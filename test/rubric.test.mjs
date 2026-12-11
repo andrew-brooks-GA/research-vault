@@ -50,7 +50,7 @@ function workspace(t, { answer = mission, path = 'tool: awk' } = {}) {
 
 const rubric = (ws) => buildRubric(ws, readPath(ws, { answers: true })[0]);
 const expected = [
-  { id: 'task-checked', absence: false, from: 'Depth: tasks first', by: 'code', text: 'The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json.' },
+  { id: 'task-checked', absence: false, from: 'Depth: tasks first', by: 'code', shape: 'task', text: 'The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json. The lesson uses data-shape="task".' },
   { id: 'task-result', absence: false, from: 'Depth: tasks first', by: 'reader', text: 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
   { id: 'task-first', absence: true, from: 'Depth: tasks first', by: 'reader', text: "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." },
   { id: 'hints', absence: false, from: 'Hints:  always', by: 'code', text: 'The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.' },

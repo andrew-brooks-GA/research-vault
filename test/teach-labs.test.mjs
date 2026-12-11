@@ -727,10 +727,13 @@ test('source scan: serve-path process imports, call sites and launch options sta
   for (const token of [/\bHELPER\b/, /\bworkspace\b/, /\.\.\.\s*launcherArgs\b/, /['"]--['"]/, /\.\.\.\s*start\.command\b/, /\bstdio\s*:\s*\[\s*['"]pipe['"]\s*,\s*['"]pipe['"]\s*,\s*['"]ignore['"]\s*,\s*['"]pipe['"]\s*,?\s*\]/]) assert.match(shell, token);
   const labs = read('bin/lib/labs.ts');
   const check = functionBody(labs, 'checkPinnedScript');
-  assert.match(check, /\bscriptProblem\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)/);
-  assert.match(check, /\bconst hash = sha256Hex\(bytes\)/);
-  assert.match(check, /\bmatchesPin: hash === cmd\.sha256\b/);
+  assert.match(check, /\breturn readLabScript\(ws, cmd\.script, cmd\.sha256\)/);
   assert.doesNotMatch(check, /\bawait\b/);
+  const readScript = functionBody(labs, 'readLabScript');
+  assert.match(readScript, /\bscriptProblem\s*\(\s*ws\s*,\s*path\s*,?\s*\)/);
+  assert.match(readScript, /\bconst hash = sha256Hex\(bytes\)/);
+  assert.match(readScript, /\bmatchesPin: pin === undefined \|\| hash === pin\b/);
+  assert.doesNotMatch(readScript, /\bawait\b/);
   const refusal = functionBody(labs, 'scriptStartRefusal');
   assert.match(refusal, /\bconst script = checkPinnedScript\(ws, cmd\);[\s\S]*?if \(!script\?\.matchesPin\) return /);
   assert.doesNotMatch(refusal, /\bawait\b/);

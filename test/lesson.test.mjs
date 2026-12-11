@@ -32,6 +32,198 @@ const copyFixture = () => {
 const codes = (findings) => findings.map((f) => f.code).sort();
 const lintFile = (dir, rel, ctx = ctxFor(dir)) => lintLesson(join(dir, rel), ctx);
 
+const TASK_SHAPE_LESSON = 'lessons/0007-task-fx.html';
+const TASK_CHECK_SENTENCE = '<p>Run <code>./check 7</code> from the workspace to check both files.</p>';
+const PREDICTION_HINT = /<details data-hint="prediction">[^]*?<\/details>\n/;
+const TASK_BLOCK = /<section data-block="task"[^]*?<\/section>\n\n/;
+const DEBRIEF_BLOCK = /<section data-block="debrief"[^]*?<\/section>\n\n/;
+
+function taskShapeFixture(t, edit = (html) => html) {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = join(dir, TASK_SHAPE_LESSON);
+  writeFileSync(page, edit(readFileSync(page, 'utf8')));
+  return dir;
+}
+
+test('the task fixture lints clean under its mission', () => {
+  assert.deepEqual(lintFile(FIX, TASK_SHAPE_LESSON), []);
+});
+
+test('the task fixture reference run leaves the first learner check failing', (t) => {
+  const dir = taskShapeFixture(t);
+  const wrapper = '#!/usr/bin/env bash\n' +
+    `exec "${process.execPath}" "${join(REPO_ROOT, 'bin/research-vault.mjs')}" teach check "$@"\n`;
+  writeFileSync(join(dir, 'check'), wrapper, { mode: 0o755 });
+  const run = (script, args) => spawnSync(script, args, {
+    cwd: dir, env: testEnv(), stdio: 'ignore', timeout: 20000,
+  });
+  const result = run('evidence/0007/run.sh', []);
+  assert.equal(result.status, 0, result.error?.message ?? 'the reference run failed');
+  const firstCheck = run('./check', ['--dry-run', '--hints', '7']);
+  assert.equal(firstCheck.status, 1, firstCheck.error?.message ?? 'the check should fail before the learner starts');
+  assert.deepEqual(readdirSync(join(dir, 'teach-0007')), []);
+});
+
+for (const [name, edit, code, message] of [
+  ['a pre outside details in task', (html) => html.replace(TASK_CHECK_SENTENCE, TASK_CHECK_SENTENCE + '<pre>48</pre>'), 'LESSON_TASK_COMMAND', /task/],
+  ['a pre in open details in task', (html) => html.replace(TASK_CHECK_SENTENCE, TASK_CHECK_SENTENCE + '<details open><summary>Output</summary><pre>48</pre></details>'), 'LESSON_TASK_COMMAND', /task/],
+  ['a pre in model', (html) => html.replace('<figure>', '<pre>48</pre><figure>'), 'LESSON_TASK_COMMAND', /model/],
+  ['a debrief before the task', (html) => html.replace(TASK_BLOCK, '').replace(DEBRIEF_BLOCK, `$&${html.match(TASK_BLOCK)[0]}`), 'LESSON_TASK_ORDER', /debrief/],
+  ['a missing solution', (html) => html.replace(/<details data-solution>[^]*?<\/details>/, ''), 'LESSON_TASK_SOLUTION', /solution/],
+  ['two solutions', (html) => html.replace(/<details data-solution>[^]*?<\/details>/, '$&$&'), 'LESSON_TASK_SOLUTION', /solution/],
+  ['an open solution', (html) => html.replace('data-solution>', 'data-solution open>'), 'LESSON_TASK_SOLUTION', /solution/],
+  ['an open hint', (html) => html.replace('data-hint="prediction">', 'data-hint="prediction" open="false">'), 'LESSON_TASK_SOLUTION', /prediction/],
+  ['two hints for one requirement', (html) => html.replace(PREDICTION_HINT, '$&$&'), 'LESSON_TASK_SOLUTION', /prediction/],
+  ['a missing requirement text', (html) => html.replace('contains the predicted value of fx for input 8.', 'contains your answer.'), 'LESSON_TASK_INCOMPLETE', /requirement prediction/],
+  ['a check command only in the closed solution', (html) => html.replace(TASK_CHECK_SENTENCE, '').replace('</code></pre>', '\n./check 7</code></pre>'), 'LESSON_TASK_INCOMPLETE', /task has no line \.\/check 7/],
+]) {
+  test(`task lint reports ${name}`, (t) => {
+    const dir = taskShapeFixture(t, edit);
+    const findings = lintFile(dir, TASK_SHAPE_LESSON).filter((finding) => finding.code === code);
+    assert.equal(findings.length, 1);
+    assert.match(findings[0].message, message);
+  });
+}
+
+for (const [name, edit] of [
+  ['a pre in a model figure', (html) => html.replace('<figure>', '<figure><pre>input → output</pre>')],
+  ['a pre in a closed task hint', (html) => html.replace(PREDICTION_HINT, (hint) => hint.replace('</details>', '<pre>48</pre></details>'))],
+  ['a pre in a hidden block', (html) => html.replace('data-block="model"', 'data-block="model" hidden').replace('<figure>', '<pre>48</pre><figure>')],
+]) {
+  test(`task lint allows ${name}`, (t) => {
+    assert.ok(!codes(lintFile(taskShapeFixture(t, edit), TASK_SHAPE_LESSON)).includes('LESSON_TASK_COMMAND'));
+  });
+}
+
+function assignTask(t, edit, { tool = '', environment = 'Task environment: a local shell\n' } = {}) {
+  const dir = taskShapeFixture(t, edit);
+  const mission = join(dir, 'MISSION.md');
+  writeFileSync(mission, `${readFileSync(mission, 'utf8')}- Depth: tasks first\n${environment ? '- ' + environment : ''}`);
+  writeFileSync(join(dir, 'PATH.md'), `10. Predict and check fx | after: floor | ${tool}lesson: 0007-task-fx\n`);
+  return dir;
+}
+
+test('a task may teach the tool assigned by its path line', (t) => {
+  const dir = assignTask(t, (html) => html.replace('<body ', '<body data-teaches="fxctl" '), { tool: 'tool: fxctl | ' });
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});
+
+test('a concept with data-teaches still gets a shape mismatch', (t) => {
+  const dir = assignTask(t, (html) => html.replace('data-shape="task"', 'data-shape="concept" data-teaches="fxctl"'), { tool: 'tool: fxctl | ' });
+  assert.ok(lintFile(dir, TASK_SHAPE_LESSON).some((finding) => finding.code === 'LESSON_SHAPE_MISMATCH'));
+});
+
+test('a task without check.sh gets the checked-task finding', (t) => {
+  const dir = taskShapeFixture(t);
+  rmSync(join(dir, 'evidence/0007/check.sh'));
+  assert.ok(lintFile(dir, TASK_SHAPE_LESSON).some(({ code, message }) =>
+    code === 'LESSON_TASK_INCOMPLETE' && message === 'evidence/0007/check.sh is missing'));
+});
+
+test('a task without check.sh misses the Tasks course rubric line', (t) => {
+  const dir = assignTask(t);
+  rmSync(join(dir, 'evidence/0007/check.sh'));
+  assert.ok(lintFile(dir, TASK_SHAPE_LESSON).some(({ code, message }) =>
+    code === 'LESSON_RUBRIC_UNMET' && message.startsWith('task-checked ')));
+});
+
+function taskWithLab(t, { verify = true, shellCheck = true, output = '' } = {}) {
+  const check = '<p>Use Check my work on the live lesson to check both files.</p>';
+  const section = `<section data-block="lab" data-lab="demo"><p>The lab sets up the task folder. <a data-cite="2026-01-01-fx-experiment">[2]</a></p>${output}</section>\n`;
+  const dir = taskShapeFixture(t, (html) => html.replace(/<p>[^<]*<code>evidence\/0007\/setup\.sh<\/code>[^<]*<\/p>/, '')
+    .replace(TASK_CHECK_SENTENCE, (shellCheck ? TASK_CHECK_SENTENCE : '') + check)
+    .replace('<section data-block="task"', section + '<section data-block="task"'));
+  declareLicense(dir);
+  const path = join(dir, 'labs/labs.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  if (verify) {
+    const wrapper = '#!/usr/bin/env bash\ncd "$(dirname "$0")/.." && exec ./check 7\n';
+    writeFileSync(join(dir, 'labs/verify-0007.sh'), wrapper, { mode: 0o755 });
+    manifest.labs.demo.verify = { script: 'labs/verify-0007.sh', sha256: createHash('sha256').update(wrapper).digest('hex') };
+    writeFileSync(path, JSON.stringify(manifest));
+  }
+  const pin = createHash('sha256').update(JSON.stringify(['demo', manifest.labs.demo])).digest('hex');
+  editTask(dir, TASK_SHAPE_LESSON, 'data-lab="demo">', `data-lab="demo"><data class="lab-pin" value="${pin}"></data>`);
+  return dir;
+}
+
+test('a task lab requires verify', (t) => {
+  assert.ok(codes(lintFile(taskWithLab(t, { verify: false }), TASK_SHAPE_LESSON)).includes('LAB_VERIFY_MISSING'));
+});
+
+test('a task lab with verify still requires a shell check instruction', (t) => {
+  const findings = lintFile(taskWithLab(t, { shellCheck: false }), TASK_SHAPE_LESSON);
+  assert.ok(findings.some(({ code, message }) =>
+    code === 'LESSON_TASK_INCOMPLETE' && message === 'task has no line ./check 7'));
+});
+
+test('task lint reports a pre in the lab section before the task', (t) => {
+  const findings = lintFile(taskWithLab(t, { output: '<pre>48</pre>' }), TASK_SHAPE_LESSON);
+  assert.deepEqual(findings.filter(({ code }) => code === 'LESSON_TASK_COMMAND').map(({ message }) => message), ['lab has a visible <pre>']);
+});
+
+test('task lint reports a lab block whose own element is a visible pre', (t) => {
+  const dir = taskShapeFixture(t, (html) => html.replace(TASK_BLOCK, '<pre data-block="lab">48</pre>\n$&'));
+  const findings = lintFile(dir, TASK_SHAPE_LESSON);
+  assert.deepEqual(findings.filter(({ code }) => code === 'LESSON_TASK_COMMAND').map(({ message }) => message), ['lab has a visible <pre>']);
+});
+
+test('a task lab can carry its citation without a transcript', (t) => {
+  assert.deepEqual(lintFile(taskWithLab(t), TASK_SHAPE_LESSON), []);
+});
+
+test('a Tasks course with always-on hints accepts a closed hint for each requirement', (t) => {
+  assert.deepEqual(lintFile(assignTask(t), TASK_SHAPE_LESSON), []);
+});
+
+test('a Tasks course with always-on hints reports the hints rubric line when one hint is removed', (t) => {
+  const dir = assignTask(t, (html) => html.replace(PREDICTION_HINT, ''));
+  assert.ok(lintFile(dir, TASK_SHAPE_LESSON).some(({ code, message }) =>
+    code === 'LESSON_RUBRIC_UNMET' && message.startsWith('hints ')));
+});
+
+test('a task hint moved to the debrief does not satisfy the hints rubric line', (t) => {
+  const dir = assignTask(t, (html) => html.replace(PREDICTION_HINT, '')
+    .replace(DEBRIEF_BLOCK, (block) => block.replace('</section>', html.match(PREDICTION_HINT)[0] + '</section>')));
+  assert.ok(lintFile(dir, TASK_SHAPE_LESSON).some(({ code, message }) =>
+    code === 'LESSON_RUBRIC_UNMET' && message.startsWith('hints ')));
+});
+
+test('the same unmet rubric line is a violation in drafts and a warning in lessons', (t) => {
+  const dir = assignTask(t, (html) => html.replace('data-shape="task"', 'data-shape="tool"'));
+  const draft = TASK_SHAPE_LESSON.replace('lessons/', 'drafts/');
+  mkdirSync(join(dir, 'drafts'));
+  const rubricFindings = (page) => lintFile(dir, page).filter(({ code }) => code === 'LESSON_RUBRIC_UNMET');
+  assert.deepEqual(rubricFindings(TASK_SHAPE_LESSON), [{
+    file: TASK_SHAPE_LESSON, code: 'LESSON_RUBRIC_UNMET', message: 'task-checked [Depth: tasks first]', warning: true,
+  }]);
+  renameSync(join(dir, TASK_SHAPE_LESSON), join(dir, draft));
+  assert.deepEqual(rubricFindings(draft), [{
+    file: draft, code: 'LESSON_RUBRIC_UNMET', message: 'task-checked [Depth: tasks first]', warning: false,
+  }]);
+});
+
+test('a Tasks course without an environment keeps the file-only rubric rule', (t) => {
+  const dir = assignTask(t, (html) => html.replace('data-shape="task"', 'data-shape="tool"'), { environment: '' });
+  assert.ok(!codes(lintFile(dir, TASK_SHAPE_LESSON)).includes('LESSON_RUBRIC_UNMET'));
+});
+
+test('a Task environment bullet needs a colon and value to require the task shape', (t) => {
+  const unmet = ['Task environment\n', 'Task environment: \n'].flatMap((environment) => {
+    const dir = assignTask(t, (html) => html.replace('data-shape="task"', 'data-shape="tool"'), { environment });
+    return lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_RUBRIC_UNMET').map(() => environment.trim());
+  });
+  assert.deepEqual(unmet, []);
+});
+
+test('a reading course can omit the task block', (t) => {
+  const dir = taskShapeFixture(t, (html) => html.replace(TASK_BLOCK, ''));
+  const mission = join(dir, 'MISSION.md');
+  writeFileSync(mission, readFileSync(mission, 'utf8') + '- Depth: reading\n');
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});
+
 test('constants match the spec', () => {
   assert.equal(MAX_INTRODUCES, 3);
   assert.equal(QUIZ_MIN_ITEMS, 3);
@@ -126,7 +318,7 @@ test('lesson-specific codes fire on their own fixture and not on the good lesson
 test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elements part', () => {
   assert.deepEqual(SHAPES, {
     concept: ['model', 'fact', 'quiz', 'connect'], tool: ['model', 'example', 'complete', 'step'],
-    diagnose: ['predict', 'model', 'fact', 'quiz'], project: ['step'],
+    diagnose: ['predict', 'model', 'fact', 'quiz'], project: ['step'], task: ['model', 'task', 'debrief'],
   });
   const dir = copyFixture();
   const run = (rel, edit) => {
@@ -143,7 +335,7 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
   const proj = 'lessons/0006-project-fx.html';
   assert.deepEqual(run('lessons/0001-good.html', (h) => h.replace('<body ', '<body data-shape="lab" ')), [
     'LESSON_PLAN_NO_ELEMENTS evidence/0001/PLAN.md has no Elements part',
-    'LESSON_SHAPE_UNKNOWN data-shape lab is not one of concept, tool, diagnose, project',
+    `LESSON_SHAPE_UNKNOWN data-shape lab is not one of concept, tool, diagnose, project, task`,
   ]);
   // A declared concept lesson needs connect; the old list's example and step become optional.
   assert.deepEqual(run('lessons/0001-good.html', (h) => h.replace('<body ', '<body data-shape="concept" ')), [
@@ -153,7 +345,7 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
   // Dropping or adding data-teaches also breaks the PATH.md line (and the tool rule), so only the shape finding is compared.
   const shapeOnly = (f) => f.filter((x) => x.startsWith('LESSON_SHAPE_'));
   assert.deepEqual(shapeOnly(run(tool, (h) => h.replace(' data-teaches="fxctl"', ''))), ['LESSON_SHAPE_MISMATCH shape tool needs data-teaches naming the tool it teaches']);
-  assert.deepEqual(shapeOnly(run(diag, (h) => h.replace('<body ', '<body data-teaches="fxctl" '))), ['LESSON_SHAPE_MISMATCH shape diagnose carries data-teaches; only a tool lesson does']);
+  assert.deepEqual(shapeOnly(run(diag, (h) => h.replace('<body ', '<body data-teaches="fxctl" '))), ['LESSON_SHAPE_MISMATCH shape diagnose carries data-teaches; only a tool or task lesson does']);
   assert.deepEqual(run(tool, (h) => h.replace(/<section data-block="complete"[\s\S]*?<\/section>/, '')), ['LESSON_SHAPE_BLOCK_MISSING missing block: complete (shape tool)']);
   assert.deepEqual(run(tool, (h) => h.replace('fxctl <mark aria-label="withheld">____</mark> 7', 'fxctl <mark aria-label="withheld">____</mark> 8')),
     ['LESSON_COMPLETE_NOT_WORKED complete command "fxctl ____ 8" with the withheld part filled is no command the example block ran']);
@@ -1328,7 +1520,7 @@ test('lint ignores data-shape inside a title and reads a real data-shape', (t) =
   assert.deepEqual(lint(), []);
   save(html.replace('<body ', '<body data-shape="lab" '));
   assert.deepEqual(lint().filter((f) => f.code === 'LESSON_SHAPE_UNKNOWN'),
-    [{ code: 'LESSON_SHAPE_UNKNOWN', file: rel, message: 'data-shape lab is not one of concept, tool, diagnose, project', warning: false }]);
+    [{ code: 'LESSON_SHAPE_UNKNOWN', file: rel, message: 'data-shape lab is not one of concept, tool, diagnose, project, task', warning: false }]);
 });
 
 test('lessonIndex ignores data-shape inside a title and reads a real data-shape', (t) => {
