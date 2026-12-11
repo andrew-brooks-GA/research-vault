@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed (D.4e):** **Check my work** is disabled during Run and replaces the previous report on each press. In task lessons, the lab box belongs below the task and before the debrief, and lint flags other placements.
 - **Fixed (D.4d):** `gate staged` finds claims verdicts and prints binding-relative paths when it is given the repository's path through a symlink, for example with `--cwd`.
 - **Added (D.4c):** Task lessons state the results to reach, offer closed hints and a solution, check the learner's work, and explain the results afterwards.
 - **Fixed (D.4c):** `teach export` includes each task lesson's setup script and explains how to compare results in the exported copy.

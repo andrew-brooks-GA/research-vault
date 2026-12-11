@@ -773,13 +773,16 @@ const LAB_LESSON = 'lessons/0001-one.html';
 const LAB_SCRIPT = 'labs/demo/up.sh';
 const TASK_SETUP = 'evidence/0001/setup.sh';
 const TASK_SETUP_BODY = '#!/bin/sh\nmkdir -p teach-0001\n';
+const TASK_LAB_START = '<p>On the live lesson, first start the lab with <strong>Run</strong> in the lab box below the task.</p>';
+const TASK_DEBRIEF = '<section data-block="debrief"><p>The setup script creates the task folder.</p></section>';
 const labHash = (body) => createHash('sha256').update(body).digest('hex');
 
 function writeTaskPage(ws, { lab = false, setup = TASK_SETUP_BODY } = {}) {
   const page = join(ws, LAB_LESSON);
-  const start = lab ? '' : `<p>First run <code>${TASK_SETUP}</code> from the course folder.</p>`;
+  const start = lab ? TASK_LAB_START : `<p>First run <code>${TASK_SETUP}</code> from the course folder.</p>`;
   writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-shape="task" ')
-    .replace('<section data-block="sources">', `<section data-block="task">${start}<p>Run <code>./check 1</code> in the original workspace.</p></section>$&`));
+    .replace(lab ? '<section data-block="lab"' : '<section data-block="sources">', `<section data-block="task">${start}<p>Run <code>./check 1</code> in the original workspace.</p></section>$&`)
+    .replace('<section data-block="sources">', `${TASK_DEBRIEF}$&`));
   writeFileSync(join(ws, TASK_SETUP), setup, { mode: 0o755 });
   for (const name of ['check.sh', 'solution.sh', 'requirements.json']) writeFileSync(join(ws, 'evidence/0001', name), 'Local task evidence\n');
 }
@@ -832,7 +835,8 @@ test('an exported task gives check guidance once in its task block, with or with
   writeFileSync(manifestPath, JSON.stringify(manifest));
   writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-shape="task" ')
     .replace(oldPin, labHash(JSON.stringify(['demo', demo])))
-    .replace('<section data-block="model">', `<section data-block="task">${labInstruction}</section>$&`));
+    .replace('<section data-block="lab"', `<section data-block="task">${TASK_LAB_START}${labInstruction}</section>$&`)
+    .replace('<section data-block="sources">', `${TASK_DEBRIEF}$&`));
   recordVerdict(repo, page, 'PASS');
   acceptFixtureFit(repo, page);
 

@@ -603,11 +603,14 @@ function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: stri
   if (checkedTaskShape(shape) && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${labRef.id} has no verify; a ${shape} lesson's lab needs one`);
 }
 
-function taskBlockFindings(blocks: Blocks, add: AddFinding) {
-  const task = blocks.get('task');
+function taskBlockFindings(spans: readonly BlockSpan[], add: AddFinding) {
+  const task = spans.find(({ name }) => name === 'task');
   if (!task) return;
-  const debrief = blocks.get('debrief');
+  const debrief = spans.find(({ name }) => name === 'debrief');
   if (debrief && debrief.start < task.start) add('LESSON_TASK_ORDER', 'debrief stands before task');
+  const lab = spans.find(({ name }) => name === 'lab');
+  if (lab && lab.offset < task.end) add('LESSON_TASK_ORDER', 'lab stands before task');
+  if (lab && debrief && lab.end > debrief.offset) add('LESSON_TASK_ORDER', 'lab stands after debrief');
   const solutions = [...openingTags(task.html)].filter(({ name, attrs, complete }) =>
     name === 'details' && complete && attrOf(attrs, 'data-solution') !== null);
   if (solutions.length !== 1 || solutions.some(({ attrs }) => attrOf(attrs, 'open') !== null)) {
@@ -648,7 +651,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (shaped && shape !== 'task' && (shape === 'tool') !== (teaches.length > 0)) add('LESSON_SHAPE_MISMATCH', shape === 'tool' ? 'shape tool needs data-teaches naming the tool it teaches' : `shape ${shape} carries data-teaches; only a tool or task lesson does`);
   if (shape === 'task') {
     for (const name of taskBlocksWithVisiblePre(raw, spans)) add('LESSON_TASK_COMMAND', `${name} has a visible <pre>`);
-    taskBlockFindings(blocks, add);
+    taskBlockFindings(spans, add);
   }
   const complete = blocks.get('complete');
   if (complete) completeFindings(complete, blocks, add);

@@ -36,6 +36,7 @@ const TASK_SHAPE_LESSON = 'lessons/0007-task-fx.html';
 const TASK_CHECK_SENTENCE = '<p>Run <code>./check 7</code> from the workspace to check both files.</p>';
 const PREDICTION_HINT = /<details data-hint="prediction">[^]*?<\/details>\n/;
 const TASK_BLOCK = /<section data-block="task"[^]*?<\/section>\n\n/;
+const LAB_BLOCK = /<section data-block="lab"[^]*?<\/section>\n/;
 const DEBRIEF_BLOCK = /<section data-block="debrief"[^]*?<\/section>\n\n/;
 
 function taskShapeFixture(t, edit = (html) => html) {
@@ -128,12 +129,13 @@ test('a task without check.sh misses the Tasks course rubric line', (t) => {
     code === 'LESSON_RUBRIC_UNMET' && message.startsWith('task-checked ')));
 });
 
-function taskWithLab(t, { verify = true, shellCheck = true, output = '' } = {}) {
+function taskWithLab(t, { verify = true, shellCheck = true, output = '', edit = (html) => html } = {}) {
+  const start = '<p>On the live lesson, first start the lab with <strong>Run</strong> in the lab box below the task.</p>';
   const check = '<p>Use Check my work on the live lesson to check both files.</p>';
-  const section = `<section data-block="lab" data-lab="demo"><p>The lab sets up the task folder. <a data-cite="2026-01-01-fx-experiment">[2]</a></p>${output}</section>\n`;
-  const dir = taskShapeFixture(t, (html) => html.replace(/<p>[^<]*<code>evidence\/0007\/setup\.sh<\/code>[^<]*<\/p>/, '')
+  const section = `<section data-block="lab" aria-label="lab" data-lab="demo"><p>The lab sets up the task folder. <a data-cite="2026-01-01-fx-experiment">[2]</a></p>${output}</section>\n`;
+  const dir = taskShapeFixture(t, (html) => edit(html.replace(/<p>[^<]*<code>evidence\/0007\/setup\.sh<\/code>[^<]*<\/p>/, start)
     .replace(TASK_CHECK_SENTENCE, (shellCheck ? TASK_CHECK_SENTENCE : '') + check)
-    .replace('<section data-block="task"', section + '<section data-block="task"'));
+    .replace(TASK_BLOCK, `$&${section}`)));
   declareLicense(dir);
   const path = join(dir, 'labs/labs.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
@@ -148,6 +150,23 @@ function taskWithLab(t, { verify = true, shellCheck = true, output = '' } = {}) 
   return dir;
 }
 
+test('task lint allows a lab between the task and debrief', (t) => {
+  const findings = lintFile(taskWithLab(t), TASK_SHAPE_LESSON);
+  assert.ok(!codes(findings).includes('LESSON_TASK_ORDER'));
+});
+
+for (const [name, block, replacement, message] of [
+  ['before the task', TASK_BLOCK, (lab, task) => lab + task, 'lab stands before task'],
+  ['after the debrief', DEBRIEF_BLOCK, (lab, debrief) => debrief + lab, 'lab stands after debrief'],
+]) {
+  test(`task lint reports a lab ${name}`, (t) => {
+    const dir = taskWithLab(t, { edit: (html) => html.replace(LAB_BLOCK, '')
+      .replace(block, (match) => replacement(html.match(LAB_BLOCK)[0], match)) });
+    const findings = lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_TASK_ORDER');
+    assert.deepEqual(findings, [{ code: 'LESSON_TASK_ORDER', file: TASK_SHAPE_LESSON, message, warning: false }]);
+  });
+}
+
 test('a task lab requires verify', (t) => {
   assert.ok(codes(lintFile(taskWithLab(t, { verify: false }), TASK_SHAPE_LESSON)).includes('LAB_VERIFY_MISSING'));
 });
@@ -158,13 +177,13 @@ test('a task lab with verify still requires a shell check instruction', (t) => {
     code === 'LESSON_TASK_INCOMPLETE' && message === 'task has no line ./check 7'));
 });
 
-test('task lint reports a pre in the lab section before the task', (t) => {
+test('task lint reports a pre in the lab section', (t) => {
   const findings = lintFile(taskWithLab(t, { output: '<pre>48</pre>' }), TASK_SHAPE_LESSON);
   assert.deepEqual(findings.filter(({ code }) => code === 'LESSON_TASK_COMMAND').map(({ message }) => message), ['lab has a visible <pre>']);
 });
 
 test('task lint reports a lab block whose own element is a visible pre', (t) => {
-  const dir = taskShapeFixture(t, (html) => html.replace(TASK_BLOCK, '<pre data-block="lab">48</pre>\n$&'));
+  const dir = taskShapeFixture(t, (html) => html.replace(TASK_BLOCK, '$&<pre data-block="lab">48</pre>\n'));
   const findings = lintFile(dir, TASK_SHAPE_LESSON);
   assert.deepEqual(findings.filter(({ code }) => code === 'LESSON_TASK_COMMAND').map(({ message }) => message), ['lab has a visible <pre>']);
 });

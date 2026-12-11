@@ -336,7 +336,9 @@ function openLabReplies(t) {
   const [bar, output] = section.children;
   const activity = section.children.find((node) => node.className === 'lab-activity');
   const start = (label, action) => {
-    const done = bar.children.find((b) => b.textContent === label).listeners.click();
+    const button = bar.children.find((b) => b.textContent === label);
+    assert.equal(button.disabled, false, `${label} is enabled`);
+    const done = button.listeners.click();
     const reply = replies.get(`/lab/${action}`);
     let ended = false;
     const end = () => {
@@ -347,26 +349,36 @@ function openLabReplies(t) {
     t.after(end);
     return { push: (chunk) => reply.enqueue(enc.encode(chunk)), end };
   };
-  return { run: start('Run', 'run'), verify: start('Check my work', 'verify'), output, activity, tick };
+  return {
+    run: start('Run', 'run'),
+    check: () => start('Check my work', 'verify'),
+    stop: () => start('Stop', 'stop'),
+    output, activity, tick,
+  };
 }
 
-test('renderLab keeps sign-of-life lines out of the output while Run and Check my work are open', { timeout: 5000 }, async (t) => {
-  const { run, verify, output, tick } = openLabReplies(t);
+test('renderLab keeps sign-of-life lines out of Run and Check my work output', { timeout: 5000 }, async (t) => {
+  const { run, check, output } = openLabReplies(t);
   run.push('run output\nlab: still running, 4 s\n');
+  await run.end();
+  assert.equal(output.textContent, 'run output\n');
+
+  const verify = check();
   verify.push('checked\nlab: still running, 2 s\n');
-  await tick();
-  assert.doesNotMatch(output.textContent, /^lab: still running, \d+ s$/m);
+  await verify.end();
+  assert.equal(output.textContent, 'checked\n');
 });
 
 test('renderLab clears the newest sign of life when its reply ends', { timeout: 5000 }, async (t) => {
-  const { run, verify, activity, tick } = openLabReplies(t);
-  verify.push('lab: still running, 2 s\n');
+  const { run, stop, activity, tick } = openLabReplies(t);
+  const stopping = stop();
+  stopping.push('lab: still running, 2 s\n');
   await tick();
   assert.equal(activity.textContent, 'lab: still running, 2 s');
   run.push('lab: still running, 4 s\n');
   await tick();
   assert.equal(activity.textContent, 'lab: still running, 4 s');
-  await verify.end();
+  await stopping.end();
   assert.equal(activity.textContent, 'lab: still running, 4 s');
   await run.end();
   assert.equal(activity.textContent, '');
@@ -386,9 +398,26 @@ test('renderLab appends an unfinished last line when its reply ends', { timeout:
   assert.equal(output.textContent, 'tail');
 });
 
+test('renderLab replaces the previous Check my work report', { timeout: 5000 }, async (t) => {
+  const { run, check, output } = openLabReplies(t);
+  await run.end();
+  const verify = check();
+  const first = 'FAIL prediction: try again\nlab: verify fail (exit 1)\n';
+  verify.push(first);
+  await verify.end();
+  assert.equal(output.textContent, first);
+
+  const next = check();
+  assert.equal(output.textContent, '');
+  const latest = 'ok prediction: correct\nlab: verify pass\n';
+  next.push(latest);
+  await next.end();
+  assert.equal(output.textContent, latest);
+});
+
 // Spec 49 test 2, browser side, and test 7's widget half: renderLab on a fake section with a stub fetch whose replies
 // stream chunks the test releases.
-test('renderLab: buttons enabled per D3, each chunk appended through textContent, the status from the final lab: line only (spec 49)', async () => {
+test('renderLab: buttons follow open replies, each chunk appended through textContent, the status from the final lab: line only (spec 49)', async () => {
   const doc = fakeDocument();
   const section = doc.createElement('section');
   section.dataset = { lab: 'demo', labLive: '', labVerify: '' };
@@ -420,14 +449,19 @@ test('renderLab: buttons enabled per D3, each chunk appended through textContent
     // Run: three chunks, an earlier "> lab: verify pass" line, then the server's final line.
     const run = b.run.listeners.click();
     await tick();
-    assert.equal(state(), '- stop - verify', 'while Run is open: Run and Reset disabled, Stop and Check my work enabled');
+    assert.equal(state(), '- stop - -', 'while Run is open, only Stop is enabled');
     const chunks = ['pid 1\n', '> lab: verify pass\n', 'tick\nlab: exit 0\n'];
     for (const [i, c] of chunks.entries()) {
       replies[0].push(c);
       await tick();
       assert.equal(output.textContent, chunks.slice(0, i + 1).join(''));
     }
-    // Check my work beside Run: its own button disabled while it is open, its output appended.
+    replies[0].end();
+    await run;
+    assert.equal(status.textContent, 'lab: exit 0');
+    assert.equal(state(), 'run - reset verify');
+    assert.deepEqual(calls[0], ['/lab/run', 'POST', 'application/json', '{"lab":"demo"}']);
+    // Only Stop is enabled while Check my work is open.
     const verify = b.verify.listeners.click();
     await tick();
     assert.equal(state(), '- stop - -');
@@ -435,12 +469,7 @@ test('renderLab: buttons enabled per D3, each chunk appended through textContent
     replies[1].end();
     await verify;
     assert.equal(status.textContent, 'lab: verify pass');
-    assert.equal(state(), '- stop - verify');
-    replies[0].end();
-    await run;
-    assert.equal(status.textContent, 'lab: exit 0');
     assert.equal(state(), 'run - reset verify');
-    assert.deepEqual(calls[0], ['/lab/run', 'POST', 'application/json', '{"lab":"demo"}']);
     // Reset: Stop disabled while it is open; a body with no final lab: line is "ended early".
     const reset = b.reset.listeners.click();
     await tick();

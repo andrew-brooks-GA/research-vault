@@ -247,8 +247,8 @@ export function labOutput(pending, chunk) {
 // Spec 49 D3: the lab buttons, only on a lesson teach serve --labs served through the lab address (data-lab-live on
 // the first element whose data-block is lab), never on an exported copy, and only from the server's own origin. Each
 // button posts {"lab": "<id>"}. Output and the latest sign of life are shown through textContent only. Stop is
-// enabled while a Run or Check my work reply is open; Run and Reset only while nothing is open; Check my work also
-// beside Run, not beside Reset or itself. A 4xx or 5xx reply's body becomes the status.
+// enabled while a Run or Check my work reply is open. Run, Reset and Check my work are enabled when none of their
+// replies are open. A 4xx or 5xx reply's body becomes the status.
 export function renderLab(section) {
   if (!section?.dataset || section.dataset.labLive === undefined || exportKey() !== undefined) return;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
@@ -265,7 +265,7 @@ export function renderLab(section) {
     const any = open.run || open.verify || open.reset;
     buttons.run.disabled = any;
     buttons.reset.disabled = any;
-    if (buttons.verify) buttons.verify.disabled = open.verify || open.reset;
+    if (buttons.verify) buttons.verify.disabled = any;
     buttons.stop.disabled = !(open.run || open.verify);
   };
   const act = async (action) => {
@@ -273,7 +273,7 @@ export function renderLab(section) {
     const reply = Symbol();
     if (own) {
       open[action] = true;
-      if (action !== 'verify') output.textContent = '';
+      output.textContent = '';
       status.textContent = '';
       update();
     }
