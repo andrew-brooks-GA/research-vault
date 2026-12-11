@@ -1,3 +1,4 @@
+import { acceptFixtureFit } from './fit-fixture.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, existsSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
@@ -418,12 +419,17 @@ test('missingGates lists a checked task\'s lesson when only its requirements.jso
   const page = join(root, 'ws', 'lessons', '0001-files.html');
   const req = join(root, 'ws', 'evidence', '0001', 'requirements.json');
   recordVerdict(root, page, 'PASS');
-  recordVerdict(root, join(root, 'ws', 'lessons', '0002-more.html'), 'PASS'); // the fixture's second task
+  const second = join(root, 'ws', 'lessons', '0002-more.html');
+  recordVerdict(root, second, 'PASS');
+  acceptFixtureFit(root, page);
+  acceptFixtureFit(root, second);
   const old = new Date(Date.now() - 3600000);
   utimesSync(page, old, old);
   assert.deepEqual(missingGates(root, vault, {}, Date.now() - 60000), []);
   writeFileSync(req, readFileSync(req, 'utf8').replace('hello', 'goodbye'));
-  assert.deepEqual(missingGates(root, vault, {}, Date.now() - 60000).map((m) => m.file), ['ws/lessons/0001-files.html']);
+  const findings = missingGates(root, vault, {}, Date.now() - 60000);
+  assert.deepEqual(findings.filter((m) => 'gate' in m), [{ file: 'ws/lessons/0001-files.html', gate: 'fit' }]);
+  assert.deepEqual(findings.filter((m) => 'sha256' in m).map((m) => m.file), ['ws/lessons/0001-files.html']);
 });
 
 test('R10 Stop blocks naming the page after only its loaded script changes', () => {

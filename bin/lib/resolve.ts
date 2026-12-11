@@ -6,7 +6,7 @@ import { configPath, isBindingAcknowledged } from './trust.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
-import { compareContainment, compareVaultLocations, mayBeInside } from './containment.ts';
+import { compareContainment, compareVaultLocations, isInside, mayBeInside } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from './units.ts';
 
@@ -57,6 +57,20 @@ export function defaultVaultPath({ platform, home, env }: ConfigLocation): strin
   if (platform === 'win32') return platformPath.join(env.LOCALAPPDATA || platformPath.join(home, 'AppData', 'Local'), 'research-vault');
   if (platform === 'darwin') return platformPath.join(home, 'Library', 'Application Support', 'research-vault');
   return platformPath.join(env.XDG_DATA_HOME || platformPath.join(home, '.local', 'share'), 'research-vault');
+}
+
+export function fitStorePath({ platform, home, env }: ConfigLocation): string {
+  const paths = pathFor(platform);
+  const vault = defaultVaultPath({ platform, home, env });
+  const stateHome = env.XDG_STATE_HOME;
+  const state = stateHome && paths.isAbsolute(stateHome) ? paths.join(stateHome, 'research-vault')
+    : platform === 'darwin' || platform === 'win32' ? paths.join(paths.dirname(vault), 'research-vault-state')
+    : paths.join(home, '.local', 'state', 'research-vault');
+  const store = paths.resolve(state, 'fit');
+  if (isInside(vault, state, paths, null) || isInside(vault, store, paths)) {
+    throw new Error('the fit store must be outside the default vault folder');
+  }
+  return store;
 }
 
 export { configPath } from './trust.ts';

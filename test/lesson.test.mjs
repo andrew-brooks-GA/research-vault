@@ -486,32 +486,36 @@ test('a parked lesson still resolves the lesson field of records and attempts', 
 });
 
 // Spec 17 D1 and D2, over inline paths; the probe workspaces of 2026-11-01-probe-teach-next-teach-lint-at.
-test('pathFringe offers every ready line and the built non-review lines nothing depends on; lintPath names forward, missing, own and cyclic after:', () => {
+test('pathFringe offers every ready line and the built non-review lines nothing depends on; lintPath names forward, missing, own and cyclic after:', (t) => {
+  const ws = mkdtempSync(join(tmpdir(), 'rv-fringe-'));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  mkdirSync(join(ws, 'lessons'));
+  for (const id of ['0001-good', '0001-a', '0002-b', '0003-c']) writeFileSync(join(ws, 'lessons', id + '.html'), '');
   const L = (n, after, lesson = null) => ({ n, title: `L${n}`, terms: [], tool: null, after, lesson });
   const ns = (ls) => ls.map((l) => l.n);
   // The probe's branching path: 2 and 3 are ready, 4 waits; 1 is the inner fringe.
   const a = [L(1, ['floor'], '0001-good'), L(2, ['1']), L(3, ['1']), L(4, ['2', '3'])];
-  assert.deepEqual(ns(pathFringe(a).fringe), [2, 3]);
-  assert.deepEqual(ns(pathFringe(a).inner), [1]);
+  assert.deepEqual(ns(pathFringe(ws, a).fringe), [2, 3]);
+  assert.deepEqual(ns(pathFringe(ws, a).inner), [1]);
   assert.deepEqual(lintPath(a), []);
   // The fixture path as extended: the review on 3 is not an item, so 2 is inner; the Project: line 9 on 7 and 8
   // counts as a review (spec 22 D3), so 7 and 8 stay inner and 9 is not; 4 and 5 are ready, 6 waits.
   const fx = readPath(FIX);
-  assert.deepEqual(ns(pathFringe(fx).fringe), [4, 5]);
-  assert.deepEqual(ns(pathFringe(fx).inner), [8, 7, 2]);
+  assert.deepEqual(ns(pathFringe(FIX, fx).fringe), [4, 5]);
+  assert.deepEqual(ns(pathFringe(FIX, fx).inner), [8, 7, 2]);
   assert.deepEqual(lintPath(fx), []);
   // PATH_PROJECT_AFTER: a Project: line whose after: names fewer than two lines (floor is not a line).
   assert.deepEqual(lintPath([L(1, ['floor']), { ...L(2, ['1', 'floor']), title: 'Project: one' }, { ...L(3, ['1', '2']), title: 'project: two' }])
     .map((f) => `${f.code} ${f.message}`), ['PATH_PROJECT_AFTER line 2 is a Project: line whose after: names 1 line(s); a project integrates at least two']);
-  // No after: is ready; a value naming no line never is; a parked line is taken; all taken gives an empty fringe; most recent inner first.
-  assert.deepEqual(ns(pathFringe([L(1, []), L(2, ['9'])]).fringe), [1]);
-  assert.deepEqual(ns(pathFringe([L(1, ['floor'], '0001-a'), L(2, ['1'], '0002-b, parked'), L(3, ['2'])]).fringe), [3]);
-  const done = pathFringe([L(1, ['floor'], '0001-a'), L(2, ['floor'], '0002-b'), L(3, ['floor'], '0003-c')]);
+  // No after: is ready; a value naming no line never is; a published line is taken; all taken gives an empty fringe; most recent inner first.
+  assert.deepEqual(ns(pathFringe(ws, [L(1, []), L(2, ['9'])]).fringe), [1]);
+  assert.deepEqual(ns(pathFringe(ws, [L(1, ['floor'], '0001-a'), L(2, ['1'], '0002-b'), L(3, ['2'])]).fringe), [3]);
+  const done = pathFringe(ws, [L(1, ['floor'], '0001-a'), L(2, ['floor'], '0002-b'), L(3, ['floor'], '0003-c')]);
   assert.deepEqual(done.fringe, []);
   assert.deepEqual(ns(done.inner), [3, 2, 1]);
   // The probe's workspace B.
   const b = [L(1, ['floor'], '0001-good'), L(2, ['3']), L(3, ['2']), L(4, ['9']), L(5, ['5'])];
-  assert.deepEqual(ns(pathFringe(b).fringe), []);
+  assert.deepEqual(ns(pathFringe(ws, b).fringe), []);
   assert.deepEqual(lintPath(b).map((f) => `${f.code} ${f.message}`).sort(), [
     'PATH_AFTER_CYCLE lines 2 -> 3 -> 2 form an after: cycle',
     'PATH_AFTER_CYCLE lines 5 -> 5 form an after: cycle',

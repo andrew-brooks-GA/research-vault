@@ -4,14 +4,14 @@ import { existsSync, readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { isInside } from './containment.ts';
 import { navHtml } from './serve-file.ts';
-import { LESSON_ID_RE, readPath, isProject, lessonClass, lessonShape, README_SECTIONS, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { readPath, isProject, lessonClass, lessonShape, README_SECTIONS, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE } from './gate.ts';
 import { readLabs, lessonLab } from './labs.ts';
 import { brandUrl } from './brand.ts';
 import type { readBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml } from './escape.ts';
-import { listedPages, lessonTitle } from './teach.ts';
+import { listedLessons, listedPages, lessonTitle } from './teach.ts';
 import type { Progress } from './teach.ts';
 
 const README_LESSON_MAP_INDEX = 3;
@@ -98,8 +98,8 @@ export function readLessonIndex(ws: string, readPage: (path: string) => string |
   const path = readPath(ws);
   const read = (dir: string, isLesson: boolean) => {
     const pagesDir = join(ws, dir);
-    return listedPages(ws, pagesDir, (filename) => filename.endsWith(HTML_EXT) && (!isLesson || LESSON_ID_RE.test(lessonIdOf(filename))))
-      .flatMap((filename) => {
+    const files = isLesson ? listedLessons(ws) : listedPages(ws, pagesDir, (filename) => filename.endsWith(HTML_EXT));
+    return files.flatMap((filename) => {
         const id = lessonIdOf(filename);
         const html = readPage(`${dir}/${filename}`);
         return html === undefined ? [] : [{ html, entry: { id, title: lessonTitle(html, id), path: `/${dir}/${filename}` } }];

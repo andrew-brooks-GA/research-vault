@@ -28,6 +28,14 @@ test('serveFile refuses a directory with and without bytes', (t) => {
   assert.deepEqual(serveFile(ws, '/lessons/sub'), { status: 404 }, 'with bytes');
 });
 
+test('serveFile refuses a rubric in workspace fit scratch', (t) => {
+  const ws = workspace(t);
+  const folder = `.teach-fit/${'ab'.repeat(32)}`;
+  mkdirSync(join(ws, folder), { recursive: true });
+  writeFileSync(join(ws, folder, 'rubric.md'), 'Private interview answer.\n');
+  assert.deepEqual(serveFile(ws, `/${folder}/rubric.md`), { status: 404 });
+});
+
 test('serveFile footnotes citations on a reference page', (t) => {
   const ws = workspace(t);
   mkdirSync(join(ws, 'reference'));

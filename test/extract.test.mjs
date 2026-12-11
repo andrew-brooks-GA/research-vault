@@ -4,6 +4,10 @@ import { htmlToText } from '../bin/lib/extract.ts';
 import { inTestWorker } from './helpers.mjs';
 
 const path = new URL('../bin/lib/extract.ts', import.meta.url).href;
+test('HTML extraction preserves the literal &plus; reference', () => {
+  assert.equal(htmlToText('<p>One &plus; two.</p>'), 'One &plus; two.\n');
+});
+
 test('HTML extraction scans a tail with many pre openers and no valid closer once', { timeout: 4000 }, async t => {
   // A false closing prefix used to make the splitter retry a multi-megabyte tail at every opener.
   const output = await inTestWorker(t, async url => {

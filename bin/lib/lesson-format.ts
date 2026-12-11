@@ -1,8 +1,9 @@
 // research-teach formats: id patterns, fixed lesson text, README headings and HTML block parsing and extraction.
 // Reads PATH.md after checking that it resolves inside the workspace.
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { isInside } from './containment.ts';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { isInside, isInsideWorkspaceFolder } from './containment.ts';
+import { decodeHtmlEntities, isHtmlTextBlock } from './extract.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 export const HTML_EXT = '.html';
@@ -37,9 +38,10 @@ export const attrOf = (attrs: string, name: string): string | null => {
   return null;
 };
 
-// Scan opening tags outside comments, templates and element text. Literal markup in a <pre>
-// is still markup. Lesson metadata can also read a tag at EOF if its quotes are balanced.
-export function* openingTags(html: string): Generator<{ name: string; attrs: string; offset: number; end: number; complete: boolean }> {
+type OpeningTag = { name: string; attrs: string; offset: number; end: number; complete: boolean };
+type Markup = OpeningTag & { close: boolean; leaf: boolean; inTemplate: boolean; namespace?: TagScope['namespace']; rawEnd?: number; literal?: string };
+
+function* markupTags(html: string): Generator<Markup> {
   const tags = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<!\[CDATA\[|<[!?][^>]*(?:>|$)|<(\/?)([a-zA-Z][^\t\n\f\r />]*)/g;
   const attribute = new RegExp(ATTRIBUTE);
   // Keep track of the namespace only around SVG and MathML. CDATA uses the current
@@ -48,20 +50,30 @@ export function* openingTags(html: string): Generator<{ name: string; attrs: str
   let templates = 0;
   for (let match; (match = tags.exec(html));) {
     const [token, close, tag] = match;
+    const offset = match.index;
     if (token === '<![CDATA[') {
       const current = foreign.at(-1);
       const delimiter = current && current.namespace !== 'html' ? ']]>' : '>';
-      const at = html.indexOf(delimiter, tags.lastIndex);
-      if (at === -1) break;
-      tags.lastIndex = at + delimiter.length;
+      const start = tags.lastIndex;
+      const at = html.indexOf(delimiter, start);
+      tags.lastIndex = at === -1 ? html.length : at + delimiter.length;
+      const literal = current && current.namespace !== 'html' ? html.slice(start, at === -1 ? html.length : at) : '';
+      yield { name: '', attrs: '', offset, end: tags.lastIndex, complete: true, close: false, leaf: true, inTemplate: templates > 0, literal };
+      continue;
     }
-    if (tag === undefined) continue;
+    if (tag === undefined) {
+      yield { name: '', attrs: '', offset, end: tags.lastIndex, complete: true, close: false, leaf: true, inTemplate: templates > 0 };
+      continue;
+    }
     const start = tags.lastIndex;
     attribute.lastIndex = start;
     let end = start;
     let selfClosing = false;
     for (let part; (part = attribute.exec(html));) {
-      if (part[UNFINISHED_QUOTE_GROUP]) return;
+      if (part[UNFINISHED_QUOTE_GROUP]) {
+        yield { name: '', attrs: '', offset, end: html.length, complete: false, close: false, leaf: true, inTemplate: templates > 0 };
+        return;
+      }
       end = attribute.lastIndex;
       selfClosing = part[0] === '/';
     }
@@ -99,17 +111,34 @@ export function* openingTags(html: string): Generator<{ name: string; attrs: str
       }
     }
     if (namespace === 'html' && name === 'template') templates = close ? Math.max(0, templates - 1) : templates + 1;
-    if (close) continue;
-    if (!templates) yield { name, attrs, offset: match.index, end: tags.lastIndex, complete };
-    if (namespace !== 'html') continue;
-    if (name === 'plaintext') break;
-    if (!/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes|noscript)$/.test(name)) continue;
-    const endTag = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
-    endTag.lastIndex = tags.lastIndex;
-    const closing = endTag.exec(html);
-    if (!closing) break;
-    tags.lastIndex = closing.index;
+    const leaf = namespace === 'html' ? HTML_VOID.test(name) : selfClosing;
+    const markup = { name, attrs, offset, end: tags.lastIndex, complete, close: Boolean(close), leaf, inTemplate: templates > 0, namespace };
+    if (!close && namespace === 'html' && /^(?:plaintext|script|style|textarea|title|iframe|xmp|noembed|noframes|noscript)$/.test(name)) {
+      const endTag = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
+      endTag.lastIndex = tags.lastIndex;
+      const closing = name === 'plaintext' ? null : endTag.exec(html);
+      tags.lastIndex = closing?.index ?? html.length;
+      yield { ...markup, rawEnd: tags.lastIndex };
+    } else yield markup;
   }
+}
+
+// Scan opening tags outside comments, templates and element text. Literal markup in a <pre>
+// is still markup. Lesson metadata can also read a tag at EOF if its quotes are balanced.
+export function* openingTags(html: string): Generator<OpeningTag> {
+  for (const { name, attrs, offset, end, complete, close, inTemplate } of markupTags(html)) {
+    if (name && !close && !inTemplate) yield { name, attrs, offset, end, complete };
+  }
+}
+
+export function loadsQuizScript(html: string): boolean {
+  for (const { name, attrs, close, complete, inTemplate, namespace } of markupTags(html)) {
+    if (name !== 'script' || close || !complete || inTemplate || namespace !== 'html') continue;
+    const src = attrOf(attrs, 'src');
+    const path = src?.trim().split(/[?#]/, 1)[0];
+    if (/(?:^|\/)quiz\.js$/i.test(path ?? '')) return true;
+  }
+  return false;
 }
 
 export function lessonBodyAttr(html: string, attr: string): string | null {
@@ -148,14 +177,33 @@ export const FOLLOWUP: string = 'You can ask follow-up questions in the terminal
 // Spec 48 D7: the connect block's opening sentence; `teach export` replaces it, and WARN_CONNECT_LEAD flags another.
 export const CONNECT_LEAD: string = 'Type your answer to Claude Code in the terminal, in a few sentences:';
 
-export function lessonClass(filePath: string): 'reference' | 'review' | 'lesson' | null {
-  const parent = basename(dirname(filePath));
+export const LESSONS_DIR = 'lessons';
+export const DRAFTS_DIR = 'drafts';
+
+// The lexical location of a lesson page. Callers check containment before doing I/O.
+export function lessonPage(filePath: string) {
+  const dir = dirname(resolve(filePath));
+  const folder = basename(dir);
   const name = basename(filePath);
-  if (!name.endsWith(HTML_EXT)) return null;
-  if (parent === 'reference') return 'reference';
+  if ((folder !== LESSONS_DIR && folder !== DRAFTS_DIR) || !name.endsWith(HTML_EXT)) return null;
   const id = lessonIdOf(name);
-  if (parent !== 'lessons' || !LESSON_ID_RE.test(id)) return null;
-  return /^\d{4}-review-/.test(id) ? 'review' : 'lesson';
+  return LESSON_ID_RE.test(id) ? { workspace: dirname(dir), id, draft: folder === DRAFTS_DIR, review: /^\d{4}-review-/.test(id) } : null;
+}
+
+export function isLessonWorkspace(workspace: string): boolean {
+  const mission = join(workspace, 'MISSION.md');
+  return isInside(workspace, mission) && statSync(mission, { throwIfNoEntry: false })?.isFile() === true;
+}
+
+export function publishedPagePath(filePath: string): string {
+  const page = lessonPage(filePath);
+  return page?.draft && isLessonWorkspace(page.workspace) ? join(page.workspace, LESSONS_DIR, basename(filePath)) : filePath;
+}
+
+export function lessonClass(filePath: string): 'reference' | 'review' | 'lesson' | null {
+  if (basename(dirname(filePath)) === 'reference' && basename(filePath).endsWith(HTML_EXT)) return 'reference';
+  const page = lessonPage(filePath);
+  return page ? (page.review ? 'review' : 'lesson') : null;
 }
 
 type Block = { attrs: string; html: string; start: number };
@@ -196,6 +244,10 @@ type QuizResult = { items: unknown[]; error?: never } | { error: string; items?:
 export function parseQuiz(html: string): QuizResult {
   const json = extractQuizJson(html);
   if (json === null) return { error: 'no quiz data block' };
+  return parseQuizJson(json);
+}
+
+function parseQuizJson(json: string): QuizResult {
   let quiz: unknown;
   try { quiz = parseJson(json); } catch (caught) {
     if (!(caught instanceof Error)) throw caught;
@@ -206,6 +258,114 @@ export function parseQuiz(html: string): QuizResult {
   const bad = items.findIndex((it: unknown) => !isRecord(it) || !Array.isArray(it.options));
   if (bad !== -1) return { error: `quiz item ${bad} has no options array` };
   return { items };
+}
+
+// quiz.js gives each item a question and option buttons via textContent.
+function quizText(json: string): string[] {
+  const { items } = parseQuizJson(json);
+  const text: string[] = [];
+  for (const item of items ?? []) {
+    if (!isRecord(item) || !Array.isArray(item.options)) continue;
+    const options: unknown[] = item.options;
+    for (const value of [item.q, ...options]) if (value != null) text.push(String(value));
+  }
+  return text;
+}
+
+type VisibleElement = { name: string; visible: boolean; closedDetails: boolean; summarySeen: boolean; namespace: TagScope['namespace'] };
+const NONVISIBLE = /^(?:head|title|desc|defs|symbol|template|style|script|iframe|noembed|noframes|noscript)$/;
+// Stop at each rule's containing element so a nested list or table cannot close an outer entry.
+const OMITTED_END_TAGS = [
+  { open: /^p$/, next: /^(?:address|article|aside|blockquote|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|ul)$/, boundary: /^(?:button|caption|table|td|th)$/ },
+  { open: /^li$/, next: /^li$/, boundary: /^(?:ol|ul|menu)$/ },
+  { open: /^(?:dt|dd)$/, next: /^(?:dt|dd)$/, boundary: /^dl$/ },
+  { open: /^tr$/, next: /^tr$/, boundary: /^(?:table|tbody|thead|tfoot)$/ },
+  { open: /^(?:td|th)$/, next: /^(?:td|th)$/, boundary: /^(?:table|tr)$/ },
+  { open: /^option$/, next: /^(?:option|optgroup)$/, boundary: /^(?:select|datalist)$/ },
+];
+
+// Use the same tag boundaries as the metadata reader. A fragment has an implicit body.
+export function visibleLessonText(html: string, unsupportedReferences?: Set<string>): string {
+  const stack: VisibleElement[] = [];
+  const text: string[] = [];
+  const quizLoaded = loadsQuizScript(html);
+  let at = 0;
+  let bodySeen = false;
+  const appendDecoded = (source: string) => {
+    // Check the source tokens so a literal &amp;le; or textContent is not treated as a reference.
+    if (unsupportedReferences) {
+      for (const [reference] of source.matchAll(/&[a-z][a-z0-9]*;/gi)) {
+        if (reference && decodeHtmlEntities(reference) === reference) unsupportedReferences.add(reference);
+      }
+    }
+    text.push(decodeHtmlEntities(source));
+  };
+  const endElement = (index: number) => {
+    const element = stack[index];
+    if (element?.visible && isHtmlTextBlock(element.name)) text.push(' ');
+    stack.length = index;
+  };
+  const textVisible = () => {
+    const parent = stack.at(-1);
+    return !parent || (parent.visible && !parent.closedDetails);
+  };
+  for (const { name, attrs, offset, end, close, leaf, complete, rawEnd, inTemplate, literal, namespace } of markupTags(html)) {
+    if (textVisible()) {
+      appendDecoded(html.slice(at, offset));
+      if (literal) text.push(literal);
+    }
+    at = rawEnd ?? end;
+    if (!name || !namespace || !complete || (inTemplate && stack.at(-1)?.name === 'template')) continue;
+    if (close) {
+      if (name === 'body') { at = html.length; break; }
+      const start = stack.findLastIndex((element) => element.name === name);
+      if (start !== -1) endElement(start);
+      continue;
+    }
+    if (name === 'body' && !bodySeen) {
+      text.length = 0;
+      unsupportedReferences?.clear();
+      stack.length = 0;
+      bodySeen = true;
+    }
+    if (namespace === 'html') {
+      for (const { open, next, boundary } of OMITTED_END_TAGS) {
+        if (!next.test(name)) continue;
+        const index = stack.findLastIndex((element) => element.namespace !== 'html' || boundary.test(element.name) || open.test(element.name));
+        const element = stack[index];
+        if (element?.namespace === 'html' && open.test(element.name)) endElement(index);
+      }
+    }
+    const parent = stack.at(-1);
+    const summary = name === 'summary' && parent?.closedDetails === true && !parent.summarySeen;
+    if (summary) parent.summarySeen = true;
+    const exposed = (!parent || (parent.visible && (!parent.closedDetails || summary))) && attrOf(attrs, 'hidden') === null;
+    const visible = exposed && !NONVISIBLE.test(name);
+    if (visible && isHtmlTextBlock(name)) text.push(' ');
+    if (quizLoaded && exposed && name === 'script' && rawEnd !== undefined && attrOf(attrs, 'data-quiz') !== null &&
+        attrOf(attrs, 'type')?.toLowerCase() === 'application/json') {
+      text.push(' ', quizText(html.slice(end, rawEnd)).join(' '), ' ');
+    } else if (visible && rawEnd !== undefined) {
+      const value = html.slice(end, rawEnd);
+      if (name === 'textarea') appendDecoded(value);
+      else text.push(value);
+    }
+    if (!leaf) stack.push({ name, visible, closedDetails: name === 'details' && attrOf(attrs, 'open') === null, summarySeen: false, namespace });
+  }
+  if (textVisible()) appendDecoded(html.slice(at));
+  return text.join('');
+}
+
+// A source quote keeps all text, including hidden text, and leaves a space at each tag.
+export function lessonSourceQuoteText(html: string): string {
+  const text: string[] = [];
+  let at = 0;
+  for (const { name, offset, end, complete } of markupTags(html)) {
+    if (!name || !complete) continue;
+    text.push(decodeHtmlEntities(html.slice(at, offset)), ' ');
+    at = end;
+  }
+  return text.concat(decodeHtmlEntities(html.slice(at))).join('');
 }
 
 // The items of the lesson's one attempt (spec 22 D1, D6.5): the predict block's item first, as item 0,
@@ -223,10 +383,24 @@ export function lessonItems(html: string): QuizResult {
   return parts.length ? { items: items.flat() } : { error: 'no quiz data block' };
 }
 
-type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null };
+export const DRAFT_PATH_UNASSIGNED = 'add the lesson: field in PATH.md for this draft';
+
+type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null; toolAnswer?: string; termsAnswer?: string };
+
+export function lessonPathLine(workspace: string, id: string): PathLine | undefined {
+  return readPath(workspace, { answers: true })?.find(({ lesson }) => lesson === id);
+}
+
+// A PATH assignment becomes built when its page exists in the published folder.
+export function builtLessonPath(workspace: string, { lesson }: Pick<PathLine, 'lesson'>): string | null {
+  if (!lesson || basename(lesson) !== lesson) return null;
+  const dir = join(workspace, LESSONS_DIR);
+  const page = join(dir, lesson + HTML_EXT);
+  return isInsideWorkspaceFolder(workspace, dir, page) && statSync(page, { throwIfNoEntry: false })?.isFile() ? page : null;
+}
 
 // PATH.md lines: `N. <title> | terms: a, b | tool: x | after: 1, 2 | lesson: <id>`.
-export function readPath(workspaceDir: string): PathLine[] | null {
+export function readPath(workspaceDir: string, { answers = false } = {}): PathLine[] | null {
   const pathFile = join(workspaceDir, 'PATH.md');
   if (!isInside(workspaceDir, pathFile) || !existsSync(pathFile)) return null;
   const lines: PathLine[] = [];
@@ -243,8 +417,13 @@ export function readPath(workspaceDir: string): PathLine[] | null {
       if (field === undefined || value === undefined) throw new Error('readPath: expected a field name and value');
       const key = field.toLowerCase();
       const vals = value.split(',').map((rawName: string) => rawName.trim()).filter(Boolean);
-      if (key === 'terms') line.terms = vals.map((term: string) => term.toLowerCase());
-      else if (key === 'tool') line.tool = (vals[0] ?? '').toLowerCase() || null;
+      if (key === 'terms') {
+        line.terms = vals.map((term: string) => term.toLowerCase());
+        if (answers) line.termsAnswer = part;
+      } else if (key === 'tool') {
+        line.tool = (vals[0] ?? '').toLowerCase() || null;
+        if (answers) line.toolAnswer = part;
+      }
       else if (key === 'after') line.after = vals.map((prerequisite: string) => prerequisite.toLowerCase());
       else if (key === 'lesson') line.lesson = vals[0] ?? null;
     }

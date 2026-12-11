@@ -15,6 +15,7 @@ import { parseCast, scanCast, castTranscript, PLAYER_FILES } from '../bin/lib/ca
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
 import { recordVerdict } from '../bin/lib/gate.ts';
+import { acceptFixtureFit } from './fit-fixture.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { mountReplays } from '../skills/research-teach/assets/quiz.js';
@@ -164,6 +165,7 @@ function replayRepo({ castText = CLEAN, replay = REPLAY } = {}) {
   assert.match(html, FIX_REPLAY);
   writeFileSync(p, html.replace(FIX_REPLAY, () => replay));
   recordVerdict(repo, p, 'PASS');
+  acceptFixtureFit(repo, p);
   return { repo, vault, ws };
 }
 const castLines = (ws, vault) => cli('lint', ws, '--vault', vault).stdout.split('\n').filter((l) => l.includes('CAST'));

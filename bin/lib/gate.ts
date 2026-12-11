@@ -11,11 +11,11 @@ import { buildManifest } from './manifest.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
-import { SKIP_DIRS, expandFiles, insideFileFilter } from './files.ts';
+import { SKIP_DIRS, expandFiles, insideFileFilter, isFitScratchPath } from './files.ts';
 import { runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
-import { parseBlocks, blockSpans, imgAttr } from './lesson-format.ts';
+import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, publishedPagePath } from './lesson-format.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
@@ -103,8 +103,12 @@ export function ledgerRoot(abs: string, vaultPath: string, opts?: ConfigReadOpti
   return cfg ? dirname(cfg.path) : isInside(vaultPath, abs) ? resolve(vaultPath) : null;
 }
 
-export function ledgerKey(repoRoot: string, filePath: string): string {
+export function relativeFile(repoRoot: string, filePath: string): string {
   return relative(resolve(repoRoot), resolve(repoRoot, filePath)).replace(/\\/g, '/');
+}
+
+export function ledgerKey(repoRoot: string, filePath: string): string {
+  return relativeFile(repoRoot, publishedPagePath(resolve(repoRoot, filePath)));
 }
 
 // Markdown sections: one unit per ATX heading, `sec:<slug>`, from the heading line to the line before
@@ -284,7 +288,7 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
     const src = imgAttr(attrs, 'src');
     if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
     const fig = figs.find((figureMatch: RegExpExecArray) => figureMatch.index < tagMatch.index && tagMatch.index < figureMatch.index + figureMatch[0].length);
-    const target = imageTarget(ws, dirname(abs), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
+    const target = imageTarget(ws, dirname(publishedPagePath(abs)), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
     if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(target.path.replace(/\/.*/s, '')))) continue;
     const file = join(ws, target.path);
     const ok = target.ok && (scripts || IMAGE_EXTS.has(extname(target.path).toLowerCase()));
@@ -326,9 +330,13 @@ export function taskFile(page: string): string | null {
 // The requirements file path a lesson page's step unit reads, present or not; null for a page that has none.
 function taskPath(page: string): string | null {
   const abs = resolve(page);
-  const lessonNumber = /^(\d{4})-.*\.html$/.exec(basename(abs))?.[1];
-  if (!lessonNumber || basename(dirname(abs)) !== 'lessons') return null;
-  const ws = workspaceOf(abs);
+  const lesson = lessonPage(abs);
+  // Keep the requirements lookup for older published page names outside the lesson id format.
+  const lessonNumber = lesson ? lessonNumberOf(lesson.id) :
+    basename(dirname(abs)) === LESSONS_DIR ? /^(\d{4})-.*\.html$/.exec(basename(abs))?.[1] : undefined;
+  if (!lessonNumber) return null;
+  if (lesson?.draft && !isLessonWorkspace(lesson.workspace)) return null;
+  const ws = lesson?.draft ? lesson.workspace : workspaceOf(abs);
   const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
   return isInside(ws, file) ? file : null;
 }
@@ -588,6 +596,7 @@ export function findWorkspaces(repoRoot: string, vaultPath: string): string[] {
   const vault = resolve(vaultPath);
   const out: string[] = [];
   const walk = (dir: string) => {
+    if (isFitScratchPath(dir)) return;
     let dirents;
     try { dirents = readdirSync(dir, { withFileTypes: true }); } catch { return; } // unreadable: skip it
     if (dirents.some((dirent: Dirent) => dirent.isFile() && dirent.name === 'MISSION.md')) out.push(dir);
@@ -633,7 +642,7 @@ export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfi
   const blob = (filePath: string) => {
     const cached = blobs.get(filePath);
     if (cached !== undefined) return cached;
-    const bytes = git(['cat-file', '--filters', `:0:${ledgerKey(top, filePath)}`], 'buffer');
+    const bytes = git(['cat-file', '--filters', `:0:${relativeFile(top, filePath)}`], 'buffer');
     blobs.set(filePath, bytes);
     return bytes;
   };
@@ -660,7 +669,7 @@ export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfi
   const untracked = others.length ? paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...others])) : [];
   const pages = [...own, ...others.filter((pagePath: string) => !untracked.includes(pagePath))];
   const all = [...new Set(pages.flatMap(depsOf))];
-  const inside = all.filter((dependency: string) => !/^\.\.(\/|$)/.test(ledgerKey(top, dependency)));
+  const inside = all.filter((dependency: string) => !/^\.\.(\/|$)/.test(relativeFile(top, dependency)));
   // A file outside the repository cannot be staged: it differs when it exists.
   const differ = new Set(all.filter((dependency: string) => !inside.includes(dependency) && existsSync(dependency)));
   if (inside.length) {
@@ -670,10 +679,10 @@ export function stagedGates(repoRoot: string, vaultPath: string, cfg?: GateConfi
   const cache: ManifestCache = {};
   return pages.map((pagePath: string) => {
     const content = read(pagePath) ?? undefined;
-    const { file, verdict, reviewerChanged, units } = gateStatus(repoRoot, pagePath, { content });
+    const { verdict, reviewerChanged, units } = gateStatus(repoRoot, pagePath, { content });
     const missing = verdict ? 0 : missingEvidence(repoRoot, pagePath, vaultPath, units, cache, content, now);
     const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
-    return { file, verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
+    return { file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
   });
 }
 
@@ -691,8 +700,9 @@ export function missingEvidence(repoRoot: string, filePath: string, vaultPath: s
   } catch { return 0; }
 }
 
-// The files of a teach workspace the gate covers; `teach export` gates exactly these.
-export const WORKSPACE_GATES: readonly string[] = ['lessons/*.html', 'reference/*.html', 'README.md'];
+// The published files of a teach workspace the gate covers; `teach export` gates exactly these.
+export const WORKSPACE_GATES: readonly string[] = [`${LESSONS_DIR}/*.html`, 'reference/*.html', 'README.md'];
+const WORKSPACE_GATE_FILES = [...WORKSPACE_GATES, `${DRAFTS_DIR}/*.html`];
 
 // gatedFiles's rule for one file (absolute, under repoRoot) whose content `read()` returns, read only for a code.globs
 // match: what gate staged applies to the index. A path matches as expandFiles finds it on disk: relative to the root
@@ -709,13 +719,15 @@ function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | 
     return globs.some((glob: string) => (glob.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, glob)))
       : isAbsolute(glob) ? matchesGlob(file, glob) : matchesGlob(rel, glob.replace(/^(\.\/)+/, ''))));
   };
-  return (file: string, read: () => Buffer) => workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
-    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol));
+  return (file: string, read: () => Buffer) => !isFitScratchPath(dirname(file)) && (
+    workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATE_FILES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
+    || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
+  );
 }
 
 export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
   const inside = insideFileFilter(repoRoot);
-  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATES, ws)).filter(inside);
+  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATE_FILES, ws)).filter(inside);
   const globs = cfg?.gates?.globs ?? [];
   if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)).filter(inside));
   for (const codeFile of codeFiles(cfg, repoRoot).filter(inside)) {

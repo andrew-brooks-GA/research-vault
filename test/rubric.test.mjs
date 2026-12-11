@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { readPath } from '../bin/lib/lesson-format.ts';
+import { buildRubric, decideCodeLines, rubricEvidence } from '../bin/lib/rubric.ts';
+import { courseKind, isReadingCourse } from '../bin/lib/teach.ts';
+
+const ID = '0004-compose';
+const mission = `# Mission
+## Why
+- This is not a requirement.
+## Success looks like
+- Find the total myself.
+- Explain why the total changes.
+## Floor
+### Known tools
+- Bash
+- sed
+### Known terms
+- pipeline
+## Out of scope
+- Cloud accounts.
+## Constraints
+- Depth: tasks first
+- Hints:  always
+- PATH REVIEWS: no
+- Reminders: none
+- DRAFT: no
+- Task environment: local
+- Use plain words.
+- Keep it short.
+`;
+
+function workspace(t, { answer = mission, path = 'tool: awk' } = {}) {
+  const ws = mkdtempSync(join(tmpdir(), 'rv-rubric-'));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'MISSION.md'), answer);
+  writeFileSync(join(ws, 'PATH.md'), `4. Find the total | ${path} | lesson: ${ID}\n`);
+  const evidence = join(ws, 'evidence', '0004');
+  mkdirSync(evidence, { recursive: true });
+  for (const name of ['setup.sh', 'check.sh', 'solution.sh']) writeFileSync(join(evidence, name), '# Task fixture\n');
+  writeFileSync(join(evidence, 'requirements.json'), JSON.stringify({
+    version: 1,
+    requirements: ['total', 'explain'].map((id) => ({ id, text: id, read: ID + '.html', records: [] })),
+  }));
+  return ws;
+}
+
+const rubric = (ws) => buildRubric(ws, readPath(ws, { answers: true })[0]);
+const expected = [
+  { id: 'task-checked', absence: false, from: 'Depth: tasks first', by: 'code', text: 'The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json.' },
+  { id: 'task-result', absence: false, from: 'Depth: tasks first', by: 'reader', text: 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
+  { id: 'task-first', absence: true, from: 'Depth: tasks first', by: 'reader', text: "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." },
+  { id: 'hints', absence: false, from: 'Hints:  always', by: 'code', text: 'The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.' },
+  { id: 'known-tools', absence: true, from: 'Bash, sed', by: 'reader', text: 'The page does not teach these tools: bash, sed. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output.' },
+  { id: 'path-tool', absence: false, from: 'tool: awk', by: 'reader', text: 'awk is the tool the page teaches, and what the page asks the learner to do makes the learner use it.' },
+  { id: 'success', absence: false, from: 'Find the total myself. / Explain why the total changes.', by: 'reader', text: "The page names the line of the list below that the lesson serves: it gives that line's own words, whole or in part, and says that the lesson serves it. A sentence that only has the same subject as a line does not count. What the page asks the learner to do proves a part of that line.\n- Find the total myself.\n- Explain why the total changes." },
+  { id: 'out-of-scope', absence: true, from: 'Cloud accounts.', by: 'reader', text: 'The page does not teach a subject of this list:\n- Cloud accounts.' },
+  { id: 'constraint-1', absence: false, from: 'Use plain words.', by: 'reader', text: "The page respects this, in the learner's words: Use plain words." },
+  { id: 'constraint-2', absence: false, from: 'Keep it short.', by: 'reader', text: "The page respects this, in the learner's words: Keep it short." },
+];
+
+test('the rubric builds the fixed interview requirements in order', (t) => {
+  assert.deepEqual(rubric(workspace(t)), expected);
+});
+
+test('the same mission and path give the same ordered rubric on each read', (t) => {
+  const ws = workspace(t);
+  assert.deepEqual(rubric(ws), expected);
+  assert.deepEqual(rubric(ws), expected);
+});
+
+test('the rubric quotes the terms field when the path has no tool', (t) => {
+  const ws = workspace(t, { path: 'Terms: total, subtotal' });
+  assert.deepEqual(rubric(ws).filter(({ id }) => id.startsWith('path-')), [
+    { id: 'path-terms', absence: false, from: 'Terms: total, subtotal', by: 'reader', text: 'The page teaches these terms: total, subtotal.' },
+  ]);
+});
+
+test('default hints add no rubric requirement', (t) => {
+  assert.equal(rubric(workspace(t, { answer: mission.replace('- Hints:  always\n', '') })).some(({ id }) => id === 'hints'), false);
+});
+
+test('explicit hints add a requirement only for a checked task', (t) => {
+  const ws = workspace(t);
+  rmSync(join(ws, 'evidence', '0004', 'solution.sh'));
+  assert.equal(rubric(ws).some(({ id }) => id === 'hints'), false);
+});
+
+for (const [description, first, second, met] of [
+  ['one closed hint per requirement', '<details data-hint="total"></details>', '<details data-hint=explain></details>', true],
+  ['a missing hint', '<details data-hint="total"></details>', '', false],
+  ['a hint in a comment', '<!-- <details data-hint="total"></details> -->', '<details data-hint=explain></details>', false],
+  ['an open hint', '<details data-hint="total" OPEN="false"></details>', '<details data-hint=explain></details>', false],
+  ['a repeated hint', '<details data-hint="total"></details><details data-hint=total></details>', '<details data-hint=explain></details>', false],
+]) {
+  test(`the hints line evaluates ${description}`, (t) => {
+    const ws = workspace(t);
+    const results = decideCodeLines(rubric(ws), first + second, rubricEvidence(ws, ID));
+    assert.deepEqual(results.find(({ id }) => id === 'hints'), { id: 'hints', met });
+  });
+}
+
+for (const [value, kind] of [['tasks first', 'tasks'], ['do it unaided', 'tasks'], ['quizzes', 'quizzes'],
+  ['explain it with a diagram', 'quizzes'], ['apply it to a case', 'quizzes'], ['reading', 'reading'], ['unknown', null], ['', null]]) {
+  test(`course kind reads ${value || 'an absent Depth bullet'}`, (t) => {
+    const depth = value ? `- Depth: ${value}\n` : '';
+    const ws = workspace(t, { answer: `## Why\n- Depth: reading\n## Constraints\n${depth}` });
+    assert.equal(courseKind(ws), kind);
+    assert.equal(isReadingCourse(ws), kind === 'reading');
+  });
+}
+
+
+test('reading course success and tool requirements leave activities out', (t) => {
+  const ws = workspace(t, { answer: mission.replace('Depth: tasks first', 'Depth: reading') });
+  assert.deepEqual(rubric(ws).filter(({ id }) => id === 'success' || id === 'path-tool').map(({ text }) => text), [
+    'awk is the tool the page teaches.',
+    "The page names the line of the list below that the lesson serves: it gives that line's own words, whole or in part, and says that the lesson serves it. A sentence that only has the same subject as a line does not count.\n- Find the total myself.\n- Explain why the total changes.",
+  ]);
+});

@@ -13,6 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
 import { recordVerdict } from '../bin/lib/gate.ts';
+import { acceptFixtureFit } from './fit-fixture.mjs';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
 import { readBrand, withBrand, BRAND_TOKENS, contrast } from '../bin/lib/brand.ts';
@@ -39,7 +40,11 @@ function brandRepo(brand, files = {}) {
   cpSync(FIX, ws, { recursive: true });
   mkdirSync(join(ws, 'assets'), { recursive: true });
   for (const f of ['lesson.css', 'quiz.js', 'reading.html']) cpSync(join(ASSETS, f), join(ws, 'assets', f));
-  for (const f of [...readdirSync(join(ws, 'lessons')).map((f) => `lessons/${f}`), 'reference/good.html']) recordVerdict(repo, join(ws, f), 'PASS');
+  for (const f of [...readdirSync(join(ws, 'lessons')).map((f) => `lessons/${f}`), 'reference/good.html']) {
+    const page = join(ws, f);
+    recordVerdict(repo, page, 'PASS');
+    acceptFixtureFit(repo, page);
+  }
   if (brand !== undefined) setBrand(ws, brand, files);
   return { repo, vault, ws };
 }

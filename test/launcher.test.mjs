@@ -12,6 +12,8 @@ import { javascriptFiles } from './launcher-paths.mjs';
 const floorModule = 'bin/lib/node-floor.mjs';
 const cliLauncher = 'bin/research-vault.mjs';
 const codexLauncher = 'hooks/codex.mjs';
+const fitPromptLauncher = 'hooks/fit-prompt.mjs';
+const fitReplyLauncher = 'hooks/fit-reply.mjs';
 const preWebLauncher = 'hooks/pre-web.mjs';
 const postToolUseLauncher = 'hooks/post-tool-use.mjs';
 const stopGateLauncher = 'hooks/stop-gate.mjs';
@@ -543,7 +545,7 @@ test('the shell shim starts the CLI and prints help', { skip: windows && 'requir
 });
 
 // Guard launchers against added logic and loading TypeScript before the floor check and cache setup.
-for (const file of [cliLauncher, codexLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher, sessionStartLauncher]) {
+for (const file of [cliLauncher, codexLauncher, fitPromptLauncher, fitReplyLauncher, preWebLauncher, postToolUseLauncher, stopGateLauncher, sessionStartLauncher]) {
   test(`source scan: ${file} checks the floor and enables the cache before importing and calling main`, () => {
     const require = createRequire(new URL('../tooling/package.json', import.meta.url));
     const { parse } = require('acorn');

@@ -30,7 +30,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const SCHEMA = loadTeachSchema(ROOT);
 const MARKER = 'S-06 outside marker';
 const REFUSAL = 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written\n';
-const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-containment-')));
@@ -629,6 +629,8 @@ test('teach next ignores an outside workspace binding on both output streams', (
   writeFileSync(join(f.root, config), JSON.stringify({ vault: 'vault' }));
   writeFileSync(join(f.ws, 'MISSION.md'), '# Mission\n\n## Success looks like\n\n- Finish the lesson\n');
   writeFileSync(join(f.ws, 'PATH.md'), '1. First line | after: floor | lesson: 0001-a\n');
+  mkdirSync(join(f.ws, 'lessons'));
+  writeFileSync(join(f.ws, 'lessons', '0001-a.html'), '<title>First line</title>');
   writeFileSync(join(f.ws, 'README.md'), '# Readme\n');
 
   const r = teachCli(f, 'next');

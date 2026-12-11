@@ -5,6 +5,8 @@ export const javascriptFiles = new Map([
   ['scripts/coverage.mjs', null],
   ...[
     'bin/research-vault.mjs',
+    'hooks/fit-prompt.mjs',
+    'hooks/fit-reply.mjs',
     'hooks/post-tool-use.mjs',
     'hooks/session-start.mjs',
     'hooks/pre-web.mjs',

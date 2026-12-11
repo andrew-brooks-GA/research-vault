@@ -1,12 +1,13 @@
 // Spec 49: the lab manifest `labs/labs.json`, its reader and the pins (D1, D2), and the runner (D4 to D7). Here
 // `launch` is the one function that calls spawn. task.mjs also imports node:child_process: it starts a checked
 // task's checker for `teach check` (issue 79 D4), and stops its group with stopGroup.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
+import { isFitScratchPath } from './files.ts';
 import { HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
@@ -86,9 +87,11 @@ function scriptProblem(ws: string, name: unknown) {
   const { problem, root, path } = scriptLocation(name);
   if (problem !== undefined) return problem;
   if (!isInside(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
-  if (!isInside(join(ws, root), join(ws, path))) return `resolves outside ${root}`;
-  const st = lstatSync(join(ws, path), { throwIfNoEntry: false });
+  const target = join(ws, path);
+  if (!isInside(join(ws, root), target)) return `resolves outside ${root}`;
+  const st = lstatSync(target, { throwIfNoEntry: false });
   if (!st?.isFile()) return st?.isSymbolicLink() ? 'is a symlink' : 'is not a regular file';
+  if (isFitScratchPath(dirname(realpathSync.native(target)))) return 'resolves inside fit scratch';
   return null;
 }
 

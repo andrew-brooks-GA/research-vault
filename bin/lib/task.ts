@@ -15,7 +15,7 @@ import { errorCode, isRecord, isIntegerInRange, parseJson } from './unknowns.ts'
 import { EXIT_OK, EXIT_ERROR } from './exit-codes.ts';
 import { MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
-import { readRequirements, requirementShape } from './task-requirements.ts';
+import { readRequirements, requirementShape, TASK_SCRIPTS } from './task-requirements.ts';
 import type { Requirement } from './task-requirements.ts';
 
 const CERTIFICATION_MINUTES_MAX = 1440;
@@ -314,7 +314,7 @@ function taskProblem(ws: string, lessonNumber: string) {
   const { problems } = readRequirements(ws, lessonNumber);
   const [problem] = problems;
   if (problem !== undefined) return problem;
-  for (const name of ['setup.sh', 'check.sh', 'solution.sh']) {
+  for (const name of TASK_SCRIPTS) {
     const scriptFile = join(ws, 'evidence', lessonNumber, name);
     if (!statSync(scriptFile, { throwIfNoEntry: false })?.isFile()) return `evidence/${lessonNumber}/${name} is missing`;
     if (name !== 'solution.sh') try { accessSync(scriptFile, constants.X_OK); } catch { return `evidence/${lessonNumber}/${name} is not executable`; }

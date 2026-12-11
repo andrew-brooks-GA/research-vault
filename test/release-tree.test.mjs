@@ -53,7 +53,7 @@ test('the Claude hook commands resolve and start from the tracked copy', () => {
   // Read the copied registration so this checks that its actual commands resolve.
   const { hooks } = JSON.parse(readFileSync(join(release, 'hooks/hooks.json'), 'utf8'));
   const commands = Object.values(hooks).flat().flatMap((entry) => entry.hooks);
-  assert.equal(commands.length, 4);
+  assert.equal(commands.length, 7);
   for (const { command, args } of commands) {
     assert.equal(command, 'node');
     const resolved = args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', () => release));

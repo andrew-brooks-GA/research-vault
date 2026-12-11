@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
+import { acceptFixtureFit } from './fit-fixture.mjs';
 import { missingGates } from '../hooks/stop-gate.ts';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
@@ -536,7 +537,7 @@ test('CLI gate record rejects a bad verdict with exit 2 and no ledger', () => {
   const root = boundRepo(vault);
   const r = gateCli(root, vault, 'record', 'docs/reply.md', 'pass');
   assert.equal(r.code, 2);
-  assert.match(r.err, /^usage: research-vault gate evidence <draft> \[--extra ids\] \[--changed\] \[--json\] \[--packet <dir> --run <key>\] \| changed <draft> \| record <file> <PASS\|FAIL-as-sent\|MERIT> \[note\] \[--expect <hash>\] \| status <file> \[--check\] \| staged \[--check\]$/m);
+  assert.match(r.err, /^usage: research-vault gate evidence <draft> \[--extra ids\] \[--changed\] \[--json\] \[--packet <dir> --run <key>\] \| changed <draft> \| record <file> <PASS\|FAIL-as-sent\|MERIT> \[note\] \[--expect <hash>\] \| rubric <lesson page> \| fit <lesson page> \| status <file> \[--check\] \| staged \[--check\]$/m);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
   assert.equal(gateCli(root, vault, 'bogus').code, 2);
   assert.equal(gateCli(root, vault).code, 2);
@@ -1595,8 +1596,9 @@ const editRequirements = (req) => writeFileSync(req, readFileSync(req, 'utf8').r
 
 test('an edit to requirements.json reopens the step unit alone, and gate status --check exits 1', () => {
   const vault = fixtureVault();
-  const { root, req } = taskRepo(vault);
+  const { root, page, req } = taskRepo(vault);
   assert.equal(gateCli(root, vault, 'record', TASK_PAGE, 'PASS').code, 0);
+  acceptFixtureFit(root, page);
   assert.equal(gateCli(root, vault, 'status', TASK_PAGE, '--check').code, 0);
   editRequirements(req);
   assert.equal(gateCli(root, vault, 'changed', TASK_PAGE).out, 'changed units: step\n');

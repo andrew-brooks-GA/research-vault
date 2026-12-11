@@ -17,6 +17,9 @@ const entities = (text: string) => text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (ma
   const cp = entity.charAt(1).toLowerCase() === 'x' ? parseInt(entity.slice(HEX_ENTITY_PREFIX_LENGTH), HEX_RADIX) : parseInt(entity.slice(1), DECIMAL_RADIX);
   return cp > 0 && cp <= UNICODE_CODE_POINT_MAX ? String.fromCodePoint(cp) : match;
 });
+export { entities as decodeHtmlEntities };
+export const isHtmlTextBlock = (name: string): boolean => HTML_TEXT_BLOCK.test(name);
+const HTML_TEXT_BLOCK = new RegExp(`^(?:${BLOCK}|td|th)$`, 'i');
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
 const PRE_OPEN = /<pre\b/gi;
 const PRE_CLOSE = /<\/pre\s*>/gi;

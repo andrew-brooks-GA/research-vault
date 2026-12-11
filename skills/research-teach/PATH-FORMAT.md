@@ -20,7 +20,7 @@
 - `terms:` names the terms the lesson introduces, at most three, matching the lesson's `data-introduces`.
 - `tool:` names the one tool the lesson teaches, matching the lesson's `data-teaches`.
 - `after:` lists prerequisite line numbers, or `floor`. Numbers name earlier lines only; a line with no `after:` is ready from the start, as `floor` is. `teach lint` reports `PATH_AFTER_FORWARD` for a value naming a later, missing or own line and `PATH_AFTER_CYCLE` for a loop. `teach path edges` proposes an `after:` value when a built lesson's prose uses a term, or its commands run a tool, that an earlier line introduces or teaches and this line's `after:` does not reach, and when an untaken line's title names one; it skips `Project:` lines, which use every term they integrate; it writes nothing.
-- `lesson:` is added when the lesson is built, with the lesson id. `teach lint` checks the built lesson against its line.
+- Add `lesson:` with the lesson id while drafting. `teach lint` checks the lesson against its line. The line becomes built when the assigned lesson exists in `lessons/`.
 
 ## Rules
 

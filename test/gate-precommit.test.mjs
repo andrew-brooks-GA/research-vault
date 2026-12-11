@@ -5,6 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { run as gate } from '../bin/commands/gate.ts';
 import { recordVerdict } from '../bin/lib/gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 
@@ -58,6 +59,27 @@ test('gate staged --check accepts staged bytes covered by the run reviewer', { t
   const reply = cli('--check');
   assert.ifError(reply.error);
   assert.deepEqual([reply.status, reply.stdout, reply.stderr], [0, 'draft.md: PASS\n', '']);
+});
+
+test('gate staged checks configured files under .teach-fit outside a teaching workspace', async (t) => {
+  const { root, git } = repo(t);
+  const file = 'docs/.teach-fit/note.md';
+  mkdirSync(join(root, 'research'));
+  mkdirSync(join(root, dirname(file)), { recursive: true });
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: [file] } }));
+  writeFileSync(join(root, file), 'Unreviewed.\n');
+  git('add', file);
+  const index = git('ls-files', '-s', '-z');
+  let out = '', err = '', pending;
+  const writeOut = process.stdout.write, writeErr = process.stderr.write;
+  process.stdout.write = (chunk) => { out += chunk; return true; };
+  process.stderr.write = (chunk) => { err += chunk; return true; };
+  try { pending = gate({ _: ['gate', 'staged'], check: true, cwd: root }); }
+  finally { process.stdout.write = writeOut; process.stderr.write = writeErr; }
+  const status = await pending;
+  assert.equal(git('ls-files', '-s', '-z'), index);
+  assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+  assert.deepEqual([status, out, err], [1, `${file}: none\n`, '']);
 });
 
 test('gate staged refuses an unreviewed filename that could print a forged PASS line', { skip: process.platform === 'win32' ? 'requires a filename with a line feed and a colon' : false }, (t) => {

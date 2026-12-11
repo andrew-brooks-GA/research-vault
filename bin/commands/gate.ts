@@ -8,6 +8,8 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { VERDICTS, draftState, recordVerdict, gateStatus, evidenceFor, renderEvidence, renderChangedUnits, changedUnits, codeLang, ledgerRoot, stagedGates, missingEvidence } from '../lib/gate.ts';
+import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
+import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
 import { readVersions } from '../lib/codelinks.ts';
 import { buildPacket } from '../lib/packet.ts';
 import { screenName, screenText } from '../lib/screen.ts';
@@ -30,14 +32,14 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'miss
   const why = [gateState.reviewerChanged && 'reviewer changed', gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`, ...(gateState.differs ?? []).map((differingPath: string) => `${screenName(differingPath)}: staged and working copies differ`)].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | status <file> [--check] | staged [--check]`;
+const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]`;
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const [, sub, file, verdict, note] = args._;
   const usage = (): number => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
-  if (!sub || !['evidence', 'changed', 'record', 'status', 'staged'].includes(sub)) return usage();
+  if (!sub || !['evidence', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(sub)) return usage();
 
   // The pre-commit form: every staged gated file and the verdict for its staged content; --check exits 1 while one has none.
   // A git failure throws (exit 2): a state that could not be inspected is never reported as none.
@@ -64,7 +66,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const expect = sub === 'record' ? textFlag(args, 'expect') : undefined;
   // --expect (or --expect=<hash>) is refused unless it is a SHA-256 in hex.
   if (sub === 'record' && (!VERDICTS.includes(verdict) || ('expect' in args && !/^[0-9a-f]{64}$/i.test(expect ?? '')))) return usage();
+  if ((sub === 'rubric' || sub === 'fit') && verdict !== undefined) return usage();
   const abs = resolve(cwd, file);
+  if (sub === 'rubric' && FIT_PATH_LINE_BREAK_RE.test(abs)) {
+    process.stderr.write('gate rubric: the lesson page path contains a line break and cannot be used in a reader prompt\n');
+    return EXIT_FAIL;
+  }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: dirname(abs) });
   // A vault entry outside any bound repo (e.g. a synthesis in an OS-default vault) is
   // gated with the vault directory as the ledger root.
@@ -72,6 +79,30 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (!repoRoot) {
     process.stderr.write(`gate: ${screenName(file)} is not inside a repo bound with .research-vault.json\n`);
     return EXIT_ERROR;
+  }
+
+  if (sub === 'rubric' || sub === 'fit') {
+    try {
+      const subject = fitSubject(abs);
+      if (!subject) {
+        process.stderr.write(`gate ${sub}: ${screenName(file)} is not a lesson page with a path line\n`);
+        return EXIT_FAIL;
+      }
+      const result = sub === 'rubric' ? prepareRubric(repoRoot, subject) : recordFit(repoRoot, subject, now);
+      if ('refusal' in result) {
+        process.stderr.write(result.refusal.join('\n') + '\n');
+        return EXIT_FAIL;
+      }
+      process.stdout.write(result.lines.join('\n') + '\n');
+      if ('cleanupWarning' in result && result.cleanupWarning) process.stderr.write(result.cleanupWarning + '\n');
+      return 'verdict' in result && result.verdict === 'MISFIT' ? EXIT_FAIL : EXIT_OK;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : undefined;
+      // Named references contain only ASCII letters, digits, ampersands and semicolons.
+      const diagnostic = errorCode(err) === FIT_UNSUPPORTED_REFERENCE ? message : screenText(message, ERROR_DISPLAY_MAX);
+      process.stderr.write(`gate ${sub}: ${diagnostic}\n`);
+      return EXIT_FAIL;
+    }
   }
 
   if (sub === 'evidence') {
@@ -131,5 +162,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const status = gateStatus(repoRoot, abs);
   const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
   process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
-  return args.check && !statusWithMissing.verdict ? EXIT_FAIL : EXIT_OK;
+  const subject = fitSubject(abs);
+  const fit = subject && fitStatus(repoRoot, subject);
+  if (fit) process.stdout.write(`fit: ${fit.verdict ? `${fit.verdict} @ ${fit.hash.slice(0, FIT_HASH_DISPLAY_DIGITS)}` : 'none for the current content'}\n`);
+  return args.check && (!statusWithMissing.verdict || (fit && fit.verdict !== 'FITS')) ? EXIT_FAIL : EXIT_OK;
 }

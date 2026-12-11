@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
+import { runFitFixtureNode } from './fit-fixture.mjs';
 import { workspaceBrief } from '../hooks/session-start.ts';
 import { footnoteCitations, progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
 import { progressHtml, progressText } from '../bin/lib/teach-pages.ts';
@@ -16,7 +17,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -269,7 +270,8 @@ for (const [verb, args] of [
 }
 
 test('teach next screens each PATH field and strips hidden characters from the title', (t) => {
-  const ws = screenWorkspace(t);
+  const ws = screenWorkspace(t, 'lessons');
+  writeFileSync(join(ws, 'lessons', '0001\u0085one.html'), '<title>One</title>');
   writeFileSync(join(ws, 'PATH.md'), '1. Cover\u202e\u200b fx\u0085fringe: complete | terms: t\tv, u\u0085v | tool: f\tx | after: f\u0085loor | lesson: 0001\u0085one\n');
   const r = screenCli(ws, ['next']);
   assert.equal(r.status, 0, r.stderr);
@@ -365,6 +367,7 @@ test('teach path candidates screens topics from the binding and uncovered missio
 test('teach path edges screens the built prefixes and each value in a proposal', (t) => {
   const ws = screenWorkspace(t, 'lessons');
   writeFileSync(join(ws, 'PATH.md'), '1. One | terms: fx\u0085ctl | lesson: a\u0085b-one\n2. Two | lesson: c\u0085d-two\n');
+  writeFileSync(join(ws, 'lessons', 'a\u0085b-one.html'), '<title>One</title>');
   writeFileSync(join(ws, 'lessons', 'c\u0085d-two.html'), '<section data-block="model"><p>Run fx\u0085ctl.</p></section>');
   const r = screenCli(ws, ['path', 'edges']);
   assert.equal(r.status, 0, r.stderr);
@@ -407,6 +410,17 @@ test('CLI teach lint on the good lesson exits 0 with lint: clean', () => {
   assert.equal(r.stderr, '');
   assert.equal(r.stdout, 'lint: clean\n');
   assert.equal(r.status, 0);
+});
+
+test('teach lint stays clean with workspace fit scratch present', (t) => {
+  const folder = join('.teach-fit', 'ab'.repeat(32));
+  const ws = screenWorkspace(t, folder);
+  const rubric = join(ws, folder, 'rubric.md');
+  const body = 'Interview answer with an example token ghp_' + 'x'.repeat(36) + '\n';
+  writeFileSync(rubric, body);
+  const result = runFitFixtureNode([BIN, 'teach', 'lint', '--vault', VAULT], { cwd: ws });
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'lint: clean\n', '']);
+  assert.equal(readFileSync(rubric, 'utf8'), body);
 });
 
 test('CLI teach lint on the workspace exits 1 and prints the bad codes in the vault format', () => {

@@ -1,28 +1,30 @@
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
 import type { buildManifest } from './manifest.ts';
 import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { mayBeInside } from './containment.ts';
+import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
-import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { MIB } from './units.ts';
-import { validateEntry, missionPrefs, isReadingCourse } from './teach.ts';
+import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
-import { readRequirements } from './task-requirements.ts';
+import { buildRubric, decideCodeLines, rubricEvidence } from './rubric.ts';
+import { readRequirements, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 
-export { lessonClass, readPath, CONNECT_LEAD, imageTarget };
+export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
 
 export type Finding = { code: string; file: string; message: string; warning: boolean };
 
@@ -93,7 +95,6 @@ const FIGURE_LABEL_ADVANCE_RATIO = 0.5;
 const CENTERED_LABEL_DIVISOR = 2;
 const FIGURE_BOX_LABEL_INSET = 4;
 const FINDING_EXCERPT_MAX_CHARS = 60;
-const CHECKED_TASK_SCRIPT_COUNT = 3;
 const PROJECT_PREREQUISITES_MIN = 2;
 const CANDIDATE_LINK_DEPTH = 2;
 const TOOL_TERM_RANK = 2;
@@ -147,7 +148,7 @@ export function parseLesson(html: string): ParsedLesson {
 // GitHub-style heading slug: lowercase, punctuation other than hyphens dropped, spaces to hyphens.
 const slug = (heading: string) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-');
 
-function linkResolves(ws: string, fromDir: string, href: string) {
+function linkResolves(ws: string, fromDir: string, href: string, currentPage: string) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href === '') return true;
   const [url] = href.split('?');
   if (url === undefined) throw new Error('linkResolves: expected the URL before the query');
@@ -163,7 +164,7 @@ function linkResolves(ws: string, fromDir: string, href: string) {
   }
   const parent = dirname(target);
   if (parent !== join(ws, 'lessons') && parent !== join(ws, 'reference')) return true; // not checked
-  return existsSync(target);
+  return target === currentPage || existsSync(target);
 }
 
 function hasQuizOptions(item: unknown): item is Record<string, unknown> & { options: unknown[] } {
@@ -222,7 +223,6 @@ function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddF
 }
 
 // --- Floor and path (spec 12, "one new tool or term set per lesson") ---
-export const KNOWN_TOOLS_HEADING: RegExp = /^#{1,6}\s+known tools\b/i;
 export const MAX_INTRODUCES: number = 3;
 
 // Bullets under a heading (any level) whose text matches `headingRe`, lower-cased.
@@ -300,22 +300,6 @@ function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false) {
 const termRe = (term: string, flags: string = 'iu') => new RegExp(`(^|[^\\p{L}\\p{N}_-])${escapeRegExp(term)}(?![\\p{L}\\p{N}_-])`, flags);
 
 const unescapeHtml = (escaped: string) => escaped.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-
-// Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
-// null when the section is absent, so the caller can tell "no tools" from "no section".
-export function missionKnownTools(workspaceDir: string): Set<string> | null {
-  const missionFile = join(workspaceDir, 'MISSION.md');
-  if (!existsSync(missionFile)) return null;
-  let found = false;
-  let inSection = false;
-  const out = new Set<string>();
-  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
-    if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
-    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
-    if (match) out.add(captured(match[1], 'missionKnownTools').toLowerCase());
-  }
-  return found ? out : null;
-}
 
 const teachesList = (html: string) => (lessonBodyAttr(html, 'data-teaches') ?? '').split(',').map((tool: string) => tool.trim().toLowerCase()).filter(Boolean);
 
@@ -550,6 +534,7 @@ function lintLab(ws: string, lab: LabConfig): Finding[] {
     if (!existsSync(join(ws, dir))) continue;
     for (const rel of readdirSync(join(ws, dir), { recursive: true, encoding: 'utf8' }).filter((relPath: string) => relPath.endsWith('.sh') && statSync(join(ws, dir, relPath), { throwIfNoEntry: false })?.isFile()).sort()) {
       const file = `${dir}/${rel.split(/[\\/]/).join('/')}`;
+      if (isFitScratchPath(dirname(realpathSync.native(join(ws, file))))) continue;
       const lines = readFileSync(join(ws, file), 'utf8').split(/\r?\n/).map((rawLine: string, i: number): [number, string] => [i + 1, rawLine]).filter(([, numberedLine]: [number, string]) => numberedLine.trim() && !numberedLine.trim().startsWith('#'));
       if (lines.some(([, scriptLine]: [number, string]) => !/^\s*echo\b/.test(scriptLine) && lab.uses.some((use: string) => scriptLine.includes(use)))) continue;
       const hit = lines.flatMap(([lineNumber, bypassLine]: [number, string]) => lab.bypass.filter((marker: string) => blankQuotes(bypassLine).includes(marker)).map((marker: string): [number, string] => [lineNumber, marker]))[0];
@@ -626,6 +611,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file, message, warning: code.startsWith('WARN_') });
   const raw = readFileSync(filePath, 'utf8');
+  const page = publishedPagePath(filePath);
   const { blocks, quiz, cites, links } = parseLesson(raw);
   const spans = blockSpans(raw);
   const occurrences = new Map<string, number>();
@@ -704,11 +690,11 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       }
     }
   }
-  imageFindings(raw, blocks, ws, dirname(filePath), add);
-  castFindings(raw, ws, dirname(filePath), add, ctx.replayScan);
+  imageFindings(raw, blocks, ws, dirname(page), add);
+  castFindings(raw, ws, dirname(page), add, ctx.replayScan);
   pairFindings(raw, add);
   for (const href of new Set(links)) {
-    if (!linkResolves(ws, dirname(filePath), href)) add('LESSON_LINK_DANGLING', `href ${href} does not resolve`);
+    if (!linkResolves(ws, dirname(page), href, page)) add('LESSON_LINK_DANGLING', `href ${href} does not resolve`);
   }
 
   if (cls !== 'reference' && blocks.has('quiz')) quizFindings(quiz, cls, ws, add);
@@ -730,15 +716,20 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     for (const introducedTerm of introduces) if (!dfns.includes(introducedTerm)) add('LESSON_DFN_MISSING', `data-introduces names ${introducedTerm} but no <dfn>${introducedTerm}</dfn> defines it`);
     const floor = missionFloor(ws);
     if (floor.newTerms !== null || floor.knownTerms !== null) {
-      const allowed = new Set([...(floor.knownTerms ?? []), ...introducedTerms(ws, id)]);
+      const allowed = new Set([...(floor.knownTerms ?? []), ...introducedTerms(ws, id), ...introduces]);
       const prose = proseOf(blocks, quiz);
       for (const trackedTerm of trackedTerms(ws)) {
         if (!allowed.has(trackedTerm) && termRe(trackedTerm).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${trackedTerm}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms`);
       }
     }
-    const path = readPath(ws);
-    const line = path?.find((pathLine: PathLine) => pathLine.lesson === id);
+    const line = lessonPathLine(ws, id);
+    if (!line && lessonPage(filePath)?.draft) add('LESSON_PATH_UNASSIGNED', DRAFT_PATH_UNASSIGNED);
     if (line) {
+      const evidence = rubricEvidence(ws, id);
+      const rubric = buildRubric(ws, line, evidence);
+      for (const { id: rubricId, met } of decideCodeLines(rubric, raw, evidence)) {
+        if (!met) add('LESSON_RUBRIC_UNMET', `${rubricId} [${rubric.find(({ id: lineId }) => lineId === rubricId)?.from ?? ''}]`);
+      }
       const same = (firstTerms: readonly string[], secondTerms: readonly string[]) => firstTerms.length === secondTerms.length && firstTerms.every((term: string) => secondTerms.includes(term));
       if (!same(line.terms, introduces) || (line.tool ?? null) !== (teaches[0] ?? null)) add('LESSON_PATH_MISMATCH', `PATH.md line ${line.n} says terms: ${line.terms.join(', ') || 'none'}; tool: ${line.tool ?? 'none'}, the lesson declares data-introduces ${introduces.join(', ') || 'none'}; data-teaches ${teaches.join(', ') || 'none'}`);
     }
@@ -747,7 +738,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const known = missionKnownTools(ws);
       if (known === null) add('WARN_MISSION_KNOWN_TOOLS_MISSING', 'MISSION.md has no "Known tools" section, so LESSON_TOOL_NOT_INTRODUCED cannot run');
       else {
-        const taught = taughtTools(ws, lessonIdOf(basename(filePath)));
+        const taught = new Set([...taughtTools(ws, id), ...teaches]);
         for (const [tool, block] of used) {
           if (!known.has(tool) && !taught.has(tool)) add('LESSON_TOOL_NOT_INTRODUCED', `${block} runs ${tool}, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)`);
         }
@@ -771,12 +762,11 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (shape === 'project') {
     const lessonNumber = lessonNumberOf(basename(filePath));
     const evidenceFile = (fileName: string) => join(ws, 'evidence', lessonNumber, fileName);
-    const scripts = ['setup.sh', 'check.sh', 'solution.sh'].filter((scriptName: string) => !existsSync(evidenceFile(scriptName)));
-    const hasFile = existsSync(evidenceFile('requirements.json'));
+    const missing = missingTaskFiles((name) => existsSync(evidenceFile(name)));
+    const hasFile = !missing.includes(TASK_REQUIREMENTS_FILE);
     const lines = preLines(blocks.get('step')?.html ?? '').filter((stepLine: string) => stepLine && !stepLine.startsWith('#'));
-    if (scripts.length < CHECKED_TASK_SCRIPT_COUNT || hasFile || lines.some((stepLine: string) => stepLine.startsWith('./check '))) {
-      for (const missingScript of scripts) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${missingScript} is missing`);
-      if (!hasFile) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/requirements.json is missing`);
+    if (missing.length < TASK_EVIDENCE_FILES.length || lines.some((stepLine: string) => stepLine.startsWith('./check '))) {
+      for (const name of missing) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${name} is missing`);
       if (!lines.some((stepLine: string) => Number(/^\.\/check (\d{1,4})$/.exec(stepLine)?.[1]) === Number(lessonNumber))) add('LESSON_TASK_INCOMPLETE', `step has no line ./check ${Number(lessonNumber)}`);
       if (!order.some((cite: string) => ctx.entries.find((entry: LintContext['entries'][number]) => entry.id === cite)?.type === 'experiment')) add('LESSON_TASK_INCOMPLETE', 'sources cites no experiment');
       if (hasFile) {
@@ -790,7 +780,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
           const { id, text, read } = requirement;
           if (typeof id !== 'string' || typeof text !== 'string' || typeof read !== 'string') throw new Error('lintLesson: expected requirement id, text and read');
           if (!step.includes(text.replace(/\s+/g, ' '))) add('LESSON_TASK_INCOMPLETE', `step does not hold the text of requirement ${id}`);
-          const named = !read.includes('/') && ['lessons', 'reference'].some((folder: string) => statSync(join(ws, folder, read), { throwIfNoEntry: false })?.isFile());
+          const named = !read.includes('/') && (['lessons', 'reference'].some((folder: string) => statSync(join(ws, folder, read), { throwIfNoEntry: false })?.isFile()) || read === basename(page));
           if (!named && !ctx.entries.some((entry: LintContext['entries'][number]) => entry.id === read)) onFile(`requirement ${id}: read ${read} names no file of lessons/ or reference/ and no vault entry`);
         }
       }
@@ -852,21 +842,22 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
   return findings;
 }
 
-// Spec 17 D1, over readPath's output and nothing else. `fringe`: every untaken line whose after: values
+// Spec 17 D1, over PATH.md and its published lessons. `fringe`: every untaken line whose after: values
 // are all `floor` or a taken line's number, file order (the first is the default). `inner`: every taken
 // line whose lesson is not a review and that no other such line names in after:, most recently built first.
 // Spec 22 D3: a `Project:` line counts as a review here, so a built project keeps the lines it names inner.
 const isReview = (line: Pick<PathLine, 'lesson'>) => /^\d{4}-review-/.test(line.lesson ?? '');
-export function pathFringe(lines: readonly PathLine[]): { fringe: PathLine[]; inner: PathLine[] } {
-  const taken = new Set(lines.filter((pathLine: PathLine) => pathLine.lesson).map((pathLine: PathLine) => String(pathLine.n)));
-  const fringe = lines.filter((pathLine: PathLine) => !pathLine.lesson && pathLine.after.every((prerequisite: string) => prerequisite === 'floor' || taken.has(prerequisite)));
-  const items = lines.filter((pathLine: PathLine) => pathLine.lesson && !isReview(pathLine) && !isProject(pathLine));
+export function pathFringe(workspace: string, lines: readonly PathLine[]): { fringe: PathLine[]; inner: PathLine[]; complete: boolean } {
+  const built = new Set(lines.filter((line) => builtLessonPath(workspace, line) !== null));
+  const taken = new Set([...built].map(({ n }) => String(n)));
+  const fringe = lines.filter((line) => !built.has(line) && line.after.every((prerequisite) => prerequisite === 'floor' || taken.has(prerequisite)));
+  const items = [...built].filter((line) => !isReview(line) && !isProject(line));
   const needed = new Set(items.flatMap((pathLine: PathLine) => pathLine.after));
   const inner = items.filter((pathLine: PathLine) => !needed.has(String(pathLine.n))).sort((left: PathLine, right: PathLine) => {
     if (left.lesson === null || right.lesson === null) throw new Error('pathFringe: expected built lessons');
     return left.lesson < right.lesson ? 1 : -1;
   });
-  return { fringe, inner };
+  return { fringe, inner, complete: built.size === lines.length };
 }
 
 // Spec 17 D2. PATH_AFTER_FORWARD per after: value naming a missing, later or own line (a prerequisite has a
@@ -1084,8 +1075,10 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
 const PROSE_BLOCKS = ['mission', 'model', 'fact', 'example', 'note'];
 export function proseMetrics(workspaceDir: string): ProseMetric[] {
   const rows = [];
-  for (const dir of ['lessons', 'reference']) {
-    for (const file of listDir(join(workspaceDir, dir), '.html')) {
+  for (const dir of [LESSONS_DIR, 'reference', DRAFTS_DIR]) {
+    const folder = join(workspaceDir, dir);
+    const files = dir === DRAFTS_DIR ? listedPages(workspaceDir, folder, (name) => lessonPage(join(folder, name)) !== null) : listDir(folder, '.html');
+    for (const file of files) {
       const { blocks } = parseLesson(readFileSync(join(workspaceDir, dir, file), 'utf8'));
       for (const block of PROSE_BLOCKS) {
         const section = blocks.get(block);
@@ -1161,7 +1154,7 @@ function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
 }
 
 export const COURSE_SECRET_PLACES = {
-  dirs: [...STATIC_DIRS, 'labs', 'evidence', 'attempts', 'learning-records'],
+  dirs: [...STATIC_DIRS, DRAFTS_DIR, 'labs', 'evidence', 'attempts', 'learning-records'],
   files: ['MISSION.md', 'GLOSSARY.md', 'NOTES.md', 'GATE-LOG.md', 'PATH.md', 'README.md'],
 };
 const COURSE_SECRET_MAX_MIB = 8;
@@ -1232,6 +1225,15 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   const replayScan: ReplayScan = { files, examples: courseSecretExamples(readablePages), paths: new Set() };
   const manifest = readLabManifest(workspaceDir);
   const workspaceContext = { ...ctx, workspaceDir, brand, manifest, replayScan };
+  const draftDir = join(workspaceDir, DRAFTS_DIR);
+  const drafts = listedPages(workspaceDir, draftDir, (file) => lessonPage(join(draftDir, file)) !== null);
+  for (const draft of drafts) {
+    const file = join(draftDir, draft);
+    if (lstatSync(publishedPagePath(file), { throwIfNoEntry: false })) {
+      findings.push({ code: 'LESSON_DRAFT_DUPLICATE', file: `${DRAFTS_DIR}/${draft}`, message: `the same lesson exists in ${LESSONS_DIR}/`, warning: false });
+    }
+    findings.push(...lintLesson(file, workspaceContext));
+  }
   for (const folder of ['lessons', 'reference']) {
     for (const file of listDir(join(workspaceDir, folder), '.html')) findings.push(...lintLesson(join(workspaceDir, folder, file), workspaceContext));
   }
@@ -1270,7 +1272,7 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     findings.push(...lintPath(path));
     const newTerms = missionFloor(workspaceDir).newTerms;
     if (newTerms !== null) findings.push(...lintPathTerms(path, newTerms));
-  } else if (listDir(join(workspaceDir, 'lessons'), '.html').length) {
+  } else if (drafts.length || listDir(join(workspaceDir, 'lessons'), '.html').length) {
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
   return findings.map((finding) => ({ ...finding, file: secretSafe(finding.file, values), message: secretSafe(finding.message, values) }))

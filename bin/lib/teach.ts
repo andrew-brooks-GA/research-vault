@@ -10,7 +10,7 @@ import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
-import { LESSON_ID_RE, RECORD_ID_RE, extractCites, lessonItems, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
@@ -128,13 +128,22 @@ const order = (schema: TeachSchema, type: string) => {
 };
 const mdFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((filename) => filename.endsWith('.md')).sort() : []);
 
+function pageNames(ws: string, dir: string): string[] {
+  return isInsideWorkspaceFolder(ws, dir) && statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir).sort() : [];
+}
+
 export function listedPages(ws: string, dir: string, nameMatches: (name: string) => boolean) {
-  if (!isInsideWorkspaceFolder(ws, dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return readdirSync(dir).sort().filter((filename) => {
+  return pageNames(ws, dir).filter((filename) => {
     if (!nameMatches(filename)) return false;
     const file = join(dir, filename);
     return isInside(dir, file) && statSync(file, { throwIfNoEntry: false })?.isFile();
   });
+}
+
+export function listedLessons(ws: string): string[] {
+  const dir = join(ws, LESSONS_DIR);
+  return pageNames(ws, dir).filter((filename) => filename.endsWith(HTML_EXT) &&
+    LESSON_ID_RE.test(lessonIdOf(filename)) && builtLessonPath(ws, { lesson: lessonIdOf(filename) }) !== null);
 }
 
 export function lessonFile(ws: string, id: string) {
@@ -457,7 +466,7 @@ export function fixRecordFrontmatters(workspaceDir: string, files: readonly stri
   return fixes.length;
 }
 
-function* missionBullets(workspaceDir: string, heading: RegExp): Generator<{ text: string; lineNumber: number }> {
+export function* missionBullets(workspaceDir: string, heading: RegExp): Generator<{ text: string; lineNumber: number }> {
   const missionFile = join(workspaceDir, 'MISSION.md');
   if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return;
   let inSection = false;
@@ -468,22 +477,42 @@ function* missionBullets(workspaceDir: string, heading: RegExp): Generator<{ tex
   }
 }
 
-function missionCriteria(workspaceDir: string) {
+export function missionCriteria(workspaceDir: string) {
   return Array.from(missionBullets(workspaceDir, /^#{1,6}\s+success looks like\b/i), ({ text }) => text);
 }
 
-const CONSTRAINTS_HEADING = /^#{1,6}\s+constraints\b/i;
+export const CONSTRAINTS_HEADING = /^#{1,6}\s+constraints\b/i;
 
 function valueAfterLabel(text: string, label: string): string | undefined {
   return text.startsWith(label) ? text.slice(label.length).trim() : undefined;
 }
 
-export function isReadingCourse(workspaceDir: string): boolean {
+type CourseKind = 'tasks' | 'quizzes' | 'reading' | null;
+const COURSE_KINDS = new Map<string, CourseKind>([
+  ['tasks first', 'tasks'], ['do it unaided', 'tasks'], ['quizzes', 'quizzes'],
+  ['explain it with a diagram', 'quizzes'], ['apply it to a case', 'quizzes'], ['reading', 'reading'],
+]);
+
+export function courseKind(workspaceDir: string): CourseKind;
+export function courseKind(workspaceDir: string, withAnswer: true): { kind: CourseKind; answer: string };
+export function courseKind(workspaceDir: string, withAnswer = false) {
+  let kind: CourseKind = null;
+  let answer = '';
   for (const { text } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
     const value = valueAfterLabel(text, 'Depth:');
-    if (value !== undefined) return value === 'reading';
+    if (value === undefined) continue;
+    kind = COURSE_KINDS.get(value) ?? null;
+    answer = text;
+    break;
   }
-  return false;
+  return withAnswer ? { kind, answer } : kind;
+}
+
+export const isReadingCourse = (workspaceDir: string): boolean => courseKind(workspaceDir) === 'reading';
+
+export function missionBulletKey(text: string): string {
+  const colon = text.indexOf(':');
+  return (colon === -1 ? text : text.slice(0, colon)).trim().toLowerCase();
 }
 
 // Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
@@ -502,8 +531,7 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
   const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
   const invalid: string[] = [];
   for (const { text, lineNumber } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
-    const colon = text.indexOf(':');
-    const key = (colon === -1 ? text : text.slice(0, colon)).trim().toLowerCase();
+    const key = missionBulletKey(text);
     const pref = PREFS.find(([name]) => key === name);
     if (!pref) continue;
     const [name, label, read, forms] = pref;
@@ -522,6 +550,24 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
     unset: PREFS.map(([name]) => name).filter((name) => !(name in got)),
     invalid,
   };
+}
+
+export const KNOWN_TOOLS_HEADING: RegExp = /^#{1,6}\s+known tools\b/i;
+
+// Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
+// null when the section is absent, so the caller can tell "no tools" from "no section".
+export function missionKnownTools(workspaceDir: string): Set<string> | null {
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  if (!existsSync(missionFile)) return null;
+  let found = false;
+  let inSection = false;
+  const out = new Set<string>();
+  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
+    if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
+    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
+    if (match) out.add((match[1] ?? '').toLowerCase());
+  }
+  return found ? out : null;
 }
 
 function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
@@ -592,7 +638,7 @@ export function certificationRuns(attempts: readonly Frontmatter[]): Certificati
 
 export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   const lessonsDir = join(workspaceDir, 'lessons');
-  const lessons = listedPages(workspaceDir, lessonsDir, (lessonFilename) => lessonFilename.endsWith(HTML_EXT) && LESSON_ID_RE.test(lessonIdOf(lessonFilename)))
+  const lessons = listedLessons(workspaceDir)
     .map((lessonFilename): IndexedLesson => {
       const id = lessonIdOf(lessonFilename);
       const html = readFileSync(join(lessonsDir, lessonFilename), 'utf8');

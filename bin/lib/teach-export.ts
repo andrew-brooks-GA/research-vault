@@ -8,8 +8,9 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
-import { LESSON_ID_RE, extractCites, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
+import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, checkPinnedScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
@@ -59,7 +60,7 @@ export function exportPage(html: string, path: string, { key, index, brand = nul
     const classicTag = tag.replace(/\s+type\s*=\s*(["'])module\1/i, '');
     return /\sdefer\b/i.test(classicTag) ? classicTag : classicTag.replace(/^<script\b/i, '<script defer');
   });
-  if (/<script[^>]*quiz\.js/i.test(out)) out = out.replace(/<body\b[^>]*>/i, (bodyTag) => bodyTag + navHtml(index, id));
+  if (loadsQuizScript(html)) out = out.replace(/<body\b[^>]*>/i, (bodyTag) => bodyTag + navHtml(index, id));
   out = out.replace(/<body\b([^>]*)>/i, (_: string, attrs: string) =>
     `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
   if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
@@ -218,12 +219,18 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
   const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
+  const misfit = new Set<string>();
   for (const filePath of found) {
     // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
     if (['assets/quiz.js', 'assets/reading.html'].includes(filePath.toLowerCase())) continue;
     if (!/\.html?$/i.test(filePath)) raw.push(filePath);
     else if (!gated.has(join(ws, filePath))) notGated.push(filePath);
-    else (hasVerdict(join(ws, filePath), vaultPath, ws) ? pages : ungated).push(filePath);
+    else {
+      const page = join(ws, filePath);
+      if (!hasVerdict(page, vaultPath, ws)) ungated.push(filePath);
+      else if (fitSubject(page) && !lessonFits(page, vaultPath)) { ungated.push(filePath); misfit.add(filePath); }
+      else pages.push(filePath);
+    }
   }
   let readme = readmeText(ws);
   if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
@@ -344,9 +351,9 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const scriptLines = [...scriptRefusals].map(([path, problem]) => `lab-script ${nameOf(path)}: ${safe(problem)}; run teach lint`);
   const labLines = invalidManifest ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [...pinRefusals, ...scriptLines];
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
   const error = !skipUngated && ungated.length
-    ? `teach export: ${ungated.length} page(s) have no PASS or MERIT for their current content; nothing written (--skip-ungated leaves them out)` : null;
+    ? `teach export: ${ungated.length} page(s) have ${misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
   if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);

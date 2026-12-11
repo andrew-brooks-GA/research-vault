@@ -7,7 +7,7 @@ import { acknowledgeBinding } from '../bin/lib/trust.ts';
 import { testEnv, put } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, sep, win32 } from 'node:path';
-import { defaultVaultPath, configPath, OUTSIDE_PROJECT_VAULT, resolveVault } from '../bin/lib/resolve.ts';
+import { defaultVaultPath, configPath, fitStorePath, OUTSIDE_PROJECT_VAULT, resolveVault } from '../bin/lib/resolve.ts';
 
 test('linux default uses XDG_DATA_HOME then ~/.local/share', () => {
   assert.equal(defaultVaultPath({ platform: 'linux', home: '/home/u', env: { XDG_DATA_HOME: '/x' } }), '/x/research-vault');
@@ -16,6 +16,20 @@ test('linux default uses XDG_DATA_HOME then ~/.local/share', () => {
 test('mac and windows defaults', () => {
   assert.equal(defaultVaultPath({ platform: 'darwin', home: '/Users/u', env: {} }), '/Users/u/Library/Application Support/research-vault');
   assert.equal(defaultVaultPath({ platform: 'win32', home: 'C:\\Users\\u', env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' } }), 'C:\\Users\\u\\AppData\\Local\\research-vault');
+});
+test('the fit store defaults outside the vault on Linux, macOS and Windows', () => {
+  for (const [platform, home, env, paths, expected] of [
+    ['linux', '/home/u', {}, posix, '/home/u/.local/state/research-vault/fit'],
+    ['darwin', '/Users/u', {}, posix, '/Users/u/Library/Application Support/research-vault-state/fit'],
+    ['win32', 'C:\\Users\\u', { LOCALAPPDATA: 'C:\\Local' }, win32, 'C:\\Local\\research-vault-state\\fit'],
+  ]) {
+    const ctx = { platform, home, env };
+    const store = fitStorePath(ctx);
+    const vault = defaultVaultPath(ctx);
+    assert.notEqual(store, vault, platform);
+    assert.ok(paths.relative(vault, store).startsWith(`..${paths.sep}`), `${platform}: ${store} must be outside ${vault}`);
+    assert.equal(store, expected);
+  }
 });
 test('resolution order: flag > project > env > config > default', (t) => {
   const base = { platform: 'linux', home: '/home/u', readConfig: () => null, readProjectConfig: () => null };

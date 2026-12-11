@@ -4,7 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { HTTP } from './http-status.ts';
-import { extractCites } from './lesson-format.ts';
+import { extractCites, loadsQuizScript } from './lesson-format.ts';
 import { lessonLab, manifestLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
@@ -44,7 +44,7 @@ export function navHtml(index: NavIndex | null = null, id: string | null = null)
 }
 
 // The server-inserted bar: after <body> on an HTML page that does not load quiz.js.
-export const withNav = (html: string): string => (/<script[^>]*quiz\.js/i.test(html) ? html : html.replace(/<body\b[^>]*>/i, (bodyTag: string) => bodyTag + navHtml()));
+export const withNav = (html: string): string => (loadsQuizScript(html) ? html : html.replace(/<body\b[^>]*>/i, (bodyTag: string) => bodyTag + navHtml()));
 
 export const STATIC_DIRS: string[] = ['lessons', 'reference', 'assets', 'brand'];
 export const CONTENT_TYPES: Record<string, string> = {

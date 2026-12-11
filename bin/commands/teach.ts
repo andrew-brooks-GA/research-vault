@@ -1,7 +1,7 @@
 // research-teach workspace verbs: record, attempt, lint and next (spec 12 "Workspace store").
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { join, dirname, resolve } from 'node:path';
+import { basename, join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OUTSIDE_PROJECT_VAULT, resolveVault } from '../lib/resolve.ts';
 import { buildManifest } from '../lib/manifest.ts';
@@ -10,16 +10,17 @@ import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
-import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, taskSummary, previousTaskAttempt, certificationRuns } from '../lib/teach.ts';
+import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt, certificationRuns } from '../lib/teach.ts';
 import { progressText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
-import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, lessonNumberOf, readPath } from '../lib/lesson-format.ts';
+import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { hasVerdict } from '../lib/gate.ts';
+import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
@@ -49,7 +50,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | readme [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -203,8 +204,8 @@ function cast(sub: string | undefined, file: string | undefined, args: Args) {
 function pathLines(ws: string, args: Args) {
   const path = readPath(ws);
   if (path === null) return ['fringe: none (write PATH.md)'];
-  const { fringe, inner } = pathFringe(path);
-  const head = path.every((line: PathLine) => line.lesson) ? ['fringe: complete', readmeLine(ws, args)]
+  const { fringe, inner, complete } = pathFringe(ws, path);
+  const head = complete ? ['fringe: complete', readmeLine(ws, args)]
     : fringe.length ? fringe.map((line: PathLine) => `fringe: ${pathLineText(line)}`)
       : ['fringe: none (every untaken line waits on an untaken or unknown line; run teach lint)'];
   return [...head, ...(inner.length ? inner.map((line: PathLine) => `inner: ${pathLineText(line)}`) : ['inner: none'])];
@@ -360,22 +361,24 @@ function edges(ws: string) {
   if (path === null) { out('edges: none (write PATH.md)'); return EXIT_OK; }
   const terms = [...new Set(path.flatMap((line: PathLine) => [...line.terms, ...(line.tool ? [line.tool] : [])]))];
   const uses = new Map<number, PathUse[]>();
+  const built = new Map<PathLine, string>();
   for (const line of path) {
-    const file = line.lesson ? join(ws, 'lessons', `${line.lesson}.html`) : null;
-    if (file && existsSync(file)) {
+    const file = builtLessonPath(ws, line);
+    if (file) {
+      built.set(line, lessonNumberOf(basename(file)));
       const html = readFileSync(file, 'utf8');
       uses.set(line.n, [...lessonUses(html, terms).map((term: string): PathUse => ({ term, via: 'uses' })), ...[...commandTools(parseLesson(html).blocks).keys()].map((term: string): PathUse => ({ term, via: 'runs' }))]);
-    } else if (!line.lesson) {
+    } else {
       const slug = topicSlug(line.title);
       uses.set(line.n, terms.filter((term: string) => slug.includes(topicSlug(term))).map((term: string) => ({ term, via: 'names' })));
     }
   }
   const groups = pathEdges({ lines: path, uses });
   const proposalCount = groups.reduce((total: number, group: typeof groups[number]) => total + group.proposals.length, 0);
-  const built = path.flatMap(({ lesson }: PathLine) => lesson ? [screenText(lessonNumberOf(lesson))] : []);
-  const lines = [`edges for ${displayPath(ws)} | built ${built.length ? built.join(', ') : 'none'} | proposals ${proposalCount}`];
+  const builtNumbers = [...built.values()].map((number) => screenText(number));
+  const lines = [`edges for ${displayPath(ws)} | built ${builtNumbers.length ? builtNumbers.join(', ') : 'none'} | proposals ${proposalCount}`];
   if (!proposalCount) lines.push('edges: none');
-  for (const group of groups) lines.push(pathLineText(group.line), ...group.proposals.map((proposal: typeof group.proposals[number]) => `  after: ${proposal.after} | ${screenText(group.line.lesson ?? 'title')} ${proposal.via} "${screenText(proposal.term)}" | line ${proposal.after} ${proposal.by.tool === proposal.term ? 'teaches' : 'introduces'} it (${screenText(proposal.by.lesson ?? 'untaken')})`));
+  for (const group of groups) lines.push(pathLineText(group.line), ...group.proposals.map((proposal: typeof group.proposals[number]) => `  after: ${proposal.after} | ${screenText(built.has(group.line) ? group.line.lesson : 'title')} ${proposal.via} "${screenText(proposal.term)}" | line ${proposal.after} ${proposal.by.tool === proposal.term ? 'teaches' : 'introduces'} it (${screenText(built.has(proposal.by) ? proposal.by.lesson : 'untaken')})`));
   out(lines.join('\n'));
   return EXIT_OK;
 }
@@ -466,6 +469,51 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
   else if (terminal) out(`terminal: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void) => server.on('close', ok));
   return EXIT_OK;
+}
+
+export function publishLesson(ws: string, selector: string, vaultPath: string): string {
+  const drafts = join(ws, DRAFTS_DIR);
+  assertInsideWorkspaceFolder(ws, drafts);
+  let draft = join(drafts, `${selector}.html`);
+  if (!LESSON_ID_RE.test(selector)) {
+    if (!/^\d+$/.test(selector) || selector.length > LESSON_NUMBER_DIGITS) throw new Error('expected a lesson id or number');
+    const number = selector.padStart(LESSON_NUMBER_DIGITS, '0');
+    const found = listedPages(ws, drafts, (file) => {
+      const candidate = lessonPage(join(drafts, file));
+      return candidate !== null && lessonNumberOf(candidate.id) === number;
+    });
+    const [file, another] = found;
+    if (file === undefined) throw new Error(`no draft for lesson ${number}`);
+    if (another !== undefined) throw new Error(`more than one draft for lesson ${number}; give the lesson id`);
+    draft = join(drafts, file);
+  }
+  const published = publishedPagePath(draft);
+  const lessons = dirname(published);
+  assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
+  if (!lstatSync(draft, { throwIfNoEntry: false })?.isFile()) throw new Error(`no draft ${displayPath(draft)}`);
+  assertInsideWorkspaceFolder(ws, lessons, published);
+  const ensureAbsent = () => {
+    if (lstatSync(published, { throwIfNoEntry: false })) throw new Error(`${displayPath(published)} already exists`);
+  };
+  ensureAbsent();
+  const subject = fitSubject(draft);
+  if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
+  if (!hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
+  if (subject && !lessonFits(draft, vaultPath)) throw new Error('draft needs a current FITS verdict from the fit gate');
+
+  assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
+  assertInsideWorkspaceFolder(ws, lessons, published);
+  ensureAbsent();
+  const created = !lstatSync(lessons, { throwIfNoEntry: false });
+  if (created) mkdirSync(lessons);
+  try { renameSync(draft, published); }
+  catch (err) {
+    if (created) {
+      try { rmdirSync(lessons); } catch { /* another process may have used the new folder */ }
+    }
+    throw err;
+  }
+  return `published ${LESSONS_DIR}/${basename(published)}`;
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
@@ -559,6 +607,19 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (verb === 'cast') return cast(sub, rest[0], args);
   if (verb === 'check') return check([sub, ...rest].filter((word: string | undefined) => word !== undefined), args, teachSchema);
+  if (verb === 'publish') {
+    const ws = sub && workspace(sub, true);
+    const [id, extra] = rest;
+    if (!ws || !id || extra !== undefined) return usage();
+    try {
+      const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
+      out(publishLesson(ws, id, vaultPath));
+      return EXIT_OK;
+    } catch (err) {
+      process.stderr.write(`teach publish: ${screenProblem(err instanceof Error ? err.message : String(err))}\n`);
+      return EXIT_FAIL;
+    }
+  }
   if (verb === 'export') {
     const ws = workspace(sub, true);
     if (!ws) return usage();

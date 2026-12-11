@@ -11,6 +11,12 @@ const CHECK_TIMEOUT_DEFAULT_S = 60;
 const CHECK_TIMEOUT_MAX_S = 600;
 const REQUIREMENT_TEXT_MAX = 300;
 
+export const TASK_SCRIPTS = ['setup.sh', 'check.sh', 'solution.sh'];
+export const TASK_REQUIREMENTS_FILE = 'requirements.json';
+export const TASK_EVIDENCE_FILES = [...TASK_SCRIPTS, TASK_REQUIREMENTS_FILE];
+
+export const missingTaskFiles = (hasFile: (name: string) => boolean): string[] => TASK_EVIDENCE_FILES.filter((name) => !hasFile(name));
+
 export type Requirement = { id: string; text: string; read: string; records: string[] };
 type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
 
@@ -25,19 +31,33 @@ export const requirementShape = (requirement: unknown): requirement is Requireme
 // and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
 // and text; a value the file holds that broke its rule is printed through show.
 export function readRequirements(ws: string, lessonNumber: string): RequirementsResult {
-  const fail = (problems: string[], requirements: unknown[] = []) => ({ timeout: CHECK_TIMEOUT_DEFAULT_S, requirements, problems });
-  const file = join(ws, 'evidence', lessonNumber, 'requirements.json');
-  if (!existsSync(file)) return fail([`evidence/${lessonNumber}/requirements.json is missing`]);
+  const file = join(ws, 'evidence', lessonNumber, TASK_REQUIREMENTS_FILE);
+  if (!existsSync(file)) return failedRequirements([`evidence/${lessonNumber}/requirements.json is missing`]);
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { return failedRequirements(['requirements.json is not JSON']); }
+  const data = parseRequirementsDocument(text);
+  if ('problem' in data) return failedRequirements([data.problem]);
+  return validateRequirements(ws, data.doc, data.requirements);
+}
+
+const failedRequirements = (problems: string[], requirements: unknown[] = []): RequirementsResult =>
+  ({ timeout: CHECK_TIMEOUT_DEFAULT_S, requirements, problems });
+
+// Read the authored requirement entries so checks on their ids can use the exact file bytes.
+export function parseRequirementsDocument(text: string): { doc: Record<string, unknown>; requirements: unknown[] } | { problem: string } {
   let doc: unknown;
-  try { doc = parseJson(readFileSync(file, 'utf8')); } catch { return fail(['requirements.json is not JSON']); }
-  if (!isRecord(doc)) return fail(['requirements.json is not a JSON object']);
+  try { doc = parseJson(text); } catch { return { problem: 'requirements.json is not JSON' }; }
+  if (!isRecord(doc)) return { problem: 'requirements.json is not a JSON object' };
+  return { doc, requirements: Array.isArray(doc.requirements) ? doc.requirements : [] };
+}
+
+function validateRequirements(ws: string, doc: Record<string, unknown>, list: unknown[]): RequirementsResult {
   const problems = [];
   const extra = extraKey(doc, ['version', 'timeout', 'requirements']);
   if (extra !== undefined) problems.push(`requirements.json has the key ${show(extra)}, which is not allowed`);
   if (doc.version !== 1) problems.push('version must be 1');
-  const { timeout, requirements } = doc;
+  const { timeout } = doc;
   const timeoutOk = isIntegerInRange(timeout, 1, CHECK_TIMEOUT_MAX_S);
-  const list: unknown[] = Array.isArray(requirements) ? requirements : [];
   if (timeout !== undefined && !timeoutOk) problems.push(`timeout must be a whole number of seconds from 1 to ${CHECK_TIMEOUT_MAX_S}`);
   if (!list.length) problems.push('requirements must be a list of one or more');
   const seen = new Set<unknown>();
@@ -61,7 +81,7 @@ export function readRequirements(ws: string, lessonNumber: string): Requirements
       if (!RECORD_ID_RE.test(id) || !existsSync(join(ws, 'learning-records', `${id}.md`))) problems.push(`${at}: record ${RECORD_ID_RE.test(id) ? id : show(id)} is not in learning-records/`);
     }
   }
-  if (problems.length) return fail(problems, usable);
+  if (problems.length) return failedRequirements(problems, usable);
   if (!list.every(requirementShape)) throw new Error('readRequirements: expected validated requirements');
   return { timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
 }

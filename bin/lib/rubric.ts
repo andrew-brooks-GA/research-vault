@@ -1,0 +1,96 @@
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { isInside } from './containment.ts';
+import { attrOf, lessonNumberOf, openingTags } from './lesson-format.ts';
+import type { readPath } from './lesson-format.ts';
+import { CONSTRAINTS_HEADING, KNOWN_TOOLS_HEADING, courseKind, missionBulletKey, missionBullets, missionCriteria, missionKnownTools, missionPrefs } from './teach.ts';
+import { isRecord } from './unknowns.ts';
+import { missingTaskFiles, parseRequirementsDocument, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
+
+type PathLine = NonNullable<ReturnType<typeof readPath>>[number];
+export type RubricLine = { id: string; from: string; text: string; by: 'code' | 'reader'; absence: boolean };
+
+const bullets = (answers: readonly string[]) => answers.map((answer) => `- ${answer}`).join('\n');
+type Rule<Args extends unknown[]> = { absence: boolean; by?: RubricLine['by']; text: (...args: Args) => string };
+const codeRule = (text: string): Rule<[]> => ({ absence: false, by: 'code', text: () => text });
+
+const RUBRIC = {
+  taskChecked: codeRule('The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json.'),
+  taskResult: { absence: false, text: () => 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
+  taskFirst: { absence: true, text: () => "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." },
+  hints: codeRule('The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.'),
+  knownTools: { absence: true, text: (tools: ReadonlySet<string>) => `The page does not teach these tools: ${[...tools].join(', ')}. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output.` },
+  pathTool: { absence: false, text: (tool: string, reading: boolean) => reading ? `${tool} is the tool the page teaches.` : `${tool} is the tool the page teaches, and what the page asks the learner to do makes the learner use it.` },
+  pathTerms: { absence: false, text: (terms: readonly string[]) => `The page teaches these terms: ${terms.join(', ')}.` },
+  success: { absence: false, text: (answers: readonly string[], reading: boolean) => {
+    const proof = reading ? '' : ' What the page asks the learner to do proves a part of that line.';
+    return `The page names the line of the list below that the lesson serves: it gives that line's own words, whole or in part, and says that the lesson serves it. A sentence that only has the same subject as a line does not count.${proof}\n${bullets(answers)}`;
+  } },
+  outOfScope: { absence: true, text: (answers: readonly string[]) => `The page does not teach a subject of this list:\n${bullets(answers)}` },
+  constraint: { absence: false, text: (answer: string) => `The page respects this, in the learner's words: ${answer}` },
+};
+
+const SKIP_CONSTRAINTS = new Set(['depth', 'hints', 'path reviews', 'reminders', 'draft', 'task environment']);
+const OUT_OF_SCOPE_HEADING = /^#{1,6}\s+out of scope\b/i;
+
+export function rubricEvidence(ws: string, id: string): Map<string, Buffer | null> {
+  return new Map(TASK_EVIDENCE_FILES.map((name) => {
+    const path = join(ws, 'evidence', lessonNumberOf(id), name);
+    return [name, isInside(ws, path) && statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : null];
+  }));
+}
+
+const missingEvidence = (files: ReadonlyMap<string, Buffer | null>) => missingTaskFiles((name) => files.get(name) != null);
+const answers = (ws: string, heading: RegExp) => Array.from(missionBullets(ws, heading), ({ text }) => text);
+
+export function buildRubric(ws: string, line: PathLine, files = line.lesson ? rubricEvidence(ws, line.lesson) : new Map<string, Buffer | null>()): RubricLine[] {
+  const result: RubricLine[] = [];
+  const add = <Args extends unknown[]>(id: string, from: string, { absence, by = 'reader', text }: Rule<Args>, ...args: Args) =>
+    result.push({ id, from, text: text(...args), by, absence });
+  const { kind, answer } = courseKind(ws, true);
+  if (kind === 'tasks') {
+    add('task-checked', answer, RUBRIC.taskChecked);
+    add('task-result', answer, RUBRIC.taskResult);
+    add('task-first', answer, RUBRIC.taskFirst);
+  }
+  const constraints = answers(ws, CONSTRAINTS_HEADING);
+  const prefs = missionPrefs(ws);
+  if (prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
+    const hint = constraints.find((bullet) => missionBulletKey(bullet) === 'hints');
+    if (hint !== undefined) add('hints', hint, RUBRIC.hints);
+  }
+  const storedTools = answers(ws, KNOWN_TOOLS_HEADING);
+  const tools = storedTools.length ? missionKnownTools(ws) : null;
+  if (tools?.size) add('known-tools', storedTools.join(', '), RUBRIC.knownTools, tools);
+  if (line.tool) add('path-tool', line.toolAnswer ?? `tool: ${line.tool}`, RUBRIC.pathTool, line.tool, kind === 'reading');
+  else if (line.terms.length) add('path-terms', line.termsAnswer ?? `terms: ${line.terms.join(', ')}`, RUBRIC.pathTerms, line.terms);
+  const success = missionCriteria(ws);
+  if (success.length) add('success', success.join(' / '), RUBRIC.success, success, kind === 'reading');
+  const scope = answers(ws, OUT_OF_SCOPE_HEADING);
+  if (scope.length) add('out-of-scope', scope.join(' / '), RUBRIC.outOfScope, scope);
+  const other = constraints.filter((bullet) => !SKIP_CONSTRAINTS.has(missionBulletKey(bullet)));
+  for (const [index, bullet] of other.entries()) add(`constraint-${index + 1}`, bullet, RUBRIC.constraint, bullet);
+  return result;
+}
+
+function closedHints(html: string, requirementsFile: Buffer | null | undefined): boolean {
+  if (!requirementsFile) return false;
+  const data = parseRequirementsDocument(requirementsFile.toString('utf8'));
+  if ('problem' in data || !data.requirements.length) return false;
+  const closed = new Set<string>();
+  const invalid = new Set<string>();
+  for (const { name, attrs, complete } of openingTags(html)) {
+    if (!complete || name !== 'details') continue;
+    const id = attrOf(attrs, 'data-hint');
+    if (id === null) continue;
+    if (closed.has(id) || attrOf(attrs, 'open') !== null) invalid.add(id);
+    else closed.add(id);
+  }
+  return data.requirements.every((req) => isRecord(req) && typeof req.id === 'string' && closed.has(req.id) && !invalid.has(req.id));
+}
+
+export function decideCodeLines(lines: readonly RubricLine[], html: string, files: ReadonlyMap<string, Buffer | null>) {
+  return lines.filter(({ by }) => by === 'code').map(({ id }) => ({
+    id, met: id === 'task-checked' ? missingEvidence(files).length === 0 : id === 'hints' && closedHints(html, files.get(TASK_REQUIREMENTS_FILE)),
+  }));
+}

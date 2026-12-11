@@ -70,6 +70,8 @@ The read-only sandbox is not a file-read or tool allowlist. Evidence-only access
 
 Inspect the report and follow the shared two-round claims-gate workflow. The runner does **not** record a ledger verdict. Record PASS only after a PASS response; use MERIT only with the required logged decision. The report carries no hash `gate record --expect` takes (its `draftHash` is the draft's bytes alone), so run `gate evidence <draft>` before starting the runner and pass its `review hash:` value to `--expect`; a record without `--expect` is marked manual. Include the actual Codex mechanism and report path in GATE-LOG.md and the optional `gate record` note. The existing ledger's reviewer hash identifies the installed policy file, not the model that executed it. Reader READS/REVISE results belong in the teaching gate log, not the claims ledger.
 
+With Codex as the host, `gate fit` prints a refusal for missing reader replies on lessons whose rubrics have reader lines, so those lessons cannot be published or exported yet.
+
 ## Hooks and explicit checks
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

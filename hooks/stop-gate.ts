@@ -10,7 +10,8 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
-import { gatedFiles, gateStatus, ledgerKey, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
+import { gatedFiles, gateStatus, ledgerKey, relativeFile, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
+import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
@@ -19,7 +20,6 @@ import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
 type StopConfig = NonNullable<Parameters<typeof gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
-type GateStatus = ReturnType<typeof gateStatus>;
 type MissingVerdict = {
   file: string; sha256: string; missing?: number;
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
@@ -28,7 +28,8 @@ type OutdatedPin = {
   file: string; line: number; symbol: string | null; id: string; key: string; version: string | null; declared: string | undefined;
   sha256?: undefined; missing?: undefined;
 };
-type MissingGate = MissingVerdict | OutdatedPin;
+type MissingFit = { file: string; gate: 'fit' };
+type MissingGate = MissingVerdict | OutdatedPin | MissingFit;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
@@ -54,15 +55,19 @@ export function cleanInGit(repoRoot: string, file: string): boolean {
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
   const changed = (candidateFile: string) => statSync(candidateFile).mtimeMs >= since && !cleanInGit(repoRoot, candidateFile);
   const cache: Parameters<typeof missingEvidence>[4] = {};
-  const out: MissingGate[] = gatedFiles(repoRoot, vaultPath, cfg)
-    .filter((gatedFile: string) => changed(gatedFile) || [...referencedImages(gatedFile), ...referencedScripts(gatedFile), taskFile(gatedFile)].some((dep: string | null) => dep && changed(dep)))
-    .map((gatedFile: string) => gateStatus(repoRoot, gatedFile))
-    .filter((gateState: GateStatus) => !gateState.verdict)
-    .map(({ file, sha256, units }: GateStatus) => {
-      // Issue 72 item 12: cited ids this vault lacks are named, so the reader rebuilds that evidence before gating.
-      const missing = missingEvidence(repoRoot, file, vaultPath, units, cache, null, now);
-      return { file, sha256, ...(missing && { missing }) };
-    });
+  const changedPages = gatedFiles(repoRoot, vaultPath, cfg)
+    .filter((gatedFile: string) => changed(gatedFile) || [...referencedImages(gatedFile), ...referencedScripts(gatedFile), taskFile(gatedFile)].some((dep: string | null) => dep && changed(dep)));
+  const out: MissingGate[] = [];
+  for (const gatedFile of changedPages) {
+    const { verdict, sha256, units } = gateStatus(repoRoot, gatedFile);
+    const file = relativeFile(repoRoot, gatedFile);
+    if (!verdict) {
+      // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
+      const missing = missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
+      out.push({ file, sha256, ...(missing && { missing }) });
+    }
+    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath)) out.push({ file, gate: 'fit' });
+  }
   const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, versionSpec]: [string, { file: string }]) => changed(resolve(repoRoot, versionSpec.file))).map(([versionKey]: [string, unknown]) => versionKey);
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
@@ -79,6 +84,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 
 export function reasonLine(finding: MissingGate): string {
   const file = screenName(finding.file);
+  if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
   if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }
@@ -110,7 +116,9 @@ export function main(): never {
       const { path: vaultPath } = resolveVault({ cwd });
       const missing = missingGates(dirname(hit.path), vaultPath, hit.config, since, now);
       if (missing.length) {
-        const reason = ['Gated drafts changed without a claims verdict for their current content:', ...missing.map(reasonLine)].join('\n');
+        const header = missing.some((finding) => 'gate' in finding)
+          ? 'Gated drafts need a verdict for their current content:' : 'Gated drafts changed without a claims verdict for their current content:';
+        const reason = [header, ...missing.map(reasonLine)].join('\n');
         process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
       }
     }

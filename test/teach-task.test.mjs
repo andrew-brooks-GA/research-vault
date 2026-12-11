@@ -809,6 +809,8 @@ test('readRequirements: the id all is a problem; teach check refuses with exit 2
 test('teach lint reports the id all as TASK_REQUIREMENTS_INVALID', () => {
   const ws = copy();
   reserveAll(ws);
+  const page = join(ws, 'lessons', '0001-files.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('data-hint="a-exists"', 'data-hint="all"'));
   const vault = fixtureVault();
   const findings = lintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: loadTeachSchema(ROOT), now: '2026-10-26' });
   assert.deepEqual(findings.map((f) => `${f.code} ${f.file}: ${f.message}`), [`TASK_REQUIREMENTS_INVALID evidence/0001/requirements.json: ${RESERVED}`]);

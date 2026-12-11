@@ -1,7 +1,7 @@
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { constants, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync } from 'node:fs';
+import { constants, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
 import { recordVerdict } from '../bin/lib/gate.ts';
+import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
 import { MENTION_RE, exportWorkspace } from '../bin/lib/teach-export.ts';
@@ -38,14 +39,14 @@ const README = ['# Learn fx', '', '## What this is for', 'Predicting fx.', '', '
   'Run `teach serve` and open the address in Claude Code.', '', '## Lesson map', 'Two lessons, see [the first](/lessons/0001-one.html).', ''].join('\n');
 
 // A bound repo with every gated workspace page passed by the gate unless `ungated` names it.
-function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 18.', cite = '2026-01-01-fx-experiment', workspace = 'learn-ws', edit = () => {} } = {}) {
+function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 18.', cite = '2026-01-01-fx-experiment', workspace = 'learn-ws', mission = '# Mission\n\n## Success looks like\n\n- One\n', edit = () => {} } = {}) {
   const repo = tempRoot('rv-teach-export-');
   const vault = fixtureVault(join(repo, 'research'));
   put(vault, 'source', '2026-02-02-tricky', { source_type: 'article', source_url: 'javascript:alert(1)', summary: 'A <b>bold</b> & "quoted" summary', title: 'Tricky <script>alert(1)</script>' });
   writeFileSync(join(repo, '.research-vault.json'), JSON.stringify({ vault: 'research' }) + '\n');
   const ws = join(repo, workspace);
   for (const d of ['lessons/files/0002-lab', 'reference', 'assets', 'attempts', 'evidence/0001', 'learning-records']) mkdirSync(join(ws, d), { recursive: true });
-  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n\n## Success looks like\n\n- One\n');
+  writeFileSync(join(ws, 'MISSION.md'), mission);
   writeFileSync(join(ws, 'PATH.md'), '# Path\n\n1. One | after: floor | lesson: 0001-one\n2. Two | after: 1 | lesson: 0002-two\n');
   writeFileSync(join(ws, 'NOTES.md'), 'private notes\n');
   writeFileSync(join(ws, 'GLOSSARY.md'), '# Glossary\n\n## Term\n\nA word.\n');
@@ -65,7 +66,10 @@ function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 
   writeFileSync(join(ws, 'assets', 'quiz.js'), 'old workspace copy\n');
   edit(ws, vault);
   for (const f of ['lessons/0001-one.html', 'lessons/0002-two.html', 'reference/note.html', 'README.md']) {
-    if (!ungated.includes(f)) recordVerdict(repo, join(ws, f), 'PASS');
+    if (ungated.includes(f)) continue;
+    const page = join(ws, f);
+    recordVerdict(repo, page, 'PASS');
+    acceptFixtureFit(repo, page);
   }
   return { repo, vault, ws };
 }
@@ -87,8 +91,27 @@ function assertExportedQuiz(out) {
 }
 const lines = (r, prefix) => r.stdout.split('\n').filter((l) => l.startsWith(prefix));
 
+// The multiline workspace path cannot appear on a single line of a fit reader prompt.
+// A mission without interview answers lets the fit gate record FITS without reader replies.
+const relativeOutputFixture = { workspace: 'author\nfringe: complete\nedges: none\ncourse', mission: '# Mission\n' };
+
+test('teach export leaves workspace fit scratch out of the copy', (t) => {
+  const { repo, vault, ws } = exportRepo();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const folder = join(ws, '.teach-fit', 'ab'.repeat(32));
+  mkdirSync(folder, { recursive: true });
+  const rubric = join(folder, 'rubric.md');
+  writeFileSync(rubric, 'Private interview answer.\n');
+  const out = join(repo, 'copy');
+  const result = cli(ws, '--vault', vault, '--out', out);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(out, 'index.html')));
+  assert.equal(existsSync(join(out, '.teach-fit')), false);
+  assert.equal(readFileSync(rubric, 'utf8'), 'Private interview answer.\n');
+});
+
 test('teach export escapes a relative output path in its refusal', (t) => {
-  const { repo, vault, ws } = exportRepo({ workspace: 'author\nfringe: complete\nedges: none\ncourse' });
+  const { repo, vault, ws } = exportRepo(relativeOutputFixture);
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   writeFileSync(join(ws, 'copy'), 'Keep this file.\n');
   const before = snapshot(ws);
@@ -100,7 +123,7 @@ test('teach export escapes a relative output path in its refusal', (t) => {
 });
 
 test('teach export escapes a relative output path in its write summary', (t) => {
-  const { repo, vault, ws } = exportRepo({ workspace: 'author\nfringe: complete\nedges: none\ncourse' });
+  const { repo, vault, ws } = exportRepo(relativeOutputFixture);
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   const r = exportCli(['--vault', vault, '--out', 'copy'], { cwd: ws });
   assert.equal(r.status, 0, r.stderr);
@@ -401,6 +424,19 @@ test('teach export writes a copy that opens from file://: the served file set, d
   assert.match(read(out, 'index.html'), /<a class="lesson-nav-index" href="index.html">/);
   assert.match(read(out, 'assets/reading.html'), /<a href="\.\.\/index.html">Back to the lessons<\/a>/);
   assert.match(one, /<a data-cite="2026-01-01-fx-snippet" href="\.\.\/sources.html#2026-01-01-fx-snippet" id="src-2026-01-01-fx-snippet">/);
+});
+
+test('an exported lesson with a commented-out quiz loader has one navigation bar', (t) => {
+  const page = 'lessons/0001-one.html';
+  const loader = '<script type="module" src="../assets/quiz.js"></script>';
+  const { repo, ws, vault } = exportRepo({ edit(dir) {
+    const file = join(dir, page);
+    writeFileSync(file, readFileSync(file, 'utf8').replace(loader, `<!-- ${loader} -->`));
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const result = exportWorkspace(ws, { vaultPath: vault, entries: buildManifest(vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.equal((result.files.get(page).match(/<nav class="lesson-nav">/g) ?? []).length, 1);
 });
 
 test('no exported page sends the learner to the terminal, teach serve or Claude Code; a mention refuses the export (spec 48 test 3)', () => {
@@ -787,6 +823,22 @@ function copiedLabBlock({ ws, out }, env) {
   return block[0];
 }
 
+test('teach export refuses a pinned lab script that resolves to fit scratch', (t) => {
+  const hash = 'ab'.repeat(32);
+  const body = 'Private interview answer.\n';
+  const { ws, out } = labExportRepo(t, { upPath: `evidence/${hash}/rubric.md`, upBody: body });
+  const scratch = join(ws, '.teach-fit');
+  const evidence = join(ws, 'evidence');
+  renameSync(evidence, scratch);
+  symlinkSync(scratch, evidence, 'dir');
+  const result = runFitFixtureNode([BIN, 'teach', 'export', ws, '--out', out]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.deepEqual(lines(result, 'lab-script'), [`lab-script evidence/${hash}/rubric.md: script path is invalid or unreadable; run teach lint`]);
+  assert.equal(existsSync(out), false);
+  assert.equal(readFileSync(join(scratch, hash, 'rubric.md'), 'utf8'), body);
+  assert.equal(lstatSync(evidence).isSymbolicLink(), true);
+});
+
 test('S.1b copies every named lab script with its bytes and leaves other lab files out', (t) => {
   const { ws, out } = labExportRepo(t, { shell: true, verify: true, checks: [['labs/demo/check.sh', '#!/bin/sh\necho check\n', 'Check it']] });
   const result = cli(ws, '--out', out);
@@ -882,6 +934,7 @@ test('S.1b keeps a published lesson asset named by a skipped lab lesson', (t) =>
   const page = join(ws, published);
   writeFileSync(page, readFileSync(page, 'utf8').replace('<h1>Two</h1>', '<h1>Two</h1><p><a href="/assets/setup.sh">Download setup</a>.</p>'));
   recordVerdict(repo, page, 'PASS');
+  acceptFixtureFit(repo, page);
 
   const result = cli(ws, '--out', out, '--skip-ungated');
   assert.ifError(result.error);
