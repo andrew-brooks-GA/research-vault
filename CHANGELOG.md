@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed:** `export --out` resolves the folder of the destination as the system does before it checks that the destination is outside the vault, and writes to that resolved destination. A folder that cannot be resolved is refused with `export refused: the folder of --out cannot be resolved` and exit 1. Both refusals print the path on one line with hidden characters escaped.
+- **Fixed:** `check` with no file argument leaves a binding glob's matches outside the binding's folder alone, as the hooks do, and names a glob whose matches are all outside (`matched only files outside the repository, which check leaves alone`); such a glob fails `--check`. A glob typed as an argument is read as before.
+- **Fixed:** a `code.versions` value that is not shaped like a version is shown and compared as `(hidden: not a version)` by `check`, the hooks and the gate. A pin against such a value is stale until the binding's pattern captures a version.
+- **Fixed:** the `vault` value of a binding is refused when it holds `$`, a backtick, a double quote, a control character or, outside Windows, a backslash, and so is a value whose real location holds one (below the binding's folder for a vault inside it, the whole location for one outside). Rename the folder or pass `--vault`.
+- **Fixed:** a source blocklist that a link takes outside the vault is refused and not read, and a list that is not JSON is named as `not valid JSON` with none of its text.
+- **Fixed:** `search` refuses a vault folder that does not exist (`search: no vault folder at <path>`, exit 2) and creates nothing.
+- **Added:** `teach lint` warns with `WARN_LESSON_OWN_SCRIPT`, in a lesson or reference page, on an inline script, a script loaded from another address, a script file that is not the plugin's shipped copy or whose path leaves the workspace, event-handler attributes, `javascript:` addresses, a `<base>` element and an `<iframe>` with `srcdoc`.
+- **Changed:** the capture and verify skills tell the agent to show each probe-manifest command and ask before running it.
+- **Documentation:** SECURITY.md states that Check my work and Run on a served task lesson start the lesson's unpinned `check.sh` and `setup.sh` through the lab's pinned scripts, that a URL-list ingest always stores the page title, and when `capture --fill --replace` refills a longer body.
+
 ## [0.17.0] - 2026-12-11
 
 ### Upgrading
