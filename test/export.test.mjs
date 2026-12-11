@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { writeEntry, walkEntries } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { lintAndReport } from '../bin/commands/lint.ts';
@@ -168,6 +168,42 @@ test('export --out refuses a path inside the vault and writes nothing; outside w
   const outside = join(mkdtempSync(join(tmpdir(), 'rv-out-')), 'train.jsonl');
   assert.equal(await run({ out: outside, vault: dir }), 0, 'external --out still works');
   assert.ok(existsSync(outside), 'external file written');
+});
+
+test('export --out refuses a path that reaches the vault through a link and a parent step, and writes nothing', async () => {
+  const dir = freshVault();
+  seedQuestions(dir);
+  const outsideDir = mkdtempSync(join(tmpdir(), 'rv-out-'));
+  symlinkSync(join(dir, 'sources'), join(outsideDir, 'link'), 'dir');
+  // Built by hand: join() would remove the parent step, and the system follows the link before it.
+  const out = [outsideDir, 'link', '..', 'leak.jsonl'].join(sep);
+  const vaultBefore = readdirSync(dir).sort();
+  const outsideBefore = readdirSync(outsideDir).sort();
+  assert.equal(await run({ out, vault: dir }), 1, 'an --out that resolves into the vault must refuse');
+  assert.ok(!existsSync(join(dir, 'leak.jsonl')), 'nothing written at the place the path reaches');
+  assert.deepEqual(readdirSync(dir).sort(), vaultBefore, 'the vault folder holds the same names');
+  assert.deepEqual(readdirSync(outsideDir).sort(), outsideBefore, 'the outside folder holds the same names');
+});
+
+test('export --out refuses a path whose folder does not exist, and creates nothing', async () => {
+  const dir = freshVault();
+  seedQuestions(dir);
+  const outsideDir = mkdtempSync(join(tmpdir(), 'rv-out-'));
+  const out = join(outsideDir, 'missing', 'train.jsonl');
+  assert.equal(await run({ out, vault: dir }), 1, 'an --out in a missing folder must refuse, not throw');
+  assert.deepEqual(readdirSync(outsideDir), [], 'no folder or file created');
+});
+
+test('export --out refusals print the path on one line with a control character escaped', () => {
+  const dir = freshVault();
+  seedQuestions(dir);
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const out = join(dir, 'sources', 'a\x1b[2Jb.jsonl');
+  const result = spawnSync(process.execPath, [cli, 'export', '--vault', dir, '--out', out], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(!result.stderr.includes('\x1b'), JSON.stringify(result.stderr));
+  assert.match(result.stderr, /^export refused: --out must be outside the vault \(got "[^\r\n]+\\u001b\[2Jb\.jsonl" \[path escaped\]\)\n$/);
+  assert.ok(!existsSync(out), 'nothing written');
 });
 
 test("export meta.last_verified matches the manifest and ignores a non-confirming verify", () => {

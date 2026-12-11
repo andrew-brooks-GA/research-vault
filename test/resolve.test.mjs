@@ -520,3 +520,62 @@ test('the resolver uses the OS default when the injected config reader returns a
     platform: 'linux',
   }), { path: '/home/u/.local/share/research-vault', source: 'default' });
 });
+
+// A backslash is a path separator on Windows, so it is refused only elsewhere.
+for (const name of ['$(touch MARK-O3)', 'a`touch MARK-O3`b', 'a"b', ...(process.platform === 'win32' ? [] : ['a\\b'])]) {
+  test(`a binding whose vault value holds a shell special character is refused, and the folder it names is not used: ${JSON.stringify(name)}`, () => {
+    const root = mkdtempSync(join(tmpdir(), 'rv-shell-vault-'));
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: name }) + '\n');
+    const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [cli, 'search', 'foo'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^error: The binding at [^\r\n]+ names a vault whose value or real location holds a character that is special to a shell[^\r\n]+\n$/);
+    assert.deepEqual(readdirSync(join(root, name)), [], 'nothing written in the named folder');
+    assert.deepEqual(readdirSync(root).sort(), ['.research-vault.json', name].sort(), 'no MARK-O3 and no other file');
+  });
+}
+
+test('a binding whose plain vault value is a link to a folder with a shell special character in its name is refused', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-shell-link-'));
+  mkdirSync(join(root, 'sub', 'v$(touch MARK-M1)'), { recursive: true });
+  symlinkSync(join('sub', 'v$(touch MARK-M1)'), join(root, 'research'), 'dir');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research' }) + '\n');
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'host', 'paths'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(result.stdout, '', 'no vault path is handed to the host');
+  assert.match(result.stderr, /names a vault whose value or real location holds a character that is special to a shell/);
+  assert.deepEqual(readdirSync(join(root, 'sub', 'v$(touch MARK-M1)')), [], 'nothing written in the linked folder');
+});
+
+test('a binding whose vault value passes through a link to a folder with a shell special character is refused when its last part does not exist yet', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-shell-link-'));
+  mkdirSync(join(root, 'sub', 'v$(touch MARK-R1)'), { recursive: true });
+  symlinkSync(join('sub', 'v$(touch MARK-R1)'), join(root, 'research'), 'dir');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research/inner' }) + '\n');
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'host', 'paths'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(result.stdout, '', 'no vault path is handed to the host');
+  assert.match(result.stderr, /names a vault whose value or real location holds a character that is special to a shell/);
+  assert.deepEqual(readdirSync(join(root, 'sub', 'v$(touch MARK-R1)')), [], 'nothing created in the linked folder');
+});
+
+test('an acknowledged binding whose vault link is re-pointed outside to a name with a shell special character is refused', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-shell-ack-'));
+  const repo = join(root, 'repo');
+  mkdirSync(join(repo, 'real'), { recursive: true });
+  symlinkSync('real', join(repo, 'research'), 'dir');
+  const binding = join(repo, '.research-vault.json');
+  writeFileSync(binding, JSON.stringify({ vault: 'research' }) + '\n');
+  const ctx = { cwd: repo, env: { XDG_CONFIG_HOME: join(root, 'config') }, home: root, platform: process.platform, readConfig: () => null };
+  acknowledgeBinding(binding, { ...ctx, now: new Date('2026-12-11T00:00:00Z') });
+  assert.equal(resolveVault(ctx).path, join(repo, 'research'), 'the ordinary layout resolves');
+  rmSync(join(repo, 'research'));
+  symlinkSync(join('..', 'outside$(touch MARK-R1)'), join(repo, 'research'), 'dir');
+  assert.throws(() => resolveVault(ctx), { code: 'ERR_SHELL_SPECIAL_VAULT' });
+  assert.deepEqual(readdirSync(root).sort(), ['config', 'repo'], 'nothing created beside the repository');
+});
+

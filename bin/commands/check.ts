@@ -14,7 +14,7 @@ import { walkEntries, readEntry } from '../lib/fsutil.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
-import { expandFiles } from '../lib/files.ts';
+import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
@@ -110,6 +110,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   let globs = args._.slice(1);
   // Positional globs are relative to the working directory, where they were typed.
   let base = cwd;
+  // A glob the user typed is the user's own choice. A glob of the binding is the repository's:
+  // its matches outside the binding's folder are left alone, as the hooks leave them.
+  let fromBinding = false;
   // No positional globs: fall back to the bound repo's `.research-vault.json` references.globs
   // plus code.globs (same discovery resolve.ts uses), resolved against the binding's folder as
   // codeFiles does. Only error with usage when neither is available.
@@ -118,6 +121,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     if (!Array.isArray(references) || !references.every((referenceGlob: unknown) => typeof referenceGlob === 'string')) throw new Error('check: expected reference globs');
     globs = [...references, ...(cfg?.code?.globs ?? [])];
     base = repoRoot;
+    fromBinding = true;
   }
   if (!globs.length) {
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
@@ -144,9 +148,15 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   const now = textFlag(args, 'now') || isoDay(clock);
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
-  const matched = patterns.map((glob: string) => ({ glob, files: expandFiles([glob], base) }));
+  const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
+  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base) }));
+  const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
   const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);
-  for (const unmatchedGlob of unmatched) process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} matched no file\n`);
+  const outsideOnly = new Set(expanded.filter(({ all }: { all: string[] }) => all.length > 0 && !all.some(inside)).map(({ glob }: { glob: string }) => glob));
+  for (const unmatchedGlob of unmatched) {
+    const why = outsideOnly.has(unmatchedGlob) ? 'matched only files outside the repository, which check leaves alone' : 'matched no file';
+    process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} ${why}\n`);
+  }
   const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
   const code = codeFiles(cfg, repoRoot);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;

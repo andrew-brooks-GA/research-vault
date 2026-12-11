@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpVault } from './helpers.mjs';
 import { BLOCKLIST, loadBlocklist, matchBlock } from '../bin/lib/blocklist.ts';
@@ -87,3 +87,29 @@ test('a url row does not match an undefined address', () => {
 test('a domain row does not match an empty address', () => {
   assert.equal(matchBlock([ROWS[0]], ''), null);
 });
+
+test('a blocklist that is a link to a file outside the vault is refused with a fixed message, whatever the file holds', () => {
+  for (const text of ['TOPSECRET-abcdefghij not json\n', JSON.stringify(ROWS)]) {
+    const v = tmpVault('rv-block-link-');
+    const outside = join(tmpVault('rv-block-outside-'), 'secret.txt');
+    writeFileSync(outside, text);
+    mkdirSync(join(v, 'meta'), { recursive: true });
+    symlinkSync(outside, join(v, BLOCKLIST));
+    assert.throws(() => loadBlocklist(v), (err) => {
+      assert.equal(err.message, 'invalid meta/source-blocklist.json: it resolves outside the vault');
+      return true;
+    });
+    assert.equal(readFileSync(outside, 'utf8'), text, 'the outside file is unchanged');
+  }
+});
+
+test('a blocklist that is not JSON is named with a fixed message that quotes none of the file', () => {
+  const v = tmpVault('rv-block-');
+  mkdirSync(join(v, 'meta'), { recursive: true });
+  writeFileSync(join(v, BLOCKLIST), 'TOPSECRET-abcdefghij not json\n');
+  assert.throws(() => loadBlocklist(v), (err) => {
+    assert.equal(err.message, 'invalid meta/source-blocklist.json: not valid JSON');
+    return true;
+  });
+});
+

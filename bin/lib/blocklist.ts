@@ -4,6 +4,7 @@
 // pre-web hook; never written by the plugin.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isInside } from './containment.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
@@ -20,11 +21,16 @@ function isBlockRow(row: unknown): row is BlockRow {
 export function loadBlocklist(vaultPath: string): BlockRow[] {
   const blocklistPath = join(vaultPath, BLOCKLIST);
   if (!existsSync(blocklistPath)) return [];
-  let rows: unknown;
-  try { rows = parseJson(readFileSync(blocklistPath, 'utf8')); } catch (caught) {
+  // The list is the vault's own file: one that a link takes outside the vault is not read.
+  if (!isInside(vaultPath, blocklistPath)) throw new Error('invalid meta/source-blocklist.json: it resolves outside the vault');
+  let text: string;
+  try { text = readFileSync(blocklistPath, 'utf8'); } catch (caught) {
     if (!(caught instanceof Error)) throw caught;
     throw new Error(`invalid meta/source-blocklist.json: ${caught.message}`);
   }
+  let rows: unknown;
+  // A fixed message: the parser's own message quotes the start of the file.
+  try { rows = parseJson(text); } catch { throw new Error('invalid meta/source-blocklist.json: not valid JSON'); }
   if (!Array.isArray(rows)) throw new Error('invalid meta/source-blocklist.json: must be a JSON array');
   return rows.map((row: unknown, i: number) => {
     if (isBlockRow(row)) return row;

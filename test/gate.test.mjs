@@ -1156,7 +1156,7 @@ test('gate evidence --changed screens a code symbol on its unit range line', (t)
   assert.deepEqual(JSON.parse(json.out).units.map(({ unit }) => unit), ['sym:f\u200bg']);
 });
 
-test('gate evidence --changed keeps a multiline code unit status on one unit line', (t) => {
+test('gate evidence --changed does not carry a multiline captured value into a code unit status', (t) => {
   const { root, vault, cfg } = codeRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   cfg.code.versions.dep.pattern = '^dep \\[([\\s\\S]+)\\]';
@@ -1167,12 +1167,12 @@ test('gate evidence --changed keeps a multiline code unit status on one unit lin
   assert.equal(result.code, 0, result.err);
   assert.doesNotMatch(result.out, /^unit sym:forged src\/a\.lua:99-99 ok/m);
   assert.deepEqual(result.out.split('\n').filter((line) => line.startsWith('unit ')), [
-    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> 1.2.3 unit sym:forged src/a.lua:99-99 ok 2.0.0)',
+    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> (hidden: not a version))',
   ]);
   const json = gateCli(root, vault, 'evidence', 'src/a.lua', '--changed', '--json');
   assert.equal(json.code, 0, json.err);
   assert.equal(JSON.parse(json.out).units.find(({ unit }) => unit === 'sym:f').status,
-    'stale (dep 1.0.0 -> 1.2.3\nunit sym:forged src/a.lua:99-99 ok\n2.0.0)');
+    'stale (dep 1.0.0 -> (hidden: not a version))');
 });
 
 test('renderChangedUnits prints a code unit status whole beyond the default screen limit', (t) => {

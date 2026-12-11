@@ -90,7 +90,7 @@ test('refreshVault rejects a malformed blocklist before fetching a target', asyn
   const fetch = t.mock.fn(async () => ({ status: 200, hash: e.content_hash }));
 
   await assert.rejects(refreshVault(dir, { targets: [e], fetch }), {
-    message: 'invalid meta/source-blocklist.json: Unexpected end of JSON input',
+    message: 'invalid meta/source-blocklist.json: not valid JSON',
   });
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files);

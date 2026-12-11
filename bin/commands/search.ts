@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
@@ -6,7 +7,7 @@ import { walkEntries, readEntry } from '../lib/fsutil.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { staleness } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
-import { VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { VAULT_PATH_OUTSIDE, displayPath } from '../lib/containment.ts';
 import { textValue } from '../lib/escape.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { cosine, embeddingDestination, embeddingGate, embedTexts, parseUrl, readIndex } from '../lib/embed.ts';
@@ -14,7 +15,7 @@ import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { AcknowledgedEgress } from '../lib/embed.ts';
-import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
+import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
@@ -122,6 +123,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = textFlag(args, 'now') || isoDay(usageNow);
   if (args.semantic !== undefined) return runSemantic(args, now, usageNow);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
+  // A mistyped --vault must not become a new folder with a usage log in it.
+  if (!statSync(vaultPath, { throwIfNoEntry: false })?.isDirectory()) {
+    process.stderr.write(`search: no vault folder at ${displayPath(vaultPath)}\n`);
+    return EXIT_ERROR;
+  }
   const text = textFlag(args, 'text');
   const body = textFlag(args, 'body');
   const sort = textFlag(args, 'sort');

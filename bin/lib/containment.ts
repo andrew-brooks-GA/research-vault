@@ -41,6 +41,12 @@ function realResolve(target: string, paths: PathOperations, fs: FileSystem): { p
   }
 }
 
+// The real location of a path: its longest existing part resolved, the rest as written. Null when
+// an existing part cannot be resolved.
+export function realLocation(target: string, paths: PathOperations = nodePath, fs: FileSystem = nodeFs): string | null {
+  return realResolve(target, paths, fs)?.path ?? null;
+}
+
 // Return null for unknown containment. With no filesystem, use lexical paths.
 export function compareContainment(parent: string | null | undefined, child: string | null | undefined, paths: PathOperations = nodePath, fs: FileSystem | null = paths === nodePath ? nodeFs : null): boolean | null {
   if (!parent || !child) return null;

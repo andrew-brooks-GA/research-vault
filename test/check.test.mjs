@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { normalizeUrl } from '../bin/lib/ids.ts';
@@ -339,6 +339,45 @@ test('binding globs resolve against the binding\'s folder, not the working direc
   assert.deepEqual(fromSub.map(({ file, ...r }) => r), fromRoot.map(({ file, ...r }) => r));
 });
 
+test('a binding reference glob that leaves the repository is left alone: check reads no outside file and names the glob', () => {
+  const { root } = codeRepo({ code: false });
+  const outside = mkdtempSync(join(tmpdir(), 'rv-outside-'));
+  writeFileSync(join(outside, 'x.md'), 'See https://outside.example/MARKER-OUTSIDE for details.\n');
+  const glob = relative(root, outside).replace(/\\/g, '/') + '/*.md';
+  bindGlobs(root, ['docs/*.md', glob]);
+  const r = cli(root);
+  assert.equal(r.stdout, 'check: 1 file(s); 1 ok, 0 stale, 0 uncovered\n', 'no row for the outside file');
+  assert.equal(r.stderr, `check: ${glob} matched only files outside the repository, which check leaves alone\n`);
+  assert.equal(r.status, 0);
+  assert.equal(cli(root, '--check').status, 1, 'a binding glob that checks nothing fails --check');
+});
+
+test('a binding code glob that leaves the repository is left alone: check prints no line of an outside file', () => {
+  const { root, cfg } = codeRepo();
+  const outside = mkdtempSync(join(tmpdir(), 'rv-outside-'));
+  writeFileSync(join(outside, 'app.log'), 'run 2026-12-01-deploy-notes started\npassword = CANARY-NEXT-LINE-VALUE\n');
+  const glob = relative(root, outside).replace(/\\/g, '/') + '/*.log';
+  cfg.code.globs = ['src/**/*.lua', glob];
+  cfg.code.languages = { '.log': { comment: '^(.*\\d{4}-\\d{2}-\\d{2}-.*)$', decl: '^(.*)$' } };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  const r = cli(root);
+  assert.ok(!r.stdout.includes('CANARY-NEXT-LINE-VALUE'), r.stdout);
+  assert.ok(!r.stdout.includes('app.log'), r.stdout);
+  assert.equal(r.stderr, `check: ${glob} matched only files outside the repository, which check leaves alone\n`);
+});
+
+test('a versions value that is not shaped like a version is never printed by check', () => {
+  const { root, cfg } = codeRepo();
+  cfg.code.versions.k = { file: '.env', pattern: '^API_KEY=(.*)$' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  writeFileSync(join(root, '.env'), 'API_KEY=FAKE-CANARY-sk-12345\n');
+  for (const flags of [[], ['--report'], ['--json']]) {
+    const r = cli(root, ...flags);
+    assert.ok(!(r.stdout + r.stderr).includes('FAKE-CANARY'), `${flags.join(' ')}: ${r.stdout}${r.stderr}`);
+  }
+  assert.match(cli(root).stdout, /\nversions: dep=1\.2\.3 k=\(hidden: not a version\)\n$/);
+});
+
 test('a binding glob that matches no file fails --check and is named', () => {
   const { root } = codeRepo({ code: false });
   bindGlobs(root, ['docs/*.md', 'notes/*.md']);
@@ -505,14 +544,14 @@ test('check screens the filename and URL on a skipped citation line', (t) => {
   assert.equal(plain.stdout, 'skipped (in code): docs/example code.md  https://nowhere.example/in-code\ncheck: 1 file(s); 0 ok, 0 stale, 0 uncovered\n', plain.stderr);
 });
 
-test('check screens the version key and the captured value in the versions footer', (t) => {
+test('check screens the version key in the versions footer, and does not print a captured value that holds a hidden character', (t) => {
   const { root, vault, cfg } = codeRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   cfg.code.versions = { 'd\u200bep': cfg.code.versions.dep };
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
   writeFileSync(join(root, 'deps.txt'), 'dep 1.\u200b2.3\n');
   const plain = screenCli(root, vault, 'docs/d.md');
-  assert.equal(plain.stdout, 'check: 1 file(s); 1 ok, 0 stale, 0 uncovered, 0 unattached, 0 code link(s)\nversions: dep=1.2.3\n', plain.stderr);
+  assert.equal(plain.stdout, 'check: 1 file(s); 1 ok, 0 stale, 0 uncovered, 0 unattached, 0 code link(s)\nversions: dep=(hidden: not a version)\n', plain.stderr);
 });
 
 test('check screens a symbol captured by a configured language row', (t) => {
@@ -574,13 +613,13 @@ for (const [form, flags, prefix, expected] of [
   });
 }
 
-test('check prints the whole version value beyond the default screen limit', (t) => {
+test('check does not print a captured value longer than a version', (t) => {
   const { root, vault } = codeRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const version = `1.${'2'.repeat(300)}.3`;
   writeFileSync(join(root, 'deps.txt'), `dep ${version}\n`);
   const result = screenCli(root, vault, 'docs/d.md');
-  assert.equal(result.stdout?.split('\n').find((line) => line.startsWith('versions:')), `versions: dep=${version}`, result.stderr || result.error?.message);
+  assert.equal(result.stdout?.split('\n').find((line) => line.startsWith('versions:')), 'versions: dep=(hidden: not a version)', result.stderr || result.error?.message);
 });
 
 test('check cuts a configured code symbol beyond the default screen limit', (t) => {
@@ -643,13 +682,13 @@ test('check names the first quoted glob in binding order', (t) => {
   assert.equal(result.stdout, '');
 });
 
-test('check --json preserves a hidden character in a captured version value', (t) => {
+test('check --json does not carry a captured value that holds a hidden character', (t) => {
   const { root, vault } = codeRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'deps.txt'), 'dep 1.\u200b2.3\n');
   const result = screenCli(root, vault, 'docs/d.md', '--json');
   assert.equal(result.status, 0, result.stderr || result.error?.message);
-  assert.deepEqual(JSON.parse(result.stdout).versions, { dep: '1.\u200b2.3' });
+  assert.deepEqual(JSON.parse(result.stdout).versions, { dep: '(hidden: not a version)' });
 });
 
 async function checkAcrossMidnight(t, firstDay, flags = {}) {

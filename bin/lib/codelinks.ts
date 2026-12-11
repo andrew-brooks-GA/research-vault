@@ -197,6 +197,10 @@ export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string,
   return Object.fromEntries(codeUnits(text, lang).map((codeUnit: CodeUnit): [string, string] => [codeUnit.unit, sha256Hex(unitText(text, lang, codeUnit.declLine))]));
 }
 
+// A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
+const VERSION_SHAPE_RE = /^v?\d{1,8}(?:\.\d{1,8}){0,3}(?:[-+._~][0-9A-Za-z.+_~-]{0,16})?$/;
+export const VERSION_HIDDEN: '(hidden: not a version)' = '(hidden: not a version)';
+
 // The declared version per key of code.versions: the first capture group of the first match of
 // `pattern` (compiled with the m flag by parseProjectConfig) over the whole file.
 export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined, repoRoot: string): Versions {
@@ -209,7 +213,9 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
     try { text = readFileSync(path, 'utf8'); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
     const match = pattern.exec(text);
     if (!match) throw new Error(`versions.${key}: pattern matched nothing in ${file}`);
-    out[key] = match[1];
+    // A binding can point a key at any file of the repository, so a captured value that is not
+    // shaped like a version (a key or a token, say) is never handed on to be printed.
+    out[key] = match[1] !== undefined && VERSION_SHAPE_RE.test(match[1]) ? match[1] : VERSION_HIDDEN;
   }
   return out;
 }

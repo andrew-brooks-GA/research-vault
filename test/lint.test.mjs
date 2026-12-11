@@ -532,7 +532,7 @@ for (const [description, control, shown] of [
   });
 }
 
-test('lint prints a blocklist parser message containing line feeds on one line', t => {
+test('lint names a blocklist that is not JSON with a fixed message and quotes none of it', t => {
   const vault = tmpVault();
   t.after(() => rmSync(vault, { recursive: true, force: true }));
   const file = join(vault, BLOCKLIST);
@@ -542,8 +542,8 @@ test('lint prints a blocklist parser message containing line feeds on one line',
   const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
   assert.equal(output.status, 1);
   assert.equal(output.stdout, 'BLOCKLIST_INVALID  ' + file +
-    ': invalid meta/source-blocklist.json: Unexpected token \'N\', "[ NOPE ]" is not valid JSON\n');
-  assert.match(report.violations[0].msg, /\[\nNOPE\n\]/);
+    ': invalid meta/source-blocklist.json: not valid JSON\n');
+  assert.equal(report.violations[0].msg, 'invalid meta/source-blocklist.json: not valid JSON');
   assert.equal(output.stdout.split('\n').length - 1, report.violations.length + report.warnings.length);
 });
 
@@ -843,7 +843,7 @@ test('lint uses the current UTC date when now is omitted', t => {
 });
 
 for (const [text, message] of [
-  ['', 'invalid meta/source-blocklist.json: Unexpected end of JSON input'],
+  ['', 'invalid meta/source-blocklist.json: not valid JSON'],
   ['{}', 'invalid meta/source-blocklist.json: must be a JSON array'],
   ['[{}]', 'invalid meta/source-blocklist.json: row 0 needs a pattern, a scope of url or domain and a reason'],
 ]) {

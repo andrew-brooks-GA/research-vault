@@ -261,7 +261,7 @@ test('citationWarnings screens the declared version and the linked filename, sym
   const file = join(root, 'deps.txt');
   writeFileSync(file, 'dep 2.0\u200b.0\n');
   assert.equal(citationWarnings(file, root, vault, parsed(root), NOW, USAGE_NOW), [
-    'research-vault: STALE 2026-01-01-fx-missing in "src/b.lua" [name screened]:1 ns.g  (dep 1.2.3 -> 2.0.0)',
+    'research-vault: STALE 2026-01-01-fx-missing in "src/b.lua" [name screened]:1 ns.g  (dep 1.2.3 -> (hidden: not a version))',
     'The claims gate requires the draft to pass its citation or code-link check.',
   ].join('\n'));
 });
@@ -283,9 +283,9 @@ test('citationWarnings preserves a pin longer than 300 code points for a version
   ].join('\n'));
 });
 
-test('citationWarnings preserves a declared version longer than 300 code points for a version edit', () => {
+test('citationWarnings does not print a declared value longer than a version for a version edit', () => {
   assert.equal(versionEditWarning({ declared: '2'.repeat(301) }), [
-    'research-vault: STALE 2026-01-01-fx-missing in src/b.lua:1 ns.g  (dep 1.2.3 -> 2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222)',
+    'research-vault: STALE 2026-01-01-fx-missing in src/b.lua:1 ns.g  (dep 1.2.3 -> (hidden: not a version))',
     'The claims gate requires the draft to pass its citation or code-link check.',
   ].join('\n'));
 });
@@ -326,12 +326,12 @@ test('PostToolUse stays silent when a binding names an outside versions file', (
   const file_path = join(root, 'src', 'a.lua');
   writeFileSync(file_path, '-- per 2026-01-01-fx-doc@dep=1.2.3\nfunction ns.f()\nend\n');
   const run = () => spawnSync(process.execPath, [HOOK], { env: testEnv(), cwd: root, input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path }, cwd: root }), encoding: 'utf8' });
-  const version = 'dep s02-version-canary\n';
+  const version = 'dep 9.9.9\n';
   writeFileSync(join(root, 'deps.txt'), version);
   const allowed = run();
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.match(JSON.parse(allowed.stdout).hookSpecificOutput.additionalContext,
-    /^research-vault: STALE 2026-01-01-fx-doc in src\/a\.lua:1 ns\.f {2}\(dep 1\.2\.3 -> s02-version-canary\)$/m);
+    /^research-vault: STALE 2026-01-01-fx-doc in src\/a\.lua:1 ns\.f {2}\(dep 1\.2\.3 -> 9\.9\.9\)$/m);
 
   const outside = join(tmpVault('rv-posttooluse-version-'), 'outside.txt');
   writeFileSync(outside, version);
@@ -550,7 +550,7 @@ test('citationWarnings reports a pin when a matching version pattern leaves its 
   const file = join(root, 'deps.txt');
   writeFileSync(file, 'dep\n');
   assert.equal(citationWarnings(file, root, vault, parsed(root), NOW, USAGE_NOW),
-    'research-vault: STALE 2026-01-01-fx-missing in src/b.lua:1 ns.g  (dep 1.2.3 -> undefined)\nThe claims gate requires the draft to pass its citation or code-link check.');
+    'research-vault: STALE 2026-01-01-fx-missing in src/b.lua:1 ns.g  (dep 1.2.3 -> (hidden: not a version))\nThe claims gate requires the draft to pass its citation or code-link check.');
 });
 
 test('citationWarnings logs a literal ID even when the vault has no matching entry', (t) => {

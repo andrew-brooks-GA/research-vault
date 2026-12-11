@@ -1,7 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { buildExport, toJsonl } from '../lib/exportjsonl.ts';
 import { resolveVault } from '../lib/resolve.ts';
-import { mayBeInside } from '../lib/containment.ts';
+import { displayPath, mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
@@ -34,8 +35,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const typeCounts: unknown = Object.fromEntries(counts);
   const outPath = textFlag(args, 'out');
   if (outPath) {
-    if (mayBeInside(vaultPath, outPath)) { process.stderr.write(`export refused: --out must be outside the vault (got ${outPath})\n`); return EXIT_FAIL; }
-    writeFileSync(outPath, out, 'utf8'); process.stdout.write(`wrote ${records.length} records (${bytes} bytes) to ${outPath} — ${JSON.stringify(typeCounts)}\n`);
+    // The system follows a link in the folder part before a `..` after it, and a lexical path does not.
+    // Resolve the folder as the system does, then check and write that one destination.
+    let destination: string;
+    try { destination = join(realpathSync.native(dirname(outPath)), basename(outPath)); } catch {
+      process.stderr.write(`export refused: the folder of --out cannot be resolved (got ${displayPath(outPath)})\n`); return EXIT_FAIL;
+    }
+    if (mayBeInside(vaultPath, outPath) || mayBeInside(vaultPath, destination)) { process.stderr.write(`export refused: --out must be outside the vault (got ${displayPath(outPath)})\n`); return EXIT_FAIL; }
+    writeFileSync(destination, out, 'utf8'); process.stdout.write(`wrote ${records.length} records (${bytes} bytes) to ${displayPath(outPath)} — ${JSON.stringify(typeCounts)}\n`);
   }
   else { process.stdout.write(out); process.stderr.write(`# ${records.length} records, ${bytes} bytes, ${JSON.stringify(typeCounts)}\n`); }
   return EXIT_OK;

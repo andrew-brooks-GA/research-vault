@@ -290,7 +290,7 @@ test('reasonLine screens the file and hidden characters in every pinned-link fie
   const row = missingGates(root, vault, parsed(root), 0).find((m) => m.file === 'src/draft\u200d.lua' && m.key === 'dep');
   // The link parser only accepts ASCII ids and keys. Exercise those fields at the formatter.
   assert.equal(reasonLine({ ...row, key: 'de\u200bp', id: '2026-01-01-fx-\u202edoc' }),
-    '- "src/draft.lua" [name screened]:1 ns.g: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-doc and move the pin, or capture the new version and replace the id');
+    '- "src/draft.lua" [name screened]:1 ns.g: pinned dep=1.2.3, declared (hidden: not a version); re-verify 2026-01-01-fx-doc and move the pin, or capture the new version and replace the id');
 });
 
 function versionEditReason({ id = '2026-01-01-fx-missing', key = 'dep', pin = '1.2.3', declared = '2.0.0', symbol = 'ns.g' }) {
@@ -308,9 +308,9 @@ test('reasonLine preserves a pin longer than 300 code points', () => {
     '- src/b.lua:1 ns.g: pinned dep=1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111, declared 2.0.0; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
 });
 
-test('reasonLine preserves a declared version longer than 300 code points', () => {
+test('reasonLine does not print a declared value longer than a version', () => {
   assert.equal(versionEditReason({ declared: '2'.repeat(301) }),
-    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared 2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
+    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared (hidden: not a version); re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
 });
 
 test('reasonLine cuts a symbol at 300 code points', () => {

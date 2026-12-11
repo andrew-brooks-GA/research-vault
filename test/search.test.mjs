@@ -785,3 +785,15 @@ test('search --semantic --json prints only the four chunk fields the writer emit
   const [row] = JSON.parse(result.stdout);
   assert.deepEqual(row.chunk, { index: 0, start: 0, end: 1, total: 1 });
 });
+
+test('search refuses a vault folder that does not exist and creates nothing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rv-search-missing-'));
+  const vault = join(dir, 'nope');
+  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'search', 'foo', '--vault', vault], { cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, `search: no vault folder at ${vault}\n`);
+  assert.deepEqual(readdirSync(dir), [], 'no folder or file created');
+});
+

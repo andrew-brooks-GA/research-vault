@@ -190,6 +190,16 @@ test('readVersions reads the first capture of the first match per key; a missing
   assert.deepEqual(readVersions({}, repo), {});
 });
 
+test('readVersions hands on only a version-shaped capture; any other captured value becomes a fixed marker', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'rv-versions-'));
+  const read = (line) => {
+    writeFileSync(join(repo, 'v.txt'), `dep ${line}\n`);
+    return readVersions({ code: { versions: { dep: { file: 'v.txt', pattern: /^dep (.*)$/m } } } }, repo).dep;
+  };
+  for (const version of ['1', '1.2.3', 'v24.12.0', '2026.12.11', '1.2.3-rc.1', '0.17.0+build.5']) assert.equal(read(version), version);
+  for (const other of ['FAKE-CANARY-sk-12345', 'sk-live-0123456789abcdef', '9f86d081884c7d659a2feaa0c55ad015', '1.2.3 and more', '', '123456789']) assert.equal(read(other), '(hidden: not a version)', other);
+});
+
 function versionCanary() {
   const dir = mkdtempSync(join(tmpdir(), 'rv-version-file-'));
   const repo = join(dir, 'repo');

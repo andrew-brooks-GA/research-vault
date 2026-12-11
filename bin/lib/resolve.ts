@@ -6,7 +6,7 @@ import { configPath, isBindingAcknowledged } from './trust.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
-import { compareContainment, compareVaultLocations, isInside, mayBeInside } from './containment.ts';
+import { compareContainment, compareVaultLocations, isInside, mayBeInside, realLocation } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from './units.ts';
 
@@ -41,6 +41,20 @@ export type VaultResolution = { path: VaultRoot; source: 'flag' | 'project' | 'e
 
 const PLUGIN_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUTSIDE_PROJECT_VAULT: 'ERR_OUTSIDE_PROJECT_VAULT' = 'ERR_OUTSIDE_PROJECT_VAULT';
+export const SHELL_SPECIAL_VAULT: 'ERR_SHELL_SPECIAL_VAULT' = 'ERR_SHELL_SPECIAL_VAULT';
+// Characters that end or act inside a double-quoted shell word, and controls. A Windows path keeps its backslashes.
+const SHELL_SPECIAL_RE = /[$`"\\\p{Cc}\u2028\u2029]/u;
+const SHELL_SPECIAL_WINDOWS_RE = /[$`"\p{Cc}\u2028\u2029]/u;
+
+// A binding's path for a message: one line, hidden characters escaped.
+function bindingLocation(binding: string): string {
+  return binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, (ch: string) => {
+    const codePoint = ch.codePointAt(0);
+    if (codePoint === undefined) throw new Error('resolveVault: expected a character in the binding path');
+    const hex = codePoint.toString(HEX_RADIX);
+    return hex.length > UNICODE_ESCAPE_DIGITS ? `\\u{${hex}}` : `\\u${hex.padStart(UNICODE_ESCAPE_DIGITS, '0')}`;
+  });
+}
 
 function pathFor(platform: ConfigLocation['platform']) { return platform === 'win32' ? path.win32 : path.posix; }
 
@@ -146,23 +160,42 @@ export function resolveVault(opts: ResolveOptions = {}): VaultResolution {
   if (project?.vault) {
     const binding = path.resolve(project.path || path.join(ctx.cwd, PROJECT_CONFIG_FILENAME));
     const verdict = checkProjectVault(project.vault, binding, { ...ctx, readConfig, fs: opts.fs ?? nodeFs });
+    // Skills and scripts put the vault path into shell lines. The vault value of a binding is the
+    // repository's choice, so one that holds a character special to a shell is refused here. The
+    // folders above the binding are where the user put the repository, and are not checked.
+    const shellSafe = <Path extends string>(vaultPath: Path): Path => {
+      const special = ctx.platform === 'win32' ? SHELL_SPECIAL_WINDOWS_RE : SHELL_SPECIAL_RE;
+      // A link in the repository can give a plain value a real path with such a character, and a
+      // skill may use the real path. So the real location counts too: its part below the binding's
+      // folder when the vault is inside it, and all of it when it is outside. A location that cannot
+      // be established is refused.
+      let checked = '';
+      // A network or device spelling is compared as text only, and is never opened.
+      if (!/^[\\/]{2}/.test(project.vault ?? '')) {
+        const files = opts.fs ?? nodeFs;
+        const base = realLocation(path.dirname(binding), path, files);
+        const realVault = realLocation(vaultPath, path, files);
+        if (base === null || realVault === null) checked = '$';
+        else if (realVault === base) checked = '';
+        else checked = realVault.startsWith(base.endsWith(path.sep) ? base : base + path.sep) ? realVault.slice(base.length) : realVault;
+      }
+      if (special.test(project.vault ?? '') || special.test(checked)) {
+        throw Object.assign(new Error(`The binding at ${bindingLocation(binding)} names a vault whose value or real location holds a character that is special to a shell ($, a backtick, a double quote, a backslash or a control character), or whose real location cannot be established. Rename the folder, or pass --vault to the command.`), { code: SHELL_SPECIAL_VAULT });
+      }
+      return vaultPath;
+    };
     if (verdict.path) {
       if (!isVaultPath(verdict.path)) throw new Error('resolveVault: expected a path');
-      return { path: verdict.path, source: 'project' };
+      return { path: shellSafe(verdict.path), source: 'project' };
     }
 
     if (isBindingAcknowledged(binding, ctx)) {
       const vaultPath = path.resolve(path.dirname(binding), project.vault);
       if (!isVaultPath(vaultPath)) throw new Error('resolveVault: expected a path');
-      return { path: vaultPath, source: 'project' };
+      return { path: shellSafe(vaultPath), source: 'project' };
     }
 
-    const location = binding.replace(/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu, (ch: string) => {
-      const codePoint = ch.codePointAt(0);
-      if (codePoint === undefined) throw new Error('resolveVault: expected a character in the binding path');
-      const hex = codePoint.toString(HEX_RADIX);
-      return hex.length > UNICODE_ESCAPE_DIGITS ? `\\u{${hex}}` : `\\u${hex.padStart(UNICODE_ESCAPE_DIGITS, '0')}`;
-    });
+    const location = bindingLocation(binding);
     const remedy = verdict.alreadyChosen ? 'Pass --vault to the command.'
       : 'Set RESEARCH_VAULT_PATH to that folder or pass --vault to the command.';
     throw Object.assign(new Error(`The binding at ${location} names ${verdict.reason}. Run research-vault trust in that project to approve the binding. ${remedy}`), { code: OUTSIDE_PROJECT_VAULT });

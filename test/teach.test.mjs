@@ -273,14 +273,14 @@ test('teach lint keeps ordinary violation and warning lines byte for byte', (t) 
 for (const [verb, args] of [
   ['lint', ['lint']], ['export', ['export', '--out', 'copy']], ['path candidates', ['path', 'candidates']],
 ]) {
-  test(`teach ${verb} escapes a missing vault path from the binding`, (t) => {
+  test(`teach ${verb} refuses a binding's vault value that holds a line break and prints no part of it`, (t) => {
     const ws = screenWorkspace(t);
     const binding = JSON.stringify({ vault: 'missing\nlint: clean' });
     writeFileSync(join(ws, '.research-vault.json'), binding);
     const r = screenCli(ws, args);
     assert.equal(r.status, 2);
     assert.equal(r.stdout, '');
-    assert.equal(r.stderr, `teach ${verb}: no vault at "${ws}/missing\\nlint: clean" [path escaped]\n`);
+    assert.equal(r.stderr, `error: The binding at ${ws}/.research-vault.json names a vault whose value or real location holds a character that is special to a shell ($, a backtick, a double quote, a backslash or a control character), or whose real location cannot be established. Rename the folder, or pass --vault to the command.\n`);
     assert.deepEqual(readdirSync(ws).sort(), ['.research-vault.json', 'MISSION.md']);
     assert.equal(readFileSync(join(ws, '.research-vault.json'), 'utf8'), binding);
     assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');

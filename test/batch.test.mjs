@@ -374,7 +374,7 @@ test('ingest reports a malformed blocklist for every URL without fetching or wri
   const sources = join(dir, 'sources');
   const before = readdirSync(sources).sort();
   const fetch = t.mock.fn(async () => ({ status: 200, body: BODY_A }));
-  const error = 'invalid meta/source-blocklist.json: Unexpected end of JSON input';
+  const error = 'invalid meta/source-blocklist.json: not valid JSON';
 
   const out = await ingest(dir, writeUrls(), { ...NOW, fetch });
   assert.equal(fetch.mock.callCount(), 0);
