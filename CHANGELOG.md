@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-11
+
 - **Fixed:** the unprotected research workflow has the CLI make its run folder: `research folder <run key>` creates `.research-tasks/<run key>` at its own place in the vault and refuses a `.research-tasks` or a run folder that a link takes elsewhere, and an existing run folder that holds anything but regular files.
 - **Tests:** the test of an acknowledged binding whose vault link is pointed outside again no longer names the folder of the trust record, which differs on macOS; release 0.17.1 failed its macOS test run on that line and was not published.
+- **Security review:** the diff since v0.17.0 was reviewed for security by a reviewer who did not write it.
 
 ## [0.17.1] - 2026-12-11
 
