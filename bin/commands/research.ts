@@ -1,8 +1,9 @@
 import { readSync } from 'node:fs';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
-import { cancelRun, createRun } from '../lib/research-run.ts';
+import { cancelRun, createRun, ensurePlainRunFolder } from '../lib/research-run.ts';
 import { EXIT_ERROR, EXIT_FAIL, EXIT_OK } from '../lib/exit-codes.ts';
+import { displayPath } from '../lib/containment.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { join } from 'node:path';
@@ -89,8 +90,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
     cancelRun(vault, runKey);
+  } else if (action === 'folder' && runKey !== undefined && !extra.length && withoutStartFlags) {
+    const { path: vault } = resolveVault({ flag: args.vault });
+    process.stdout.write(displayPath(ensurePlainRunFolder(vault, runKey)) + '\n');
   } else {
-    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
+    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--vault <path>] | research folder <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
   }
   return EXIT_OK;
 }

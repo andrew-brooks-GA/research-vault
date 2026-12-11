@@ -760,3 +760,63 @@ test('capture uses plugin domains to refuse an unlisted page and capture a liste
   assert.equal(JSON.parse(captured.content[0].text).pages[0].status, 'captured');
   assert.ok(statSync(join(fx.vault, 'sources', '2026-01-01-domain-guide.md')).isFile());
 });
+
+// The unprotected workflow keeps its quote and plan files in the run folder. The folder is made by the CLI, at its own place in the vault.
+const researchCli = (cwd, ...argv) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'research', ...argv], {
+  cwd, env: testEnv(), encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+});
+
+test('research folder creates the run folder of an unprotected run inside the vault and prints its path', () => {
+  const vault = realpathSync(tmpVault('rv-run-folder-'));
+  const result = researchCli(vault, 'folder', 'run-abc123', '--vault', vault);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, join(vault, '.research-tasks', 'run-abc123') + '\n');
+  assert.ok(statSync(join(vault, '.research-tasks', 'run-abc123')).isDirectory());
+  assert.equal(researchCli(vault, 'folder', 'run-abc123', '--vault', vault).status, 0, 'a second call finds the folder and succeeds');
+});
+
+test('research folder refuses a .research-tasks that is a link to a folder outside the vault and creates nothing there', () => {
+  const vault = realpathSync(tmpVault('rv-run-folder-'));
+  const outside = realpathSync(tmpVault('rv-run-outside-'));
+  const before = readdirSync(outside).sort();
+  symlinkSync(outside, join(vault, '.research-tasks'), 'dir');
+  const result = researchCli(vault, 'folder', 'run-abc123', '--vault', vault);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^error: \.research-tasks\/: path is outside its workspace folder or cannot be resolved\n$/);
+  assert.deepEqual(readdirSync(outside).sort(), before, 'the outside folder holds the same names');
+});
+
+test('research folder refuses a run folder that is a link to a folder outside the vault, and a run key of another shape', () => {
+  const vault = realpathSync(tmpVault('rv-run-folder-'));
+  const outside = realpathSync(tmpVault('rv-run-outside-'));
+  const before = readdirSync(outside).sort();
+  mkdirSync(join(vault, '.research-tasks'));
+  symlinkSync(outside, join(vault, '.research-tasks', 'run-abc123'), 'dir');
+  const linked = researchCli(vault, 'folder', 'run-abc123', '--vault', vault);
+  assert.equal(linked.status, 2, linked.stdout + linked.stderr);
+  assert.equal(linked.stdout, '');
+  assert.deepEqual(readdirSync(outside).sort(), before, 'the outside folder holds the same names');
+  const shaped = researchCli(vault, 'folder', '../x', '--vault', vault);
+  assert.equal(shaped.status, 2);
+  assert.equal(shaped.stderr, 'error: research folder takes a run key: run- and six or more letters or digits\n');
+  assert.deepEqual(readdirSync(vault).filter((name) => name === 'x'), []);
+});
+
+test('research folder refuses an existing run folder that holds a link, and leaves the link and its target as they are', () => {
+  const vault = realpathSync(tmpVault('rv-run-folder-'));
+  const outside = join(realpathSync(tmpVault('rv-run-outside-')), 'target.txt');
+  writeFileSync(outside, 'keep\n');
+  const run = join(vault, '.research-tasks', 'run-abc123');
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, 'plan-1.json'), '[]');
+  assert.equal(researchCli(vault, 'folder', 'run-abc123', '--vault', vault).status, 0, 'a run folder of regular files is accepted');
+  symlinkSync(outside, join(run, 'quotes-1.json'));
+  const result = researchCli(vault, 'folder', 'run-abc123', '--vault', vault);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'error: research folder: the run folder holds an entry that is not a regular file. Use a new run key.\n');
+  assert.equal(readlinkSync(join(run, 'quotes-1.json')), outside);
+  assert.equal(readFileSync(outside, 'utf8'), 'keep\n');
+});
+

@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
+import { RUN_KEY as PLAIN_RUN_KEY } from './packet.ts';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
@@ -134,6 +135,26 @@ export function runFolder(vault: string, runKey: string): string {
   const tasks = join(vault, RUN_FOLDER);
   const run = join(tasks, runKey);
   assertInsideWorkspaceFolder(vault, tasks, run);
+  return run;
+}
+
+// The run folder of an unprotected run, which the skill's workflow script fills with its quote and
+// plan files. It is made here, at its own place under the vault, or refused: a `.research-tasks` or
+// a run folder that a link takes elsewhere would move those files out of the vault.
+export function ensurePlainRunFolder(vault: string, runKey: string): string {
+  if (!PLAIN_RUN_KEY.test(runKey)) throw new Error('research folder takes a run key: run- and six or more letters or digits');
+  if (!statSync(vault, { throwIfNoEntry: false })?.isDirectory()) throw new Error('research folder: vault must be an existing directory');
+  const realVault = realpathSync.native(vault);
+  const tasks = join(realVault, RUN_FOLDER);
+  const run = join(tasks, runKey);
+  assertInsideWorkspaceFolder(realVault, tasks, run);
+  mkdirSync(run, { recursive: true });
+  assertInsideWorkspaceFolder(realVault, tasks, run);
+  // The workflow writes quote and plan files by name into this folder. A link or a folder planted
+  // under one of those names would take the write elsewhere, so only regular files may be here.
+  for (const entry of readdirSync(run, { withFileTypes: true })) {
+    if (!entry.isFile()) throw new Error('research folder: the run folder holds an entry that is not a regular file. Use a new run key.');
+  }
   return run;
 }
 
