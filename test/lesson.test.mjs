@@ -1367,7 +1367,9 @@ function editLesson(t, rel) {
   const path = join(ws, rel);
   const html = readFileSync(path, 'utf8');
   const save = (text) => writeFileSync(path, text);
-  return { ws, html, save, lint: () => lintFile(ws, rel) };
+  // These tests add data-quiz scripts with no type, which a browser runs. The warning for a script
+  // that is not the plugin's has its own tests, so it is left out of what they compare.
+  return { ws, html, save, lint: () => lintFile(ws, rel).filter((finding) => finding.code !== 'WARN_LESSON_OWN_SCRIPT') };
 }
 
 function assertExtraQuiz(t, rel, insert, message) {
@@ -1781,3 +1783,87 @@ test('pathCandidates merges uncited and linked reasons for an entry', () => {
   });
   assert.deepEqual(result.noLine[0].reasons, ['uncited', 'linked']);
 });
+
+// A script in a served page can use the terminal and lab routes, so lint names every one that is not the plugin's.
+const ownScript = (dir, rel = 'lessons/0001-good.html') => lintFile(dir, rel).filter((finding) => finding.code === 'WARN_LESSON_OWN_SCRIPT').map((finding) => finding.message);
+const OWN_SCRIPT_TAIL = '; read it before you serve this page with --terminal or --labs';
+const addToPage = (dir, markup, rel = 'lessons/0001-good.html') => {
+  const page = readFileSync(join(dir, rel), 'utf8');
+  assert.ok(page.includes('</body>'));
+  writeFileSync(join(dir, rel), page.replace('</body>', `${markup}\n</body>`));
+};
+
+test('teach lint warns on a quiz.js in the workspace that is not the plugin\'s shipped copy, and not on the shipped copy', () => {
+  const dir = copyFixture();
+  assert.deepEqual(ownScript(dir), [], 'data blocks and a script file the workspace does not hold are not flagged');
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  const shipped = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'quiz.js'));
+  writeFileSync(join(dir, 'assets', 'quiz.js'), shipped);
+  assert.deepEqual(ownScript(dir), []);
+  writeFileSync(join(dir, 'assets', 'quiz.js'), shipped + '\n// changed\n');
+  assert.deepEqual(ownScript(dir), [`script ../assets/quiz.js is not the plugin's shipped copy${OWN_SCRIPT_TAIL}`]);
+});
+
+test('teach lint warns on an inline script and on a script loaded from another address', () => {
+  const dir = copyFixture();
+  addToPage(dir, '<script>fetch("/term/stream")</script>\n<script type="module" src="https://x.example/a.js"></script>');
+  assert.deepEqual(ownScript(dir), [
+    `an inline script${OWN_SCRIPT_TAIL}`,
+    `script https://x.example/a.js is loaded from another address${OWN_SCRIPT_TAIL}`,
+  ]);
+});
+
+test('teach lint warns on event-handler attributes in a lesson page', () => {
+  const dir = copyFixture();
+  addToPage(dir, '<p onclick="go()" title="an onload= in a value is not one">x</p>\n<img src="x.png" alt="" onerror="go()">');
+  assert.deepEqual(ownScript(dir), [`2 event-handler attribute(s), the first onclick on <p>${OWN_SCRIPT_TAIL}`]);
+});
+
+for (const [what, markup, expected] of [
+  ['an older JavaScript type value', '<script type="text/x-javascript">go()</script>', ['an inline script']],
+  ['a base element', '<base href="https://x.example/">', ['a <base> element, which changes where the page loads its scripts from']],
+  ['a javascript: address', '<a href=" javascript:go()">x</a>', ['1 javascript: address(es), the first href on <a>']],
+  ['an iframe with srcdoc', '<iframe srcdoc="&lt;script&gt;go()&lt;/script&gt;"></iframe>', ['an <iframe> with srcdoc, whose markup can hold a script']],
+]) {
+  test(`teach lint warns on ${what} in a lesson page`, () => {
+    const dir = copyFixture();
+    addToPage(dir, markup);
+    assert.deepEqual(ownScript(dir), expected.map((message) => message + OWN_SCRIPT_TAIL));
+  });
+}
+
+test('teach lint names a script path that leaves the workspace whether or not a file is there, and names a repeated script once', () => {
+  const dir = copyFixture();
+  const outside = mkdtempSync(join(tmpdir(), 'rv-lesson-outside-'));
+  const there = '../assets/%2e%2e/%2e%2e/' + outside.split('/').pop() + '/there.js';
+  const absent = '../assets/%2e%2e/%2e%2e/' + outside.split('/').pop() + '/absent.js';
+  writeFileSync(join(outside, 'there.js'), 'x');
+  addToPage(dir, `<script src="${there}"></script>\n<script src="${absent}"></script>\n<script src="${there}"></script>`);
+  assert.deepEqual(ownScript(dir), [there, absent].map((src) => `script ${src} is not the plugin's shipped copy${OWN_SCRIPT_TAIL}`));
+});
+
+test('teach lint names a workspace script that is a link to a place outside, whether or not a file is there', () => {
+  const dir = copyFixture();
+  const outside = mkdtempSync(join(tmpdir(), 'rv-lesson-outside-'));
+  writeFileSync(join(outside, 'there.js'), 'x');
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  symlinkSync(join(outside, 'there.js'), join(dir, 'assets', 'l1.js'));
+  symlinkSync(join(outside, 'absent.js'), join(dir, 'assets', 'l2.js'));
+  addToPage(dir, '<script src="../assets/l1.js"></script>\n<script src="../assets/l2.js"></script>');
+  assert.deepEqual(ownScript(dir), ['../assets/l1.js', '../assets/l2.js'].map((src) => `script ${src} is not the plugin's shipped copy${OWN_SCRIPT_TAIL}`));
+});
+
+test('teach lint names one script once when a page repeats it with different query strings or spellings of its path', () => {
+  const dir = copyFixture();
+  mkdirSync(join(dir, 'assets'), { recursive: true });
+  writeFileSync(join(dir, 'assets', 'own.js'), 'x');
+  addToPage(dir, ['../assets/own.js?1', '../assets/own.js?2', '../assets/./own.js', '../assets/x/../own.js'].map((src) => `<script src="${src}"></script>`).join('\n'));
+  assert.deepEqual(ownScript(dir), [`script ../assets/own.js is not the plugin's shipped copy${OWN_SCRIPT_TAIL}`]);
+});
+
+test('teach lint warns on a javascript: address written with character references, a tab or an object element', () => {
+  const dir = copyFixture();
+  addToPage(dir, '<a href="&#106;avascript:go()">a</a>\n<a href="java&#x09;script:go()">b</a>\n<a href="java\tscript:go()">c</a>\n<object data="javascript:go()"></object>');
+  assert.deepEqual(ownScript(dir), [`4 javascript: address(es), the first href on <a>${OWN_SCRIPT_TAIL}`]);
+});
+

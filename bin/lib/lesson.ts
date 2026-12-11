@@ -2,18 +2,19 @@
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
 import type { buildManifest } from './manifest.ts';
 import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
-import { mayBeInside } from './containment.ts';
+import { isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
-import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
-import { MIB } from './units.ts';
+import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
 import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
@@ -221,6 +222,71 @@ function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddF
   }
   const outside = offsets.filter((offset: number) => !inside(offset, quiz) && !inside(offset, predict)).length;
   if (outside) add('LESSON_QUIZ_SCRIPT_EXTRA', `${outside} data-quiz script(s) outside the quiz and predict blocks; the browser reads them and the server ignores them`);
+}
+
+// --- Scripts that are not the plugin's ---
+// With --terminal or --labs a script in a served page can use the shell and lab routes, so each
+// one that is not the plugin's shipped file is named. A lesson may still carry its own scripts.
+const SHIPPED_TEACH_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'skills', 'research-teach');
+// The type values a browser runs: none, module, importmap and the JavaScript MIME types of the HTML standard.
+const SCRIPT_TYPES = new Set(['', 'module', 'importmap', 'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+  'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5',
+  'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript']);
+const ADDRESS_ATTRS = ['href', 'src', 'action', 'formaction', 'xlink:href', 'data'];
+const MAX_CODE_POINT = 0x10ffff;
+// A browser decodes character references and drops controls and spaces before it reads the scheme.
+const scriptAddress = (value: string): boolean => /^javascript:/i.test(value
+  .replace(/&#x([0-9a-f]+);?/gi, (_reference: string, hex: string) => String.fromCodePoint(Math.min(Number.parseInt(hex, HEX_RADIX), MAX_CODE_POINT)))
+  .replace(/&#(\d+);?/g, (_reference: string, digits: string) => String.fromCodePoint(Math.min(Number.parseInt(digits, DECIMAL_RADIX), MAX_CODE_POINT)))
+  .replace(/&(?:Tab|NewLine);/g, '').replace(/&colon;/g, ':')
+  .replace(/[\p{Cc} ]/gu, ''));
+const OWN_SCRIPT_TAIL = '; read it before you serve this page with --terminal or --labs';
+const OTHER_ADDRESS_RE = /^[a-z][a-z0-9+.-]*:|^\/\//i;
+
+function isShippedScript(ws: string, page: string, src: string): boolean {
+  const target = imageTarget(ws, dirname(page), src, { bytes: false, dirs: STATIC_DIRS });
+  // A path that leaves the workspace, as written or through a link, is named whatever is there.
+  if (relative(ws, resolve(ws, target.path)).startsWith('..') || !isInside(ws, join(ws, target.path))) return false;
+  // A file the workspace does not hold is not served, so it cannot run.
+  if (!existsSync(join(ws, target.path))) return true;
+  if (!target.ok) return false;
+  try { return readFileSync(join(ws, target.path)).equals(readFileSync(join(SHIPPED_TEACH_DIR, target.path))); } catch { return false; }
+}
+
+function ownScriptFindings(html: string, ws: string, page: string, add: AddFinding) {
+  const handlers: string[] = [];
+  const addresses: string[] = [];
+  // One line for each different message, so a page that repeats a script does not repeat the work or the line.
+  const said = new Set<string>();
+  const warn = (message: string) => {
+    if (said.has(message)) return false;
+    said.add(message);
+    add('WARN_LESSON_OWN_SCRIPT', message + OWN_SCRIPT_TAIL);
+    return true;
+  };
+  const checked = new Map<string, boolean>();
+  for (const { name, attrs, complete } of openingTags(html)) {
+    if (!complete) continue;
+    const names = attrNames(attrs);
+    for (const attr of names) if (/^on[a-z]+$/.test(attr)) handlers.push(`${attr} on <${name}>`);
+    for (const attr of ADDRESS_ATTRS) if (names.includes(attr) && scriptAddress(attrOf(attrs, attr) ?? '')) addresses.push(`${attr} on <${name}>`);
+    if (name === 'base') warn('a <base> element, which changes where the page loads its scripts from');
+    if (name === 'iframe' && names.includes('srcdoc')) warn('an <iframe> with srcdoc, whose markup can hold a script');
+    if (name !== 'script' || !SCRIPT_TYPES.has((attrOf(attrs, 'type') ?? '').trim().toLowerCase())) continue;
+    // The file a script names, without the query or fragment a page can vary to repeat one file.
+    const src = (attrOf(attrs, 'src') ?? attrOf(attrs, 'href') ?? attrOf(attrs, 'xlink:href'))?.trim().replace(/[?#].*/s, '');
+    if (!src) warn('an inline script');
+    else if (OTHER_ADDRESS_RE.test(src)) warn(`script ${src} is loaded from another address`);
+    else {
+      // One look for each file, however a page spells its path.
+      const file = imageTarget(ws, dirname(page), src, { bytes: false, dirs: STATIC_DIRS }).path;
+      if (checked.has(file)) continue;
+      checked.set(file, isShippedScript(ws, page, src));
+      if (checked.get(file) === false) warn(`script ${src} is not the plugin's shipped copy`);
+    }
+  }
+  if (handlers.length) warn(`${handlers.length} event-handler attribute(s), the first ${handlers[0]}`);
+  if (addresses.length) warn(`${addresses.length} javascript: address(es), the first ${addresses[0]}`);
 }
 
 // --- Floor and path (spec 12, "one new tool or term set per lesson") ---
@@ -637,6 +703,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   for (const { name } of spans) occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
   for (const [name, count] of occurrences) if (count > 1) add('LESSON_BLOCK_REPEATED', `block ${name} occurs ${count} times`);
   quizScriptFindings(raw, spans, add);
+  ownScriptFindings(raw, ws, page, add);
 
   const shape = cls === 'lesson' ? (lessonShape(raw) ?? '') : '';
   const shaped = Object.hasOwn(SHAPES, shape);

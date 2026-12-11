@@ -28,6 +28,16 @@ const HTML_VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|sourc
 const HTML_BREAKOUT = /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strike|strong|sub|sup|table|tt|u|ul|var)$/;
 type TagScope = { name: string; namespace: 'html' | 'svg' | 'math'; integration: 'html' | 'math-text' | null };
 
+// The attribute names of a tag's attribute text, lower-cased and in order, read as attrOf reads them.
+export const attrNames = (attrs: string): string[] => {
+  const names: string[] = [];
+  for (const [, attr, , , unfinished] of attrs.matchAll(ATTRIBUTE)) {
+    if (unfinished) break;
+    if (attr) names.push(attr.toLowerCase());
+  }
+  return names;
+};
+
 // An attribute's value from a tag's attribute text, read in order with each quoted value skipped whole,
 // so a name inside another attribute's value is not read; '' for a bare attribute, null when absent.
 export const attrOf = (attrs: string, name: string): string | null => {
