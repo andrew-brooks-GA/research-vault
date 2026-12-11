@@ -57,6 +57,63 @@ function draft(content = 'draft body\n') {
   return { root, file };
 }
 
+test('appendLedgerRow appends exactly one JSON line after the existing lines', async (t) => {
+  const { appendLedgerRow } = await import('../bin/lib/gate.ts');
+  const root = tmpVault('rv-gate-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ledger = join(root, LEDGER_FILENAME);
+  const existing = '{"event": "claims", "verdict": "PASS"}\n{"event": "claims", "verdict": "MERIT"}\n';
+  writeFileSync(ledger, existing);
+  const row = { event: 'fit', file: 'draft.md', verdict: 'FITS' };
+
+  appendLedgerRow(root, row);
+
+  const contents = readFileSync(ledger, 'utf8');
+  assert.equal(contents, existing + '{"event":"fit","file":"draft.md","verdict":"FITS"}\n');
+});
+
+test('ledgerRows reads rows of both event names in file order', async (t) => {
+  const { ledgerRows: readLedgerRows } = await import('../bin/lib/gate.ts');
+  const root = tmpVault('rv-gate-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const rows = [{ event: 'fit', verdict: 'FITS' }, { event: 'claims', verdict: 'PASS' }];
+  writeFileSync(join(root, LEDGER_FILENAME), rows.map(row => JSON.stringify(row) + '\n').join(''));
+
+  assert.deepEqual(readLedgerRows(root), rows);
+});
+
+function appendFitFixture(root, file) {
+  const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
+  const row = {
+    ts: '2006-05-05T03:02:01.123Z', event: 'fit', file: 'draft.md', sha256, verdict: 'PASS', units: { all: sha256 },
+  };
+  appendFileSync(join(root, LEDGER_FILENAME), JSON.stringify(row) + '\n');
+}
+
+test('gateStatus returns no verdict when the file has only a fit row with PASS', (t) => {
+  const { root, file } = draft();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  appendFitFixture(root, file);
+
+  assert.equal(gateStatus(root, file).verdict, null);
+});
+
+test('gateStatus keeps a passing claims verdict and timestamp after a newer fit row with PASS', (t) => {
+  const { root, file } = draft();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const claimsTime = new Date('2006-05-04T03:02:01.123Z');
+  recordVerdict(root, file, 'PASS', undefined, undefined, claimsTime);
+  const expected = ['PASS', claimsTime.toISOString()];
+  const before = gateStatus(root, file);
+  assert.deepEqual([before.verdict, before.ts], expected);
+
+  appendFitFixture(root, file);
+
+  const after = gateStatus(root, file);
+  assert.deepEqual([after.verdict, after.ts], expected);
+});
+
 test('recordVerdict appends a row keyed to the current hash and gateStatus finds it', () => {
   const { root, file } = draft('hello\n');
   const row = recordVerdict(root, file, 'PASS', 'checked');

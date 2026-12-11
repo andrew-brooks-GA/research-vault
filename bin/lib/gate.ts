@@ -351,7 +351,7 @@ export function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOp
   return codeFiles(cfg, repoRoot).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
 }
 
-function ledgerRows(repoRoot: string): LedgerRow[] {
+export function ledgerRows(repoRoot: string): LedgerRow[] {
   const ledger = join(repoRoot, LEDGER_FILENAME);
   assertInsideVault(repoRoot, ledger);
   return existsSync(ledger)
@@ -361,6 +361,13 @@ function ledgerRows(repoRoot: string): LedgerRow[] {
         return isRecord(row) ? [row] : [];
       } catch { return []; }
     }) : [];
+}
+
+export function appendLedgerRow(repoRoot: string, row: LedgerRow): void {
+  const ledger = join(repoRoot, LEDGER_FILENAME);
+  const line = JSON.stringify(row) + '\n';
+  assertInsideVault(repoRoot, ledger);
+  appendFileSync(ledger, line);
 }
 
 export function hasRecordedPass(repoRoot: string, filePath: string, sha256: string, run: string, reviewer: string): boolean {
@@ -425,10 +432,7 @@ export function recordVerdict(repoRoot: string, filePath: string, verdict: unkno
   if (runReview) row.run = runReview.run;
   if (note !== undefined) row.note = note;
   if (expect === undefined) row.manual = true;
-  const ledger = join(repoRoot, LEDGER_FILENAME);
-  const line = JSON.stringify(row) + '\n';
-  assertInsideVault(repoRoot, ledger);
-  appendFileSync(ledger, line);
+  appendLedgerRow(repoRoot, row);
   return row;
 }
 

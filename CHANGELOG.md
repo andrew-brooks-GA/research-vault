@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal (D.4a):** `ledgerRows` is exported and the append of one ledger row is taken out of `recordVerdict` into the exported `appendLedgerRow`; no claims behaviour changes.
 - **Fixed (T.1a):** Quiet lab replies send a sign of life after 2 s without a write. The lesson shows the latest line beside the output. Workspaces with a pre-fix `assets/quiz.js` are expected to show every sign-of-life line in the output for Run, Check my work and Reset. See the [build instructions for replacing the workspace copy](skills/research-teach/SKILL.md#4-build-the-lesson).
 - **Changed (C.1b):** The kind baseline prints its plan, including the node image, before pulling an image or creating resources, then reports what remains and the image it keeps after stopping.
 - **Added (L.1):** Standalone Lima baseline scripts start and stop a lesson's virtual machine and open a shell in the guest. The baseline pins x86_64 and aarch64 images, disables guest proxy inheritance, and reports the lesson instances, the searched cache, and Lima diagnostics.

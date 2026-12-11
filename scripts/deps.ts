@@ -1142,6 +1142,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'bin/lib/codex-review.ts', 'the shared wording for the marked-unit refusal', 'has a changed unit whose name cannot be printed as it is'],
   ['bin/lib/codex-review.ts', 'test/codex-review.test.mjs', 'the exact marked-unit refusal message', 'review draft has a changed unit whose name cannot be printed as it is; give it a plain name'],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'the ledger filename and the verdicts', '.research-vault-ledger.jsonl'],
+  ['bin/lib/gate.ts', 'test/gate.test.mjs', 'each ledger line is one compact JSON object followed by a newline', /(?:JSON\.stringify\(row\) \+ '|\{"event":"fit","file":"draft\.md","verdict":"FITS"\})\\n'/],
   ['bin/lib/gate.ts', 'bin/lib/lesson-format.ts', "unitHashes depends on blockSpans returning the data-block names 'fact' and 'quiz' and their inner HTML offsets"],
   ['bin/lib/gate.ts', 'skills/research-claims-gate/SKILL.md', "changedCites's rules are restated: the changed units' citations, a changed row's section, the whole file's when none"],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', "changedCites's rules are restated: the changed units' citations, a changed row's section, the whole file's when none"],
