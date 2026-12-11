@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-11
+
+### Upgrading
+
+- If `check --check` now fails and names a glob as `matched only files outside the repository, which check leaves alone`, move the files it should read into the repository or take the glob out of the binding's `references.globs` or `code.globs`. To read a file outside the repository, name it as an argument.
+- If `check` or a hook shows `(hidden: not a version)` for a `code.versions` key, change that key's `pattern` so its first capture group holds only the version: an optional `v`, up to four numeric parts of up to eight digits, and a suffix of up to 16 characters. A commit hash or another kind of value is no longer shown or matched by a pin.
+- If a command refuses a binding because its vault holds a character that is special to a shell, rename the vault folder, or the folder a link at that name points to, so the name holds no `$`, backtick, double quote, backslash or control character, or pass `--vault`.
+- If `teach lint` shows `WARN_LESSON_OWN_SCRIPT` for `assets/quiz.js`, the course holds an older or changed copy: delete it so the next build copies the plugin's current file. Read any other script, event handler or address the warning names before you serve the course with `--terminal` or `--labs`.
+- A script that runs `search --vault <folder>` on a folder that does not exist now gets exit 2 and no new folder.
+
 - **Fixed:** `export --out` resolves the folder of the destination as the system does before it checks that the destination is outside the vault, and writes to that resolved destination. A folder that cannot be resolved is refused with `export refused: the folder of --out cannot be resolved` and exit 1. Both refusals print the path on one line with hidden characters escaped.
 - **Fixed:** `check` with no file argument leaves a binding glob's matches outside the binding's folder alone, as the hooks do, and names a glob whose matches are all outside (`matched only files outside the repository, which check leaves alone`); such a glob fails `--check`. A glob typed as an argument is read as before.
 - **Fixed:** a `code.versions` value that is not shaped like a version is shown and compared as `(hidden: not a version)` by `check`, the hooks and the gate. A pin against such a value is stale until the binding's pattern captures a version.
@@ -16,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Added:** `teach lint` warns with `WARN_LESSON_OWN_SCRIPT`, in a lesson or reference page, on an inline script, a script loaded from another address, a script file that is not the plugin's shipped copy or whose path leaves the workspace, event-handler attributes, `javascript:` addresses, a `<base>` element and an `<iframe>` with `srcdoc`.
 - **Changed:** the capture and verify skills tell the agent to show each probe-manifest command and ask before running it.
 - **Documentation:** SECURITY.md states that Check my work and Run on a served task lesson start the lesson's unpinned `check.sh` and `setup.sh` through the lab's pinned scripts, that a URL-list ingest always stores the page title, and when `capture --fill --replace` refills a longer body.
+- **Security review:** the diff since v0.17.0 was reviewed for security by a reviewer who did not write it.
 
 ## [0.17.0] - 2026-12-11
 
