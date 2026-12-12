@@ -1,6 +1,6 @@
 :root { --teach-asset-bundle: teach-2; }
 
-/* Lesson and reference doc styles. Plain CSS, loaded by lessons as ../assets/lesson.css.
+/* Lesson and reference doc styles. Plain CSS, loaded by lessons as ../assets/teach-2/lesson.css.
    Light and dark follow the OS (prefers-color-scheme); <html data-theme="light|dark"> forces one.
    Wide screens get two columns (quiz beside step; everything else spans, fact above example); narrow screens stack. */
 :root {
@@ -160,6 +160,17 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
 .quiz-why:empty { display: none; }
 .quiz-result { font-weight: 600; }
 
+/* Segments stay in document order and remain visible when the learner advances. */
+[data-segment], [data-step-map], .quiz-appendix { grid-column: 1 / -1; min-width: 0; }
+[data-segment] { display: grid; gap: 1.25rem; scroll-margin-top: 1rem; }
+[data-step-map] ol { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; }
+[data-step-map] [aria-current="step"] { font-weight: 700; text-decoration-thickness: 0.15em; }
+.segment-status { display: block; font-size: 0.85em; color: var(--muted); }
+[data-completed] { accent-color: var(--link); }
+.quiz-skip { font: inherit; margin-top: 0.5rem; color: var(--link); background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 0.4rem 0.8rem; }
+.quiz-print, .quiz-appendix { display: none; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+
 /* Two columns from 1100px: quiz beside step; everything else spans, fact above example. */
 @media (min-width: 1100px) {
   body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.5rem; padding: 2.5rem 2rem 4rem; }
@@ -176,8 +187,16 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
   [data-block]::before { left: 0.9rem; }
 }
 @media print {
-  [data-block="quiz"], [data-block="followup"] { display: none; }
-  .command-copy, .term-run { display: none; }
+  details[data-hint], details[data-solution], details[data-answer] { display: none !important; }
+  button, input, select, textarea, summary, label:has([data-completed]),
+  [data-step-map], [data-next-segment], [data-skip-example], .lesson-nav,
+  .quiz-item, .quiz-result, .quiz-save, .asset-mismatch, [data-cast] { display: none !important; }
+  .quiz-print, .quiz-appendix { display: block; }
+  .quiz-print, .quiz-answer, [data-step] { break-inside: avoid; }
+  .quiz-appendix { break-before: page; }
+  [data-segment] { display: block; }
+  [data-key-point] { animation: none !important; }
+  pre { white-space: pre-wrap; overflow: visible; }
   body { max-width: none; margin: 0; display: block; color: #000; background: #fff; }
   [data-block] { break-inside: avoid; margin: 1rem 0; }
   figure { overflow: visible; }

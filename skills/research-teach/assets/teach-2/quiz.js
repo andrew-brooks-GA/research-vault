@@ -20,10 +20,16 @@ export function shuffleOptions(item, rand = Math.random) {
   };
 }
 
-export function grade(items, answers) {
-  const wrong = [];
-  items.forEach((it, i) => { if (answers[i] !== it.correct) wrong.push(i); });
-  return { total: items.length, wrong };
+// Only answered retrieval/final questions enter the grade. Skips carry no answer.
+export function grade(items, questions) {
+  const graded = items.filter((item) => item.role !== 'opening');
+  const answered = graded.filter((item) => questions[item.id]?.state === 'answered');
+  return {
+    total: graded.length,
+    answered: answered.length,
+    correct: answered.filter((item) => questions[item.id].answer === item.correct).length,
+    skipped: graded.filter((item) => questions[item.id]?.state === 'skipped').length,
+  };
 }
 
 // The lesson id from a served path (/lessons/<id>.html), else the fallback, else null.
@@ -48,11 +54,9 @@ export function pathPosition(index, id) {
   return Number.isInteger(line) && Number.isInteger(index.lines) ? `line ${line} of ${index.lines}` : null;
 }
 
-// Spec 22 D1, D6.5: the lesson's one attempt takes the predict block's quiz first (item 0), then every
-// other quiz in page order. `parts` are { predict, items } in page order; bin/lib/lesson-format.mjs lessonItems
-// reads the same order on the server.
+// Format 2 questions stay in page order, including each segment's opening.
 export function mergeQuizzes(parts) {
-  return [...parts.filter((p) => p.predict), ...parts.filter((p) => !p.predict)];
+  return [...parts];
 }
 
 // Spec 22 D6.5: the visible text a revealed option carries, so colour is not the only signal.
@@ -74,9 +78,6 @@ const STORE = 'research-vault-attempts:';
 const held = []; // attempts the browser would not store, kept for the Export my results file
 // A page teach serve sent: not an exported copy, and on the server's own origin.
 const served = () => exportKey() === undefined && /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin);
-// Stage C P18: the answers of an unfinished quiz on a served page, in sessionStorage under the lesson id, so a reload
-// shows them again. A finished quiz removes them. A server restart on a new port is a new origin and loses them.
-const QUIZ_STORE = 'research-vault-quiz:';
 const COPY_FEEDBACK_MS = 1500;
 
 // The attempts stored under the workspace key: [] when none, null when storage cannot be read.
@@ -158,11 +159,11 @@ export async function renderNav() {
   const link = (href, text, cls) => { const a = el('a', cls, text); a.href = href; return a; };
   nav.append(link('/', 'All lessons', 'lesson-nav-index'));
   nav.append(link('/progress', 'Progress', 'lesson-nav-progress'));
-  nav.append(link('/assets/reading.html', 'How to read', 'lesson-nav-reading'));
+  nav.append(link('/assets/teach-2/reading.html', 'How to read', 'lesson-nav-reading'));
   if (prev) nav.append(link(prev.path, `\u2190 ${prev.title}`, 'lesson-nav-prev'));
   const pos = pathPosition(index, id);
   if (pos) nav.append(el('span', 'lesson-nav-line', pos));
-  if (latest) nav.append(el('span', 'lesson-nav-latest', `Latest attempt: ${latest.summary ?? latest.result ?? `${latest.score}/${latest.total}`} on ${latest.date}`));
+  if (latest) nav.append(el('span', 'lesson-nav-latest', `Latest attempt recorded on ${latest.date}`));
   if (next) nav.append(link(next.path, `${next.title} \u2192`, 'lesson-nav-next'));
   document.body.prepend(nav);
 }
@@ -190,70 +191,184 @@ function el(tag, cls, text) {
   return e;
 }
 
-// `parts` are { container, items } in attempt order (mergeQuizzes): every item joins one attempt, one
-// answers array and one POST (in export mode, one saveLocal); the score goes after the last part's items.
-export function renderQuiz(parts, { rand = Math.random, submit = exportKey() === undefined ? postAttempt : saveLocal } = {}) {
-  const items = parts.flatMap((p) => p.items);
-  const answers = new Array(items.length);
-  let answered = 0;
-  const key = served() ? QUIZ_STORE + lessonIdFrom(location.pathname, document.body.dataset.lesson) : null;
-  let kept = [];
-  try {
-    const v = key && JSON.parse(sessionStorage.getItem(key));
-    if (Array.isArray(v) && v.length === items.length && v.includes(null)) kept = v;
-  } catch { /* nothing kept, or no storage: the quiz starts unanswered */ }
+// P1d seam: load an initial value here, then persist each change here. Renderers subscribe
+// to this state; they never store segment completion or use browser storage as resume state.
+export function createLessonState(initial = { questions: {}, steps: {}, position: {} }, persist = () => {}) {
+  const value = structuredClone(initial);
+  const listeners = [];
+  return {
+    value,
+    subscribe(listener) { listeners.push(listener); listener(); },
+    change(kind, id, entry) {
+      if (kind === 'position') value.position = entry;
+      else value[kind][id] = entry;
+      for (const listener of listeners) listener();
+      persist({ kind, id, entry }, value);
+    },
+  };
+}
+
+// A complete positional attempt is the only format the current server accepts. P1d replaces
+// this adapter, not the ID-keyed state. Never send a skip as a fabricated answer.
+export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, state = createLessonState(), enabled = true } = {}) {
+  const items = parts.flatMap((part) => part.items);
   const result = el('p', 'quiz-result');
   result.setAttribute('role', 'status');
-  let n = 0;
-  parts.forEach((part, pi) => {
+  const saved = el('p', 'quiz-save');
+  saved.setAttribute('role', 'status');
+  const appendix = el('section', 'quiz-appendix');
+  appendix.append(el('h2', null, 'Answers and explanations'));
+  let submitted = false;
+  for (const part of parts) {
     const root = el('div', 'quiz');
     for (const authored of part.items) {
-      const i = n++;
       const item = shuffleOptions(authored, rand);
       const box = el('div', 'quiz-item');
-      const q = el('p', 'quiz-q', item.q);
-      q.id = `quiz-q-${i}`;
+      box.id = item.id;
+      box.dataset.questionRole = item.role;
       box.setAttribute('role', 'group');
-      box.setAttribute('aria-labelledby', q.id);
-      box.append(q);
+      const question = el('p', 'quiz-q', item.q);
+      // A label avoids inventing an HTML ID that could collide with an authored local ID.
+      box.setAttribute('aria-label', item.q);
+      box.append(question);
       const why = el('p', 'quiz-why');
       why.setAttribute('role', 'status');
-      const reveals = item.options.map((text, k) => {
-        const btn = el('button', 'quiz-option', text);
-        btn.type = 'button';
-        const reveal = () => {
-          answers[i] = item.order[k];
-          btn.classList.add(k === item.correct ? 'correct' : 'wrong');
-          btn.textContent = `${answerMark(k, item.correct)}: ${text}`;
-          why.textContent = item.why[k] ?? '';
-          // aria-disabled, not disabled: the buttons stay focusable, the guard below ignores a second click.
-          box.querySelectorAll('button').forEach((b) => { b.setAttribute('aria-disabled', 'true'); });
-          answered++;
-        };
-        btn.addEventListener('click', async () => {
-          if (answers[i] !== undefined) return;
-          reveal();
-          try {
-            if (key && answered < items.length) sessionStorage.setItem(key, JSON.stringify(answers));
-            else if (key) sessionStorage.removeItem(key);
-          } catch { /* not kept: a reload starts the quiz again */ }
-          if (answered < items.length) return;
-          const { total, wrong } = grade(items, answers);
-          result.textContent = `Score: ${total - wrong.length}/${total}`;
-          const reply = await submit({ lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson), answers }, { total, wrong });
-          result.append(el('span', null, ` ${reply ?? TERMINAL}`));
-          if (exportKey() !== undefined) result.append(exportButton());
+      const buttons = item.options.map((text, index) => {
+        const button = el('button', 'quiz-option', text);
+        button.type = 'button';
+        button.disabled = !enabled;
+        button.addEventListener('click', async () => {
+          if (!enabled || state.value.questions[item.id]?.state === 'answered') return;
+          state.change('questions', item.id, { state: 'answered', answer: item.order[index] });
+          if (submitted || !items.every((entry) => state.value.questions[entry.id]?.state === 'answered')) return;
+          submitted = true;
+          if (exportKey() !== undefined) {
+            saved.textContent = 'Answers are kept on this page only.';
+            return;
+          }
+          const reply = await submit({
+            lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson),
+            answers: items.map((entry) => state.value.questions[entry.id].answer),
+          });
+          // The legacy server grades openings too. Do not present that grade as this page's grade.
+          saved.textContent = reply ? 'Attempt recorded.' : 'Attempt not saved. Answers are kept on this page only.';
         });
-        box.append(btn);
-        return reveal;
+        box.append(button);
+        return button;
       });
-      box.append(why);
-      root.append(box);
-      reveals[item.order.indexOf(kept[i])]?.();
+      const skip = el('button', 'quiz-skip', 'Skip');
+      skip.type = 'button';
+      skip.disabled = !enabled;
+      skip.addEventListener('click', () => {
+        if (!enabled || state.value.questions[item.id]?.state === 'answered') return;
+        state.change('questions', item.id, { state: 'skipped' });
+      });
+      box.append(skip, why);
+      state.subscribe(() => {
+        const entry = state.value.questions[item.id];
+        const answered = entry?.state === 'answered';
+        for (const [index, button] of buttons.entries()) {
+          const chosen = answered && entry.answer === item.order[index];
+          button.textContent = chosen ? `${answerMark(index, item.correct)}: ${item.options[index]}` : item.options[index];
+          button.className = `quiz-option${chosen ? index === item.correct ? ' correct' : ' wrong' : ''}`;
+          button.setAttribute('aria-disabled', String(answered));
+        }
+        skip.setAttribute('aria-disabled', String(!!entry));
+        why.textContent = answered ? item.why[item.order.indexOf(entry.answer)] ?? '' : entry?.state === 'skipped' ? 'Skipped' : '';
+      });
+      const printed = el('div', 'quiz-print');
+      printed.append(el('p', null, authored.q));
+      const options = el('ol');
+      for (const option of authored.options) options.append(el('li', null, option));
+      printed.append(options);
+      root.append(box, printed);
+      const answer = el('div', 'quiz-answer');
+      answer.append(el('h3', null, authored.q), el('p', null, `${authored.options[authored.correct]}: ${authored.why[authored.correct]}`));
+      appendix.append(answer);
     }
-    if (pi === parts.length - 1) root.append(result);
     part.container.append(root);
+  }
+  parts.at(-1)?.container.append(result, saved);
+  for (const disclosure of document.querySelectorAll('details[data-hint], details[data-solution], details[data-answer]')) {
+    const label = disclosure.dataset.hint !== undefined ? 'Hint' : disclosure.dataset.solution !== undefined ? 'Solution' : 'Model answer';
+    const activity = disclosure.dataset.hint || disclosure.dataset.for ||
+      disclosure.closest('[data-segment]')?.querySelector('h2')?.textContent ||
+      disclosure.closest('[data-block]')?.getAttribute('aria-label') || document.querySelector('h1')?.textContent || 'Activity';
+    const answer = el('div', 'quiz-answer');
+    answer.append(el('h3', null, `${label} — ${activity}`));
+    for (const child of disclosure.childNodes) {
+      if (child.nodeName === 'SUMMARY') continue;
+      const copy = child.cloneNode(true);
+      // Copies must not take the authored activity's IDs or become interactive commands.
+      for (const node of [copy, ...copy.querySelectorAll?.('*') ?? []]) {
+        node.removeAttribute?.('id');
+        node.removeAttribute?.('data-command');
+      }
+      answer.append(copy);
+    }
+    appendix.append(answer);
+  }
+  document.body.append(appendix);
+  state.subscribe(() => {
+    const score = grade(items, state.value.questions);
+    result.textContent = score.answered
+      ? `Answered: ${score.answered} of ${score.total}. Correct: ${score.correct} of ${score.answered} answered. Skipped: ${score.skipped}`
+      : 'No graded answers.';
   });
+  return state;
+}
+
+export function renderSegments(root, state) {
+  const segments = [...root.querySelectorAll('[data-segment]')];
+  const links = [...root.querySelectorAll('[data-step-map] a')];
+  const statuses = links.map((link) => {
+    const status = el('span', 'segment-status');
+    link.append(status);
+    return status;
+  });
+  const current = (segment) => {
+    if (segment && state.value.position.segment !== segment.id) state.change('position', null, { segment: segment.id });
+  };
+  const move = (event, link) => {
+    const segment = segments.find((node) => `#${node.id}` === link.getAttribute('href'));
+    if (!segment) return;
+    event.preventDefault();
+    current(segment);
+    segment.setAttribute('tabindex', '-1');
+    segment.focus({ preventScroll: true });
+    segment.scrollIntoView({ block: 'start' });
+  };
+  for (const link of [...links, ...root.querySelectorAll('[data-next-segment]')]) {
+    link.addEventListener('click', (event) => move(event, link));
+  }
+  for (const segment of segments) {
+    segment.addEventListener('focusin', () => current(segment));
+    for (const mark of segment.querySelectorAll('input[data-completed]')) {
+      const step = mark.closest('[data-step]');
+      mark.addEventListener('change', () => state.change('steps', step.id, { completed: mark.checked, by: 'learner' }));
+    }
+  }
+  current(segments.find((segment) => segment.id === state.value.position.segment) ?? segments[0]);
+  state.subscribe(() => {
+    for (const [index, link] of links.entries()) {
+      const segment = segments.find((node) => `#${node.id}` === link.getAttribute('href'));
+      if (!segment) continue;
+      if (state.value.position.segment === segment.id) link.setAttribute('aria-current', 'step');
+      else link.removeAttribute('aria-current');
+      const questions = [...segment.querySelectorAll('.quiz-item')].map((node) => state.value.questions[node.id]);
+      const steps = [...segment.querySelectorAll('[data-step]')];
+      const completed = questions.filter((entry) => entry?.state === 'answered').length + steps.filter((step) => state.value.steps[step.id]?.completed).length;
+      const total = questions.length + steps.length;
+      statuses[index].textContent = total && completed === total ? 'Completed' : completed ? 'Partly completed' : questions.some((entry) => entry?.state === 'skipped') ? 'Skipped' : 'Not completed';
+      for (const step of steps) {
+        const mark = step.querySelector('input[data-completed]');
+        if (mark) mark.checked = !!state.value.steps[step.id]?.completed;
+      }
+    }
+  });
+  globalThis.addEventListener('scroll', () => {
+    current(segments.filter((segment) => segment.getBoundingClientRect().top <= 0).at(-1) ?? segments[0]);
+  }, { passive: true });
 }
 
 // Spec 49 D3: the status line of a lab reply, its final line only when the reader reported done and that line starts
@@ -434,20 +549,49 @@ export function mountReplays(root, player) {
   for (const el of root.querySelectorAll('[data-cast]')) player.create(el.dataset.castText !== undefined ? { data: el.dataset.castText } : el.dataset.cast, el);
 }
 
-if (typeof document !== 'undefined') {
-  renderNav();
-  const parts = [...document.querySelectorAll('script[data-quiz]')].map((script) => {
-    let container = script.closest('[data-block="quiz"]');
-    if (!container) {
-      container = el('div');
-      script.after(container);
-    }
-    return { container, items: JSON.parse(script.textContent).items, predict: !!script.closest('[data-block="predict"]') };
+// Install print views even on a mismatch. Never turn a mismatch into a blank lesson.
+export function initializeLesson() {
+  const enabled = document.body.dataset.assetBundle === ASSET_BUNDLE &&
+    getComputedStyle(document.documentElement).getPropertyValue('--teach-asset-bundle').trim() === ASSET_BUNDLE;
+  if (!enabled) {
+    const warning = el('p', 'asset-mismatch', 'The lesson assets do not match. Answers and completed marks are not being saved.');
+    warning.setAttribute('role', 'alert');
+    document.body.prepend(warning);
+    for (const control of document.querySelectorAll('button, input, select, textarea')) control.disabled = true;
+    // The terminal can inject Run buttons after this script. Capture their activation too.
+    const refuse = (event) => {
+      if (!event.target.closest('button, input, select, textarea')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('click', refuse, true);
+    document.addEventListener('change', refuse, true);
+    document.addEventListener('keydown', refuse, true);
+  }
+  const parts = [...document.querySelectorAll('script[data-quiz]')].map((script) => ({
+    container: script.closest('[data-block]'), items: JSON.parse(script.textContent).items,
+  }));
+  const state = createLessonState();
+  renderQuiz(mergeQuizzes(parts), { state, enabled });
+  let disclosures;
+  globalThis.addEventListener('beforeprint', () => {
+    if (disclosures) return;
+    disclosures = [...document.querySelectorAll('details')]
+      .filter((node) => node.dataset.hint === undefined && node.dataset.solution === undefined && node.dataset.answer === undefined)
+      .map((node) => [node, node.open]);
+    for (const [node] of disclosures) node.open = true;
   });
-  if (parts.length) renderQuiz(mergeQuizzes(parts));
-  const local = exportKey() !== undefined && document.querySelector('[data-block="progress"]');
-  if (local) renderLocalProgress(local);
+  globalThis.addEventListener('afterprint', () => {
+    for (const [node, open] of disclosures ?? []) node.open = open;
+    disclosures = undefined;
+  });
+  if (!enabled) return state;
+  renderSegments(document, state);
+  renderNav();
   renderLab(document.querySelector('[data-block="lab"]'));
   renderCopy(document);
   mountReplays(document, globalThis.AsciinemaPlayer);
+  return state;
 }
+
+if (typeof document !== 'undefined') initializeLesson();

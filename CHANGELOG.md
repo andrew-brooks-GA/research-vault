@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P1c: format 2 questions give immediate feedback and skips, exclude openings from the page grade, derive segment completion from answers and step marks, move focus without hiding text, block controls on mixed assets, and print questions with an answer appendix containing labelled hints, solutions and model answers by activity, hidden beside activities in print. Other disclosures open for print and restore their prior state; the appendix stays hidden on screen. State stays in memory until P1d; complete attempts still use the current positional endpoint. Legacy assets are unchanged.
+
 - Add the teach-2 asset bundle, `teach assets upgrade <workspace>`, and format 2 bundle version, hash and missing-file lint checks (P1b). Preserve old assets and workspace serving behavior; widget behavior and export changes remain later slices.
 
 - **Tests:** preserve published format 1 rule assertions while expecting D7 format warnings in CLI output and format 2 on clean drafts; keep the full format 1 example byte-identical to its fixture.
