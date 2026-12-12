@@ -3,11 +3,12 @@
 // which needs a pin (R12). D8: a certification run's start, end and cancel.
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { writeAtomic } from './fsutil.ts';
+import { sha256Hex } from './hash.ts';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseFrontmatter } from './frontmatter.ts';
-import { LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, EXITED_GROUP_PIPE_CLOSE_DELAY_MS, stopGroup } from './labs.ts';
-import { LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
+import { CHECKER_VERSION, LAB_TEXT_BAD_RE, LAB_OUTPUT_MAX, STOP_GRACE, KILL_WAIT, EXITED_GROUP_PIPE_CLOSE_DELAY_MS, stopGroup } from './labs.ts';
+import { isFormat2, LESSON_ID_RE, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf } from './lesson-format.ts';
 import { idTimestamp, nextAttemptId, writeAttempt, missionPrefs } from './teach.ts';
 import { show } from './escape.ts';
 import { assertInsideWorkspaceFolder, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
@@ -22,7 +23,7 @@ const CERTIFICATION_MINUTES_MAX = 1440;
 const PERCENT_FULL = 100;
 
 type Problem = { problem: string };
-type ParsedCheck = { passed: string[]; failed: { id: string; hint: string }[]; unreached: string[] };
+type ParsedCheck = { passed: string[]; failed: { id: string; hint: string; diagnosis?: string }[]; unreached: string[] };
 type ChildStatus = number | string | null;
 type CheckerOutput = { code: ChildStatus; stdout: string; stderr?: string };
 type GroupResult = (CheckerOutput & { stderr: string }) | Problem;
@@ -72,7 +73,8 @@ type GradedTask = CheckedTask & { nnnn: string; lesson: string };
 // The checker's standard output, its ok and FAIL lines (LF or CRLF), read against the requirements:
 // { passed, failed: { id, hint }[], unreached }, each in file order, or { problem } for an exit code other than 0 and 1, an id the file does not hold or printed twice, a hint
 // with a LAB_TEXT_BAD_RE character, exit 0 without ok for every id, or exit 1 with no FAIL line. Other lines are ignored.
-export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], { code, stdout }: Pick<CheckerOutput, 'code' | 'stdout'>): ParsedCheck | Problem {
+export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], { code, stdout }: Pick<CheckerOutput, 'code' | 'stdout'>, checkerVersion = 1): ParsedCheck | Problem {
+  if (checkerVersion === CHECKER_VERSION) return parseDiagnosticChecker(requirements, { code, stdout });
   if (code !== 0 && code !== 1) return { problem: `check.sh exited ${code}` };
   const ids = requirements.map((requirement: Pick<Requirement, 'id'>) => requirement.id);
   const seen = new Map<string, string | null>(); // id -> null for ok, the hint for FAIL
@@ -99,6 +101,61 @@ export function parseChecker(requirements: readonly Pick<Requirement, 'id'>[], {
   if (code === 0 && passed.length !== ids.length) return { problem: 'check.sh exited 0 without ok for every requirement' };
   if (code === 1 && !failed.length) return { problem: 'check.sh exited 1 with no FAIL line' };
   return { passed, failed, unreached: ids.filter((id: string) => !seen.has(id)) };
+}
+
+export { CHECKER_VERSION } from './labs.ts';
+
+function parseDiagnosticChecker(requirements: readonly Pick<Requirement, 'id'>[], { code, stdout }: Pick<CheckerOutput, 'code' | 'stdout'>): ParsedCheck | Problem {
+  const invalid = (): Problem => ({ problem: 'CHECKER_OUTPUT_INVALID: checker results do not match protocol 2' });
+  if (code !== 0 && code !== 1) return invalid();
+  const ids = requirements.map(requirement => requirement.id);
+  const seen = new Map<string, { diagnosis: string; hint: string } | null>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^ok (\S+)$/.exec(line) ?? /^FAIL (\S+): (.+)$/.exec(line);
+    if (!match) {
+      if (/^\s*(?:ok|FAIL)\b/i.test(line)) return invalid();
+      continue;
+    }
+    const [, id, failure] = match;
+    if (id === undefined || !ids.includes(id) || seen.has(id)) return invalid();
+    if (failure === undefined) { seen.set(id, null); continue; }
+    let value: unknown;
+    try { value = parseJson(failure); } catch { return invalid(); }
+    if (!isRecord(value) || Object.keys(value).sort().join(',') !== 'diagnosis,hint' ||
+        typeof value.diagnosis !== 'string' || !value.diagnosis.trim() || typeof value.hint !== 'string' ||
+        LAB_TEXT_BAD_RE.test(value.diagnosis) || LAB_TEXT_BAD_RE.test(value.hint)) return invalid();
+    seen.set(id, { diagnosis: value.diagnosis, hint: value.hint });
+  }
+  const passed = ids.filter(id => seen.get(id) === null);
+  const failed = ids.flatMap(id => { const failure = seen.get(id); return failure ? [{ id, ...failure }] : []; });
+  if ((code === 0 && passed.length !== ids.length) || (code === 1 && !failed.length)) return invalid();
+  return { passed, failed, unreached: ids.filter(id => !seen.has(id)) };
+}
+
+// Captures are authored by running wrong work, never by lint. One file covers all requirements.
+export function checkerEvidenceProblem(ws: string, checker: string, requirements: readonly Pick<Requirement, 'id'>[], capture: string): string | null {
+  const problem = 'provide current hashed failure captures with a diagnosis for every requirement';
+  try {
+    if (!isInside(ws, checker) || !isInside(ws, capture) || !lstatSync(checker).isFile() || !lstatSync(capture).isFile()) return problem;
+    const doc = parseJson(readFileSync(capture, 'utf8'));
+    if (!isRecord(doc) || doc.checkerSha256 !== sha256Hex(readFileSync(checker)) || !Array.isArray(doc.runs)) return problem;
+    const failures = new Set<string>();
+    for (const run of doc.runs) {
+      if (!isRecord(run) || run.code !== 1 || typeof run.stdout !== 'string') return problem;
+      const parsed = parseChecker(requirements, { code: run.code, stdout: run.stdout }, CHECKER_VERSION);
+      if ('problem' in parsed) return problem;
+      for (const failure of parsed.failed) failures.add(failure.id);
+    }
+    return requirements.length && requirements.every(requirement => failures.has(requirement.id)) ? null : problem;
+  } catch { return problem; }
+}
+
+export function taskDiagnosisProblem(ws: string, lessonNumber: string): string | null {
+  const checker = join(ws, 'evidence', lessonNumber, 'check.sh');
+  if (!existsSync(checker)) return null;
+  const metadata = readRequirements(ws, lessonNumber);
+  return metadata.checkerVersion !== CHECKER_VERSION || metadata.problems.length ? 'declare checkerVersion: 2 with valid requirements and capture diagnostic failures' :
+    checkerEvidenceProblem(ws, checker, metadata.requirements.filter(requirementShape), join(ws, 'evidence', lessonNumber, 'checker-failures.json'));
 }
 
 // D4: evidence/NNNN/check.sh by its absolute path, no shell, from the workspace root, leading its own process group,
@@ -213,9 +270,9 @@ export function answeredAttempt(requirements: readonly Pick<Requirement, 'id' | 
 // D4's lines, one requirement after another in file order; with `hints` false and a failure, a last line on how to ask,
 // unless `ask` is false (D8: hints held back in a certification run).
 export function reportLines(requirements: readonly Pick<Requirement, 'id' | 'text' | 'read'>[], parsed: Pick<ParsedCheck, 'passed' | 'failed'>, { hints, n: lessonNumber, ask = true }: { hints: boolean; n: number; ask?: boolean }): string[] {
-  const failed = new Map(parsed.failed.map((failure: ParsedCheck['failed'][number]) => [failure.id, failure.hint]));
+  const failed = new Map(parsed.failed.map((failure: ParsedCheck['failed'][number]) => [failure.id, failure]));
   const lines = requirements.flatMap((requirement: Pick<Requirement, 'id' | 'text' | 'read'>) => (parsed.passed.includes(requirement.id) ? [`ok ${requirement.id}: ${requirement.text}`]
-    : failed.has(requirement.id) ? [`FAIL ${requirement.id}: ${requirement.text}`, ...(hints ? [`  hint: ${failed.get(requirement.id)}`] : []), `  read: ${requirement.read}`]
+    : failed.has(requirement.id) ? [`FAIL ${requirement.id}: ${requirement.text}`, ...(failed.get(requirement.id)?.diagnosis ? [`  diagnosis: ${failed.get(requirement.id)?.diagnosis}`] : []), ...(hints && failed.get(requirement.id)?.hint ? [`  hint: ${failed.get(requirement.id)?.hint}`] : []), `  read: ${requirement.read}`]
       : [`not reached ${requirement.id}: ${requirement.text}`]));
   if (!hints && ask && failed.size) lines.push(`hints: ./check --hints ${lessonNumber}`);
   return lines;
@@ -234,15 +291,18 @@ export function taskLesson(ws: string, lessonNumber: string): LessonResult {
 export async function checkTask(ws: string, lessonNumber: string, options?: CheckOptions | null): Promise<CheckedTask | Problem> {
   if (!options?.signals) throw new Error('checkTask: expected a signal source');
   const { err, env = process.env, runner = runChecker, signals } = options;
-  const { timeout, requirements, problems } = readRequirements(ws, lessonNumber);
+  const { timeout, requirements, problems, checkerVersion } = readRequirements(ws, lessonNumber);
   const [problem] = problems;
   if (problem !== undefined) return { problem };
   if (!requirements.every(requirementShape)) throw new Error('checkTask: expected validated requirements');
   try { err(`check: evidence/${lessonNumber}/check.sh`); } catch { /* The announcement is best effort. */ }
   const run = await runner(ws, lessonNumber, { timeoutMs: timeout * MS_PER_SECOND, env, signals });
   if ('problem' in run) return run;
-  const parsed = parseChecker(requirements, run);
+  const lesson = taskLesson(ws, lessonNumber).lesson;
+  const format2 = lesson !== undefined && isFormat2(readFileSync(join(ws, 'lessons', `${lesson}.html`), 'utf8'));
+  const parsed = parseChecker(requirements, run, format2 ? CHECKER_VERSION : checkerVersion);
   if (!('problem' in parsed)) return { requirements, parsed };
+  if (format2 || checkerVersion === CHECKER_VERSION) return parsed;
   const { stderr = '' } = run;
   const last = stderr.split('\n').map((line: string) => line.trim()).filter(Boolean).at(-1)?.replace(new RegExp(LAB_TEXT_BAD_RE, 'gu'), '?');
   return { problem: last ? `${parsed.problem}; stderr: ${last}` : parsed.problem };
@@ -469,7 +529,7 @@ export async function endRun(ws: string, schema: Parameters<typeof writeAttempt>
   const elapsedMinutes = minutesOf(runState, end);
   out(`time: ${elapsedMinutes} minutes${!runState.minutes ? '' : elapsedMinutes <= runState.minutes ? ` (limit ${runState.minutes})` : `, ${elapsedMinutes - runState.minutes} over the limit of ${runState.minutes}`}`);
   const hints = missionPrefs(ws).hints === 'always';
-  for (const gradedTask of graded) for (const line of [`${gradedTask.lesson}:`, ...reportLines(gradedTask.requirements, gradedTask.parsed, { hints, n: Number(gradedTask.nnnn) })]) out(line);
+  for (const gradedTask of graded) for (const line of [`${gradedTask.lesson}:`, ...reportLines(gradedTask.requirements, gradedTask.parsed, { hints: hints && (runState.hints || !gradedTask.parsed.failed.some(failure => failure.diagnosis !== undefined)), n: Number(gradedTask.nnnn), ask: runState.hints || !gradedTask.parsed.failed.some(failure => failure.diagnosis !== undefined) })]) out(line);
   return EXIT_OK;
 }
 

@@ -19,8 +19,8 @@ import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
 
-// Format 1 task/store tests keep published fixtures and exclude only D7's compatibility warning.
-const lintWorkspace = (...args) => rawLintWorkspace(...args).filter(({ code }) => code !== 'LESSON_FORMAT_OLD');
+// Format 1 task/store tests keep published fixtures and exclude D7's format and checker compatibility warnings.
+const lintWorkspace = (...args) => rawLintWorkspace(...args).filter(({ code, warning }) => code !== 'LESSON_FORMAT_OLD' && !(code === 'TASK_CHECK_DIAGNOSIS' && warning));
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
@@ -456,7 +456,7 @@ test('teach check arguments: no evidence folder, no number, and a flag before th
   const bare = check(ws);
   assert.equal(bare.status, 2);
   assert.match(bare.stderr, USAGE_RE);
-  assert.ok(bare.stderr.includes('check [--dry-run] [--hints] <N> [workspace]'));
+  assert.ok(bare.stderr.includes('check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace]'));
   const two = check(ws, '1', '2');
   assert.equal(two.status, 2);
   assert.match(two.stderr, USAGE_RE);
@@ -999,7 +999,7 @@ test('certification start: SIGINT during a setup stops its group, removes the st
 
 test('certification forms: --start with --certify, --certify 1, --cancel 1 and --minutes 5 1 without --start print the usage and exit 2', () => {
   const ws = copy();
-  for (const args of [['--start', '1', '--certify'], ['--certify', '1'], ['--cancel', '1'], ['--minutes', '5', '1'], ['--pass', '50', '1'], ['--no-hints', '1'],
+  for (const args of [['--start', '1', '--certify'], ['--certify', '1'], ['--cancel', '1'], ['--minutes', '5', '1'], ['--pass', '50', '1'], ['--no-hints', '--hints', '1'],
     ['--certify', '--hints'], ['--cancel', '--certify'], ['--start', '1', '--hints'], ['--start']]) {
     const r = check(ws, ...args);
     assert.equal(r.status, 2, args.join(' '));
@@ -1768,4 +1768,133 @@ test('checking the same results after a procedure definition changes records a f
     const digests = after.map(name => parseFrontmatter(readFileSync(join(ws, 'attempts', name), 'utf8')).data.check_digest).filter(Boolean);
     assert.equal(new Set(digests).size, 2);
   } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+});
+
+test('protocol 2 parses diagnostic failures with LF or CRLF and leaves omitted requirements unreached', () => {
+  for (const newline of ['\n', '\r\n']) assert.deepEqual(parseChecker(REQS, { code: 1, stdout: ['ok a-exists', 'FAIL b-exists: {"diagnosis":"b.txt is absent","hint":"Create b.txt"}', ''].join(newline) }, 2), {
+    passed: ['a-exists'], failed: [{ id: 'b-exists', diagnosis: 'b.txt is absent', hint: 'Create b.txt' }], unreached: ['b-text'],
+  });
+});
+
+test('protocol 2 rejects malformed result lines and inconsistent exits', () => {
+  const failure = 'FAIL a-exists: {"diagnosis":"Missing file","hint":""}';
+  for (const stdout of ['FAIL unknown', 'ok', 'OK unknown', 'FAIL a-exists: old hint', 'FAIL a-exists: {',
+    ...[{ hint: '' }, { diagnosis: 'x' }, { diagnosis: ' ', hint: '' }, { diagnosis: 'x', hint: '', extra: 1 }, { diagnosis: 3, hint: '' },
+      ...['\u0000', '\n', '\r', '\u2028', '\u202e'].flatMap(char => [{ diagnosis: `x${char}`, hint: '' }, { diagnosis: 'x', hint: char }])].map(value => `FAIL a-exists: ${JSON.stringify(value)}`),
+    `${failure}\n${failure}`, `${failure}\nok unknown`]) {
+    assert.ok(parseChecker(REQS, { code: 1, stdout }, 2).problem, JSON.stringify(stdout));
+  }
+  for (const [code, stdout] of [[0, failure], [0, ''], [1, 'ok a-exists'], [2, failure]]) assert.ok(parseChecker(REQS, { code, stdout }, 2).problem);
+});
+
+test('diagnosis stays visible when hints are withheld and empty hints are omitted', async () => {
+  const { reportLines } = await import('../bin/lib/task.ts');
+  const requirements = [{ id: 'first', text: 'First requirement', read: 'model' }, { id: 'next', text: 'Next requirement', read: 'example' }];
+  const parsed = { passed: [], failed: [{ id: 'first', diagnosis: 'Expected 42; found 13.', hint: 'Multiply by six.' }] };
+  for (const ask of [true, false]) assert.deepEqual(reportLines(requirements, parsed, { hints: false, n: 1, ask }), [
+    'FAIL first: First requirement', '  diagnosis: Expected 42; found 13.', '  read: model', 'not reached next: Next requirement', ...(ask ? ['hints: ./check --hints 1'] : []),
+  ]);
+  assert.ok(reportLines(requirements, parsed, { hints: true, n: 1 }).includes('  hint: Multiply by six.'));
+  parsed.failed[0].hint = '';
+  assert.ok(!reportLines(requirements, parsed, { hints: true, n: 1 }).some(line => line.startsWith('  hint:')));
+});
+
+test('checkerVersion 2 selects diagnostic parsing without changing requirements version', async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, { version: 1, checkerVersion: 2, requirements: REQS });
+  assert.deepEqual(readRequirements(ws, '0001').problems, []);
+  const checked = await checkTask(ws, '0001', { err: () => {}, signals: process, runner: () => ({ code: 1, stdout: 'FAIL a-exists: {"diagnosis":"File absent","hint":"Create it"}\n' }) });
+  assert.equal(checked.parsed?.failed[0].diagnosis, 'File absent');
+});
+
+test('malformed protocol 2 output changes no workspace names or bytes', async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, { version: 1, checkerVersion: 2, requirements: REQS });
+  writeChecker(ws, `echo 'FAIL a-exists: old hint'\nexit 1\n`);
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  const checked = await directCheck(ws, {});
+  assert.equal(checked.status, 2);
+  assert.equal(checked.stdout, '');
+  assert.deepEqual(snapshot(), before);
+});
+
+test('format 2 refuses an undeclared old checker without writing workspace files', async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  editFile(join(ws, 'lessons', '0001-files.html'), '<body ', '<body data-lesson-format="2" ');
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  const result = await checkTask(ws, '0001', { err: () => {}, signals: process, runner: () => ({ code: 1, stdout: 'FAIL a-exists: Create it\n' }) });
+  assert.match(result.problem ?? '', /CHECKER_OUTPUT_INVALID/);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('lint requires current captured diagnostic failures covering every requirement and warns for published old checkers', async t => {
+  const { createHash } = await import('node:crypto');
+  const ws = copy(), vault = fixtureVault();
+  t.after(() => { rmSync(ws, { recursive: true, force: true }); rmSync(vault, { recursive: true, force: true }); });
+  const findings = () => rawLintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: loadTeachSchema(ROOT), now: '2026-10-26' }).filter(row => row.code === 'TASK_CHECK_DIAGNOSIS' && row.file.includes('0001'));
+  assert.equal(findings()[0]?.warning, true);
+  editFile(join(ws, 'lessons', '0001-files.html'), '<body ', '<body data-lesson-format="2" ');
+  assert.equal(findings()[0]?.warning, false);
+  writeReqs(ws, { version: 1, checkerVersion: 2, requirements: REQS });
+  assert.equal(findings()[0]?.warning, false);
+  const checkerSha256 = createHash('sha256').update(readFileSync(join(ws, 'evidence', '0001', 'check.sh'))).digest('hex');
+  const runs = REQS.map(({ id }) => ({ code: 1, stdout: `FAIL ${id}: {"diagnosis":"Expected file content is absent","hint":""}\n` }));
+  const evidence = join(ws, 'evidence', '0001', 'checker-failures.json');
+  writeFileSync(evidence, JSON.stringify({ checkerSha256, runs }));
+  assert.deepEqual(findings(), []);
+  for (const doc of [{ checkerSha256: '0'.repeat(64), runs }, { checkerSha256, runs: runs.slice(1) }, { checkerSha256, runs: [{ code: 1, stdout: 'FAIL a-exists: old hint' }] }]) {
+    writeFileSync(evidence, JSON.stringify(doc));
+    assert.equal(findings()[0]?.warning, false);
+  }
+});
+
+test('check --no-hints prints diagnosis and records no hint disclosure', { timeout: 10000 }, async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, { version: 1, checkerVersion: 2, requirements: REQS });
+  writeChecker(ws, `echo 'FAIL a-exists: {"diagnosis":"File absent","hint":"Create it"}'\nexit 1\n`);
+  const result = await directCheck(ws, { 'no-hints': true });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /  diagnosis: File absent/);
+  assert.doesNotMatch(result.stdout, /  hint: Create it/);
+});
+
+test('machine check emits protocol results without recording an attempt', { timeout: 10000 }, async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, { version: 1, checkerVersion: 2, requirements: REQS });
+  writeChecker(ws, `echo 'FAIL a-exists: {"diagnosis":"File absent","hint":"Create it"}'\nexit 1\n`);
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  const result = await directCheck(ws, { machine: true });
+  assert.equal(result.stdout, 'FAIL a-exists: {"diagnosis":"File absent","hint":"Create it"}\n');
+  assert.equal(result.status, 1);
+  assert.deepEqual(snapshot(), before);
+});
+
+function directCheck(ws, flags) {
+  const result = runCheck(ws, [...Object.keys(flags).map(flag => `--${flag}`), '1']);
+  assert.ifError(result.error);
+  return result;
+}
+
+test('certification grading retains diagnosis while holding hints back', async t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const output = io(() => T0);
+  assert.equal(await startRun(ws, ['1'], { minutes: null, pass: null, hints: false }, { ...output, setup: () => ({ code: 0 }) }), 0);
+  output.lines.out.length = 0;
+  const checker = () => ({ requirements: REQS, parsed: { passed: [], failed: [{ id: 'a-exists', diagnosis: 'File absent', hint: 'Create it' }], unreached: ['b-exists', 'b-text'] } });
+  assert.equal(await endRun(ws, loadTeachSchema(ROOT), { ...output, checker }), 0);
+  assert.ok(output.lines.out.includes('  diagnosis: File absent'));
+  assert.ok(!output.lines.out.some(line => /hint:|hints:/.test(line)));
+});
+
+test('draft checker diagnosis evidence is required outside checked-task shapes', t => {
+  const ws = copy(), vault = fixtureVault();
+  t.after(() => { rmSync(ws, { recursive: true, force: true }); rmSync(vault, { recursive: true, force: true }); });
+  mkdirSync(join(ws, 'drafts'), { recursive: true });
+  const html = readFileSync(join(ws, 'lessons', '0001-files.html'), 'utf8').replace('data-shape="project"', 'data-shape="concept"');
+  writeFileSync(join(ws, 'drafts', '0001-files.html'), html);
+  const findings = rawLintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: loadTeachSchema(ROOT) });
+  assert.ok(findings.some(row => row.code === 'TASK_CHECK_DIAGNOSIS' && !row.warning));
 });

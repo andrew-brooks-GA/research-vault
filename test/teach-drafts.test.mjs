@@ -330,3 +330,14 @@ test('requested rebuild reports an unreadable publication without a path or syst
     assert.deepEqual(snapshotTree(ctx.root), before);
   }
 });
+
+test('publish refuses a checker without current diagnostic captures before changing any files', t => {
+  const ctx = workspace(t);
+  mkdirSync(join(ctx.ws, 'evidence', '0001'), { recursive: true });
+  writeFileSync(join(ctx.ws, 'evidence', '0001', 'check.sh'), '#!/bin/sh\necho "FAIL result: old hint"\nexit 1\n');
+  writeFileSync(join(ctx.ws, 'evidence', '0001', 'requirements.json'), JSON.stringify({ version: 1, requirements: [{ id: 'result', text: 'Save result', read: 'model', records: [] }] }));
+  claims(ctx); fit(ctx);
+  const before = snapshotTree(ctx.root);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /TASK_CHECK_DIAGNOSIS/);
+  assert.deepEqual(snapshotTree(ctx.root), before);
+});

@@ -1212,7 +1212,7 @@ const SIGN_OF_LIFE = /^lab: still running, \d+ s$/m;
 
 // Capture the runner's reply without an HTTP listener. The lab scripts still run in their own groups.
 async function runReply(t, ws, action, limits = QUIET_LIMITS) {
-  const { labRunner } = await import('../bin/lib/labs.ts');
+  const { labRunner } = await import('../bin/lib/lab-runner.ts');
   const runner = labRunner(ws, { env: ENV, limits, log() {} });
   t.after(() => runner.stopAll());
   let body = '';
@@ -1572,7 +1572,7 @@ test('labEnv passes through empty strings and omits undefined entries', async ()
 });
 
 test('the runner reports a synchronous spawn validation error with its Node error code', { timeout: 3000 }, async () => {
-  const { labRunner } = await import('../bin/lib/labs.ts');
+  const { labRunner } = await import('../bin/lib/lab-runner.ts');
   const { ws } = labWorkspace();
   const runner = labRunner(ws, { env: { PATH: 'bad\0path' }, log: () => {} });
   const res = { writeHead() {}, on() {} };
@@ -1582,4 +1582,116 @@ test('the runner reports a synchronous spawn validation error with its Node erro
   });
   assert.equal(line, 'lab: could not start: ERR_INVALID_ARG_VALUE\n');
   assert.equal(existsSync(join(ws, 'up-ran')), false);
+});
+
+function diagnosticLab() {
+  const fixture = runWs({ up: '#!/bin/sh\nexit 0\n', verify: '#!/bin/sh\necho \'FAIL result: {"diagnosis":"Expected 42; found 13.","hint":"Multiply by six."}\'\nexit 1\n' });
+  const { ws } = fixture;
+  const manifestFile = join(ws, 'labs', 'labs.json');
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  const requirements = 'labs/requirements.json';
+  writeFileSync(join(ws, requirements), JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'Save 42', read: 'model', records: [] }] }));
+  manifest.labs.demo.verify = { ...manifest.labs.demo.verify, checkerVersion: 2, requirements };
+  writeFileSync(manifestFile, JSON.stringify(manifest));
+  writeLesson(ws, '0001-lab', 'demo', sha(JSON.stringify(['demo', manifest.labs.demo])));
+  return fixture;
+}
+
+test('lab verify metadata retains a contained requirement definition and protocol version', () => {
+  const { ws } = diagnosticLab();
+  assert.equal(readLabs(ws).labs.demo.verify.checkerVersion, 2);
+  assert.equal(readLabs(ws).labs.demo.verify.requirements, 'labs/requirements.json');
+});
+
+test('diagnostic lab verify reports diagnosis with hints withheld', { timeout: 10000 }, async t => {
+  const { ws } = diagnosticLab();
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n## Constraints\n- Hints: on request\n');
+  const output = await runReply(t, ws, 'verify');
+  assert.match(output, /  diagnosis: Expected 42; found 13\./);
+  assert.doesNotMatch(output, /  hint: Multiply/);
+  assert.match(output, /lab: verify fail/);
+});
+
+test('diagnostic lab verify rejects exit zero without result lines and changes no files', { timeout: 10000 }, async t => {
+  const { ws } = diagnosticLab();
+  const manifestFile = join(ws, 'labs', 'labs.json');
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  const body = '#!/bin/sh\necho log only\n';
+  writeFileSync(join(ws, manifest.labs.demo.verify.script), body);
+  manifest.labs.demo.verify.sha256 = sha(body);
+  writeFileSync(manifestFile, JSON.stringify(manifest));
+  writeLesson(ws, '0001-lab', 'demo', sha(JSON.stringify(['demo', manifest.labs.demo])));
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  const output = await runReply(t, ws, 'verify');
+  assert.match(output, /CHECKER_OUTPUT_INVALID/);
+  assert.doesNotMatch(output, /lab: verify pass/);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('lab requirement definitions cannot follow a link outside the workspace', () => {
+  const { ws } = diagnosticLab();
+  const outside = tempDir('rv-lab-requirements-outside-');
+  const bytes = '{"version":1}';
+  writeFileSync(join(outside, 'requirements.json'), bytes);
+  unlinkSync(join(ws, 'labs', 'requirements.json'));
+  symlinkSync(join(outside, 'requirements.json'), join(ws, 'labs', 'requirements.json'));
+  const before = readdirSync(outside).map(name => [name, readFileSync(join(outside, name))]);
+  assert.throws(() => readLabs(ws), /requirements/);
+  assert.deepEqual(readdirSync(outside).map(name => [name, readFileSync(join(outside, name))]), before);
+});
+
+test('format 2 lab lint requires diagnostic verify metadata', () => {
+  const { ws } = runWs({ up: '#!/bin/sh\nexit 0\n', verify: '#!/bin/sh\nexit 0\n' });
+  const file = join(ws, 'lessons', '0001-lab.html');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<body ', '<body data-lesson-format="2" '));
+  const vault = fixtureVault(); made.push(vault);
+  const findings = lintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: SCHEMA });
+  assert.ok(findings.some(row => row.code === 'LAB_VERIFY_DIAGNOSIS' && !row.warning));
+});
+
+test('format 2 lab verify cannot fall back to exit-code-only verification', { timeout: 10000 }, async t => {
+  const { ws } = runWs({ up: '#!/bin/sh\nexit 0\n', verify: '#!/bin/sh\necho legacy\n' });
+  const page = join(ws, 'lessons', '0001-lab.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-lesson-format="2" '));
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  const output = await runReply(t, ws, 'verify');
+  assert.match(output, /CHECKER_OUTPUT_INVALID/);
+  assert.doesNotMatch(output, /lab: verify pass/);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('format 2 lab lint requires captured failures from the current verify script', () => {
+  const { ws } = diagnosticLab();
+  const page = join(ws, 'lessons', '0001-lab.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<body ', '<body data-lesson-format="2" '));
+  const vault = fixtureVault(); made.push(vault);
+  const findings = () => lintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: SCHEMA }).filter(row => row.code === 'LAB_VERIFY_DIAGNOSIS');
+  assert.ok(findings().length);
+  mkdirSync(join(ws, 'evidence', '0001'), { recursive: true });
+  writeFileSync(join(ws, 'evidence', '0001', 'verify-failures.json'), JSON.stringify({ checkerSha256: sha(readFileSync(join(ws, 'labs', 'verify.sh'))), runs: [{ code: 1, stdout: 'FAIL result: {"diagnosis":"Expected 42; found 13.","hint":""}\n' }] }));
+  assert.deepEqual(findings(), []);
+});
+
+test('diagnostic lab verify keeps diagnosis when certification holds hints back', { timeout: 10000 }, async t => {
+  const { ws } = diagnosticLab();
+  writeFileSync(join(ws, '.teach-certify.json'), JSON.stringify({ id: 'c-20260101-100000', started: '2026-01-01T10:00:00.000Z', tasks: ['0001'], minutes: null, pass: null, hints: false }));
+  const output = await runReply(t, ws, 'verify');
+  assert.match(output, /  diagnosis: Expected 42; found 13\./);
+  assert.doesNotMatch(output, /  hint:|hints:/);
+});
+
+test('diagnostic lab verify preserves the per-line output limit', { timeout: 10000 }, async t => {
+  const { ws } = diagnosticLab();
+  const manifestFile = join(ws, 'labs', 'labs.json');
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  const body = `#!/bin/sh\nprintf '%s\\n' 'FAIL result: ${JSON.stringify({ diagnosis: 'x'.repeat(65537), hint: '' })}'\nexit 1\n`;
+  writeFileSync(join(ws, manifest.labs.demo.verify.script), body);
+  manifest.labs.demo.verify.sha256 = sha(body);
+  writeFileSync(manifestFile, JSON.stringify(manifest));
+  writeLesson(ws, '0001-lab', 'demo', sha(JSON.stringify(['demo', manifest.labs.demo])));
+  const output = await runReply(t, ws, 'verify');
+  assert.match(output, /CHECKER_OUTPUT_INVALID/);
+  assert.doesNotMatch(output, /x{100}/);
 });

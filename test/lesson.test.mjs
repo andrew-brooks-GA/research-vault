@@ -31,7 +31,7 @@ const copyFixture = () => {
 };
 const codes = (findings) => findings.map((f) => f.code).sort();
 // Format 1 rule tests keep their published fixtures; D7's format warning is tested separately below.
-const legacyFindings = (findings) => findings.filter(({ code }) => code !== 'LESSON_FORMAT_OLD');
+const legacyFindings = (findings) => findings.filter(({ code, warning }) => code !== 'LESSON_FORMAT_OLD' && !(code === 'TASK_CHECK_DIAGNOSIS' && warning));
 const lintFile = (dir, rel, ctx = ctxFor(dir)) => legacyFindings(lintLesson(join(dir, rel), ctx));
 const lintWorkspace = (...args) => legacyFindings(rawLintWorkspace(...args));
 

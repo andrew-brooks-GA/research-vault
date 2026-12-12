@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
 import { runFitFixtureNode } from './fit-fixture.mjs';
 import { workspaceBrief } from '../hooks/session-start.ts';
@@ -20,7 +21,7 @@ const VAULT = fixtureVault();
 const oldFormatWarning = (lesson) => `warning LESSON_FORMAT_OLD  lessons/${lesson}.html: lesson format 2 is required for drafts; published old lessons retain legacy checks\n`;
 const GOOD_FORMAT_WARNINGS = oldFormatWarning('0001-good') + oldFormatWarning('0003-review-good');
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -241,7 +242,7 @@ test('teach lint screens a multiline HTML attribute in a finding message', (t) =
   ]);
 });
 
-test('teach lint is clean for a task draft beside a published tool lesson with an unmet rubric', (t) => {
+test('teach lint is clean for a task draft beside a published tool lesson with an unmet rubric', { timeout: 30000 }, (t) => {
   const ws = screenWorkspace(t, 'lessons', 'drafts', 'assets', 'evidence');
   writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n- printf\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
   writeFileSync(join(ws, 'PATH.md'), '1. The fxctl tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n' +
@@ -253,6 +254,30 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
   for (const name of ['setup.sh', 'check.sh', 'solution.sh', 'requirements.json']) {
     cpSync(join(ws, 'evidence/0007', name), join(ws, 'evidence/0004', name));
   }
+  // Upgrade only the draft's checker, and capture its actual failure branches.
+  const evidence = join(ws, 'evidence/0007');
+  const requirementsFile = join(evidence, 'requirements.json');
+  const requirements = JSON.parse(readFileSync(requirementsFile, 'utf8'));
+  writeFileSync(requirementsFile, JSON.stringify({ ...requirements, checkerVersion: 2 }));
+  const checker = join(evidence, 'check.sh');
+  writeFileSync(checker, readFileSync(checker, 'utf8')
+    .replace('FAIL prediction: multiply 8 by six and save that number in prediction.txt',
+      'FAIL prediction: {"diagnosis":"prediction.txt does not contain 48","hint":"Multiply 8 by six and save it"}')
+    .replace('FAIL output: save the line printed by fx for input 8 in output.txt',
+      'FAIL output: {"diagnosis":"output.txt does not contain 48","hint":"Save the output of fx for input 8"}'));
+  const capture = () => {
+    const result = spawnSync(checker, [], { cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+    return { code: result.status, stdout: result.stdout };
+  };
+  const runs = [capture()];
+  mkdirSync(join(ws, 'teach-0007'));
+  writeFileSync(join(ws, 'teach-0007/prediction.txt'), '48\n');
+  runs.push(capture());
+  rmSync(join(ws, 'teach-0007'), { recursive: true });
+  writeFileSync(join(evidence, 'checker-failures.json'), JSON.stringify({
+    checkerSha256: createHash('sha256').update(readFileSync(checker)).digest('hex'), runs,
+  }));
   // This clean draft uses format 2 while the published tool page keeps its legacy rubric.
   const question = (id, role, correct) => ({ id, role, tests: 't-model', q: 'What does fx do?',
     options: ['Multiply by six', 'Subtract by six', 'Divide by six'], correct,
@@ -277,7 +302,7 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
   writeFileSync(join(ws, 'drafts/0007-task-fx.html'), draft);
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);
-  assert.equal(r.stdout, 'lint: clean\n' + oldFormatWarning('0004-tool-fxctl') + 'warning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
+  assert.equal(r.stdout, 'lint: clean\n' + 'warning TASK_CHECK_DIAGNOSIS  evidence/0004/check.sh: declare checkerVersion: 2 with valid requirements and capture diagnostic failures\n' + oldFormatWarning('0004-tool-fxctl') + 'warning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
 });
 
 test('teach lint removes bidi and zero-width characters without cutting a long finding at 300', (t) => {
@@ -487,7 +512,8 @@ test('CLI teach lint on the workspace exits 1 and prints the bad codes in the va
     'QUIZ_ANSWER_SPREAD', 'QUIZ_CORRECT_RANGE', 'QUIZ_TOO_FEW', 'QUIZ_WHY_MISSING',
   ]);
   assert.ok(violations.includes('LESSON_SHAPE_BLOCK_MISSING  lessons/0002-bad.html: missing block: step'));
-  assert.deepEqual(warnings, ['warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix',
+  assert.deepEqual(warnings, ['warning TASK_CHECK_DIAGNOSIS  evidence/0007/check.sh: declare checkerVersion: 2 with valid requirements and capture diagnostic failures',
+    'warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix',
     ...['0001-good', '0002-bad'].map((lesson) => oldFormatWarning(lesson).trimEnd()),
     'warning WARN_EXAMPLE_NO_OUTPUT  lessons/0002-bad.html: example <pre> "$ fxctl run 7" has no output line; show the output unless the command prints nothing',
     ...['0003-review-good', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-task-fx'].map((lesson) => oldFormatWarning(lesson).trimEnd())]);

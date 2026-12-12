@@ -4,16 +4,14 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
-import type { ServerResponse } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
-import { HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
+import { isFormat2, HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
 import { HTTP } from './http-status.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
-import { MS_PER_SECOND } from './time.ts';
 import { MIB } from './units.ts';
 import { findSecrets } from './secrets.ts';
 
@@ -22,21 +20,21 @@ const SHEBANG = '#!';
 export const EXITED_GROUP_PIPE_CLOSE_DELAY_MS = 200;
 
 type Command = { script: string; sha256: string };
+type Verify = Command & { checkerVersion?: number; requirements?: string };
 type Check = Command & { message: string };
-type Lab = { cost: string; timeout: number; env?: string[]; checks?: Check[]; up: Command; down: Command; verify?: Command; shell?: Command };
+export type Lab = { cost: string; timeout: number; env?: string[]; checks?: Check[]; up: Command; down: Command; verify?: Verify; shell?: Command };
 type Labs = Record<string, Lab>;
 type Manifest = { version: 1; labs: Labs };
 type LessonLab = { id: string | null; pin: string | null; start: number; html: string };
-type LabAction = 'run' | 'stop' | 'reset' | 'verify';
+export type LabAction = 'run' | 'stop' | 'reset' | 'verify';
 type LabScriptAction = LabAction | 'shell';
-type Env = Record<string, unknown>;
-type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
-type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
-type RunnerLimits = StopLimits & { CHECK_TIMEOUT: number; LAB_OUTPUT_MAX: number; LAB_QUIET: number };
-type LineEmitter = (line: string, own: boolean) => void;
+export type Env = Record<string, unknown>;
+export type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
+export type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
+export type LineEmitter = (line: string, own: boolean) => void;
 type OutputChunk = Parameters<StringDecoder['write']>[0];
 type LineRedactor = { write: (chunk: OutputChunk) => void; end: () => void };
-type Job = {
+export type Job = {
   id: string;
   action: Exclude<LabAction, 'stop'>;
   phase: 'checks' | 'up' | 'reset' | 'verify';
@@ -45,21 +43,14 @@ type Job = {
   halt: (() => Promise<boolean>) | null;
   stopping: Promise<boolean> | null;
 };
-type LabResponse = Pick<ServerResponse, 'writeHead' | 'write' | 'end' | 'on' | 'destroyed' | 'writableEnded' | 'writableFinished'>;
-type RunnerOptions = { env: Env; log: (line: string) => void; limits?: Partial<RunnerLimits> | undefined };
-type PostRefusal = Refusal | [typeof HTTP.serviceUnavailable, string];
-type LabRunner = {
-  post: (action: LabAction, id: string, res: LabResponse) => PostRefusal | undefined;
-  stopAll: () => Promise<boolean[]>;
-  killAll: () => void;
-};
 type ScriptStream = NonNullable<ReturnType<typeof spawn>['stdout']>;
 type PipedChild = ReturnType<typeof spawn> & { stdout: ScriptStream; stderr: ScriptStream };
 type LaunchResult = { child: PipedChild; error?: never } | { child?: never; error: string };
 type ScriptExit = { code: number | NodeJS.Signals | null; timedOut: boolean; stopped: boolean };
-type ScriptResult = (ScriptExit & { gone: boolean; error?: never }) |
+export type ScriptResult = (ScriptExit & { gone: boolean; error?: never }) |
   { error: string; code?: never; timedOut?: never; stopped?: never; gone?: never };
 
+export const CHECKER_VERSION = 2;
 export const LAB_ID_RE: RegExp = /^[a-z][a-z0-9-]{0,39}$/;
 export const LAB_ROOTS: string[] = ['labs/', 'evidence/', 'lessons/files/'];
 export const LAB_MANIFEST: string = 'labs/labs.json';
@@ -83,7 +74,7 @@ function scriptLocation(path: unknown) {
 
 // A script path's problem, or null: the root inside the workspace (a symlinked root leading out is refused),
 // the script inside its root and a regular file (lstat).
-function scriptProblem(ws: string, name: unknown) {
+export function scriptProblem(ws: string, name: unknown) {
   const { problem, root, path } = scriptLocation(name);
   if (problem !== undefined) return problem;
   if (!isInside(ws, join(ws, root))) return `has a root, ${root}, that resolves outside the workspace`;
@@ -182,7 +173,14 @@ export function readLabs(ws: string, { checkScriptPaths = true } = {}): Manifest
     }
     const up = command(entry.up, 'up');
     const down = command(entry.down, 'down');
-    const verify = entry.verify === undefined ? undefined : command(entry.verify, 'verify');
+    const diagnostic = isRecord(entry.verify) && ('checkerVersion' in entry.verify || 'requirements' in entry.verify);
+    const verify: Verify | undefined = entry.verify === undefined ? undefined : command(entry.verify, 'verify', diagnostic ? ['checkerVersion', 'requirements'] : []);
+    if (diagnostic && isRecord(entry.verify)) {
+      if (entry.verify.checkerVersion !== CHECKER_VERSION) add('verify checkerVersion must be 2');
+      const definition = entry.verify.requirements;
+      if (typeof definition !== 'string' || scriptLocation(definition).problem || (checkScriptPaths && scriptProblem(ws, definition))) add('verify requirements must be a contained regular requirements file');
+      else if (verify) { verify.checkerVersion = CHECKER_VERSION; verify.requirements = definition; }
+    }
     const shell = entry.shell === undefined ? undefined : command(entry.shell, 'shell');
     if (!costOk || !timeoutOk || !up || !down) continue;
     labs[id] = {
@@ -240,7 +238,7 @@ export const LAB_BODY_MAX: number = 256;
 export const labCookie = (port: number): string => `rv-labs-${port}`;
 
 // Check 9: a regular file lessons/<lesson id>.html whose lab block names `id` and stores its current pin.
-function lessonStoresPin(ws: string, id: string, lab: Lab) {
+export function lessonStoresPin(ws: string, id: string, lab: Lab, format2Only = false) {
   const dir = join(ws, 'lessons');
   if (!isInsideWorkspaceFolder(ws, dir)) return false;
   let names: string[] = [];
@@ -249,7 +247,9 @@ function lessonStoresPin(ws: string, id: string, lab: Lab) {
     const file = join(dir, lessonFile);
     try {
       if (!lstatSync(file).isFile() || !isInsideWorkspaceFolder(ws, dir, file)) return false;
-      const labBlock = lessonLab(readFileSync(file, 'utf8'));
+      const html = readFileSync(file, 'utf8');
+      if (format2Only && !isFormat2(html)) return false;
+      const labBlock = lessonLab(html);
       return labBlock?.id === id && checkLessonLabPin(id, lab, labBlock.pin).matchesPin;
     } catch { return false; }
   });
@@ -259,8 +259,7 @@ function lessonStoresPin(ws: string, id: string, lab: Lab) {
 // happen in one turn, and the caller takes the slot in that same turn. `jobs` are the actions running now (check 12
 // and 13). [status, body] of the first that fails, else [200, lab].
 // Check 13's set: the lab's running run (any phase) and verify; Reset's down cannot be stopped from the page.
-const stoppable = (job: Pick<Job, 'id' | 'action'>, id: string) => job.id === id && job.action !== 'reset';
-const stoppedLine = (gone: boolean) => `lab: stopped${gone ? '' : ' (processes remain)'}`;
+export const stoppable = (job: Pick<Job, 'id' | 'action'>, id: string) => job.id === id && job.action !== 'reset';
 export function labRefusal(ws: string, action: LabScriptAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
   let labs: Labs;
   try { ({ labs } = readLabs(ws)); } catch { return [HTTP.internalServerError, 'labs/labs.json is invalid; run teach lint']; }
@@ -366,7 +365,7 @@ export function lineRedactor(values: Iterable<string>, emit: LineEmitter, lineMa
 const sleep = (ms: number) => new Promise<void>((ok: () => void) => setTimeout(ok, ms));
 // A process group still has a member: signal 0 to it succeeds (EPERM: it exists, so it counts).
 const groupAlive = (pgid: number) => { try { process.kill(-pgid, 0); return true; } catch (caught) { return errorCode(caught) === 'EPERM'; } };
-const signalGroup = (pgid: number, sig: NodeJS.Signals) => { try { process.kill(-pgid, sig); } catch { /* the group is gone */ } };
+export const signalGroup = (pgid: number, sig: NodeJS.Signals) => { try { process.kill(-pgid, sig); } catch { /* the group is gone */ } };
 // D5's Stop sequence on one group: SIGTERM; SIGKILL once STOP_GRACE has passed with the group still there; then at
 // most KILL_WAIT for it to go, polled every 20 ms. True when the group is gone. Every signal goes to the group.
 export async function stopGroup(pgid: number, effectiveLimits: StopLimits): Promise<boolean> {
@@ -401,7 +400,7 @@ function launch(ws: string, cmd: Command, env: Record<string, string>): LaunchRe
 // dropped when `put` is null). At `ms`, or when the job is stopped, its group gets the Stop sequence; when the leader
 // exits first, the rest of its group gets it. Resolves after close, once both streams' final lines are out:
 // { error } or { code, timedOut, stopped (the Stop sequence began before the leader exited), gone }.
-function runScript(job: Job, ws: string, cmd: Command, env: Record<string, string>, ms: number, put: LineEmitter | null, values: string[], effectiveLimits: StopLimits): Promise<ScriptResult> {
+export function runScript(job: Job, ws: string, cmd: Command, env: Record<string, string>, ms: number, put: LineEmitter | null, values: string[], effectiveLimits: StopLimits, machine?: { stdout: string; overflow: boolean; max: number }): Promise<ScriptResult> {
   const { child, error } = launch(ws, cmd, env);
   if (error !== undefined) return Promise.resolve({ error });
   // A file that cannot be executed (EACCES, ENOENT) gives no pid and an error event.
@@ -414,6 +413,15 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
     job.halt = halt;
     const streams = [child.stdout, child.stderr];
     const lines = streams.map((stream: ScriptStream) => {
+      if (machine && stream === child.stdout) {
+        const decoder = new StringDecoder('utf8');
+        stream.on('data', (chunk: Buffer) => {
+          if (machine.overflow) return;
+          machine.stdout += decoder.write(chunk);
+          if (Buffer.byteLength(machine.stdout) > machine.max) { machine.overflow = true; machine.stdout = ''; }
+        });
+        return null;
+      }
       if (!put) { stream.resume(); return null; }
       const redactor = lineRedactor(values, put);
       stream.on('data', redactor.write);
@@ -440,105 +448,6 @@ function runScript(job: Job, ws: string, cmd: Command, env: Record<string, strin
     });
     child.on('close', () => finish({ code, timedOut, stopped }));
   });
-}
-
-// The runner of one `teach serve --labs` server: `post` answers a lab POST that passed checks 1 to 5, `stopAll`
-// runs the Stop sequence on every running group (SIGINT, SIGTERM, SIGHUP), and `killAll` sends SIGKILL to each (exit).
-export function labRunner(ws: string, { env, log, limits = {} }: RunnerOptions): LabRunner {
-  const effectiveLimits = { STOP_GRACE, KILL_WAIT, CHECK_TIMEOUT, LAB_OUTPUT_MAX, LAB_QUIET, ...limits };
-  const jobs: Job[] = [];
-  let closing = false;
-  const reply = (res: LabResponse) => {
-    res.writeHead(HTTP.ok, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-    const opened = performance.now();
-    const out = (text: string) => {
-      if (res.destroyed || res.writableEnded) return;
-      res.write(`${text}\n`);
-      timer.refresh();
-    };
-    const timer = setTimeout(() => out(`lab: still running, ${Math.floor((performance.now() - opened) / MS_PER_SECOND)} s`), effectiveLimits.LAB_QUIET).unref();
-    res.on('close', () => clearTimeout(timer));
-    return out;
-  };
-  // At most LAB_OUTPUT_MAX bytes of script output per reply, then one line; the rest is read and dropped.
-  const capped = (out: (line: string) => void) => {
-    let sent = 0, over = false;
-    return (line: string, own: boolean) => {
-      if (over) return;
-      if (!own && (sent += Buffer.byteLength(line) + 1) > effectiveLimits.LAB_OUTPUT_MAX) { over = true; line = `lab: output over ${LAB_OUTPUT_MAX / MIB} MiB not shown`; }
-      out(line);
-    };
-  };
-  const stopJob = (job: Job, reason: NonNullable<Job['reason']>) => {
-    job.reason ??= reason;
-    return job.halt ? job.halt() : Promise.resolve(true);
-  };
-
-  async function steps(job: Job, lab: Lab, out: (line: string) => void, put: LineEmitter, values: string[], runEnv: Record<string, string>) {
-    const ms = lab.timeout * MS_PER_SECOND;
-    const ending = (outcome: ScriptResult, verify?: boolean) => {
-      if (outcome.error) return `lab: ${outcome.error}`;
-      if (verify) return outcome.timedOut ? 'lab: verify fail (timed out)' : outcome.stopped ? 'lab: verify fail (stopped)' : outcome.code === 0 ? 'lab: verify pass' : `lab: verify fail (exit ${outcome.code})`;
-      return outcome.timedOut ? `lab: timed out after ${lab.timeout} s` : outcome.stopped ? stoppedLine(outcome.gone) : `lab: exit ${outcome.code}`;
-    };
-    if (job.action === 'reset') return ending(await runScript(job, ws, lab.down, runEnv, ms, put, values, effectiveLimits));
-    if (job.action === 'verify') {
-      if (!lab.verify) throw new Error('steps: expected a verify script');
-      return ending(await runScript(job, ws, lab.verify, runEnv, ms, put, values, effectiveLimits), true);
-    }
-    let failed = 0;
-    for (const [i, check] of (lab.checks ?? []).entries()) {
-      if (job.reason) return 'lab: stopped';
-      const checkOutcome = await runScript(job, ws, check, runEnv, effectiveLimits.CHECK_TIMEOUT, null, values, effectiveLimits);
-      if (checkOutcome.error?.startsWith('not started')) return `lab: ${checkOutcome.error}`;
-      if (checkOutcome.stopped && !checkOutcome.timedOut) return stoppedLine(checkOutcome.gone);
-      const ok = !checkOutcome.error && !checkOutcome.timedOut && checkOutcome.code === 0;
-      if (!ok) failed++;
-      out(ok ? `lab: check ${i + 1} ok` : `lab: check ${i + 1} failed: ${check.message}`);
-    }
-    if (failed) return `lab: not started, ${failed} check(s) failed`;
-    if (job.reason) return 'lab: stopped';
-    job.phase = 'up';
-    return ending(await runScript(job, ws, lab.up, runEnv, ms, put, values, effectiveLimits));
-  }
-
-  // Checks 6 to 13 and taking the slot, in one turn (nothing here awaits before the slot is taken and the first script
-  // spawned). [status, body] of a refusal, or undefined when this function has taken the reply.
-  function post(action: LabAction, id: string, res: LabResponse): PostRefusal | undefined {
-    if (closing) return [HTTP.serviceUnavailable, 'the server is stopping'];
-    const [status, lab] = labRefusal(ws, action, id, env, jobs);
-    if (status !== HTTP.ok) return [status, lab];
-    const out = reply(res);
-    if (action === 'stop') {
-      Promise.all(jobs.filter((runningJob: Job) => stoppable(runningJob, id)).map((runningJob: Job) => stopJob(runningJob, 'stopped'))).then((gone: boolean[]) => {
-        const line = stoppedLine(gone.every(Boolean));
-        log(`lab ${id} stop: 200 ${line}`);
-        res.end(`${line}\n`);
-      });
-      return undefined;
-    }
-    const job: Job = { id, action, phase: action === 'run' ? 'checks' : action, reason: null, pgid: null, halt: null, stopping: null };
-    jobs.push(job);
-    // The page closing stops its action, except down, which runs to its end.
-    if (action !== 'reset') res.on('close', () => { if (!res.writableFinished) stopJob(job, 'closed'); });
-    const values = (lab.env ?? []).map((envName: string) => {
-      const value = env[envName];
-      if (typeof value !== 'string') throw new Error('post: expected a checked environment value');
-      return value;
-    });
-    steps(job, lab, out, capped(out), values, labEnv(env, lab)).then((line: string) => {
-      jobs.splice(jobs.indexOf(job), 1);
-      log(`lab ${id} ${action}: 200 ${line}`);
-      if (!res.destroyed && !res.writableEnded) res.end(`${line}\n`);
-    });
-    return undefined;
-  }
-
-  return {
-    post,
-    stopAll: () => { closing = true; return Promise.all(jobs.map((job: Job) => stopJob(job, 'server'))); },
-    killAll: () => { for (const job of jobs) if (job.pgid) signalGroup(job.pgid, 'SIGKILL'); },
-  };
 }
 
 // A value shorter than LAB_ENV_VALUE_MIN would match too much, and check 11 refuses it for a run.

@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LAB_ID_RE, isLabText } from './labs.ts';
+import { CHECKER_VERSION, LAB_ID_RE, isLabText } from './labs.ts';
 import { LOCAL_ID_RE, RECORD_ID_RE } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
@@ -18,7 +18,7 @@ export const TASK_EVIDENCE_FILES = [...TASK_SCRIPTS, TASK_REQUIREMENTS_FILE];
 export const missingTaskFiles = (hasFile: (name: string) => boolean): string[] => TASK_EVIDENCE_FILES.filter((name) => !hasFile(name));
 
 export type Requirement = { id: string; text: string; read: string; records: string[]; procedures?: string[] };
-type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
+type RequirementsResult = { checkerVersion?: number; timeout: number; requirements: unknown[]; problems: string[] };
 
 const TASK_ID_RE = LAB_ID_RE;
 const KEYS = ['id', 'text', 'records', 'read'];
@@ -35,6 +35,11 @@ export const procedureIds = (ids: unknown): ids is string[] => recordIds(ids) &&
 export function readRequirements(ws: string, lessonNumber: string): RequirementsResult {
   const file = join(ws, 'evidence', lessonNumber, TASK_REQUIREMENTS_FILE);
   if (!existsSync(file)) return failedRequirements([`evidence/${lessonNumber}/requirements.json is missing`]);
+  return readRequirementsFile(ws, file);
+}
+
+export function readRequirementsFile(ws: string, file: string): RequirementsResult {
+  if (!existsSync(file)) return failedRequirements(['requirements.json is missing']);
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return failedRequirements(['requirements.json is not JSON']); }
   const data = parseRequirementsDocument(text);
@@ -55,8 +60,9 @@ export function parseRequirementsDocument(text: string): { doc: Record<string, u
 
 function validateRequirements(ws: string, doc: Record<string, unknown>, list: unknown[]): RequirementsResult {
   const problems = [];
-  const extra = extraKey(doc, ['version', 'timeout', 'requirements']);
+  const extra = extraKey(doc, ['version', 'timeout', 'requirements', 'checkerVersion']);
   if (extra !== undefined) problems.push(`requirements.json has the key ${show(extra)}, which is not allowed`);
+  if (doc.checkerVersion !== undefined && doc.checkerVersion !== CHECKER_VERSION) problems.push('checkerVersion must be 2 when present');
   if (doc.version !== 1) problems.push('version must be 1');
   const { timeout } = doc;
   const timeoutOk = isIntegerInRange(timeout, 1, CHECK_TIMEOUT_MAX_S);
@@ -86,5 +92,5 @@ function validateRequirements(ws: string, doc: Record<string, unknown>, list: un
   }
   if (problems.length) return failedRequirements(problems, usable);
   if (!list.every(requirementShape)) throw new Error('readRequirements: expected validated requirements');
-  return { timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
+  return { ...(doc.checkerVersion === CHECKER_VERSION ? { checkerVersion: doc.checkerVersion } : {}), timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
 }

@@ -18,7 +18,7 @@ import { createServer } from '../lib/teach-server.ts';
 import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, isFormat2, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
-import { reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
+import { taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { contentHash, hasVerdict } from '../lib/gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
@@ -52,7 +52,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -263,14 +263,14 @@ function next(ws: string, args: Args, now: Date) {
   return EXIT_OK;
 }
 
-// Issue 79 D3, D4: `teach check [--dry-run] [--hints] <N> [workspace]`. A word of one to four digits is the lesson
+// Issue 79 D3, D4: `teach check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace]`. A word of one to four digits is the lesson
 // number; at most one other word is the workspace. Without --dry-run, N must also name one lessons/NNNN-*.html. Exit 0
 // when every requirement is ok, 1 otherwise, and 2 for a problem, with one problem line on stderr
 // (the checker's last stderr line added to a problem with its output) and no report. Issue 79 D4: without --dry-run, an
 // attempt is written when the three lists differ from those of the lesson's last attempt that has a `tested` list, or
 // there is none. D8: `--start <N>... [--minutes <M>] [--pass <P>] [--no-hints]`, `--certify` and `--cancel` start, end
 // and drop a certification run; a check of a task in an open run records nothing and ends with the run's line.
-const RUN_ONLY = ['minutes', 'pass', 'no-hints'];
+const RUN_ONLY = ['minutes', 'pass'];
 const checkWithAnnouncement = (ws: string, lessonNumber: string, env?: NodeJS.ProcessEnv) => checkTask(ws, lessonNumber, {
   // Accessing the stream initializes POSIX pipes as nonblocking before writing directly to the descriptor.
   err: (line: string) => writeFileSync(process.stderr.fd, line + '\n'),
@@ -282,9 +282,11 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const other = words.filter((word: string) => !/^\d{1,4}$/.test(word));
   const flags = Object.keys(args).filter((flag: string) => flag !== '_');
   const mode = Object.entries({ start: args.start, certify: args.certify, cancel: args.cancel }).filter(([, enabled]: [string, Args[string]]) => enabled === true).map(([flag]: [string, Args[string]]) => flag);
+  if (args.machine === true && (mode.length || args.hints === true || args['no-hints'] === true)) return usage();
+  if (args.hints === true && args['no-hints'] === true) return usage();
   if (mode.length > 1 || other.length > 1) return usage();
   if (mode[0] === 'certify' || mode[0] === 'cancel' ? nums.length || flags.length !== 1
-    : mode[0] === 'start' ? !nums.length || flags.some((flag: string) => flag !== 'start' && !RUN_ONLY.includes(flag))
+    : mode[0] === 'start' ? !nums.length || flags.some((flag: string) => flag !== 'start' && flag !== 'no-hints' && !RUN_ONLY.includes(flag))
       : nums.length !== 1 || flags.some((flag: string) => RUN_ONLY.includes(flag))) return usage();
   const ws = workspace(other[0]);
   if (!ws) return usage();
@@ -301,7 +303,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const refuse = (why: string) => { process.stderr.write(`teach check: ${lessonNumber}: ${why}\n`); return EXIT_ERROR; };
   if (!statSync(join(ws, 'evidence', lessonNumber), { throwIfNoEntry: false })?.isDirectory()) return refuse(`no evidence/${lessonNumber}/ folder`);
   let lesson = null;
-  if (args['dry-run'] !== true) {
+  if (args['dry-run'] !== true && args.machine !== true) {
     const lookup = taskLesson(ws, lessonNumber);
     if (lookup.problem !== undefined) return refuse(lookup.problem);
     lesson = lookup.lesson;
@@ -314,6 +316,15 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const checked: CheckedTask = await checkWithAnnouncement(ws, lessonNumber);
   if ('problem' in checked) return refuse(screenProblem(checked.problem));
   const { requirements, parsed } = checked;
+  if (args.machine === true) {
+    if (parsed.failed.some(failure => failure.diagnosis === undefined)) return refuse('CHECKER_OUTPUT_INVALID: machine output requires protocol 2');
+    out(requirements.flatMap(requirement => {
+      if (parsed.passed.includes(requirement.id)) return [`ok ${requirement.id}`];
+      const failure = parsed.failed.find(item => item.id === requirement.id);
+      return failure ? [`FAIL ${requirement.id}: ${JSON.stringify({ diagnosis: failure.diagnosis, hint: failure.hint })}`] : [];
+    }).join('\n'));
+    return parsed.failed.length ? EXIT_FAIL : EXIT_OK;
+  }
   // The attempt is written before the report, so a write that fails leaves nothing on stdout.
   if (lesson && !run) {
     const task = checkAttempt(requirements, parsed);
@@ -323,7 +334,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
     if (!prev || (requirements.some(requirement => requirement.procedures !== undefined) && prev.check_digest !== procedureCheckDigest(ws, lesson)) || lists.some((listKey: typeof lists[number]) => JSON.stringify(task[listKey]) !== JSON.stringify(prev[listKey]))) writeAttempt(ws, { lesson, task, now: new Date() }, schema);
   }
   const held = run?.hints === false;
-  const hints = !held && (args.hints === true || missionPrefs(ws).hints === 'always');
+  const hints = !held && args['no-hints'] !== true && (args.hints === true || missionPrefs(ws).hints === 'always');
   // The elapsed minutes include the time spent in the checker.
   out([...reportLines(requirements, parsed, { hints, n: Number(lessonNumber), ask: !held }), ...(run ? [runLine(run, new Date())] : [])].join('\n'));
   return parsed.failed.length || parsed.unreached.length ? EXIT_FAIL : EXIT_OK;
@@ -532,6 +543,8 @@ export function publishLesson(ws: string, selector: string, vaultPath: string, {
     } else if (lstatSync(published, { throwIfNoEntry: false })) throw new Error(`${LESSONS_DIR}/${basename(published)} already exists`);
   };
   ensureDestination();
+  const diagnosisProblem = taskDiagnosisProblem(ws, lessonNumberOf(basename(draft)));
+  if (diagnosisProblem) throw new Error(`TASK_CHECK_DIAGNOSIS: ${diagnosisProblem}`);
   const subject = fitSubject(draft);
   if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
   if (!hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');

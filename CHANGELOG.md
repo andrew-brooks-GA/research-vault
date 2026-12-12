@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix P3a validation regressions: separate lab orchestration from shared lab primitives to keep imports acyclic, synchronize check usage couplings, isolate CLI output assertions, and supply diagnostic evidence and compatibility warnings in teach fixtures.
+
+- Teach P3a: protocol 2 checker and lab verification results separate diagnosis from optional hints, reject malformed results before recording, and require current hashed failure captures in lint. Published format 1 checkers and labs retain their execution path. Machine check output supports verify wrappers; standalone export remains P3b.
+
 - Teach P4: format 2 steps hold one action and explicit commands link to separate expected results throughout lessons, README fences and generated export guidance. Copy and terminal Run select runnable command text only; offline Copy has selection fallback. Command HTML is validated before export writes. README metadata is required when a course contains a format 2 lesson or draft. Published format 1 pages and legacy assets keep their behavior.
 
 - Teach P2: format 2 path procedure identities, passed-check learning evidence, worked-example order and visible skip links now follow procedure novelty across course kinds and shapes. Skip moves focus without completing or hiding the example. The fit rubric lines `task-first` and `known-tools` changed: `task-first` is removed and `example-first` names required procedures. Every draft and publish is judged by the new rubric; a published old lesson whose rubric held either changed line keeps its old fit result until rebuilt. Procedure evidence and IDs participate in fit freshness.

@@ -15,7 +15,7 @@ import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues
 import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
-import type { labRunner } from './labs.ts';
+import type { labRunner } from './lab-runner.ts';
 import { readBrand, withBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp } from './escape.ts';

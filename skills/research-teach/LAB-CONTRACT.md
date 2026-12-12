@@ -36,11 +36,12 @@ Every rule applies to you. **R** follows from how the plugin's runner, terminal 
 13. **S, A.** Put each file the script leaves on the learner's machine in the lab folder with a `.local` suffix and add it to the workspace's `.gitignore`.
     In the plan and `down`'s last lines, name everything the tool keeps elsewhere, including folders and caches.
     Leave files the learner uses for other work, such as `~/.kube/config`, alone.
-14. **A.** Keep scripts free of calls to the plugin and name the needed tools in the lab's `cost` line and a `checks` entry.
+14. **A.** Except for the checked-task verify wrapper described in LESSON-FORMAT.md, keep scripts free of calls to the plugin and name the needed tools in the lab's `cost` line and a `checks` entry.
     Carry what the script needs inside it, or put data files under `lessons/files/`. The export leaves out `.html` and `.htm` files there and copies the rest without the executable bit.
 15. **R.** The plugin does not check what a script does. Lint checks the lab manifest and script pins.
     Own scripts are trusted, and an exported lesson tells the reader to read each script before running it.
 16. **R.** Write `verify` and checks for the same runner as `up` and `down` and follow [Labs](LESSON-FORMAT.md#labs) and the [skill's author instructions](SKILL.md#3-knowledge-comes-from-the-vault-or-the-probe-never-memory).
+    Format 2 verify declares `checkerVersion: 2` and an explicit contained `requirements` file in `labs/labs.json`. Checked-task labs name the task's requirements; generic labs may name their own. Print `ok <id>` or `FAIL <id>: {"diagnosis":"...","hint":"..."}` under the exact grammar and exit rules in LESSON-FORMAT.md. Use `./check --machine N` in a checked-task wrapper. Exit 0 without all valid results is not a pass. Diagnosis always prints; hints follow policy. Store current hashed failure captures in `evidence/NNNN/verify-failures.json`; lint reports `LAB_VERIFY_DIAGNOSIS` without executing scripts. The runner parses before reporting a pass and retains redaction and output limits. Format 1 labs retain their path.
 17. **S, A.** Put a stand-in for a tool that runs in the lab in the workspace root under the tool's name, as the Docker baseline's [tool.sh](baseline/docker/tool.sh) is installed.
     The learner runs it from inside the course folder with the tool's own arguments, like `./check`, so rules 1 and 2 do not apply to it and it is not in `labs/labs.json`.
     Have it send only the folders the command line names, refuse a path outside the workspace, say how to start the lab and exit nonzero when the lab is down,

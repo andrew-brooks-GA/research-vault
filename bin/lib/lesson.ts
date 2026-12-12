@@ -1,3 +1,4 @@
+import { taskDiagnosisProblem, checkerEvidenceProblem, CHECKER_VERSION } from './task.ts';
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -25,7 +26,7 @@ import { sha256Hex } from './hash.ts';
 import { parseCast, scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
-import { readRequirements, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
+import { readRequirements, readRequirementsFile, requirementShape, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { deferrals, parseInventory } from './inventory.ts';
 
@@ -805,7 +806,7 @@ function lintLabManifest(ws: string, manifest: LabManifest): Finding[] {
 const LAB_OPEN_RE = /<[a-z][a-z0-9]*\b[^>]*\bdata-block\s*=\s*(["'])lab\1[^>]*>/i;
 const checkedTaskShape = (shape: string) => shape === 'task' || shape === 'project';
 
-function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: string, ctx: LessonContext, add: AddFinding) {
+function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: string, ctx: LessonContext, add: AddFinding, lessonNumber: string, draft: boolean) {
   const opens = (raw.match(new RegExp(LAB_OPEN_RE.source, 'gi')) ?? []).length;
   if (opens > 1) add('LAB_SECTION_DUPLICATE', `${opens} opening tags whose data-block is lab; a lesson has one lab section`);
   if ([...raw.matchAll(/<!--[\s\S]*?-->/g)].some((match: RegExpExecArray) => LAB_OPEN_RE.test(match[0]))) add('LAB_SECTION_DUPLICATE', 'a lab section inside an HTML comment');
@@ -825,6 +826,16 @@ function labSectionFindings(ws: string, raw: string, blocks: Blocks, shape: stri
   const { pin, matchesPin } = checkLessonLabPin(labRef.id, lab, labRef.pin);
   if (labRef.pin === null) add('LAB_PIN_STALE', `lab section has no lab-pin element; the lab's pin is ${pin}`);
   else if (!matchesPin) add('LAB_PIN_STALE', `the stored pin is ${labRef.pin}; the lab's pin is ${pin}`);
+  if ((isFormat2(raw) || draft) && lab.verify) {
+    if (lab.verify.checkerVersion !== CHECKER_VERSION || !lab.verify.requirements) add('LAB_VERIFY_DIAGNOSIS', 'verify needs checkerVersion: 2 and an explicit requirements file');
+    else {
+      const definition = readRequirementsFile(ws, join(ws, lab.verify.requirements));
+      const problem = definition.problems.length || definition.checkerVersion !== CHECKER_VERSION ? 'verify needs valid protocol 2 requirements' :
+        checkerEvidenceProblem(ws, join(ws, lab.verify.script), definition.requirements.filter(requirementShape), join(ws, 'evidence', lessonNumber, 'verify-failures.json'));
+      if (problem) add('LAB_VERIFY_DIAGNOSIS', String(problem));
+      if (checkedTaskShape(shape) && lab.verify.requirements !== `evidence/${lessonNumber}/requirements.json`) add('LAB_VERIFY_DIAGNOSIS', 'a checked-task verify must refer to its task requirements');
+    }
+  }
   if (checkedTaskShape(shape) && !lab.verify) add('LAB_VERIFY_MISSING', `lab ${labRef.id} has no verify; a ${shape} lesson's lab needs one`);
 }
 
@@ -1192,7 +1203,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   if (cls !== 'reference' && (format2 || blocks.has('quiz'))) quizFindings(quiz, cls, ws, add, format2);
   if (!format2 && cls === 'lesson' && blocks.has('quiz') && quiz.items) quizTestsFindings(quiz.items, middle?.includes('quiz') === true, fact?.html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi)?.length ?? 0, add);
-  if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add);
+  if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add, lessonNumberOf(basename(filePath)), draft);
 
   if (cls === 'lesson') {
     const html = raw;
@@ -1309,6 +1320,11 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const word = checkLine.trim() && !checkLine.trim().startsWith('#') && checkMutates(checkLine);
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);
     });
+  }
+  if (cls !== 'reference') {
+    const lessonNumber = lessonNumberOf(basename(filePath));
+    const diagnosisProblem = taskDiagnosisProblem(ws, lessonNumber);
+    if (diagnosisProblem) findings.push({ code: 'TASK_CHECK_DIAGNOSIS', file: `evidence/${lessonNumber}/check.sh`, message: diagnosisProblem, warning: !draft && !format2 });
   }
   if (cls !== 'reference' && (format2 || draft)) procedureFindings(ws, lessonIdOf(basename(filePath)), raw, add);
   closedContentFindings(raw, checkedTaskShape(shape), hintIds, spans.filter(({ name }) => name === 'connect'), addByDraft);
