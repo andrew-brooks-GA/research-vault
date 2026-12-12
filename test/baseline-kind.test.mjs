@@ -60,6 +60,12 @@ function refused(result, message) {
 const toolPath = name => run('sh', ['-c', 'command -v "$1"', 'sh', name]).stdout.trim();
 const dockerPath = toolPath('docker');
 const kindPath = toolPath('kind');
+// A lab script runs with the fixture's HOME, where a Docker context kept in this
+// process's HOME does not exist: give every call that context's address.
+if (!dockerEnv.DOCKER_HOST && dockerPath.startsWith('/')) {
+  const host = run(dockerPath, ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
+  if (host.status === 0 && host.stdout.trim()) dockerEnv.DOCKER_HOST = host.stdout.trim();
+}
 const docker = args => run(dockerPath, args);
 const daemonReady = dockerPath.startsWith('/') && docker(['info', '--format', '{{.Name}}']).status === 0;
 const kindReady = kindPath.startsWith('/') && run(kindPath, ['version']).status === 0;
