@@ -346,7 +346,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     };
     // Spec 51 D4: with the brand's dividers, /lessons.json's lessons is the reading order, divider pages included.
     const divided = () => { const { brand } = readBrand(ws); return { brand, index: withDividers(lessonIndex(ws), brand) }; };
-    if (path === '/') return send(req, res, HTTP.ok, branded(indexHtml(ws, { index: divided().index })), 'text/html; charset=utf-8');
+    if (path === '/') return send(req, res, HTTP.ok, branded(indexHtml(ws, { index: divided().index, progress: progress(ws, { now: clock() }) })), 'text/html; charset=utf-8');
     if (path === '/lessons.json') {
       const { pages, ...index } = divided().index;
       return send(req, res, HTTP.ok, JSON.stringify(pages ? { ...index, lessons: pages } : index), 'application/json');

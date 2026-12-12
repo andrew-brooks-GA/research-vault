@@ -14,7 +14,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { createServer } from '../bin/lib/teach-server.ts';
 import { labPin, readLabs } from '../bin/lib/labs.ts';
 import { HELPER, PENDING_INPUT_MAX, ptyAvailable, shellTerminal } from '../bin/lib/terminal.ts';
-import { buttonKind, inputQueue, paneLine, parseTarget, runText } from '../skills/research-teach/terminal/terminal.mjs';
+import { buttonKind, endedLine, inputQueue, paneLine, parseTarget, runText } from '../skills/research-teach/terminal/terminal.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
 
@@ -1089,6 +1089,14 @@ test('T.1b the pane line describes the target and defaults to the folder name', 
     'This terminal types into the lab demo, not into your own machine. A command you start there keeps running until the lab stops.',
     'This terminal types into a shell on your own machine, in the folder my workspace.',
     'my workspace',
+  ]);
+});
+
+// Stage C, P18: the page calls endedLine(true) only when the stream request itself fails.
+test('the ended line says the lesson server has stopped when the stream request fails, and The shell ended otherwise', () => {
+  assert.deepEqual([true, false].map(endedLine), [
+    'The lesson server has stopped. Start it again and open the lesson from the new address it prints.',
+    'The shell ended. ',
   ]);
 });
 

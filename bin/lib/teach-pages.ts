@@ -37,7 +37,7 @@ export type LessonIndex = { lines: number | null; lessons: LessonPage[]; referen
 type LessonRun = { project: string | null; lessons: LessonPage[] };
 type DividerPage = PageRow & { line?: never; shape?: never; project?: never };
 export type DividedIndex = LessonIndex & { pages?: (LessonPage | DividerPage)[] };
-type IndexOptions = { index?: DividedIndex | undefined; readme?: string | null | undefined };
+type IndexOptions = { index?: DividedIndex | undefined; readme?: string | null | undefined; progress?: ProgressView<ScoreView> | undefined };
 export type Brand = ReturnType<typeof readBrand>['brand'];
 export type Labs = ReturnType<typeof readLabs>['labs'];
 
@@ -140,7 +140,7 @@ export function readmeDraft(ws: string): string {
     ...(labs.length ? ["| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|', ...labs] : ['No lesson ships files under `lessons/files/`.'])].join('\n') + '\n';
 }
 
-// Issue 66: the workspace README.md as HTML for GET /: headings, paragraphs, - lists, pipe tables, fenced code,
+// Issue 66: the workspace README.md as HTML for GET /: headings, paragraphs, - lists, 1. lists, pipe tables, fenced code,
 // inline code and inline links. All source text goes through escapeHtml, so raw HTML shows as text. A link
 // becomes an <a> only when its target is http:, https: or has no scheme (relative or #) and holds no control
 // character (a browser drops a leading one, so \x01javascript: would run); any other stays text.
@@ -164,6 +164,7 @@ function mdInline(source: string): string {
 }
 export const FENCE_RE = /^\s*```/;
 const ITEM_RE = /^\s*-\s/;
+const NUMBERED_RE = /^\s*\d+\.\s/;
 const cells = (row: string, tag: 'th' | 'td') => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => `<${tag}>${mdInline(cell.trim())}</${tag}>`).join('');
 export function markdownHtml(md: string): string {
   const lines = md.split(/\r?\n/);
@@ -172,7 +173,7 @@ export function markdownHtml(md: string): string {
   for (let lineIndex = 0, line; (line = lines[lineIndex]) !== undefined; lineIndex++) {
     const headingMatch = HEADING_RE.exec(line);
     const table = /^\s*\|/.test(line) && TABLE_SEP_RE.test(lines[lineIndex + 1] ?? '');
-    if (line.trim() && !FENCE_RE.test(line) && !headingMatch && !ITEM_RE.test(line) && !table) { para.push(line.trim()); continue; }
+    if (line.trim() && !FENCE_RE.test(line) && !headingMatch && !ITEM_RE.test(line) && !NUMBERED_RE.test(line) && !table) { para.push(line.trim()); continue; }
     if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
     para = [];
     const run = (re: RegExp) => {
@@ -192,6 +193,8 @@ export function markdownHtml(md: string): string {
       out.push(`<h${marks.length}>${mdInline(heading)}</h${marks.length}>`);
     } else if (ITEM_RE.test(line)) {
       out.push(`<ul>${run(ITEM_RE).map((itemLine) => `<li>${mdInline(itemLine.replace(ITEM_RE, '').trim())}</li>`).join('')}</ul>`);
+    } else if (NUMBERED_RE.test(line)) {
+      out.push(`<ol>${run(NUMBERED_RE).map((itemLine) => `<li>${mdInline(itemLine.replace(NUMBERED_RE, '').trim())}</li>`).join('')}</ol>`);
     } else if (table) {
       const [head, , ...rows] = run(/^\s*\|/);
       if (head === undefined) throw new Error('markdownHtml: expected a table header');
@@ -232,7 +235,8 @@ export function withDividers(index: DividedIndex, brand: Brand): DividedIndex {
     : [{ id: `divider-${++dividerNumber}`, title: run.project, path: `/dividers/${dividerNumber}.html` }, ...run.lessons]));
   return { ...index, pages };
 }
-const indexItem = (entry: PageRow & { shape?: string | null }) => `<li><a href="${escapeHtml(entry.path)}">${escapeHtml(entry.title)}</a>${entry.shape ? ` <span class="lesson-shape">${escapeHtml(entry.shape)}</span>` : ''} <small>${escapeHtml(entry.id)}</small></li>`;
+// Stage C P14: `latest`, the lesson's latest recorded attempt, is given on the served index only.
+const indexItem = (entry: PageRow & { shape?: string | null }, latest?: ScoreView | null) => `<li><a href="${escapeHtml(entry.path)}">${escapeHtml(entry.title)}</a>${entry.shape ? ` <span class="lesson-shape">${escapeHtml(entry.shape)}</span>` : ''} <small>${escapeHtml(entry.id)}</small>${latest ? ` <span class="lesson-latest">latest: ${escapeHtml(fmtScore(latest))}</span>` : ''}</li>`;
 // D2: divider dividerNumber's page over withDividers' index, or null when there is none: the bar, the image, the group's title, its lessons.
 export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: Brand): string | null {
   const run = index.pages && lessonRuns(index.lessons).filter((group): group is LessonRun & { project: string } => group.project !== null)[dividerNumber - 1];
@@ -242,23 +246,27 @@ export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: B
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml(index, `divider-${dividerNumber}`)}<figure class="brand-divider"><img src="${escapeHtml(brandUrl(brand.dividers.image))}" alt="${escapeHtml(brand.dividers.alt ?? '')}"></figure><h1>${title}</h1>
-<section data-block="index"><ol class="lesson-index">${run.lessons.map(indexItem).join('')}</ol></section>
+<section data-block="index"><ol class="lesson-index">${run.lessons.map((lesson) => indexItem(lesson)).join('')}</ol></section>
 </body></html>
 `;
 }
 // Spec 51 D5: with index.pages, each heading links to its divider page.
-export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws) }: IndexOptions = {}): string {
+// Stage C P16: the page has one h1, the README's title when it has one, with Lessons an h2 under it; else Lessons.
+// P14: with `progress` (teach serve passes it, teach export does not), each lesson's latest attempt follows its link.
+export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws), progress }: IndexOptions = {}): string {
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
   let dividerNumber = 0;
   const heading = (project: string) => (index.pages ? `<h2><a href="/dividers/${++dividerNumber}.html">${escapeHtml(project)}</a></h2>` : `<h2>${escapeHtml(project)}</h2>`);
-  const lessonHtml = lessonRuns(lessons).map((run) => `${run.project ? heading(run.project) : ''}<ol class="lesson-index">${run.lessons.map(indexItem).join('')}</ol>`).join('');
+  const latest = new Map(progress?.lessons.map((lesson) => [lesson.id, lesson.latest]));
+  const lessonHtml = lessonRuns(lessons).map((run) => `${run.project ? heading(run.project) : ''}<ol class="lesson-index">${run.lessons.map((lesson) => indexItem(lesson, latest.get(lesson.id))).join('')}</ol>`).join('');
+  const title = readmeHtml.includes('<h1>') ? 'h2' : 'h1';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
-<body>${navHtml()}${readmeHtml}<h1>Lessons</h1>
+<body>${navHtml()}${readmeHtml}<${title}>Lessons</${title}>
 <p class="reading-link"><a href="/assets/reading.html">How to read a lesson</a></p>
 <section data-block="index">${lessonHtml || '<ol class="lesson-index"></ol>'}</section>
-${reference.length ? `<section data-block="reference-index"><ul class="lesson-index">${reference.map(indexItem).join('')}</ul></section>` : ''}
+${reference.length ? `<section data-block="reference-index"><ul class="lesson-index">${reference.map((entry) => indexItem(entry)).join('')}</ul></section>` : ''}
 </body></html>
 `;
 }

@@ -1956,3 +1956,30 @@ test('the tool rule reads a step command after its prompt', (t) => {
   assert.deepEqual(lint().filter(({ code }) => code === 'LESSON_TOOL_NOT_INTRODUCED').map(({ message }) => message),
     ['step runs jq, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)']);
 });
+
+// Stage C, P10: an <h3> among the paragraphs of model, fact and debrief is allowed.
+test('an <h3> heading among the paragraphs of model, fact and debrief draws no finding', (t) => {
+  const dir = taskShapeFixture(t, (html) => html
+    .replace('<section data-block="model" aria-label="the model">\n', '$&<h3>One input, one output</h3>\n')
+    .replace('<section data-block="debrief" aria-label="what you saw">\n', '$&<h3>Why both files agree</h3>\n'));
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+  const good = join(dir, 'lessons/0001-good.html');
+  writeFileSync(good, readFileSync(good, 'utf8').replace('<section data-block="fact" aria-label="what the evidence shows">\n', '$&<h3>The body</h3>\n').replace('<p>Called with 7', '<h3>One call</h3>\n$&'));
+  assert.deepEqual(lintFile(dir, 'lessons/0001-good.html'), []);
+});
+
+// Stage C, P10: a heading is prose, so the term rule reads it.
+test('the term rule reads an <h3> heading in a fact block as prose', (t) => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const good = join(dir, 'lessons/0001-good.html');
+  writeFileSync(good, readFileSync(good, 'utf8').replace('<p>Called with 7', '<h3>The sextuple</h3>\n$&'));
+  assert.deepEqual(lintFile(dir, 'lessons/0001-good.html').map(({ code, message }) => `${code} ${message}`),
+    ['LESSON_TERM_NOT_INTRODUCED uses the term "sextuple" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms']);
+});
+
+// Stage C, P17: the marker that gives a task command its Copy button on the served page.
+test('a task command marked <code data-command> draws no finding', (t) => {
+  const dir = taskShapeFixture(t, (html) => html.replace('<code>evidence/0007/setup.sh</code>', '<code data-command>evidence/0007/setup.sh</code>').replace('<code>./check 7</code>', '<code data-command>./check 7</code>'));
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});

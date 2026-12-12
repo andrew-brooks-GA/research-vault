@@ -375,6 +375,26 @@ test('the exported quiz.js runs as a classic script and defines every name the m
   }
 });
 
+// Stage C, P10 and P16, for a learner without Claude: the copy holds the lesson's headings where the author put them, the
+// stylesheet it ships styles them and spans the blocks the wide rule had left out, and Lessons sits under the README's title.
+test('an exported copy carries a lesson\'s h3 headings in place, the heading styles, the wide-screen span fix and Lessons as an h2', (t) => {
+  const { repo, ws } = exportRepo({ edit: (w) => {
+    const page = join(w, 'lessons', '0001-one.html');
+    writeFileSync(page, readFileSync(page, 'utf8').replace('<section data-block="model"><p>', '<section data-block="model"><h3>When the run stops</h3><p>'));
+  } });
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const out = outDir();
+  const r = cli(ws, '--out', out);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(read(out, 'lessons/0001-one.html').includes('<section data-block="model"><h3>When the run stops</h3><p>The error is terminal for the run.'));
+  const css = read(out, 'assets/lesson.css');
+  assert.match(css, /^h3 \{ font-size: /m);
+  const spanning = css.split('@media (min-width: 1100px)')[1].match(/([^{}]*)\{ grid-column: 1 \/ -1; \}/)[1];
+  for (const selector of ['[data-block="lab"]', '[data-block="readme"]', '[data-block="reading"]', 'body > h2']) assert.ok(spanning.includes(selector), selector);
+  const index = read(out, 'index.html');
+  assert.deepEqual(index.match(/<h1>.*?<\/h1>|<h2>Lessons<\/h2>/g), ['<h1>Learn fx</h1>', '<h2>Lessons</h2>']);
+});
+
 test('teach export writes a copy that opens from file://: the served file set, deferred classic quiz tags, built-in navs, relative links only (spec 48 test 1)', () => {
   const { ws } = exportRepo();
   const out = outDir();

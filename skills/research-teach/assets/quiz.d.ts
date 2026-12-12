@@ -98,6 +98,12 @@ export interface LabSection extends AppendTarget {
 
 export function renderLab(section?: LabSection | null): void;
 
+export interface CopyRoot {
+  querySelectorAll(selector: string): Iterable<object>;
+}
+
+export function renderCopy(root: CopyRoot): void;
+
 export interface ReplayElement {
   readonly dataset: {
     readonly cast: string;

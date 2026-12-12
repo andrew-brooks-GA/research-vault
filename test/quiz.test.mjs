@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, labOutput, labStatus, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
+import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, renderCopy, labOutput, labStatus, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
 
 const QUIZ = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills/research-teach/assets/quiz.js');
 
@@ -66,7 +66,7 @@ test('importing quiz.js in Node touches no DOM', (t) => {
   writeFileSync(entry, script);
   const out = JSON.parse(execFileSync(process.execPath, [entry], { env: testEnv(), encoding: 'utf8', timeout: 10000 }));
   console.log(`exports=${out.exports.length} dom_accesses=${out.touched}`);
-  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labOutput', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
+  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labOutput', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderCopy', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
   assert.equal(out.touched, 0);
   assert.equal(out.hasDocument, false);
 });
@@ -108,6 +108,7 @@ function fakeDocument(dataset = {}) {
       tag, children: [], attrs: {}, listeners: {}, className: '', id: '', textContent: '',
       classList: { add(c) { node.className += ` ${c}`; } },
       setAttribute(k, v) { node.attrs[k] = v; },
+      removeAttribute(k) { delete node.attrs[k]; },
       append(...c) { node.children.push(...c); },
       prepend(...c) { node.children.unshift(...c); },
       addEventListener(t, f) { node.listeners[t] = f; },
@@ -333,7 +334,8 @@ function openLabReplies(t) {
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   renderLab(section);
-  const [bar, output] = section.children;
+  const [bar, , output] = section.children;
+  const action = section.children.find((node) => node.className === 'lab-action');
   const activity = section.children.find((node) => node.className === 'lab-activity');
   const start = (label, action) => {
     const button = bar.children.find((b) => b.textContent === label);
@@ -353,7 +355,7 @@ function openLabReplies(t) {
     run: start('Run', 'run'),
     check: () => start('Check my work', 'verify'),
     stop: () => start('Stop', 'stop'),
-    output, activity, tick,
+    output, activity, action, tick,
   };
 }
 
@@ -439,7 +441,7 @@ test('renderLab: buttons follow open replies, each chunk appended through textCo
   const tick = () => new Promise((r) => setTimeout(r, 0));
   try {
     renderLab(section);
-    const [bar, output, status] = section.children;
+    const [bar, , output, status] = section.children;
     assert.equal(output.tag, 'pre');
     assert.equal(status.attrs.role, 'status');
     const b = Object.fromEntries(bar.children.map((c) => [c.className.slice(4), c]));
@@ -549,4 +551,157 @@ test('the navigation bar links the reading page (spec 38)', async (t) => {
   await renderNav();
   const links = document.body.querySelectorAll('a').filter((a) => a.className === 'lesson-nav-reading');
   assert.deepEqual(links.map((a) => [a.href, a.textContent]), [['/assets/reading.html', 'How to read']]);
+});
+
+// Stage C, P12: the line is the page's own; the server's lab: lines are as before.
+test('renderLab names the action in a line above its output when one starts, and keeps it after the reply ends', { timeout: 5000 }, async (t) => {
+  const { run, check, stop, action, output, tick } = openLabReplies(t);
+  assert.equal(action.textContent, 'Run');
+  run.push('run output\nlab: exit 0\n');
+  await run.end();
+  assert.deepEqual([action.textContent, output.textContent], ['Run', 'run output\nlab: exit 0\n']);
+  const verify = check();
+  assert.equal(action.textContent, 'Check my work');
+  const stopping = stop();
+  await tick();
+  assert.equal(action.textContent, 'Check my work', 'Stop leaves the line alone');
+  await stopping.end();
+  await verify.end();
+  assert.equal(action.textContent, 'Check my work');
+});
+
+// Stage C, P14.
+test('the navigation bar shows the lesson\'s latest attempt from /progress.json, and nothing for a lesson with none', async (t) => {
+  globalThis.document = fakeDocument();
+  globalThis.location = { origin: 'http://127.0.0.1:8080', pathname: '/' };
+  t.after(() => { delete globalThis.document; delete globalThis.location; });
+  const previousFetch = globalThis.fetch;
+  const lessons = [
+    { id: '0001-one', latest: { date: '2026-12-01', score: 2, total: 3 } },
+    { id: '0002-two', latest: null },
+    { id: '0003-task', latest: null },
+    { id: '0003-task', kind: 'task', latest: { date: '2026-12-02', summary: 'ok 1, fail 1' } },
+  ];
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => ({ lessons: url === '/progress.json' ? lessons : [] }) });
+  t.after(() => { if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch; });
+  const latest = async (id) => {
+    location.pathname = `/lessons/${id}.html`;
+    await renderNav();
+    return document.body.children[0].children.filter((node) => node.className === 'lesson-nav-latest').map((node) => [node.tag, node.textContent]);
+  };
+  assert.deepEqual(await latest('0001-one'), [['span', 'Latest attempt: 2/3 on 2026-12-01']]);
+  assert.deepEqual(await latest('0002-two'), []);
+  assert.deepEqual(await latest('0003-task'), [['span', 'Latest attempt: ok 1, fail 1 on 2026-12-02']]);
+});
+
+// The smallest page renderCopy touches: one step <pre>, one marked task <code>, a clipboard and a selection.
+function copyPage(t, { body = {}, origin = 'http://127.0.0.1:8080', writeText } = {}) {
+  const doc = fakeDocument(body);
+  const placed = [];
+  const command = (tag, text) => {
+    const node = doc.createElement(tag);
+    node.textContent = text;
+    node.before = (other) => placed.push([other, 'before', node]);
+    node.after = (other) => placed.push([other, 'after', node]);
+    return node;
+  };
+  const pre = command('pre', 'fxctl run 3\nfxctl show\n');
+  const code = command('code', './check 7');
+  const asked = [];
+  const root = { querySelectorAll(selector) { asked.push(selector); return { '[data-block="step"] pre': [pre], '[data-block="task"] code[data-command]': [code] }[selector] ?? []; } };
+  const copied = [], selected = [];
+  doc.createRange = () => ({ selectNodeContents(node) { this.node = node; } });
+  doc.getSelection = () => ({ removeAllRanges() { selected.length = 0; }, addRange(range) { selected.push(range.node); } });
+  const navigatorWas = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: writeText ?? (async (text) => { copied.push(text); }) } } });
+  globalThis.document = doc;
+  globalThis.location = { pathname: '/lessons/0004-tool-fxctl.html', origin };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.location;
+    if (navigatorWas) Object.defineProperty(globalThis, 'navigator', navigatorWas); else delete globalThis.navigator;
+  });
+  renderCopy(root);
+  return { pre, code, placed, asked, copied, selected };
+}
+
+// Stage C, P17: complete and scaffold commands are never asked for, and a task command needs the data-command marker.
+test('renderCopy puts one Copy button on each step command and each marked task command, and a press copies the command', { timeout: 5000 }, async (t) => {
+  const { pre, code, placed, asked, copied } = copyPage(t);
+  assert.deepEqual(asked, ['[data-block="step"] pre', '[data-block="task"] code[data-command]']);
+  const [[box, where, before], [taskButton, taskWhere, after]] = placed;
+  assert.deepEqual([box.tag, box.className, where, before], ['div', 'command-box', 'before', pre]);
+  assert.deepEqual(box.children.map((node) => [node.tag, node.className, node.type, node.textContent]), [['pre', '', undefined, pre.textContent], ['button', 'command-copy', 'button', 'Copy']]);
+  assert.deepEqual([taskButton.className, taskButton.textContent, taskWhere, after], ['command-copy', 'Copy', 'after', code]);
+  assert.deepEqual([box.children[1].attrs['aria-label'], taskButton.attrs['aria-label']], ['Copy: fxctl run 3', 'Copy: ./check 7']);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await box.children[1].listeners.click();
+  await taskButton.listeners.click();
+  assert.deepEqual(copied, ['fxctl run 3\nfxctl show\n', './check 7']);
+  assert.deepEqual([taskButton.textContent, taskButton.attrs['aria-label']], ['Copied', 'Copied']);
+  t.mock.timers.tick(1500);
+  assert.deepEqual([taskButton.textContent, taskButton.attrs['aria-label']], ['Copy', 'Copy: ./check 7']);
+});
+
+test('renderCopy on a refused clipboard says Copy refused and selects the command', { timeout: 5000 }, async (t) => {
+  const { code, placed, selected } = copyPage(t, { writeText: async () => { throw new Error('NotAllowedError'); } });
+  const button = placed[1][0];
+  await button.listeners.click();
+  assert.equal(button.textContent, 'Copy refused');
+  assert.equal(Object.hasOwn(button.attrs, 'aria-label'), false);
+  assert.deepEqual(selected, [code]);
+});
+
+test('renderCopy adds no button on an exported page or off the server\'s origin', { timeout: 5000 }, (t) => {
+  for (const options of [{ body: { export: 'learn-ws' } }, { origin: 'null' }, { origin: 'http://localhost:8080' }]) {
+    const { placed, asked } = copyPage(t, options);
+    assert.deepEqual([placed, asked], [[], []], JSON.stringify(options));
+  }
+});
+
+// A served page with a sessionStorage, and one render of a two-item quiz on it.
+function servedQuiz(t) {
+  globalThis.document = fakeDocument();
+  globalThis.location = { pathname: '/lessons/0005-diagnose-fx.html', origin: 'http://127.0.0.1:8080' };
+  const store = new Map();
+  globalThis.sessionStorage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: (key) => store.delete(key) };
+  t.after(() => { for (const name of ['document', 'location', 'sessionStorage']) delete globalThis[name]; });
+  const posts = [];
+  const item = (q) => ({ q, options: ['a', 'b', 'c'], correct: 0, why: ['wa', 'wb', 'wc'] });
+  const render = (rand) => {
+    const box = document.createElement('div');
+    renderQuiz([{ container: box, items: [item('q1'), item('q2')] }], { rand, submit: async (payload) => { posts.push(payload); return 'recorded a-1: 1/2'; } });
+    return box.children[0].children.filter((node) => node.className === 'quiz-item').map((node) => ({ options: node.querySelectorAll('button'), why: node.children.at(-1) }));
+  };
+  return { store, posts, render };
+}
+
+// Stage C, P18. The second render shuffles differently (rand 0 shows b, c, a), as a reload does.
+test('served mode: the answers of an unfinished quiz are kept in sessionStorage and shown again on a reload', { timeout: 5000 }, async (t) => {
+  const { store, posts, render } = servedQuiz(t);
+  const first = render(() => 0.999);
+  await first[0].options[1].listeners.click();
+  assert.deepEqual([...store], [['research-vault-quiz:0005-diagnose-fx', '[1,null]']]);
+  const again = render(() => 0);
+  assert.deepEqual(again[0].options.map((b) => [b.textContent, b.className, b.attrs['aria-disabled']]),
+    [['Not this one: b', 'quiz-option wrong', 'true'], ['c', 'quiz-option', 'true'], ['a', 'quiz-option', 'true']]);
+  assert.equal(again[0].why.textContent, 'wb');
+  assert.deepEqual(again[1].options.map((b) => [b.textContent, b.attrs['aria-disabled']]), [['b', undefined], ['c', undefined], ['a', undefined]]);
+  assert.deepEqual(posts, []);
+  await again[1].options[2].listeners.click();
+  assert.deepEqual(posts, [{ lesson: '0005-diagnose-fx', answers: [1, 0] }]);
+});
+
+// Stage C, P18.
+test('served mode: a finished quiz leaves nothing in sessionStorage, so a reload shows it unanswered and posts nothing', { timeout: 5000 }, async (t) => {
+  const { store, posts, render } = servedQuiz(t);
+  const first = render(() => 0.999);
+  await first[0].options[0].listeners.click();
+  assert.equal(store.size, 1);
+  await first[1].options[1].listeners.click();
+  assert.equal(store.size, 0);
+  assert.equal(posts.length, 1);
+  const again = render(() => 0.999);
+  assert.deepEqual(again.flatMap((part) => part.options.map((b) => b.textContent)), ['a', 'b', 'c', 'a', 'b', 'c']);
+  assert.equal(posts.length, 1);
 });

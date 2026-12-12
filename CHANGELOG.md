@@ -7,15 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+
+- In each existing course folder, delete `assets/quiz.js`, `assets/lesson.css` and `assets/reading.html` before you build the next lesson so the build copies the updated assets, and run `teach export` again for any copy already handed out. The new `lesson.css` styles headings and fixes the wide-screen layout; the new `quiz.js` adds the Copy buttons, the lab action line, the latest attempt and the kept answers of an unfinished quiz.
+
 - **Added:** `teach lint` reports `MISSION_PREF_INVALID` for a `Depth:` bullet under `## Constraints` whose value is not a kind of course it reads, and for a bullet whose key is `depth` in another letter case or spacing. An existing workspace with such a bullet fails lint until the bullet is corrected. The teach interview maps a free-text answer to one of the three values before it writes the bullet.
 - **Added:** `teach lint` reports `LESSON_BLOCK_ORDER` for a shaped lesson whose middle blocks are not in the order of its shape, `LESSON_CONTENT_CLOSED` for a `<details>` without `open` or an element with `hidden` in a lesson or reference page (a checked task's solution and its requirement hints stay closed), and `LESSON_STEP_PROMPT` for a `step` command line that starts with `$ `, whose command the tool rule now reads. Each is a violation in `drafts/` and a warning on a published page.
 - **Added:** `teach lint` warns `WARN_COMPLETE_NO_OUTPUT` for a `complete` block with no output `<pre>` after its command and `WARN_EXAMPLE_NO_OUTPUT` for an `example` `<pre>` that holds commands and no output line. Both are advisory, because some commands print nothing.
+- **Documentation:** SECURITY.md states what a served lesson page keeps in the browser: the answers of an unfinished quiz in `sessionStorage`, and the clipboard write of a Copy button.
 - **Changed:** the lesson format says that a cap moves content and never removes it: what does not fit in a lesson goes to a path line, and a reference doc is not a destination for content a lesson's notes state. In a `task` lesson the short `model` and `debrief` bound the block and not the lesson, and a correct quiz option is never shortened below what its note states.
 - **Changed:** the lesson reader does not count a limit, an exception or a condition stated as a fact about the subject as a hedge, and the changes it asks for never include removing a fact. The teach skill answers a reader finding about a limit, exception or caveat by rewording or moving it, never by cutting it.
 - **Changed:** the teach interview reads each success line back in plain words before item 4 and asks the learner to keep or change it, from scratch and from a profile.
 - **Changed:** in the lesson format, a `step` with a command also states its expected result and what a mismatch means, and a `task` block carries the sentence "This check fails on a fresh setup and passes after the reference solution."
 - **Changed:** in the lesson format, three or more actions in a `step` or `task` block are a numbered list with one action each, and a model pair may hold several paragraphs after its figure, one topic each.
 - **Changed:** in the lesson format, a command the learner types uses the long form of a flag where the tool has one, and a `task` block uses one name for the workspace folder.
+- **Fixed:** from 1100 px wide the lesson stylesheet spans the lab, README and reading blocks, a page-level `h2` and a page-level paragraph across both columns, as its own comment says everything but quiz and step does, and the lab block has its own label rule. On the lesson index, served and exported, "Lessons" is an `h2` under the README's title when the README has one, so the page has one `h1`.
+- **Added:** a `model`, `fact` or `debrief` block may hold optional `<h3>` headings among its paragraphs, each a label for the paragraphs under it; `lesson.css` styles `h2` and `h3`. Nothing is hidden or reordered, and the term rule reads a heading as prose.
+- **Added:** on a live lab lesson the lab box shows a line naming the action (Run, Reset or Check my work) above its output and keeps it after the action ends. The server's `lab:` lines are unchanged.
+- **Added:** the served lesson index shows each lesson's latest recorded attempt beside its link, and a served lesson's navigation bar shows `Latest attempt: <score> on <date>`, read from `/progress.json`. A lesson with no recorded attempt shows neither, and an exported copy is unchanged.
+- **Added:** a served lesson has a Copy button on each `step` command and after each `task` command marked `<code data-command>`, with or without the terminal; beside the terminal a command shows one button. `complete` and `scaffold` commands have none, and the button is absent in print and in an exported copy.
+- **Added:** the terminal page says `The lesson server has stopped. Start it again and open the lesson from the new address it prints.` in place of `The shell ended.` when the stream request itself fails. On a served page the answers of an unfinished quiz are kept in `sessionStorage` and shown again after a reload; a finished quiz is not kept.
+- **Added:** `/` and an exported `index.html` render a README's `1.` lines as a numbered list, and the README template asks for "How to take it" as numbered steps, one action each.
 
 ## [0.17.2] - 2026-12-11
 

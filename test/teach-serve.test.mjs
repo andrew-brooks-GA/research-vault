@@ -712,12 +712,12 @@ test('GET / renders README.md above the lesson index with its HTML escaped, and 
     assert.equal(r.status, 200);
     const at = (s) => { const i = r.text.indexOf(s); assert.ok(i !== -1, s); return i; };
     assert.ok(at('<h1>Reading the fixture function</h1>') < at('<td>0001-good, 0003-review-good (review)</td>'));
-    assert.ok(at('<td>0001-good, 0003-review-good (review)</td>') < at('<h1>Lessons</h1>'));
-    assert.ok(at('<h1>Lessons</h1>') < at('<section data-block="index">'));
+    assert.ok(at('<td>0001-good, 0003-review-good (review)</td>') < at('<h2>Lessons</h2>'));
+    assert.ok(at('<h2>Lessons</h2>') < at('<section data-block="index">'));
     at('A &lt;script&gt;alert(1)&lt;/script&gt; tag');
     at('<a href="#top">the index</a>');
     assert.ok(!r.text.includes('<script>alert') && !r.text.includes('href="javascript'));
-    assert.equal(r.text.replace(/<section data-block="readme">[\s\S]*?<\/section>\n/, ''), before, 'only the README section is added');
+    assert.equal(r.text.replace(/<section data-block="readme">[\s\S]*?<\/section>\n/, '').replace('<h2>Lessons</h2>', '<h1>Lessons</h1>'), before, 'only the README section is added, and Lessons goes under its title');
     // A symlinked README.md is not followed, and an unreadable one gives the page with no README.
     renameSync(join(ws, 'README.md'), join(ws, 'target.md'));
     symlinkSync(join(ws, 'target.md'), join(ws, 'README.md'));
@@ -743,6 +743,41 @@ test('markdownHtml: headings, lists, fenced and inline code, tables and links, e
     '<table><thead><tr><th>h</th><th>i</th></tr></thead><tbody><tr><td><a href="lessons/0001-good.html">r</a></td><td>[m](mailto:a@b.c)</td></tr></tbody></table>',
     '<p>[d](data:text/html,x) [c](\x01javascript:alert(1))</p>',
   ].join('\n'));
+});
+
+// Stage C, P15.
+test('markdownHtml renders lines starting with a number and a full stop as one ordered list', () => {
+  assert.equal(markdownHtml(['Before.', '1. Run `teach serve`.', '2. Open <the> address.', '10. Read.', '', '- a bullet'].join('\n')), [
+    '<p>Before.</p>', '<ol><li>Run <code>teach serve</code>.</li><li>Open &lt;the&gt; address.</li><li>Read.</li></ol>', '<ul><li>a bullet</li></ul>',
+  ].join('\n'));
+});
+
+// Stage C, P16.
+test('GET / has exactly one h1: the README\'s title with Lessons an h2 under it, and Lessons when no README gives one', async () => {
+  const ws = copyFixture();
+  const { server, port } = await start(ws);
+  try {
+    const headings = async () => [...(await req(port, { path: '/' })).text.matchAll(/<h[12]>(?:[^<]|<a [^>]*>|<\/a>)*<\/h[12]>/g)].map((m) => m[0]).filter((h) => h.startsWith('<h1>') || h.includes('Lessons'));
+    assert.deepEqual(await headings(), ['<h1>Lessons</h1>']);
+    writeFileSync(join(ws, 'README.md'), '# Reading the fixture function\n\n## What this is for\nPredicting.\n');
+    assert.deepEqual(await headings(), ['<h1>Reading the fixture function</h1>', '<h2>Lessons</h2>']);
+    writeFileSync(join(ws, 'README.md'), '## What this is for\nPredicting.\n');
+    assert.deepEqual(await headings(), ['<h1>Lessons</h1>']);
+  } finally { server.close(); }
+});
+
+// Stage C, P14.
+test('GET / shows a lesson\'s latest recorded attempt beside its link, and nothing beside a lesson with none', async () => {
+  const ws = copyFixture();
+  const { server, port } = await start(ws);
+  try {
+    const items = async () => Object.fromEntries([...(await req(port, { path: '/' })).text.matchAll(/<li><a href="\/lessons\/([^"]+)\.html">.*?<\/li>/g)].map((m) => [m[1], m[0].match(/<span class="lesson-latest">(.*?)<\/span>/)?.[1]]));
+    const before = await items();
+    assert.equal(before['0001-good'], 'latest: 2/3 on 2026-01-01');
+    assert.equal(before['0003-review-good'], undefined);
+    assert.equal((await json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 1, 1] }), { 'Content-Type': 'application/json' })).status, 200);
+    assert.equal((await items())['0003-review-good'], 'latest: 2/3 on 2026-10-26');
+  } finally { server.close(); }
 });
 
 // Spec 49 D4: `teach serve --labs` prints the lab address once, after the serving line, and nowhere else.

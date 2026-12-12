@@ -70,6 +70,12 @@ export function resultsFile(key, attempts) {
 const exportKey = () => document.body.dataset.export;
 const STORE = 'research-vault-attempts:';
 const held = []; // attempts the browser would not store, kept for the Export my results file
+// A page teach serve sent: not an exported copy, and on the server's own origin.
+const served = () => exportKey() === undefined && /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin);
+// Stage C P18: the answers of an unfinished quiz on a served page, in sessionStorage under the lesson id, so a reload
+// shows them again. A finished quiz removes them. A server restart on a new port is a new origin and loses them.
+const QUIZ_STORE = 'research-vault-quiz:';
+const COPY_FEEDBACK_MS = 1500;
 
 // The attempts stored under the workspace key: [] when none, null when storage cannot be read.
 function stored() {
@@ -138,6 +144,13 @@ export async function renderNav() {
     index = await res.json();
   } catch { return; }
   const id = lessonIdFrom(location.pathname, document.body.dataset.lesson);
+  // Stage C P14: the lesson's latest recorded attempt, worded as the Progress page's latest cell; none recorded, no line.
+  // A task lesson has a second row after its quiz row, so the last row that holds an attempt is the one read.
+  let latest;
+  try {
+    const res = await fetch('/progress.json');
+    if (res.ok) latest = ((await res.json()).lessons ?? []).filter((l) => l.id === id && l.latest).at(-1)?.latest;
+  } catch { /* the bar goes without the line */ }
   const { prev, next } = neighbours(index.lessons ?? [], id);
   const nav = el('nav', 'lesson-nav');
   const link = (href, text, cls) => { const a = el('a', cls, text); a.href = href; return a; };
@@ -147,6 +160,7 @@ export async function renderNav() {
   if (prev) nav.append(link(prev.path, `\u2190 ${prev.title}`, 'lesson-nav-prev'));
   const pos = pathPosition(index, id);
   if (pos) nav.append(el('span', 'lesson-nav-line', pos));
+  if (latest) nav.append(el('span', 'lesson-nav-latest', `Latest attempt: ${latest.summary ?? latest.result ?? `${latest.score}/${latest.total}`} on ${latest.date}`));
   if (next) nav.append(link(next.path, `${next.title} \u2192`, 'lesson-nav-next'));
   document.body.prepend(nav);
 }
@@ -180,6 +194,12 @@ export function renderQuiz(parts, { rand = Math.random, submit = exportKey() ===
   const items = parts.flatMap((p) => p.items);
   const answers = new Array(items.length);
   let answered = 0;
+  const key = served() ? QUIZ_STORE + lessonIdFrom(location.pathname, document.body.dataset.lesson) : null;
+  let kept = [];
+  try {
+    const v = key && JSON.parse(sessionStorage.getItem(key));
+    if (Array.isArray(v) && v.length === items.length && v.includes(null)) kept = v;
+  } catch { /* nothing kept, or no storage: the quiz starts unanswered */ }
   const result = el('p', 'quiz-result');
   result.setAttribute('role', 'status');
   let n = 0;
@@ -196,18 +216,26 @@ export function renderQuiz(parts, { rand = Math.random, submit = exportKey() ===
       box.append(q);
       const why = el('p', 'quiz-why');
       why.setAttribute('role', 'status');
-      item.options.forEach((text, k) => {
+      const reveals = item.options.map((text, k) => {
         const btn = el('button', 'quiz-option', text);
         btn.type = 'button';
-        btn.addEventListener('click', async () => {
-          if (answers[i] !== undefined) return;
+        const reveal = () => {
           answers[i] = item.order[k];
           btn.classList.add(k === item.correct ? 'correct' : 'wrong');
           btn.textContent = `${answerMark(k, item.correct)}: ${text}`;
           why.textContent = item.why[k] ?? '';
-          // aria-disabled, not disabled: the buttons stay focusable, the guard above ignores a second click.
+          // aria-disabled, not disabled: the buttons stay focusable, the guard below ignores a second click.
           box.querySelectorAll('button').forEach((b) => { b.setAttribute('aria-disabled', 'true'); });
-          if (++answered < items.length) return;
+          answered++;
+        };
+        btn.addEventListener('click', async () => {
+          if (answers[i] !== undefined) return;
+          reveal();
+          try {
+            if (key && answered < items.length) sessionStorage.setItem(key, JSON.stringify(answers));
+            else if (key) sessionStorage.removeItem(key);
+          } catch { /* not kept: a reload starts the quiz again */ }
+          if (answered < items.length) return;
           const { total, wrong } = grade(items, answers);
           result.textContent = `Score: ${total - wrong.length}/${total}`;
           const reply = await submit({ lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson), answers }, { total, wrong });
@@ -215,9 +243,11 @@ export function renderQuiz(parts, { rand = Math.random, submit = exportKey() ===
           if (exportKey() !== undefined) result.append(exportButton());
         });
         box.append(btn);
+        return reveal;
       });
       box.append(why);
       root.append(box);
+      reveals[item.order.indexOf(kept[i])]?.();
     }
     if (pi === parts.length - 1) root.append(result);
     part.container.append(root);
@@ -254,6 +284,7 @@ export function renderLab(section) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
   const id = section.dataset.lab;
   const open = { run: false, verify: false, reset: false };
+  const named = el('p', 'lab-action'); // Stage C P12: the button label of the action whose output is shown below it
   const output = el('pre', 'lab-output');
   const status = el('p', 'lab-status');
   status.setAttribute('role', 'status');
@@ -273,6 +304,7 @@ export function renderLab(section) {
     const reply = Symbol();
     if (own) {
       open[action] = true;
+      named.textContent = buttons[action].textContent;
       output.textContent = '';
       status.textContent = '';
       update();
@@ -319,7 +351,48 @@ export function renderLab(section) {
     bar.append(b);
   }
   update();
-  section.append(bar, output, status, activity);
+  section.append(bar, named, output, status, activity);
+}
+
+// Stage C P17: a Copy button on each step command <pre> and on each task command marked <code data-command>, on a
+// served page only: whether the clipboard works on an exported copy opened from disk is not verified. complete and
+// scaffold commands get none. A refused clipboard selects the command, as the terminal page's Copy does.
+export function renderCopy(root) {
+  if (!served()) return;
+  const add = (command, place) => {
+    const label = `Copy: ${command.textContent.trim().split('\n')[0].slice(0, 60)}`;
+    const button = el('button', 'command-copy', 'Copy');
+    button.type = 'button';
+    button.setAttribute('aria-label', label);
+    let timer;
+    button.addEventListener('click', async () => {
+      clearTimeout(timer);
+      try {
+        await navigator.clipboard.writeText(command.textContent);
+        button.textContent = 'Copied';
+        button.setAttribute('aria-label', 'Copied');
+        timer = setTimeout(() => {
+          button.textContent = 'Copy';
+          button.setAttribute('aria-label', label);
+        }, COPY_FEEDBACK_MS);
+      } catch {
+        button.textContent = 'Copy refused';
+        button.removeAttribute('aria-label');
+        const range = document.createRange();
+        range.selectNodeContents(command);
+        const selection = document.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+    });
+    place(button);
+  };
+  for (const pre of root.querySelectorAll('[data-block="step"] pre')) {
+    const box = el('div', 'command-box');
+    pre.before(box);
+    add(pre, (button) => box.append(pre, button));
+  }
+  for (const code of root.querySelectorAll('[data-block="task"] code[data-command]')) add(code, (button) => code.after(button));
 }
 
 // Issue 65 (spec 47 D1): each element carrying data-cast gets the asciinema player, when the page loaded it from assets/
@@ -344,5 +417,6 @@ if (typeof document !== 'undefined') {
   const local = exportKey() !== undefined && document.querySelector('[data-block="progress"]');
   if (local) renderLocalProgress(local);
   renderLab(document.querySelector('[data-block="lab"]'));
+  renderCopy(document);
   mountReplays(document, globalThis.AsciinemaPlayer);
 }

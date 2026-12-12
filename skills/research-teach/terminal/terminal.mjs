@@ -78,6 +78,12 @@ export function paneLine(target, folder) {
   return folder;
 }
 
+// Stage C P18: the line under the terminal when its stream is over. `serverGone`: the stream request itself failed, so
+// no server answers at this address; a new shell cannot start here, and teach serve prints a new address when it starts.
+export const endedLine = (serverGone) => (serverGone
+  ? 'The lesson server has stopped. Start it again and open the lesson from the new address it prints.'
+  : 'The shell ended. ');
+
 if (typeof document !== 'undefined') {
   const [{ Terminal }, { FitAddon }] = await Promise.all([import('./xterm.mjs'), import('./addon-fit.mjs')]);
   const frame = document.querySelector('iframe');
@@ -119,7 +125,8 @@ if (typeof document !== 'undefined') {
   const ended = document.createElement('p');
   ended.className = 'term-ended';
   ended.hidden = true;
-  ended.append('The shell ended. ');
+  const endedText = document.createTextNode(endedLine(false));
+  ended.append(endedText);
   const again = document.createElement('button');
   again.type = 'button';
   again.textContent = 'Start a new shell';
@@ -133,9 +140,10 @@ if (typeof document !== 'undefined') {
   // Each stream starts with the shell's kept output, so the screen is cleared first. A stream this page closes
   // (`reading.abort()`) ends quietly; one the server cuts while the shell runs (too much unsent) is opened again after
   // 250 ms, so output faster than the page reads does not reconnect in a tight loop; one the server ends, or a server
-  // that is gone, shows the ended line.
+  // that is gone, shows the ended line: for a server that is gone, the line that says so, without the new-shell button.
   const hideButtons = () => { buttonsReady = false; buttons(); };
   const showEnded = () => { typeIn.clear(); hideButtons(); shellEnded = true; notReading.hidden = true; ended.hidden = false; };
+  const showGone = () => { showEnded(); endedText.data = endedLine(true); again.hidden = true; };
   const open = async () => {
     if (!lesson || document.hidden) return;
     reading?.abort();
@@ -143,12 +151,16 @@ if (typeof document !== 'undefined') {
     hideButtons();
     shellEnded = false;
     ended.hidden = true;
+    endedText.data = endedLine(false);
+    again.hidden = false;
     notReading.hidden = true;
     term.reset();
     let cut = false;
     try {
-      const res = await fetch(lessonRoute('/term/stream', lesson), { signal: ctl.signal });
+      // A request that fails before any reply, and that this page did not abort: no server is at this address.
+      const res = await fetch(lessonRoute('/term/stream', lesson), { signal: ctl.signal }).catch(() => null);
       if (ctl.signal.aborted) return;
+      if (!res) { showGone(); return; }
       showTarget(res.ok ? parseTarget(res.headers.get(TARGET_HEADER)) : null);
       if (!res.ok) {
         const text = await res.text();
@@ -170,7 +182,7 @@ if (typeof document !== 'undefined') {
         for (let r = await reader.read(); !r.done && !ctl.signal.aborted; r = await reader.read()) term.write(r.value);
       } catch { cut = true; }
       finally { streaming = false; }
-    } catch { /* aborted, or the server is gone */ }
+    } catch { /* aborted, or the reply broke off */ }
     if (ctl.signal.aborted) return;
     if (cut) {
       hideButtons();

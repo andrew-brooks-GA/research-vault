@@ -609,3 +609,35 @@ test('lesson.css has no prose measure and floats a paired figure from 1100px (is
   assert.match(wide, /\.pair > figure \{ float: right; width: 45%; margin: 0 0 1rem 1\.5rem; \}/);
   assert.match(wide, /\.pair::after \{ content: ""; display: table; clear: both; \}/);
 });
+
+// Stage C, P16. Source scan of a shipped asset: guards the stylesheet's own comment, that from 1100px everything but
+// quiz and step spans both columns, for the blocks and the page-level elements the span list had left out.
+test('lesson.css spans the lab, readme and reading blocks, a page-level h2 and a page-level paragraph from 1100px', () => {
+  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
+  const wide = css.split('@media (min-width: 1100px)')[1].split('@media')[0];
+  const spanning = wide.match(/([^{}]*)\{ grid-column: 1 \/ -1; \}/)[1].trim().split(', ');
+  for (const selector of ['[data-block="lab"]', '[data-block="readme"]', '[data-block="reading"]', 'body > h2', 'body > p']) assert.ok(spanning.includes(selector), selector);
+  assert.ok(!spanning.includes('[data-block="quiz"]') && !spanning.includes('[data-block="step"]'), 'quiz and step keep one column each');
+});
+
+// Stage C, P16. Source scan of a shipped asset: guards the lab block's label rule, written like the other blocks'.
+test('lesson.css labels the lab block as its aria-label says', () => {
+  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
+  assert.ok(css.includes('[data-block="lab"]::before { content: "lab"; }'));
+});
+
+// Stage C, P10. Source scan of a shipped asset: guards one style per heading level, and a fact paragraph under a
+// heading drawing no rule between the two.
+test('lesson.css styles h2 and h3, and a fact paragraph right after an h3 has no rule above it', () => {
+  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
+  for (const level of ['h2', 'h3']) assert.equal(css.match(new RegExp(`^${level} \\{ font-size: [^}]+\\}$`, 'gm'))?.length, 1, level);
+  assert.ok(css.includes('[data-block="fact"] > h3 + p { border-top: 0; padding-top: 0; }'));
+});
+
+// Stage C, P17. Source scan of a shipped asset: guards one button per command on the terminal page (the page's own
+// Copy gives way while terminal.mjs shows its Run or Copy on the same command) and no button on paper.
+test('lesson.css hides the page\'s Copy button beside the terminal page\'s button and hides both in print', () => {
+  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
+  assert.ok(css.includes('.command-box:has(.term-run) > .command-copy { display: none; }'));
+  assert.match(css.split('@media print')[1], /\.command-copy, \.term-run \{ display: none; \}/);
+});
