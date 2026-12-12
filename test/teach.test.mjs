@@ -16,6 +16,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
+// Expected D7 CLI warnings stay visible for the published format 1 fixtures.
+const oldFormatWarning = (lesson) => `warning LESSON_FORMAT_OLD  lessons/${lesson}.html: lesson format 2 is required for drafts; published old lessons retain legacy checks\n`;
+const GOOD_FORMAT_WARNINGS = oldFormatWarning('0001-good') + oldFormatWarning('0003-review-good');
 const TODAY = new Date().toISOString().slice(0, 10);
 const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
@@ -250,10 +253,24 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
   for (const name of ['setup.sh', 'check.sh', 'solution.sh', 'requirements.json']) {
     cpSync(join(ws, 'evidence/0007', name), join(ws, 'evidence/0004', name));
   }
-  cpSync(join(FIX, 'lessons/0007-task-fx.html'), join(ws, 'drafts/0007-task-fx.html'));
+  // This clean draft uses format 2 while the published tool page keeps its legacy rubric.
+  const question = (id, role, correct) => ({ id, role, tests: 't-model', q: 'What does fx do?',
+    options: ['Multiply by six', 'Subtract by six', 'Divide by six'], correct,
+    why: ['It uses a factor.', 'It uses a factor.', 'It uses a factor.'] });
+  const quiz = (block, items) => `<section data-block="${block}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></section>`;
+  const draft = readFileSync(join(FIX, 'lessons/0007-task-fx.html'), 'utf8')
+    .replace('<body ', '<body data-lesson-format="2" ')
+    .replace('<section data-block="model"', '<nav data-step-map><a href="#s-task" aria-current="step">Task</a><a href="#s-final">Recall</a></nav>' +
+      '<section data-segment id="s-task"><h2>Predict and check</h2>' + quiz('predict', [question('q-open', 'opening', 0)]) +
+      '<section id="t-model" data-block="model"')
+    .replace('<section data-block="sources"', quiz('quiz', [question('q-recall', 'retrieval', 0)]) + '</section>' +
+      '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
+      quiz('quiz', [question('q-final-one', 'final', 0), question('q-final-two', 'final', 0)]) + '</section>' +
+      '<section data-block="sources"');
+  writeFileSync(join(ws, 'drafts/0007-task-fx.html'), draft);
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);
-  assert.equal(r.stdout, 'lint: clean\nwarning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
+  assert.equal(r.stdout, 'lint: clean\n' + oldFormatWarning('0004-tool-fxctl') + 'warning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
 });
 
 test('teach lint removes bidi and zero-width characters without cutting a long finding at 300', (t) => {
@@ -430,7 +447,7 @@ test('CLI teach lint on the good lesson exits 0 with lint: clean', () => {
   }
   const r = cli(['lint', dir]);
   assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'lint: clean\n');
+  assert.equal(r.stdout, 'lint: clean\n' + GOOD_FORMAT_WARNINGS);
   assert.equal(r.status, 0);
 });
 
@@ -464,7 +481,9 @@ test('CLI teach lint on the workspace exits 1 and prints the bad codes in the va
   ]);
   assert.ok(violations.includes('LESSON_SHAPE_BLOCK_MISSING  lessons/0002-bad.html: missing block: step'));
   assert.deepEqual(warnings, ['warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix',
-    'warning WARN_EXAMPLE_NO_OUTPUT  lessons/0002-bad.html: example <pre> "$ fxctl run 7" has no output line; show the output unless the command prints nothing']);
+    ...['0001-good', '0002-bad'].map((lesson) => oldFormatWarning(lesson).trimEnd()),
+    'warning WARN_EXAMPLE_NO_OUTPUT  lessons/0002-bad.html: example <pre> "$ fxctl run 7" has no output line; show the output unless the command prints nothing',
+    ...['0003-review-good', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-task-fx'].map((lesson) => oldFormatWarning(lesson).trimEnd())]);
   assert.ok(!r.stdout.includes('lint: clean'));
   // Warnings print after the violations, as the vault lint does.
   assert.deepEqual(lines.slice(-warnings.length), warnings);
@@ -533,7 +552,7 @@ test('CLI teach lint resolves the vault from the workspace, not the cwd; a missi
   const overrides = { RESEARCH_VAULT_PATH: join(other, 'nowhere') };
   const r = spawnSync(process.execPath, [BIN, 'teach', 'lint', ws], { cwd: other, env: testEnv(overrides), encoding: 'utf8' });
   assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'lint: clean\n');
+  assert.equal(r.stdout, 'lint: clean\n' + oldFormatWarning('0001-good'));
   assert.equal(r.status, 0);
   // The workspace's own binding names a missing vault: exit 2, not a wall of LESSON_CITE_UNRESOLVED.
   bind(repo, 'gone');
@@ -843,7 +862,7 @@ test('CLI teach path candidates: no topic exits 2; with --topic it prints the gr
   writeFileSync(join(clean, 'MISSION.md'), readFileSync(join(clean, 'MISSION.md'), 'utf8').replace('- sextuple\n', '- sextuple\n- octuple\n'));
   const l = cli(['lint', clean]);
   assert.equal(l.status, 0);
-  assert.equal(l.stdout, 'lint: clean\nwarning WARN_PATH_TERM_UNPLANNED  PATH.md: New to me term "octuple" is on no line\'s terms: (PATH-FORMAT: every New to me term appears on a line); teach path candidates lists the vault\'s entries for it\n');
+  assert.equal(l.stdout, 'lint: clean\nwarning WARN_PATH_TERM_UNPLANNED  PATH.md: New to me term "octuple" is on no line\'s terms: (PATH-FORMAT: every New to me term appears on a line); teach path candidates lists the vault\'s entries for it\n' + GOOD_FORMAT_WARNINGS);
 });
 
 test('CLI teach path candidates skips an outside entry body', t => {
@@ -1043,11 +1062,11 @@ test('teach lint reports a README term only a lesson defines, and a README in Fl
   const ws = cleanWorkspace();
   writeFileSync(join(ws, 'README.md'), README);
   const ok = cli(['lint', ws]);
-  assert.equal(ok.stdout, 'lint: clean\n');
+  assert.equal(ok.stdout, 'lint: clean\n' + GOOD_FORMAT_WARNINGS);
   assert.equal(ok.status, 0);
   writeFileSync(join(ws, 'README.md'), README.replace('before you run it', 'before you run fx'));
   const r = cli(['lint', ws]);
-  assert.equal(r.stdout, 'README_TERM_NOT_INTRODUCED  README.md: uses the term "fx", which is New to me or a lesson\'s data-introduces and not among the Floor\'s known terms\n');
+  assert.equal(r.stdout, 'README_TERM_NOT_INTRODUCED  README.md: uses the term "fx", which is New to me or a lesson\'s data-introduces and not among the Floor\'s known terms\n' + GOOD_FORMAT_WARNINGS);
   assert.equal(r.status, 1);
   // fx held only by lesson 0001's data-introduces, not by the mission's New to me list: still reported.
   const mission = join(ws, 'MISSION.md');
@@ -1062,7 +1081,7 @@ test('teach lint on a workspace whose README.md is a directory lints as with no 
   mkdirSync(join(ws, 'README.md'));
   const r = cli(['lint', ws]);
   assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'lint: clean\n');
+  assert.equal(r.stdout, 'lint: clean\n' + GOOD_FORMAT_WARNINGS);
   assert.equal(r.status, 0);
 });
 
@@ -1080,7 +1099,7 @@ test('teach lint warns on a README link into evidence/ or the vault and a vault 
     `warning WARN_README_EVIDENCE_LINK  README.md: links evidence/0001/PLAN.md, which is under evidence/ and for the author`,
     `warning WARN_README_EVIDENCE_LINK  README.md: links ${vaultLink}, which is in the vault and for the author`,
     'warning WARN_README_SECTION_MISSING  README.md: no "## Labs" section (README-FORMAT.md)',
-  ].join('\n') + '\n');
+  ].join('\n') + '\n' + GOOD_FORMAT_WARNINGS);
   assert.equal(r.status, 0);
 });
 

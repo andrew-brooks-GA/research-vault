@@ -10,7 +10,7 @@ import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
-import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
@@ -50,7 +50,7 @@ type LintContext = {
 type ReplayScan = { files: ReadonlyMap<string, number>; examples: ReadonlySet<string>; paths: Set<string> };
 type LabManifest = ReturnType<typeof readLabs> | Error;
 type LessonContext = LintContext & { workspaceDir: string; brand?: BrandResult | null | undefined; manifest?: LabManifest | undefined; replayScan?: ReplayScan | undefined };
-type ParsedLesson = { blocks: Blocks; quiz: Quiz; cites: string[]; links: string[] };
+type ParsedLesson = { stepMap?: { target: string; current: boolean }[]; steps?: (ReturnType<typeof lessonElements>[number] & { completedControl: boolean })[]; segments?: ReturnType<typeof parseSegments>; blocks: Blocks; quiz: Quiz; cites: string[]; links: string[] };
 type MissionFloor = { knownTerms: Set<string> | null; newTerms: Set<string> | null };
 type PathUse = { term: string; via: 'uses' | 'runs' | 'names' };
 type PathProposal = PathUse & { after: number; by: PathLine };
@@ -140,9 +140,26 @@ function captured(value: string | undefined, where: string): string {
 const HREF_VALUE_GROUP = 2;
 export function parseLesson(html: string): ParsedLesson {
   const blocks = parseBlocks(html);
+  const segments = isFormat2(html) ? parseSegments(html) : [];
+  if (isFormat2(html)) {
+    // Aggregate prose for the existing whole-lesson consumers; local rules use segments.
+    blocks.clear();
+    for (const block of blockSpans(html)) {
+      const previous = blocks.get(block.name);
+      blocks.set(block.name, previous ? { ...previous, html: previous.html + '\n' + block.html } : block);
+    }
+  }
   return {
+    ...(isFormat2(html) ? {
+      segments,
+      stepMap: lessonElements(html, 'data-step-map').flatMap(map => [...openingTags(map.html)]
+        .filter(tag => tag.name === 'a').map(tag => ({ target: (attrOf(tag.attrs, 'href') ?? '').replace(/^#/, ''), current: attrOf(tag.attrs, 'aria-current') === 'step' }))),
+      steps: lessonElements(html, 'data-step').map(step => ({ ...step,
+        completedControl: [...openingTags(step.html)].some(tag => tag.name === 'input' && attrOf(tag.attrs, 'type') === 'checkbox' && attrOf(tag.attrs, 'data-completed') !== null),
+      })),
+    } : {}),
     blocks,
-    quiz: parseQuiz(blocks.get('quiz')?.html ?? html),
+    quiz: isFormat2(html) ? lessonItems(html) : parseQuiz(blocks.get('quiz')?.html ?? html),
     cites: extractCites(html),
     links: [...html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi)].map((match: RegExpExecArray) => captured(match[HREF_VALUE_GROUP], 'parseLesson')),
   };
@@ -174,10 +191,11 @@ function hasQuizOptions(item: unknown): item is Record<string, unknown> & { opti
   return isRecord(item) && Array.isArray(item.options);
 }
 
-function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: AddFinding) {
+function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: AddFinding, format2 = false) {
   if (quiz.error !== undefined) { add('QUIZ_JSON_INVALID', quiz.error); return; }
   const { items } = quiz;
-  if (items.length < QUIZ_MIN_ITEMS) add('QUIZ_TOO_FEW', `quiz has ${items.length} item(s), need at least ${QUIZ_MIN_ITEMS}`);
+  const graded = format2 ? items.filter(item => isRecord(item) && item.role !== 'opening') : items;
+  if (graded.length < QUIZ_MIN_ITEMS) add('QUIZ_TOO_FEW', `quiz has ${graded.length} item(s), need at least ${QUIZ_MIN_ITEMS}`);
   items.forEach((it: unknown, itemIndex: number) => {
     if (!hasQuizOptions(it)) throw new Error('quizFindings: expected an item with an options array');
     const options: unknown[] = it.options;
@@ -230,12 +248,13 @@ function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddF
   if (!quiz && !predict) return;
   const offsets = quizScriptOffsets(html);
   const inside = (offset: number, block: BlockSpan | undefined) => block && block.start <= offset && offset < block.end;
-  for (const block of [quiz, predict]) {
+  const questionBlocks = isFormat2(html) ? spans.filter(block => block.name === 'quiz' || block.name === 'predict') : [quiz, predict];
+  for (const block of questionBlocks) {
     if (!block) continue;
     const count = offsets.filter((offset: number) => inside(offset, block)).length;
     if (count > 1) add('LESSON_QUIZ_SCRIPT_EXTRA', `${block.name} block has ${count} data-quiz scripts; the browser reads them all and the server reads at most one`);
   }
-  const outside = offsets.filter((offset: number) => !inside(offset, quiz) && !inside(offset, predict)).length;
+  const outside = offsets.filter((offset: number) => !questionBlocks.some(block => inside(offset, block))).length;
   if (outside) add('LESSON_QUIZ_SCRIPT_EXTRA', `${outside} data-quiz script(s) outside the quiz and predict blocks; the browser reads them and the server ignores them`);
 }
 
@@ -361,7 +380,7 @@ export function trackedTerms(workspaceDir: string): Set<string> {
 // The prose a term rule reads: every block except sources and followup, with <pre> blocks removed
 // (output and YAML name things before the lesson defines them) and the predict and quiz items included.
 // With `noCode` (BRAND_VOICE, spec 50 D7) <code> elements are removed too.
-function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false) {
+function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false, format2 = false) {
   let text = '';
   for (const [name, block] of blocks) {
     if (name === 'sources' || name === 'followup') continue;
@@ -369,7 +388,7 @@ function proseOf(blocks: Blocks, quiz: Quiz, noCode: boolean = false) {
     text += ' ' + textOf(noCode ? html.replace(/<code\b[\s\S]*?<\/code>/gi, ' ') : html);
   }
   const predict = blocks.get('predict');
-  const items = predict ? parseQuiz(predict.html).items ?? [] : [];
+  const items = predict && !format2 ? parseQuiz(predict.html).items ?? [] : [];
   for (const it of [...items, ...(quiz.items ?? [])]) {
     if (!hasQuizOptions(it)) throw new Error('proseOf: expected an item with an options array');
     const why = it.why;
@@ -762,6 +781,142 @@ function taskStepFindings(taskHtml: string, add: AddFinding) {
 const SOURCE_LINK_CITE_GROUP = 2;
 const SOURCE_LINK_NUMBER_GROUP = 3;
 const STYLE_VALUE_GROUP = 2;
+// Format 2 checks use page offsets for order and segment maps for local multiplicity.
+function segmentFindings(raw: string, review: boolean, add: AddFinding) {
+  const segments = parseSegments(raw);
+  const spans = blockSpans(raw);
+  const tags = [...openingTags(raw)];
+  const elements = lessonElements(raw, 'id');
+  const identities = new Set<string>();
+  const identity = (id: unknown, local = true) => {
+    if (typeof id !== 'string' || (local && !LOCAL_ID_RE.test(id)) || identities.has(id)) {
+      add('LESSON_ID_INVALID', `invalid or repeated local id: ${String(id)}`);
+    }
+    if (typeof id === 'string') identities.add(id);
+  };
+  const targets = new Set((lessonItems(raw).items ?? []).flatMap(item => isRecord(item) && typeof item.tests === 'string' ? [item.tests] : []));
+  for (const element of elements) identity(element.id, targets.has(element.id) ||
+    ['data-segment', 'data-step', 'data-command'].some(attribute => attrOf(element.attrs, attribute) !== null));
+  if (!segments.length) add('LESSON_SEGMENT_MISSING', 'use section[data-segment] for the lesson segments');
+  const containing = (offset: number) => segments.find(segment => segment.start <= offset && offset < segment.end);
+  const frame = new Set([...FRAME, 'prereq']);
+  if (tags.some(tag => /^(?:p|pre|ol|ul|figure|table)$/.test(tag.name) && !containing(tag.offset) &&
+      !spans.some(block => frame.has(block.name) && block.start <= tag.offset && tag.offset < block.end) &&
+      !lessonElements(raw, 'data-step-map').some(map => map.start <= tag.offset && tag.offset < map.end))) {
+    add('LESSON_SEGMENT_MISSING', 'teaching content belongs inside a segment');
+  }
+  const seen = new Set<string>();
+  for (const block of spans) {
+    const segment = containing(block.offset);
+    const key = frame.has(block.name) || block.name === 'lab' ? block.name : `${segment?.offset ?? 'outside'}/${block.name}`;
+    if (seen.has(key)) add('LESSON_BLOCK_REPEATED', `repeated block: ${key}`);
+    seen.add(key);
+    if (frame.has(block.name) ? segment !== undefined : segment === undefined) add('LESSON_BLOCK_ORDER', `${block.name} is outside its frame or segment scope`);
+  }
+  const maps = lessonElements(raw, 'data-step-map');
+  const map = maps[0];
+  const mapLinks = map ? [...openingTags(map.html)].filter(tag => tag.name === 'a') : [];
+  if (maps.length !== 1 || !map || map.offset > (segments[0]?.offset ?? -1) ||
+      mapLinks.map(tag => attrOf(tag.attrs, 'href')).join() !== segments.map(segment => '#' + segment.id).join() ||
+      mapLinks.filter(tag => attrOf(tag.attrs, 'aria-current') === 'step').length !== 1) {
+    add('LESSON_SEGMENT_MAP', 'one step map before the segments must link every segment in order and mark one current step');
+  }
+  const headings = tags.filter(tag => /^h[1-6]$/.test(tag.name));
+  let level = 0;
+  let badOutline = headings.filter(tag => tag.name === 'h1').length !== 1;
+  const SEGMENT_HEADING_LEVEL = 2;
+  for (const heading of headings) {
+    const next = Number(heading.name.slice(1));
+    if (next > level + 1) badOutline = true;
+    const segment = containing(heading.offset);
+    if (next === 1 && segment || next === SEGMENT_HEADING_LEVEL && !segment) badOutline = true;
+    level = next;
+  }
+  for (const segment of segments) {
+    if (!segment.id) identity(segment.id);
+    if (!segment.heading || headings.filter(tag => tag.name === 'h2' && containing(tag.offset) === segment).length !== 1 ||
+        segments.some(other => other !== segment && other.offset > segment.offset && other.end <= segment.end)) badOutline = true;
+  }
+  if (badOutline) add('LESSON_HEADING_OUTLINE', 'use one h1, one h2 per segment, and no skipped heading levels');
+  const questions: { item: Record<string, unknown>; block: BlockSpan }[] = [];
+  for (const block of spans.filter(block => block.name === 'quiz' || block.name === 'predict')) {
+    const parsed = parseQuiz(block.html, true);
+    for (const item of parsed.items ?? []) {
+      if (!isRecord(item)) continue;
+      identity(item.id);
+      questions.push({ item, block });
+      if (!['opening', 'retrieval', 'final'].includes(String(item.role)) ||
+          (block.name === 'predict') !== (item.role === 'opening')) add('QUIZ_ROLE_INVALID', `question ${String(item.id)} needs the role of its predict or quiz block`);
+      if (!review && (typeof item.tests !== 'string' || !LOCAL_ID_RE.test(item.tests) || !elements.some(element => element.id === item.tests))) {
+        add('QUIZ_TARGET_INVALID', `question ${String(item.id)} must name a content HTML id in tests`);
+      }
+      const target = elements.find(element => element.id === item.tests);
+      if (target && item.role !== 'opening' && target.offset >= block.offset) add('LESSON_BLOCK_ORDER', `retrieval ${String(item.id)} precedes its target`);
+    }
+  }
+  for (const segment of segments) {
+    const local = spans.filter(block => containing(block.offset) === segment);
+    const localQuestions = questions.filter(question => containing(question.block.offset) === segment);
+    const content = tags.filter(tag => containing(tag.offset) === segment &&
+      /^(?:p|pre|ol|ul|figure|table|dfn)$/.test(tag.name) &&
+      !local.some(block => (block.name === 'predict' || block.name === 'quiz') && block.start <= tag.offset && tag.offset < block.end));
+    const teaching = local.filter(block => !['predict', 'quiz'].includes(block.name));
+    const first = Math.min(...teaching.map(block => block.offset), ...content.map(tag => tag.offset));
+    const last = Math.max(...teaching.map(block => block.end), ...content.map(tag => tag.end));
+    const hasContent = first !== Infinity;
+    const checks = tags.some(tag => containing(tag.offset) === segment && attrOf(tag.attrs, 'data-expect') !== null);
+    if (!localQuestions.length && !checks) add('LESSON_SEGMENT_CHECK', `segment ${segment.id} has no check`);
+    const openings = localQuestions.filter(question => question.item.role === 'opening');
+    if (hasContent && (openings.length !== 1 || (openings[0]?.block.offset ?? Infinity) >= first)) add('LESSON_OPENING_MISSING', `segment ${segment.id} needs one opening before teaching`);
+    if (hasContent && !localQuestions.some(question => question.item.role === 'retrieval' && question.block.offset >= last)) add('LESSON_RETRIEVAL_MISSING', `segment ${segment.id} needs retrieval after its content and actions`);
+    if (lessonShape(raw) === 'diagnose' && openings.some(question => !/<pre\b/i.test(question.block.html))) add('LESSON_PREDICT_INVALID', 'a diagnose opening includes output to interpret');
+    for (const [before, after] of [['model', 'fact'], ['task', 'debrief']]) {
+      const prior = (before === undefined ? undefined : segment.blocks.get(before)) ??
+        spans.find(block => block.name === before && block.end <= segment.offset);
+      const later = after === undefined ? undefined : segment.blocks.get(after);
+      if (later && (!prior || prior.start > later.start)) add('LESSON_BLOCK_ORDER', `${before} must precede ${after} in segment ${segment.id}`);
+    }
+    if (segment === segments.at(-1) && (hasContent || !localQuestions.some(question => question.item.role === 'final') ||
+        attrOf(segment.attrs, 'data-retrieval') !== 'lesson')) add('LESSON_FINAL_RETRIEVAL_MISSING', 'the final segment must contain only navigation and final retrieval');
+    if (segment !== segments.at(-1) && localQuestions.some(question => question.item.role === 'final')) add('LESSON_FINAL_RETRIEVAL_MISSING', 'final retrieval must follow all teaching segments');
+  }
+  if (!segments.length) add('LESSON_FINAL_RETRIEVAL_MISSING', 'the lesson needs a final retrieval segment');
+  const firstSegment = segments[0]?.offset ?? Infinity;
+  const lastSegment = segments.at(-1)?.end ?? -1;
+  const mission = spans.find(block => block.name === 'mission');
+  const sources = spans.find(block => block.name === 'sources');
+  const followup = spans.find(block => block.name === 'followup');
+  const prereq = spans.find(block => block.name === 'prereq');
+  if ((headings.find(heading => heading.name === 'h1')?.offset ?? Infinity) >= (prereq?.offset ?? mission?.offset ?? -1) ||
+      (mission?.offset ?? Infinity) >= firstSegment || (mission && map && mission.end > map.offset) ||
+      (sources?.offset ?? -1) <= lastSegment || (followup?.offset ?? -1) <= (sources?.end ?? Infinity) ||
+      (prereq && prereq.offset >= (mission?.offset ?? -1))) add('LESSON_BLOCK_ORDER', 'order the frame as prereq, mission, step map, segments, sources, followup');
+  const procedures = lessonElements(raw, 'data-procedure');
+  for (const activity of procedures) {
+    const procedure = attrOf(activity.attrs, 'data-procedure');
+    const example = spans.find(block => block.name === 'example' && block.offset <= activity.offset && activity.end <= block.end);
+    if (example) continue;
+    const worked = spans.filter(block => block.name === 'example' && attrOf(block.attrs, 'data-procedure') === procedure);
+    // Whether a procedure needs an example is P2; P1a checks the order when an example is present.
+    if (worked.length && !worked.some(block => block.end <= activity.offset)) add('LESSON_BLOCK_ORDER', `worked example follows the attempt at ${procedure}`);
+  }
+  for (const block of spans.filter(block => block.name === 'complete' || block.name === 'scaffold')) {
+    const commands = lessonElements(block.html, 'data-command');
+    if (!commands.length || commands.some(command => {
+      const worked = elements.find(element => element.id === attrOf(command.attrs, 'data-worked'));
+      return !worked || worked.name !== 'code' || attrOf(worked.attrs, 'data-command') === null ||
+        worked.offset >= block.offset || !spans.some(example => example.name === 'example' && example.start <= worked.offset && worked.end <= example.end);
+    })) add('LESSON_COMPLETE_NOT_WORKED', 'completion must refer to an earlier worked command with data-worked');
+  }
+  for (const step of lessonElements(raw, 'data-step')) {
+    if (!step.id) identity(step.id);
+    const controls = [...openingTags(step.html)].filter(tag => attrOf(tag.attrs, 'data-completed') !== null);
+    if (controls.length !== 1 || controls.some(tag => tag.name !== 'input' || attrOf(tag.attrs, 'type') !== 'checkbox' || attrOf(tag.attrs, 'checked') !== null)) {
+      add('LESSON_STEP_COMPLETED_MISSING', `step ${step.id} needs one initially clear completed checkbox`);
+    }
+  }
+}
+
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const cls = lessonClass(filePath);
   if (!cls) return [];
@@ -773,15 +928,20 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const draft = lessonPage(filePath)?.draft === true;
   const addByDraft: AddFinding = (code, message) => add(code, message, !draft);
   const raw = readFileSync(filePath, 'utf8');
+  const format2 = cls !== 'reference' && isFormat2(raw);
+  if (cls !== 'reference' && !format2) add(draft ? 'LESSON_FORMAT_REQUIRED' : 'LESSON_FORMAT_OLD', 'lesson format 2 is required for drafts; published old lessons retain legacy checks', !draft);
+  if (format2) segmentFindings(raw, cls === 'review', add);
   const page = publishedPagePath(filePath);
   const { blocks, quiz, cites, links } = parseLesson(raw);
   const spans = blockSpans(raw);
   const occurrences = new Map<string, number>();
   for (const { name } of spans) occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
-  for (const [name, count] of occurrences) if (count > 1) add('LESSON_BLOCK_REPEATED', `block ${name} occurs ${count} times`);
+  for (const [name, count] of occurrences) if (!format2 && count > 1) add('LESSON_BLOCK_REPEATED', `block ${name} occurs ${count} times`);
   quizScriptFindings(raw, spans, add);
   ownScriptFindings(raw, ws, page, add);
 
+  if (format2 && cls === 'review' && lessonShape(raw) !== 'review') add('LESSON_SHAPE_MISMATCH', 'a format 2 review declares data-shape="review"');
+  if (format2 && cls === 'lesson' && !lessonShape(raw)) add('LESSON_SHAPE_UNKNOWN', 'a format 2 lesson declares its shape');
   const shape = cls === 'lesson' ? (lessonShape(raw) ?? '') : '';
   const shaped = Object.hasOwn(SHAPES, shape);
   if (shape && !shaped) add('LESSON_SHAPE_UNKNOWN', `data-shape ${shape} is not one of ${Object.keys(SHAPES).join(', ')}`);
@@ -800,21 +960,21 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   }
   // The shape's middle blocks that are present, in page order; an optional block has no stated place and is not compared.
   // A debrief before the task is LESSON_TASK_ORDER's.
-  if (middle) {
+  if (middle && !format2) {
     const debriefFirst = (blocks.get('debrief')?.start ?? Infinity) < (blocks.get('task')?.start ?? -Infinity);
     const listed = middle.filter((name) => blocks.has(name) && !(debriefFirst && name === 'debrief'));
     const found = listed.toSorted((left, right) => (blocks.get(left)?.start ?? 0) - (blocks.get(right)?.start ?? 0));
     if (found.join() !== listed.join()) addByDraft('LESSON_BLOCK_ORDER', `blocks ${found.join(', ')} are not in the order of shape ${shape}: ${listed.join(', ')}`);
   }
   const complete = blocks.get('complete');
-  if (complete) completeFindings(complete, blocks, add);
+  if (complete && !format2) completeFindings(complete, blocks, add);
   const example = blocks.get('example');
   if (example) exampleOutputFindings(example, add);
   for (const line of preLines(blocks.get('step')?.html ?? '')) {
     if (line.startsWith('$ ')) addByDraft('LESSON_STEP_PROMPT', `step line "${line}" starts with the prompt "$ "; state the command without it`);
   }
   const predict = blocks.get('predict');
-  if (predict) {
+  if (predict && !format2) {
     const pq = parseQuiz(predict.html);
     if (!/<pre\b/i.test(predict.html) || pq.error !== undefined || pq.items.length !== 1) add('LESSON_PREDICT_INVALID', `predict block needs one <pre> output and a data-quiz with one item${pq.error ? ` (${pq.error})` : ''}`);
   }
@@ -870,7 +1030,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     const colours = new Set(css.flatMap((style: string) => style.match(/(?<!&)#[0-9a-f]{3,8}(?![\w-])|\b(?:rgb|hsl)a?\([^)]*\)/gi) ?? []));
     for (const col of colours) add('BRAND_OFF_PALETTE', `colour ${col} in a style attribute or <style> element; use a var(--token) the brand sets`);
     if (cls !== 'reference' && ctx.brand.brand?.voice) {
-      const prose = proseOf(blocks, quiz, true);
+      const prose = proseOf(blocks, quiz, true, format2);
       for (const { term, use } of ctx.brand.brand.voice.avoid) {
         if (termRe(term, 'u').test(prose)) add('BRAND_VOICE', `uses "${term}"${use !== undefined ? `; use "${use}"` : ''} (brand voice.avoid)`);
       }
@@ -883,8 +1043,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     if (!linkResolves(ws, dirname(page), href, page)) add('LESSON_LINK_DANGLING', `href ${href} does not resolve`);
   }
 
-  if (cls !== 'reference' && blocks.has('quiz')) quizFindings(quiz, cls, ws, add);
-  if (cls === 'lesson' && blocks.has('quiz') && quiz.items) quizTestsFindings(quiz.items, middle?.includes('quiz') === true, fact?.html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi)?.length ?? 0, add);
+  if (cls !== 'reference' && (format2 || blocks.has('quiz'))) quizFindings(quiz, cls, ws, add, format2);
+  if (!format2 && cls === 'lesson' && blocks.has('quiz') && quiz.items) quizTestsFindings(quiz.items, middle?.includes('quiz') === true, fact?.html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi)?.length ?? 0, add);
   if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add);
 
   if (cls === 'lesson') {
@@ -904,7 +1064,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     const floor = missionFloor(ws);
     if (floor.newTerms !== null || floor.knownTerms !== null) {
       const allowed = new Set([...(floor.knownTerms ?? []), ...introducedTerms(ws, id), ...introduces]);
-      const prose = proseOf(blocks, quiz);
+      const prose = proseOf(blocks, quiz, false, format2);
       for (const trackedTerm of trackedTerms(ws)) {
         if (!allowed.has(trackedTerm) && termRe(trackedTerm).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${trackedTerm}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms`);
       }
@@ -1112,7 +1272,7 @@ export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>
 // Spec 19 D2: the introducer terms a lesson's prose uses, read as the term rule reads a lesson (proseOf, termRe).
 export function lessonUses(html: string, terms: Iterable<string>): string[] {
   const { blocks, quiz } = parseLesson(html);
-  const prose = proseOf(blocks, quiz);
+  const prose = proseOf(blocks, quiz, false, isFormat2(html));
   return [...new Set(terms)].filter((term: string) => termRe(term).test(prose));
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Tests:** preserve published format 1 rule assertions while expecting D7 format warnings in CLI output and format 2 on clean drafts; keep the full format 1 example byte-identical to its fixture.
+
+- Add the format 2 lesson page parser and segment, question, identity, heading, map and completed-control lint rules (P1a); drafts require format 2, while published format 1 pages retain their checks with an old-format warning.
+
 ### Upgrading
 
 - In each existing course folder, delete `assets/quiz.js`, `assets/lesson.css` and `assets/reading.html` before you build the next lesson so the build copies the updated assets, and run `teach export` again for any copy already handed out. The new `lesson.css` styles headings and fixes the wide-screen layout; the new `quiz.js` adds the Copy buttons, the lab action line, the latest attempt and the kept answers of an unfinished quiz.

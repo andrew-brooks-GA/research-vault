@@ -99,11 +99,11 @@ test('LESSON-FORMAT.md names every block, the quiz rules and PLAN.md', () => {
   }
 });
 
-// The example is the only ```html fence. Its body runs from the line after the opening fence up to,
+// The full format 1 example starts with a doctype; format 2 also has HTML snippets. Its body runs up to,
 // not including, the closing ``` line, so it ends with the fixture's own trailing newline.
 test('the format file example is byte-identical to the good fixture', () => {
   const f = read('skills/research-teach/LESSON-FORMAT.md');
-  const fences = [...f.matchAll(/^```html\n([\s\S]*?)^```$/gm)];
+  const fences = [...f.matchAll(/^```html\n(<!doctype html>\n[\s\S]*?)^```$/gm)];
   assert.equal(fences.length, 1, `html fences: ${fences.length}`);
   assert.equal(fences[0][1], read('test/fixtures/teach/lessons/0001-good.html'));
 });

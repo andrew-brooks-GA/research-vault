@@ -13,7 +13,7 @@ import { checkCitations } from '../bin/commands/check.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
 import { exportPage } from '../bin/lib/teach-export.ts';
 import {
-  lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
+  lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace as rawLintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
   lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
 } from '../bin/lib/lesson.ts';
 
@@ -30,7 +30,10 @@ const copyFixture = () => {
   return dir;
 };
 const codes = (findings) => findings.map((f) => f.code).sort();
-const lintFile = (dir, rel, ctx = ctxFor(dir)) => lintLesson(join(dir, rel), ctx);
+// Format 1 rule tests keep their published fixtures; D7's format warning is tested separately below.
+const legacyFindings = (findings) => findings.filter(({ code }) => code !== 'LESSON_FORMAT_OLD');
+const lintFile = (dir, rel, ctx = ctxFor(dir)) => legacyFindings(lintLesson(join(dir, rel), ctx));
+const lintWorkspace = (...args) => legacyFindings(rawLintWorkspace(...args));
 
 const TASK_SHAPE_LESSON = 'lessons/0007-task-fx.html';
 const TASK_CHECK_SENTENCE = '<p>Run <code>./check 7</code> from the workspace to check both files.</p>';
@@ -2227,4 +2230,165 @@ test('./reset 1 in a step draws no LESSON_TOOL_NOT_INTRODUCED', () => {
   const dir = checkedTask();
   editTask(dir, TASK_LESSON, '<pre><code>evidence/0001/setup.sh</code></pre>', '<pre><code>./reset 1</code></pre>');
   assert.deepEqual(lintFile(dir, TASK_LESSON), []);
+});
+
+// P1a: one teaching segment and a final retrieval segment; no runtime assets are required by this slice.
+function segmentPage() {
+  const question = (id, role) => ({ id, role, tests: 't-rule', q: 'Which rule?', options: ['Multiply', 'Subtract', 'Addition'], correct: 0, why: ['Uses a factor.', 'Changes the rule.', 'Uses a sum.'] });
+  const block = (name, items) => `<div data-block="${name}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div>`;
+  return '<body data-lesson-format="2" data-shape="concept"><h1>Rule</h1><div data-block="mission">Learn the rule.</div>' +
+    '<nav data-step-map><a href="#s-rule" aria-current="step">Rule</a><a href="#s-final">Recall</a></nav>' +
+    '<section data-segment id="s-rule"><h2>Rule</h2>' + block('predict', [question('q-open', 'opening')]) +
+    '<div data-block="model" data-no-figure><p id="t-rule">Multiply by six.</p></div><div data-block="fact"><p>The result is twelve.</p></div>' +
+    '<div data-block="step"><ol><li data-step id="st-run">Run it.<span data-expect="st-run">Twelve.</span><label><input type="checkbox" data-completed>Completed</label></li></ol></div>' +
+    block('quiz', [question('q-recall', 'retrieval')]) + '</section>' +
+    '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
+    block('quiz', [question('q-final-one', 'final'), question('q-final-two', 'final')]) + '</section>' +
+    '<div data-block="sources"></div><div data-block="followup">You can ask follow-up questions in the terminal.</div></body>';
+}
+
+function segmentSnapshot(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(entry => {
+      const file = join(entry.parentPath, entry.name);
+      return [file, readFileSync(file)];
+    }).sort(([left], [right]) => left.localeCompare(right));
+}
+
+function segmentLint(t, html = segmentPage(), folder = 'drafts') {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, folder), { recursive: true });
+  const path = join(dir, folder, '0010-segments.html');
+  writeFileSync(path, html);
+  const before = segmentSnapshot(dir);
+  const findings = lintLesson(path, ctxFor(dir));
+  assert.deepEqual(segmentSnapshot(dir), before, 'lint changes no file names or bytes');
+  return findings;
+}
+
+test('format 2 accepts repeated quiz blocks in separate segments', t => {
+  const findings = segmentLint(t);
+  assert.deepEqual(findings.filter(({ code }) => /^(LESSON_BLOCK_REPEATED|LESSON_QUIZ_SCRIPT_EXTRA)/.test(code)), []);
+});
+
+for (const [name, edit, code] of [
+  ['requires segments', html => html.replaceAll('data-segment', 'data-unused'), 'LESSON_SEGMENT_MISSING'],
+  ['requires a check in each segment', html => html.replace('</nav>', '</nav><section data-segment id="s-empty"><h2>Empty</h2></section>'), 'LESSON_SEGMENT_CHECK'],
+  ['requires a complete ordered step map', html => html.replace('href="#s-final"', 'href="#absent"'), 'LESSON_SEGMENT_MAP'],
+  ['requires one h1 and a level-by-level heading outline', html => html.replace('<h2>Rule</h2>', '<h4>Rule</h4>'), 'LESSON_HEADING_OUTLINE'],
+  ['requires an opening before teaching', html => html.replace('"role":"opening"', '"role":"retrieval"'), 'LESSON_OPENING_MISSING'],
+  ['requires retrieval after teaching', html => html.replace('"role":"retrieval"', '"role":"opening"'), 'LESSON_RETRIEVAL_MISSING'],
+  ['requires final retrieval in the last segment', html => html.replaceAll('"role":"final"', '"role":"retrieval"'), 'LESSON_FINAL_RETRIEVAL_MISSING'],
+  ['requires an existing HTML question target', html => html.replaceAll('"tests":"t-rule"', '"tests":"absent"'), 'QUIZ_TARGET_INVALID'],
+  ['requires a clear completed checkbox on every step', html => html.replace('data-completed', 'data-completed checked'), 'LESSON_STEP_COMPLETED_MISSING'],
+  ['rejects duplicate HTML identities', html => html.replace('id="st-run"', 'id="t-rule"'), 'LESSON_ID_INVALID'],
+  ['rejects question identities colliding with HTML identities', html => html.replace('"id":"q-open"', '"id":"t-rule"'), 'LESSON_ID_INVALID'],
+  ['rejects malformed local identities', html => html.replace('id="st-run"', 'id="Step_Run"'), 'LESSON_ID_INVALID'],
+  ['rejects a repeated block inside one segment', html => html.replace('<p id="t-rule">', '<div data-block="model">Extra</div><p id="t-rule">'), 'LESSON_BLOCK_REPEATED'],
+  ['keeps frame blocks unique across segments', html => html.replace('<h2>Rule</h2>', '<h2>Rule</h2><div data-block="mission">Extra</div>'), 'LESSON_BLOCK_REPEATED'],
+  ['checks opening option explanations', html => html.replace('"why":["Uses a factor.","Changes the rule.","Uses a sum."]', '"why":[]'), 'QUIZ_WHY_MISSING'],
+  ['excludes openings from the retrieval minimum', html => html.replace(/,\{"id":"q-final-two"[^]*?\}\]/, ']'), 'QUIZ_TOO_FEW'],
+  ['requires model before its facts locally', html => html.replace('<div data-block="model" data-no-figure><p id="t-rule">Multiply by six.</p></div>', '').replace('</h2>', '</h2><div data-block="fact">Early fact</div>'), 'LESSON_BLOCK_ORDER'],
+]) {
+  test(`format 2 ${name}`, t => {
+    const findings = segmentLint(t, edit(segmentPage()));
+    assert.ok(findings.some(finding => finding.code === code && !finding.warning), JSON.stringify(findings));
+  });
+}
+
+test('format 2 question rules also apply to reading courses', t => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n## Constraints\n- Depth: reading\n');
+  const page = join(dir, 'lessons', '0010-reading.html');
+  writeFileSync(page, segmentPage().replace('"role":"opening"', '"role":"retrieval"'));
+  const before = segmentSnapshot(dir);
+  assert.ok(lintLesson(page, ctxFor(dir)).some(finding => finding.code === 'LESSON_OPENING_MISSING' && !finding.warning));
+  assert.deepEqual(segmentSnapshot(dir), before);
+});
+
+test('published old format keeps legacy checks and adds one format warning', t => {
+  const findings = segmentLint(t, segmentPage().replace('data-lesson-format="2"', ''), 'lessons');
+  assert.equal(findings.filter(finding => finding.code === 'LESSON_FORMAT_OLD' && finding.warning).length, 1);
+  assert.ok(!findings.some(finding => finding.code === 'LESSON_SEGMENT_MISSING'));
+});
+
+test('a draft without format 2 is an error', t => {
+  assert.ok(segmentLint(t, segmentPage().replace('data-lesson-format="2"', '')).some(finding => finding.code === 'LESSON_FORMAT_REQUIRED' && !finding.warning));
+});
+
+test('format 2 exposes the step map and authored steps in its page model', () => {
+  const parsed = parseLesson(segmentPage());
+  assert.deepEqual(parsed.stepMap.map(link => link.target), ['s-rule', 's-final']);
+  assert.deepEqual(parsed.steps.map(step => [step.id, step.completedControl]), [['st-run', true]]);
+});
+
+test('format 2 requires frame blocks around the segment sequence', t => {
+  const html = segmentPage().replace('<div data-block="sources"></div>', '').replace('<h1>Rule</h1>', '<h1>Rule</h1><div data-block="sources"></div>');
+  assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER' && !finding.warning));
+});
+
+test('format 2 allows a model in an earlier segment to precede later facts', t => {
+  const html = segmentPage().replace('<div data-block="fact"><p>The result is twelve.</p></div>', '')
+    .replace('<section data-segment data-retrieval="lesson"', '<section data-segment id="s-facts"><h2>Facts</h2><div data-block="fact"><p>Later fact.</p></div></section><section data-segment data-retrieval="lesson"');
+  assert.ok(!segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER'), 'shape dependencies apply across segments');
+});
+
+test('format 2 requires an earlier worked example before an attempt at its procedure', t => {
+  const html = segmentPage().replace('<ol>', '<ol data-procedure="multiply">')
+    .replace('</section><section data-segment data-retrieval', '<div data-block="example" data-procedure="multiply">Too late.</div></section><section data-segment data-retrieval');
+  assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER' && !finding.warning));
+});
+
+test('format 2 completion refers to an earlier worked command', t => {
+  const html = segmentPage().replace('<div data-block="step">', '<div data-block="complete"><code data-command="incomplete" data-worked="absent">____</code></div><div data-block="step">');
+  assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_COMPLETE_NOT_WORKED' && !finding.warning));
+});
+
+test('format 2 requires review pages to declare the review shape', t => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = join(dir, 'lessons', '0010-review-rule.html');
+  writeFileSync(page, segmentPage());
+  const before = segmentSnapshot(dir);
+  assert.ok(lintLesson(page, ctxFor(dir)).some(finding => finding.code === 'LESSON_SHAPE_MISMATCH' && !finding.warning));
+  assert.deepEqual(segmentSnapshot(dir), before);
+});
+
+test('format 2 rejects teaching prose outside its segments', t => {
+  assert.ok(segmentLint(t, segmentPage().replace('</nav>', '</nav><p>Unsegmented teaching.</p>'))
+    .some(finding => finding.code === 'LESSON_SEGMENT_MISSING' && !finding.warning));
+});
+
+test('format 2 prose metrics include the later occurrence of a block', t => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'lessons', '0010-segments.html'), segmentPage().replace('<h2>Recall</h2>', '<h2>Recall</h2><div data-block="model"><p>Later prose has five words.</p></div>'));
+  const parsed = parseLesson(readFileSync(join(dir, 'lessons', '0010-segments.html'), 'utf8'));
+  assert.equal(parsed.segments[1].blocks.get('model').html, '<p>Later prose has five words.</p>');
+  assert.equal(proseMetrics(dir).find(row => row.file === 'lessons/0010-segments.html' && row.block === 'model').paragraphs, 2);
+});
+
+test('format 2 applies the retrieval minimum across segments', t => {
+  assert.ok(!segmentLint(t).some(finding => finding.code === 'QUIZ_TOO_FEW'));
+});
+
+test('format 2 accepts a non-diagnose opening without output', t => {
+  assert.ok(!segmentLint(t).some(finding => finding.code === 'LESSON_PREDICT_INVALID'));
+});
+
+test('format 2 permits unrelated HTML IDs outside the local identity grammar', t => {
+  const html = segmentPage().replace('<p id="t-rule">', '<span id="visual_Marker"></span><p id="t-rule">');
+  assert.ok(!segmentLint(t, html).some(finding => finding.code === 'LESSON_ID_INVALID'));
+});
+
+test('format 2 places its h1 before the lesson frame', t => {
+  const html = segmentPage().replace('<h1>Rule</h1>', '').replace('</nav>', '</nav><h1>Rule</h1>');
+  assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER'));
+});
+
+test('format 2 checks a repeated model dependency in its own segment', t => {
+  const html = segmentPage().replace('<section data-segment data-retrieval="lesson"', '<section data-segment id="s-later"><h2>Later</h2><div data-block="fact"><p>Another fact.</p></div><div data-block="model"><p>Its model comes too late.</p></div></section><section data-segment data-retrieval="lesson"');
+  assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER'));
 });

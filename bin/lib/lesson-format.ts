@@ -236,6 +236,9 @@ export function parseBlocks(html: string): Map<string, Block> {
 
 // All occurrences in document order, including the exact inner-HTML offsets for the gate.
 export function blockSpans(html: string): BlockSpan[] {
+  if (isFormat2(html)) return lessonElements(html, 'data-block').map(element => ({
+    ...element, name: attrOf(element.attrs, 'data-block') ?? '',
+  }));
   const blocks: BlockSpan[] = [];
   for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bdata-block\s*=\s*(["'])([^"']+)\3[^>]*)>/gi)) {
     const [open, tag, attrs, , name] = match;
@@ -254,9 +257,49 @@ export function blockSpans(html: string): BlockSpan[] {
   return blocks;
 }
 
+// Format 2 local identities are shared by authored HTML and rendered questions.
+export const LOCAL_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
+export const isFormat2 = (html: string): boolean => lessonBodyAttr(html, 'data-lesson-format') === '2';
+
+// Match real elements using the metadata tokenizer, including nested elements of the same name.
+export function lessonElements(html: string, attribute: string) {
+  const tags = [...markupTags(html)];
+  return tags.filter(tag => tag.name && !tag.close && !tag.inTemplate && tag.complete && attrOf(tag.attrs, attribute) !== null)
+    .map(tag => {
+      let depth = 1;
+      let end = tag.end;
+      if (!tag.leaf) {
+        end = html.length;
+        for (const next of tags) {
+          if (next.offset < tag.end || next.name !== tag.name || next.inTemplate || !next.complete) continue;
+          if (!next.leaf) depth += next.close ? -1 : 1;
+          if (depth === 0) { end = next.offset; break; }
+        }
+      }
+      return { name: tag.name, attrs: tag.attrs, id: attrOf(tag.attrs, 'id') ?? '', offset: tag.offset, start: tag.end, end, html: html.slice(tag.end, end) };
+    });
+}
+
+export function parseSegments(html: string) {
+  const spans = blockSpans(html);
+  return lessonElements(html, 'data-segment').filter(element => element.name === 'section').map(segment => {
+    const blocks = new Map<string, Block>();
+    for (const block of spans.filter(block => block.offset >= segment.start && block.end <= segment.end)) {
+      if (!blocks.has(block.name)) blocks.set(block.name, block);
+    }
+    const heading = /<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(segment.html)?.[1] ?? '';
+    return { ...segment, heading: decodeHtmlEntities(heading.replace(/<[^>]*>/g, ' ').trim()), blocks };
+  });
+}
+
 type QuizResult = { items: unknown[]; error?: never } | { error: string; items?: never };
 
-export function parseQuiz(html: string): QuizResult {
+export function parseQuiz(html: string, format2 = isFormat2(html)): QuizResult {
+  if (format2) {
+    const script = [...markupTags(html)].find(tag => tag.name === 'script' && !tag.close && !tag.inTemplate &&
+      tag.complete && tag.rawEnd !== undefined && attrOf(tag.attrs, 'data-quiz') !== null && attrOf(tag.attrs, 'type') === 'application/json');
+    return script ? parseQuizJson(html.slice(script.end, script.rawEnd)) : { error: 'no quiz data block' };
+  }
   const json = extractQuizJson(html);
   if (json === null) return { error: 'no quiz data block' };
   return parseQuizJson(json);
@@ -409,9 +452,18 @@ export function lessonSourceQuoteText(html: string): string {
 // then the quiz block's items (the whole page's first data-quiz when there is neither block). quiz.js
 // renders the same order. `{ error }` when either part does not parse.
 export function lessonItems(html: string): QuizResult {
+  if (isFormat2(html)) {
+    const items: unknown[] = [];
+    for (const block of blockSpans(html).filter(block => block.name === 'predict' || block.name === 'quiz')) {
+      const parsed = parseQuiz(block.html, true);
+      if (parsed.error !== undefined) return parsed;
+      items.push(...parsed.items);
+    }
+    return { items };
+  }
   const blocks = parseBlocks(html);
   const parts = [blocks.get('predict')?.html, blocks.get('quiz')?.html ?? (blocks.has('predict') ? undefined : html)]
-    .filter((markup: string | undefined) => markup !== undefined).map(parseQuiz);
+    .filter((markup: string | undefined) => markup !== undefined).map(markup => parseQuiz(markup));
   const items: unknown[][] = [];
   for (const part of parts) {
     if (part.error !== undefined) return part;

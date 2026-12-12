@@ -14,10 +14,13 @@ import { parseChecker, checkTask, runChecker, runSetup } from '../bin/lib/task.t
 import { teachIndex, progress, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
 import { progressHtml } from '../bin/lib/teach-pages.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
-import { lintWorkspace } from '../bin/lib/lesson.ts';
+import { lintWorkspace as rawLintWorkspace } from '../bin/lib/lesson.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { fixtureVault, testEnv } from './helpers.mjs';
+
+// Format 1 task/store tests keep published fixtures and exclude only D7's compatibility warning.
+const lintWorkspace = (...args) => rawLintWorkspace(...args).filter(({ code }) => code !== 'LESSON_FORMAT_OLD');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');

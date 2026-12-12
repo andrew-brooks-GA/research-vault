@@ -49,6 +49,7 @@ test('teach lint reports each missing lesson block on a draft', (t) => {
   const ctx = workspace(t);
   const findings = lint(ctx).filter(({ file }) => file === `drafts/${ID}.html`);
   assert.deepEqual(findings.map(({ code, message }) => [code, message]), [
+    ['LESSON_FORMAT_REQUIRED', 'lesson format 2 is required for drafts; published old lessons retain legacy checks'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: mission'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: sources'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: followup'],

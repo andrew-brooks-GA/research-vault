@@ -279,3 +279,26 @@ test('readPath clears an earlier tool field when the next tool value is empty', 
   const dir = pathFixture(t, '1. Inspect results | tool: fxctl | tool:\n');
   assert.equal(readPath(dir)[0].tool, null);
 });
+
+test('format 2 parses segment-scoped blocks without changing parseBlocks first-wins', async () => {
+  const { parseSegments, parseBlocks } = await import('../bin/lib/lesson-format.ts');
+  const html = '<body data-lesson-format="2"><section data-segment id="s-one"><h2>One</h2><div data-block="model">first</div></section><section data-segment id="s-two"><h2>Two</h2><div data-block="model">second</div></section></body>';
+  assert.deepEqual(parseSegments(html).map(segment => [segment.id, segment.heading, segment.blocks.get('model').html]), [
+    ['s-one', 'One', 'first'], ['s-two', 'Two', 'second'],
+  ]);
+  assert.equal(parseBlocks(html).get('model').html, 'first');
+});
+
+test('format 2 lessonItems reads identities and roles from every segment in page order', () => {
+  const item = (id, role) => ({ id, role, tests: 't-rule', options: ['one'] });
+  const block = (name, items) => `<div data-block="${name}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div>`;
+  const html = '<body data-lesson-format="2">' +
+    '<section data-segment id="s-one">' + block('predict', [item('q-open', 'opening')]) + block('quiz', [item('q-one', 'retrieval')]) + '</section>' +
+    '<section data-segment id="s-two">' + block('quiz', [item('q-final', 'final')]) + '</section></body>';
+  assert.deepEqual(lessonItems(html), { items: [item('q-open', 'opening'), item('q-one', 'retrieval'), item('q-final', 'final')] });
+});
+
+test('format 2 quiz parsing ignores scripts in comments and reads the real question', () => {
+  const html = '<body data-lesson-format="2"><!-- <script type="application/json" data-quiz>{"items":[{"options":["fake"]}]}</script> --><script type="application/json" data-quiz>{"items":[{"id":"q-real","role":"final","tests":"t-rule","options":["real"]}]}</script></body>';
+  assert.deepEqual(parseQuiz(html), { items: [{ id: 'q-real', role: 'final', tests: 't-rule', options: ['real'] }] });
+});

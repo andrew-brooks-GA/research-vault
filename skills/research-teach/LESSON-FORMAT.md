@@ -2,20 +2,76 @@
 
 A lesson is one HTML page the learner opens in a browser. It is built from blocks, each marked with a `data-block` attribute, so `teach lint` can check it before the claims gate does. Run `teach lint` after writing a lesson and after every revision.
 
+## Format 2 page model
+
+Every draft declares `data-lesson-format="2"` on its body. A published page without that declaration retains the format 1 checks and receives one `LESSON_FORMAT_OLD` warning. A draft without it receives `LESSON_FORMAT_REQUIRED`. The format 2 structural findings below are errors on both drafts and published format 2 pages. Publication history enforcement is not yet implemented.
+
+This section defines the format 2 parser and lint contract. The runtime, versioned assets, saved state, replay pauses and gate units are separate implementation slices. The widget and export behavior described later in this document remains format 1 behavior until those slices land.
+
+Declare a shape: `concept`, `tool`, `diagnose`, `task`, or `project`. A review keeps its `NNNN-review-slug.html` filename and declares `data-shape="review"`. Reading is a course kind, not a shape. Reading courses have the same opening, retrieval and final questions; practical activities remain optional.
+
+Order the page as one `h1`, optional `prereq`, `mission`, one step map, segments, `sources`, and `followup`. Frame blocks are unique and outside segments. There is at most one `lab`. Each other block kind may occur once per segment; it may recur in another segment. `LESSON_BLOCK_REPEATED` reports duplicate local blocks or page-wide frame/lab blocks. `LESSON_BLOCK_ORDER` reports frame, scope and dependency order.
+
+```html
+<nav data-step-map aria-label="Step map">
+  <ol><li><a href="#s-rule" aria-current="step">Rule</a></li>
+  <li><a href="#s-recall">Recall</a></li></ol>
+</nav>
+<section data-segment id="s-rule">
+  <h2>Use the rule</h2>
+  <!-- predict, teaching and actions, then quiz -->
+</section>
+<section data-segment data-retrieval="lesson" id="s-recall">
+  <h2>Recall</h2>
+  <!-- quiz items with role final; no teaching content -->
+</section>
+```
+
+The map links every segment once in document order and marks one current segment with `aria-current="step"` (`LESSON_SEGMENT_MAP`). A segment wrapper is a `section`, not a block. Teaching belongs inside segments (`LESSON_SEGMENT_MISSING`). Each segment has a question or an action with an expected result (`LESSON_SEGMENT_CHECK`). Use exactly one non-empty `h2` per segment, `h3` for its subheadings, and no skipped heading levels (`LESSON_HEADING_OUTLINE`).
+
+A teaching segment has exactly one opening question in `predict` before its content, and retrieval in `quiz` after its content and actions (`LESSON_OPENING_MISSING`, `LESSON_RETRIEVAL_MISSING`). A diagnose opening includes output to interpret. Navigation-only and retrieval-only segments need no opening. The last segment contains final retrieval and introduces no teaching content (`LESSON_FINAL_RETRIEVAL_MISSING`).
+
+The Shapes table's required blocks apply across the lesson, not independently to every segment. Replace its global middle-block order with dependencies: a model precedes the facts that use it; a task precedes its debrief; retrieval follows its target; a worked example precedes an attempt at the same named procedure when that example is present. Whether a procedure requires an example is a later slice. A completion or scaffold command uses `data-worked="<command-id>"` to refer to a command in an earlier example (`LESSON_COMPLETE_NOT_WORKED`).
+
+Question objects retain `q`, `options`, `correct`, `why`, `tests` and `record`, and add `id` and `role`:
+
+```json
+{"items":[{"id":"q-open","role":"opening","tests":"t-rule",
+"q":"Which operation?","options":["Multiply","Subtract","Addition"],"correct":0,
+"why":["Uses a factor.","Changes the rule.","Uses a sum."]}]}
+```
+
+Roles are `opening`, `retrieval`, and `final`. Only `predict` holds opening items; `quiz` holds retrieval and final items (`QUIZ_ROLE_INVALID`). Each non-review item names an existing HTML content ID in `tests`, replacing format 1's `fact:N` (`QUIZ_TARGET_INVALID`). Review items name an existing learning record in `record`. Every role, including predict, has three or four non-empty options, a valid correct index, one non-empty explanation per option, and answer-length spread at most 1.6. The minimum of three applies to the combined non-opening items across the lesson, not each quiz block. One data-quiz script belongs in each question block; extras draw `LESSON_QUIZ_SCRIPT_EXTRA`.
+
+Local identities for segments, questions, steps, commands and targets match `^[a-z][a-z0-9-]{0,63}$`. All HTML IDs are unique in the page; an unrelated HTML ID is not subject to the local identity grammar. Question IDs are unique and cannot collide with HTML IDs; the future widget will use them as container IDs. Lint reports `LESSON_ID_INVALID` for invalid or duplicate identities. Preserve IDs when meaning stays the same; do not derive them from positions.
+
+```html
+<ol data-procedure="run-fx-v1">
+  <li data-step id="st-run">Run the command.
+    <span data-expect="st-run">The result is twelve.</span>
+    <label><input type="checkbox" data-completed> Completed</label>
+  </li>
+</ol>
+```
+
+Every authored step has a stable ID and exactly one initially clear checkbox marked `data-completed`. Never author `checked` (`LESSON_STEP_COMPLETED_MISSING`). Completed marks show position, not learning evidence.
+
+The sections below retain format 1 details where explicitly labelled. Format 2 uses the page model above for block scope, order, questions and identities.
+
 ## Files and ids
 
 - Lessons: `lessons/NNNN-slug.html`, next number after the highest present. The id is the file name without `.html` (`0001-what-fx-returns`). The slug starts with a letter, so the id does not begin with the `YYYY-MM-DD-` prefix of a vault id; do not embed a date in the slug.
 - Review lessons: `lessons/NNNN-review-slug.html`, numbered in the same sequence.
 - Reference docs: `reference/<slug>.html`.
 - The body declares the terms the lesson introduces: `data-introduces="Envoy,data plane"`, at most three, each defined in a `<dfn>` element where it is first explained. See Terms.
-- The body declares the lesson's shape: `<body data-lesson="<id>" data-shape="tool">`, with a value from the Shapes table. A lesson with no `data-shape` is a `concept` lesson with the block list it had before shapes.
+- The body declares the lesson's shape: `<body data-lesson="<id>" data-shape="tool">`, with a value from the Shapes table. A format 1 lesson with no `data-shape` is a `concept` lesson with the block list it had before shapes.
 - The body may declare the tools the lesson teaches: `<body data-lesson="<id>" data-teaches="istioctl">` (comma-separated). A later lesson may then run that tool; see Commands and tools.
 - The page loads the shared components with `<link rel="stylesheet" href="../assets/lesson.css">` in the head and `<script type="module" src="../assets/quiz.js"></script>` before `</body>`, and the body carries the lesson id: `<body data-lesson="<id>">`, where `data-lesson` equals the file name without `.html`. The widget takes the id from the served path `/lessons/<id>.html` first and falls back to `data-lesson`.
 - Links the lint resolves: `../GLOSSARY.md#<heading-slug>`, `<id>.html` for another lesson (`../lessons/<id>.html` from a reference doc), `../reference/<slug>.html` for a reference doc. A link to any of these that does not exist is a finding.
 
 ## Blocks
 
-Each block is an element with a unique `data-block="<name>"`, normally a `<section>`; a repeated name in a lesson or reference page is an error, `LESSON_BLOCK_REPEATED`. Order them as the lesson's shape lists them (Shapes): `LESSON_BLOCK_ORDER` reports a shaped lesson whose middle blocks are not in the order of its row there; an optional block has no stated place and is not compared, and a review lesson and a lesson with no `data-shape` are not checked. Content is in the open: a `<details>` without `open`, or an element with the `hidden` attribute, in a lesson or reference page is `LESSON_CONTENT_CLOSED`, except a `task` or `project` lesson's `<details data-solution>`, a `<details data-hint="<id>">` whose id is a requirement id of the lesson's `requirements.json`, and a `<details data-answer>` inside a `connect` block, the prompt's model answer (Shapes). `LESSON_BLOCK_ORDER`, `LESSON_CONTENT_CLOSED` and `LESSON_STEP_PROMPT` (Commands and tools) are violations in `drafts/` and warnings on a published page. Each block carries `aria-label` equal to the label the stylesheet shows above it (the label column below), so a screen reader gets the structure the labels show.
+In format 1, each block is an element with a unique `data-block="<name>"`, normally a `<section>`; a repeated name in a lesson or reference page is an error, `LESSON_BLOCK_REPEATED`. Order them as the lesson's shape lists them (Shapes): `LESSON_BLOCK_ORDER` reports a shaped lesson whose middle blocks are not in the order of its row there; an optional block has no stated place and is not compared, and a review lesson and a lesson with no `data-shape` are not checked. Content is in the open: a `<details>` without `open`, or an element with the `hidden` attribute, in a lesson or reference page is `LESSON_CONTENT_CLOSED`, except a `task` or `project` lesson's `<details data-solution>`, a `<details data-hint="<id>">` whose id is a requirement id of the lesson's `requirements.json`, and a `<details data-answer>` inside a `connect` block, the prompt's model answer (Shapes). `LESSON_BLOCK_ORDER`, `LESSON_CONTENT_CLOSED` and `LESSON_STEP_PROMPT` (Commands and tools) are violations in `drafts/` and warnings on a published page. Each block carries `aria-label` equal to the label the stylesheet shows above it (the label column below), so a screen reader gets the structure the labels show.
 
 | Block | Label | Required for | Holds |
 |---|---|---|---|
@@ -36,7 +92,7 @@ Each block is an element with a unique `data-block="<name>"`, normally a `<secti
 | `followup` | follow up | lesson, review | Exactly the sentence `You can ask follow-up questions in the terminal.`, after one sentence stating the win now held |
 | `note` | reference | reference | The rendered vault note body, with `data-cite` on the block element |
 
-A lesson with no `data-shape` needs `mission`, `model`, `fact`, `example`, `quiz`, `step`, `sources` and `followup`. A missing required block is `LESSON_SHAPE_BLOCK_MISSING`; a repeated name is `LESSON_BLOCK_REPEATED`. In a reading course (`SKILL.md` section 2, item 3), `quiz`, `predict`, `connect`, `complete`, `step` and `task` are optional, and a new lesson leaves them out, whatever the tables and rules of this file ask for those blocks, and has no activity sentence in its `mission` block.
+A format 1 lesson with no `data-shape` needs `mission`, `model`, `fact`, `example`, `quiz`, `step`, `sources` and `followup`. A missing required block is `LESSON_SHAPE_BLOCK_MISSING`; a repeated name is `LESSON_BLOCK_REPEATED`. In a published format 1 reading course (`SKILL.md` section 2, item 3), `quiz`, `predict`, `connect`, `complete`, `step` and `task` are optional, and the legacy format permits leaving them out, whatever the tables and rules of this file ask for those blocks, and has no activity sentence in its `mission` block.
 
 In `step`, state the command exactly as the experiment's Result quotes it, so the claims gate can match it. A checked task's `./reset N` and `./check N` lines are the two exceptions (Checked task). When the step names the probe's path, keep that path in the captured snippet.
 
@@ -48,7 +104,7 @@ A step whose commands need a folder names the workspace folder once, in prose. T
 
 ## Shapes
 
-A lesson declares its shape with `data-shape` on the `<body>`. The frame is the same on every page: `prereq` (optional), `mission`, the shape's middle, `sources`, `followup`. Only the middle varies, and `bin/lib/lesson.ts` reads it from one table, `SHAPES`:
+A lesson declares its shape with `data-shape` on the `<body>`. The frame is the same on every page: `prereq` (optional), `mission`, the shape's middle, `sources`, `followup`. Only the middle varies, and `bin/lib/lesson.ts` reads it from one table, `SHAPES`. The order and retrieval column below describe format 1; format 2 uses the segment and question rules above:
 
 | Shape | The win | Middle blocks, in order | The retrieval it must contain |
 |---|---|---|---|
@@ -60,11 +116,11 @@ A lesson declares its shape with `data-shape` on the `<body>`. The frame is the 
 
 The idea sentence in `mission` is the page's lead: what the reader can say the page teaches after the mission block, distinct from the win (what they can do afterwards) and the activity (what they do on the page).
 
-Review lessons keep their own list (Review lessons) and ignore `data-shape`.
+Format 1 review lessons keep their own list (Review lessons) and ignore `data-shape`. Format 2 reviews declare `review` and use segments.
 
 - A `data-shape` outside the table is `LESSON_SHAPE_UNKNOWN`.
 - A `tool` lesson requires `data-teaches` and a `task` lesson may carry it. `LESSON_SHAPE_MISMATCH` reports a missing tool declaration or a declaration on any other explicit shape.
-- In `complete`, the command with the withheld part filled must be a command the `example` block ran (a `$ ` line there); the lint reads the mark as any text. A `complete` block whose command does not match, or that has no `<pre>` holding the mark, is `LESSON_COMPLETE_NOT_WORKED`. A `complete` block with no output `<pre>` after its command `<pre>` draws the advisory `WARN_COMPLETE_NO_OUTPUT`, a warning because some commands print nothing.
+- In format 1 `complete`, the command with the withheld part filled must be a command the `example` block ran (a `$ ` line there); the lint reads the mark as any text. A `complete` block whose command does not match, or that has no `<pre>` holding the mark, is `LESSON_COMPLETE_NOT_WORKED`. A `complete` block with no output `<pre>` after its command `<pre>` draws the advisory `WARN_COMPLETE_NO_OUTPUT`, a warning because some commands print nothing.
 - `predict` holds a `<pre>` output and a `<script type="application/json" data-quiz>` with exactly one item; anything else is `LESSON_PREDICT_INVALID`. The item's question, options and whys are prose for the term rule (Terms), so they use only terms allowed before this lesson's `data-introduces`. The widget merges the item into the lesson's one attempt as item 0, before the quiz items: one answers list, one POST, one score on `/progress`.
 - `connect` is optional: a `concept` lesson may end its middle with one, and it still requires its quiz. It is a prompt answered in the terminal, not a quiz item: the skill judges the answer in conversation, against the plan's Fact, and records an understanding record when it holds. In the open the block states the prompt and nothing else: no "it holds if" sentence and no restatement of the relation, since the learner constructing the link is the point. After the prompt, inside the block, a closed `<details data-answer><summary>…</summary>…</details>` holds a model answer with a citation anchor, so a learner with nobody to judge the answer can compare their own with it after writing it. The model answer states nothing the lesson's open blocks do not state. `LESSON_CONTENT_CLOSED` exempts that element inside a `connect` block and nowhere else, and `teach lint` warns `WARN_CONNECT_NO_ANSWER`, an advisory, for a `connect` block with no closed `<details data-answer>`. No proof level depends on a `connect` prompt (`MISSION-FORMAT.md`, Rules). The block opens with the sentence `Type your answer to Claude Code in the terminal, in a few sentences:` (`CONNECT_LEAD` in `bin/lib/lesson-format.ts`); `teach lint` warns `WARN_CONNECT_LEAD` when its text opens otherwise. `teach export` replaces that sentence with `Write your answer down, or send it to your instructor, in a few sentences:` and the `followup` sentence with `You can ask your instructor follow-up questions.`, and refuses a page whose text still says `in the terminal`, `in your terminal`, `teach serve` or `Claude Code` (a `mention` line), so a lesson meant for an exported copy keeps both fixed sentences as written.
 - In a Tasks course, a `task` lesson whose `PATH.md` line carries `tool:` or `terms:` and is not a `Project:` line teaches a procedure that is new to the learner, and it holds an `example` block after `model` and before `task`: the procedure's commands run on another object than the task's, with what they print, and never the commands that reach the task's own result. On any other line a `task` lesson has no `example` block and shows no output before the task. The fit rubric reads this (`example-first` or `task-first`); `teach lint` does not.
@@ -276,14 +332,14 @@ The `quiz` block holds one `<script type="application/json" data-quiz>` element:
 ] }
 ```
 
-- A quiz has at least 3 items.
+- A format 1 quiz has at least 3 items. Format 2 counts the combined non-opening items.
 - Each item has 3 non-empty options by default; 4 are allowed.
 - Each wrong option is an answer a learner with a nameable misreading would give, and its `why` names that misreading. No lint checks this; it is the author's rule, beside the hygiene rules here.
 - `correct` is an index into `options` in authored order. The widget shuffles options when it renders, so never arrange positions by hand.
 - `why` holds one non-empty string per option, in the same order; the learner sees it after clicking that option.
 - Answer length spread, the longest option divided by the shortest, is at most 1.6. Pad the short options; a correct option is never shortened below what its note states.
 - No formatting tells: format every option alike.
-- An item may name what it tests: `"tests": "fact:N"`, the Nth `<p>` of the lesson's `fact` block, counted from 0 as the claims gate numbers that block's units (`fact:0` is the first paragraph). The widget and the attempt reader ignore the key. `teach lint` gives two advisory warnings: `WARN_QUIZ_TESTS_MISSING` names the items with no `tests` in a lesson whose declared shape requires a quiz (`concept`, `diagnose`), and `WARN_QUIZ_TESTS_UNKNOWN` reports a `tests` value that is not `fact:N` for a paragraph the fact block has, in any lesson. A review item names a `record` and no `tests`; a reading-course lesson with no quiz has nothing to name. Adding the key changes the item's unit for the claims gate.
+- In format 1, an item may name what it tests: `"tests": "fact:N"`, the Nth `<p>` of the lesson's `fact` block, counted from 0 as the claims gate numbers that block's units (`fact:0` is the first paragraph). The widget and the attempt reader ignore the key. `teach lint` gives two advisory warnings: `WARN_QUIZ_TESTS_MISSING` names the items with no `tests` in a lesson whose declared shape requires a quiz (`concept`, `diagnose`), and `WARN_QUIZ_TESTS_UNKNOWN` reports a `tests` value that is not `fact:N` for a paragraph the fact block has, in any lesson. A review item names a `record` and no `tests`; a reading-course lesson with no quiz has nothing to name. Adding the key changes the item's unit for the claims gate.
 - An item meant to test applying uses an object the page did not show: another input, file or case than the ones in the lesson's blocks, answered with the idea the page taught. No lint checks this; it is the author's rule, and the lesson reader checks it. For `teach lint` any quiz counts as an activity for the proof level `apply` (`MISSION-FORMAT.md`, Rules); a `complete` block does not, because its command is one the example ran.
 
 `teach lint` reports `LESSON_QUIZ_SCRIPT_EXTRA` when a page has more than one `script[data-quiz]` in the `quiz` block, more than one in the `predict` block, or any outside both blocks when either block is present.
@@ -340,7 +396,7 @@ Lint judges a `held:` or `out of scope:` mark by its form only. `teach next` pri
 
 ## Example
 
-A complete minimal lesson. It is `test/fixtures/teach/lessons/0001-good.html`, which draws no `teach lint` finding in the fixture workspace `test/fixtures/teach`; its citations are entries of the test suite's fixture vault (`fixtureVault` in `test/helpers.mjs`), not of a real vault:
+A published format 1 compatibility example. It receives the old-format warning. It is `test/fixtures/teach/lessons/0001-good.html`, which otherwise draws no `teach lint` finding in the fixture workspace `test/fixtures/teach`; its citations are entries of the test suite's fixture vault (`fixtureVault` in `test/helpers.mjs`), not of a real vault:
 
 ```html
 <!doctype html>
