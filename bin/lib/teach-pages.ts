@@ -263,11 +263,12 @@ export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: B
 export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws), progress }: IndexOptions = {}): string {
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
+  const title = readmeHtml.includes('<h1>') ? 'h2' : 'h1';
+  const projectHeading = title === 'h2' ? 'h3' : 'h2';
   let dividerNumber = 0;
-  const heading = (project: string) => (index.pages ? `<h2><a href="/dividers/${++dividerNumber}.html">${escapeHtml(project)}</a></h2>` : `<h2>${escapeHtml(project)}</h2>`);
+  const heading = (project: string) => (index.pages ? `<${projectHeading}><a href="/dividers/${++dividerNumber}.html">${escapeHtml(project)}</a></${projectHeading}>` : `<${projectHeading}>${escapeHtml(project)}</${projectHeading}>`);
   const latest = new Map(progress?.lessons.map((lesson) => [lesson.id, lesson.latest]));
   const lessonHtml = lessonRuns(lessons).map((run) => `${run.project ? heading(run.project) : ''}<ol class="lesson-index">${run.lessons.map((lesson) => indexItem(lesson, latest.get(lesson.id))).join('')}</ol>`).join('');
-  const title = readmeHtml.includes('<h1>') ? 'h2' : 'h1';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}${readmeHtml}<${title}>Lessons</${title}>

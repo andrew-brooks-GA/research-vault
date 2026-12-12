@@ -865,3 +865,13 @@ test('absent linked check definitions use a null digest until their appearance c
     assert.deepEqual(changed.questions, state.questions);
   }
 });
+
+
+test('indexHtml nests project headings directly below Lessons with and without a README title', () => {
+  for (const readme of [null, '# Course']) for (const pages of [undefined, []]) {
+    const index = { lessons: [{ id: '0001-one', title: 'One', project: 'Project: build', path: '/lessons/0001-one.html' }], reference: [], pages };
+    const html = indexHtml(FIX, { index, readme });
+    const headings = [...html.matchAll(/<h([1-6])>(.*?)<\/h[1-6]>/g)].map(match => [Number(match[1]), match[2].replace(/<[^>]*>/g, '')]);
+    assert.deepEqual(headings, readme ? [[1, 'Course'], [2, 'Lessons'], [3, 'Project: build']] : [[1, 'Lessons'], [2, 'Project: build']]);
+  }
+});

@@ -717,7 +717,7 @@ test('GET / renders README.md above the lesson index with its HTML escaped, and 
     at('A &lt;script&gt;alert(1)&lt;/script&gt; tag');
     at('<a href="#top">the index</a>');
     assert.ok(!r.text.includes('<script>alert') && !r.text.includes('href="javascript'));
-    assert.equal(r.text.replace(/<section data-block="readme">[\s\S]*?<\/section>\n/, '').replace('<h2>Lessons</h2>', '<h1>Lessons</h1>'), before, 'only the README section is added, and Lessons goes under its title');
+    assert.equal(r.text.replace(/<section data-block="readme">[\s\S]*?<\/section>\n/, '').replace('<h2>Lessons</h2>', '<h1>Lessons</h1>').replace(/<(\/?)h3>/g, '<$1h2>'), before, 'only the README section is added, and Lessons and the project headings go one level under its title');
     // A symlinked README.md is not followed, and an unreadable one gives the page with no README.
     renameSync(join(ws, 'README.md'), join(ws, 'target.md'));
     symlinkSync(join(ws, 'target.md'), join(ws, 'README.md'));

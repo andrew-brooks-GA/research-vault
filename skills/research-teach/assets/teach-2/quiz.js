@@ -472,28 +472,12 @@ export function labOutput(pending, chunk) {
   return { append, activity, pending: rest };
 }
 
-// Spec 49 D3: the lab buttons, only on a lesson teach serve --labs served through the lab address (data-lab-live on
-// the first element whose data-block is lab), never on an exported copy, and only from the server's own origin. Each
-// button posts {"lab": "<id>"}. Output and the latest sign of life are shown through textContent only. The status
-// line (labPlain) comes first. What Check my work prints is shown in full below it. What Run and Reset print goes
-// under a details element that is closed unless the action failed. Stop is
-// enabled while a Run or Check my work reply is open. Run, Reset and Check my work are enabled when none of their
-// replies are open. A 4xx or 5xx reply's body becomes the status.
+// Live lab actions retain separate visible action/result entries, including overlapping Stop replies.
 export function renderLab(section) {
   if (!section?.dataset || section.dataset.labLive === undefined || exportKey() !== undefined) return;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
   const id = section.dataset.lab;
   const open = { run: false, verify: false, reset: false };
-  const named = el('p', 'lab-action'); // Stage C P12: the button label of the action whose output is shown below it
-  const status = el('p', 'lab-status');
-  status.setAttribute('role', 'status');
-  const output = el('pre', 'lab-output'); // Check my work
-  const raw = el('pre', 'lab-raw'); // Run and Reset
-  const log = el('details', 'lab-log');
-  log.append(el('summary', null, 'Show the full output'), raw);
-  log.hidden = true;
-  const activity = el('p', 'lab-activity');
-  let activityOwner;
   const bar = el('div', 'lab-buttons');
   const buttons = {};
   const update = () => {
@@ -505,18 +489,19 @@ export function renderLab(section) {
   };
   const act = async (action) => {
     const own = action !== 'stop';
-    const reply = Symbol();
+    const entry = el('div', 'lab-entry');
+    const named = el('p', 'lab-action', buttons[action].textContent);
+    const status = el('p', 'lab-status');
+    status.setAttribute('role', 'status');
+    const shown = el('pre', 'lab-output');
+    const activity = el('p', 'lab-activity');
+    entry.append(named, status, shown, activity);
+    section.append(entry);
     if (own) {
       open[action] = true;
-      named.textContent = buttons[action].textContent;
-      output.textContent = '';
-      raw.textContent = '';
-      log.hidden = action === 'verify';
-      log.open = false;
       status.textContent = LAB_LINES[action][0];
       update();
     }
-    const shown = action === 'verify' ? output : raw;
     let text = '', pending = '', done = false, ok = false;
     try {
       const res = await fetch(`/lab/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lab: id }) });
@@ -531,29 +516,24 @@ export function renderLab(section) {
         if (ok) {
           const part = labOutput(pending, s);
           pending = part.pending;
-          if (own && part.append) shown.textContent += part.append;
+          if (part.append) shown.textContent += part.append;
           if (part.activity !== null) {
             activity.textContent = part.activity;
-            activityOwner = reply;
           }
         }
       }
     } catch { /* the reply ended early */ }
-    if (activityOwner === reply) {
-      activity.textContent = '';
-      activityOwner = undefined;
-    }
+    activity.textContent = '';
+    if (pending) shown.textContent += pending;
     if (own) {
-      if (pending) shown.textContent += pending;
       open[action] = false;
       update();
     }
-    if (!ok && done) status.textContent = text.trim();
+    if (!ok && done) status.textContent = 'The lab request failed. Try again.';
     else if (own) {
       const plain = labPlain(action, labStatus(text, done));
       status.textContent = plain.text;
-      log.open = !plain.ok;
-    }
+    } else status.textContent = done && ok ? 'Stop requested.' : LAB_ENDED_EARLY;
   };
   for (const [action, label] of [['run', 'Run'], ['stop', 'Stop'], ['reset', 'Reset'], ...(section.dataset.labVerify !== undefined ? [['verify', 'Check my work']] : [])]) {
     const b = el('button', `lab-${action}`, label);
@@ -563,7 +543,7 @@ export function renderLab(section) {
     bar.append(b);
   }
   update();
-  section.append(bar, named, status, output, log, activity);
+  section.append(bar);
 }
 
 // Stage C P17: a Copy button on each step command <pre> and on each task command marked <code data-command>, on a
@@ -607,12 +587,42 @@ export function renderCopy(root) {
   for (const code of root.querySelectorAll('[data-block="task"] code[data-command]')) add(code, (button) => code.after(button));
 }
 
-// Issue 65 (spec 47 D1): each element carrying data-cast gets the asciinema player, when the page loaded it from assets/
-// (`player` is window.AsciinemaPlayer); without it the transcript <pre> after the element is what the page shows. An
-// exported copy carries the cast's text in data-cast-text.
+// Adapter for the pinned asciinema player: native marker stops use recording time at every speed.
+// A seek is navigation, so it always finishes paused. No playback state is restored on mount.
+function replayAdapter(player, source, container, pauses, report) {
+  const instance = player.create(source, container, {
+    autoPlay: false, loop: false, idleTimeLimit: Infinity,
+    markers: pauses.map(pause => [pause.at, pause.action]), pauseOnMarkers: true,
+  });
+  const pause = () => Promise.resolve(instance.pause()).catch(report);
+  instance.addEventListener('seeked', pause);
+  instance.addEventListener('error', report);
+  return () => Promise.resolve(instance.play()).catch(report);
+}
+
 export function mountReplays(root, player) {
-  if (!player) return;
-  for (const el of root.querySelectorAll('[data-cast]')) player.create(el.dataset.castText !== undefined ? { data: el.dataset.castText } : el.dataset.cast, el);
+  for (const container of root.querySelectorAll('[data-cast]')) {
+    let pauses;
+    try { pauses = JSON.parse(container.dataset.castPauses); } catch { continue; }
+    if (!Array.isArray(pauses) || !pauses.length) continue;
+    const actions = el('ol', 'cast-actions');
+    for (const pause of pauses) {
+      const label = el('li', null, `${pause.at} s: ${pause.action}`);
+      label.id = pause.id;
+      actions.append(label);
+    }
+    container.after(actions);
+    if (!player) continue;
+    const button = el('button', 'cast-continue', 'Continue');
+    button.type = 'button';
+    const status = el('p', 'cast-status');
+    status.setAttribute('role', 'status');
+    const report = () => { status.textContent = 'Playback is unavailable. Read the transcript below.'; };
+    const source = container.dataset.castText !== undefined ? { data: container.dataset.castText } : container.dataset.cast;
+    try { button.addEventListener('click', replayAdapter(player, source, container, pauses, report)); }
+    catch { report(); button.disabled = true; }
+    container.after(button, status);
+  }
 }
 
 // Install print views even on a mismatch. Never turn a mismatch into a blank lesson.

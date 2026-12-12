@@ -51,6 +51,11 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/lesson.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'data-cast-pauses JSON IDs, at seconds and action labels; LESSON_CAST_PAUSES validation'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'LESSON_CAST_PAUSES scope, identity grammar and recording time bounds'],
+  ['bin/lib/cast.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'pinned player marker stops, pauseOnMarkers and seeked event adapter'],
+  ['bin/lib/teach-pages.ts', 'skills/research-teach/LESSON-FORMAT.md', 'project headings one level below Lessons'],
+  ['bin/lib/teach-pages.ts', 'skills/research-teach/SKILL.md', 'course index project heading nesting'],
   ['bin/lib/teach-server.ts', 'SECURITY.md', 'lesson-state route allowlist, request checks and atomic workspace state persistence', '/lesson-state'],
   ['bin/lib/teach-server.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'lesson-state GET/POST operations, revision conflicts and Not saved response handling', '/lesson-state'],
   ['bin/lib/teach.ts', 'schema/teach.schema.json', 'format 2 attempt parallel ID/revision/answer/role arrays, skips, coverage and retrieved records'],

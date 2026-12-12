@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P1e: format 2 lab actions retain visible action/result entries; recorded demonstrations validate pause marks, start paused, stop through the pinned player adapter, and retain transcript/action labels for print. Course index project headings nest below Lessons. Published format 1 assets stay unchanged; pause export remains separate work.
+
 - Allow saved lesson state with absent linked check definitions, invalidate completed marks when definitions appear, and screen state and attempt route failures with workspace-relative diagnostics.
 
 - Save format 2 lesson answers, skips, position and completed marks in workspace state with revision invalidation and conflict handling; record immutable stable-ID attempts whose grades and review evidence exclude openings and skips. Keep format 1 behavior and legacy asset bytes unchanged.

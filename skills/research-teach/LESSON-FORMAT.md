@@ -6,7 +6,7 @@ A lesson is one HTML page the learner opens in a browser. It is built from block
 
 Every draft declares `data-lesson-format="2"` on its body. A published page without that declaration retains the format 1 checks and receives one `LESSON_FORMAT_OLD` warning. A draft without it receives `LESSON_FORMAT_REQUIRED`. The format 2 structural findings below are errors on both drafts and published format 2 pages. Publication history enforcement is not yet implemented.
 
-This section defines the format 2 parser, lint, page behavior and workspace persistence. Exported state, replay pauses and gate units remain separate slices. Widget and export behavior described later in this document applies to format 1 unless stated otherwise.
+This section defines the format 2 parser, lint, page behavior and workspace persistence. Exported state, replay pause export and gate units remain separate slices. Widget and export behavior described later in this document applies to format 1 unless stated otherwise.
 
 Install the format 2 bundle with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach assets upgrade <workspace>`, not `cp -n`. It installs `assets/teach-2/lesson.css`, `quiz.js`, `reading.html` and `bundle.json` with SHA-256 hashes. An identical complete bundle is success; a differing or partial bundle is refused. Installation stages the files and renames the complete directory. It leaves pages, legacy assets, brands and learner state unchanged.
 
@@ -260,6 +260,20 @@ Use `data-example-secret` on an element in a lesson or reference page whose text
 - `WARN_SECRET_FILE_UNREADABLE` reports an input the secret check could not read.
 
 ## Replays
+
+For format 2 pages and every draft, add `data-cast-pauses` to each replay:
+
+```html
+<div data-cast="../assets/example.cast"
+     data-cast-pauses='[{"id":"pause-run","at":2.4,"action":"Run the example"}]'></div>
+<pre data-transcript>Captured output</pre>
+```
+
+`LESSON_CAST_PAUSES` requires a non-empty JSON array. Pause IDs use `^[a-z][a-z0-9-]{0,63}$` and are unique across the page, including HTML IDs, question IDs and other replays. Each pause has a non-empty action label. Times are finite positive seconds, strictly increasing and no later than the recording end (v2 absolute event times; v3 cumulative event intervals). The last pause marks the last logical action. Review must judge whether the marks cover the actions. This finding does not apply to published format 1 pages.
+
+The teach-2 adapter starts paused on every load. The pinned player stops at each mark, including at changed playback speeds. Select **Continue** to resume. Seeking leaves playback paused. The transcript remains visible. Print shows the transcript and the action labels, with player controls hidden. Pause export is a separate slice.
+
+Format 2 lab actions append an entry containing the action label, status and full output. Later actions never clear or collapse earlier entries. Results stay beside their actions. The course index puts project headings one level below **Lessons**, including when a README supplies the course title.
 
 A replay plays a recorded terminal session (an asciicast v2 or v3 file) in the lesson, normally in the `example` block, with its transcript beside it. It is an empty element, normally a `<div>`, whose `data-cast` names the cast under the workspace's `assets/` by a relative path, followed after whitespace only by the transcript in a `<pre>`:
 

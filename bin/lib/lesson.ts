@@ -11,6 +11,7 @@ import { isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
 import { isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { decodeHtmlEntities } from './extract.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
@@ -20,11 +21,11 @@ import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { TEACH_BUNDLE, teachAssetIssues } from './teach-assets.ts';
 import { sha256Hex } from './hash.ts';
-import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
+import { parseCast, scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
 import { readRequirements, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
-import { errorCode, isRecord } from './unknowns.ts';
+import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { deferrals, parseInventory } from './inventory.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
@@ -591,10 +592,28 @@ function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string
   });
 }
 
+// Pause identities share the page namespace with authored HTML and question IDs.
+function castPauseFindings(value: string | null, duration: number, identities: Set<string>, add: AddFinding, prefix: string) {
+  let pauses;
+  try { pauses = parseJson(decodeHtmlEntities(value ?? '')); } catch { pauses = null; }
+  const invalid = () => add('LESSON_CAST_PAUSES', `${prefix}: provide a non-empty pause array with unique local IDs, action labels and increasing positive times within the recording`);
+  if (!Array.isArray(pauses) || !pauses.length) { invalid(); return; }
+  let previous = 0;
+  for (const pause of pauses) {
+    if (!isRecord(pause) || typeof pause.id !== 'string' || !LOCAL_ID_RE.test(pause.id) || identities.has(pause.id)
+      || typeof pause.action !== 'string' || !pause.action.trim() || typeof pause.at !== 'number'
+      || !Number.isFinite(pause.at) || pause.at <= previous || pause.at > duration) { invalid(); return; }
+    identities.add(pause.id);
+    previous = pause.at;
+  }
+}
+
 // Issue 65: each element carrying data-cast (a replay). Its cast must be a file under assets/ that teach serve returns
 // (LESSON_CAST_MISSING), parse (LESSON_CAST_INVALID) and match none of the scan's token shapes (LESSON_CAST_SECRET), and
 // the element must be followed, after whitespace only, by its transcript in a <pre> (LESSON_CAST_TRANSCRIPT_MISSING).
-function castFindings(html: string, ws: string, fromDir: string, add: AddFinding, scan?: ReplayScan) {
+function castFindings(html: string, ws: string, fromDir: string, add: AddFinding, scan?: ReplayScan, requirePauses = false) {
+  const identities = new Set(lessonElements(html, 'id').flatMap(element => element.id ? [element.id] : []));
+  for (const item of lessonItems(html).items ?? []) if (isRecord(item) && typeof item.id === 'string') identities.add(item.id);
   let replayCount = 0;
   let afterReplay = 0;
   for (const { name, attrs, offset, end, complete } of openingTags(html)) {
@@ -618,6 +637,12 @@ function castFindings(html: string, ws: string, fromDir: string, add: AddFinding
     let hits;
     try { hits = scanCast(castTarget.body.toString('utf8'), [], scan?.examples); }
     catch { add('LESSON_CAST_INVALID', `${replayPrefix}: ${castTarget.path} is not an asciicast v2 or v3 file`); continue; }
+    if (requirePauses) {
+      const { header, events } = parseCast(castTarget.body.toString('utf8'));
+      const ASCIICAST_V3 = 3;
+      const duration = header.version === ASCIICAST_V3 ? events.reduce((total, event) => total + event[0], 0) : events.at(-1)?.[0] ?? 0;
+      castPauseFindings(attrOf(attrs, 'data-cast-pauses'), duration, identities, add, replayPrefix);
+    }
     for (const hit of hits) add('LESSON_CAST_SECRET', `${replayPrefix}: ${castTarget.path} matches ${hit.kind} at ${hit.at === 'header' ? 'the header' : `event ${hit.at}`}; record it again with the value masked`);
   }
 }
@@ -1067,7 +1092,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     }
   }
   imageFindings(raw, blocks, ws, dirname(page), add);
-  castFindings(raw, ws, dirname(page), add, ctx.replayScan);
+  castFindings(raw, ws, dirname(page), add, ctx.replayScan, format2 || draft);
   pairFindings(raw, add);
   for (const href of new Set(links)) {
     if (!linkResolves(ws, dirname(page), href, page)) add('LESSON_LINK_DANGLING', `href ${href} does not resolve`);

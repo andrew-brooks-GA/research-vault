@@ -2450,3 +2450,63 @@ test('asset lint checks drafts even without their format declaration', t => {
   assert.ok(assetLint(t, html => html.replace('data-lesson-format="2"', '').replace('data-asset-bundle="teach-2"', ''))
     .some(finding => finding.code === 'LESSON_ASSET_VERSION' && !finding.warning));
 });
+
+
+function pauseLesson(t) {
+  const page = editLesson(t, 'lessons/0004-tool-fxctl.html');
+  const pauses = [{ id: 'pause-one', at: 1, action: 'Run the example' }, { id: 'pause-two', at: 3, action: 'Read its result' }];
+  writeFileSync(join(page.ws, 'assets/fxctl.cast'), '{"version":2,"width":80,"height":24}\n[1,"o","first"]\n[3,"o","last"]\n');
+  const render = (value, extra = '') => page.html.replace('<body ', '<body data-lesson-format="2" ').replace('data-cast="../assets/fxctl.cast"', `data-cast="../assets/fxctl.cast" ${value === undefined ? '' : `data-cast-pauses='${JSON.stringify(value)}'`}`) + extra;
+  const findings = () => page.lint().filter(finding => finding.code === 'LESSON_CAST_PAUSES');
+  return { ...page, pauses, render, findings };
+}
+
+test('cast pause lint requires a non-empty array with finite positive ordered times within the recording', t => {
+  const page = pauseLesson(t);
+  for (const value of [undefined, [], {}, [{ id: 'pause-one', at: 0, action: 'Run' }], [{ id: 'pause-one', at: -1, action: 'Run' }], [{ id: 'pause-one', at: '1', action: 'Run' }], [{ id: 'pause-one', at: 4, action: 'Run' }], [page.pauses[1], page.pauses[0]], [page.pauses[0], { ...page.pauses[1], at: 1 }]]) {
+    page.save(page.render(value));
+    assert.ok(page.findings().some(finding => !finding.warning), JSON.stringify(value));
+  }
+  page.save(page.render(page.pauses));
+  assert.deepEqual(page.findings(), []);
+  page.save(page.render(page.pauses).replace('"at":1', '"at":1e999'));
+  assert.ok(page.findings().some(finding => !finding.warning));
+  page.save(page.render(page.pauses).replace('"at":1', '"at":'));
+  assert.ok(page.findings().some(finding => !finding.warning));
+});
+
+test('cast pause lint requires local IDs unique across pauses HTML and questions and non-empty action labels', t => {
+  const page = pauseLesson(t);
+  for (const pauses of [[{ ...page.pauses[0], id: 'Bad_id' }], [page.pauses[0], { ...page.pauses[1], id: 'pause-one' }], [{ ...page.pauses[0], action: '' }]]) {
+    page.save(page.render(pauses)); assert.ok(page.findings().length);
+  }
+  page.save(page.render(page.pauses, '<p id="pause-one">Collision</p>'));
+  assert.ok(page.findings().length);
+  page.save(page.render(page.pauses, '<div data-block="quiz"><script data-quiz type="application/json">{"items":[{"id":"pause-one","options":[]}]}</script></div>'));
+  assert.ok(page.findings().length);
+  page.save(page.render(page.pauses, `<div data-cast="../assets/fxctl.cast" data-cast-pauses='${JSON.stringify(page.pauses)}'></div><pre>Transcript</pre>`));
+  assert.ok(page.findings().length);
+});
+
+test('cast pause lint uses cumulative v3 event times for the recording end', t => {
+  const page = pauseLesson(t);
+  writeFileSync(join(page.ws, 'assets/fxctl.cast'), '{"version":3,"term":{"cols":80,"rows":24}}\n[1,"o","first"]\n[2,"o","last"]\n');
+  page.save(page.render([{ id: 'pause-end', at: 3.1, action: 'End' }]));
+  assert.ok(page.findings().length);
+  page.save(page.render(page.pauses)); assert.deepEqual(page.findings(), []);
+});
+
+test('cast pause lint applies to old-format drafts but leaves published format 1 alone without writes', t => {
+  const page = pauseLesson(t);
+  mkdirSync(join(page.ws, 'drafts'), { recursive: true });
+  const draft = join(page.ws, 'drafts/0004-tool-fxctl.html');
+  writeFileSync(draft, page.html);
+  const snapshot = (dir = page.ws, prefix = '') => readdirSync(dir, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name)).flatMap(entry => {
+    const name = `${prefix}${entry.name}`;
+    return entry.isDirectory() ? [[`${name}/`, null], ...snapshot(join(dir, entry.name), `${name}/`)] : [[name, readFileSync(join(dir, entry.name))]];
+  });
+  const before = snapshot();
+  assert.ok(lintLesson(draft, ctxFor(page.ws)).some(finding => finding.code === 'LESSON_CAST_PAUSES' && !finding.warning));
+  assert.deepEqual(page.findings(), []);
+  assert.deepEqual(snapshot(), before);
+});

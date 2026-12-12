@@ -884,3 +884,98 @@ test('format 2 content conflict keeps controls disabled until the changed page i
   await state.ready; state.change('questions', 'q-two', { state: 'skipped' }); await state.settled();
   assert.equal(state.loaded, false); assert.equal(state.status, 'Lesson changed. Reload this page.');
 });
+
+
+test('format 2 lab appends each action and its output without clearing earlier entries', { timeout: 5000 }, async t => {
+  globalThis.document = fakeDocument();
+  globalThis.location = { origin: 'http://127.0.0.1:8080' };
+  const previousFetch = globalThis.fetch;
+  t.after(() => { delete globalThis.document; delete globalThis.location; globalThis.fetch = previousFetch; });
+  const section = document.createElement('section');
+  section.dataset = { lab: 'demo', labLive: '', labVerify: '' };
+  globalThis.fetch = async url => ({ ok: true, body: new ReadableStream({ start(controller) {
+    controller.enqueue(new TextEncoder().encode(`${url} result\nlab: done\n`)); controller.close();
+  } }) });
+  stateWidget.renderLab(section);
+  const bar = section.children[0];
+  for (const label of ['Run', 'Check my work', 'Reset']) await bar.children.find(node => node.textContent === label).listeners.click();
+  const entries = section.children.filter(node => node.className === 'lab-entry');
+  assert.deepEqual(entries.map(entry => entry.children[0].textContent), ['Run', 'Check my work', 'Reset']);
+  for (const [index, action] of ['run', 'verify', 'reset'].entries()) {
+    assert.equal(entries[index].children.find(node => node.tag === 'pre').textContent, `/lab/${action} result\nlab: done\n`);
+    assert.ok(!entries[index].hidden);
+  }
+});
+
+function pausedReplay(t, playerPresent = true) {
+  globalThis.document = fakeDocument();
+  t.after(() => { delete globalThis.document; });
+  const replay = document.createElement('div');
+  replay.dataset = { cast: '../assets/demo.cast', castPauses: JSON.stringify([
+    { id: 'pause-save', at: 2.4, action: 'Save the example file' },
+    { id: 'pause-check', at: 5.8, action: 'Check the example file' },
+  ]) };
+  const siblings = [];
+  replay.after = (...nodes) => siblings.push(...nodes);
+  const transcript = { textContent: 'The original transcript', hidden: false };
+  const root = { querySelectorAll: () => [replay], transcript };
+  const events = {}; const calls = []; let options;
+  const instance = { play: async () => calls.push('play'), pause: async () => calls.push('pause'), addEventListener: (name, handler) => { events[name] = handler; } };
+  const player = { create: (source, target, config) => { options = config; return instance; } };
+  stateWidget.mountReplays(root, playerPresent ? player : undefined);
+  return { siblings, transcript, events, calls, options, root, player };
+}
+
+test('format 2 replay starts paused again after mounting and Continue alone requests playback', async t => {
+  const page = pausedReplay(t);
+  assert.equal(page.options?.autoPlay, false);
+  assert.deepEqual(page.calls, []);
+  const button = page.siblings.find(node => node.tag === 'button');
+  assert.equal(button.textContent, 'Continue');
+  await button.listeners.click();
+  assert.deepEqual(page.calls, ['play']);
+  page.calls.length = 0;
+  stateWidget.mountReplays(page.root, page.player);
+  assert.equal(page.options.autoPlay, false);
+  assert.deepEqual(page.calls, []);
+});
+
+test('format 2 replay delegates every stop to player markers independent of playback speed', t => {
+  const page = pausedReplay(t);
+  assert.deepEqual(page.options?.markers, [[2.4, 'Save the example file'], [5.8, 'Check the example file']]);
+  assert.equal(page.options.pauseOnMarkers, true);
+  assert.equal(page.options.loop, false);
+  assert.equal(page.options.idleTimeLimit, Infinity);
+});
+
+test('format 2 replay pauses after a seek instead of resuming beyond a stop', async t => {
+  const page = pausedReplay(t);
+  assert.equal(typeof page.events.seeked, 'function');
+  await page.events.seeked();
+  assert.deepEqual(page.calls, ['pause']);
+});
+
+test('format 2 replay leaves transcript visible and renders action labels outside the printable player even without it', t => {
+  const page = pausedReplay(t, false);
+  assert.deepEqual(page.transcript, { textContent: 'The original transcript', hidden: false });
+  const actions = page.siblings.find(node => node.tag === 'ol');
+  assert.ok(actions);
+  assert.deepEqual(actions.children.map(node => [node.id, node.textContent]), [
+    ['pause-save', '2.4 s: Save the example file'], ['pause-check', '5.8 s: Check the example file'],
+  ]);
+});
+
+
+test('format 2 lab failure shows a fixed message without exposing the server error body', { timeout: 5000 }, async t => {
+  globalThis.document = fakeDocument(); globalThis.location = { origin: 'http://127.0.0.1:8080' };
+  const previousFetch = globalThis.fetch;
+  t.after(() => { delete globalThis.document; delete globalThis.location; globalThis.fetch = previousFetch; });
+  const section = document.createElement('section'); section.dataset = { lab: 'demo', labLive: '' };
+  globalThis.fetch = async () => ({ ok: false, body: new ReadableStream({ start(controller) {
+    controller.enqueue(new TextEncoder().encode('private server error details')); controller.close();
+  } }) });
+  stateWidget.renderLab(section); await section.children[0].children[0].listeners.click();
+  const entry = section.children[1];
+  assert.equal(entry.children[1].textContent, 'The lab request failed. Try again.');
+  assert.equal(entry.children[2].textContent, '');
+});
