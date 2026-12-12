@@ -89,9 +89,12 @@ export function footnoteCitations(html: string, titles: Titles = {}, sourceHref:
 }
 
 const labCostHtml = (lab: LabSteps): string => `<p class="lab-cost">${escapeHtml(lab.cost)}</p>`;
-// Spec 49 D3: what the server shows of a lab: its cost line and the paths of the steps the author ran, escaped.
-export const labStepsHtml = (lab: LabSteps): string => labCostHtml(lab) + '<p>The author ran:</p>' +
-  [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('');
+// Spec 49 D3: what the server shows of a lab: its cost line and, under a closed <details> whose summary names the
+// page's buttons in their order, the escaped paths of the scripts they run (up, verify when there is one, down).
+// The server adds this at serve time, so the lint's closed-content rule, which reads the file, never sees it.
+export const labStepsHtml = (lab: LabSteps): string => labCostHtml(lab) +
+  `<details class="lab-scripts"><summary>What the Run${lab.verify ? ', Check my work' : ''} and Reset buttons run on this computer</summary>` +
+  [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('') + '</details>';
 
 function labCopyHtml(lab: Labs[string], task: boolean): string {
   const command = (label: string, step: LabStep) => `<p>${escapeHtml(label)}</p><pre>./${escapeHtml(step.script)}</pre>`;

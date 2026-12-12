@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageTarget, navHtml, serveFile } from '../bin/lib/serve-file.ts';
+import { imageTarget, labStepsHtml, navHtml, serveFile } from '../bin/lib/serve-file.ts';
 
 function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rv-serve-file-'));
@@ -123,15 +123,27 @@ function labLesson(t, id) {
 test('serveFile renders the steps for the lab named in the lesson', (t) => {
   const ws = labLesson(t, 'checked');
   assert.equal(serveFile(ws, '/lessons/0001-lab.html').body,
-    '<section data-block="lab" data-lab="checked"><p class="lab-cost">One download</p><p>The author ran:</p>' +
-    '<pre>labs/up.sh</pre><pre>labs/verify.sh</pre><pre>labs/down.sh</pre></section>');
+    '<section data-block="lab" data-lab="checked"><p class="lab-cost">One download</p>' +
+    '<details class="lab-scripts"><summary>What the Run, Check my work and Reset buttons run on this computer</summary>' +
+    '<pre>labs/up.sh</pre><pre>labs/verify.sh</pre><pre>labs/down.sh</pre></details></section>');
 });
 
 test('serveFile omits the verify step for a lab without one', (t) => {
   const ws = labLesson(t, 'plain');
   assert.equal(serveFile(ws, '/lessons/0001-lab.html').body,
-    '<section data-block="lab" data-lab="plain"><p class="lab-cost">No downloads</p><p>The author ran:</p>' +
-    '<pre>labs/up.sh</pre><pre>labs/down.sh</pre></section>');
+    '<section data-block="lab" data-lab="plain"><p class="lab-cost">No downloads</p>' +
+    '<details class="lab-scripts"><summary>What the Run and Reset buttons run on this computer</summary>' +
+    '<pre>labs/up.sh</pre><pre>labs/down.sh</pre></details></section>');
+});
+
+test('labStepsHtml lists each script under a closed details with a learner-facing summary', () => {
+  const html = labStepsHtml({ cost: 'c', up: { script: 'labs/a/up.sh' }, verify: { script: 'labs/verify-0001.sh' }, down: { script: 'labs/a/down.sh' } });
+  const details = /<details\b([^>]*)>([\s\S]*)<\/details>/.exec(html);
+  assert.ok(details, html);
+  assert.doesNotMatch(details[1], /\bopen\b/);
+  assert.match(details[2], /^<summary>What the Run, Check my work and Reset buttons run on this computer<\/summary>/);
+  for (const script of ['labs/a/up.sh', 'labs/verify-0001.sh', 'labs/a/down.sh']) assert.ok(details[2].includes(`<pre>${script}</pre>`), script);
+  assert.doesNotMatch(html, /The author ran/);
 });
 
 test('serveFile marks a live lab with a verify step as verifiable', (t) => {

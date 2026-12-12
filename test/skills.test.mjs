@@ -191,6 +191,24 @@ test('the format gives a task step one action and its expected result, and the l
   for (const x of ['data-expect', 'one action', 'teach reset "$@"', 'chmod +x check reset', 'echo /reset >> .gitignore']) assert.ok(s.includes(x), `teach skill lacks ${x}`);
 });
 
+test('the format, the skill and the lab contract name the Docker baseline\'s tool stand-in and when to use it', () => {
+  const f = read('skills/research-teach/LESSON-FORMAT.md');
+  const labs = f.slice(f.indexOf('\n## Labs\n'), f.indexOf('\n## Secret checks\n'));
+  const s = read('skills/research-teach/SKILL.md');
+  const section3 = s.slice(s.indexOf('\n## 3. '), s.indexOf('\n## 4. '));
+  assert.ok(labs.length > 0 && section3.length > 0, 'sections found');
+  for (const [name, text] of [['LESSON-FORMAT (Labs)', labs], ['teach skill section 3', section3]]) {
+    for (const x of ['baseline/docker/tool.sh', './<tool>', 'stand-in', 'own editor', 'in one sentence', 'the taught tool']) assert.ok(text.includes(x), `${name} lacks ${x}`);
+    assert.match(text, /learner's files stay in the course folder/, name);
+  }
+  const c = read('skills/research-teach/LAB-CONTRACT.md');
+  for (const x of ['baseline/docker/tool.sh', 'stand-in', '`./check`', 'outside the workspace']) assert.ok(c.includes(x), `LAB-CONTRACT lacks ${x}`);
+  // The page's lab box, in the learner's words.
+  for (const x of ['<details class="lab-scripts">', 'Show the full output']) assert.ok(labs.includes(x), `LESSON-FORMAT (Labs) lacks ${x}`);
+  assert.ok(!f.includes('The author ran:'), 'the format still states the old line');
+  assert.ok(isFile(join(ROOT, 'skills/research-teach/baseline/docker/tool.sh')));
+});
+
 test('the teach skill states the certification run: --start, --certify, --cancel and its state file (issue 79 D8)', () => {
   const s = read('skills/research-teach/SKILL.md');
   for (const x of ['./check --start <N>', '--minutes <M>', '--pass <P>', '--no-hints', './check --certify', './check --cancel', 'certification: open', '.teach-certify.json', 'echo .teach-certify.json >> .gitignore']) assert.ok(s.includes(x), `teach skill lacks ${x}`);

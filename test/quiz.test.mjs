@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, renderCopy, labOutput, labStatus, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
+import { renderNav, shuffleOptions, grade, answerLengthSpread, lessonIdFrom, neighbours, pathPosition, mergeQuizzes, answerMark, renderQuiz, resultsFile, renderLab, renderCopy, labOutput, labStatus, labPlain, LAB_ENDED_EARLY } from '../skills/research-teach/assets/quiz.js';
 
 const QUIZ = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills/research-teach/assets/quiz.js');
 
@@ -76,7 +76,7 @@ test('importing quiz.js in Node touches no DOM', (t) => {
   writeFileSync(entry, script);
   const out = JSON.parse(execFileSync(process.execPath, [entry], { env: testEnv(), encoding: 'utf8', timeout: 10000 }));
   console.log(`exports=${out.exports.length} dom_accesses=${out.touched}`);
-  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labOutput', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderCopy', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
+  assert.deepEqual(out.exports, ['LAB_ENDED_EARLY', 'answerLengthSpread', 'answerMark', 'grade', 'labOutput', 'labPlain', 'labStatus', 'lessonIdFrom', 'mergeQuizzes', 'mountReplays', 'neighbours', 'pathPosition', 'renderCopy', 'renderLab', 'renderNav', 'renderQuiz', 'resultsFile', 'shuffleOptions']);
   assert.equal(out.touched, 0);
   assert.equal(out.hasDocument, false);
 });
@@ -344,8 +344,14 @@ function openLabReplies(t) {
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   renderLab(section);
-  const [bar, , output] = section.children;
-  const action = section.children.find((node) => node.className === 'lab-action');
+  const [bar] = section.children;
+  const child = (cls) => section.children.find((node) => node.className === cls);
+  // output holds what Check my work printed; raw, inside the log details, what Run and Reset printed.
+  const output = child('lab-output');
+  const status = child('lab-status');
+  const log = child('lab-log');
+  const raw = log.children.find((node) => node.className === 'lab-raw');
+  const action = child('lab-action');
   const activity = section.children.find((node) => node.className === 'lab-activity');
   const start = (label, action) => {
     const button = bar.children.find((b) => b.textContent === label);
@@ -365,15 +371,16 @@ function openLabReplies(t) {
     run: start('Run', 'run'),
     check: () => start('Check my work', 'verify'),
     stop: () => start('Stop', 'stop'),
-    output, activity, action, tick,
+    reset: () => start('Reset', 'reset'),
+    section, output, raw, log, status, activity, action, tick,
   };
 }
 
 test('renderLab keeps sign-of-life lines out of Run and Check my work output', { timeout: 5000 }, async (t) => {
-  const { run, check, output } = openLabReplies(t);
+  const { run, check, output, raw } = openLabReplies(t);
   run.push('run output\nlab: still running, 4 s\n');
   await run.end();
-  assert.equal(output.textContent, 'run output\n');
+  assert.equal(raw.textContent, 'run output\n');
 
   const verify = check();
   verify.push('checked\nlab: still running, 2 s\n');
@@ -402,12 +409,12 @@ test('renderLab gives the sign-of-life element no role', { timeout: 5000 }, (t) 
 });
 
 test('renderLab appends an unfinished last line when its reply ends', { timeout: 5000 }, async (t) => {
-  const { run, output, tick } = openLabReplies(t);
+  const { run, raw, tick } = openLabReplies(t);
   run.push('tail');
   await tick();
-  assert.equal(output.textContent, '');
+  assert.equal(raw.textContent, '');
   await run.end();
-  assert.equal(output.textContent, 'tail');
+  assert.equal(raw.textContent, 'tail');
 });
 
 test('renderLab replaces the previous Check my work report', { timeout: 5000 }, async (t) => {
@@ -451,8 +458,14 @@ test('renderLab: buttons follow open replies, each chunk appended through textCo
   const tick = () => new Promise((r) => setTimeout(r, 0));
   try {
     renderLab(section);
-    const [bar, , output, status] = section.children;
+    const [bar] = section.children;
+    const child = (cls) => section.children.find((node) => node.className === cls);
+    const status = child('lab-status');
+    const output = child('lab-output'); // Check my work
+    const raw = child('lab-log').children.find((node) => node.className === 'lab-raw'); // Run and Reset
     assert.equal(output.tag, 'pre');
+    assert.equal(raw.tag, 'pre');
+    assert.deepEqual(section.children.map((node) => node.className), ['lab-buttons', 'lab-action', 'lab-status', 'lab-output', 'lab-log', 'lab-activity'], 'the status line comes before the output');
     assert.equal(status.attrs.role, 'status');
     const b = Object.fromEntries(bar.children.map((c) => [c.className.slice(4), c]));
     assert.deepEqual(bar.children.map((c) => [c.textContent, c.type]), [['Run', 'button'], ['Stop', 'button'], ['Reset', 'button'], ['Check my work', 'button']]);
@@ -466,11 +479,11 @@ test('renderLab: buttons follow open replies, each chunk appended through textCo
     for (const [i, c] of chunks.entries()) {
       replies[0].push(c);
       await tick();
-      assert.equal(output.textContent, chunks.slice(0, i + 1).join(''));
+      assert.equal(raw.textContent, chunks.slice(0, i + 1).join(''));
     }
     replies[0].end();
     await run;
-    assert.equal(status.textContent, 'lab: exit 0');
+    assert.equal(status.textContent, 'The lab is running.');
     assert.equal(state(), 'run - reset verify');
     assert.deepEqual(calls[0], ['/lab/run', 'POST', 'application/json', '{"lab":"demo"}']);
     // Only Stop is enabled while Check my work is open.
@@ -480,13 +493,13 @@ test('renderLab: buttons follow open replies, each chunk appended through textCo
     replies[1].push('lab: verify pass\n');
     replies[1].end();
     await verify;
-    assert.equal(status.textContent, 'lab: verify pass');
+    assert.equal(status.textContent, 'Your work passed the check.');
     assert.equal(state(), 'run - reset verify');
     // Reset: Stop disabled while it is open; a body with no final lab: line is "ended early".
     const reset = b.reset.listeners.click();
     await tick();
     assert.equal(state(), '- - - -');
-    assert.equal(output.textContent, '', 'Run and Reset start a fresh output');
+    assert.deepEqual([output.textContent, raw.textContent], ['', ''], 'Run and Reset start a fresh output');
     replies[2].push('removed\n');
     replies[2].end();
     await reset;
@@ -500,7 +513,7 @@ test('renderLab: buttons follow open replies, each chunk appended through textCo
     assert.equal(status.textContent, LAB_ENDED_EARLY);
     // A 4xx reply's body becomes the status and is not output.
     await b.reset.listeners.click();
-    assert.deepEqual([status.textContent, output.textContent], ['busy: demo run', '']);
+    assert.deepEqual([status.textContent, output.textContent, raw.textContent], ['busy: demo run', '', '']);
     assert.deepEqual(calls.map((c) => c[0]), ['/lab/run', '/lab/verify', '/lab/reset', '/lab/run', '/lab/reset']);
   } finally {
     for (const k of ['document', 'location', 'fetch']) delete globalThis[k];
@@ -565,11 +578,11 @@ test('the navigation bar links the reading page (spec 38)', async (t) => {
 
 // Stage C, P12: the line is the page's own; the server's lab: lines are as before.
 test('renderLab names the action in a line above its output when one starts, and keeps it after the reply ends', { timeout: 5000 }, async (t) => {
-  const { run, check, stop, action, output, tick } = openLabReplies(t);
+  const { run, check, stop, action, raw, tick } = openLabReplies(t);
   assert.equal(action.textContent, 'Run');
   run.push('run output\nlab: exit 0\n');
   await run.end();
-  assert.deepEqual([action.textContent, output.textContent], ['Run', 'run output\nlab: exit 0\n']);
+  assert.deepEqual([action.textContent, raw.textContent], ['Run', 'run output\nlab: exit 0\n']);
   const verify = check();
   assert.equal(action.textContent, 'Check my work');
   const stopping = stop();
@@ -578,6 +591,73 @@ test('renderLab names the action in a line above its output when one starts, and
   await stopping.end();
   await verify.end();
   assert.equal(action.textContent, 'Check my work');
+});
+
+// The lab box for a learner: one plain line first, the raw log of Run and Reset behind a closed details.
+test('renderLab after a successful Run shows a plain status line and keeps the raw log in a closed details', { timeout: 5000 }, async (t) => {
+  const { run, section, status, log, raw, output, tick } = openLabReplies(t);
+  await tick();
+  assert.equal(status.textContent, 'Starting the lab.');
+  const logText = 'Docker target: unix:///var/run/docker.sock\nLab label: research-vault.lab=demo-1\nlab: exit 0\n';
+  run.push(logText);
+  await run.end();
+  assert.equal(status.textContent, 'The lab is running.');
+  assert.equal(status.attrs.role, 'status');
+  assert.ok(section.children.indexOf(status) < section.children.indexOf(log), 'the status line is first');
+  assert.equal(log.tag, 'details');
+  assert.deepEqual([log.open, log.hidden], [false, false]);
+  assert.deepEqual(log.children.map((node) => [node.tag, node.textContent]), [['summary', 'Show the full output'], ['pre', logText]]);
+  assert.equal(raw.textContent, logText);
+  assert.equal(output.textContent, '', 'the raw log is nowhere outside the details');
+});
+
+test('renderLab after a failed Run or Reset opens the details, so the failure is in view', { timeout: 5000 }, async (t) => {
+  const { run, reset, status, log, raw } = openLabReplies(t);
+  run.push('pull access denied\nlab: exit 1\n');
+  await run.end();
+  assert.equal(status.textContent, 'The lab did not start (exit 1).');
+  assert.deepEqual([log.open, log.hidden, raw.textContent], [true, false, 'pull access denied\nlab: exit 1\n']);
+
+  const down = reset();
+  assert.equal(log.open, false, 'a new action closes the details again');
+  down.push('removed\nlab: exit 0\n');
+  await down.end();
+  assert.equal(status.textContent, 'The lab is removed. Select Run to start a fresh one.');
+  assert.equal(log.open, false);
+
+  const again = reset();
+  again.push('cut off\n');
+  await again.end();
+  assert.deepEqual([status.textContent, log.open], [LAB_ENDED_EARLY, true]);
+});
+
+test('renderLab shows the output of Check my work in full, outside the details', { timeout: 5000 }, async (t) => {
+  const { run, check, status, log, raw, output, tick } = openLabReplies(t);
+  assert.equal(log.hidden, false);
+  await run.end();
+  const verify = check();
+  await tick();
+  assert.equal(status.textContent, 'Checking your work.');
+  const report = 'ok folder: teach-0001 exists\nFAIL output: the program printed nothing\nlab: verify fail (exit 1)\n';
+  verify.push(report);
+  await verify.end();
+  assert.equal(output.textContent, report);
+  assert.equal(output.tag, 'pre');
+  assert.deepEqual([log.hidden, raw.textContent], [true, ''], 'no details hides or repeats the check lines');
+  assert.equal(status.textContent, 'Your work did not pass the check (exit 1).');
+});
+
+test('labPlain turns the server\'s final line into the learner\'s line and says whether the action worked', () => {
+  assert.deepEqual(labPlain('run', 'lab: exit 0'), { text: 'The lab is running.', ok: true });
+  assert.deepEqual(labPlain('run', 'lab: exit 3'), { text: 'The lab did not start (exit 3).', ok: false });
+  assert.deepEqual(labPlain('run', 'lab: not started, 1 check(s) failed'), { text: 'The lab did not start (not started, 1 check(s) failed).', ok: false });
+  assert.deepEqual(labPlain('run', 'lab: stopped'), { text: 'The lab did not start (stopped).', ok: false });
+  assert.deepEqual(labPlain('reset', 'lab: exit 0'), { text: 'The lab is removed. Select Run to start a fresh one.', ok: true });
+  assert.deepEqual(labPlain('reset', 'lab: timed out after 60 s'), { text: 'The lab was not removed (timed out after 60 s).', ok: false });
+  assert.deepEqual(labPlain('verify', 'lab: verify pass'), { text: 'Your work passed the check.', ok: true });
+  assert.deepEqual(labPlain('verify', 'lab: verify fail (timed out)'), { text: 'Your work did not pass the check (timed out).', ok: false });
+  assert.deepEqual(labPlain('verify', 'lab: exit 0'), { text: 'Your work did not pass the check (exit 0).', ok: false });
+  assert.deepEqual(labPlain('run', LAB_ENDED_EARLY), { text: LAB_ENDED_EARLY, ok: false });
 });
 
 // Stage C, P14.

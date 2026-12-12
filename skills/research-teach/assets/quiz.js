@@ -262,6 +262,21 @@ export function labStatus(text, done) {
   return done && last.startsWith('lab: ') ? last : LAB_ENDED_EARLY;
 }
 
+// The learner's lines for an action: while it runs, the server's final line when it worked, the line shown then, and
+// the start of the line shown otherwise, which ends with the server's reason in brackets.
+const LAB_LINES = {
+  run: ['Starting the lab.', 'lab: exit 0', 'The lab is running.', 'The lab did not start'],
+  reset: ['Resetting the lab.', 'lab: exit 0', 'The lab is removed. Select Run to start a fresh one.', 'The lab was not removed'],
+  verify: ['Checking your work.', 'lab: verify pass', 'Your work passed the check.', 'Your work did not pass the check'],
+};
+// `line` is what labStatus returned. `ok` is false for every line but the action's own success line.
+export function labPlain(action, line) {
+  const [, pass, good, bad] = LAB_LINES[action];
+  if (line === pass) return { text: good, ok: true };
+  if (line === LAB_ENDED_EARLY) return { text: line, ok: false };
+  return { text: `${bad} (${line.replace(/^lab: (?:verify fail \((.*)\)$)?/, '$1')}).`, ok: false };
+}
+
 // Separate complete lines from the partial line at the end, and keep only the newest sign of life.
 export function labOutput(pending, chunk) {
   const lines = (pending + chunk).split('\n');
@@ -276,7 +291,9 @@ export function labOutput(pending, chunk) {
 
 // Spec 49 D3: the lab buttons, only on a lesson teach serve --labs served through the lab address (data-lab-live on
 // the first element whose data-block is lab), never on an exported copy, and only from the server's own origin. Each
-// button posts {"lab": "<id>"}. Output and the latest sign of life are shown through textContent only. Stop is
+// button posts {"lab": "<id>"}. Output and the latest sign of life are shown through textContent only. The status
+// line (labPlain) comes first. What Check my work prints is shown in full below it. What Run and Reset print goes
+// under a details element that is closed unless the action failed. Stop is
 // enabled while a Run or Check my work reply is open. Run, Reset and Check my work are enabled when none of their
 // replies are open. A 4xx or 5xx reply's body becomes the status.
 export function renderLab(section) {
@@ -285,9 +302,13 @@ export function renderLab(section) {
   const id = section.dataset.lab;
   const open = { run: false, verify: false, reset: false };
   const named = el('p', 'lab-action'); // Stage C P12: the button label of the action whose output is shown below it
-  const output = el('pre', 'lab-output');
   const status = el('p', 'lab-status');
   status.setAttribute('role', 'status');
+  const output = el('pre', 'lab-output'); // Check my work
+  const raw = el('pre', 'lab-raw'); // Run and Reset
+  const log = el('details', 'lab-log');
+  log.append(el('summary', null, 'Show the full output'), raw);
+  log.hidden = true;
   const activity = el('p', 'lab-activity');
   let activityOwner;
   const bar = el('div', 'lab-buttons');
@@ -306,9 +327,13 @@ export function renderLab(section) {
       open[action] = true;
       named.textContent = buttons[action].textContent;
       output.textContent = '';
-      status.textContent = '';
+      raw.textContent = '';
+      log.hidden = action === 'verify';
+      log.open = false;
+      status.textContent = LAB_LINES[action][0];
       update();
     }
+    const shown = action === 'verify' ? output : raw;
     let text = '', pending = '', done = false, ok = false;
     try {
       const res = await fetch(`/lab/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lab: id }) });
@@ -323,7 +348,7 @@ export function renderLab(section) {
         if (ok) {
           const part = labOutput(pending, s);
           pending = part.pending;
-          if (own && part.append) output.textContent += part.append;
+          if (own && part.append) shown.textContent += part.append;
           if (part.activity !== null) {
             activity.textContent = part.activity;
             activityOwner = reply;
@@ -336,12 +361,16 @@ export function renderLab(section) {
       activityOwner = undefined;
     }
     if (own) {
-      if (pending) output.textContent += pending;
+      if (pending) shown.textContent += pending;
       open[action] = false;
       update();
     }
     if (!ok && done) status.textContent = text.trim();
-    else if (own) status.textContent = labStatus(text, done);
+    else if (own) {
+      const plain = labPlain(action, labStatus(text, done));
+      status.textContent = plain.text;
+      log.open = !plain.ok;
+    }
   };
   for (const [action, label] of [['run', 'Run'], ['stop', 'Stop'], ['reset', 'Reset'], ...(section.dataset.labVerify !== undefined ? [['verify', 'Check my work']] : [])]) {
     const b = el('button', `lab-${action}`, label);
@@ -351,7 +380,7 @@ export function renderLab(section) {
     bar.append(b);
   }
   update();
-  section.append(bar, named, output, status, activity);
+  section.append(bar, named, status, output, log, activity);
 }
 
 // Stage C P17: a Copy button on each step command <pre> and on each task command marked <code data-command>, on a

@@ -95,7 +95,7 @@ table.progress th { color: var(--muted); font-size: 0.78rem; text-transform: upp
 [data-block="note"]::before { content: "reference"; }
 [data-block="lab"]::before { content: "lab"; }
 .lab-action { font-weight: 600; margin: 0.6rem 0 0; }
-.lab-action:empty { display: none; }
+.lab-action:empty, .lab-output:empty { display: none; }
 /* Spec 22 D1 shape blocks: complete and scaffold take the step colour, predict and connect the quiz colour. */
 [data-block="complete"], [data-block="scaffold"] { border-left-color: var(--c-step); }
 [data-block="complete"]::before, [data-block="scaffold"]::before { content: "do it yourself"; }

@@ -248,7 +248,7 @@ test('without --labs every lab path is as before: POST 404 not found, /labs/open
     console.log(`no --labs: GET /labs/open -> ${o.status} ${JSON.stringify(o.text)} Set-Cookie ${o.headers['set-cookie'] ?? 'none'}`);
     assert.deepEqual([o.status, o.text, o.headers['set-cookie']], [404, 'not found\n', undefined]);
     const page = await req(port, { path: '/lessons/0001-lab.html' });
-    assert.ok(page.text.includes('<p>The author ran:</p>') && !page.text.includes('lab-open'));
+    assert.ok(page.text.includes('<details class="lab-scripts"><summary>What the Run and Reset buttons run on this computer</summary>') && !page.text.includes('lab-open'));
   } finally { server.close(); }
   assert.throws(() => createServer(ws, { schema: SCHEMA, labs: true }), /64 hex/);
   assert.throws(() => createServer(ws, { schema: SCHEMA, labs: true, openToken: 'short' }), /64 hex/);
@@ -373,7 +373,7 @@ test('the lab section on a served lesson: the steps; under --labs the lab-open l
   const { server, port } = await start(ws, { labs: true, openToken: t, env: {} });
   try {
     const plain = await req(port, { path: '/lessons/0001-lab.html' });
-    const steps = `<p class="lab-cost">${entry.cost}</p><p>The author ran:</p><pre>lessons/files/0001-lab/up.sh</pre><pre>lessons/files/0001-lab/down.sh</pre>`;
+    const steps = `<p class="lab-cost">${entry.cost}</p><details class="lab-scripts"><summary>What the Run and Reset buttons run on this computer</summary><pre>lessons/files/0001-lab/up.sh</pre><pre>lessons/files/0001-lab/down.sh</pre></details>`;
     const open = '<p class="lab-open">To run this lab from the page, open the lab address teach serve printed when it started.</p>';
     console.log(`plain address: ${/<section data-block="lab"[\s\S]*?<\/section>/.exec(plain.text)[0]}`);
     assert.ok(plain.text.includes(`data-lab="demo">${steps}${open}<data class="lab-pin"`), plain.text);
@@ -391,7 +391,7 @@ test('the lab section on a served lesson: the steps; under --labs the lab-open l
     assert.equal(broken.text.includes('lab-cost') || broken.text.includes('lab-open'), false);
   } finally { server.close(); }
   assert.equal(labStepsHtml({ cost: '<b>&"', up: { script: 'a' }, down: { script: 'b' }, verify: { script: 'c' } }),
-    '<p class="lab-cost">&lt;b&gt;&amp;&quot;</p><p>The author ran:</p><pre>a</pre><pre>c</pre><pre>b</pre>');
+    '<p class="lab-cost">&lt;b&gt;&amp;&quot;</p><details class="lab-scripts"><summary>What the Run, Check my work and Reset buttons run on this computer</summary><pre>a</pre><pre>c</pre><pre>b</pre></details>');
 });
 
 test('readLabs: the shape D1 lists, the pin over the entry as returned, and every path rule (spec 49 D1, D2)', () => {

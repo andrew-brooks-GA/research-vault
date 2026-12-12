@@ -1,6 +1,7 @@
 # Lab script contract
 
 A lab is an `up` script, a `down` script and an optional `shell` script.
+A course may add a stand-in for a tool that runs in the lab (rule 17).
 The baselines under `baseline/docker/`, `baseline/kind/` and `baseline/lima/` are the reference.
 
 Every rule applies to you. **R** follows from how the plugin's runner, terminal or export works. **S** follows the Docker and kind baselines. **A** is a project requirement.
@@ -40,3 +41,7 @@ Every rule applies to you. **R** follows from how the plugin's runner, terminal 
 15. **R.** The plugin does not check what a script does. Lint checks the lab manifest and script pins.
     Own scripts are trusted, and an exported lesson tells the reader to read each script before running it.
 16. **R.** Write `verify` and checks for the same runner as `up` and `down` and follow [Labs](LESSON-FORMAT.md#labs) and the [skill's author instructions](SKILL.md#3-knowledge-comes-from-the-vault-or-the-probe-never-memory).
+17. **S, A.** Put a stand-in for a tool that runs in the lab in the workspace root under the tool's name, as the Docker baseline's [tool.sh](baseline/docker/tool.sh) is installed.
+    The learner runs it from inside the course folder with the tool's own arguments, like `./check`, so rules 1 and 2 do not apply to it and it is not in `labs/labs.json`.
+    Have it send only the folders the command line names, refuse a path outside the workspace, say how to start the lab and exit nonzero when the lab is down,
+    touch only this lab's container (rule 10), and pass the tool's output and exit code through.
