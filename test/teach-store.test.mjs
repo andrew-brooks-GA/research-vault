@@ -957,3 +957,73 @@ test('a procedure attempt with missing check bytes refuses without writes or fil
   assert.throws(() => writeAttempt(dir, { lesson: '0001-one', task: { total: 2, wrong: [], records: [], passed: ['first', 'second'], procedures: ['save-v1'] }, now: NOW }, schema), { message: 'procedure check definition could not be read' });
   assert.deepEqual(procedureTree(dir), before);
 });
+
+function stableResults(dir) {
+  const state = teachState.readLessonState(dir, '0001-one');
+  return { format: 'research-vault-attempts', version: 2, course: state.course, export: '22222222-2222-4222-8222-222222222222', attempts: [{ lesson: '0001-one', at: NOW.toISOString(), answers: { 'q-final': { revision: state.questionRevisions['q-final'], state: 'answered', answer: 0 } }, skipped: [], checks: null }] };
+}
+
+test('version 2 results import regrades stable answers and creates no learning record', t => {
+  const dir = stateWorkspace(t), result = stableResults(dir);
+  result.attempts[0].score = 999;
+  result.attempts[0].passedProcedure = true;
+  const imported = teachState.importAttempts(dir, JSON.stringify(result), { schema, now: NOW });
+  assert.equal(imported.code, 0, imported.lines.join('\n'));
+  const attempt = parseFrontmatter(readFileSync(join(dir, 'attempts', list(join(dir, 'attempts'))[0]), 'utf8')).data;
+  assert.deepEqual(attempt.question_ids, ['q-final']);
+  assert.equal(attempt.total, 1);
+  assert.ok(!Object.hasOwn(attempt, 'score'));
+  assert.ok(!Object.hasOwn(attempt, 'procedures'));
+  assert.deepEqual(list(join(dir, 'learning-records')), []);
+});
+
+test('version 2 results import refuses a later changed question before writing an earlier valid attempt', t => {
+  const dir = stateWorkspace(t), result = stableResults(dir);
+  result.attempts.push(structuredClone(result.attempts[0]));
+  result.attempts[1].answers['q-final'].revision = '0'.repeat(64);
+  const before = snapshotStable(dir);
+  const imported = teachState.importAttempts(dir, JSON.stringify(result), { schema, now: NOW });
+  assert.equal(imported.code, 1);
+  assert.deepEqual(imported.lines, ['file: invalid or changed format 2 results']);
+  assert.deepEqual(snapshotStable(dir), before);
+});
+
+function snapshotStable(dir, relative = '') {
+  return readdirSync(join(dir, relative), { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name)).flatMap(entry => {
+    const path = relative ? `${relative}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? snapshotStable(dir, path) : [[path, readFileSync(join(dir, path))]];
+  });
+}
+
+function checkResults(dir) {
+  const file = stableResults(dir);
+  mkdirSync(join(dir, 'evidence/0001'), { recursive: true });
+  const requirements = JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'The result is 42.', read: '0001-one.html', records: [], procedures: ['run-v1'] }] });
+  const checker = '#!/bin/sh\necho "ok result"\n';
+  writeFileSync(join(dir, 'evidence/0001/requirements.json'), requirements);
+  writeFileSync(join(dir, 'evidence/0001/check.sh'), checker);
+  file.attempts[0].answers = {};
+  file.attempts[0].checks = { revision: createHash('sha256').update(JSON.stringify(['check-v2', requirements, checker])).digest('hex'), passed: ['result'], failed: [], unreached: [], procedures: ['forged-v1'], total: 999, wrong: [] };
+  return file;
+}
+
+test('version 2 shell results import derives check results and ignores supplied procedure and score fields', t => {
+  const dir = stateWorkspace(t), result = checkResults(dir);
+  const imported = teachState.importAttempts(dir, JSON.stringify(result), { schema, now: NOW });
+  assert.equal(imported.code, 0, imported.lines.join('\n'));
+  const attempt = parseFrontmatter(readFileSync(join(dir, 'attempts', list(join(dir, 'attempts'))[0]), 'utf8')).data;
+  assert.equal(attempt.total, 1);
+  assert.deepEqual(attempt.passed, ['result']);
+  assert.deepEqual(attempt.procedures, ['run-v1']);
+  assert.deepEqual(list(join(dir, 'learning-records')), []);
+});
+
+test('version 2 shell results import refuses a changed checker before any write', t => {
+  const dir = stateWorkspace(t), result = checkResults(dir);
+  writeFileSync(join(dir, 'evidence/0001/check.sh'), '#!/bin/sh\necho changed\n');
+  const before = snapshotStable(dir);
+  const imported = teachState.importAttempts(dir, JSON.stringify(result), { schema, now: NOW });
+  assert.equal(imported.code, 1);
+  assert.deepEqual(imported.lines, ['file: invalid or changed check revision']);
+  assert.deepEqual(snapshotStable(dir), before);
+});

@@ -1,7 +1,7 @@
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { constants, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync, renameSync } from 'node:fs';
+import { cpSync, constants, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync, symlinkSync, rmSync, lstatSync, realpathSync, chmodSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
 import { recordVerdict } from '../bin/lib/gate.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
-import { serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
+import { readLessonState, serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
 import { MENTION_RE, exportWorkspace } from '../bin/lib/teach-export.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -1204,7 +1204,7 @@ test('format 2 exported lab instructions link every generated command to its res
   assert.match(html, /No output/);
 });
 
-test('format 2 exported task guidance marks original-course check and reset commands with linked results', async t => {
+test('format 2 exported task guidance marks portable check and reset commands with linked results', async t => {
   const { commandElements, commandFindings } = await import('../bin/lib/lesson-format.ts');
   const ws = tempRoot('rv-p4-task-');
   t.after(() => rmSync(ws, { recursive: true, force: true }));
@@ -1213,7 +1213,7 @@ test('format 2 exported task guidance marks original-course check and reset comm
   const result = serveFile(ws, '/lessons/0004-task.html', { lab: { mode: 'copy', manifest: {}, onTask() {}, onLab() {} } });
   assert.deepEqual(commandElements(result.body.toString()).map(command => command.text), ['./reset 4', './check 4']);
   assert.deepEqual(commandFindings(result.body.toString()), []);
-  assert.match(result.body.toString(), /original course folder/);
+  assert.match(result.body.toString(), /This copy includes its checker runtime/);
 });
 
 test('export validates format 2 command HTML before writing any file', async t => {
@@ -1226,4 +1226,318 @@ test('export validates format 2 command HTML before writing any file', async t =
     ['lessons/0001-run.html', '<body data-lesson-format="2"><pre><code id="c-run" data-command>fxctl run 2</code></pre></body>'],
   ]), new Set()), /invalid command markup/);
   assert.deepEqual(snapshot(dir), before);
+});
+
+function dependencyFixture(t) {
+  const ws = tempRoot('rv-export-dependencies-');
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const bodies = {
+    'evidence/0001/check.sh': '#!/bin/sh\n. evidence/0001/helper.sh\n',
+    'evidence/0001/setup.sh': '#!/bin/sh\nmkdir -p work\n',
+    'evidence/0001/helper.sh': 'echo "ok result"\n',
+    'evidence/0001/requirements.json': '{"version":1,"checkerVersion":2,"requirements":[]}\n',
+    fxctl: '#!/bin/sh\necho fixture\n',
+  };
+  const files = Object.entries(bodies).map(([path, body]) => {
+    mkdirSync(dirname(join(ws, path)), { recursive: true });
+    const executable = body.startsWith('#!');
+    writeFileSync(join(ws, path), body, { mode: executable ? 0o755 : 0o644 });
+    return { path, sha256: labHash(body), executable };
+  });
+  const manifest = { version: 1, files, runtimes: ['bash', 'node >=24.12.0'] };
+  const save = () => writeFileSync(join(ws, 'evidence/0001/export.json'), JSON.stringify(manifest));
+  save();
+  return { ws, manifest, save, bodies };
+}
+
+test('task export manifest carries declared transitive dependencies and identifies root executable stand-ins', async t => {
+  const { ws, bodies } = dependencyFixture(t);
+  const { readTaskExport } = await import('../bin/lib/task-export.ts');
+  const result = readTaskExport(ws, '0001');
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(result.tools, ['fxctl']);
+  for (const [path, body] of Object.entries(bodies)) assert.equal(result.files.get(path).toString(), body);
+  assert.deepEqual([...result.executable].sort(), ['evidence/0001/check.sh', 'evidence/0001/setup.sh', 'fxctl']);
+});
+
+for (const [label, mutate] of [
+  ['absolute paths', doc => { doc.files[0].path = '/private/check.sh'; }],
+  ['parent traversal', doc => { doc.files[0].path = 'evidence/../check.sh'; }],
+  ['dot-state paths', doc => { doc.files[0].path = '.teach-state/course.json'; }],
+  ['case collisions', doc => { doc.files.push({ ...doc.files[0], path: 'evidence/0001/CHECK.sh' }); }],
+  ['missing dependencies', doc => { doc.files.push({ ...doc.files[0], path: 'evidence/0001/missing.sh' }); }],
+  ['changed bytes', doc => { doc.files[0].sha256 = '0'.repeat(64); }],
+  ['changed executable bits', () => {}],
+  ['omitted checker', doc => { doc.files.shift(); }],
+  ['learner attempts', doc => { doc.files.push({ ...doc.files[0], path: 'attempts/private.md' }); }],
+  ['author failure captures', doc => { doc.files.push({ ...doc.files[0], path: 'evidence/0001/checker-failures.json' }); }],
+  ['lab author failure captures', doc => { doc.files.push({ ...doc.files[0], path: 'evidence/0001/verify-failures.json' }); }],
+]) test(`task export manifest refuses ${label} without writes`, async t => {
+  const { ws, manifest, save } = dependencyFixture(t);
+  mutate(manifest); save();
+  if (['learner attempts', 'author failure captures', 'lab author failure captures', 'case collisions'].includes(label)) {
+    const entry = manifest.files.at(-1);
+    mkdirSync(dirname(join(ws, entry.path)), { recursive: true });
+    writeFileSync(join(ws, entry.path), readFileSync(join(ws, 'evidence/0001/check.sh')), { mode: 0o755 });
+  }
+  if (label === 'changed executable bits') chmodSync(join(ws, 'evidence/0001/check.sh'), 0o644);
+  const before = snapshot(ws);
+  const { readTaskExport } = await import('../bin/lib/task-export.ts');
+  const result = readTaskExport(ws, '0001');
+  assert.ok(result.problems.length);
+  assert.equal(result.files.size, 0);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+for (const kind of ['file', 'directory', 'manifest']) test(`task export manifest refuses a linked ${kind} without changing the outside location`, async t => {
+  const { ws } = dependencyFixture(t);
+  const outside = tempRoot('rv-export-outside-');
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const target = kind === 'directory' ? 'evidence/0001' : kind === 'manifest' ? 'evidence/0001/export.json' : 'evidence/0001/check.sh';
+  renameSync(join(ws, target), join(outside, 'target'));
+  symlinkSync(join(outside, 'target'), join(ws, target));
+  const before = snapshot(outside);
+  const names = tree(ws);
+  const { readTaskExport } = await import('../bin/lib/task-export.ts');
+  const result = readTaskExport(ws, '0001');
+  assert.ok(result.problems.length);
+  assert.equal(result.files.size, 0);
+  assert.deepEqual(tree(ws), names);
+  assert.deepEqual(snapshot(outside), before);
+});
+
+test('standalone check reuses protocol 2 feedback and writes a version 2 result in the copy', async t => {
+  const { ws } = dependencyFixture(t);
+  writeFileSync(join(ws, 'export.json'), JSON.stringify({ version: 2, course: '11111111-1111-4111-8111-111111111111', export: '22222222-2222-4222-8222-222222222222', tasks: { '0001': { lesson: '0001-one', hints: true } } }));
+  writeFileSync(join(ws, 'evidence/0001/requirements.json'), JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'The result is 42.', read: '0001-one.html', records: [] }] }));
+  const { standaloneTask } = await import('../bin/lib/task-standalone.ts');
+  const output = [];
+  const code = await standaloneTask(ws, ['check', '1'], { out: line => output.push(line), runner: async () => ({ code: 1, stdout: 'FAIL result: {"diagnosis":"Expected 42; found 13.","hint":"Multiply by six."}\n' }), now: new Date('2026-01-01T00:00:00.000Z') });
+  assert.equal(code, 1);
+  assert.deepEqual(output, ['FAIL result: The result is 42.', '  diagnosis: Expected 42; found 13.', '  hint: Multiply by six.', '  read: 0001-one.html']);
+  const result = JSON.parse(readFileSync(join(ws, 'attempts', readdirSync(join(ws, 'attempts'))[0]), 'utf8'));
+  assert.equal(result.version, 2);
+  assert.equal(result.course, '11111111-1111-4111-8111-111111111111');
+  assert.equal(result.export, '22222222-2222-4222-8222-222222222222');
+  assert.equal(result.attempts[0].lesson, '0001-one');
+  assert.deepEqual(result.attempts[0].checks.failed, ['result']);
+});
+
+test('standalone malformed checker output creates no attempt or other file', async t => {
+  const { ws } = dependencyFixture(t);
+  writeFileSync(join(ws, 'export.json'), JSON.stringify({ version: 2, course: '11111111-1111-4111-8111-111111111111', export: '22222222-2222-4222-8222-222222222222', tasks: { '0001': { lesson: '0001-one', hints: true } } }));
+  writeFileSync(join(ws, 'evidence/0001/requirements.json'), JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'The result is 42.', read: '0001-one.html', records: [] }] }));
+  const before = snapshot(ws);
+  const { standaloneTask } = await import('../bin/lib/task-standalone.ts');
+  const code = await standaloneTask(ws, ['check', '1'], { out() {}, runner: async () => ({ code: 0, stdout: 'invalid\n' }) });
+  assert.equal(code, 2);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+function standaloneCourse(t, shape = 'task') {
+  const fixture = dependencyFixture(t);
+  const course = exportRepo({ mission: '# Mission\n', edit(ws) {
+    for (const [path, bytes] of snapshot(fixture.ws)) {
+      mkdirSync(dirname(join(ws, path)), { recursive: true });
+      writeFileSync(join(ws, path), bytes, { mode: statSync(join(fixture.ws, path)).mode });
+    }
+    const path = join(ws, LAB_LESSON);
+    writeFileSync(path, `<body data-lesson-format="2" data-asset-bundle="teach-2" data-shape="${shape}" data-lesson="0001-one"><h1>One</h1><section data-segment id="s-one"><h2>One</h2><section data-block="task"><code id="c-tool" data-command aria-describedby="e-tool">./fxctl</code><pre id="e-tool" data-expect="c-tool">fixture</pre></section></section><link rel="stylesheet" href="../assets/teach-2/lesson.css"><script type="module" src="../assets/teach-2/quiz.js"></script></body>`);
+  } });
+  t.after(() => rmSync(course.repo, { recursive: true, force: true }));
+  readLessonState(course.ws, '0001-one');
+  return course;
+}
+
+for (const shape of ['task', 'project']) test(`format 2 ${shape} export carries standalone dependencies and portable wrappers`, async t => {
+  const course = standaloneCourse(t, shape);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  for (const path of ['check', 'reset', 'fxctl', 'runtime/task-runtime.ts', 'evidence/0001/helper.sh', 'evidence/0001/export.json']) assert.ok(result.files.has(path), path);
+  assert.doesNotMatch(result.files.get('check'), new RegExp(course.ws));
+  const { commandElements, commandFindings } = await import('../bin/lib/lesson-format.ts');
+  const page = result.files.get(LAB_LESSON);
+  assert.deepEqual(commandFindings(page), []);
+  assert.ok(commandElements(page).some(command => command.text.startsWith('./fxctl')));
+  assert.doesNotMatch(page, /original course folder|no automatic check/);
+  assert.ok(![...result.files.keys()].some(path => path.startsWith('attempts/') || path.startsWith('.teach-state/')));
+});
+
+test('format 2 export refuses changed dependency bytes before creating output', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  writeFileSync(join(course.ws, 'fxctl'), '#!/bin/sh\necho changed\n');
+  const before = snapshot(course.repo);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 1);
+  assert.ok(result.lines.some(line => line.startsWith('task-export ')));
+  assert.deepEqual(snapshot(course.repo), before);
+});
+
+test('format 2 export embeds fresh state with the existing course UUID and copies the exact bundle', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  const { readLessonState } = await import('../bin/lib/teach.ts');
+  upgradeTeachAssets(course.ws);
+  const state = readLessonState(course.ws, '0001-one');
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const manifest = JSON.parse(result.files.get('export.json'));
+  assert.equal(manifest.course, state.course);
+  const page = result.files.get(LAB_LESSON);
+  const initial = JSON.parse(/<script type="application\/json" data-export-state>(.*?)<\/script>/s.exec(page)[1]);
+  assert.deepEqual(initial.questions, {});
+  assert.deepEqual(initial.steps, {});
+  assert.equal(initial.export, manifest.export);
+  for (const name of ['quiz.js', 'lesson.css', 'reading.html', 'bundle.json']) assert.deepEqual(Buffer.from(result.files.get(`assets/teach-2/${name}`)), readFileSync(join(course.ws, 'assets/teach-2', name)));
+  assert.equal(manifest.derived['assets/teach-2/quiz-classic.js'], labHash(result.files.get('assets/teach-2/quiz-classic.js')));
+});
+
+test('published format 1 course export is byte-identical to the pre-P3b export', t => {
+  const course = exportRepo({ edit: workspace => writeTaskPage(workspace) });
+  t.after(() => rmSync(course.repo, { recursive: true, force: true }));
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {}, now: new Date('2026-01-01T00:00:00Z') });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  // Captured using the HEAD exporter and page transformer before P3b; this is output, not source code.
+  const baseline = JSON.parse(readFileSync(join(ROOT, 'test/fixtures/teach-export-format1.json'), 'utf8'));
+  assert.deepEqual([...result.files.keys()].sort(), baseline.map(([path]) => path).sort());
+  for (const [path, bytes] of baseline) assert.deepEqual(Buffer.from(result.files.get(path)), Buffer.from(bytes, 'base64'), path);
+});
+
+test('copied standalone wrapper runs after the plugin that built it has been removed', { timeout: 30000 }, async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  const requirementPath = join(course.ws, 'evidence/0001/requirements.json');
+  writeFileSync(requirementPath, JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'The result is 42.', read: '0001-one.html', records: [] }] }));
+  const manifestPath = join(course.ws, 'evidence/0001/export.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.files.find(file => file.path.endsWith('/requirements.json')).sha256 = labHash(readFileSync(requirementPath));
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  recordVerdict(course.repo, join(course.ws, LAB_LESSON), 'PASS');
+  acceptFixtureFit(course.repo, join(course.ws, LAB_LESSON));
+  const root = tempRoot('rv-export-relocation-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plugin = join(root, 'plugin');
+  mkdirSync(plugin);
+  for (const path of 'bin skills schema agents package.json'.split(' ')) cpSync(join(ROOT, path), join(plugin, path), { recursive: true });
+  const isolated = await import(new URL(`file://${join(plugin, 'bin/lib/teach-export.ts')}`));
+  const result = isolated.exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.ok(result.files.has('check') && result.files.has('runtime/task-standalone.ts'));
+  const original = join(root, 'original'), moved = join(root, 'moved');
+  isolated.writeExport(original, result.files, result.executable);
+  cpSync(original, moved, { recursive: true });
+  rmSync(original, { recursive: true });
+  rmSync(plugin, { recursive: true });
+  assert.equal(existsSync(plugin), false);
+  const run = spawnSync(join(moved, 'check'), ['1'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 15000 });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, 'standalone wrapper did not finish successfully');
+  assert.match(run.stdout, /^ok result: The result is 42\.$/m);
+  assert.ok(readdirSync(join(moved, 'attempts')).some(name => name.endsWith('.json')));
+});
+
+test('task export manifest refuses a dependency in the generated runtime namespace without writes', async t => {
+  const { ws, manifest, save } = dependencyFixture(t);
+  mkdirSync(join(ws, 'runtime'));
+  const bytes = '#!/bin/sh\necho reserved\n';
+  writeFileSync(join(ws, 'runtime/helper.sh'), bytes, { mode: 0o755 });
+  manifest.files.push({ path: 'runtime/helper.sh', sha256: labHash(bytes), executable: true }); save();
+  const before = snapshot(ws);
+  const { readTaskExport } = await import('../bin/lib/task-export.ts');
+  assert.ok(readTaskExport(ws, '0001').problems.length);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('exported stand-in instructions reuse the authored invocation and its observable result', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  const { commandElements, lessonElements } = await import('../bin/lib/lesson-format.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const page = result.files.get(LAB_LESSON);
+  const command = commandElements(page).find(element => element.id === 'copy-tool-1');
+  assert.equal(command.text, './fxctl');
+  assert.equal(command.incomplete, false);
+  assert.equal(lessonElements(page, 'data-expect').find(element => element.id === 'e-copy-tool-1').html, 'fixture');
+});
+
+test('task export manifest refuses case-colliding parent directories without writes', async t => {
+  const { ws, manifest, save } = dependencyFixture(t);
+  for (const path of ['Data/first.txt', 'data/second.txt']) {
+    mkdirSync(dirname(join(ws, path)), { recursive: true });
+    writeFileSync(join(ws, path), 'fixture');
+    manifest.files.push({ path, sha256: labHash('fixture'), executable: false });
+  }
+  save();
+  const before = snapshot(ws);
+  const { readTaskExport } = await import('../bin/lib/task-export.ts');
+  assert.ok(readTaskExport(ws, '0001').problems.length);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('format 2 export links its own reading guide with offline navigation and a derived hash', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.match(result.files.get(LAB_LESSON), /href="\.\.\/assets\/teach-2\/reading-copy.html"/);
+  const guide = result.files.get('assets/teach-2/reading-copy.html');
+  assert.match(guide, /href="\.\.\/\.\.\/index.html"/);
+  assert.match(guide, /Not saved in this browser/);
+  assert.equal(JSON.parse(result.files.get('export.json')).derived['assets/teach-2/reading-copy.html'], labHash(guide));
+});
+
+test('standalone machine check supports copied lab wrappers without recording an attempt', async t => {
+  const { ws } = dependencyFixture(t);
+  writeFileSync(join(ws, 'export.json'), JSON.stringify({ version: 2, course: '11111111-1111-4111-8111-111111111111', export: '22222222-2222-4222-8222-222222222222', tasks: { '0001': { lesson: '0001-one', hints: true } } }));
+  writeFileSync(join(ws, 'evidence/0001/requirements.json'), JSON.stringify({ version: 1, checkerVersion: 2, requirements: [{ id: 'result', text: 'The result is 42.', read: '0001-one.html', records: [] }] }));
+  const before = snapshot(ws), output = [];
+  const { standaloneTask } = await import('../bin/lib/task-standalone.ts');
+  const code = await standaloneTask(ws, ['check', '--machine', '1'], { out: line => output.push(line), runner: async () => ({ code: 1, stdout: 'FAIL result: {"diagnosis":"Expected 42; found 13.","hint":"Multiply by six."}\n' }) });
+  assert.equal(code, 1);
+  assert.deepEqual(output, ['FAIL result: {"diagnosis":"Expected 42; found 13.","hint":"Multiply by six."}']);
+  assert.deepEqual(snapshot(ws), before);
+});
+
+test('format 2 export index directs learners to the stable-id results controls', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.match(result.files.get('index.html'), /Download answers/);
+});
+
+test('copied runtime loads under a receiving CommonJS project without plugin imports', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  const { writeExport } = await import('../bin/lib/teach-export.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const root = tempRoot('rv-export-commonjs-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'package.json'), '{"type":"commonjs"}\n');
+  writeExport(join(root, 'copy'), result.files, result.executable);
+  const runtime = await import(new URL(`file://${join(root, 'copy/runtime/task-standalone.ts')}`));
+  assert.equal(typeof runtime.standaloneTask, 'function');
+});
+
+test('format 2 export manifest hashes every generated page and both derived widgets', async t => {
+  const course = standaloneCourse(t);
+  const { upgradeTeachAssets } = await import('../bin/lib/teach-assets.ts');
+  upgradeTeachAssets(course.ws);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  const manifest = JSON.parse(result.files.get('export.json'));
+  for (const [path, bytes] of result.files) {
+    if (path.endsWith('.html') || ['assets/quiz.js', 'assets/teach-2/quiz-classic.js', 'check', 'reset', 'runtime/main.mjs', 'runtime/package.json'].includes(path)) assert.equal(manifest.derived[path], labHash(bytes), path);
+  }
 });

@@ -1,3 +1,4 @@
+import { readTaskExport } from './task-export.ts';
 import { taskDiagnosisProblem, checkerEvidenceProblem, CHECKER_VERSION } from './task.ts';
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
@@ -1323,6 +1324,9 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   }
   if (cls !== 'reference') {
     const lessonNumber = lessonNumberOf(basename(filePath));
+    if ((draft || format2) && existsSync(join(ws, 'evidence', lessonNumber, 'check.sh'))) {
+      for (const message of readTaskExport(ws, lessonNumber).problems) findings.push({ code: 'TASK_EXPORT_INVALID', file: `evidence/${lessonNumber}/export.json`, message, warning: false });
+    }
     const diagnosisProblem = taskDiagnosisProblem(ws, lessonNumber);
     if (diagnosisProblem) findings.push({ code: 'TASK_CHECK_DIAGNOSIS', file: `evidence/${lessonNumber}/check.sh`, message: diagnosisProblem, warning: !draft && !format2 });
   }

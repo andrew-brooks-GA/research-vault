@@ -18,7 +18,7 @@ import { createServer } from '../lib/teach-server.ts';
 import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, isFormat2, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
-import { taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
+import { machineLines, taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { contentHash, hasVerdict } from '../lib/gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
@@ -318,11 +318,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
   const { requirements, parsed } = checked;
   if (args.machine === true) {
     if (parsed.failed.some(failure => failure.diagnosis === undefined)) return refuse('CHECKER_OUTPUT_INVALID: machine output requires protocol 2');
-    out(requirements.flatMap(requirement => {
-      if (parsed.passed.includes(requirement.id)) return [`ok ${requirement.id}`];
-      const failure = parsed.failed.find(item => item.id === requirement.id);
-      return failure ? [`FAIL ${requirement.id}: ${JSON.stringify({ diagnosis: failure.diagnosis, hint: failure.hint })}`] : [];
-    }).join('\n'));
+    out(machineLines(requirements, parsed).join('\n'));
     return parsed.failed.length ? EXIT_FAIL : EXIT_OK;
   }
   // The attempt is written before the report, so a write that fails leaves nothing on stdout.

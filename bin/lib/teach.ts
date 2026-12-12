@@ -1,3 +1,4 @@
+import { checkAttempt } from './task-runtime.ts';
 // research-teach workspace store: learning records, attempts and the derived index.
 // Pure logic over a workspace directory; the verbs live in bin/commands/teach.ts.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, lstatSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, readPath, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf, isFormat2, lessonElements, parseSegments, attrOf, LOCAL_ID_RE } from './lesson-format.ts';
-import { procedureIds, readRequirements, requirementShape, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
+import { checkRevision, procedureIds, readRequirements, requirementShape, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
@@ -488,6 +489,7 @@ function recordedImportAttempt(workspaceDir: string, dir: string, base: string) 
 export function importAttempts(workspaceDir: string, text: string, { schema, now }: Now & { schema: TeachSchema }): ImportResult {
   let value;
   try { value = parseJson(text); } catch { return { code: EXIT_FAIL, lines: ['file: not JSON'] }; }
+  if (isRecord(value) && value.version === LESSON_STATE_VERSION) return importStableResults(workspaceDir, value, { schema, now });
   const file = isRecord(value) ? value : undefined;
   const key = workspaceKey(workspaceDir);
   const problems = [];
@@ -1125,4 +1127,68 @@ function gradeStableAttempt(items: QuizItem[], answers: unknown): AttemptFields 
   }
   return { format: LESSON_STATE_VERSION, question_ids: questionIds, question_revisions: revisions, answers: selected, roles, skipped, skipped_revisions: skippedRevisions, skipped_roles: skippedRoles,
     coverage: items.filter(item => item.role !== 'opening').length, total, wrong, records: uniq(records), retrieved: uniq(retrieved) };
+}
+
+// Read-only export metadata: no answers or completed marks are copied.
+export function exportLessonState(ws: string, lesson: string, exportId: string) {
+  const definition = stateDefinition(ws, lesson);
+  const paths = statePaths(ws, lesson);
+  const identity = parseJson(readFileSync(paths.course, 'utf8'));
+  if (!isRecord(identity) || typeof identity.course !== 'string' || !COURSE_UUID_RE.test(identity.course)) throw new Error('course identity unavailable');
+  return { version: LESSON_STATE_VERSION, course: identity.course, export: exportId, lesson,
+    position: { segment: definition.segments[0] }, questions: {}, steps: {},
+    questionRevisions: definition.questionRevisions, stepRevisions: definition.stepRevisions,
+    questionOptions: Object.fromEntries(Object.entries(definition.questions).map(([id, question]) => [id, question.options.length])),
+    segments: definition.segments,
+    ...(existsSync(join(ws, 'evidence', lessonNumberOf(lesson), 'check.sh')) ? {
+      checkRevision: checkRevision(ws, lessonNumberOf(lesson)),
+      checkIds: readRequirements(ws, lessonNumberOf(lesson)).requirements.filter(requirementShape).map(requirement => requirement.id),
+    } : {}) };
+}
+
+function importStableResults(ws: string, file: Frontmatter, { schema, now }: Now & { schema: TeachSchema }): ImportResult {
+  const invalid = (): ImportResult => ({ code: EXIT_FAIL, lines: ['file: invalid or changed format 2 results'] });
+  const planned: { lesson: string; answers: Frontmatter; at: string; task?: AttemptFields }[] = [];
+  try {
+    if (file.format !== 'research-vault-attempts' || typeof file.course !== 'string' || !COURSE_UUID_RE.test(file.course) ||
+        typeof file.export !== 'string' || !COURSE_UUID_RE.test(file.export) || !Array.isArray(file.attempts) || !file.attempts.length) return invalid();
+    for (const attempt of file.attempts) {
+      if (!isRecord(attempt) || typeof attempt.lesson !== 'string' || !LESSON_ID_RE.test(attempt.lesson) || typeof attempt.at !== 'string' ||
+          !Number.isFinite(Date.parse(attempt.at)) || new Date(attempt.at).toISOString() !== attempt.at || Date.parse(attempt.at) > now.getTime() ||
+          !isRecord(attempt.answers) || !Array.isArray(attempt.skipped)) return invalid();
+      const current = exportLessonState(ws, attempt.lesson, file.export);
+      if (current.course !== file.course) return invalid();
+      for (const [id, answer] of Object.entries(attempt.answers)) if (!isRecord(answer) || answer.revision !== current.questionRevisions[id]) return invalid();
+      gradeAttempt(ws, attempt.lesson, attempt.answers, undefined);
+      const skipped = Object.entries(attempt.answers).filter(([, entry]) => isRecord(entry) && entry.state === 'skipped').map(([id]) => id).sort();
+      if (JSON.stringify(skipped) !== JSON.stringify(attempt.skipped.filter((id: unknown): id is string => typeof id === 'string').sort())) return invalid();
+      let task: AttemptFields | undefined;
+      if (attempt.checks !== null) {
+        const checks = attempt.checks;
+        const changed = (): ImportResult => ({ code: EXIT_FAIL, lines: ['file: invalid or changed check revision'] });
+        if (!isRecord(checks) || checks.revision !== checkRevision(ws, lessonNumberOf(attempt.lesson))) return changed();
+        const metadata = readRequirements(ws, lessonNumberOf(attempt.lesson));
+        if (metadata.problems.length || metadata.checkerVersion !== LESSON_STATE_VERSION) return changed();
+        const requirements = metadata.requirements.filter(requirementShape);
+        const ids = requirements.map(requirement => requirement.id).sort();
+        const stringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((id: unknown) => typeof id === 'string');
+        if (!stringList(checks.passed) || !stringList(checks.failed) || !stringList(checks.unreached)) return changed();
+        const supplied = [...checks.passed, ...checks.failed, ...checks.unreached];
+        if (new Set(supplied).size !== supplied.length || JSON.stringify(supplied.sort()) !== JSON.stringify(ids)) return changed();
+        // Derive procedure coverage from current requirements, never from a supplied procedure flag.
+        const graded = checkAttempt(requirements,
+          { passed: checks.passed, failed: checks.failed.map(id => ({ id, hint: '' })), unreached: checks.unreached });
+        task = { ...graded, check_revision: checks.revision };
+      }
+      planned.push({ lesson: attempt.lesson, answers: attempt.answers, at: attempt.at, ...(task ? { task } : {}) });
+    }
+    const dir = join(ws, 'attempts');
+    assertInsideWorkspaceFolder(ws, dir);
+    for (const attempt of planned) assertInsideWorkspaceFolder(ws, dir, join(dir, `${nextAttemptId(ws, attempt.lesson, new Date(attempt.at))}.md`));
+  } catch { return invalid(); }
+  const lines = planned.map(attempt => {
+    const written = writeAttempt(ws, { lesson: attempt.lesson, answers: attempt.answers, task: attempt.task, now: new Date(attempt.at) }, schema);
+    return `recorded ${written.id}: ${written.score}/${written.total}`;
+  });
+  return { code: EXIT_OK, lines };
 }

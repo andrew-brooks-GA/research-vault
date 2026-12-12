@@ -1030,3 +1030,90 @@ test('format 2 Copy places its button outside the command pre so terminal contro
   stateWidget.renderCopy({ querySelectorAll: () => [code] });
   assert.equal(placements[1].className, 'command-inline');
 });
+
+test('export state restores answers and marks without fetch under a course and export key', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const saved = new Map();
+  const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  const initial = { course: 'course-id', export: 'export-id', lesson: '0001-one', questions: {}, steps: {}, position: {}, questionRevisions: { 'q-one': 'a'.repeat(64) }, stepRevisions: { 'st-one': 'b'.repeat(64) } };
+  const first = exportedLessonState(initial, storage);
+  first.change('questions', 'q-one', { state: 'answered', answer: 1 });
+  first.change('steps', 'st-one', { completed: true, by: 'learner' });
+  assert.ok([...saved.keys()][0].includes('course-id:export-id'));
+  assert.equal(exportedLessonState(initial, storage).value.questions['q-one'].answer, 1);
+  assert.equal(exportedLessonState(initial, storage).value.steps['st-one'].completed, true);
+  assert.deepEqual(exportedLessonState({ ...initial, export: 'new-copy' }, storage).value.questions, {});
+});
+
+test('export storage failure keeps a downloadable version 2 answer file and says it was not saved', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const state = exportedLessonState({ course: 'course-id', export: 'export-id', lesson: '0001-one', questions: {}, steps: {}, position: {}, questionRevisions: { 'q-one': 'a'.repeat(64) } }, { getItem() { throw Error('unavailable'); }, setItem() { throw Error('unavailable'); } });
+  state.change('questions', 'q-one', { state: 'answered', answer: 1 });
+  assert.equal(state.status, 'Not saved in this browser.');
+  const result = JSON.parse(state.download());
+  assert.equal(result.version, 2);
+  assert.equal(result.course, 'course-id');
+  assert.equal(result.export, 'export-id');
+  assert.equal(result.attempts[0].answers['q-one'].revision, 'a'.repeat(64));
+  assert.equal(result.attempts[0].answers['q-one'].answer, 1);
+});
+
+test('export finalization preserves retries as separate stable-id attempts', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+  const state = exportedLessonState({ course: 'course', export: 'copy', lesson: '0001-one', questions: {}, steps: {}, position: {}, questionRevisions: { 'q-one': 'a'.repeat(64) } }, storage);
+  state.change('questions', 'q-one', { state: 'answered', answer: 0 });
+  state.finalize();
+  state.change('questions', 'q-one', { state: 'answered', answer: 1 });
+  state.finalize();
+  assert.deepEqual(JSON.parse(state.download()).attempts.map(attempt => attempt.answers['q-one'].answer), [0, 1]);
+});
+
+test('export result transfer restores current answers and learner marks', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+  const initial = { course: 'course', export: 'new-copy', lesson: '0001-one', questions: {}, steps: {}, position: { segment: 's-one' }, questionRevisions: { 'q-one': 'a'.repeat(64) }, questionOptions: { 'q-one': 3 }, stepRevisions: { 'st-one': 'b'.repeat(64) }, segments: ['s-one'] };
+  const state = exportedLessonState(initial, storage);
+  const file = { format: 'research-vault-attempts', version: 2, course: 'course', export: 'old-copy', attempts: [{ lesson: '0001-one', at: '2026-01-01T00:00:00.000Z', answers: { 'q-one': { revision: 'a'.repeat(64), state: 'answered', answer: 1 } }, skipped: [], checks: null, resume: { position: { segment: 's-one' }, steps: { 'st-one': { revision: 'b'.repeat(64), completed: true, by: 'check' } } } }] };
+  assert.equal(state.importResults(JSON.stringify(file)), true);
+  assert.equal(state.value.questions['q-one'].answer, 1);
+  assert.deepEqual(state.value.steps['st-one'], { revision: 'b'.repeat(64), completed: true, by: 'learner' });
+});
+
+test('export result transfer refuses stale questions without storage writes', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+  const initial = { course: 'course', export: 'new-copy', lesson: '0001-one', questions: {}, steps: {}, position: { segment: 's-one' }, questionRevisions: { 'q-one': 'a'.repeat(64) }, questionOptions: { 'q-one': 3 }, stepRevisions: { 'st-one': 'b'.repeat(64) }, segments: ['s-one'] };
+  const state = exportedLessonState(initial, storage);
+  const file = { format: 'research-vault-attempts', version: 2, course: 'course', export: 'old-copy', attempts: [{ lesson: '0001-one', at: '2026-01-01T00:00:00.000Z', answers: { 'q-one': { revision: 'a'.repeat(64), state: 'answered', answer: 1 } }, skipped: [], checks: null, resume: { position: { segment: 's-one' }, steps: { 'st-one': { revision: 'b'.repeat(64), completed: true, by: 'check' } } } }] };
+  const before = [...memory];
+  file.attempts[0].answers['q-one'].revision = '0'.repeat(64);
+  assert.equal(state.importResults(JSON.stringify(file)), false);
+  assert.deepEqual([...memory], before);
+});
+
+test('export state survives a browser that denies access to the storage object itself', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw Error('unavailable'); } });
+  try {
+    const state = exportedLessonState({ course: 'course', export: 'copy', lesson: '0001-one', questions: {}, steps: {}, position: {}, questionRevisions: { 'q-one': 'a'.repeat(64) } });
+    state.change('questions', 'q-one', { state: 'answered', answer: 1 });
+    assert.equal(state.status, 'Not saved in this browser.');
+    assert.equal(JSON.parse(state.download()).attempts[0].answers['q-one'].answer, 1);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
+  }
+});
+
+test('export download retains unsaved active answers after a finalized attempt', async () => {
+  const { exportedLessonState } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const state = exportedLessonState({ course: 'course', export: 'copy', lesson: '0001-one', questions: {}, steps: {}, position: {}, questionRevisions: { 'q-one': 'a'.repeat(64) } }, { getItem() { return null; }, setItem() { throw Error('unavailable'); } });
+  state.change('questions', 'q-one', { state: 'answered', answer: 0 }); state.finalize();
+  state.change('questions', 'q-one', { state: 'answered', answer: 1 });
+  assert.equal(state.status, 'Not saved in this browser.');
+  assert.deepEqual(JSON.parse(state.download()).attempts.map(attempt => attempt.answers['q-one'].answer), [0, 1]);
+});

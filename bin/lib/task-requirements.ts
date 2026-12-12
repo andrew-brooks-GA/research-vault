@@ -1,3 +1,5 @@
+import { sha256Hex } from './hash.ts';
+import { assertInsideWorkspaceFolder } from './containment.ts';
 // Reads and validates a checked task's requirements file.
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -93,4 +95,16 @@ function validateRequirements(ws: string, doc: Record<string, unknown>, list: un
   if (problems.length) return failedRequirements(problems, usable);
   if (!list.every(requirementShape)) throw new Error('readRequirements: expected validated requirements');
   return { ...(doc.checkerVersion === CHECKER_VERSION ? { checkerVersion: doc.checkerVersion } : {}), timeout: timeoutOk ? timeout : CHECK_TIMEOUT_DEFAULT_S, requirements: list, problems };
+}
+
+// Shared revision for standalone check results; independent of paths and timestamps.
+export function checkRevision(ws: string, number: string): string {
+  if (!/^\d{4}$/.test(number)) throw new Error('invalid task identity');
+  const evidence = join(ws, 'evidence');
+  const files = ['requirements.json', 'check.sh'].map(name => {
+    const file = join(evidence, number, name);
+    assertInsideWorkspaceFolder(ws, evidence, file, { regular: true });
+    return readFileSync(file, 'utf8');
+  });
+  return sha256Hex(JSON.stringify(['check-v2', ...files]));
 }

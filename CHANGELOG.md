@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix P3b test compatibility: exercise unsupported results with version 3 and give the isolated format 2 task draft its pinned export dependencies; preserve shared format 1 fixtures.
+
+- Teach P3b: add declared standalone task dependencies, shared checker runtime, portable task/project wrappers, UUID-scoped offline state and version 2 result transfer; retain published format 1 export bytes. Export requires an existing course UUID; new gate enforcement remains P8.
+
 - Fix P3a validation regressions: separate lab orchestration from shared lab primitives to keep imports acyclic, synchronize check usage couplings, isolate CLI output assertions, and supply diagnostic evidence and compatibility warnings in teach fixtures.
 
 - Teach P3a: protocol 2 checker and lab verification results separate diagnosis from optional hints, reject malformed results before recording, and require current hashed failure captures in lint. Published format 1 checkers and labs retain their execution path. Machine check output supports verify wrappers; standalone export remains P3b.

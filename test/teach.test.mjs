@@ -278,6 +278,16 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
   writeFileSync(join(evidence, 'checker-failures.json'), JSON.stringify({
     checkerSha256: createHash('sha256').update(readFileSync(checker)).digest('hex'), runs,
   }));
+  // Format 2 tasks declare the files needed by a standalone copy, pinned after checker edits.
+  writeFileSync(join(evidence, 'export.json'), JSON.stringify({
+    version: 1,
+    files: ['check.sh', 'setup.sh', 'requirements.json'].map(name => ({
+      path: `evidence/0007/${name}`,
+      sha256: createHash('sha256').update(readFileSync(join(evidence, name))).digest('hex'),
+      executable: name.endsWith('.sh'),
+    })),
+    runtimes: ['bash'],
+  }));
   // This clean draft uses format 2 while the published tool page keeps its legacy rubric.
   const question = (id, role, correct) => ({ id, role, tests: 't-model', q: 'What does fx do?',
     options: ['Multiply by six', 'Subtract by six', 'Divide by six'], correct,

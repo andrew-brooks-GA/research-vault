@@ -37,7 +37,7 @@ Every rule applies to you. **R** follows from how the plugin's runner, terminal 
     In the plan and `down`'s last lines, name everything the tool keeps elsewhere, including folders and caches.
     Leave files the learner uses for other work, such as `~/.kube/config`, alone.
 14. **A.** Except for the checked-task verify wrapper described in LESSON-FORMAT.md, keep scripts free of calls to the plugin and name the needed tools in the lab's `cost` line and a `checks` entry.
-    Carry what the script needs inside it, or put data files under `lessons/files/`. The export leaves out `.html` and `.htm` files there and copies the rest without the executable bit.
+    For format 1, carry what the script needs inside it, or put data files under `lessons/files/`. The export leaves out `.html` and `.htm` files there and copies the rest without the executable bit.
 15. **R.** The plugin does not check what a script does. Lint checks the lab manifest and script pins.
     Own scripts are trusted, and an exported lesson tells the reader to read each script before running it.
 16. **R.** Write `verify` and checks for the same runner as `up` and `down` and follow [Labs](LESSON-FORMAT.md#labs) and the [skill's author instructions](SKILL.md#3-knowledge-comes-from-the-vault-or-the-probe-never-memory).
@@ -46,3 +46,10 @@ Every rule applies to you. **R** follows from how the plugin's runner, terminal 
     The learner runs it from inside the course folder with the tool's own arguments, like `./check`, so rules 1 and 2 do not apply to it and it is not in `labs/labs.json`.
     Have it send only the folders the command line names, refuse a path outside the workspace, say how to start the lab and exit nonzero when the lab is down,
     touch only this lab's container (rule 10), and pass the tool's output and exit code through.
+
+
+## Standalone format 2 tasks
+
+Checked tasks and checked projects use the per-task `evidence/NNNN/export.json` schema in [LESSON-FORMAT.md](LESSON-FORMAT.md#format-2-standalone-export). Declare check, setup, root executable tool stand-ins, and every transitive file dependency with its SHA-256 and owner executable bit. Include solution files only when a shipped script needs them. Do not declare probe logs or learner state. Lint reports `TASK_EXPORT_INVALID`; it checks declarations without executing a script. Dynamic dependency completeness needs source review and a run from a copy without the plugin.
+
+The portable wrappers resolve their own folder and reuse the plugin's checker parser, reporter, attempt grading and process-group limits. Protocol 2 failures always show diagnosis; the hint policy only controls hints. Standalone results go to the copy's `attempts/` as version 2 results files. Copied lab verify wrappers can use `./check --machine N`, which returns protocol 2 lines without recording an attempt. Scripts still run with the receiver's permissions, and their external tools must be installed. No static page can observe the shell automatically.

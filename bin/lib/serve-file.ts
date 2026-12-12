@@ -1,10 +1,12 @@
+import { decodeHtmlEntities } from './extract.ts';
 // Static workspace files and the navigation, citations and lab steps rendered on their pages.
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
+import { readTaskExport } from './task-export.ts';
 import { escapeHtml } from './escape.ts';
 import { HTTP } from './http-status.ts';
-import { isFormat2, extractCites, lessonNumberOf, lessonPage, lessonShape, loadsQuizScript, parseBlocks } from './lesson-format.ts';
+import { attrOf, commandElements, lessonElements, isFormat2, extractCites, lessonNumberOf, lessonPage, lessonShape, loadsQuizScript, parseBlocks } from './lesson-format.ts';
 import { lessonLab, manifestLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
@@ -122,10 +124,15 @@ function labCopyHtml(lab: Labs[string], task: boolean, format2 = false): string 
     (!task && lab.verify ? command('Check your work', lab.verify) : '') + command('Stop', lab.down);
 }
 
-function withTaskCheck(html: string, lessonNumber: string): string {
-  const guidance = isFormat2(html) ? '<p>These commands work only in the original course folder with the plugin. This copy has no automatic check. Compare your result with the hints and solution here.</p><ol>' +
-    copyCommand('copy-task-reset', 'Reset the original task.', `./reset ${Number(lessonNumber)}`, 'The task folder is reset to its starting state.') +
-    copyCommand('copy-task-check', 'Check the original task.', `./check ${Number(lessonNumber)}`, 'The checker prints ok for each result that holds, or FAIL for a result that does not.') + '</ol>' : `<p>This copy has no automatic check. <code>./check ${Number(lessonNumber)}</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.</p>`;
+function withTaskCheck(html: string, lessonNumber: string, tools: string[] = []): string {
+  const guidance = isFormat2(html) ? '<p>Read the scripts before running them from the folder that holds index.html. This copy includes its checker runtime. Shell checks save results in attempts; the page does not observe shell runs automatically.</p><ol>' +
+    copyCommand('copy-task-reset', 'Reset this task.', `./reset ${Number(lessonNumber)}`, 'The task folder is reset to its starting state.') +
+    copyCommand('copy-task-check', 'Check this task.', `./check ${Number(lessonNumber)}`, 'The checker prints ok for each result that holds, or FAIL with a diagnosis for a result that does not.') +
+    tools.map((tool, i) => {
+      const command = commandElements(html).find(element => element.text === `./${tool}` || element.text.startsWith(`./${tool} `));
+      const result = command && lessonElements(html, 'data-expect').find(element => attrOf(element.attrs, 'data-expect') === command.id);
+      return copyCommand(`copy-tool-${i + 1}`, `Use the ${tool} stand-in.`, command?.text ?? `./${tool} ____`, result ? decodeHtmlEntities(result.html.replace(/<[^>]*>/g, '')) : '', command?.incomplete ?? true);
+    }).join('') + '</ol>' : `<p>This copy has no automatic check. <code>./check ${Number(lessonNumber)}</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.</p>`;
   const task = parseBlocks(html).get('task');
   if (!task) return html.replace(/<\/body\s*>|$/i, (end) => guidance + end);
   const end = task.start + task.html.length;
@@ -139,11 +146,11 @@ export const LAB_OPEN_LINE: string = '<p class="lab-open">To run this lab from t
 // widget's buttons need. A copy uses the manifest already read by export and shows commands for the reader.
 function withLessonSteps(ws: string, page: string, html: string, mode: LabMode | undefined): string {
   const copy = typeof mode === 'object' && mode.mode === 'copy' ? mode : undefined;
-  const task = copy && lessonShape(html) === 'task' ? lessonPage(page) : null;
+  const task = copy && (lessonShape(html) === 'task' || (isFormat2(html) && lessonShape(html) === 'project' && lstatSync(join(ws, 'evidence', lessonNumberOf(page.split('/').at(-1) ?? ''), 'check.sh'), { throwIfNoEntry: false }))) ? lessonPage(page) : null;
   if (copy && task) {
     const lessonNumber = lessonNumberOf(task.id);
     copy.onTask(lessonNumber);
-    html = withTaskCheck(html, lessonNumber);
+    html = withTaskCheck(html, lessonNumber, isFormat2(html) ? readTaskExport(ws, lessonNumber).tools : []);
   }
   const lessonBlock = lessonLab(html);
   if (!lessonBlock) return html;

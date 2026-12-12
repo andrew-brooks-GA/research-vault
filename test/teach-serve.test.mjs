@@ -577,8 +577,9 @@ test('teach attempt import writes what POST /attempt writes at the same clock, s
     [resultsFile('learn-ws', [{ ...two, at: '2999-01-01T00:00:00.000Z' }]), 'attempt 1: at "2999-01-01T00:00:00.000Z" is later than this machine\'s clock\n'],
     [JSON.stringify({ format: 'research-vault-attempts', version: 1, workspace: 'learn-ws', attempts: [{ ...atSecond(two, 8), x: 1 }], note: '' }),
       'file: keys must be exactly format, version, workspace, attempts\nattempt 1: keys must be exactly lesson, answers, at, total, wrong\n'],
-    [JSON.stringify({ format: 'research-vault-attempts', version: 2, workspace: 'learn-ws', attempts: [] }),
-      'file: version 2 is not 1\nfile: attempts is not a non-empty array\n'],
+    // Version 2 is supported now; keep this case on an unsupported version.
+    [JSON.stringify({ format: 'research-vault-attempts', version: 3, workspace: 'learn-ws', attempts: [] }),
+      'file: version 3 is not 1\nfile: attempts is not a non-empty array\n'],
     [resultsFile('learn-ws', [{ ...atSecond(two, 9), lesson: '0009-gone' }, { ...atSecond(two, 9), lesson: '<b>', at: 'yesterday' }]),
       'attempt 1: no lesson "0009-gone"\nattempt 2: lesson "<b>" is not a lesson id\nattempt 2: at "yesterday" is not a toISOString time\n'],
     ['{"format": ', 'file: not JSON\n'],

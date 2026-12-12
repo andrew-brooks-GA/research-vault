@@ -1,5 +1,9 @@
 // research-teach export: build and write a static copy of the workspace.
 
+import { randomUUID } from 'node:crypto';
+import { readTaskExport } from './task-export.ts';
+import { teachAssetIssues } from './teach-assets.ts';
+import { sha256Hex } from './hash.ts';
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,12 +24,14 @@ import { readBrand, withBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp } from './escape.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
-import { isReadingCourse, workspaceKey } from './teach.ts';
+import { exportLessonState, isReadingCourse, missionPrefs, workspaceKey } from './teach.ts';
 import { WORKSPACE_TEXT_MAX, readLessonIndex, linkable, FENCE_RE, readmeText, withDividers, dividerHtml, indexHtml } from './teach-pages.ts';
 import type { Brand, DividedIndex, Labs, LessonIndex } from './teach-pages.ts';
 
 // Positions in the imported README_SECTIONS tuple.
 const README_HOW_TO_TAKE_INDEX = 2;
+const EXPORT_VERSION = 2;
+const JSON_INDENT = 2;
 const EXECUTABLE_MODE = 0o755;
 
 type ExportPageOptions = { key: string; index: DividedIndex; brand?: Brand | undefined; year?: number | undefined };
@@ -64,6 +70,7 @@ export function exportPage(html: string, path: string, { key, index, brand = nul
   out = out.replace(/<body\b([^>]*)>/i, (_: string, attrs: string) =>
     `<body data-export="${escapeHtml(key)}"${id && !/\sdata-lesson\s*=/i.test(attrs) ? ` data-lesson="${id}"` : ''}${attrs}>`);
   if (path !== 'sources.html') out = out.replace(loose(FOLLOWUP), EXPORT_TEXT.followup).replace(loose(CONNECT_LEAD), EXPORT_TEXT.connect);
+  if (isFormat2(html)) out = out.replaceAll('/assets/reading.html', '/assets/teach-2/reading-copy.html');
   const up = '../'.repeat(path.split('/').length - 1);
   return out.replace(/(\s(?:href|src)\s*=\s*)(?:"\/(?!\/)([^"]*)"|'\/(?!\/)([^']*)')/gi, (_m: string, attr: string, dq: string | undefined, sq: string | undefined) => {
     const quote = dq === undefined ? "'" : '"';
@@ -250,9 +257,19 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const replayPages = new Map<string, string>();
   const selectedLabs = new Set<Labs[string]>();
   const taskSetups = new Set<string>();
+  const standalone = new Map<string, ReturnType<typeof readTaskExport>>();
+  const taskLessons: Record<string, { lesson: string; hints: boolean }> = {};
+  const taskExportLines: string[] = [];
+  let format2 = false;
+  let identity: { course: string; exportId: string } | undefined;
   const pinRefusals: string[] = [];
   let invalidManifest = false;
   for (const pagePath of pages) {
+    let authored: string;
+    try { authored = readFileSync(join(ws, pagePath), 'utf8'); }
+    catch { refused.push(pagePath); continue; }
+    const modern = isFormat2(authored);
+    format2 ||= modern;
     const { body } = serveFile(ws, urlOf(pagePath), {
       titles, sourceHref,
       lab: {
@@ -263,7 +280,13 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
           else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe("lesson does not store the lab's current pin")}; run teach lint`);
           else selectedLabs.add(lab);
         },
-        onTask: (lessonNumber) => { taskSetups.add(`evidence/${lessonNumber}/setup.sh`); },
+        onTask: (lessonNumber) => {
+          if (!modern) { taskSetups.add(`evidence/${lessonNumber}/setup.sh`); return; }
+          const task = readTaskExport(ws, lessonNumber);
+          standalone.set(lessonNumber, task);
+          taskLessons[lessonNumber] = { lesson: pagePath.slice('lessons/'.length, -'.html'.length), hints: missionPrefs(ws).hints === 'always' };
+          taskExportLines.push(...task.problems.map(problem => `task-export evidence/${lessonNumber}/export.json: ${problem}`));
+        },
       },
     });
     if (body === undefined) { refused.push(pagePath); continue; }
@@ -274,7 +297,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     });
     files.set(pagePath, exportPage(inlined, pagePath, ctx));
   }
-  if (readme !== null) readme = exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
+  if (readme !== null) readme = exportReadme(readme, format2 ? `${LESSON_ORDER} On format 2 lessons, use Finalize attempt and Download answers to keep results. Import results for this lesson restores compatible answers and position marks. The Progress page holds format 1 results.` : isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
   files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
   // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
   for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
@@ -301,6 +324,40 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     return [pagePath, body];
   });
   const executable = new Set<string>();
+  if (format2) {
+    taskExportLines.push(...teachAssetIssues(ws).map(issue => `${issue.code}: ${issue.message}`));
+    for (const task of standalone.values()) {
+      for (const [path, bytes] of task.files) files.set(path, bytes);
+      for (const path of task.executable) executable.add(path);
+    }
+    for (const name of STANDALONE_RUNTIME) files.set(`runtime/${name}`, readFileSync(new URL(`./${name}`, import.meta.url)));
+    files.set('runtime/package.json', '{"type":"module"}\n');
+    files.set('runtime/main.mjs', "import { standaloneTask } from './task-standalone.ts';\nimport { fileURLToPath } from 'node:url';\nprocess.exitCode = await standaloneTask(fileURLToPath(new URL('../', import.meta.url)), process.argv.slice(2), { out: line => process.stdout.write(line + '\\n') });\n");
+    for (const action of ['check', 'reset']) {
+      files.set(action, `#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 2\nexec node runtime/main.mjs ${action} "$@"\n`);
+      executable.add(action);
+    }
+    const widget = files.get('assets/teach-2/quiz.js');
+    if (widget) files.set('assets/teach-2/quiz-classic.js', widget.toString().replace(/^export /gm, ''));
+    const exportId = randomUUID();
+    let course = '';
+    for (const name of ['quiz.js', 'lesson.css', 'reading.html', 'bundle.json']) {
+      try { files.set(`assets/teach-2/${name}`, readFileSync(join(ws, 'assets/teach-2', name), 'utf8')); }
+      catch { taskExportLines.push('task-export: bundle could not be read'); }
+    }
+    const guide = files.get('assets/teach-2/reading.html');
+    if (guide) files.set('assets/teach-2/reading-copy.html', exportPage(withNav(guide.toString()), 'assets/teach-2/reading-copy.html', ctx));
+    for (const [path, bytes] of files) if (typeof bytes === 'string' && path.endsWith('.html') && isFormat2(bytes)) {
+      let initial;
+      try { initial = exportLessonState(ws, path.slice('lessons/'.length, -'.html'.length), exportId); }
+      catch { taskExportLines.push('task-export: course identity or lesson state definition unavailable; open the lesson once before exporting'); continue; }
+      course = initial.course;
+      const stateJson = JSON.stringify(initial).replaceAll('<', '\\u003c');
+      const embedded = bytes.replace(/<\/body>/i, `<script type="application/json" data-export-state>${stateJson}</script></body>`);
+      files.set(path, embedded.replace(/teach-2\/quiz\.js/g, 'teach-2/quiz-classic.js').replace('<body ', `<body data-course="${course}" data-export-id="${exportId}" `));
+    }
+    identity = { course, exportId };
+  }
   const scriptRefusals = new Map<string, string>();
   const scripts: { script: string; sha256?: string }[] = [...selectedLabs].flatMap(labScripts);
   const pinnedPaths = new Set(scripts.map(({ script }) => script));
@@ -317,6 +374,10 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
   files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
+  if (identity) files.set('export.json', JSON.stringify({ version: EXPORT_VERSION, course: identity.course, export: identity.exportId, tasks: taskLessons,
+    derived: Object.fromEntries([...files].filter(([path]) => path.endsWith('.html') ||
+      ['assets/quiz.js', 'assets/teach-2/quiz-classic.js', 'check', 'reset', 'runtime/main.mjs', 'runtime/package.json'].includes(path))
+      .map(([path, bytes]) => [path, sha256Hex(bytes)])) }, null, JSON_INDENT) + '\n');
   const examples = courseSecretExamples(pages.flatMap((path) => {
     const page = replayPages.get(path) ?? files.get(path);
     return typeof page === 'string' ? [page] : [];
@@ -360,10 +421,10 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
   const commandLines = [...files].flatMap(([file, body]) => typeof body === 'string' && file.endsWith('.html') && isFormat2(body)
     ? commandFindings(body).map(finding => `${finding.code} ${nameOf(file)}: ${finding.message}`) : []);
-  const lines = [...commandLines, ...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
+  const lines = [...taskExportLines, ...commandLines, ...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have ${misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
-  if (commandLines.length || error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+  if (taskExportLines.length || commandLines.length || error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
@@ -397,3 +458,5 @@ export function writeExport(dir: string, files: Iterable<readonly [string, Serve
     throw caught;
   }
 }
+
+const STANDALONE_RUNTIME = ['containment.ts', 'escape.ts', 'extract.ts', 'files.ts', 'hash.ts', 'http-status.ts', 'labs.ts', 'lesson-format.ts', 'secrets.ts', 'task-requirements.ts', 'task-runtime.ts', 'task-standalone.ts', 'time.ts', 'units.ts', 'unknowns.ts'];

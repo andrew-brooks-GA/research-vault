@@ -2655,3 +2655,11 @@ test('whole-page commandTools reads every format 2 block occurrence without trea
 test('format 2 reference pages also require canonical command markup', t => {
   assert.ok(commandLint(t, '<pre>fxctl run 2</pre>', 'reference').some(f => f.code === 'LESSON_COMMAND_MARKUP'));
 });
+
+test('format 2 checked task lint requires its export dependency manifest without executing scripts', t => {
+  const dir = taskShapeFixture(t, html => html.replace('<body ', '<body data-lesson-format="2" '));
+  const before = readFileSync(join(dir, 'evidence/0007/check.sh'));
+  const findings = lintLesson(join(dir, TASK_SHAPE_LESSON), ctxFor(dir));
+  assert.ok(findings.some(finding => finding.code === 'TASK_EXPORT_INVALID' && !finding.warning));
+  assert.deepEqual(readFileSync(join(dir, 'evidence/0007/check.sh')), before);
+});

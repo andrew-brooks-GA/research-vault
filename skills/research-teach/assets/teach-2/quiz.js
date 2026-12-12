@@ -65,11 +65,85 @@ export function answerMark(chosen, correct) {
 }
 
 // Spec 48 D4: the results file of an exported copy, the one shape `teach attempt import` accepts.
-export function resultsFile(key, attempts) {
-  return JSON.stringify({
-    format: 'research-vault-attempts', version: 1, workspace: key,
-    attempts: attempts.map(({ lesson, answers, at, total, wrong }) => ({ lesson, answers, at, total, wrong })),
-  }, null, 2) + '\n';
+export function resultsFile(identity, attempts) {
+  return JSON.stringify({ format: 'research-vault-attempts', version: 2,
+    course: identity.course, export: identity.export, attempts }, null, 2) + '\n';
+}
+
+export function exportedLessonState(initial, storage) {
+  const key = `research-vault-state:${initial.course}:${initial.export}:${initial.lesson}`;
+  let restored = initial, failed = false;
+  try { storage ??= globalThis.localStorage; } catch { failed = true; }
+  try {
+    const prior = JSON.parse(storage.getItem(key) ?? 'null');
+    if (prior && prior.course === initial.course && prior.export === initial.export && prior.lesson === initial.lesson) {
+      restored = { ...initial, attempts: prior.attempts ?? [], questions: {}, steps: {}, position: prior.position ?? initial.position };
+      for (const [id, entry] of Object.entries(prior.questions ?? {})) if (entry.revision === initial.questionRevisions[id]) restored.questions[id] = entry;
+      for (const [id, entry] of Object.entries(prior.steps ?? {})) if (entry.revision === initial.stepRevisions?.[id]) restored.steps[id] = entry;
+    }
+  } catch { failed = true; }
+  const state = createLessonState(restored, (_operation, value) => {
+    try { if (failed) throw Error('unavailable'); storage.setItem(key, JSON.stringify(value)); state.status = 'Saved in this browser.'; }
+    catch { failed = true; state.status = 'Not saved in this browser.'; }
+    state.notify();
+  });
+  if (failed) state.status = 'Not saved in this browser.';
+  const attempt = () => ({ lesson: initial.lesson, at: new Date().toISOString(), answers: structuredClone(state.value.questions),
+    skipped: Object.entries(state.value.questions).filter(([, entry]) => entry.state === 'skipped').map(([id]) => id), checks: null,
+    resume: { position: structuredClone(state.value.position), steps: structuredClone(state.value.steps) } });
+  state.finalize = () => {
+    state.value.attempts ??= [];
+    state.value.attempts.push(attempt());
+    try { if (failed) throw Error('unavailable'); storage.setItem(key, JSON.stringify(state.value)); state.status = 'Saved in this browser.'; }
+    catch { failed = true; state.status = 'Not saved in this browser.'; }
+    state.notify();
+  };
+  state.download = () => {
+    const history = state.value.attempts ?? [], current = attempt(), last = history.at(-1);
+    const changed = !last || JSON.stringify([last.answers, last.resume]) !== JSON.stringify([current.answers, current.resume]);
+    return resultsFile(initial, changed ? [...history, current] : history);
+  };
+  state.importResults = text => {
+    try {
+      const file = JSON.parse(text);
+      if (file.format !== 'research-vault-attempts' || file.version !== 2 || file.course !== initial.course || typeof file.export !== 'string' || !Array.isArray(file.attempts) || !file.attempts.length) return false;
+      const accepted = [];
+      for (const row of file.attempts) {
+        if (row.lesson !== initial.lesson || !row.answers || typeof row.answers !== 'object' || Array.isArray(row.answers) || !Array.isArray(row.skipped) || typeof row.at !== 'string' || !Number.isFinite(Date.parse(row.at))) return false;
+        for (const [id, answer] of Object.entries(row.answers)) {
+          if (!Object.hasOwn(initial.questionRevisions, id) || answer.revision !== initial.questionRevisions[id] ||
+              (answer.state !== 'skipped' && !(answer.state === 'answered' && Number.isInteger(answer.answer) && answer.answer >= 0 && answer.answer < initial.questionOptions[id]))) return false;
+        }
+        const skipped = Object.entries(row.answers).filter(([, answer]) => answer.state === 'skipped').map(([id]) => id).sort();
+        if (JSON.stringify(skipped) !== JSON.stringify([...row.skipped].sort())) return false;
+        let checks = null;
+        if (row.checks !== null) {
+          if (!row.checks || row.checks.revision !== initial.checkRevision || !initial.checkIds ||
+              !['passed', 'failed', 'unreached'].every(key => Array.isArray(row.checks[key]))) return false;
+          const ids = [...row.checks.passed, ...row.checks.failed, ...row.checks.unreached];
+          if (new Set(ids).size !== ids.length || JSON.stringify(ids.sort()) !== JSON.stringify([...initial.checkIds].sort())) return false;
+          checks = { revision: row.checks.revision, passed: row.checks.passed, failed: row.checks.failed, unreached: row.checks.unreached };
+        }
+        const steps = {};
+        for (const [id, step] of Object.entries(row.resume?.steps ?? {})) {
+          if (step.revision !== initial.stepRevisions[id] || typeof step.completed !== 'boolean') return false;
+          steps[id] = { revision: step.revision, completed: step.completed, by: 'learner' };
+        }
+        const position = row.resume?.position ?? initial.position;
+        if (!initial.segments?.includes(position.segment)) return false;
+        accepted.push({ lesson: row.lesson, at: row.at, answers: row.answers, skipped, checks, resume: { position: { segment: position.segment }, steps } });
+      }
+      const latest = accepted.at(-1);
+      state.value.questions = structuredClone(latest.answers);
+      state.value.steps = structuredClone(latest.resume.steps);
+      state.value.position = structuredClone(latest.resume.position);
+      state.value.attempts = [...(state.value.attempts ?? []), ...accepted];
+      try { if (failed) throw Error('unavailable'); storage.setItem(key, JSON.stringify(state.value)); state.status = 'Saved in this browser.'; }
+      catch { failed = true; state.status = 'Not saved in this browser.'; }
+      state.notify(); return true;
+    } catch { return false; }
+  };
+  return state;
 }
 
 // Export mode: <body data-export="<key>">, set only on a page `teach export` writes; undefined when served.
@@ -334,6 +408,7 @@ export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, st
     const answers = structuredClone(state.value.questions), conflicts = state.conflicts;
     await state.settled();
     if (state.conflicts !== conflicts || !state.loaded) { submitted = false; state.notify(); return; }
+    if (exportKey() !== undefined) { state.finalize?.(); saved.textContent = state.status || 'Use Download answers to keep this attempt.'; submitted = false; finish.disabled = false; return; }
     const reply = await submit({ lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson), answers });
     saved.textContent = reply ? `${state.status === 'Not saved' ? 'Not saved. ' : ''}Attempt recorded.` : 'Not saved';
     submitted = false; finish.disabled = false;
@@ -355,6 +430,17 @@ export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, st
   });
   state.subscribe(() => { saved.textContent = state.status; finish.disabled = !enabled || !state.loaded || submitted; retry.disabled = finish.disabled; });
   parts.at(-1)?.container.append(result, saved, finish, retry, download);
+  if (state.importResults) {
+    const label = el('label', null, 'Import results for this lesson');
+    const input = el('input'); input.type = 'file'; input.accept = '.json,application/json';
+    input.addEventListener('change', async () => {
+      try {
+        const file = input.files?.[0];
+        if (!file || file.size > 1048576 || !state.importResults(await file.text())) saved.textContent = 'Results do not match this lesson.';
+      } catch { saved.textContent = 'Results could not be read.'; }
+    });
+    label.append(input); parts.at(-1)?.container.append(label);
+  }
   for (const disclosure of document.querySelectorAll('details[data-hint], details[data-solution], details[data-answer]')) {
     const label = disclosure.dataset.hint !== undefined ? 'Hint' : disclosure.dataset.solution !== undefined ? 'Solution' : 'Model answer';
     const activity = disclosure.dataset.hint || disclosure.dataset.for ||
@@ -657,7 +743,9 @@ export function initializeLesson() {
   const parts = [...document.querySelectorAll('script[data-quiz]')].map((script) => ({
     container: script.closest('[data-block]'), items: JSON.parse(script.textContent).items,
   }));
-  const state = enabled && served() ? workspaceLessonState(lessonIdFrom(location.pathname, document.body.dataset.lesson)) : createLessonState();
+  const definition = document.querySelector('script[data-export-state]');
+  const state = enabled && served() ? workspaceLessonState(lessonIdFrom(location.pathname, document.body.dataset.lesson)) :
+    enabled && definition ? exportedLessonState(JSON.parse(definition.textContent)) : createLessonState();
   renderQuiz(mergeQuizzes(parts), { state, enabled });
   let disclosures;
   globalThis.addEventListener('beforeprint', () => {

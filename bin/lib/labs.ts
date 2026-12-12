@@ -1,5 +1,5 @@
 // Spec 49: the lab manifest `labs/labs.json`, its reader and the pins (D1, D2), and the runner (D4 to D7). Here
-// `launch` is the one function that calls spawn. task.mjs also imports node:child_process: it starts a checked
+// `launch` is the one function that calls spawn. task-runtime.ts also imports node:child_process: it starts a checked
 // task's checker for `teach check` (issue 79 D4), and stops its group with stopGroup.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -87,11 +87,18 @@ export function scriptProblem(ws: string, name: unknown) {
 }
 
 // Null for an unreadable or disallowed path. Lint can report both a changed pin and a missing shebang.
-export function readLabScript(ws: string, path: string, pin?: string) {
+export function readLabScript(ws: string, path: string, pin?: string, { declaredExport = false }: { declaredExport?: boolean } = {}) {
   let bytes: Buffer;
   let ownerExecutable: boolean;
   try {
-    if (scriptProblem(ws, path)) return null;
+    if (declaredExport) {
+      if (!PATH_RE.test(path) || path.split('/').some(segment => !segment || segment.startsWith('.'))) return null;
+      const parts = path.split('/');
+      for (let i = 0; i < parts.length; i++) {
+        const stat = lstatSync(join(ws, ...parts.slice(0, i + 1)));
+        if (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) return null;
+      }
+    } else if (scriptProblem(ws, path)) return null;
     const fd = openSync(join(ws, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const st = fstatSync(fd);
