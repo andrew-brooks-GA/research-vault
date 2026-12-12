@@ -392,6 +392,18 @@ test('the orchestrate script marks a page that may be a second address of an ear
   ]) assert.ok(skill.includes(s), s);
 });
 
+test('the teach interview skips what an answer made redundant and keeps a question whole (issue 158, first run)', () => {
+  const s2 = read('skills/research-teach/SKILL.md').split('## 2.')[1].split('## 3.')[0];
+  for (const gone of ['or run commands in a terminal, before', 'Give bare numbers as examples', 'Read the Floor, the goal and the first four lines back']) {
+    assert.ok(!s2.includes(gone), `section 2 of the teach skill still holds: ${gone}`);
+  }
+  for (const x of [
+    'When the answer is the subject for its own sake, do not ask it', 'Put everything a question depends on inside the question itself',
+    '`30 minutes`', 'Do not restate the goal or the Floor', 'ask nothing here: say that the course starts at the first line',
+    'offer no sentences to pick', 'is a setup fact',
+  ]) assert.ok(s2.includes(x), `section 2 of the teach skill lacks: ${x}`);
+});
+
 test('teach profile formats share their markers and interview references', () => {
   const skill = read('skills/research-teach/SKILL.md');
   const mission = read('skills/research-teach/MISSION-FORMAT.md');
