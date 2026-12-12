@@ -105,6 +105,12 @@ function assignTask(t, edit, { tool = '', environment = 'Task environment: a loc
   return dir;
 }
 
+test('a task that teaches its path line\'s tool may show a worked example before the task', (t) => {
+  const example = '<section data-block="example" aria-label="the output, read with me">\n<p>Run fx on 7 through fxctl:</p>\n<pre>$ fxctl run 7\n42\n</pre>\n<p>The one line of output is fx(7), from the experiment <a data-cite="2026-01-01-fx-experiment">[2]</a>.</p>\n</section>\n\n';
+  const dir = assignTask(t, (html) => html.replace('<body ', '<body data-teaches="fxctl" ').replace(TASK_BLOCK, (task) => example + task), { tool: 'tool: fxctl | ' });
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});
+
 test('a task may teach the tool assigned by its path line', (t) => {
   const dir = assignTask(t, (html) => html.replace('<body ', '<body data-teaches="fxctl" '), { tool: 'tool: fxctl | ' });
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);

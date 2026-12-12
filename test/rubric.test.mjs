@@ -33,11 +33,11 @@ const mission = `# Mission
 - Keep it short.
 `;
 
-function workspace(t, { answer = mission, path = 'tool: awk' } = {}) {
+function workspace(t, { answer = mission, path = 'tool: awk', title = 'Find the total' } = {}) {
   const ws = mkdtempSync(join(tmpdir(), 'rv-rubric-'));
   t.after(() => rmSync(ws, { recursive: true, force: true }));
   writeFileSync(join(ws, 'MISSION.md'), answer);
-  writeFileSync(join(ws, 'PATH.md'), `4. Find the total | ${path} | lesson: ${ID}\n`);
+  writeFileSync(join(ws, 'PATH.md'), `4. ${title} | ${path} | lesson: ${ID}\n`);
   const evidence = join(ws, 'evidence', '0004');
   mkdirSync(evidence, { recursive: true });
   for (const name of ['setup.sh', 'check.sh', 'solution.sh']) writeFileSync(join(evidence, name), '# Task fixture\n');
@@ -49,10 +49,12 @@ function workspace(t, { answer = mission, path = 'tool: awk' } = {}) {
 }
 
 const rubric = (ws) => buildRubric(ws, readPath(ws, { answers: true })[0]);
+const EXAMPLE_FIRST = "The page shows a worked example before the task: the procedure's commands run on another object, with what they print. The task asks for a different result than the example reached, and the commands that reach the task's own result are not printed where the learner sees them before trying.";
+const TASK_FIRST = { id: 'task-first', absence: true, from: 'Depth: tasks first', by: 'reader', text: "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." };
 const expected = [
   { id: 'task-checked', absence: false, from: 'Depth: tasks first', by: 'code', shape: 'task', text: 'The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json. The lesson uses data-shape="task".' },
   { id: 'task-result', absence: false, from: 'Depth: tasks first', by: 'reader', text: 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
-  { id: 'task-first', absence: true, from: 'Depth: tasks first', by: 'reader', text: "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." },
+  { id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST },
   { id: 'hints', absence: false, from: 'Hints:  always', by: 'code', text: 'The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.' },
   { id: 'known-tools', absence: true, from: 'Bash, sed', by: 'reader', text: 'The page does not teach these tools: bash, sed. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output.' },
   { id: 'path-tool', absence: false, from: 'tool: awk', by: 'reader', text: 'awk is the tool the page teaches, and what the page asks the learner to do makes the learner use it.' },
@@ -83,6 +85,25 @@ test('the rubric quotes the terms field when the path has no tool', (t) => {
   assert.deepEqual(rubric(ws).filter(({ id }) => id.startsWith('path-')), [
     { id: 'path-terms', absence: false, from: 'Terms: total, subtotal', by: 'reader', text: 'The page teaches these terms: total, subtotal.' },
   ]);
+});
+
+// A path line carries only what is new to the learner, so tool: or terms: means the procedure is new: a worked example comes first.
+const orderLines = (ws) => rubric(ws).filter(({ id }) => id === 'example-first' || id === 'task-first');
+for (const [description, options, lines] of [
+  ['a tool', { path: 'tool: awk' }, [{ id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST }]],
+  ['terms', { path: 'terms: total, subtotal' }, [{ id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST }]],
+  ['neither a tool nor terms', { path: 'serves: 1' }, [TASK_FIRST]],
+  ['a tool on a Project line', { path: 'tool: awk', title: 'Project: find the total' }, [TASK_FIRST]],
+  ['terms on a Project line', { path: 'terms: total', title: 'Project: find the total' }, [TASK_FIRST]],
+]) {
+  test(`in a tasks course a path line with ${description} gets ${lines[0].id} and not the other`, (t) => {
+    assert.deepEqual(orderLines(workspace(t, options)), lines);
+  });
+}
+
+test('example-first stands where task-first stood, after task-result', (t) => {
+  assert.deepEqual(rubric(workspace(t, { path: 'serves: 1' })).slice(0, 3).map(({ id }) => id), ['task-checked', 'task-result', 'task-first']);
+  assert.deepEqual(rubric(workspace(t)).slice(0, 3).map(({ id }) => id), ['task-checked', 'task-result', 'example-first']);
 });
 
 test('default hints add no rubric requirement', (t) => {

@@ -18,6 +18,7 @@ const RUBRIC = {
   taskChecked: codeRule('The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json.'),
   taskResult: { absence: false, text: () => 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
   taskFirst: { absence: true, text: () => "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." },
+  exampleFirst: { absence: false, text: () => "The page shows a worked example before the task: the procedure's commands run on another object, with what they print. The task asks for a different result than the example reached, and the commands that reach the task's own result are not printed where the learner sees them before trying." },
   hints: codeRule('The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.'),
   knownTools: { absence: true, text: (tools: ReadonlySet<string>) => `The page does not teach these tools: ${[...tools].join(', ')}. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output.` },
   pathTool: { absence: false, text: (tool: string, reading: boolean) => reading ? `${tool} is the tool the page teaches.` : `${tool} is the tool the page teaches, and what the page asks the learner to do makes the learner use it.` },
@@ -56,7 +57,9 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
     result.push({ id: 'task-checked', from: answer, by: 'code', absence,
       ...(needsTaskShape ? { shape: 'task', text: `${text()} The lesson uses data-shape="task".` } : { text: text() }) });
     add('task-result', answer, RUBRIC.taskResult);
-    add('task-first', answer, RUBRIC.taskFirst);
+    // A path line carries only what the Floor does not hold (PATH-FORMAT.md), so a tool or terms mean the procedure is new to the learner.
+    if ((line.tool || line.terms.length) && !isProject(line)) add('example-first', answer, RUBRIC.exampleFirst);
+    else add('task-first', answer, RUBRIC.taskFirst);
   }
   const prefs = missionPrefs(ws);
   if (prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
