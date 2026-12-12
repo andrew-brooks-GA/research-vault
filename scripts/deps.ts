@@ -1443,7 +1443,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'test/teach.test.mjs', 'the usage line includes the depth command', 'depth <workspace> <lesson id or number>'],
   ...['docs/REFERENCE.md', 'skills/research-teach/LESSON-FORMAT.md', 'test/teach.test.mjs'].map<Coupling>(endpoint =>
     ['bin/commands/teach.ts', endpoint, 'teach next prints the items owed to a path line', 'owed: line ']),
-  ['agents/depth-reader.md', 'skills/research-teach/SKILL.md', 'section 5 dispatches the depth reader with the output of teach depth and acts on its verdict', 'VERDICT: INCOMPLETE'],
+  ...['VERDICT: COMPLETE', 'VERDICT: INCOMPLETE', 'safe later', 'needed here', 'cannot judge'].flatMap<Coupling>(literal => ['skills/research-teach/SKILL.md', 'skills/research-teach/LESSON-FORMAT.md', 'test/depth-reader.test.mjs'].map<Coupling>(endpoint =>
+    ['agents/depth-reader.md', endpoint, 'depth verdict and Deferred assessment words shared by the reader, repair instructions and source-scan guards', literal])),
+  ...['agents/depth-reader.md', 'docs/REFERENCE.md', 'test/inventory.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/inventory.ts', endpoint, 'an unresolved inventory source remains explicit in the depth prompt', 'source entry could not be resolved']),
   ['agents/depth-reader.md', 'skills/research-teach/LESSON-FORMAT.md', 'the four states the depth reader gives a here item', /Open, Weakened, Hidden or Missing|`Weakened`/],
   ['bin/lib/lesson.ts', 'agents/depth-reader.md', 'the depth reader counts as closed on purpose what the lint lets stay closed: a task\'s solution; and never the model answer of a connect prompt', /(?=[\s\S]*data-solution)[\s\S]*data-answer/],
   ['docs/CODEX.md', 'agents/depth-reader.md', 'the Codex guide says the depth reader has no Codex definition', /depth[- ]reader/],

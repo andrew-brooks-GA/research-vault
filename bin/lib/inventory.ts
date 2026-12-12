@@ -1,9 +1,10 @@
 // The Inventory part of a lesson plan (LESSON-FORMAT.md, Plan before probe): its lines, the items one plan
 // defers to a later path line, and what the depth reader is given. Reads plans and pages only inside the workspace.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { assertInsideWorkspaceFolder, isInsideWorkspaceFolder } from './containment.ts';
 import { DRAFTS_DIR, HTML_EXT, LESSONS_DIR, LESSON_ID_RE, LESSON_NUMBER_DIGITS, extractCites, isReviewLesson, lessonIdOf, lessonNumberOf, readPath } from './lesson-format.ts';
+import { readEntry, walkEntries } from './fsutil.ts';
 import { OUT_OF_SCOPE_HEADING } from './rubric.ts';
 import { listedPages, missionBullets } from './teach.ts';
 
@@ -96,9 +97,9 @@ export function deferrals(ws: string): Deferral[] {
 }
 
 // What `teach depth` prints for the depth reader: the page (a draft before a published page), its plan, the entries of
-// type note or synthesis the page cites, and the mission's Out of scope bullets. Throws when the lesson or its plan is
-// not a regular file in the workspace, and for a review lesson, which has no plan.
-export function depthPrompt(ws: string, selector: string, entries: readonly { id: string; type?: unknown }[]): { page: string; plan: string; entries: string[]; outOfScope: string[] } {
+// type note or synthesis the page cites, every inventory source entry, and the mission's Out of scope bullets.
+// Throws when the lesson or its plan is not a regular file in the workspace, and for a review lesson, which has no plan.
+export function depthPrompt(ws: string, selector: string, entries: readonly { id: string; type?: unknown }[], vault: string): { page: string; plan: string; entries: string[]; outOfScope: string[] } {
   let wanted = selector;
   if (!LESSON_ID_RE.test(selector)) {
     if (!/^\d+$/.test(selector) || selector.length > LESSON_NUMBER_DIGITS) throw new Error('expected a lesson id or number');
@@ -110,12 +111,28 @@ export function depthPrompt(ws: string, selector: string, entries: readonly { id
   if (pages.some(({ id }) => id !== found.id)) throw new Error(`more than one lesson ${wanted}; give the lesson id`);
   if (isReviewLesson(found.id)) throw new Error(`${found.id} is a review lesson: it has no plan and skips the depth reader`);
   const number = lessonNumberOf(found.id);
-  if (readPlan(ws, number) === null) throw new Error(`no evidence/${number}/PLAN.md`);
+  const plan = readPlan(ws, number);
+  if (plan === null) throw new Error(`no evidence/${number}/PLAN.md`);
   const page = join(ws, found.file);
   assertInsideWorkspaceFolder(ws, dirname(page), page, { regular: true });
   const cited = extractCites(readFileSync(page, 'utf8')).flatMap((id) => {
     const type = entries.find((entry) => entry.id === id)?.type;
-    return type === 'note' || type === 'synthesis' ? [`${id} [${type}]`] : [];
+    return type === 'note' || type === 'synthesis' ? [id] : [];
   });
-  return { page, plan: join(ws, 'evidence', number, 'PLAN.md'), entries: cited, outOfScope: Array.from(missionBullets(ws, OUT_OF_SCOPE_HEADING), ({ text }) => text) };
+  const ids = new Set([...cited, ...(parseInventory(plan)?.items ?? []).map((item) => item.note)]);
+  const files = walkEntries(vault);
+  const sources = Array.from(ids, (id) => {
+    const matching = files.filter((file) => basename(file, '.md') === id);
+    const [file] = matching;
+    if (matching.length === 1 && file) {
+      try {
+        const { data } = readEntry(file, { vaultPath: vault });
+        if (typeof data.type === 'string' && data.type) return `${id} [${data.type}] ${relative(vault, file)}`;
+      } catch {
+        // An unreadable source remains explicit in the reader's prompt.
+      }
+    }
+    return `${id}: source entry could not be resolved`;
+  });
+  return { page, plan: join(ws, 'evidence', number, 'PLAN.md'), entries: sources, outOfScope: Array.from(missionBullets(ws, OUT_OF_SCOPE_HEADING), ({ text }) => text) };
 }

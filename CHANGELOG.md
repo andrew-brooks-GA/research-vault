@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P5: judge every deferred inventory item before present use; only safe later deferrals can pass depth review. Supply all inventory sources with their actual type and file, report unresolved sources, preserve required limits before action, and repair needed items before use or move their dependent task. Add the paired depth fixtures for P8.
+
 - Fix P3b test compatibility: exercise unsupported results with version 3 and give the isolated format 2 task draft its pinned export dependencies; preserve shared format 1 fixtures.
 
 - Teach P3b: add declared standalone task dependencies, shared checker runtime, portable task/project wrappers, UUID-scoped offline state and version 2 result transfer; retain published format 1 export bytes. Export requires an existing course UUID; new gate enforcement remains P8.

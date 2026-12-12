@@ -1454,7 +1454,7 @@ test('teach next prints an item a built lesson does not carry beside fringe: com
     ['owed: line 1 (0004-tool-fxctl does not carry it): 0005 I1 fx(0) prints 0.', 'fringe: complete', 'readme: missing']);
 });
 
-test('teach depth prints the page, the plan, the vault, the cited note without the cited source, and the Out of scope bullets', (t) => {
+test('teach depth prints the page, plan, vault, cited note and inventory sources without the unrelated cited source, and Out of scope', (t) => {
   const ws = depthWorkspace(t);
   const page = join(ws, 'lessons', '0005-diagnose-fx.html');
   writeFileSync(page, readFileSync(page, 'utf8').replace('<p>The factor is six. ', '<p>The factor is six. <a data-cite="2026-01-01-old">[4]</a> '));
@@ -1462,13 +1462,14 @@ test('teach depth prints the page, the plan, the vault, the cited note without t
   const before = tree(ws);
   const r = cli(['depth', ws, '0005-diagnose-fx']);
   assert.equal(r.stdout, `Page: ${page}\nPlan: ${join(ws, 'evidence', '0005', 'PLAN.md')}\nVault: ${VAULT}\n` +
-    'Entries (read ONLY these vault entries):\n2026-01-01-old [note]\nOut of scope:\n- Writing fx\n- Functions other than fx\n');
+    'Entries (read ONLY these vault entries):\n2026-01-01-old [note] notes/2026-01-01-old.md\n2026-01-01-fx-snippet [snippet] snippets/2026-01-01-fx-snippet.md\n2026-01-01-fx-experiment [experiment] experiments/2026-01-01-fx-experiment.md\nOut of scope:\n- Writing fx\n- Functions other than fx\n');
   assert.equal(r.status, 0);
   assert.equal(tree(ws), before, 'writes nothing');
 });
 
-test('teach depth prints (none) under Entries for a lesson that cites no note or synthesis, and under Out of scope for a mission without the list', (t) => {
+test('teach depth prints (none) under Entries with no cited note or synthesis and no inventory source, and under Out of scope without the list', (t) => {
   const ws = depthWorkspace(t);
+  setInventory(ws, '0005', []);
   const r = cli(['depth', ws, '5']);
   assert.equal(r.stdout.slice(r.stdout.indexOf('Entries')), 'Entries (read ONLY these vault entries):\n(none)\nOut of scope:\n- (none)\n');
   assert.equal(r.status, 0);

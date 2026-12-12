@@ -51,3 +51,29 @@ test('depth-reader never asks for content to be cut and never judges truth or st
   const [, , body] = read();
   assert.match(body, /Never propose removing or shortening anything\. Never judge whether a fact is true\. Never comment on style\./);
 });
+
+// Source-scan guard: the reader must judge deferrals; no model runs in this test.
+test('source scan: depth-reader assesses every deferral and only safe later can pass', () => {
+  const [, , body] = read();
+  assert.match(body, /\*\*Deferred\.\*\* For each inventory item marked `line N`/);
+  assert.match(body, /`safe later`: the current explanation and task do not need it before line N/);
+  assert.match(body, /`needed here`:.*first dependent action or explanation/);
+  assert.match(body, /`cannot judge`: the supplied evidence cannot decide/);
+  assert.match(body, /every deferral is `safe later`/);
+  assert.match(body, /Any `needed here` or `cannot judge` gives `VERDICT: INCOMPLETE`/);
+  assert.doesNotMatch(body, /Do not judge an item marked `line N`|not judged/);
+});
+
+// Source-scan guard: an example skip must not hide subsequent required teaching.
+test('source scan: depth-reader distinguishes an example skip from hidden following content', () => {
+  const [, , body] = read();
+  assert.match(body, /visible example-skip link does not make the following page hidden/);
+  assert.match(body, /does not excuse a required limit that is only in the skipped example/);
+});
+
+// Source-scan guard: closed solving steps cannot excuse prerequisites hidden until after action.
+test('source scan: depth-reader requires facts limits and caveats before dependent action', () => {
+  const [, , body] = read();
+  assert.match(body, /facts, limits or caveats needed before the learner acts/);
+  assert.match(body, /before their first use/);
+});

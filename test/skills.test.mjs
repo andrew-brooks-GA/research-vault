@@ -556,3 +556,17 @@ for (const [name, lanes, pages] of [
     assert.equal(output.warning, UNPROTECTED_RESEARCH_WARNING);
   });
 }
+
+// Source-scan guard: both repair instructions must preserve prerequisites before use.
+test('source scan: teach repairs needed deferrals before use and allows only safe later deferrals', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  for (const line of skill.split('\n').filter(line => line.includes('On `INCOMPLETE`'))) {
+    assert.match(line, /put the item before its use or move the task that needs it/);
+    assert.match(line, /`safe later`/);
+  }
+  const format = read('skills/research-teach/LESSON-FORMAT.md');
+  assert.match(format, /put the item before its use or move the task that needs it/);
+  for (const line of format.split('\n').filter(line => line.includes('later path line') && (line.includes('debrief') || line.includes('block has no room')))) {
+    assert.match(line, /only what the current task or explanation does not need/);
+  }
+});

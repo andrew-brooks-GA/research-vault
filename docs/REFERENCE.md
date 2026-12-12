@@ -350,12 +350,12 @@ Page: <the draft or lesson page>
 Plan: <evidence/NNNN/PLAN.md>
 Vault: <the vault>
 Entries (read ONLY these vault entries):
-<id> [note]
+<id> [note] notes/<id>.md
 Out of scope:
 - <a bullet of the Out of scope section of MISSION.md>
 ```
 
-One `<id> [<type>]` line stands for each vault entry of type note or synthesis that the page cites with `data-cite`, in the page's order. An entry of another type, and a cited id the vault does not hold, is not listed. It prints `(none)` when the page cites no such entry, and `- (none)` when the mission has no Out of scope bullet. It exits 1 with one `teach depth: <why>` line on stderr and prints nothing on stdout when no draft or lesson has the id or number (`no draft or lesson <id>`), when a number names lessons with different ids, for a review lesson, when `evidence/NNNN/PLAN.md` is not a regular file inside the workspace's `evidence/` folder (`no evidence/NNNN/PLAN.md`), when the page is a link or lies outside its folder, and when the vault does not exist. The `research-teach` skill gives the output to the depth reader as its whole prompt.
+One `<id> [<type>] <file relative to Vault>` line stands for each resolved entry: first the notes and syntheses cited with `data-cite` in page order, then every inventory source in inventory order, without duplicates. Inventory sources are included even when uncited or of another type; their actual type and file are read from the vault. An unresolved inventory source is printed as `<id>: source entry could not be resolved`. A cited entry of another type or an unknown citation is omitted unless the inventory names it. It prints `(none)` only when neither citations nor inventory select an entry, and `- (none)` when the mission has no Out of scope bullet. It exits 1 with one `teach depth: <why>` line on stderr and prints nothing on stdout when no draft or lesson has the id or number (`no draft or lesson <id>`), when a number names lessons with different ids, for a review lesson, when `evidence/NNNN/PLAN.md` is not a regular file inside the workspace's `evidence/` folder (`no evidence/NNNN/PLAN.md`), when the page is a link or lies outside its folder, and when the vault does not exist. The `research-teach` skill gives the output to the depth reader as its whole prompt.
 
 ### teach export
 

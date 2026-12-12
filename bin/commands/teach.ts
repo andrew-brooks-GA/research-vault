@@ -714,7 +714,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     try {
       const vaultPath = resolve(resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path);
       if (!existsSync(vaultPath)) throw new Error(`no vault at ${displayPath(vaultPath)}`);
-      const { page, plan, entries, outOfScope } = depthPrompt(ws, id, buildManifest(vaultPath, now).entries);
+      const { page, plan, entries, outOfScope } = depthPrompt(ws, id, buildManifest(vaultPath, now).entries, vaultPath);
       out([
         `Page: ${displayPath(page)}`, `Plan: ${displayPath(plan)}`, `Vault: ${displayPath(vaultPath)}`,
         'Entries (read ONLY these vault entries):', ...(entries.length ? entries : ['(none)']),

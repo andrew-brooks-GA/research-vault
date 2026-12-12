@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Choose an accepted transfer</title></head>
+<body data-lesson-format="2" data-lesson="0001-transfer" data-shape="concept">
+<h1>Choose an accepted transfer</h1>
+<div data-block="mission"><p>You will choose a transfer the counter box accepts.</p></div>
+<nav data-step-map aria-label="Step map"><ol><li><a href="#s-transfer" aria-current="step">Transfer</a></li><li><a href="#s-recall">Recall</a></li></ol></nav>
+<section data-segment id="s-transfer"><h2>Choose the size</h2>
+<div data-block="predict"><script type="application/json" data-quiz>
+{"items":[{"id":"q-open","role":"opening","tests":"t-range","q":"Which single transfer might fit?","options":["Six counters","Zero counters","Twelve counters"],"correct":0,"why":["Six is in the accepted range.","At least one is required.","Ten is the maximum."]}]}
+</script></div>
+<div data-block="model" data-no-figure><p id="t-range">A single transfer accepts one through ten counters. <a data-cite="2026-12-12-transfer">[1]</a></p></div>
+<div data-block="fact"><p>Six is within that range. <a data-cite="2026-12-12-transfer">[1]</a></p></div>
+<a data-skip-example href="#st-choose">Skip the worked example</a>
+<div data-block="example" data-procedure="choose-transfer"><p>For a single transfer, choose three counters. Three is between one and ten, so the box accepts it.</p></div>
+<div data-block="step"><ol data-procedure="choose-transfer"><li data-step id="st-choose">Move six counters in one single transfer.
+<span data-expect="st-choose">The box accepts your choice.</span>
+<label><input type="checkbox" data-completed> Completed</label></li></ol></div>
+<div data-block="quiz"><script type="application/json" data-quiz>
+{"items":[{"id":"q-size","role":"retrieval","tests":"t-range","q":"Which single transfer is accepted?","options":["Seven counters","Zero counters","Eleven counters"],"correct":0,"why":["Seven is within the range.","Zero is below one.","Eleven is above ten."]}]}
+</script></div><a data-next-segment href="#s-recall">Continue to recall</a></section>
+<section data-segment data-retrieval="lesson" id="s-recall"><h2>Recall</h2>
+<div data-block="quiz"><script type="application/json" data-quiz>
+{"items":[{"id":"q-min","role":"final","tests":"t-range","q":"What is the minimum single transfer?","options":["One counter","Zero counters","Two counters"],"correct":0,"why":["The range starts at one.","Zero is outside the range.","One is also accepted."]},{"id":"q-max","role":"final","tests":"t-range","q":"What is the maximum single transfer?","options":["Ten counters","Nine counters","Eleven counters"],"correct":0,"why":["The range ends at ten.","Ten is also accepted.","Eleven exceeds the range."]}]}
+</script></div></section>
+<div data-block="sources"><a data-cite="2026-12-12-transfer">Single transfer rules</a></div>
+<div data-block="followup"><p>Ask about any result you could not explain.</p></div>
+</body></html>
