@@ -532,6 +532,10 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
   const invalid: string[] = [];
   for (const { text, lineNumber } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
     const key = missionBulletKey(text);
+    // A depth bullet courseKind does not read: another spelling of the key, or a value outside COURSE_KINDS.
+    if (key === 'depth' && !COURSE_KINDS.has(valueAfterLabel(text, 'Depth:') ?? '')) {
+      invalid.push(`line ${lineNumber}: ${show(text)} is not "Depth: <value>" with one of: ${[...COURSE_KINDS.keys()].join(', ')}`);
+    }
     const pref = PREFS.find(([name]) => key === name);
     if (!pref) continue;
     const [name, label, read, forms] = pref;

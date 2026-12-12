@@ -288,6 +288,7 @@ test('a bad lesson reports each expected code exactly once', () => {
   const expected = [
     'EVIDENCE_PLAN_MISSING', 'LESSON_CITE_UNRESOLVED', 'LESSON_CLAIM_UNCITED',
     'LESSON_LINK_DANGLING', 'LESSON_MODEL_NO_FIGURE', 'LESSON_SHAPE_BLOCK_MISSING', 'LESSON_TERM_NOT_INTRODUCED', 'LESSON_TOOL_NOT_INTRODUCED', 'QUIZ_ANSWER_SPREAD', 'QUIZ_CORRECT_RANGE', 'QUIZ_TOO_FEW', 'QUIZ_WHY_MISSING',
+    'WARN_EXAMPLE_NO_OUTPUT',
   ];
   for (const x of f) console.log(`${x.code}  ${x.file}: ${x.message}`);
   assert.deepEqual(codes(f), expected);
@@ -301,7 +302,7 @@ test('a bad lesson reports each expected code exactly once', () => {
   assert.match(by.QUIZ_CORRECT_RANGE.message, /item 0/);
   assert.match(by.QUIZ_ANSWER_SPREAD.message, /item 1/);
   assert.match(by.QUIZ_WHY_MISSING.message, /item 1/);
-  assert.ok(f.every((x) => x.file === 'lessons/0002-bad.html' && x.warning === false));
+  assert.ok(f.every((x) => x.file === 'lessons/0002-bad.html' && x.warning === (x.code === 'WARN_EXAMPLE_NO_OUTPUT')));
 });
 
 test('lesson-specific codes fire on their own fixture and not on the good lesson', () => {
@@ -577,6 +578,7 @@ test('lintWorkspace walks lessons, reference, records and attempts', () => {
     'lessons/0002-bad.html QUIZ_CORRECT_RANGE',
     'lessons/0002-bad.html QUIZ_TOO_FEW',
     'lessons/0002-bad.html QUIZ_WHY_MISSING',
+    'lessons/0002-bad.html WARN_EXAMPLE_NO_OUTPUT',
   ]);
   // A reference doc and an attempt break and are picked up by the walk.
   const dir = copyFixture();
@@ -1867,3 +1869,90 @@ test('teach lint warns on a javascript: address written with character reference
   assert.deepEqual(ownScript(dir), [`4 javascript: address(es), the first href on <a>${OWN_SCRIPT_TAIL}`]);
 });
 
+
+const TOOL_LESSON = 'lessons/0004-tool-fxctl.html';
+const DEPTH_FORMS = 'is not "Depth: <value>" with one of: tasks first, do it unaided, quizzes, explain it with a diagram, apply it to a case, reading';
+const missionPrefFindings = (t, constraints) => {
+  const dir = readingFixture(t);
+  writeFileSync(join(dir, 'MISSION.md'), `## Constraints\n${constraints}`);
+  return lintWorkspace(dir, ctxFor(dir)).filter((finding) => finding.code === 'MISSION_PREF_INVALID');
+};
+
+test('lintWorkspace reports a Depth: bullet whose value is not a kind of course', (t) => {
+  assert.deepEqual(missionPrefFindings(t, '- Depth: read and discuss\n'), [{
+    code: 'MISSION_PREF_INVALID', file: 'MISSION.md', message: `line 2: "Depth: read and discuss" ${DEPTH_FORMS}`, warning: false,
+  }]);
+});
+
+test('lintWorkspace reports a depth bullet whose key is in another letter case', (t) => {
+  assert.deepEqual(missionPrefFindings(t, '- depth: reading\n'), [{
+    code: 'MISSION_PREF_INVALID', file: 'MISSION.md', message: `line 2: "depth: reading" ${DEPTH_FORMS}`, warning: false,
+  }]);
+});
+
+test('lintLesson reports middle blocks that are not in the order of the shape', (t) => {
+  const { html, save, lint } = editLesson(t, TOOL_LESSON);
+  const complete = /<section data-block="complete"[^]*?<\/section>\n\n/;
+  save(html.replace(complete, '').replace(/<section data-block="step"[^]*?<\/section>\n\n/, `$&${html.match(complete)[0]}`));
+  assert.deepEqual(lint(), [{
+    code: 'LESSON_BLOCK_ORDER', file: TOOL_LESSON,
+    message: 'blocks model, example, step, complete are not in the order of shape tool: model, example, complete, step', warning: true,
+  }]);
+});
+
+test('a closed details is LESSON_CONTENT_CLOSED, a violation in drafts and a warning in lessons', (t) => {
+  const { ws, html, save } = editLesson(t, TOOL_LESSON);
+  save(html.replace('<p>Run fx on 7 through fxctl:</p>', '$&<details><summary>More</summary><p>More.</p></details>'));
+  const closed = (page) => lintFile(ws, page).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED');
+  const message = '<details> is closed; content must be in the open (only a task\'s solution and a hint for one of its requirement ids may be closed)';
+  assert.deepEqual(closed(TOOL_LESSON), [{ code: 'LESSON_CONTENT_CLOSED', file: TOOL_LESSON, message, warning: true }]);
+  const draft = TOOL_LESSON.replace('lessons/', 'drafts/');
+  mkdirSync(join(ws, 'drafts'));
+  renameSync(join(ws, TOOL_LESSON), join(ws, draft));
+  assert.deepEqual(closed(draft), [{ code: 'LESSON_CONTENT_CLOSED', file: draft, message, warning: false }]);
+});
+
+test('lintLesson reports an element with the hidden attribute in a reference page', (t) => {
+  const { html, save, lint } = editLesson(t, 'reference/good.html');
+  save(html.replace('</body>', '<p hidden>More.</p></body>'));
+  assert.deepEqual(lint(), [{
+    code: 'LESSON_CONTENT_CLOSED', file: 'reference/good.html', message: '<p> has the hidden attribute; content must be in the open', warning: true,
+  }]);
+});
+
+test('a closed task hint is exempt from LESSON_CONTENT_CLOSED only for a requirement id', (t) => {
+  const dir = taskShapeFixture(t, (html) => html.replace('</details>\n</section>', '</details>\n<details data-hint="extra"><summary>More</summary><p>More.</p></details>\n</section>'));
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED').map(({ message }) => message),
+    ['<details> is closed; content must be in the open (only a task\'s solution and a hint for one of its requirement ids may be closed)']);
+});
+
+test('lintLesson warns for a complete block with no output after its command', (t) => {
+  const { html, save, lint } = editLesson(t, TOOL_LESSON);
+  save(html.replace('<pre><code>42</code></pre>\n', ''));
+  assert.deepEqual(lint(), [{
+    code: 'WARN_COMPLETE_NO_OUTPUT', file: TOOL_LESSON, message: 'complete block has no output <pre> after its command <pre>; show the expected output unless the command prints nothing', warning: true,
+  }]);
+});
+
+test('lintLesson warns for an example command with no output line', (t) => {
+  const { html, save, lint } = editLesson(t, TOOL_LESSON);
+  save(html.replace('$ fxctl run 7\n42\n', '$ fxctl run 7\n'));
+  assert.deepEqual(lint(), [{
+    code: 'WARN_EXAMPLE_NO_OUTPUT', file: TOOL_LESSON, message: 'example <pre> "$ fxctl run 7" has no output line; show the output unless the command prints nothing', warning: true,
+  }]);
+});
+
+test('lintLesson reports a step command that starts with a prompt', (t) => {
+  const { html, save, lint } = editLesson(t, TOOL_LESSON);
+  save(html.replace('<pre><code>fxctl run 3', '<pre><code>$ fxctl run 3'));
+  assert.deepEqual(lint(), [{
+    code: 'LESSON_STEP_PROMPT', file: TOOL_LESSON, message: 'step line "$ fxctl run 3" starts with the prompt "$ "; state the command without it', warning: true,
+  }]);
+});
+
+test('the tool rule reads a step command after its prompt', (t) => {
+  const { html, save, lint } = editLesson(t, TOOL_LESSON);
+  save(html.replace('<pre><code>fxctl run 3', '<pre><code>$ jq . out.json'));
+  assert.deepEqual(lint().filter(({ code }) => code === 'LESSON_TOOL_NOT_INTRODUCED').map(({ message }) => message),
+    ['step runs jq, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)']);
+});

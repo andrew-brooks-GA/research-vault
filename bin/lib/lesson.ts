@@ -22,7 +22,7 @@ import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
-import { readRequirements, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
+import { readRequirements, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
@@ -388,7 +388,8 @@ const preLines = (html: string) => [...html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/p
 const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((line: string) => line.startsWith('$ ')).map((line: string) => line.slice(EXAMPLE_PROMPT_LENGTH).trim());
 
 // The tools a lesson's commands invoke, as a Map of tool -> block name. In `example`, a command is a <pre>
-// line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command. One tool per
+// line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command, read after a `$ ` prompt
+// (LESSON_STEP_PROMPT reports the prompt). One tool per
 // pipe, `&&` or `;` segment, skipping VAR=value prefixes. Tokens with a path separator are not tools, and the
 // workspace's ./check wrapper is none (issue 79 D9).
 export function commandTools(blocks: Blocks): Map<string, string> {
@@ -396,7 +397,7 @@ export function commandTools(blocks: Blocks): Map<string, string> {
   for (const name of ['example', 'step']) {
     const block = blocks.get(name);
     if (!block) continue;
-    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((stepLine: string) => stepLine && !stepLine.startsWith('#'));
+    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((stepLine: string) => stepLine && !stepLine.startsWith('#')).map((stepLine: string) => stepLine.replace(/^\$ /, ''));
     for (const line of lines) {
       for (const seg of line.split(/\s\|\s|\s&&\s|\s;\s/)) {
         const words = seg.trim().split(/\s+/).filter((word: string) => word && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
@@ -411,12 +412,46 @@ export function commandTools(blocks: Blocks): Map<string, string> {
 
 // Spec 22 D1: the complete block's command, its withheld part as a wildcard, must be one the example ran.
 function completeFindings(complete: Block, blocks: Blocks, add: AddFinding) {
-  const pre = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((match: RegExpExecArray) => captured(match[1], 'completeFindings')).find((html: string) => WITHHELD.test(html));
+  const pres = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((match: RegExpExecArray) => captured(match[1], 'completeFindings'));
+  const pre = pres.find((html: string) => WITHHELD.test(html));
   const line = unescapeHtml((pre ?? '').replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((commandLine: string) => commandLine.trim()).find((commandLine: string) => commandLine.includes('\0'));
   if (line === undefined) { add('LESSON_COMPLETE_NOT_WORKED', 'complete block has no <pre> command with <mark aria-label="withheld">'); return; }
   const cmd = line.replace(/^\$ /, '');
   const re = new RegExp(`^${cmd.split('\0').map(escapeRegExp).join('.+')}$`);
   if (!exampleCommands(blocks).some((command: string) => re.test(command))) add('LESSON_COMPLETE_NOT_WORKED', `complete command "${cmd.replace('\0', '____')}" with the withheld part filled is no command the example block ran`);
+  // Advisory: some commands print nothing.
+  if (pre !== undefined && pres.indexOf(pre) === pres.length - 1) add('WARN_COMPLETE_NO_OUTPUT', 'complete block has no output <pre> after its command <pre>; show the expected output unless the command prints nothing');
+}
+
+// Advisory: an example <pre> whose non-empty lines are all `$ ` commands shows no output; some commands print nothing.
+function exampleOutputFindings(example: Block, add: AddFinding) {
+  for (const pre of example.html.match(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi) ?? []) {
+    const lines = preLines(pre).filter(Boolean);
+    const [command] = lines;
+    if (command !== undefined && lines.every((line: string) => line.startsWith('$ '))) add('WARN_EXAMPLE_NO_OUTPUT', `example <pre> "${command}" has no output line; show the output unless the command prints nothing`);
+  }
+}
+
+// The ids requirements.json states, valid or not (TASK_REQUIREMENTS_INVALID judges them); null when it does not parse.
+function authoredRequirementIds(file: string): Set<string> | null {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { return null; }
+  const data = parseRequirementsDocument(text);
+  if ('problem' in data) return null;
+  return new Set(data.requirements.flatMap((requirement: unknown) => (isRecord(requirement) && typeof requirement.id === 'string' ? [requirement.id] : [])));
+}
+
+// A <details> without open or an element with hidden, in page order. A checked task's <details data-solution> and a
+// <details data-hint> naming one of the lesson's requirement ids stay closed (LESSON_TASK_SOLUTION); with `hintIds` null
+// (requirements.json is reported missing or unreadable) no hint is judged.
+function closedContentFindings(html: string, solutionAllowed: boolean, hintIds: ReadonlySet<string> | null, add: AddFinding) {
+  for (const { name, attrs, complete } of openingTags(html)) {
+    if (!complete) continue;
+    if (attrOf(attrs, 'hidden') !== null) add('LESSON_CONTENT_CLOSED', `<${name}> has the hidden attribute; content must be in the open`);
+    else if (name === 'details' && attrOf(attrs, 'open') === null && !(solutionAllowed && attrOf(attrs, 'data-solution') !== null) && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
+      add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution and a hint for one of its requirement ids may be closed)");
+    }
+  }
 }
 
 const PAIR_CONTENT_GROUP = 2;
@@ -695,6 +730,9 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const file = relative(ws, filePath).replace(/\\/g, '/');
   const findings: Finding[] = [];
   const add = (code: string, message: string, warning = code.startsWith('WARN_')) => findings.push({ code, file, message, warning });
+  // The severity of LESSON_RUBRIC_UNMET: a violation in drafts/, a warning on a published page.
+  const draft = lessonPage(filePath)?.draft === true;
+  const addByDraft: AddFinding = (code, message) => add(code, message, !draft);
   const raw = readFileSync(filePath, 'utf8');
   const page = publishedPagePath(filePath);
   const { blocks, quiz, cites, links } = parseLesson(raw);
@@ -720,8 +758,21 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     for (const name of taskBlocksWithVisiblePre(raw, spans)) add('LESSON_TASK_COMMAND', `${name} has a visible <pre>`);
     taskBlockFindings(spans, add);
   }
+  // The shape's middle blocks that are present, in page order; an optional block has no stated place and is not compared.
+  // A debrief before the task is LESSON_TASK_ORDER's.
+  if (middle) {
+    const debriefFirst = (blocks.get('debrief')?.start ?? Infinity) < (blocks.get('task')?.start ?? -Infinity);
+    const listed = middle.filter((name) => blocks.has(name) && !(debriefFirst && name === 'debrief'));
+    const found = listed.toSorted((left, right) => (blocks.get(left)?.start ?? 0) - (blocks.get(right)?.start ?? 0));
+    if (found.join() !== listed.join()) addByDraft('LESSON_BLOCK_ORDER', `blocks ${found.join(', ')} are not in the order of shape ${shape}: ${listed.join(', ')}`);
+  }
   const complete = blocks.get('complete');
   if (complete) completeFindings(complete, blocks, add);
+  const example = blocks.get('example');
+  if (example) exampleOutputFindings(example, add);
+  for (const line of preLines(blocks.get('step')?.html ?? '')) {
+    if (line.startsWith('$ ')) addByDraft('LESSON_STEP_PROMPT', `step line "${line}" starts with the prompt "$ "; state the command without it`);
+  }
   const predict = blocks.get('predict');
   if (predict) {
     const pq = parseQuiz(predict.html);
@@ -814,7 +865,6 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       }
     }
     const line = lessonPathLine(ws, id);
-    const draft = lessonPage(filePath)?.draft;
     if (!line && draft) add('LESSON_PATH_UNASSIGNED', DRAFT_PATH_UNASSIGNED);
     if (line) {
       const evidence = rubricEvidence(ws, id);
@@ -849,6 +899,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   // Issue 79 D9 (after issue 3, spec 46 D4): a checked task is three scripts and requirements.json under evidence/NNNN/,
   // a `./check N` instruction, each requirement's text, and an experiment in sources.
   // A project opts in with one of the files or a step line starting `./check `.
+  // The requirement ids a closed hint may name; null when a checked task's requirements.json is reported missing or unreadable.
+  let hintIds: Set<string> | null = new Set<string>();
   if (checkedTaskShape(shape)) {
     const lessonNumber = lessonNumberOf(basename(filePath));
     const evidenceFile = (fileName: string) => join(ws, 'evidence', lessonNumber, fileName);
@@ -861,6 +913,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     const lines = taskShape ? [] : preLines(inner).filter((line) => line && !line.startsWith('#'));
     if (taskShape || missing.length < TASK_EVIDENCE_FILES.length || lines.some((line) => line.startsWith('./check '))) {
       for (const name of missing) add('LESSON_TASK_INCOMPLETE', `evidence/${lessonNumber}/${name} is missing`);
+      hintIds = hasFile ? authoredRequirementIds(evidenceFile(TASK_REQUIREMENTS_FILE)) : null;
       const text = taskShape ? visibleLessonText(inner) : unescapeHtml(inner.replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ');
       const checkNumbers = taskShape ? [...text.matchAll(/(?<![\w./-])\.\/check (\d{1,4})(?![\w-]|\.\d)/g)].map((match) => match[1])
         : lines.map((line) => /^\.\/check (\d{1,4})$/.exec(line)?.[1]);
@@ -890,6 +943,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);
     });
   }
+  closedContentFindings(raw, checkedTaskShape(shape), hintIds, addByDraft);
   return findings;
 }
 

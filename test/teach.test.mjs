@@ -459,10 +459,11 @@ test('CLI teach lint on the workspace exits 1 and prints the bad codes in the va
     'QUIZ_ANSWER_SPREAD', 'QUIZ_CORRECT_RANGE', 'QUIZ_TOO_FEW', 'QUIZ_WHY_MISSING',
   ]);
   assert.ok(violations.includes('LESSON_SHAPE_BLOCK_MISSING  lessons/0002-bad.html: missing block: step'));
-  assert.deepEqual(warnings, ['warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix']);
+  assert.deepEqual(warnings, ['warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix',
+    'warning WARN_EXAMPLE_NO_OUTPUT  lessons/0002-bad.html: example <pre> "$ fxctl run 7" has no output line; show the output unless the command prints nothing']);
   assert.ok(!r.stdout.includes('lint: clean'));
   // Warnings print after the violations, as the vault lint does.
-  assert.equal(lines.at(-1), warnings[0]);
+  assert.deepEqual(lines.slice(-warnings.length), warnings);
 });
 
 test('CLI teach lint: a command tool must be in Known tools or taught by this or an earlier lesson (data-teaches)', () => {
