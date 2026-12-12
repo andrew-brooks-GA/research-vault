@@ -408,7 +408,7 @@ const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html
 // line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command, read after a `$ ` prompt
 // (LESSON_STEP_PROMPT reports the prompt). One tool per
 // pipe, `&&` or `;` segment, skipping VAR=value prefixes. Tokens with a path separator are not tools, and the
-// workspace's ./check wrapper is none (issue 79 D9).
+// workspace's ./check and ./reset wrappers are none (issue 79 D9).
 export function commandTools(blocks: Blocks): Map<string, string> {
   const tools = new Map<string, string>();
   for (const name of ['example', 'step']) {
@@ -418,7 +418,7 @@ export function commandTools(blocks: Blocks): Map<string, string> {
     for (const line of lines) {
       for (const seg of line.split(/\s\|\s|\s&&\s|\s;\s/)) {
         const words = seg.trim().split(/\s+/).filter((word: string) => word && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-        if (words[0] === './check') continue;
+        if (words[0] === './check' || words[0] === './reset') continue;
         const tool = words[0]?.replace(/^\.\//, '').toLowerCase();
         if (tool && /^[a-z0-9._-]+$/.test(tool) && !tools.has(tool)) tools.set(tool, name);
       }
@@ -739,6 +739,26 @@ function taskBlockFindings(spans: readonly BlockSpan[], add: AddFinding) {
   for (const id of taskHints(task.html).invalid) add('LESSON_TASK_SOLUTION', `task hint ${id} is open or repeated`);
 }
 
+// The numbered steps of a task block (LESSON-FORMAT.md, Checked task): each <li> of an <ol> outside the closed hints and
+// solution holds one action and a data-expect element with what the learner sees. An item is overloaded when, with its
+// data-expect element and the contents of its <code> elements left out, a `.`, `?` or `!` is followed by whitespace and
+// a capital letter (a second sentence), or when it holds more than one <code data-command>.
+// ponytail: regex over the block, so a data-expect element that nests its own tag name ends early and an inner list's
+// items are read as the outer item's text; parse elements if a lesson needs either.
+const SECOND_SENTENCE_RE = /[.?!]["')\]]*\s+\p{Lu}/u;
+function taskStepFindings(taskHtml: string, add: AddFinding) {
+  const open = taskHtml.replace(/<details\b[\s\S]*?<\/details>/gi, '');
+  const items = [...open.matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi)].flatMap((list: RegExpExecArray) => [...captured(list[1], 'taskStepFindings').matchAll(/<li\b[^>]*>([\s\S]*?)(?=<li\b|<\/li>|$)/gi)]);
+  for (const [i, item] of items.entries()) {
+    const html = captured(item[1], 'taskStepFindings');
+    const action = html.replace(/<([a-z][a-z0-9]*)\b[^>]*\sdata-expect\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+    const commands = action.match(/<code\b[^>]*\sdata-command\b/gi)?.length ?? 0;
+    const text = unescapeHtml(action.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, 'code').replace(/<[^>]*>/g, ''));
+    if (commands > 1 || SECOND_SENTENCE_RE.test(text)) add('LESSON_STEP_OVERLOADED', `task step ${i + 1} holds more than one sentence or more than one command; give each step one action`);
+    if (action === html) add('LESSON_STEP_NO_EXPECT', `task step ${i + 1} has no data-expect element saying what the learner sees when the step worked`);
+  }
+}
+
 const SOURCE_LINK_CITE_GROUP = 2;
 const SOURCE_LINK_NUMBER_GROUP = 3;
 const STYLE_VALUE_GROUP = 2;
@@ -776,6 +796,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (shape === 'task') {
     for (const name of taskBlocksWithVisiblePre(raw, spans)) add('LESSON_TASK_COMMAND', `${name} has a visible <pre>`);
     taskBlockFindings(spans, add);
+    taskStepFindings(blocks.get('task')?.html ?? '', addByDraft);
   }
   // The shape's middle blocks that are present, in page order; an optional block has no stated place and is not compared.
   // A debrief before the task is LESSON_TASK_ORDER's.

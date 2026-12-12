@@ -7,7 +7,7 @@ import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openS
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRequirements } from '../bin/lib/task-requirements.ts';
 import { parseChecker, checkTask, runChecker, runSetup } from '../bin/lib/task.ts';
@@ -462,6 +462,45 @@ test('teach check arguments: no evidence folder, no number, and a flag before th
     const r = check(ws, flag, '1');
     assert.equal(r.status, 1, flag);
     assert.ok(r.stdout.startsWith(FAILED[0]), flag);
+  }
+});
+
+// teach reset: the learner's ./reset N runs the task's setup.sh from the workspace root.
+const reset = (ws, ...args) => spawnSync(process.execPath, [BIN, 'teach', 'reset', ...args, ws], { env: testEnv(), encoding: 'utf8', timeout: 30000 });
+
+test('teach reset runs setup.sh from the workspace root, prints what it prints and empties the task folder', SHELL_TEST, () => {
+  const ws = copy();
+  mkdirSync(join(ws, 'teach-0001'));
+  writeFileSync(join(ws, 'teach-0001', 'old.txt'), 'left over\n');
+  writeFileSync(join(ws, 'evidence', '0001', 'setup.sh'), readFileSync(join(ws, 'evidence', '0001', 'setup.sh'), 'utf8') + 'echo "made $(basename "$PWD")/teach-0001"\n');
+  const r = reset(ws, '1');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, `made ${basename(ws)}/teach-0001\n`, '']);
+  assert.deepEqual(readdirSync(join(ws, 'teach-0001')), []);
+});
+
+test('teach reset exits with the exit code of setup.sh', SHELL_TEST, () => {
+  const ws = copy();
+  writeFileSync(join(ws, 'evidence', '0001', 'setup.sh'), '#!/usr/bin/env bash\necho partly\nexit 3\n', { mode: 0o755 });
+  const r = reset(ws, '1');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [3, 'partly\n', '']);
+});
+
+test('teach reset refuses a missing lesson, a missing script and a number that is no lesson with exit 2, and runs nothing', SHELL_TEST, () => {
+  for (const [edit, args, line] of [
+    [(ws) => rmSync(join(ws, 'lessons', '0001-files.html')), ['1'], 'teach reset: 0001: no lessons/0001-*.html\n'],
+    [(ws) => rmSync(join(ws, 'evidence', '0001', 'setup.sh')), ['1'], 'teach reset: 0001: evidence/0001/setup.sh is missing\n'],
+    [() => {}, ['9'], 'teach reset: 0009: no evidence/0009/ folder\n'],
+    [() => {}, [], 'teach reset: give one lesson number\n'],
+    [() => {}, ['1', '2'], 'teach reset: give one lesson number\n'],
+  ]) {
+    const ws = copy();
+    mkdirSync(join(ws, 'teach-0001'));
+    writeFileSync(join(ws, 'teach-0001', 'kept.txt'), 'kept\n');
+    edit(ws);
+    const r = reset(ws, ...args);
+    assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', line], line);
+    assert.deepEqual(readdirSync(join(ws, 'teach-0001')), ['kept.txt'], `${line}: the task folder is as it was`);
+    assert.equal(existsSync(join(ws, 'teach-0002')), false, line);
   }
 });
 

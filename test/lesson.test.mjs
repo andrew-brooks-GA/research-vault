@@ -2174,3 +2174,57 @@ test('an item a draft marks line N is a warning when line N\'s lesson was publis
   assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))).filter((line) => line.includes('LESSON_INVENTORY_OWED')),
     ['warning LESSON_INVENTORY_OWED lessons/0004-tool-fxctl.html: evidence/0004/PLAN.md has no Inventory part, so line 7\'s lesson 0004-tool-fxctl does not carry I2 of lesson 0005: "fx(0) prints 0." (2026-01-01-fx-doc)']);
 });
+
+// The numbered steps of a task block: one action and its expected result in each item (guidance, not tested).
+const STEP_CODES = new Set(['LESSON_STEP_OVERLOADED', 'LESSON_STEP_NO_EXPECT']);
+const GOOD_STEP = '<li>Run <code data-command>./reset 7</code> from the course folder. <span data-expect>You see an empty folder teach-0007.</span></li>';
+function taskStepFindings(t, items, { draft = false } = {}) {
+  const dir = taskShapeFixture(t, (html) => html.replace('<details data-hint="prediction">', `<ol>\n${items.join('\n')}\n</ol>\n$&`));
+  let page = TASK_SHAPE_LESSON;
+  if (draft) {
+    page = TASK_SHAPE_LESSON.replace('lessons/', 'drafts/');
+    mkdirSync(join(dir, 'drafts'));
+    renameSync(join(dir, TASK_SHAPE_LESSON), join(dir, page));
+  }
+  return lintFile(dir, page).filter(({ code }) => STEP_CODES.has(code)).map(({ code, message, warning }) => ({ code, message, warning }));
+}
+
+test('a task step with two sentences is LESSON_STEP_OVERLOADED', (t) => {
+  assert.deepEqual(taskStepFindings(t, [GOOD_STEP, '<li>Write your prediction to the file. The check reads the first line only. <span data-expect>You see the file.</span></li>']),
+    [{ code: 'LESSON_STEP_OVERLOADED', message: 'task step 2 holds more than one sentence or more than one command; give each step one action', warning: true }]);
+});
+
+test('a task step with two commands is LESSON_STEP_OVERLOADED', (t) => {
+  assert.deepEqual(taskStepFindings(t, ['<li>Run <code data-command>./reset 7</code> and <code data-command>./check 7</code> <span data-expect>You see two lines.</span></li>']),
+    [{ code: 'LESSON_STEP_OVERLOADED', message: 'task step 1 holds more than one sentence or more than one command; give each step one action', warning: true }]);
+});
+
+test('a task step without a data-expect element is LESSON_STEP_NO_EXPECT', (t) => {
+  assert.deepEqual(taskStepFindings(t, [GOOD_STEP, '<li>Write your prediction to the file.</li>']),
+    [{ code: 'LESSON_STEP_NO_EXPECT', message: 'task step 2 has no data-expect element saying what the learner sees when the step worked', warning: true }]);
+});
+
+test('a one-action task step with data-expect draws no step finding; sentences in data-expect and a full stop inside <code> are not counted', (t) => {
+  assert.deepEqual(taskStepFindings(t, [
+    GOOD_STEP,
+    '<li>Save the line <code>fx. Then 48</code> in <code>teach-0007/prediction.txt</code>. <span data-expect>You see one line. It ends with 48.</span></li>',
+    '<li>Write your file and run it with the example\'s run command. <span data-expect><code data-command>./check 7</code> prints ok for the output.</span></li>',
+  ]), []);
+});
+
+test('a list inside a task hint or solution is not read as the task steps', (t) => {
+  const dir = taskShapeFixture(t, (html) => html.replace('<details data-solution><summary>Show the solution</summary>', '$&<ol><li>Make the file. Then run it.</li></ol>'));
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});
+
+test('the task step findings are violations in drafts and warnings in lessons', (t) => {
+  const bad = ['<li>Write your prediction to the file. The check reads the first line only.</li>'];
+  assert.deepEqual(taskStepFindings(t, bad).map(({ code, warning }) => [code, warning]), [['LESSON_STEP_OVERLOADED', true], ['LESSON_STEP_NO_EXPECT', true]]);
+  assert.deepEqual(taskStepFindings(t, bad, { draft: true }).map(({ code, warning }) => [code, warning]), [['LESSON_STEP_OVERLOADED', false], ['LESSON_STEP_NO_EXPECT', false]]);
+});
+
+test('./reset 1 in a step draws no LESSON_TOOL_NOT_INTRODUCED', () => {
+  const dir = checkedTask();
+  editTask(dir, TASK_LESSON, '<pre><code>evidence/0001/setup.sh</code></pre>', '<pre><code>./reset 1</code></pre>');
+  assert.deepEqual(lintFile(dir, TASK_LESSON), []);
+});

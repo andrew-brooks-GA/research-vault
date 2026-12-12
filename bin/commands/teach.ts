@@ -17,7 +17,7 @@ import { createServer } from '../lib/teach-server.ts';
 import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
-import { reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun } from '../lib/task.ts';
+import { reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
 import { hasVerdict } from '../lib/gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
@@ -51,7 +51,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -625,6 +625,18 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (verb === 'cast') return cast(sub, rest[0], args);
   if (verb === 'check') return check([sub, ...rest].filter((word: string | undefined) => word !== undefined), args, teachSchema);
+  if (verb === 'reset') {
+    // As teach check reads its words: a word of one to four digits is the lesson number, one other word the workspace.
+    const words = [sub, ...rest].filter((word: string | undefined) => word !== undefined);
+    const nums = words.filter((word: string) => /^\d{1,4}$/.test(word));
+    const other = words.filter((word: string) => !/^\d{1,4}$/.test(word));
+    const err = (message: string) => { process.stderr.write(message + '\n'); };
+    const [number] = nums;
+    if (number === undefined || nums.length > 1 || other.length > 1) { err('teach reset: give one lesson number'); return EXIT_ERROR; }
+    const ws = workspace(other[0]);
+    if (!ws) return usage();
+    return resetTask(ws, number.padStart(LESSON_NUMBER_DIGITS, '0'), { err, signals: process });
+  }
   if (verb === 'publish') {
     const ws = sub && workspace(sub, true);
     const [id, extra] = rest;

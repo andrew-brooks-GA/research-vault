@@ -183,6 +183,14 @@ test('the teach skill and LESSON-FORMAT state the checked task form: ./check and
   for (const old of ['prints `PASS`', 'FAIL: <requirement>']) assert.ok(!s.includes(old) && !f.includes(old), `the old checker output is still stated: ${old}`);
 });
 
+test('the format gives a task step one action and its expected result, and the learner resets with ./reset N', () => {
+  const f = read('skills/research-teach/LESSON-FORMAT.md');
+  for (const x of ['data-expect', 'one action', './reset N', 'LESSON_STEP_OVERLOADED', 'LESSON_STEP_NO_EXPECT', 'guidance, not tested']) assert.ok(f.includes(x), `LESSON-FORMAT lacks ${x}`);
+  for (const old of ['name `evidence/NNNN/setup.sh`', 'names `evidence/NNNN/setup.sh`', 'run `evidence/NNNN/setup.sh`', '`evidence/NNNN/setup.sh` and `./check N`']) assert.ok(!f.includes(old), `the format still sends the learner to the script: ${old}`);
+  const s = read('skills/research-teach/SKILL.md');
+  for (const x of ['data-expect', 'one action', 'teach reset "$@"', 'chmod +x check reset', 'echo /reset >> .gitignore']) assert.ok(s.includes(x), `teach skill lacks ${x}`);
+});
+
 test('the teach skill states the certification run: --start, --certify, --cancel and its state file (issue 79 D8)', () => {
   const s = read('skills/research-teach/SKILL.md');
   for (const x of ['./check --start <N>', '--minutes <M>', '--pass <P>', '--no-hints', './check --certify', './check --cancel', 'certification: open', '.teach-certify.json', 'echo .teach-certify.json >> .gitignore']) assert.ok(s.includes(x), `teach skill lacks ${x}`);

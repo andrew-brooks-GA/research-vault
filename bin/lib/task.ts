@@ -322,6 +322,18 @@ function taskProblem(ws: string, lessonNumber: string) {
   return null;
 }
 
+// `teach reset N`, the learner's `./reset N`: the checks a certification start makes of a task (taskProblem), then its
+// setup.sh as the start runs it (runSetup). The script's exit code, or EXIT_ERROR after one `teach reset: NNNN: <why>` line.
+export async function resetTask(ws: string, lessonNumber: string, io?: Pick<StartIO, 'err' | 'env' | 'setup' | 'signals'> | null): Promise<number> {
+  if (!io?.signals) throw new Error('resetTask: expected a signal source');
+  const { err, env = process.env, setup = runSetup, signals } = io;
+  const problem = taskProblem(ws, lessonNumber);
+  const status = problem ? { problem } : await setup(ws, lessonNumber, { env, signals });
+  if (typeof status.code === 'number' && !status.problem) return status.code;
+  err(`teach reset: ${lessonNumber}: ${status.problem ?? `setup.sh ended with ${status.code}`}`);
+  return EXIT_ERROR;
+}
+
 // D8's start. `nums` are the lesson numbers as given; `minutes` and `pass` are null when not given, else the value as
 // given. Every check runs before the state is written; the state is created with the flag that fails when it exists,
 // with started null; each setup.sh runs in order; then started is the clock after the last setup. A setup that does
