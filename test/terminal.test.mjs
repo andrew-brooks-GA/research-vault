@@ -822,6 +822,25 @@ test('/terminal/<file> sends each file of the terminal folder with its type, wit
   }
 });
 
+test('under --terminal a lesson opened as a page of its own goes to the terminal view; a frame, a request without the cookie and a server without --terminal get the lesson', async () => {
+  const ws = join(tempDir('rv-term-redirect-'), 'ws');
+  mkdirSync(join(ws, 'lessons'), { recursive: true });
+  writeFileSync(join(ws, 'lessons', '0001-intro.html'), '<!doctype html><title>Intro</title>\n');
+  const t = newT();
+  const { port } = await start(ws, { terminal: true, openToken: t });
+  const cookie = await openCookie(port, t);
+  const page = await req(port, { path: '/lessons/0001-intro.html', headers: { Cookie: cookie, 'Sec-Fetch-Dest': 'document' } });
+  assert.deepEqual([page.status, page.headers.location], [303, '/term/lessons/0001-intro.html']);
+  const frame = await req(port, { path: '/lessons/0001-intro.html', headers: { Cookie: cookie, 'Sec-Fetch-Dest': 'iframe' } });
+  assert.equal(frame.status, 200, 'the terminal view frames the lesson, so a frame gets the lesson itself');
+  assert.equal((await req(port, { path: '/lessons/0001-intro.html', headers: { Cookie: cookie } })).status, 200, 'no Sec-Fetch-Dest header');
+  assert.equal((await req(port, { path: '/lessons/0001-intro.html', headers: { 'Sec-Fetch-Dest': 'document' } })).status, 200, 'no cookie');
+  assert.equal((await req(port, { path: '/lessons/0002-none.html', headers: { Cookie: cookie, 'Sec-Fetch-Dest': 'document' } })).status, 404, 'no such lesson');
+  const plain = await start(ws, { labs: true, openToken: t });
+  const plainCookie = await openCookie(plain.port, t);
+  assert.equal((await req(plain.port, { path: '/lessons/0001-intro.html', headers: { Cookie: plainCookie, 'Sec-Fetch-Dest': 'document' } })).status, 200, 'without --terminal');
+});
+
 test('/term/lessons/<lesson id>.html: with the cookie, the page framing /lessons/<lesson id>.html beside the terminal; 403 without; 404 for no lesson file', async () => {
   const ws = join(tempDir('rv-term-page-'), 'my <ws> & "x"');
   mkdirSync(join(ws, 'lessons'), { recursive: true });

@@ -335,6 +335,15 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
       const page = terminalLessonPage(ws, id);
       return page === null ? send(req, res, HTTP.notFound, 'not found\n') : send(req, res, HTTP.ok, page, 'text/html; charset=utf-8');
     }
+    // Under --terminal a lesson opened as a page of its own goes to the terminal view. That view frames the lesson, so a
+    // request from a frame gets the lesson itself; browsers say which with Sec-Fetch-Dest.
+    if (terminal && req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' && hasCookie(req, port)) {
+      const id = /^\/lessons\/([^/]+)\.html$/.exec(path)?.[1];
+      if (id !== undefined && terminalLessonPage(ws, id) !== null) {
+        res.writeHead(HTTP.seeOther, { Location: `/term/lessons/${id}.html` });
+        return res.end();
+      }
+    }
     if (terminal && path.startsWith('/terminal/')) {
       const name = path.slice('/terminal/'.length);
       return Object.hasOwn(TERMINAL_FILES, name) ? send(req, res, HTTP.ok, readFileSync(join(TERMINAL_DIR, name)), TERMINAL_FILES[name]) : send(req, res, HTTP.notFound, 'not found\n');
