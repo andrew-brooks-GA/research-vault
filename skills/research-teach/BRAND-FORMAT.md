@@ -61,6 +61,8 @@ A divider page needs no claims verdict: it shows the `Project:` titles and lesso
 
 Without `dividers`, there is no divider page and `/dividers/<k>.html` is 404.
 
+Format 2 key points keep the bundle’s static emphasis. Additional local brand stylesheets must not animate or transition a mark or its ancestors; lesson lint follows their imports (`LESSON_KEY_POINT_ANIMATED`). Print overrides brand color tokens with its own dark text and white surfaces, including figures, captions, code, marks and feedback. Check branded dark pages with background printing both enabled and disabled.
+
 ## An invalid brand
 
 `teach serve` prints one line at start and serves every page without the brand. A containment failure in `brand.json` or its tokens file makes the brand invalid. `teach export` checks containment first: a walk that finds a path outside its allowed location or one it cannot resolve prints `unservable "<path>"` on stdout and refuses the copy with exit 1 before brand validation; this includes `brand/` resolving away from its own place. When containment checks pass, export can read its input files and the brand is invalid, export prints one brand diagnostic, writes nothing and exits 1.
@@ -73,7 +75,7 @@ With a `brand/` folder, `teach lint` reports these errors, in `brand/brand.json`
 - `BRAND_TOKEN_UNKNOWN`: a `color` key that is not a token, by name.
 - `BRAND_FILE_MISSING`: `logo.light`, `logo.dark`, `favicon` or `dividers.image` naming a path that is not a regular file, by key and path.
 - `BRAND_ALT_MISSING`: a `logo` or `dividers` with no non-empty `alt`.
-- `BRAND_CONTRAST`: a pair under 4.5:1 in the light or the dark scheme, with the scheme, the two tokens, their values and the ratio. Each token takes the brand's value for that scheme, or else `lesson.css`'s. The pairs are `--ink` on `--bg`, `--card`, `--chip`, `--ok-bg`, `--bad-bg` and `--mark`; `--muted` on `--bg` and `--card`; `--link` on `--bg` and `--card`; and `--code-ink` on `--code-bg`.
+- `BRAND_CONTRAST`: a pair under 4.5:1 in the light or the dark scheme, with the scheme, the two tokens, their values and the ratio. Each token takes the brand's value for that scheme, or else `lesson.css`'s. The pairs are `--ink` on `--bg`, `--card`, `--chip`, `--ok-bg`, `--bad-bg`, `--mark` and `--code-bg`; `--muted` on `--bg`, `--card` and `--code-bg`; `--link` on `--bg`, `--card` and `--mark`; and `--code-ink` on `--code-bg`, `--bg`, `--card` and `--mark`. Figure ink and captions use the code background; command controls use code ink; segment links and Skip use link ink; completion status and explanations use muted ink; feedback options use ink on success/failure backgrounds; key-point marks use ink on mark. When a whole step is marked, its expected results use ink (the mark sets muted to ink), and its links and command controls also use the mark background.
 - `BRAND_OFF_PALETTE`, on a lesson or reference page: a figure's fill or stroke colour, which is the warning `WARN_FIGURE_COLOR` without a brand. Also each `#hex`, `rgb(`, `rgba(`, `hsl(` or `hsla(` colour in a `style` attribute or in the rules of a `<style>` element; its selectors are not read.
 - `BRAND_VOICE`, on a lesson: each `voice.avoid` term in its prose, with its `use` when set. The match is case-sensitive and whole-word. The prose is every block but `sources` and `followup` with its `<pre>`, `<code>` and `<script>` elements removed, plus the quiz and predict items' questions, options and explanations.
 

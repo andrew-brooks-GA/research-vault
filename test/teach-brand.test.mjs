@@ -382,16 +382,18 @@ test('brand lint: each BRAND_ code an error naming the path, token, colour or te
     assert.deepEqual(brandOnly({ color: { light: { '--brand-primary': '#ff6600' } } }), [`BRAND_TOKEN_UNKNOWN  ${J}: color.light: --brand-primary is not a token of lesson.css`]);
     assert.deepEqual(brandOnly({ logo: { light: 'logo.svg' } }, { 'logo.svg': SVG('#000') }), [`BRAND_ALT_MISSING  ${J}: logo has no non-empty alt; set logo.alt to the text the logo shows`]);
     const contrast = brandOnly({ color: { light: { '--ink': '#f6f7fa' } } });
-    assert.equal(contrast.length, 6, contrast.join('\n'));
+    assert.equal(contrast.length, 7, contrast.join('\n'));
     assert.ok(contrast.includes(`BRAND_CONTRAST  ${J}: light: --ink #f6f7fa on --bg #f6f7fa is 1.00:1, under 4.5:1`), contrast.join('\n'));
     assert.ok(contrast.every((l) => l.startsWith(`BRAND_CONTRAST  ${J}: light: --ink #f6f7fa on --`)));
     assert.deepEqual(brandOnly({ color: { light: { '--link': '#777777' } } }), [
       `BRAND_CONTRAST  ${J}: light: --link #777777 on --bg #f6f7fa is 4.18:1, under 4.5:1`,
       `BRAND_CONTRAST  ${J}: light: --link #777777 on --card #ffffff is 4.48:1, under 4.5:1`,
+      `BRAND_CONTRAST  ${J}: light: --link #777777 on --mark #fcefb4 is 3.87:1, under 4.5:1`,
     ]);
     assert.deepEqual(brandOnly({ color: { dark: { '--link': '#333' } } }), [
       `BRAND_CONTRAST  ${J}: dark: --link #333 on --bg #0b1020 is 1.50:1, under 4.5:1`,
       `BRAND_CONTRAST  ${J}: dark: --link #333 on --card #131a33 is 1.36:1, under 4.5:1`,
+      `BRAND_CONTRAST  ${J}: dark: --link #333 on --mark #4d4012 is 1.24:1, under 4.5:1`,
     ]);
     // Case-sensitive and whole-word; Quuxly is only in a <code> and a <pre>.
     assert.deepEqual(brandOnly({ voice: { avoid: [{ term: 'Zorblax', use: 'the' }, { term: 'Quuxly' }, { term: 'ZORBLAX' }, { term: 'Zorbla' }] } }),
@@ -429,9 +431,12 @@ test('two unrelated brands serve, export and lint through the same code (spec 50
     assert.deepEqual(linted, [
       ['BRAND_CONTRAST  brand/brand.json: light: --muted #c9d8e7 on --bg #f6f7fa is 1.36:1, under 4.5:1',
         'BRAND_CONTRAST  brand/brand.json: light: --muted #c9d8e7 on --card #ffffff is 1.45:1, under 4.5:1',
+        'BRAND_CONTRAST  brand/brand.json: light: --muted #c9d8e7 on --code-bg #eef1f6 is 1.28:1, under 4.5:1',
         'BRAND_VOICE  lessons/0001-good.html: uses "Frobnicator"; use "tool" (brand voice.avoid)'],
-      ['BRAND_CONTRAST  brand/brand.json: dark: --link #0a1b2c on --bg #0b1020 is 1.09:1, under 4.5:1',
+      ['BRAND_CONTRAST  brand/brand.json: light: --link #2b6cb0 on --mark #f1e2d3 is 4.27:1, under 4.5:1',
+       'BRAND_CONTRAST  brand/brand.json: dark: --link #0a1b2c on --bg #0b1020 is 1.09:1, under 4.5:1',
         'BRAND_CONTRAST  brand/brand.json: dark: --link #0a1b2c on --card #131a33 is 1.01:1, under 4.5:1',
+        'BRAND_CONTRAST  brand/brand.json: dark: --link #0a1b2c on --mark #4d4012 is 1.71:1, under 4.5:1',
         'BRAND_VOICE  lessons/0001-good.html: uses "Wibblewidget" (brand voice.avoid)'],
     ]);
   } finally { rmSync(repo.repo, { recursive: true, force: true }); }
@@ -716,4 +721,31 @@ test('dividers lint: no image or an unknown key BRAND_INVALID, a missing file BR
       assert.deepEqual(readBrand(repo.ws).problems, [{ code: 'BRAND_INVALID', message }]);
     }
   } finally { rmSync(repo.repo, { recursive: true, force: true }); }
+});
+
+test('brand contrast covers figure text and captions on code backgrounds', t => {
+  const repo = brandRepo({ color: { light: { '--code-bg': '#5b6270' } } });
+  t.after(() => rmSync(repo.repo, { recursive: true, force: true }));
+  const before = treeHash(repo.ws);
+  const lines = lintLines(repo).filter(line => line.startsWith('BRAND_CONTRAST'));
+  for (const token of ['--ink', '--muted']) assert.ok(lines.some(line => line.includes(`light: ${token} `) && line.includes('on --code-bg ')), token);
+  assert.equal(treeHash(repo.ws), before);
+});
+
+test('brand contrast covers inline command controls on page and card backgrounds', t => {
+  const repo = brandRepo({ color: { light: { '--code-ink': '#fff', '--code-bg': '#000', '--ink': '#767676', '--muted': '#767676' } } });
+  t.after(() => rmSync(repo.repo, { recursive: true, force: true }));
+  const before = treeHash(repo.ws);
+  const lines = lintLines(repo).filter(line => line.startsWith('BRAND_CONTRAST'));
+  for (const token of ['--bg', '--card']) assert.ok(lines.some(line => line.includes('light: --code-ink ') && line.includes(`on ${token} `)), token);
+  assert.equal(treeHash(repo.ws), before);
+});
+
+test('brand contrast covers controls and expected results inside a marked step', t => {
+  const repo = brandRepo({ color: { light: { '--mark': '#5b6270' } } });
+  t.after(() => rmSync(repo.repo, { recursive: true, force: true }));
+  const before = treeHash(repo.ws);
+  const lines = lintLines(repo).filter(line => line.startsWith('BRAND_CONTRAST'));
+  for (const token of ['--ink', '--link', '--code-ink']) assert.ok(lines.some(line => line.includes(`light: ${token} `) && line.includes('on --mark ')), token);
+  assert.equal(treeHash(repo.ws), before);
 });

@@ -340,3 +340,35 @@ test('format 2 print CSS source-scan guard hides activity disclosures in print a
     assert.match(print, new RegExp(`details\\[data-${attribute}\\][^{]*\\{\\s*display: none !important;`));
   }
 });
+
+test('key-point CSS source-scan guard pins one static visible style in both screen themes', () => {
+  // Guard the mark palette and static emphasis that the DOM stub cannot render.
+  const screen = readFileSync(new URL('../skills/research-teach/assets/teach-2/lesson.css', import.meta.url), 'utf8').split('@media print {')[0];
+  assert.match(screen, /\[data-key-point\]\s*\{[^}]*--muted: var\(--ink\);/);
+  assert.match(screen, /\[data-key-point\]\s*\{[^}]*color: var\(--ink\);[^}]*background: var\(--mark\);[^}]*font-weight: 600;[^}]*animation: none;[^}]*transition: none;/);
+});
+
+test('print CSS source-scan guard supplies its own palette under OS and explicit dark themes', () => {
+  // Guard print token overrides, including late brand rules; browser contrast remains a manual check.
+  const print = readFileSync(new URL('../skills/research-teach/assets/teach-2/lesson.css', import.meta.url), 'utf8').split('@media print {')[1];
+  for (const token of ['ink', 'muted', 'code-ink', 'link']) assert.match(print, new RegExp(`--${token}: #(?:000|333) !important;`));
+  for (const token of ['bg', 'card', 'code-bg', 'chip', 'ok-bg', 'bad-bg', 'mark']) assert.match(print, new RegExp(`--${token}: #fff !important;`));
+  assert.match(print, /:root, :root\[data-theme\]/);
+});
+
+test('print CSS source-scan guard reserves following-text room inside unsplittable headings without added space', () => {
+  // Pin the Firefox fallback: print-only unsplittable headings with an empty block
+  // reserving 4em, reclaimed by its negative margin; actual pagination needs a print engine.
+  const [screen, print] = readFileSync(new URL('../skills/research-teach/assets/teach-2/lesson.css', import.meta.url), 'utf8').split('@media print {');
+  assert.match(print, /h1, h2, h3, h4, h5, h6\s*\{[^}]*break-after: avoid;[^}]*page-break-after: avoid;/);
+  assert.match(print, /h1, h2, h3, h4, h5, h6\s*\{[^}]*break-inside: avoid;/);
+  assert.match(print, /h1::after, h2::after, h3::after, h4::after, h5::after, h6::after\s*\{\s*content: '';\s*display: block;\s*height: 4em;\s*margin-bottom: -4em;\s*\}/);
+  assert.doesNotMatch(screen, /h[1-6]::after/);
+});
+
+test('print CSS source-scan guard clears the page canvas as well as the body', () => {
+  // Guard the canvas background responsible for the grey tail on the last printed page.
+  const print = readFileSync(new URL('../skills/research-teach/assets/teach-2/lesson.css', import.meta.url), 'utf8').split('@media print {')[1];
+  assert.match(print, /html, body\s*\{[^}]*background: #fff !important;/);
+  assert.match(print, /@page\s*\{[^}]*background: #fff;/);
+});

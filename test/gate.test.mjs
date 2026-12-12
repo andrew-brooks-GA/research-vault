@@ -2402,8 +2402,8 @@ test('unitHashes excludes a protocol-relative script URL that matches a local as
 const segmentedQuestion = { id: 'q-open', role: 'opening', tests: 't-rule', q: 'Which rule?', options: ['Multiply', 'Add', 'Divide'], correct: 0, why: ['Factor.', 'Other rule.', 'Inverse.'] };
 function segmentedPage(question = segmentedQuestion) {
   return `<body data-lesson-format="2"><h1>Rule</h1><div data-block="mission">Learn.</div>
-<section data-segment id="s-one"><h2>One</h2><div data-block="model">Same.</div><div data-block="fact"><p>First.</p><p>Second.</p></div><div data-block="predict"><script type="application/json" data-quiz>${JSON.stringify({ items: [question] })}</script><p>Choose.</p></div></section>
-<section data-segment id="s-two"><h2>Two</h2><div data-block="model">Same.</div></section><p>Outside.</p></body>`;
+<section data-segment id="s-one"><h2>One</h2><div data-block="model" data-key-point>Same.</div><div data-block="fact"><p>First.</p><p>Second.</p></div><div data-block="predict"><script type="application/json" data-quiz>${JSON.stringify({ items: [question] })}</script><p>Choose.</p></div></section>
+<section data-segment id="s-two"><h2>Two</h2><div data-block="model" data-key-point>Same.</div></section><p>Outside.</p></body>`;
 }
 
 test('format 2 claims name segment blocks, facts, questions and frame units with qualified hashes', () => {
@@ -2448,7 +2448,7 @@ test('format 2 checked activity dependencies reopen claims when checker or requi
   const page = join(root, 'lessons', '0001-task.html');
   const requirements = join(root, 'evidence', '0001', 'requirements.json');
   const checker = join(root, 'evidence', '0001', 'check.sh');
-  writeFileSync(page, '<body data-lesson-format="2" data-shape="task"><section data-segment id="s-do"><div data-block="task">Do it.</div></section></body>');
+  writeFileSync(page, '<body data-lesson-format="2" data-shape="task"><section data-segment id="s-do"><div data-block="task" data-key-point>Do it.</div></section></body>');
   writeFileSync(requirements, '{"requirements":[]}');
   writeFileSync(checker, 'echo ok first\n');
   recordVerdict(root, page, 'PASS');

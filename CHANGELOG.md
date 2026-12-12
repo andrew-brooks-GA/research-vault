@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P6 print headings reserve following-text room for Firefox with a print-only, unsplittable heading and a space-neutral pseudo-element; retain break-after hints and pin the fallback in the CSS guard.
+
+- Teach format 2 page design (P6): static key-point marks and presence/motion lint, extended brand contrast, ordered-list map numbering, and independent print colors with white pages and headings kept with following text. Legacy assets remain unchanged.
+
 - Teach P5: judge every deferred inventory item before present use; only safe later deferrals can pass depth review. Supply all inventory sources with their actual type and file, report unresolved sources, preserve required limits before action, and repair needed items before use or move their dependent task. Add the paired depth fixtures for P8.
 
 - Fix P3b test compatibility: exercise unsupported results with version 3 and give the isolated format 2 task draft its pinned export dependencies; preserve shared format 1 fixtures.

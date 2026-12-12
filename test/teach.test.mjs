@@ -301,9 +301,10 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
     .replace(/<pre><code>(printf[^\n]*)\n([^<]*)<\/code><\/pre>/, (_, first, second) =>
       `<pre><code id="c-sol-1" data-command aria-describedby="e-sol-1">${first}</code></pre><p id="e-sol-1" data-expect="c-sol-1">No output. The prediction file holds 48.</p>` +
       `<pre><code id="c-sol-2" data-command aria-describedby="e-sol-2">${second}</code></pre><p id="e-sol-2" data-expect="c-sol-2">No output. The output file holds 48.</p>`)
-    .replace('<section data-block="model"', '<nav data-step-map><a href="#s-task" aria-current="step">Task</a><a href="#s-final">Recall</a></nav>' +
+    .replace('<section data-block="model"', '<nav data-step-map><ol><li><a href="#s-task" aria-current="step">Task</a></li><li><a href="#s-final">Recall</a></li></ol></nav>' +
       '<section data-segment id="s-task"><h2>Predict and check</h2>' + quiz('predict', [question('q-open', 'opening', 0)]) +
       '<section id="t-model" data-block="model"')
+    .replace('fx takes a number and returns a number.', '<span data-key-point>fx takes a number and returns a number.</span>')
     .replace('<section data-block="sources"', quiz('quiz', [question('q-recall', 'retrieval', 0)]) + '</section>' +
       '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
       quiz('quiz', [question('q-final-one', 'final', 0), question('q-final-two', 'final', 0)]) + '</section>' +

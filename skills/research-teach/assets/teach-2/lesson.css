@@ -42,6 +42,7 @@ body > h2, h2:first-child, h3:first-child { margin-top: 0; }
 p { margin: 0 0 0.9rem; }
 p:last-child { margin-bottom: 0; }
 a { color: var(--link); }
+[data-key-point] { --muted: var(--ink); color: var(--ink); background: var(--mark); font-weight: 600; text-decoration: underline; text-underline-offset: 0.15em; animation: none; transition: none; }
 mark { background: var(--mark); color: inherit; }
 
 code, pre { font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -130,7 +131,7 @@ dfn { font-style: normal; font-weight: 600; border-bottom: 2px solid var(--c-fac
    the button outside their pre; inline commands keep it in flow. The terminal control replaces it. */
 .command-box { position: relative; }
 .command-box > pre { padding-right: 4.5rem; min-height: 2.2rem; }
-.command-copy { font: inherit; font-size: 0.72rem; line-height: 1.4; padding: 0.1rem 0.6rem; margin-left: 0.4rem; border-radius: 4px; cursor: pointer; color: var(--code-ink); background: transparent; border: 1px solid currentColor; opacity: 0.85; user-select: none; }
+.command-copy { font: inherit; font-size: 0.72rem; line-height: 1.4; padding: 0.1rem 0.6rem; margin-left: 0.4rem; border-radius: 4px; cursor: pointer; color: var(--code-ink); background: transparent; border: 1px solid currentColor; user-select: none; }
 .command-box > .command-copy { position: absolute; top: 0.45rem; right: 0.5rem; margin: 0; }
 .command-box:has(.term-run) > .command-copy,
 .command-inline:has(.term-run) > .command-copy { display: none; }
@@ -187,6 +188,23 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
   [data-block]::before { left: 0.9rem; }
 }
 @media print {
+  /* Own palette wins over OS, explicit and late brand themes. White surfaces also work
+     when the print dialog omits backgrounds; underline preserves key-point emphasis. */
+  :root, :root[data-theme] {
+    color-scheme: light;
+    --bg: #fff !important; --card: #fff !important; --ink: #000 !important; --muted: #333 !important;
+    --code-bg: #fff !important; --code-ink: #000 !important; --link: #000 !important; --chip: #fff !important;
+    --ok-bg: #fff !important; --ok: #000 !important; --bad-bg: #fff !important; --bad: #000 !important; --mark: #fff !important;
+  }
+  @page { background: #fff; }
+  html, body { background: #fff !important; }
+  /* Firefox needs room inside the heading to keep following text on its page.
+     Reclaim the reservation so it adds no visible space. */
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; break-inside: avoid; }
+  h1::after, h2::after, h3::after, h4::after, h5::after, h6::after {
+    content: ''; display: block; height: 4em; margin-bottom: -4em;
+  }
+
   details[data-hint], details[data-solution], details[data-answer] { display: none !important; }
   button, input, select, textarea, summary, label:has([data-completed]),
   [data-step-map], [data-next-segment], [data-skip-example], .lesson-nav,
@@ -195,10 +213,11 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
   .quiz-print, .quiz-answer, [data-step] { break-inside: avoid; }
   .quiz-appendix { break-before: page; }
   [data-segment] { display: block; }
-  [data-key-point] { animation: none !important; }
+  [data-key-point] { animation: none !important; transition: none !important; }
   pre { white-space: pre-wrap; overflow: visible; }
   body { max-width: none; margin: 0; display: block; color: #000; background: #fff; }
-  [data-block] { break-inside: avoid; margin: 1rem 0; }
+  /* A block may continue on the next page, so that it starts under its heading; a question, an answer and a step stay whole. */
+  [data-block] { break-inside: auto; margin: 1rem 0; }
   figure { overflow: visible; }
   figure svg { min-width: 0; }
 }

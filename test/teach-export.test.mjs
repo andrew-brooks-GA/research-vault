@@ -1342,7 +1342,7 @@ function standaloneCourse(t, shape = 'task') {
       writeFileSync(join(ws, path), bytes, { mode: statSync(join(fixture.ws, path)).mode });
     }
     const path = join(ws, LAB_LESSON);
-    writeFileSync(path, `<body data-lesson-format="2" data-asset-bundle="teach-2" data-shape="${shape}" data-lesson="0001-one"><h1>One</h1><section data-segment id="s-one"><h2>One</h2><section data-block="task"><code id="c-tool" data-command aria-describedby="e-tool">./fxctl</code><pre id="e-tool" data-expect="c-tool">fixture</pre></section></section><link rel="stylesheet" href="../assets/teach-2/lesson.css"><script type="module" src="../assets/teach-2/quiz.js"></script></body>`);
+    writeFileSync(path, `<body data-lesson-format="2" data-asset-bundle="teach-2" data-shape="${shape}" data-lesson="0001-one"><h1>One</h1><section data-segment id="s-one"><h2>One</h2><section data-block="task"><code data-key-point id="c-tool" data-command aria-describedby="e-tool">./fxctl</code><pre id="e-tool" data-expect="c-tool">fixture</pre></section></section><link rel="stylesheet" href="../assets/teach-2/lesson.css"><script type="module" src="../assets/teach-2/quiz.js"></script></body>`);
   } });
   t.after(() => rmSync(course.repo, { recursive: true, force: true }));
   readLessonState(course.ws, '0001-one');

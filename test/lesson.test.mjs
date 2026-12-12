@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, renameSync, chmodSync, readdirSync, symlinkSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv, watchFileOpens } from './helpers.mjs';
@@ -2237,9 +2237,9 @@ function segmentPage() {
   const question = (id, role) => ({ id, role, tests: 't-rule', q: 'Which rule?', options: ['Multiply', 'Subtract', 'Addition'], correct: 0, why: ['Uses a factor.', 'Changes the rule.', 'Uses a sum.'] });
   const block = (name, items) => `<div data-block="${name}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div>`;
   return '<head><link rel="stylesheet" href="../assets/teach-2/lesson.css"></head><body data-lesson-format="2" data-asset-bundle="teach-2" data-shape="concept"><h1>Rule</h1><div data-block="mission">Learn the rule.</div>' +
-    '<nav data-step-map><a href="#s-rule" aria-current="step">Rule</a><a href="#s-final">Recall</a></nav>' +
+    '<nav data-step-map><ol><li><a href="#s-rule" aria-current="step">Rule</a></li><li><a href="#s-final">Recall</a></li></ol></nav>' +
     '<section data-segment id="s-rule"><h2>Rule</h2>' + block('predict', [question('q-open', 'opening')]) +
-    '<div data-block="model" data-no-figure><p id="t-rule">Multiply by six.</p></div><div data-block="fact"><p>The result is twelve.</p></div>' +
+    '<div data-block="model" data-no-figure><p id="t-rule"><span data-key-point>Multiply by six.</span></p></div><div data-block="fact"><p>The result is twelve.</p></div>' +
     '<div data-block="step"><ol><li data-step id="st-run">Run it.<span data-expect="st-run">Twelve.</span><label><input type="checkbox" data-completed>Completed</label></li></ol></div>' +
     block('quiz', [question('q-recall', 'retrieval')]) + '</section>' +
     '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
@@ -2255,13 +2255,17 @@ function segmentSnapshot(dir) {
     }).sort(([left], [right]) => left.localeCompare(right));
 }
 
-function segmentLint(t, html = segmentPage(), folder = 'drafts') {
+function segmentLint(t, html = segmentPage(), folder = 'drafts', files = {}) {
   const dir = copyFixture();
   cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, folder), { recursive: true });
   const path = join(dir, folder, '0010-segments.html');
   writeFileSync(path, html);
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  }
   const before = segmentSnapshot(dir);
   const findings = lintLesson(path, ctxFor(dir));
   assert.deepEqual(segmentSnapshot(dir), before, 'lint changes no file names or bytes');
@@ -2290,7 +2294,7 @@ for (const [name, edit, code] of [
   ['keeps frame blocks unique across segments', html => html.replace('<h2>Rule</h2>', '<h2>Rule</h2><div data-block="mission">Extra</div>'), 'LESSON_BLOCK_REPEATED'],
   ['checks opening option explanations', html => html.replace('"why":["Uses a factor.","Changes the rule.","Uses a sum."]', '"why":[]'), 'QUIZ_WHY_MISSING'],
   ['excludes openings from the retrieval minimum', html => html.replace(/,\{"id":"q-final-two"[^]*?\}\]/, ']'), 'QUIZ_TOO_FEW'],
-  ['requires model before its facts locally', html => html.replace('<div data-block="model" data-no-figure><p id="t-rule">Multiply by six.</p></div>', '').replace('</h2>', '</h2><div data-block="fact">Early fact</div>'), 'LESSON_BLOCK_ORDER'],
+  ['requires model before its facts locally', html => html.replace('<div data-block="model" data-no-figure><p id="t-rule"><span data-key-point>Multiply by six.</span></p></div>', '').replace('</h2>', '</h2><div data-block="fact">Early fact</div>'), 'LESSON_BLOCK_ORDER'],
 ]) {
   test(`format 2 ${name}`, t => {
     const findings = segmentLint(t, edit(segmentPage()));
@@ -2338,7 +2342,7 @@ test('format 2 allows a model in an earlier segment to precede later facts', t =
 });
 
 test('format 2 requires an earlier worked example before an attempt at its procedure', t => {
-  const html = segmentPage().replace('<ol>', '<ol data-procedure="multiply">')
+  const html = segmentPage().replace('<div data-block="step"><ol>', '<div data-block="step"><ol data-procedure="multiply">')
     .replace('</section><section data-segment data-retrieval', '<div data-block="example" data-procedure="multiply">Too late.</div></section><section data-segment data-retrieval');
   assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER' && !finding.warning));
 });
@@ -2522,7 +2526,7 @@ function procedureLint(t, { declaration = 'save-v1', activity = 'save-v1', examp
   const dir = copyFixture(); t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   writeFileSync(join(dir, 'PATH.md'), `10. Save | procedures: ${declaration} | lesson: 0010-segments\n`);
-  let html = segmentPage().replace('<ol>', `<ol data-procedure="${activity}">`);
+  let html = segmentPage().replace('<div data-block="step"><ol>', `<div data-block="step"><ol data-procedure="${activity}">`);
   html = after ? html.replace('</ol></div>', `</ol></div>${example}`) : html.replace('<div data-block="step">', example + '<div data-block="step">');
   if (old) html = html.replace('data-lesson-format="2"', '');
   const page = join(dir, 'lessons/0010-segments.html'); writeFileSync(page, html);
@@ -2662,4 +2666,37 @@ test('format 2 checked task lint requires its export dependency manifest without
   const findings = lintLesson(join(dir, TASK_SHAPE_LESSON), ctxFor(dir));
   assert.ok(findings.some(finding => finding.code === 'TASK_EXPORT_INVALID' && !finding.warning));
   assert.deepEqual(readFileSync(join(dir, 'evidence/0007/check.sh')), before);
+});
+
+test('key points are required in each teaching segment even without new terms, but not in retrieval or old publications', t => {
+  for (const folder of ['drafts', 'lessons']) {
+    const findings = segmentLint(t, segmentPage().replace('data-key-point', 'data-unused'), folder);
+    assert.deepEqual(findings.filter(f => f.code === 'LESSON_KEY_POINT_MISSING').map(f => f.warning), [false]);
+    assert.deepEqual(segmentLint(t, segmentPage(), folder).filter(f => f.code.startsWith('LESSON_KEY_POINT')), []);
+  }
+  assert.deepEqual(segmentLint(t, segmentPage().replace('data-lesson-format="2"', '').replace('data-key-point', 'data-unused'), 'lessons').filter(f => f.code.startsWith('LESSON_KEY_POINT')), []);
+  assert.ok(segmentLint(t, segmentPage().replace('data-lesson-format="2"', '').replace('data-key-point', 'data-unused')).some(f => f.code === 'LESSON_KEY_POINT_MISSING'));
+});
+
+test('key-point motion lint rejects page rules and inline motion on marks or ancestors without changing files', t => {
+  for (const css of ['[data-key-point] { animation: pulse 1s infinite; }', '#s-rule { transition: opacity 1s; }', 'body { animation-name: pulse; }', '@media screen { span[data-key-point]:hover { transition-duration: 1s; } }']) {
+    assert.ok(segmentLint(t, segmentPage().replace('</head>', `<style>${css}</style></head>`)).some(f => f.code === 'LESSON_KEY_POINT_ANIMATED'), css);
+  }
+  for (const style of ['animation: pulse 1s', String.raw`\61nimation: pulse 1s`]) {
+    assert.ok(segmentLint(t, segmentPage().replace('<section data-segment', `<section style="${style}" data-segment`)).some(f => f.code === 'LESSON_KEY_POINT_ANIMATED'));
+  }
+  assert.deepEqual(segmentLint(t, segmentPage().replace('</head>', '<style>.unrelated { animation: pulse 1s; } [data-key-point] { animation: none; transition: none; }</style></head>')).filter(f => f.code === 'LESSON_KEY_POINT_ANIMATED'), []);
+});
+
+test('key-point motion lint follows loaded local styles and imports including brand styles without changing files', t => {
+  const html = segmentPage().replace('</head>', '<link rel="stylesheet" href="../brand/lesson.css"></head>');
+  const files = { 'brand/lesson.css': '@import "motion.css";', 'brand/motion.css': '[data-segment] { animation: pulse 1s infinite; }' };
+  assert.ok(segmentLint(t, html, 'drafts', files).some(f => f.code === 'LESSON_KEY_POINT_ANIMATED'));
+});
+
+test('segment maps use ordered-list numbering with unnumbered labels', t => {
+  assert.deepEqual(segmentLint(t).filter(f => f.code === 'LESSON_SEGMENT_MAP'), []);
+  for (const html of [segmentPage().replace('>Rule</a>', '>1 Rule</a>'), segmentPage().replace('<ol><li><a', '<ul><li><a').replace('</a></li></ol></nav>', '</a></li></ul></nav>')]) {
+    assert.ok(segmentLint(t, html).some(f => f.code === 'LESSON_SEGMENT_MAP'));
+  }
 });

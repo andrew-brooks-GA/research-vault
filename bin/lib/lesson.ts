@@ -948,11 +948,17 @@ function segmentFindings(raw: string, review: boolean, add: AddFinding) {
   }
   const maps = lessonElements(raw, 'data-step-map');
   const map = maps[0];
-  const mapLinks = map ? [...openingTags(map.html)].filter(tag => tag.name === 'a') : [];
-  if (maps.length !== 1 || !map || map.offset > (segments[0]?.offset ?? -1) ||
+  const mapLinks = map ? lessonElements(map.html).filter(tag => tag.name === 'a') : [];
+  const mapLists = map ? lessonElements(map.html).filter(tag => tag.name === 'ol') : [];
+  const mapList = mapLists[0];
+  const mapItems = map ? lessonElements(map.html).filter(tag => tag.name === 'li') : [];
+  if (mapLists.length !== 1 || !mapList || mapItems.length !== segments.length ||
+      mapLinks.some(link => /^\s*\d+[.)]?\s/.test(textOf(link.html)) ||
+        !mapItems.some(item => mapList.start <= item.offset && item.end <= mapList.end && item.start <= link.offset && link.end <= item.end)) ||
+      maps.length !== 1 || !map || map.offset > (segments[0]?.offset ?? -1) ||
       mapLinks.map(tag => attrOf(tag.attrs, 'href')).join() !== segments.map(segment => '#' + segment.id).join() ||
       mapLinks.filter(tag => attrOf(tag.attrs, 'aria-current') === 'step').length !== 1) {
-    add('LESSON_SEGMENT_MAP', 'one step map before the segments must link every segment in order and mark one current step');
+    add('LESSON_SEGMENT_MAP', 'one ordered-list step map before the segments must link every segment in order with unnumbered labels and mark one current step');
   }
   const headings = tags.filter(tag => /^h[1-6]$/.test(tag.name));
   let level = 0;
@@ -1071,6 +1077,87 @@ function assetFindings(html: string, workspace: string, page: string, add: AddFi
   for (const issue of teachAssetIssues(workspace)) add(issue.code, issue.message);
 }
 
+
+function keyPointMissingFindings(raw: string, add: AddFinding): void {
+  for (const segment of parseSegments(raw)) {
+    const blocks = blockSpans(segment.html);
+    const tags = [...openingTags(segment.html)];
+    const teaching = blocks.some(block => !['predict', 'quiz'].includes(block.name)) ||
+      tags.some(tag => /^(?:p|pre|ol|ul|figure|table|dfn)$/.test(tag.name) &&
+        !blocks.some(block => ['predict', 'quiz'].includes(block.name) && block.start <= tag.offset && tag.offset < block.end));
+    if (teaching && !tags.some(tag => attrOf(tag.attrs, 'data-key-point') !== null)) {
+      add('LESSON_KEY_POINT_MISSING', `segment ${segment.id} needs a key-point mark on a short phrase, relation or step`);
+    }
+  }
+}
+
+// Static screening, not a browser cascade: conditional rules remain relevant. Complex selectors
+// are conservatively checked rather than claiming that an unparsed selector cannot affect a mark.
+function keyPointMotionFindings(raw: string, workspace: string, page: string, add: AddFinding): void {
+  const elements = lessonElements(raw);
+  const marks = elements.filter(element => attrOf(element.attrs, 'data-key-point') !== null);
+  if (!marks.length) return;
+  const affected = elements.filter(element => marks.some(mark => element.offset <= mark.offset && mark.end <= element.end));
+  const cssAsciiMax = 127;
+  const normalize = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\([0-9a-f]{1,6})\s?|\\([^\n])/gi,
+    (whole: string, hex: string | undefined, escaped: string | undefined) => {
+      if (!hex) return escaped ?? '';
+      const point = parseInt(hex, HEX_RADIX);
+      return point <= cssAsciiMax ? String.fromCodePoint(point) : whole;
+    });
+  const motion = (declarations: string) => [...normalize(declarations).matchAll(/(?:^|;)\s*(?:-webkit-)?(?:animation|transition)(?:-[a-z-]+)?\s*:\s*([^;{}]+)/gi)]
+    .some(match => !/^(?:none|0s|0ms|0)(?:\s*!important)?$/i.test(captured(match[1], 'keyPointMotionFindings').trim()));
+  const couldMatch = (selector: string) => {
+    // Simple compounds can be excluded precisely. Pseudo classes, combinators and nesting may
+    // depend on runtime state; screen them conservatively when motion is declared.
+    if (/[\\:>+~&|]/.test(selector) || /\s/.test(selector.replace(/\[[^\]]*\]/g, '').trim())) return true;
+    const attributes = [...selector.matchAll(/\[([\w-]+)(?:\s*=\s*["']?([^\]"']+)["']?)?\]/g)];
+    const plain = selector.replace(/\[[^\]]*\]/g, '');
+    const tag = /^[a-z][\w-]*/i.exec(plain)?.[0];
+    const id = /#([\w-]+)/.exec(plain)?.[1];
+    const classes = [...plain.matchAll(/\.([\w-]+)/g)].map(match => match[1]);
+    if (tag === 'html' || selector === '*') return true;
+    return affected.some(element => (!tag || tag.toLowerCase() === element.name) && (!id || id === element.id) &&
+      classes.every(name => (attrOf(element.attrs, 'class') ?? '').split(/\s+/).includes(name ?? '')) &&
+      attributes.every(match => {
+        const value = attrOf(element.attrs, captured(match[1], 'keyPointMotionFindings'));
+        return value !== null && (match[STYLE_VALUE_GROUP] === undefined || value === match[STYLE_VALUE_GROUP]);
+      }));
+  };
+  for (const element of affected) if (motion(attrOf(element.attrs, 'style') ?? '')) {
+    add('LESSON_KEY_POINT_ANIMATED', 'remove animation and transition from a key-point mark or its ancestor');
+  }
+  const visited = new Set<string>();
+  function stylesheet(source: string, from: string): void {
+    const target = imageTarget(workspace, dirname(from), source, { dirs: STATIC_DIRS });
+    if (!target.ok || target.body == null) {
+      add('LESSON_ASSET_MISSING', `cannot inspect key-point styles: ${source}`);
+      return;
+    }
+    if (visited.has(target.path)) return;
+    visited.add(target.path);
+    inspect(target.body.toString('utf8'), join(workspace, target.path));
+  }
+  function inspect(source: string, from: string): void {
+    const css = normalize(source);
+    for (const imported of css.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?|@import\s+url\(\s*([^\s)]+)\s*\)/gi)) {
+      stylesheet(imported[1] ?? captured(imported[STYLE_VALUE_GROUP], 'keyPointMotionFindings'), from);
+    }
+    for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (motion(captured(rule[STYLE_VALUE_GROUP], 'keyPointMotionFindings')) &&
+          captured(rule[1], 'keyPointMotionFindings').split(',').some(selector => couldMatch(selector.trim()))) {
+        add('LESSON_KEY_POINT_ANIMATED', `remove animation and transition that may affect a key-point mark or its ancestor (${relative(workspace, from)})`);
+      }
+    }
+  }
+  for (const element of elements) {
+    if (element.name === 'style') inspect(element.html, page);
+    if (element.name === 'link' && (attrOf(element.attrs, 'rel') ?? '').toLowerCase().split(/\s+/).includes('stylesheet')) {
+      stylesheet(attrOf(element.attrs, 'href') ?? '', page);
+    }
+  }
+}
+
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const cls = lessonClass(filePath);
   if (!cls) return [];
@@ -1090,7 +1177,11 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     taskStepFindings(raw, add, true);
   }
   const page = publishedPagePath(filePath);
-  if (format2 || draft) assetFindings(raw, ws, page, add);
+  if (format2 || draft) {
+    assetFindings(raw, ws, page, add);
+    keyPointMissingFindings(raw, add);
+    keyPointMotionFindings(raw, ws, page, add);
+  }
   const { blocks, quiz, cites, links } = parseLesson(raw);
   const spans = blockSpans(raw);
   const occurrences = new Map<string, number>();
@@ -1678,7 +1769,9 @@ function lintReadme(ws: string, ctx: Pick<LintContext, 'entries' | 'vaultPath'>)
 
 // Spec 50 D7: the pairs BRAND_CONTRAST checks, text token on background token, at 4.5:1 in each scheme.
 const CONTRAST_PAIRS: [string, string][] = [['--ink', '--bg'], ['--ink', '--card'], ['--ink', '--chip'], ['--ink', '--ok-bg'], ['--ink', '--bad-bg'], ['--ink', '--mark'],
-  ['--muted', '--bg'], ['--muted', '--card'], ['--link', '--bg'], ['--link', '--card'], ['--code-ink', '--code-bg']];
+  ['--muted', '--bg'], ['--muted', '--card'], ['--link', '--bg'], ['--link', '--card'], ['--code-ink', '--code-bg'], ['--ink', '--code-bg'], ['--muted', '--code-bg'],
+  ['--code-ink', '--bg'], ['--code-ink', '--card'],
+  ['--link', '--mark'], ['--code-ink', '--mark']];
 
 // Spec 50 D7: readBrand's problems, then for a valid brand its named files, the logo's alt and the contrast pairs.
 function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {

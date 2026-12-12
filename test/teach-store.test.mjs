@@ -700,7 +700,7 @@ const stateItems = [
 ];
 function stateLesson(dir, items = stateItems, step = 'Run', heading = 'Topic') {
   mkdirSync(join(dir, 'lessons'), { recursive: true });
-  writeFileSync(join(dir, 'lessons', '0001-one.html'), `<body data-lesson-format="2"><section data-segment id="s-one"><h2>${heading}</h2><ol data-procedure="run-v1"><li data-step id="st-run">${step}<input type="checkbox" data-completed></li></ol><div data-block="quiz"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div></section></body>`);
+  writeFileSync(join(dir, 'lessons', '0001-one.html'), `<body data-lesson-format="2"><section data-segment id="s-one"><h2>${heading}</h2><ol data-procedure="run-v1"><li data-step data-key-point id="st-run">${step}<input type="checkbox" data-completed></li></ol><div data-block="quiz"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div></section></body>`);
 }
 function stateWorkspace(t) {
   const dir = ws(); t.after(() => rmSync(dir, { recursive: true, force: true })); stateLesson(dir); return dir;
@@ -846,13 +846,13 @@ test('successProof does not call an opening-only format 2 lesson provable', t =>
 test('absent linked check definitions use a null digest until their appearance clears completion', t => {
   for (const missing of ['file', 'id']) {
     const dir = stateWorkspace(t), page = join(dir, 'lessons', '0001-one.html');
-    writeFileSync(page, readFileSync(page, 'utf8').replace('data-step id=', 'data-step data-check="result" id='));
+    writeFileSync(page, readFileSync(page, 'utf8').replace('data-step data-key-point id=', 'data-step data-key-point data-check="result" id='));
     const evidence = join(dir, 'evidence', '0001');
     mkdirSync(evidence, { recursive: true });
     if (missing === 'id') writeFileSync(join(evidence, 'requirements.json'), '{"requirements":[]}');
     let state = teachState.readLessonState(dir, '0001-one');
     const revision = state.stepRevisions['st-run'];
-    const tuple = ['step-v2', 'st-run', 'run-v1', '<li data-step data-check="result" id="st-run">Run<input type="checkbox" data-completed></li>', '', null];
+    const tuple = ['step-v2', 'st-run', 'run-v1', '<li data-step data-key-point data-check="result" id="st-run">Run<input type="checkbox" data-completed></li>', '', null];
     assert.equal(revision, createHash('sha256').update(JSON.stringify(tuple)).digest('hex'));
     state = teachState.writeLessonState(dir, operation(state, 'questions', 'q-open', { state: 'answered', answer: 0 }));
     state = teachState.writeLessonState(dir, operation(state, 'steps', 'st-run', { completed: true, by: 'learner' }));

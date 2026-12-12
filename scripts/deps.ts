@@ -51,6 +51,12 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/lesson.ts', 'skills/research-teach/assets/teach-2/lesson.css', 'P6 data-key-point static emphasis, ordered-list segment map and contrast token pairs'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'P6 key-point findings, stylesheet inspection and unnumbered segment labels'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/BRAND-FORMAT.md', 'P6 figure, caption and command-control contrast pairs'],
+  ['bin/lib/lesson.ts', 'docs/REFERENCE.md', 'P6 key-point findings and segment-map numbering convention'],
+  ['skills/research-teach/assets/teach-2/lesson.css', 'skills/research-teach/assets/teach-2/reading.html', 'P6 static key points, single map numbering and independent print palette'],
+  ['skills/research-teach/assets/teach-2/lesson.css', 'skills/research-teach/SKILL.md', 'P6 screen and print acceptance, key-point emphasis and heading pagination'],
   ['bin/lib/task-export.ts', 'skills/research-teach/LESSON-FORMAT.md', 'standalone task dependency schema, root stand-in convention and TASK_EXPORT_INVALID'],
   ['bin/lib/task-export.ts', 'skills/research-teach/LAB-CONTRACT.md', 'transitive export dependencies and runtime requirements'],
   ['bin/lib/task-standalone.ts', 'bin/lib/teach.ts', 'version 2 standalone results shape and check revision'],
