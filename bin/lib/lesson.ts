@@ -16,7 +16,7 @@ import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
-import { validateEntry, missionPrefs, missionProof, successProof, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
+import { validateEntry, missionPrefs, missionProof, successProof, isReadingCourse, listedPages, newProcedures, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { TEACH_BUNDLE, teachAssetIssues } from './teach-assets.ts';
@@ -483,12 +483,50 @@ function authoredRequirementIds(file: string): Set<string> | null {
 // <details data-hint> naming one of the lesson's requirement ids stay closed (LESSON_TASK_SOLUTION); with `hintIds` null
 // (requirements.json is reported missing or unreadable) no hint is judged. Stage D (P20): a <details data-answer> inside
 // a connect block, the prompt's model answer, stays closed too.
+function procedureFindings(ws: string, id: string, raw: string, add: AddFinding) {
+  const line = lessonPathLine(ws, id);
+  const listed = line?.procedures?.filter(procedure => procedure !== 'none') ?? [];
+  const nodes = lessonElements(raw, 'data-procedure');
+  for (const activity of lessonElements(raw, 'data-step')) if (!nodes.some(node => node.offset <= activity.offset && node.end >= activity.end)) {
+    add('LESSON_PROCEDURE_UNKNOWN', 'activity needs data-procedure on itself or its procedure wrapper');
+  }
+  const examples = lessonElements(raw, 'data-block').filter(node => attrOf(node.attrs, 'data-block') === 'example');
+  for (const example of examples) if (attrOf(example.attrs, 'data-procedure') === null) add('LESSON_PROCEDURE_UNKNOWN', 'worked example needs data-procedure');
+  if (!line?.procedures) add('LESSON_PROCEDURE_UNKNOWN', 'the path line needs procedures: ids or procedures: none');
+  for (const node of nodes) if (!listed.includes(attrOf(node.attrs, 'data-procedure') ?? '')) {
+    add('LESSON_PROCEDURE_UNKNOWN', 'data-procedure must name a procedure on the lesson path line');
+  }
+  for (const procedure of listed) if (!nodes.some(node => attrOf(node.attrs, 'data-procedure') === procedure)) {
+    add('LESSON_PROCEDURE_UNKNOWN', `path procedure ${procedure} has no activity or worked example`);
+  }
+  for (const procedure of newProcedures(ws, listed)) {
+    const worked = examples.filter(node => attrOf(node.attrs, 'data-procedure') === procedure);
+    const first = nodes.find(node => attrOf(node.attrs, 'data-procedure') === procedure &&
+      !examples.some(example => example.offset <= node.offset && example.end >= node.end));
+    if (!worked.length) add('LESSON_EXAMPLE_MISSING', `new procedure ${procedure} needs a worked example`);
+    else if (first && !worked.some(node => node.end < first.offset)) add('LESSON_EXAMPLE_ORDER', `worked example must precede the first attempt at ${procedure}`);
+  }
+  const links = lessonElements(raw, 'data-skip-example');
+  const targets = lessonElements(raw, 'id');
+  const concealed = [...lessonElements(raw, 'hidden'), ...lessonElements(raw, 'aria-hidden').filter(node => attrOf(node.attrs, 'aria-hidden') === 'true'),
+    ...lessonElements(raw, 'style').filter(node => /display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrOf(node.attrs, 'style') ?? ''))];
+  for (const example of examples) {
+    const previous = examples.filter(node => node.end < example.offset).at(-1);
+    const valid = links.some(link => link.name === 'a' && link.offset > (previous?.end ?? -1) && link.offset < example.end &&
+      textOf(link.html).trim() && !concealed.some(node => node.offset <= link.offset && node.end >= link.end) &&
+      targets.some(target => `#${target.id}` === attrOf(link.attrs, 'href') && target.offset > example.end));
+    if (!valid) add('LESSON_EXAMPLE_SKIP', 'worked example needs a visible skip link naming a target after the example');
+  }
+}
+
 function closedContentFindings(html: string, solutionAllowed: boolean, hintIds: ReadonlySet<string> | null, connects: readonly BlockSpan[], add: AddFinding) {
+  const activities = isFormat2(html) ? new Set([...lessonElements(html, 'data-step').map(node => node.id),
+    ...(lessonItems(html).items ?? []).flatMap(item => isRecord(item) && typeof item.id === 'string' ? [item.id] : [])]) : new Set<string>();
   for (const { name, attrs, offset, complete } of openingTags(html)) {
     if (!complete) continue;
     const answer = attrOf(attrs, 'data-answer') !== null && connects.some(({ start, end }) => start <= offset && offset < end);
     if (attrOf(attrs, 'hidden') !== null) add('LESSON_CONTENT_CLOSED', `<${name}> has the hidden attribute; content must be in the open`);
-    else if (name === 'details' && attrOf(attrs, 'open') === null && !answer && !(solutionAllowed && attrOf(attrs, 'data-solution') !== null) && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
+    else if (name === 'details' && attrOf(attrs, 'open') === null && !answer && !((solutionAllowed || activities.has(attrOf(attrs, 'data-for') ?? '')) && attrOf(attrs, 'data-solution') !== null) && !activities.has(attrOf(attrs, 'data-hint') ?? '') && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
       add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)");
     }
   }
@@ -1218,6 +1256,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);
     });
   }
+  if (cls !== 'reference' && (format2 || draft)) procedureFindings(ws, lessonIdOf(basename(filePath)), raw, add);
   closedContentFindings(raw, checkedTaskShape(shape), hintIds, spans.filter(({ name }) => name === 'connect'), addByDraft);
   return findings;
 }
@@ -1290,11 +1329,16 @@ export function pathFringe(workspace: string, lines: readonly PathLine[]): { fri
 // Spec 17 D2. PATH_AFTER_FORWARD per after: value naming a missing, later or own line (a prerequisite has a
 // smaller number); PATH_AFTER_CYCLE once per loop, written from its smallest line. Both are violations.
 // Spec 22 D3: PATH_PROJECT_AFTER when a `Project:` line's after: names fewer than two lines.
-export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after'>[]): Finding[] {
+export function lintPath(lines: readonly Pick<PathLine, 'n' | 'title' | 'after' | 'procedures'>[]): Finding[] {
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: 'PATH.md', message, warning: false });
   const byN = new Map(lines.map((pathLine: Pick<PathLine, 'n' | 'title' | 'after'>) => [String(pathLine.n), pathLine]));
   for (const pathLine of lines) {
+    const procedures = pathLine.procedures;
+    if (procedures && (!procedures.length || new Set(procedures).size !== procedures.length ||
+      procedures.some(id => !LOCAL_ID_RE.test(id)) || (procedures.includes('none') && procedures.length !== 1))) {
+      add('PATH_PROCEDURES', `line ${pathLine.n} needs unique procedure ids or exclusive none`);
+    }
     const named = pathLine.after.filter((prerequisite: string) => prerequisite !== 'floor').length;
     if (isProject(pathLine) && named < PROJECT_PREREQUISITES_MIN) add('PATH_PROJECT_AFTER', `line ${pathLine.n} is a Project: line whose after: names ${named} line(s); a project integrates at least two`);
     for (const prerequisite of pathLine.after) {

@@ -302,3 +302,10 @@ test('format 2 quiz parsing ignores scripts in comments and reads the real quest
   const html = '<body data-lesson-format="2" data-asset-bundle="teach-2"><!-- <script type="application/json" data-quiz>{"items":[{"options":["fake"]}]}</script> --><script type="application/json" data-quiz>{"items":[{"id":"q-real","role":"final","tests":"t-rule","options":["real"]}]}</script></body>';
   assert.deepEqual(parseQuiz(html), { items: [{ id: 'q-real', role: 'final', tests: 't-rule', options: ['real'] }] });
 });
+
+test('path procedure identities preserve explicit none and shared procedure ids', t => {
+  const ws = mkdtempSync(join(tmpdir(), 'rv-procedures-'));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'PATH.md'), '1. Save | procedures: save-v1, check-v1\n2. Explain | procedures: none\n3. Old\n');
+  assert.deepEqual(readPath(ws).map(line => line.procedures), [['save-v1', 'check-v1'], ['none'], undefined]);
+});

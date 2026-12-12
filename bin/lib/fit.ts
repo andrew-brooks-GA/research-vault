@@ -1,14 +1,15 @@
 import { readFileSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isInsideWorkspaceFolder } from './containment.ts';
 import { FIT_PATH_LINE_BREAK_RE, fitReplies, removeRubric, restartFitReaders, rubricMatches, rubricPath, storeRubric } from './fit-store.ts';
 import type { FitReply } from './fit-store.ts';
 import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
-import { isLessonWorkspace, lessonPage, lessonPathLine, lessonSourceQuoteText, visibleLessonText } from './lesson-format.ts';
+import { isFormat2, isLessonWorkspace, lessonPage, lessonPathLine, lessonSourceQuoteText, visibleLessonText } from './lesson-format.ts';
 import { buildRubric, decideCodeLines, rubricEvidence } from './rubric.ts';
 import type { RubricLine } from './rubric.ts';
 import { screenName, screenText } from './screen.ts';
+import { procedureEvidence } from './teach.ts';
 
 const FIT_READER = fileURLToPath(new URL('../../agents/fit-reader.md', import.meta.url));
 const REQUIRED_READERS = 2;
@@ -52,15 +53,19 @@ function closedFit(root: string, page: string, hash: string): FitRefusal | null 
     : null;
 }
 
-function fitSnapshot({ workspace, id, abs, line }: Subject, agentBytes?: Buffer) {
+function fitSnapshot({ workspace, id, abs, line }: Subject, agentBytes?: Buffer, legacy = false) {
   if (!statSync(abs, { throwIfNoEntry: false })?.isFile()) throw new Error(`${screenName(abs)}: no regular lesson page`);
   const page = readFileSync(abs);
   const files = rubricEvidence(workspace, id);
-  const lines = buildRubric(workspace, line, files);
+  const lines = buildRubric(workspace, line, files, legacy);
   // A length and name frame each input; null is distinct from an empty file.
   const inputs: [string, Buffer | null][] = [
     ['rubric', Buffer.from(JSON.stringify(lines))], ['page', page], ['reader', agentBytes ?? readFileSync(FIT_READER)], ...files,
   ];
+  if (!legacy) {
+    inputs.push(['procedures', Buffer.from(JSON.stringify(line.procedures ?? null))], ...procedureEvidence(workspace, line.procedures ?? []));
+    if (isFormat2(page.toString('utf8'))) inputs.push(['rubric.ts', readFileSync(new URL('./rubric.ts', import.meta.url))]);
+  }
   const fit = contentHash(Buffer.concat(inputs.flatMap(([name, bytes]) => [
     Buffer.from(JSON.stringify([name, bytes?.length ?? null]) + '\n'), ...(bytes ? [bytes] : []),
   ])));
@@ -222,7 +227,10 @@ export function recordFit(root: string, subject: Subject, now = new Date()) {
 
 export function fitStatus(root: string, subject: Subject): { hash: string; verdict: Verdict | null } {
   const hash = fitHash(subject);
-  return { hash, verdict: recordedFitVerdict(root, subject.abs, hash) };
+  const verdict = recordedFitVerdict(root, subject.abs, hash);
+  if (verdict || basename(dirname(subject.abs)) !== 'lessons' || isFormat2(readFileSync(subject.abs, 'utf8'))) return { hash, verdict };
+  const baseline = fitSnapshot(subject, undefined, true).fit;
+  return { hash: baseline, verdict: recordedFitVerdict(root, subject.abs, baseline) };
 }
 
 export function lessonFits(page: string, vaultPath: string): boolean {

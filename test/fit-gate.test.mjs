@@ -92,7 +92,7 @@ test('gate rubric writes only reader lines with indented lists', async (t) => {
   assert.match(rubric, /^# Lesson fit rubric\n\nEach line comes from an answer in the opening interview\./);
   assert.match(rubric, /^- success \[Find the total\.\].*\n  - Find the total\./m);
   assert.doesNotMatch(rubric, /^- task-checked/m);
-  assert.match(rubric, /^- task-first \[Depth: tasks first\] \(absence\)/m);
+  assert.doesNotMatch(rubric, /^- task-first/m);
 });
 
 test('workspace discovery prunes fit scratch', (t) => {
@@ -311,7 +311,7 @@ function calibrationTask(t) {
 }
 
 function taskReply(...answers) {
-  return [...answers, 'task-first: MET - "nothing on the page" - No output of the task\'s commands appears before the task, and the debrief that describes the results is hidden.', 'VERDICT: FITS'].join('\n');
+  return [...answers, 'VERDICT: FITS'].join('\n');
 }
 
 test('gate fit records FITS with two valid positive replies and one unusable reply', (t) => {
@@ -645,7 +645,6 @@ test('gate fit records MISFIT when a code requirement fails before enough reader
   const ctx = workspace(t, '## Constraints\n- Depth: do it unaided\n');
   const reply = [
     'task-result: MET - "Find the total" - Fixture vote.',
-    'task-first: MET - "nothing on the page" - Fixture vote.',
     'VERDICT: FITS',
   ].join('\n');
   send(ctx, 'one', reply);
@@ -1010,4 +1009,26 @@ test('gate staged reads staged draft bytes at the draft path', async (t) => {
   appendFileSync(ctx.page, '\n<p>Unstaged edit.</p>\n');
   const result = await command(ctx, 'staged');
   assert.deepEqual(result, { code: 0, out: 'ws/drafts/0001-total.html: PASS\n', err: '' });
+});
+
+test('unchanged published format 1 retains its baseline known-tools fit while drafts use the new rubric', t => {
+  const ctx = workspace(t, '# Mission\n## Constraints\n- Depth: reading\n## Floor\n### Known tools\n- Bash\n');
+  const baseline = [{ id: 'known-tools', from: 'Bash', text: "The page does not teach these tools: bash. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output. Stating a limit, an exception or a behaviour of one of these tools that the lesson's subject depends on is not teaching the tool.", by: 'reader', absence: true }];
+  const inputs = [['rubric', Buffer.from(JSON.stringify(baseline))], ['page', Buffer.from(HTML)], ['reader', readFileSync(new URL('../agents/fit-reader.md', import.meta.url))], ...['setup.sh', 'check.sh', 'solution.sh', 'requirements.json'].map(name => [name, null])];
+  const hash = createHash('sha256').update(Buffer.concat(inputs.flatMap(([name, bytes]) => [Buffer.from(JSON.stringify([name, bytes?.length ?? null]) + '\n'), ...(bytes ? [bytes] : [])]))).digest('hex');
+  appendLedgerRow(ctx.root, { event: 'fit', file: 'ws/lessons/0001-total.html', sha256: createHash('sha256').update(HTML).digest('hex'), fit: hash, verdict: 'FITS' });
+  assert.equal(lessonFits(ctx.page, ctx.vault), false, 'a draft never uses the baseline rubric');
+  mkdirSync(join(ctx.ws, 'lessons'));
+  const published = join(ctx.ws, 'lessons/0001-total.html');
+  writeFileSync(published, HTML);
+  assert.equal(lessonFits(published, ctx.vault), true);
+  writeFileSync(published, HTML + '<p>Changed</p>');
+  assert.equal(lessonFits(published, ctx.vault), false);
+});
+
+test('fit snapshots include declared procedure identities even when no example is required', t => {
+  const ctx = workspace(t);
+  const before = fitHash(fitSubject(ctx.page));
+  writeFileSync(join(ctx.ws, 'PATH.md'), '1. Find the total | procedures: none | lesson: 0001-total\n');
+  assert.notEqual(fitHash(fitSubject(ctx.page)), before);
 });

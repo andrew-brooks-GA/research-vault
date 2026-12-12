@@ -73,3 +73,11 @@ It sets `status: superseded` and `superseded_by` on the old record and appends `
 ## Upgrading older records
 
 Records written before this format have no frontmatter and may carry a `Status: superseded by LR-NNNN` line. Run `teach lint --fix` once in the workspace: it adds the frontmatter (`kind: understanding`, `date` from the file's modification time) and, when the record numbered `LR-NNNN` exists, sets `status: superseded` and `superseded_by`; otherwise the record stays `active` and the old line stays in the body. A second run changes nothing. The fix checks and reads all records before rewriting any. It refuses a linked record or a linked temporary file for a rewrite.
+
+## Passed procedures
+
+Optional frontmatter fields are `procedures: [save-v1]`, `check_attempt: a-20261212-120000-0001` and `check_digest: <sha256>`. Add them through `teach record add` with `--procedures save-v1 --check-attempt <attempt-id> --check-digest <digest> --lesson <lesson-id>`. Read the digest from the named attempt. The writer validates the attempt, path mapping, requirement mapping and current check digest before writing any record.
+
+A requirement may name several procedures. A procedure spanning several requirements passes only when all of those requirements pass in one check run. `teach check` stores the passed procedure IDs and a digest of the requirements and checker bytes. Changing either requires another check. A general `--result pass`, a completed mark, a correct opening answer, a supplied answer or a claim of familiarity is not procedure evidence. Only an active validated record removes novelty; superseding it restores novelty.
+
+For a check judged in conversation, create a JSON file containing exactly `procedures`, `check_prompt`, `observed_response` and `pass_decision` (the latter must be `pass`). The prompt and observed response must be nonempty. Record only independent demonstrated success, never reading, participation or a supplied answer. Run `teach attempt add --lesson <id> --check-file <file>`, then add the learning record using that attempt and its digest. The record copies the prompt, observed response and pass decision. The conversation digest binds the procedure mapping and prompt. The immutable named attempt holds the observed response.

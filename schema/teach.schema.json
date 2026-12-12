@@ -2,8 +2,8 @@
   "common": ["title","type","date"],
   "derived_forbidden": ["score","evidence","last_verified"],
   "by_type": {
-    "learning-record": ["status","superseded_by","lesson","kind"],
-    "attempt": ["lesson","result","total","wrong","records","passed","failed","unreached","tested","answered","certification","format","coverage","question_ids","question_revisions","answers","roles","skipped","skipped_revisions","skipped_roles","retrieved"]
+    "learning-record": ["status","superseded_by","lesson","kind","procedures","check_attempt","check_digest","check_prompt","observed_response","pass_decision"],
+    "attempt": ["lesson","result","total","wrong","records","passed","failed","unreached","tested","answered","certification","format","coverage","question_ids","question_revisions","answers","roles","skipped","skipped_revisions","skipped_roles","retrieved","procedures","check_digest","check_prompt","observed_response","pass_decision"]
   },
   "required_by_type": {
     "learning-record": ["title","type","date","status","kind"],

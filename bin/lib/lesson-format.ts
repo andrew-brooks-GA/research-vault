@@ -474,7 +474,7 @@ export function lessonItems(html: string): QuizResult {
 
 export const DRAFT_PATH_UNASSIGNED = 'add the lesson: field in PATH.md for this draft';
 
-type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null; serves?: string[]; toolAnswer?: string; termsAnswer?: string };
+type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null; serves?: string[]; toolAnswer?: string; termsAnswer?: string; procedures?: string[] };
 
 export function lessonPathLine(workspace: string, id: string): PathLine | undefined {
   return readPath(workspace, { answers: true })?.find(({ lesson }) => lesson === id);
@@ -517,6 +517,7 @@ export function readPath(workspaceDir: string, { answers = false } = {}): PathLi
       else if (key === 'after') line.after = vals.map((prerequisite: string) => prerequisite.toLowerCase());
       else if (key === 'lesson') line.lesson = vals[0] ?? null;
       else if (key === 'serves') line.serves = vals;
+      else if (key === 'procedures') line.procedures = [...(line.procedures ?? []), ...vals];
     }
     lines.push(line);
   }

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB_ID_RE, isLabText } from './labs.ts';
-import { RECORD_ID_RE } from './lesson-format.ts';
+import { LOCAL_ID_RE, RECORD_ID_RE } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { isRecord, isIntegerInRange, parseJson } from './unknowns.ts';
 
@@ -17,7 +17,7 @@ export const TASK_EVIDENCE_FILES = [...TASK_SCRIPTS, TASK_REQUIREMENTS_FILE];
 
 export const missingTaskFiles = (hasFile: (name: string) => boolean): string[] => TASK_EVIDENCE_FILES.filter((name) => !hasFile(name));
 
-export type Requirement = { id: string; text: string; read: string; records: string[] };
+export type Requirement = { id: string; text: string; read: string; records: string[]; procedures?: string[] };
 type RequirementsResult = { timeout: number; requirements: unknown[]; problems: string[] };
 
 const TASK_ID_RE = LAB_ID_RE;
@@ -26,6 +26,8 @@ const extraKey = (record: Record<string, unknown>, keys: readonly string[]) => O
 const recordIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.every((id: unknown) => typeof id === 'string');
 export const requirementShape = (requirement: unknown): requirement is Requirement => isRecord(requirement) && typeof requirement.id === 'string' &&
   typeof requirement.text === 'string' && typeof requirement.read === 'string' && recordIds(requirement.records);
+
+export const procedureIds = (ids: unknown): ids is string[] => recordIds(ids) && new Set(ids).size === ids.length && ids.every(id => id !== 'none' && LOCAL_ID_RE.test(id));
 
 // evidence/NNNN/requirements.json: { timeout (seconds), requirements, problems }. With any problem, the timeout is 60
 // and the list holds only the requirements whose id, text and read are valid, so the lint can still check each read
@@ -65,11 +67,12 @@ function validateRequirements(ws: string, doc: Record<string, unknown>, list: un
   for (const [index, requirement] of list.entries()) {
     const at = `requirement ${index + 1}`;
     if (!isRecord(requirement)) { problems.push(`${at} is not an object`); continue; }
-    const unexpectedKey = extraKey(requirement, KEYS);
+    const unexpectedKey = extraKey(requirement, [...KEYS, 'procedures']);
     if (unexpectedKey !== undefined) { problems.push(`${at} has the key ${show(unexpectedKey)}, which is not allowed`); continue; }
     if (KEYS.some((key: string) => !Object.hasOwn(requirement, key))) { problems.push(`${at} needs id, text, records and read`); continue; }
     const before = problems.length;
     const { id, records } = requirement;
+    if (requirement.procedures !== undefined && !procedureIds(requirement.procedures)) problems.push(`${at}: procedures must be unique procedure ids (not none)`);
     if (typeof id !== 'string' || !TASK_ID_RE.test(id)) problems.push(`${at}: id ${show(id)} does not match ^[a-z][a-z0-9-]{0,39}$`);
     else if (id === 'all') problems.push(`${at}: id "all" is reserved for --answered all`);
     else if (seen.has(id)) problems.push(`${at}: id ${id} is repeated`);

@@ -1725,3 +1725,47 @@ test('readRun: a stored pass percentage over 100 is refused', (t) => {
   assert.deepEqual(readRun(ws), { problem: '.teach-certify.json is not a certification run; drop it with ./check --cancel' });
   assert.equal(readFileSync(file, 'utf8'), raw);
 });
+
+test('requirements accept optional unique procedure identities', t => {
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const requirements = REQS.map(req => ({ ...req, procedures: ['save-v1'] }));
+  writeReqs(ws, { version: 1, requirements });
+  assert.deepEqual(readRequirements(ws, '0001').problems, []);
+  assert.deepEqual(readRequirements(ws, '0001').requirements, requirements);
+  for (const procedures of [['none'], ['Bad'], ['save-v1', 'save-v1'], 'save-v1']) {
+    writeReqs(ws, { version: 1, requirements: [{ ...REQS[0], procedures }] });
+    const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+    const before = snapshot();
+    assert.ok(readRequirements(ws, '0001').problems.length);
+    assert.deepEqual(snapshot(), before);
+  }
+});
+
+test('a procedure spanning requirements passes only when all pass in one check run', () => {
+  const requirements = [{ id: 'first', records: [], procedures: ['save-v1'] }, { id: 'second', records: [], procedures: ['save-v1'] }];
+  for (const parsed of [
+    { passed: ['first'], failed: [{ id: 'second', hint: 'try' }], unreached: [] },
+    { passed: ['second'], failed: [], unreached: ['first'] },
+  ]) assert.deepEqual(checkAttempt(requirements, parsed).procedures, []);
+  assert.deepEqual(checkAttempt(requirements, { passed: ['first', 'second'], failed: [], unreached: [] }).procedures, ['save-v1']);
+});
+
+test('checking the same results after a procedure definition changes records a fresh digest', { timeout: 10000 }, async t => {
+  const { run } = await import('../bin/commands/teach.ts');
+  const ws = copy(); t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeReqs(ws, { version: 1, requirements: REQS.map(req => ({ ...req, procedures: ['save-v1'] })) });
+  writeFileSync(join(ws, 'PATH.md'), '1. Save | procedures: save-v1 | lesson: 0001-files\n');
+  writeChecker(ws, 'echo "ok a-exists"\necho "ok b-exists"\necho "ok b-text"\n');
+  const stdout = process.stdout.write, stderr = process.stderr.write;
+  process.stdout.write = process.stderr.write = () => true;
+  try {
+    assert.equal(await run({ _: ['teach', 'check', '1', ws] }), 0);
+    const first = readdirSync(join(ws, 'attempts')).filter(name => name.endsWith('.md'));
+    writeChecker(ws, '# new definition\necho "ok a-exists"\necho "ok b-exists"\necho "ok b-text"\n');
+    assert.equal(await run({ _: ['teach', 'check', '1', ws] }), 0);
+    const after = readdirSync(join(ws, 'attempts')).filter(name => name.endsWith('.md'));
+    assert.equal(after.length, first.length + 1);
+    const digests = after.map(name => parseFrontmatter(readFileSync(join(ws, 'attempts', name), 'utf8')).data.check_digest).filter(Boolean);
+    assert.equal(new Set(digests).size, 2);
+  } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+});

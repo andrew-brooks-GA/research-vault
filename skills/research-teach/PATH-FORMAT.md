@@ -7,11 +7,11 @@
 ```md
 # Path: {Topic}
 
-1. {The win, as a short title} | terms: {a, b} | after: floor | serves: 1
-2. {The win} | terms: {c} | after: 1
-3. {The win} | tool: {x} | after: 1, 2 | serves: 1, 2
-4. Project: {the capability 1 to 3 build} | after: 1, 2, 3
-5. Review of 1 to 3 | after: 4
+1. {The win, as a short title} | terms: {a, b} | procedures: none | after: floor | serves: 1
+2. {The win} | terms: {c} | procedures: none | after: 1
+3. {The win} | tool: {x} | procedures: none | after: 1, 2 | serves: 1, 2
+4. Project: {the capability 1 to 3 build} | procedures: none | after: 1, 2, 3
+5. Review of 1 to 3 | procedures: none | after: 4
 ```
 
 ## Fields
@@ -19,6 +19,7 @@
 - The number and title are required. The title is the win in a few words.
 - `terms:` names the terms the lesson introduces, at most three, matching the lesson's `data-introduces`.
 - `tool:` names the one tool the lesson teaches, matching the lesson's `data-teaches`.
+- `procedures:` is required for each format 2 lesson. List comma-separated stable procedure IDs, or exclusive `none`. IDs match `^[a-z][a-z0-9-]{0,63}$`. Reuse an ID only for the same required actions and success condition; a new combination needs a new ID. Every page `data-procedure` must be listed, and every listed procedure must occur on an activity or worked example. `PATH_PROCEDURES` rejects invalid or repeated IDs and mixed `none`.
 - `after:` lists prerequisite line numbers, or `floor`. Numbers name earlier lines only; a line with no `after:` is ready from the start, as `floor` is. `teach lint` reports `PATH_AFTER_FORWARD` for a value naming a later, missing or own line and `PATH_AFTER_CYCLE` for a loop. `teach path edges` proposes an `after:` value when a built lesson's prose uses a term, or its commands run a tool, that an earlier line introduces or teaches and this line's `after:` does not reach, and when an untaken line's title names one; it skips `Project:` lines, which use every term they integrate; it writes nothing.
 - `serves:` lists the success lines of `MISSION.md` the lesson serves, by number as `teach next` prints them (counted from 1 in file order), comma-separated. The field is optional on a line, and a path written before it existed reads as it did. Fill it in when planning the path, so that every success line is served by at least one line: a lesson can prove a success line only when its line serves it (`MISSION-FORMAT.md`, Rules). `teach lint` gives two advisory warnings, `WARN_SUCCESS_UNSERVED` for a success line that no path line serves, so a path with no `serves:` field draws it for every success line, and `WARN_PATH_SERVES_UNKNOWN` for a value that names no success line; `teach next` prints the unserved lines on its `unserved:` line.
 - Add `lesson:` with the lesson id while drafting. `teach lint` checks the lesson against its line. The line becomes built when the assigned lesson exists in `lessons/`.
@@ -31,3 +32,5 @@
 - **Projects close groups.** See `SKILL.md` section 2, item 3 for the mission's depth and how to read older values. When the depth calls for tasks or the mission has no recognised depth, end each group of two to five lines that together build one capability with a `Project:` line. When the depth does not call for tasks, plan a `Project:` line only where the learner (or, while an author writes a profile, the author) asks for one. A path the learner confirmed keeps its `Project:` lines; one changes only when the learner asks (`SKILL.md` section 2, the paragraph that closes the interview). A title starting `Project:` marks one whole task, with `after:` naming at least two lines (`teach lint` reports `PATH_PROJECT_AFTER` otherwise). Later projects integrate more lines, so projects run simple to complex across the mission. The lesson index groups lessons under the `Project:` line that closes their group.
 - **Reorder freely; never delete a built line.** A built lesson that no longer fits moves to `parked/` and its line keeps `lesson:` with `parked` appended. Renumbering changes what `after:` means, so run `teach lint` after a reorder.
 - **Cut a profile's path after the Floor is known.** Write a profile's path with every term and tool taken as new. After the Floor is known, propose to remove each line all of whose terms the learner showed, or whose tool the learner has said they already use, and take a shown term out of a line that keeps other terms. A term the learner only recognised does not remove a line that teaches them to do a thing a success line asks for. That holds for a path planned from scratch too. Ask whether the learner does it, and keep the line if not. Give the reason for each removal, and offer to put a line back. In the workspace's draft `PATH.md`, add or remove `Project:` lines for the resulting depth as part of the cut, including when the profile had no recognised depth or had a different one. A project the profile planned counts as requested only if the learner asks for it. Renumber the lines and their `after:` values. An `after:` value that named a removed line takes that line's own `after:` values. Renumber the `Review of N to M` titles. A project that takes in a joined project names the joined task in its title. Join a `Project:` line left with fewer than two lines in `after:` into the next `Project:` line (in one trial, `teach lint` reported `PATH_PROJECT_AFTER` for a project left with one line). Then run `teach lint` and read the whole cut path back once for confirmation.
+
+A procedure remains new until an active learning record identifies a passed check on it. Tool familiarity, terms, opening answers, reading and completed marks do not prove a procedure. A superseded record supplies no novelty evidence. See `LEARNING-RECORD-FORMAT.md`.

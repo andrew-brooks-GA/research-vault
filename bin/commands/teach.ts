@@ -10,8 +10,8 @@ import { loadSchema, loadTeachSchema } from '../lib/schema.ts';
 import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { errorCode, isRecord } from '../lib/unknowns.ts';
-import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt, certificationRuns, successProof } from '../lib/teach.ts';
+import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
+import { procedureCheckDigest, writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt, certificationRuns, successProof } from '../lib/teach.ts';
 import { progressText, proofText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
@@ -320,7 +320,7 @@ async function check(words: readonly string[], args: Args, schema: TeachSchema):
     const prev = previousTaskAttempt(ws, lesson);
     const lists: ('passed' | 'failed' | 'unreached')[] = ['passed', 'failed', 'unreached'];
     // Date the attempt after the checker has finished.
-    if (!prev || lists.some((listKey: typeof lists[number]) => JSON.stringify(task[listKey]) !== JSON.stringify(prev[listKey]))) writeAttempt(ws, { lesson, task, now: new Date() }, schema);
+    if (!prev || (requirements.some(requirement => requirement.procedures !== undefined) && prev.check_digest !== procedureCheckDigest(ws, lesson)) || lists.some((listKey: typeof lists[number]) => JSON.stringify(task[listKey]) !== JSON.stringify(prev[listKey]))) writeAttempt(ws, { lesson, task, now: new Date() }, schema);
   }
   const held = run?.hints === false;
   const hints = !held && (args.hints === true || missionPrefs(ws).hints === 'always');
@@ -607,7 +607,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (!ws || !title || !kind) return usage();
     const bodyFile = textFlag(args, 'body-file');
     const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : undefined;
-    out(writeRecord(ws, { title, kind, lesson: textFlag(args, 'lesson'), body, now }, teachSchema).id);
+    out(writeRecord(ws, { title, kind, lesson: textFlag(args, 'lesson'), body, now,
+      procedures: textFlag(args, 'procedures') === undefined ? undefined : csvList(textFlag(args, 'procedures')),
+      checkAttempt: textFlag(args, 'check-attempt'), checkDigest: textFlag(args, 'check-digest') }, teachSchema).id);
     return EXIT_OK;
   }
   if (verb === 'record' && sub === 'supersede') {
@@ -625,7 +627,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const answers = textFlag(args, 'answers');
     const result = textFlag(args, 'result');
     const answered = textFlag(args, 'answered');
-    if (!ws || !lesson || [answers, result, answered].filter((optionValue: string | undefined) => optionValue !== undefined).length !== 1) return usage(); // exactly one of --answers, --result, --answered
+    const checkFile = textFlag(args, 'check-file');
+    if (!ws || !lesson || [answers, result, answered, checkFile].filter((optionValue: string | undefined) => optionValue !== undefined).length !== 1) return usage(); // exactly one of --answers, --result, --answered
     // Issue 79 D5, D7: --answered <ids> (or all) records the answer to those requirements of the lesson's task.
     let task;
     if (answered !== undefined) {
@@ -637,7 +640,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
         requirement.records.every((id: unknown) => typeof id === 'string'))) throw new Error('run: expected validated task requirements');
       task = answeredAttempt(requirements, csvList(answered));
     }
-    const attempt = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now }, teachSchema);
+    let conversation: unknown;
+    if (checkFile) {
+      try { conversation = parseJson(readFileSync(resolve(checkFile), 'utf8')); }
+      catch { throw new Error('conversation check file must be readable JSON'); }
+    }
+    const attempt = writeAttempt(ws, { lesson, answers: answers && parseAnswers(answers), result, task, now, conversation }, teachSchema);
     out(`recorded ${attempt.id}: ${task ? taskSummary(task) : attempt.result ?? `${attempt.score}/${attempt.total}`}`);
     return EXIT_OK;
   }

@@ -181,7 +181,7 @@ function runGroup(ws: string, lessonNumber: string, name: 'check.sh' | 'setup.sh
 // D5: the `task` object writeAttempt stores for a check. `tested` holds each record for which the run reached every
 // requirement that names it, `records` those of them with such a requirement failed; `wrong` holds the positions not ok.
 const recordsOf = (requirements: readonly Pick<Requirement, 'records'>[]) => [...new Set(requirements.flatMap((requirement: Pick<Requirement, 'records'>) => requirement.records))];
-export function checkAttempt(requirements: readonly Pick<Requirement, 'id' | 'records'>[], parsed: ParsedCheck, certification: string | null = null): CheckedAttempt {
+export function checkAttempt(requirements: readonly Pick<Requirement, 'id' | 'records' | 'procedures'>[], parsed: ParsedCheck, certification: string | null = null): CheckedAttempt {
   const failed = parsed.failed.map((failure: ParsedCheck['failed'][number]) => failure.id);
   const naming = (rec: string) => requirements.filter((requirement: Pick<Requirement, 'id' | 'records'>) => requirement.records.includes(rec));
   const tested = recordsOf(requirements).filter((rec: string) => naming(rec).every((requirement: Pick<Requirement, 'id'>) => !parsed.unreached.includes(requirement.id)));
@@ -190,6 +190,10 @@ export function checkAttempt(requirements: readonly Pick<Requirement, 'id' | 're
     wrong: requirements.flatMap((requirement: Pick<Requirement, 'id'>, i: number) => (parsed.passed.includes(requirement.id) ? [] : [i])),
     records: tested.filter((rec: string) => naming(rec).some((requirement: Pick<Requirement, 'id'>) => failed.includes(requirement.id))),
     passed: parsed.passed, failed, unreached: parsed.unreached, tested,
+    ...(requirements.some(requirement => requirement.procedures !== undefined) ? {
+      procedures: [...new Set(requirements.flatMap(requirement => requirement.procedures ?? []))].filter(procedure =>
+        requirements.filter(requirement => requirement.procedures?.includes(procedure)).every(requirement => parsed.passed.includes(requirement.id))),
+    } : {}),
     ...(certification ? { certification } : {}),
   };
 }

@@ -79,7 +79,7 @@ test('teachIndex uses the stored wrong length in an unvalidated last-attempt sco
 
 test('loadTeachSchema returns field lists and taxonomy', () => {
   assert.deepEqual(schema.common, ['title', 'type', 'date']);
-  assert.deepEqual(schema.by_type['learning-record'], ['status', 'superseded_by', 'lesson', 'kind']);
+  assert.deepEqual(schema.by_type['learning-record'], ['status', 'superseded_by', 'lesson', 'kind', 'procedures', 'check_attempt', 'check_digest', 'check_prompt', 'observed_response', 'pass_decision']);
   assert.deepEqual(schema.required_by_type.attempt, ['type', 'date', 'lesson', 'total', 'wrong', 'records']);
   assert.deepEqual(schema.edge_fields, { backlink: ['records'], reference_only: ['superseded_by', 'lesson'] });
   assert.deepEqual(schema.derived_forbidden, ['score', 'evidence', 'last_verified']);
@@ -874,4 +874,86 @@ test('indexHtml nests project headings directly below Lessons with and without a
     const headings = [...html.matchAll(/<h([1-6])>(.*?)<\/h[1-6]>/g)].map(match => [Number(match[1]), match[2].replace(/<[^>]*>/g, '')]);
     assert.deepEqual(headings, readme ? [[1, 'Course'], [2, 'Lessons'], [3, 'Project: build']] : [[1, 'Lessons'], [2, 'Project: build']]);
   }
+});
+
+function procedureWorkspace(t) {
+  const dir = ws(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  lesson(dir, '0001-one', [item(0)]);
+  writeFileSync(join(dir, 'PATH.md'), '1. Save | procedures: save-v1 | lesson: 0001-one\n');
+  mkdirSync(join(dir, 'evidence/0001'), { recursive: true });
+  writeFileSync(join(dir, 'evidence/0001/check.sh'), '# check fixture\n');
+  writeFileSync(join(dir, 'evidence/0001/requirements.json'), JSON.stringify({ version: 1, requirements: [
+    { id: 'first', text: 'first', records: [], read: 'lesson', procedures: ['save-v1'] },
+    { id: 'second', text: 'second', records: [], read: 'lesson', procedures: ['save-v1'] },
+  ] }));
+  return dir;
+}
+const procedureRecord = { title: 'Saved', kind: 'understanding', lesson: '0001-one', procedures: ['save-v1'], now: NOW };
+const procedureTree = dir => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+  .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]).sort(([a], [b]) => a.localeCompare(b));
+
+test('procedure records require a named passed check with matching mapping and digest without writes on refusal', t => {
+  const dir = procedureWorkspace(t);
+  const general = writeAttempt(dir, { lesson: '0001-one', answers: [0], result: 'pass', now: NOW }, schema);
+  for (const options of [{}, { checkAttempt: general.id, checkDigest: '0'.repeat(64) }]) {
+    const before = procedureTree(dir);
+    assert.throws(() => writeRecord(dir, { ...procedureRecord, ...options }, schema), /procedure check/);
+    assert.deepEqual(procedureTree(dir), before);
+  }
+});
+
+test('checked attempts pin procedure mapping and checker bytes for record validation', t => {
+  const dir = procedureWorkspace(t);
+  const attempt = writeAttempt(dir, { lesson: '0001-one', task: { total: 2, wrong: [], records: [], passed: ['first', 'second'], failed: [], unreached: [], tested: [], procedures: ['save-v1'] }, now: NOW }, schema);
+  const data = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data;
+  assert.match(data.check_digest ?? '', /^[a-f0-9]{64}$/);
+  const record = writeRecord(dir, { ...procedureRecord, checkAttempt: attempt.id, checkDigest: data.check_digest }, schema);
+  assert.deepEqual(parseFrontmatter(readFileSync(record.path, 'utf8')).data.procedures, ['save-v1']);
+  writeFileSync(join(dir, 'evidence/0001/check.sh'), '# changed\n');
+  const before = procedureTree(dir);
+  assert.throws(() => writeRecord(dir, { ...procedureRecord, checkAttempt: attempt.id, checkDigest: data.check_digest }, schema), /procedure check/);
+  assert.deepEqual(procedureTree(dir), before);
+});
+
+test('only an active procedure check record removes novelty and superseding restores it', async t => {
+  const { newProcedures } = await import('../bin/lib/teach.ts');
+  const dir = procedureWorkspace(t);
+  assert.deepEqual(newProcedures?.(dir, ['save-v1']), ['save-v1']);
+  const attempt = writeAttempt(dir, { lesson: '0001-one', task: { total: 2, wrong: [], records: [], passed: ['first', 'second'], failed: [], unreached: [], tested: [], procedures: ['save-v1'] }, now: NOW }, schema);
+  const digest = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data.check_digest;
+  const record = writeRecord(dir, { ...procedureRecord, checkAttempt: attempt.id, checkDigest: digest }, schema);
+  assert.deepEqual(newProcedures(dir, ['save-v1', 'other-v1']), ['other-v1']);
+  const replacement = writeRecord(dir, { title: 'Replacement', kind: 'understanding', now: NOW }, schema);
+  supersedeRecord(dir, record.id, replacement.id, 'Recheck', schema);
+  assert.deepEqual(newProcedures(dir, ['save-v1']), ['save-v1']);
+});
+
+test('conversation procedure records preserve the check prompt observed response and explicit pass decision', t => {
+  const dir = procedureWorkspace(t);
+  const conversation = { procedures: ['save-v1'], check_prompt: 'Save and check another value.', observed_response: 'Saved 42 and showed the check passing.', pass_decision: 'pass' };
+  const attempt = writeAttempt(dir, { lesson: '0001-one', conversation, now: NOW }, schema);
+  const data = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data;
+  const record = writeRecord(dir, { ...procedureRecord, checkAttempt: attempt.id, checkDigest: data.check_digest }, schema);
+  const stored = parseFrontmatter(readFileSync(record.path, 'utf8')).data;
+  for (const key of ['check_prompt', 'observed_response', 'pass_decision']) assert.equal(stored[key], conversation[key]);
+});
+test('conversation evidence refuses incomplete failed and supplied-answer checks without writes', t => {
+  const dir = procedureWorkspace(t);
+  for (const conversation of [
+    { procedures: ['save-v1'], pass_decision: 'pass' },
+    { procedures: ['save-v1'], check_prompt: 'Save', observed_response: 'Read it', pass_decision: 'fail' },
+    { procedures: ['save-v1'], check_prompt: 'Save', observed_response: 'Copied answer', pass_decision: 'pass', supplied_answer: true },
+  ]) {
+    const before = procedureTree(dir);
+    assert.throws(() => writeAttempt(dir, { lesson: '0001-one', conversation, now: NOW }, schema), /conversation check/);
+    assert.deepEqual(procedureTree(dir), before);
+  }
+});
+
+test('a procedure attempt with missing check bytes refuses without writes or filesystem details', t => {
+  const dir = procedureWorkspace(t);
+  rmSync(join(dir, 'evidence/0001/check.sh'));
+  const before = procedureTree(dir);
+  assert.throws(() => writeAttempt(dir, { lesson: '0001-one', task: { total: 2, wrong: [], records: [], passed: ['first', 'second'], procedures: ['save-v1'] }, now: NOW }, schema), { message: 'procedure check definition could not be read' });
+  assert.deepEqual(procedureTree(dir), before);
 });

@@ -53,6 +53,7 @@ test('teach lint reports each missing lesson block on a draft', (t) => {
   const findings = lint(ctx).filter(({ file, code }) => file === `drafts/${ID}.html` && !code.startsWith('LESSON_ASSET_'));
   assert.deepEqual(findings.map(({ code, message }) => [code, message]), [
     ['LESSON_FORMAT_REQUIRED', 'lesson format 2 is required for drafts; published old lessons retain legacy checks'],
+    ['LESSON_PROCEDURE_UNKNOWN', 'the path line needs procedures: ids or procedures: none'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: mission'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: sources'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: followup'],

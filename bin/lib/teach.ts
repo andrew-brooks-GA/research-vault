@@ -14,7 +14,7 @@ import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
 import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, readPath, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf, isFormat2, lessonElements, parseSegments, attrOf, LOCAL_ID_RE } from './lesson-format.ts';
-import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
+import { procedureIds, readRequirements, requirementShape, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
@@ -34,6 +34,9 @@ type TaskAttempt = Frontmatter & { tested: unknown[] };
 type Dated = Pick<Date, 'toISOString'>;
 type Now = { now: Date };
 type RecordOptions = {
+  procedures?: unknown;
+  checkAttempt?: unknown;
+  checkDigest?: unknown;
   title?: unknown;
   kind?: unknown;
   lesson?: unknown;
@@ -50,6 +53,7 @@ type AttemptFields = Frontmatter & {
   result?: 'pass' | 'fail' | undefined;
 };
 type AttemptOptions = {
+  conversation?: unknown;
   lesson: string;
   answers?: unknown;
   result?: unknown;
@@ -201,11 +205,13 @@ export function nextRecordId(workspaceDir: string, slug: string): string {
   return `${String(next).padStart(LESSON_NUMBER_DIGITS, '0')}-${slug}`;
 }
 
-export function writeRecord(workspaceDir: string, { title, kind, lesson, body, now }: RecordOptions, schema: TeachSchema): WriteResult {
+export function writeRecord(workspaceDir: string, { title, kind, lesson, body, now, procedures, checkAttempt, checkDigest }: RecordOptions, schema: TeachSchema): WriteResult {
   const dir = join(workspaceDir, 'learning-records');
   const id = nextRecordId(workspaceDir, slugify(title ?? ''));
   if (!RECORD_ID_RE.test(id)) throw new Error(`title gives no valid record id: ${id} (the slug must start with a letter)`);
-  const data = { title, type: 'learning-record', date: isoDay(now), status: 'active', ...(lesson ? { lesson } : {}), kind };
+  const evidence = procedures === undefined && checkAttempt === undefined && checkDigest === undefined ? {}
+    : validateProcedureCheck(workspaceDir, lesson, procedures, checkAttempt, checkDigest);
+  const data = { ...evidence, title, type: 'learning-record', date: isoDay(now), status: 'active', ...(lesson ? { lesson } : {}), kind };
   assertValid(data, schema);
   assertInsideWorkspaceFolder(workspaceDir, dir);
   mkdirSync(dir, { recursive: true });
@@ -215,6 +221,91 @@ export function writeRecord(workspaceDir: string, { title, kind, lesson, body, n
   assertInsideWorkspaceFolder(workspaceDir, dir, path);
   writeFileSync(path, record, { flag: 'wx' });
   return { id, path };
+}
+
+function conversationCheck(ws: string, lesson: string, value: unknown) {
+  const keys = ['procedures', 'check_prompt', 'observed_response', 'pass_decision'];
+  if (!isRecord(value) || Object.keys(value).some(key => !keys.includes(key)) ||
+    !procedureIds(value.procedures) || !value.procedures.length || value.pass_decision !== 'pass' ||
+    typeof value.check_prompt !== 'string' || !value.check_prompt.trim() ||
+    typeof value.observed_response !== 'string' || !value.observed_response.trim()) throw new Error('conversation check needs procedures, check_prompt, observed_response and an explicit pass_decision of pass');
+  const listed = readPath(ws)?.find(line => line.lesson === lesson)?.procedures ?? [];
+  if (!value.procedures.every(id => listed.includes(id))) throw new Error('conversation check procedures must be on the lesson path line');
+  return { procedures: value.procedures, check_prompt: value.check_prompt, observed_response: value.observed_response,
+    pass_decision: 'pass', check_digest: sha256Hex(JSON.stringify(['conversation-check-v1', value.procedures, value.check_prompt])) };
+}
+
+// Hash the definition and executable check together; a changed mapping is a changed check.
+export function procedureCheckDigest(ws: string, lesson: string): string {
+  const dir = join(ws, 'evidence', lessonNumberOf(lesson));
+  try {
+    return sha256Hex(JSON.stringify(['procedure-check-v1', ...[TASK_REQUIREMENTS_FILE, 'check.sh'].map(name => {
+      const file = join(dir, name);
+      assertInsideWorkspaceFolder(ws, join(ws, 'evidence'), file, { regular: true });
+      return readFileSync(file, 'utf8');
+    })]));
+  } catch { throw new Error('procedure check definition could not be read'); }
+}
+
+function validateProcedureCheck(ws: string, lesson: unknown, procedures: unknown, attemptId: unknown, digest: unknown) {
+  const refuse = () => new Error('procedure check must name a passed attempt, its procedure mapping and current digest');
+  if (typeof lesson !== 'string' || !LESSON_ID_RE.test(lesson) || !procedureIds(procedures) || !procedures.length ||
+    typeof attemptId !== 'string' || !ATTEMPT_ID_RE.test(attemptId) || typeof digest !== 'string') throw refuse();
+  try {
+    const path = join(ws, 'attempts', `${attemptId}.md`);
+    assertInsideWorkspaceFolder(ws, join(ws, 'attempts'), path, { regular: true });
+    const { data } = parseFrontmatter(readFileSync(path, 'utf8'));
+    if (data.check_prompt !== undefined) {
+      const checked = conversationCheck(ws, lesson, { procedures: data.procedures, check_prompt: data.check_prompt, observed_response: data.observed_response, pass_decision: data.pass_decision });
+      if (data.lesson !== lesson || checked.check_digest !== digest || data.check_digest !== digest || !procedures.every(id => checked.procedures.includes(id))) throw refuse();
+      return { ...checked, procedures, check_attempt: attemptId };
+    }
+    const definitions = readRequirements(ws, lessonNumberOf(lesson));
+    const requirements = definitions.requirements.filter(requirementShape);
+    const listed = readPath(ws)?.find(line => line.lesson === lesson)?.procedures ?? [];
+    if (definitions.problems.length || data.lesson !== lesson || data.check_digest !== digest || procedureCheckDigest(ws, lesson) !== digest ||
+      !Array.isArray(data.passed) || !procedureIds(data.procedures)) throw refuse();
+    const passed = data.passed;
+    const recorded = data.procedures;
+    if (!procedures.every(procedure => listed.includes(procedure) && recorded.includes(procedure) &&
+      requirements.some(requirement => requirement.procedures?.includes(procedure)) &&
+      requirements.filter(requirement => requirement.procedures?.includes(procedure)).every(requirement => passed.includes(requirement.id)))) throw refuse();
+    return { procedures, check_attempt: attemptId, check_digest: digest };
+  } catch { throw refuse(); }
+}
+
+// Only the records actually used to omit examples are inputs to the fit snapshot.
+export function procedureEvidence(ws: string, procedures: readonly string[]): Map<string, Buffer> {
+  const evidence = new Map<string, Buffer>();
+  const dir = join(ws, 'learning-records');
+  for (const name of pageNames(ws, dir)) {
+    if (!name.endsWith('.md')) continue;
+    const path = join(dir, name);
+    if (!isInsideWorkspaceFolder(ws, dir, path)) continue;
+    const bytes = readFileSync(path);
+    try {
+      const { data } = parseFrontmatter(bytes.toString('utf8'));
+      if (data.status !== 'active' || !procedureIds(data.procedures) || !data.procedures.some(id => procedures.includes(id))) continue;
+      const checked = validateProcedureCheck(ws, data.lesson, data.procedures, data.check_attempt, data.check_digest);
+      evidence.set(`learning-records/${name}`, bytes);
+      const attemptName = `attempts/${checked.check_attempt}.md`;
+      evidence.set(attemptName, readFileSync(join(ws, attemptName)));
+      if (typeof data.lesson === 'string' && data.check_prompt === undefined) for (const name of [TASK_REQUIREMENTS_FILE, 'check.sh']) {
+        const relative = `evidence/${lessonNumberOf(data.lesson)}/${name}`;
+        evidence.set(relative, readFileSync(join(ws, relative)));
+      }
+    } catch { /* An invalid record is not evidence of a passed procedure. */ }
+  }
+  return evidence;
+}
+
+export function newProcedures(ws: string, procedures: readonly string[]): string[] {
+  const known = new Set<string>();
+  for (const [name, bytes] of procedureEvidence(ws, procedures)) if (name.startsWith('learning-records/')) {
+    const { data } = parseFrontmatter(bytes.toString('utf8'));
+    if (procedureIds(data.procedures)) for (const id of data.procedures) known.add(id);
+  }
+  return procedures.filter(id => id !== 'none' && !known.has(id));
 }
 
 function assertRecordWrite(workspaceDir: string, dir: string, path: string) {
@@ -319,11 +410,16 @@ function gradeAttempt(workspaceDir: string, lesson: string, answers: unknown, re
 }
 
 // Issue 79 D5: `task` holds a task attempt's fields ready-made (task.mjs's checkAttempt or answeredAttempt).
-export function writeAttempt(workspaceDir: string, { lesson, answers, result, task, now }: AttemptOptions, schema: TeachSchema): AttemptResult {
+export function writeAttempt(workspaceDir: string, { lesson, answers, result, task, now, conversation }: AttemptOptions, schema: TeachSchema): AttemptResult {
   if (!LESSON_ID_RE.test(String(lesson))) throw Object.assign(new Error(`invalid lesson id: ${lesson}`), { code: 'INVALID_LESSON_ID' });
   const file = lessonFile(workspaceDir, lesson);
   if (!file || !existsSync(file)) throw Object.assign(new Error(`no lesson: ${lesson}`), { code: 'LESSON_NOT_FOUND' });
-  const data = { type: 'attempt', date: isoDay(now), lesson, ...(task ?? gradeAttempt(workspaceDir, lesson, answers, result)) };
+  if (conversation !== undefined) {
+    if (answers !== undefined || result !== undefined || task != null) throw new Error('conversation check cannot be combined with another attempt kind');
+    task = { ...conversationCheck(workspaceDir, lesson, conversation), total: 1, wrong: [], records: [] };
+  }
+  const data = { type: 'attempt', date: isoDay(now), lesson, ...(task ?? gradeAttempt(workspaceDir, lesson, answers, result)),
+    ...(task?.procedures !== undefined && conversation === undefined ? { check_digest: procedureCheckDigest(workspaceDir, lesson) } : {}) };
   const { total, wrong } = data;
   assertValid(data, schema);
   const dir = join(workspaceDir, 'attempts');

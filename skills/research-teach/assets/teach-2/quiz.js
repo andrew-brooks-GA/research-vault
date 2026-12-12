@@ -407,6 +407,16 @@ export function renderSegments(root, state) {
   for (const link of [...links, ...root.querySelectorAll('[data-next-segment]')]) {
     link.addEventListener('click', (event) => move(event, link));
   }
+  for (const link of root.querySelectorAll('[data-skip-example]')) {
+    link.addEventListener('click', event => {
+      const target = [...root.querySelectorAll('[id]')].find(node => `#${node.id}` === link.getAttribute('href'));
+      if (!target) return;
+      event.preventDefault();
+      target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    });
+  }
   for (const segment of segments) {
     segment.addEventListener('focusin', () => current(segment));
     for (const mark of segment.querySelectorAll('input[data-completed]')) {

@@ -979,3 +979,21 @@ test('format 2 lab failure shows a fixed message without exposing the server err
   assert.equal(entry.children[1].textContent, 'The lab request failed. Try again.');
   assert.equal(entry.children[2].textContent, '');
 });
+
+test('format 2 example skip moves focus and scroll without hiding content or completing it', t => {
+  const prior = globalThis.addEventListener;
+  globalThis.addEventListener = () => {};
+  t.after(() => { globalThis.addEventListener = prior; });
+  const calls = [];
+  const target = { id: 'st-run', setAttribute: (...args) => calls.push(['attribute', ...args]), focus: () => calls.push(['focus']), scrollIntoView: () => calls.push(['scroll']) };
+  const example = { hidden: false };
+  const link = { getAttribute: () => '#st-run', addEventListener: (_, handler) => { link.click = handler; } };
+  const root = { querySelectorAll: selector => selector === '[data-skip-example]' ? [link] : selector === '[id]' ? [target] : selector === '[data-block="example"]' ? [example] : [] };
+  const state = { loaded: true, value: { position: {}, steps: {}, questions: {} }, subscribe() {}, change: (...args) => calls.push(['change', ...args]) };
+  stateWidget.renderSegments(root, state);
+  assert.equal(typeof link.click, 'function');
+  link.click({ preventDefault() {} });
+  assert.deepEqual(calls, [['attribute', 'tabindex', '-1'], ['focus'], ['scroll']]);
+  assert.deepEqual(state.value.steps, {});
+  assert.equal(example.hidden, false);
+});

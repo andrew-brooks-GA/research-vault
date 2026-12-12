@@ -33,7 +33,7 @@ const mission = `# Mission
 - Keep it short.
 `;
 
-function workspace(t, { answer = mission, path = 'tool: awk', title = 'Find the total' } = {}) {
+function workspace(t, { answer = mission, path = 'tool: awk | procedures: sum-v1', title = 'Find the total' } = {}) {
   const ws = mkdtempSync(join(tmpdir(), 'rv-rubric-'));
   t.after(() => rmSync(ws, { recursive: true, force: true }));
   writeFileSync(join(ws, 'MISSION.md'), answer);
@@ -49,14 +49,13 @@ function workspace(t, { answer = mission, path = 'tool: awk', title = 'Find the 
 }
 
 const rubric = (ws) => buildRubric(ws, readPath(ws, { answers: true })[0]);
-const EXAMPLE_FIRST = "The page shows a worked example before the task: the procedure's commands run on another object, with what they print. The task asks for a different result than the example reached, and the commands that reach the task's own result are not printed where the learner sees them before trying.";
-const TASK_FIRST = { id: 'task-first', absence: true, from: 'Depth: tasks first', by: 'reader', text: "The task comes before the page shows what the task's commands print. The page does not show the output of the task's commands, or of the same commands on another object, before the task." };
+const EXAMPLE_FIRST = "The page shows a worked example before each procedure that is new to the learner. The required procedures are named in this rubric. Each example uses another object than the learner's task and shows the actions and their results. It does not give the task's answer. A visible link skips each example without hiding it.\nRequired procedures: sum-v1.";
 const expected = [
   { id: 'task-checked', absence: false, from: 'Depth: tasks first', by: 'code', shape: 'task', text: 'The lesson is a checked task: evidence/NNNN/ holds setup.sh, check.sh, solution.sh and requirements.json. The lesson uses data-shape="task".' },
   { id: 'task-result', absence: false, from: 'Depth: tasks first', by: 'reader', text: 'The page gives the learner a task: it states a result to reach, and it does not print the commands that reach that result where the learner sees them before trying. Commands inside a hint or a solution that the learner must open do not count.' },
-  { id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST },
+  { id: 'example-first', absence: false, from: 'procedures: sum-v1', by: 'reader', text: EXAMPLE_FIRST },
   { id: 'hints', absence: false, from: 'Hints:  always', by: 'code', text: 'The page holds one closed hint for each requirement id of requirements.json: an element <details data-hint="<id>"> without the attribute open.' },
-  { id: 'known-tools', absence: true, from: 'Bash, sed', by: 'reader', text: 'The page does not teach these tools: bash, sed. It does not explain what one of their commands or options does, and it does not walk the learner through one of their commands with its output. Stating a limit, an exception or a behaviour of one of these tools that the lesson\'s subject depends on is not teaching the tool.' },
+  { id: 'known-tools', absence: true, from: 'Bash, sed', by: 'reader', text: 'The page does not teach these tools: bash, sed. A worked example of a new procedure with one of these tools is not teaching the tool. Explaining a command or option needed for that procedure is allowed. Stating a limit, an exception or a behaviour that the lesson\'s subject depends on is also allowed.' },
   { id: 'path-tool', absence: false, from: 'tool: awk', by: 'reader', text: 'awk is the tool the page teaches, and what the page asks the learner to do makes the learner use it.' },
   { id: 'success', absence: false, from: 'Find the total myself. / Explain why the total changes.', by: 'reader', text: "The page names the line of the list below that the lesson serves: it gives that line's own words, whole or in part, and says that the lesson serves it. A sentence that only has the same subject as a line does not count. What the page asks the learner to do proves a part of that line.\n- Find the total myself.\n- Explain why the total changes." },
   { id: 'out-of-scope', absence: true, from: 'Cloud accounts.', by: 'reader', text: 'The page does not teach a subject of this list:\n- Cloud accounts.' },
@@ -70,7 +69,7 @@ test('the rubric builds the fixed interview requirements in order', (t) => {
 
 // Stage D, P19: the Proof section and a serves: field are read by no rubric line, so they change no fit hash.
 test('a Proof section in the mission and a serves field on the path line leave the rubric lines as they were', (t) => {
-  const ws = workspace(t, { answer: `${mission}## Proof\n- 1: do\n- 2: explain\n`, path: 'tool: awk | serves: 1, 2' });
+  const ws = workspace(t, { answer: `${mission}## Proof\n- 1: do\n- 2: explain\n`, path: 'tool: awk | procedures: sum-v1 | serves: 1, 2' });
   assert.deepEqual(rubric(ws), expected);
 });
 
@@ -87,22 +86,19 @@ test('the rubric quotes the terms field when the path has no tool', (t) => {
   ]);
 });
 
-// A path line carries only what is new to the learner, so tool: or terms: means the procedure is new: a worked example comes first.
-const orderLines = (ws) => rubric(ws).filter(({ id }) => id === 'example-first' || id === 'task-first');
-for (const [description, options, lines] of [
-  ['a tool', { path: 'tool: awk' }, [{ id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST }]],
-  ['terms', { path: 'terms: total, subtotal' }, [{ id: 'example-first', absence: false, from: 'Depth: tasks first', by: 'reader', text: EXAMPLE_FIRST }]],
-  ['neither a tool nor terms', { path: 'serves: 1' }, [TASK_FIRST]],
-  ['a tool on a Project line', { path: 'tool: awk', title: 'Project: find the total' }, [TASK_FIRST]],
-  ['terms on a Project line', { path: 'terms: total', title: 'Project: find the total' }, [TASK_FIRST]],
-]) {
-  test(`in a tasks course a path line with ${description} gets ${lines[0].id} and not the other`, (t) => {
-    assert.deepEqual(orderLines(workspace(t, options)), lines);
-  });
-}
-
-test('example-first stands where task-first stood, after task-result', (t) => {
-  assert.deepEqual(rubric(workspace(t, { path: 'serves: 1' })).slice(0, 3).map(({ id }) => id), ['task-checked', 'task-result', 'task-first']);
+const orderLines = ws => rubric(ws).filter(({ id }) => id === 'example-first' || id === 'task-first');
+test('procedure novelty applies across course kinds and projects independently of tools and terms', t => {
+  for (const depth of ['tasks first', 'quizzes', 'reading']) for (const title of ['Find total', 'Project: total']) {
+    for (const path of ['procedures: sum-v1', 'tool: awk | procedures: sum-v1', 'terms: total | procedures: sum-v1']) {
+      const ws = workspace(t, { path, title, answer: mission.replace('Depth: tasks first', `Depth: ${depth}`) });
+      assert.deepEqual(orderLines(ws), [{ id: 'example-first', absence: false, from: 'procedures: sum-v1', by: 'reader', text: EXAMPLE_FIRST }]);
+    }
+  }
+});
+test('tools and terms alone never establish procedure novelty or prohibit examples', t => {
+  for (const path of ['tool: awk', 'terms: total', 'procedures: none', 'serves: 1']) assert.deepEqual(orderLines(workspace(t, { path })), []);
+});
+test('example-first follows task-result when the task has a new procedure', t => {
   assert.deepEqual(rubric(workspace(t)).slice(0, 3).map(({ id }) => id), ['task-checked', 'task-result', 'example-first']);
 });
 

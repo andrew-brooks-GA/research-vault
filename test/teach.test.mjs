@@ -245,7 +245,7 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
   const ws = screenWorkspace(t, 'lessons', 'drafts', 'assets', 'evidence');
   writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
   writeFileSync(join(ws, 'PATH.md'), '1. The fxctl tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n' +
-    '2. Predict and check fx | after: 1 | lesson: 0007-task-fx\n');
+    '2. Predict and check fx | procedures: none | after: 1 | lesson: 0007-task-fx\n');
   for (const file of ['lessons/0004-tool-fxctl.html', 'assets/fxctl.cast', 'evidence/0004', 'evidence/0007']) {
     cpSync(join(FIX, file), join(ws, file), { recursive: true });
   }
@@ -1477,3 +1477,35 @@ for (const [name, target] of [['page', ['lessons', '0005-diagnose-fx.html']], ['
     assert.deepEqual(readdirSync(outside), ['kept']);
   });
 }
+
+test('record CLI carries a named conversation procedure check into a learning record', { timeout: 5000 }, async t => {
+  const { parseArgs } = await import('../bin/lib/args.ts');
+  const { run } = await import('../bin/commands/teach.ts');
+  const { parseFrontmatter } = await import('../bin/lib/frontmatter.ts');
+  const ws = screenWorkspace(t, 'lessons');
+  writeFileSync(join(ws, 'lessons/0001-one.html'), '<body>Check</body>');
+  writeFileSync(join(ws, 'PATH.md'), '1. Save | procedures: save-v1 | lesson: 0001-one\n');
+  writeFileSync(join(ws, 'check.json'), JSON.stringify({ procedures: ['save-v1'], check_prompt: 'Save another value', observed_response: 'Saved and checked it', pass_decision: 'pass' }));
+  const output = [];
+  const original = process.stdout.write;
+  process.stdout.write = text => { output.push(String(text)); return true; };
+  try {
+    assert.equal(await run(parseArgs(['teach', 'attempt', 'add', ws, '--lesson', '0001-one', '--check-file', join(ws, 'check.json')])), 0);
+    const name = readdirSync(join(ws, 'attempts'))[0];
+    const attempt = parseFrontmatter(readFileSync(join(ws, 'attempts', name), 'utf8')).data;
+    assert.equal(await run(parseArgs(['teach', 'record', 'add', ws, '--title', 'Saved', '--kind', 'understanding', '--lesson', '0001-one', '--procedures', 'save-v1', '--check-attempt', name.slice(0, -3), '--check-digest', attempt.check_digest])), 0);
+    const record = parseFrontmatter(readFileSync(join(ws, 'learning-records', readdirSync(join(ws, 'learning-records'))[0]), 'utf8')).data;
+    assert.deepEqual(record.procedures, ['save-v1']);
+    assert.equal(record.check_prompt, 'Save another value');
+  } finally { process.stdout.write = original; }
+});
+
+test('conversation check-file failure reports a fixed message and leaves workspace bytes unchanged', { timeout: 5000 }, async t => {
+  const { run } = await import('../bin/commands/teach.ts');
+  const ws = screenWorkspace(t, 'lessons');
+  writeFileSync(join(ws, 'lessons/0001-one.html'), '<body>Check</body>');
+  const snapshot = () => readdirSync(ws, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]);
+  const before = snapshot();
+  await assert.rejects(run({ _: ['teach', 'attempt', 'add', ws], lesson: '0001-one', 'check-file': join(ws, 'missing.json') }), { message: 'conversation check file must be readable JSON' });
+  assert.deepEqual(snapshot(), before);
+});

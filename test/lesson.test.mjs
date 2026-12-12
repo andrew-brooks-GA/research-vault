@@ -2510,3 +2510,57 @@ test('cast pause lint applies to old-format drafts but leaves published format 1
   assert.deepEqual(page.findings(), []);
   assert.deepEqual(snapshot(), before);
 });
+
+test('path procedure declarations reject mixed none, duplicates and invalid identities', () => {
+  for (const procedures of [['none', 'save-v1'], ['save-v1', 'save-v1'], ['Bad'], []]) {
+    assert.ok(lintPath([{ n: 1, title: 'Save', after: [], procedures }]).some(f => f.code === 'PATH_PROCEDURES'));
+  }
+  assert.deepEqual(lintPath([{ n: 1, title: 'Save', after: [], procedures: ['none'] }]), []);
+});
+
+function procedureLint(t, { declaration = 'save-v1', activity = 'save-v1', example = '<a data-skip-example href="#st-run">Skip the worked example</a><div data-block="example" data-procedure="save-v1">Another object.</div>', after = false, old = false } = {}) {
+  const dir = copyFixture(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
+  writeFileSync(join(dir, 'PATH.md'), `10. Save | procedures: ${declaration} | lesson: 0010-segments\n`);
+  let html = segmentPage().replace('<ol>', `<ol data-procedure="${activity}">`);
+  html = after ? html.replace('</ol></div>', `</ol></div>${example}`) : html.replace('<div data-block="step">', example + '<div data-block="step">');
+  if (old) html = html.replace('data-lesson-format="2"', '');
+  const page = join(dir, 'lessons/0010-segments.html'); writeFileSync(page, html);
+  const before = segmentSnapshot(dir);
+  const findings = lintLesson(page, ctxFor(dir));
+  assert.deepEqual(segmentSnapshot(dir), before);
+  return findings.filter(f => /^LESSON_(PROCEDURE_UNKNOWN|EXAMPLE_MISSING|EXAMPLE_ORDER|EXAMPLE_SKIP)$/.test(f.code));
+}
+
+test('lesson procedure identities match the path in both directions', t => {
+  assert.ok(procedureLint(t, { declaration: 'other-v1' }).some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN'));
+  assert.deepEqual(procedureLint(t), []);
+});
+test('a new practical procedure requires an example even in a concept lesson', t => {
+  assert.ok(procedureLint(t, { example: '' }).some(f => f.code === 'LESSON_EXAMPLE_MISSING' && !f.warning));
+});
+test('a new procedure example precedes its first attempt', t => {
+  assert.ok(procedureLint(t, { after: true }).some(f => f.code === 'LESSON_EXAMPLE_ORDER'));
+});
+test('each worked example needs a visible skip link to a target after it', t => {
+  for (const link of ['', '<a data-skip-example href="#s-rule">Skip</a>', '<a hidden data-skip-example href="#st-run">Skip</a>']) {
+    assert.ok(procedureLint(t, { example: link + '<div data-block="example" data-procedure="save-v1">Example.</div>' }).some(f => f.code === 'LESSON_EXAMPLE_SKIP'));
+  }
+});
+test('published format 1 pages receive no procedure example errors', t => {
+  assert.deepEqual(procedureLint(t, { example: '', old: true }), []);
+});
+
+test('format 2 activity hints and targeted solutions may stay closed outside a checked task', t => {
+  const html = segmentPage().replace('Run it.', 'Run it.<details data-hint="st-run"><summary>Hint</summary>Try.</details><details data-solution data-for="st-run"><summary>Solution</summary>Result.</details>');
+  assert.deepEqual(segmentLint(t, html).filter(f => f.code === 'LESSON_CONTENT_CLOSED'), []);
+});
+test('format 2 worked examples must identify their procedure', t => {
+  assert.ok(procedureLint(t, { example: '<a data-skip-example href="#st-run">Skip</a><div data-block="example">Another object.</div>' }).some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN'));
+});
+
+test('practical steps identify the procedure they attempt even when an example is named', t => {
+  assert.ok(procedureLint(t, { activity: '' }).some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN'));
+  const findings = segmentLint(t, segmentPage());
+  assert.ok(findings.some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN' && /activity/.test(f.message)));
+});

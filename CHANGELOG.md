@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P2: format 2 path procedure identities, passed-check learning evidence, worked-example order and visible skip links now follow procedure novelty across course kinds and shapes. Skip moves focus without completing or hiding the example. The fit rubric lines `task-first` and `known-tools` changed: `task-first` is removed and `example-first` names required procedures. Every draft and publish is judged by the new rubric; a published old lesson whose rubric held either changed line keeps its old fit result until rebuilt. Procedure evidence and IDs participate in fit freshness.
+
 - P1f: qualify format 2 claims units by segment and question, retain dependency coverage and format 1 hashes, and add owner-requested `teach publish --rebuild` with an exact-byte archive and atomic replacement. Old attempts stay unchanged; rebuilds require current claims and fit verdicts.
 
 - Teach P1e: format 2 lab actions retain visible action/result entries; recorded demonstrations validate pause marks, start paused, stop through the pinned player adapter, and retain transcript/action labels for print. Course index project headings nest below Lessons. Published format 1 assets stay unchanged; pause export remains separate work.

@@ -51,6 +51,15 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/PATH-FORMAT.md', 'P2 procedures path field and exclusive none'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'P2 data-procedure and data-skip-example target markup'],
+  ['bin/lib/task-requirements.ts', 'bin/lib/task.ts', 'P2 procedures mapping requires every mapped requirement to pass together'],
+  ['bin/lib/task.ts', 'bin/lib/teach.ts', 'P2 passed procedure IDs and named check attempts'],
+  ['bin/lib/teach.ts', 'skills/research-teach/LEARNING-RECORD-FORMAT.md', 'P2 procedures check_attempt check_digest and conversation check evidence'],
+  ['bin/lib/teach.ts', 'bin/lib/fit.ts', 'P2 active procedure records and referenced check inputs define novelty and fit freshness'],
+  ['bin/lib/rubric.ts', 'skills/research-teach/SKILL.md', 'P2 example-first and known-tools rubric rules replace task-first'],
+  ['bin/lib/args.ts', 'bin/commands/teach.ts', 'P2 check-file procedures check-attempt and check-digest flags'],
+
   ['bin/lib/gate.ts', 'agents/claims-reviewer.md', 'format 2 segment, question, frame and rest unit names'],
   ['bin/lib/gate.ts', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 qualified claims hashes and dependency units'],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'format 2 claims unit names and qualified identities'],
