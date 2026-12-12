@@ -1104,3 +1104,10 @@ test('attempt failures screen lesson read errors without writing', { timeout: 50
   assert.equal(reply.text, 'attempts/: cannot read lesson or write attempt\n');
   assert.deepEqual(stateServerBytes(ws), before);
 });
+
+test('markdownHtml renders command fence metadata as escaped linked command and result elements', () => {
+  assert.equal(markdownHtml('```sh command=readme-run\nfxctl <input>\n```\n```text expect=readme-run\nNo output.\n```'),
+    '<pre><code id="readme-run" data-command aria-describedby="expect-readme-run">fxctl &lt;input&gt;</code></pre>\n<pre id="expect-readme-run" data-expect="readme-run">No output.</pre>');
+  assert.equal(markdownHtml('```sh command=blank incomplete\ntool ____\n```\n```text expect=blank\nOne object.\n```\n```js code\n<a>\n```\n```text output\n$ transcript\n```'),
+    '<pre><code id="blank" data-command="incomplete" aria-describedby="expect-blank">tool ____</code></pre>\n<pre id="expect-blank" data-expect="blank">One object.</pre>\n<pre data-code><code>&lt;a&gt;</code></pre>\n<pre data-output><code>$ transcript</code></pre>');
+});

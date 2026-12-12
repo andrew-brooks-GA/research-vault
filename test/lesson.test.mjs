@@ -2344,7 +2344,7 @@ test('format 2 requires an earlier worked example before an attempt at its proce
 });
 
 test('format 2 completion refers to an earlier worked command', t => {
-  const html = segmentPage().replace('<div data-block="step">', '<div data-block="complete"><code data-command="incomplete" data-worked="absent">____</code></div><div data-block="step">');
+  const html = segmentPage().replace('<div data-block="step">', '<div data-block="complete"><code id="c-blank" data-command="incomplete" data-worked="absent" aria-describedby="e-blank">____</code><span id="e-blank" data-expect="c-blank">12</span></div><div data-block="step">');
   assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_COMPLETE_NOT_WORKED' && !finding.warning));
 });
 
@@ -2563,4 +2563,95 @@ test('practical steps identify the procedure they attempt even when an example i
   assert.ok(procedureLint(t, { activity: '' }).some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN'));
   const findings = segmentLint(t, segmentPage());
   assert.ok(findings.some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN' && /activity/.test(f.message)));
+});
+
+const commandPair = '<pre><code id="c-run" data-command aria-describedby="e-run">fxctl run 2</code></pre><pre id="e-run" data-expect="c-run">12</pre>';
+const commandCodes = new Set(['LESSON_COMMAND_MARKUP', 'LESSON_COMMAND_EXPECT', 'LESSON_STEP_NO_EXPECT', 'LESSON_STEP_OVERLOADED', 'LESSON_STEP_PROMPT', 'LESSON_PROCEDURE_LIST']);
+const commandLint = (t, content, folder = 'drafts', format = true) => segmentLint(t,
+  segmentPage().replace('<div data-block="fact"><p>The result is twelve.</p></div>', `<div data-block="fact">${content}</div>`)
+    .replace('data-lesson-format="2"', format ? 'data-lesson-format="2"' : ''), folder).filter(f => commandCodes.has(f.code));
+
+test('format 2 requires classified displayed code in every block including closed content', t => {
+  for (const content of ['<pre>fxctl run 2</pre>', '<details data-solution><pre>fxctl run 2</pre></details>', '<details data-hint="st-run"><pre>fxctl run 2</pre></details>']) {
+    assert.ok(commandLint(t, content).some(f => f.code === 'LESSON_COMMAND_MARKUP' && !f.warning));
+  }
+  assert.deepEqual(commandLint(t, commandPair + '<pre data-code>source</pre><pre data-output>12</pre><pre data-transcript>$ fxctl run 2</pre>'), []);
+});
+test('format 2 command results must agree in both directions and follow in the same action', t => {
+  for (const content of [commandPair.replace('e-run">fxctl', 'wrong">fxctl'), commandPair.replace('data-expect="c-run"', 'data-expect="other"'), commandPair.replace('>12</pre>', '></pre>'), commandPair.split('</pre>').slice(0, 1).join('</pre>') + '</pre>', '<ol><li data-step id="st-a">' + commandPair.split('<pre id=')[0] + '</li><li data-step id="st-b"><pre id="e-run" data-expect="c-run">12</pre></li></ol>']) {
+    assert.ok(commandLint(t, content).some(f => f.code === 'LESSON_COMMAND_EXPECT'));
+  }
+  assert.deepEqual(commandLint(t, commandPair), []);
+});
+test('format 2 commands with blanks must be incomplete', t => {
+  assert.ok(commandLint(t, commandPair.replace('fxctl run 2', 'fxctl run ____')).some(f => f.code === 'LESSON_COMMAND_MARKUP'));
+  assert.deepEqual(commandLint(t, commandPair.replace('data-command ', 'data-command="incomplete" ').replace('fxctl run 2', 'fxctl run ____')), []);
+});
+test('format 2 commands cannot contain prompts', t => {
+  assert.ok(commandLint(t, commandPair.replace('fxctl run 2', '$ fxctl run 2')).some(f => f.code === 'LESSON_STEP_PROMPT'));
+});
+test('format 2 every numbered procedure item needs a step identity', t => {
+  assert.ok(commandLint(t, '<ol><li>Inspect it.</li></ol>').some(f => f.code === 'LESSON_PROCEDURE_LIST'));
+});
+test('format 2 every numbered procedure item needs a nonempty result', t => {
+  assert.ok(commandLint(t, '<ol><li data-step id="st-inspect">Inspect it.<span data-expect="st-inspect"></span></li></ol>').some(f => f.code === 'LESSON_STEP_NO_EXPECT'));
+});
+test('format 2 single action rules cover procedures in hints and examples', t => {
+  for (const wrapper of [content => content, content => `<details data-hint="st-run">${content}</details>`, content => `<div data-block="example">${content}</div>`]) {
+    assert.ok(commandLint(t, wrapper('<ol><li data-step id="st-write">Write your file and run it.<span data-expect="st-write">12</span></li></ol>')).some(f => f.code === 'LESSON_STEP_OVERLOADED'));
+  }
+});
+test('format 2 three marked actions outside a numbered list require a procedure list', t => {
+  const content = ['one', 'two', 'three'].map(id => commandPair.replaceAll('c-run', `c-${id}`).replaceAll('e-run', `e-${id}`)).join('');
+  assert.ok(commandLint(t, content).some(f => f.code === 'LESSON_PROCEDURE_LIST'));
+});
+test('published format 1 pages receive none of the new command findings', t => {
+  assert.deepEqual(commandLint(t, '<pre>fxctl run 2</pre><ol><li>Write your file and run it.</li></ol>', 'lessons', false), []);
+});
+
+test('README command metadata is required only for courses containing a format 2 lesson or draft', t => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'README.md'), '```sh\nfxctl run 2\n```');
+  const readmeCodes = () => {
+    const before = segmentSnapshot(dir);
+    const findings = lintWorkspace(dir, ctxFor(dir)).filter(f => f.file === 'README.md' && commandCodes.has(f.code));
+    assert.deepEqual(segmentSnapshot(dir), before);
+    return findings;
+  };
+  assert.deepEqual(readmeCodes(), []);
+  mkdirSync(join(dir, 'drafts'), { recursive: true });
+  writeFileSync(join(dir, 'drafts/0010-segments.html'), segmentPage());
+  assert.ok(readmeCodes().some(f => f.code === 'LESSON_COMMAND_MARKUP'));
+  for (const markdown of ['```sh command=run\nfxctl run 2\n```', '```sh command=run\n$ fxctl run 2\n```\n```text expect=run\n12\n```', '```sh command=run\nfxctl ____\n```\n```text expect=run\n12\n```', '```sh command=run\nfxctl run 2\n```\n```text expect=run\n\n```']) {
+    writeFileSync(join(dir, 'README.md'), markdown);
+    const before = segmentSnapshot(dir);
+    assert.ok(readmeCodes().length);
+    assert.deepEqual(segmentSnapshot(dir), before);
+  }
+  writeFileSync(join(dir, 'README.md'), '```sh command=run\nfxctl run 2\n```\n```text expect=run\n12\n```');
+  assert.deepEqual(readmeCodes(), []);
+});
+
+test('format 2 explicit non-command procedure actions outside an ordered list need numbering', t => {
+  const actions = ['a', 'b', 'c'].map(id => `<div data-step id="st-${id}">Inspect the result.<span data-expect="st-${id}">It holds 12.</span></div>`).join('');
+  assert.ok(commandLint(t, actions).some(f => f.code === 'LESSON_PROCEDURE_LIST'));
+  assert.ok(commandLint(t, '<ul data-procedure="inspect-v1"><li>Inspect the input.</li><li>Inspect the output.</li><li>Compare the values.</li></ul>').some(f => f.code === 'LESSON_PROCEDURE_LIST'));
+});
+
+test('format 2 expected results cannot contain another command action', t => {
+  const html = commandPair.replace('>12</pre>', '>12<code id="c-next" data-command aria-describedby="e-next">fxctl next</code><span id="e-next" data-expect="c-next">Next.</span></pre>');
+  assert.ok(commandLint(t, html).some(f => f.code === 'LESSON_COMMAND_EXPECT'));
+});
+
+test('whole-page commandTools reads every format 2 block occurrence without treating output as tools', async () => {
+  const { commandTools } = await import('../bin/lib/lesson.ts');
+  const html = '<body data-lesson-format="2"><div data-block="example"><code data-command>firsttool show</code></div>' +
+    '<div data-block="example"><code data-command>secondtool show</code><pre data-output>$ outputtool show</pre></div>' +
+    '<div data-block="note"><pre data-transcript>$ transcripttool show</pre><code data-command>thirdtool show</code></div></body>';
+  assert.deepEqual([...commandTools(html)], [['firsttool', 'example'], ['secondtool', 'example'], ['thirdtool', 'note']]);
+});
+
+test('format 2 reference pages also require canonical command markup', t => {
+  assert.ok(commandLint(t, '<pre>fxctl run 2</pre>', 'reference').some(f => f.code === 'LESSON_COMMAND_MARKUP'));
 });

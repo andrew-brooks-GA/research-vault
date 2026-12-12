@@ -1372,3 +1372,16 @@ test('Run sends the <pre> text lines joined by carriage returns, with one carria
   assert.equal(runText('evidence/0001/setup.sh'), 'evidence/0001/setup.sh\r');
   assert.equal(runText('evidence/0001/setup.sh\n./check 1\n'), 'evidence/0001/setup.sh\r./check 1\r');
 });
+
+test('terminal command selection keeps format 1 and selects only runnable marked code for format 2', async () => {
+  const { commandNodes } = await import('../skills/research-teach/terminal/terminal.mjs');
+  assert.equal(typeof commandNodes, 'function');
+  const command = { textContent: 'cat <<EOF\n  a & b\nEOF', getAttribute: () => '' };
+  const blank = { getAttribute: () => 'incomplete' };
+  const old = { textContent: 'old command' };
+  const doc = { body: { dataset: { lessonFormat: '2' } }, querySelectorAll: selector => selector === 'code[data-command]' ? [command, blank] : [old] };
+  assert.deepEqual(commandNodes(doc), [command]);
+  assert.equal(runText(commandNodes(doc)[0].textContent), 'cat <<EOF\r  a & b\rEOF\r');
+  doc.body.dataset.lessonFormat = '1';
+  assert.deepEqual(commandNodes(doc), [old]);
+});

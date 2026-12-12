@@ -8,7 +8,7 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
-import { LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { isFormat2, commandFindings, LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
@@ -358,10 +358,12 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const scriptLines = [...scriptRefusals].map(([path, problem]) => `lab-script ${nameOf(path)}: ${safe(problem)}; run teach lint`);
   const labLines = invalidManifest ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [...pinRefusals, ...scriptLines];
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
+  const commandLines = [...files].flatMap(([file, body]) => typeof body === 'string' && file.endsWith('.html') && isFormat2(body)
+    ? commandFindings(body).map(finding => `${finding.code} ${nameOf(file)}: ${finding.message}`) : []);
+  const lines = [...commandLines, ...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
   const error = !skipUngated && ungated.length
     ? `teach export: ${ungated.length} page(s) have ${misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+  if (commandLines.length || error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
@@ -374,11 +376,15 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
 // Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.
 // When a write fails, what this run created is removed (`dir` itself when it was absent) and the error rethrown.
 export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>, executable: ReadonlySet<string>): void {
+  const prepared = [...files];
+  for (const [file, body] of prepared) {
+    if (file.endsWith('.html') && typeof body === 'string' && isFormat2(body) && commandFindings(body).length) throw new Error('teach export: invalid command markup; nothing written');
+  }
   const existed = lstatSync(dir, { throwIfNoEntry: false }) !== undefined; // a dangling link exists: never removed
   const made = [];
   try {
     mkdirSync(dir, { recursive: true });
-    for (const [filePath, body] of files) {
+    for (const [filePath, body] of prepared) {
       const dest = join(dir, filePath);
       if (!isInside(dir, dest)) throw new Error(`${filePath} would be written outside ${dir}`);
       const sub = mkdirSync(dirname(dest), { recursive: true });

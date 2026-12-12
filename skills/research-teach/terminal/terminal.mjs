@@ -52,7 +52,14 @@ export function inputQueue(send, max = INPUT_MAX, retryMs = INPUT_RETRY_MS) {
   return typeIn;
 }
 
-// D6: what a Run button types: the <pre>'s text lines joined by carriage returns, with one at the end.
+// Format 1 retains its step pre selection; format 2 never selects expected output or blanks.
+export function commandNodes(doc) {
+  return doc.body?.dataset.lessonFormat === '2'
+    ? [...doc.querySelectorAll('code[data-command]')].filter(node => node.getAttribute('data-command') === '')
+    : [...doc.querySelectorAll('[data-block="step"] pre')];
+}
+
+// D6: preserve command text, using carriage returns for terminal newlines.
 export const runText = (text) => text.replace(/\n+$/, '').split('\n').join('\r') + '\r';
 
 export function parseTarget(header) {
@@ -210,19 +217,19 @@ if (typeof document !== 'undefined') {
     if (!buttonsReady || !lesson || frameLesson() !== lesson) return;
     const kind = buttonKind(target);
     if (!kind) return;
-    // The button sits in the top-right corner of a box around the <pre>, outside the <pre>, so the text it types is the
-    // <pre>'s alone. Inline styles: the frame does not load terminal.css. The colours are lesson.css's code colours.
-    for (const pre of doc.querySelectorAll('[data-block="step"] pre')) {
-      let box = pre.parentElement;
+    // The button sits outside the selected command; a block command keeps its pre wrapper. Inline styles: the frame does not load terminal.css. The colours are lesson.css's code colours.
+    for (const pre of commandNodes(doc)) {
+      const display = pre.parentElement?.nodeName === 'PRE' ? pre.parentElement : pre;
+      let box = display.parentElement;
       if (!box.classList.contains('term-run-box')) {
-        box = doc.createElement('div');
+        box = doc.createElement(display.nodeName === 'CODE' ? 'span' : 'div');
         box.className = 'term-run-box';
         box.style.cssText = 'position: relative; margin: 0.5rem 0 1rem;';
-        pre.before(box);
-        box.append(pre);
-        pre.style.margin = '0';
-        pre.style.paddingRight = '4.5rem';
-        pre.style.minHeight = '2.2rem'; // room for the button on a one-line block
+        display.before(box);
+        box.append(display);
+        display.style.margin = '0';
+        display.style.paddingRight = '4.5rem';
+        display.style.minHeight = '2.2rem'; // room for the button on a one-line block
       }
       const button = doc.createElement('button');
       button.type = 'button';

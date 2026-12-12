@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Teach P4: format 2 steps hold one action and explicit commands link to separate expected results throughout lessons, README fences and generated export guidance. Copy and terminal Run select runnable command text only; offline Copy has selection fallback. Command HTML is validated before export writes. README metadata is required when a course contains a format 2 lesson or draft. Published format 1 pages and legacy assets keep their behavior.
+
 - Teach P2: format 2 path procedure identities, passed-check learning evidence, worked-example order and visible skip links now follow procedure novelty across course kinds and shapes. Skip moves focus without completing or hiding the example. The fit rubric lines `task-first` and `known-tools` changed: `task-first` is removed and `example-first` names required procedures. Every draft and publish is judged by the new rubric; a published old lesson whose rubric held either changed line keeps its old fit result until rebuilt. Procedure evidence and IDs participate in fit freshness.
 
 - P1f: qualify format 2 claims units by segment and question, retain dependency coverage and format 1 hashes, and add owner-requested `teach publish --rebuild` with an exact-byte archive and atomic replacement. Old attempts stay unchanged; rebuilds require current claims and fit verdicts.

@@ -192,7 +192,13 @@ export function markdownHtml(md: string): string {
     if (FENCE_RE.test(line)) {
       const body = [];
       for (let row; (row = lines[++lineIndex]) !== undefined && !FENCE_RE.test(row);) body.push(row);
-      out.push(`<pre><code>${escapeHtml(body.join('\n'))}</code></pre>`);
+      const metadata = line.replace(FENCE_RE, '').trim().split(/\s+/);
+      const command = metadata.find(token => token.startsWith('command='))?.slice('command='.length);
+      const expected = metadata.find(token => token.startsWith('expect='))?.slice('expect='.length);
+      const content = escapeHtml(body.join('\n'));
+      if (command !== undefined) out.push(`<pre><code id="${escapeHtml(command)}" data-command${metadata.includes('incomplete') ? '="incomplete"' : ''} aria-describedby="expect-${escapeHtml(command)}">${content}</code></pre>`);
+      else if (expected !== undefined) out.push(`<pre id="expect-${escapeHtml(expected)}" data-expect="${escapeHtml(expected)}">${content}</pre>`);
+      else out.push(`<pre${metadata.includes('code') ? ' data-code' : metadata.includes('output') ? ' data-output' : ''}><code>${content}</code></pre>`);
     } else if (headingMatch) {
       const marks = /^#+/.exec(line)?.[0];
       const [, heading] = headingMatch;

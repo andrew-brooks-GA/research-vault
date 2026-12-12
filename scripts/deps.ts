@@ -51,6 +51,18 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/lesson.css', 'P4 command-box and command-inline keep Copy outside command text and yield to terminal controls'],
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'P4 code[data-command] selects runnable text only; incomplete commands and expected results are excluded'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/terminal/terminal.mjs', 'P4 matching format 2 command selection and decoded multiline text; legacy terminal selection remains separate'],
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'P4 command ids, aria-describedby, data-expect, classification and incomplete markup'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'P4 numbered single-action procedures and command findings apply across blocks'],
+  ['bin/lib/teach-pages.ts', 'skills/research-teach/README-FORMAT.md', 'P4 command= and expect= fenced metadata renders linked escaped command/results'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/README-FORMAT.md', 'P4 README command checks apply when lessons or drafts contain format 2'],
+  ['bin/lib/serve-file.ts', 'bin/lib/lesson-format.ts', 'P4 generated copy command IDs and linked results must pass command validation before export writes'],
+  ['bin/lib/teach-export.ts', 'docs/REFERENCE.md', 'P4 export command validation before writes and original-course task guidance'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/reading.html', 'P4 Copy selects runnable command text only with offline selection fallback'],
+  ['skills/research-teach/SKILL.md', 'skills/research-teach/LESSON-FORMAT.md', 'P4 single-action steps and classified commands throughout authoring'],
+  ['bin/lib/lesson.ts', 'docs/REFERENCE.md', 'P4 command and procedure finding names and format 1 compatibility'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/PATH-FORMAT.md', 'P2 procedures path field and exclusive none'],
   ['bin/lib/lesson.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'P2 data-procedure and data-skip-example target markup'],
   ['bin/lib/task-requirements.ts', 'bin/lib/task.ts', 'P2 procedures mapping requires every mapped requirement to pass together'],

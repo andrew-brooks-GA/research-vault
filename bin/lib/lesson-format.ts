@@ -262,9 +262,9 @@ export const LOCAL_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 export const isFormat2 = (html: string): boolean => lessonBodyAttr(html, 'data-lesson-format') === '2';
 
 // Match real elements using the metadata tokenizer, including nested elements of the same name.
-export function lessonElements(html: string, attribute: string) {
+export function lessonElements(html: string, attribute?: string) {
   const tags = [...markupTags(html)];
-  return tags.filter(tag => tag.name && !tag.close && !tag.inTemplate && tag.complete && attrOf(tag.attrs, attribute) !== null)
+  return tags.filter(tag => tag.name && !tag.close && !tag.inTemplate && tag.complete && (attribute === undefined || attrOf(tag.attrs, attribute) !== null))
     .map(tag => {
       let depth = 1;
       let end = tag.end;
@@ -278,6 +278,63 @@ export function lessonElements(html: string, attribute: string) {
       }
       return { name: tag.name, attrs: tag.attrs, id: attrOf(tag.attrs, 'id') ?? '', offset: tag.offset, start: tag.end, end, html: html.slice(tag.end, end) };
     });
+}
+
+// Commands are explicit in format 2; transcripts and expected output never supply commands.
+export function commandElements(html: string) {
+  return lessonElements(html, 'data-command').filter(element => element.name === 'code').map(element => ({
+    ...element,
+    text: decodeHtmlEntities(element.html.replace(/<[^>]*>/g, '')),
+    incomplete: attrOf(element.attrs, 'data-command') === 'incomplete',
+  }));
+}
+
+// Shared by lesson/README lint and the in-memory export validation. A fragment is one action
+// unless a nearer list item, disclosure, block or segment establishes its boundary.
+export function commandFindings(html: string, commands = commandElements(html)): { code: string; message: string }[] {
+  const findings: { code: string; message: string }[] = [];
+  const add = (code: string, message: string) => findings.push({ code, message });
+  const elements = lessonElements(html);
+  const results = elements.filter(element => attrOf(element.attrs, 'data-expect') !== null);
+  const contains = (outer: typeof elements[number], inner: typeof elements[number]) => outer.start <= inner.offset && inner.end <= outer.end;
+  const scope = (element: typeof elements[number]) => elements.filter(parent => contains(parent, element) &&
+    (parent.name === 'li' || parent.name === 'details' || attrOf(parent.attrs, 'data-block') !== null || attrOf(parent.attrs, 'data-segment') !== null))
+    .sort((left, right) => right.offset - left.offset)[0];
+  const text = (source: string) => decodeHtmlEntities(source.replace(/<[^>]*>/g, '')).trim();
+  const ids = elements.filter(element => element.id).map(element => element.id);
+  for (const element of elements.filter(element => attrOf(element.attrs, 'data-command') !== null)) {
+    if (element.name !== 'code') add('LESSON_COMMAND_MARKUP', 'mark commands on code elements');
+  }
+  for (const pre of elements.filter(element => element.name === 'pre')) {
+    const classifications = ['data-output', 'data-code', 'data-transcript', 'data-expect'].filter(attribute => attrOf(pre.attrs, attribute) !== null);
+    const nested = commands.filter(command => contains(pre, command));
+    const insideOutput = results.some(result => contains(result, pre));
+    if ((!classifications.length && !nested.length && !insideOutput) || classifications.length > 1 || (classifications.length && nested.length)) {
+      add('LESSON_COMMAND_MARKUP', 'classify displayed code as command, output, source/data, or transcript');
+    }
+  }
+  for (const command of commands) {
+    if (!LOCAL_ID_RE.test(command.id) || ids.filter(id => id === command.id).length !== 1 ||
+        !['', 'incomplete'].includes(attrOf(command.attrs, 'data-command') ?? '') || !command.text.trim() ||
+        ((!command.incomplete) && (/_{3,}/.test(command.text) || /aria-label=["']withheld["']/.test(command.html)))) {
+      add('LESSON_COMMAND_MARKUP', 'commands need unique ids, text, and incomplete marking for a blank');
+    }
+    if (/^\s*\$ /m.test(command.text)) add('LESSON_STEP_PROMPT', 'a command must not contain a shell prompt');
+    const linked = results.filter(result => attrOf(result.attrs, 'data-expect') === command.id);
+    const described = (attrOf(command.attrs, 'aria-describedby') ?? '').split(/\s+/);
+    if (linked.length !== 1 || linked.some(result => !result.id || ids.filter(id => id === result.id).length !== 1 ||
+        !described.includes(result.id) || !text(result.html) || result.offset < command.end || scope(result)?.offset !== scope(command)?.offset)) {
+      add('LESSON_COMMAND_EXPECT', 'each command needs a separate following nonempty result linked in both directions in the same action');
+    }
+  }
+  for (const result of results) {
+    if (commands.some(command => contains(result, command))) add('LESSON_COMMAND_EXPECT', 'an expected result must not contain another command action');
+    const target = attrOf(result.attrs, 'data-expect');
+    if (!commands.some(command => command.id === target) && !elements.some(step => step.id === target && attrOf(step.attrs, 'data-step') !== null && contains(step, result))) {
+      add('LESSON_COMMAND_EXPECT', 'a result must name its command or containing non-command step');
+    }
+  }
+  return findings;
 }
 
 export function parseSegments(html: string) {

@@ -10,7 +10,8 @@ import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { isInsideWorkspaceFolder, isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
-import { isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { commandElements, commandFindings, isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { markdownHtml } from './teach-pages.ts';
 import { decodeHtmlEntities } from './extract.ts';
 import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
@@ -425,17 +426,23 @@ const preLines = (html: string) => [...html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/p
 // The commands an example block runs: its `$ ` lines, without the prompt.
 const exampleCommands = (blocks: Blocks) => preLines(blocks.get('example')?.html ?? '').filter((line: string) => line.startsWith('$ ')).map((line: string) => line.slice(EXAMPLE_PROMPT_LENGTH).trim());
 
-// The tools a lesson's commands invoke, as a Map of tool -> block name. In `example`, a command is a <pre>
+// The tools a lesson's commands invoke, as a Map of tool -> block name. Format 2 reads
+// explicit commands in every block occurrence; the following heuristics are for format 1. In `example`, a command is a <pre>
 // line starting with `$ `; in `step`, every non-empty, non-comment <pre> line is a command, read after a `$ ` prompt
 // (LESSON_STEP_PROMPT reports the prompt). One tool per
 // pipe, `&&` or `;` segment, skipping VAR=value prefixes. Tokens with a path separator are not tools, and the
 // workspace's ./check and ./reset wrappers are none (issue 79 D9).
-export function commandTools(blocks: Blocks): Map<string, string> {
-  const tools = new Map<string, string>();
-  for (const name of ['example', 'step']) {
+export function commandTools(source: Blocks | string): Map<string, string> {
+  const format2 = typeof source === 'string' && isFormat2(source);
+  const blocks = typeof source === 'string' ? parseBlocks(source) : source;
+  const entries = format2 ? blockSpans(source).map(block => [block.name, block] satisfies [string, Block]) : ['example', 'step'].flatMap(name => {
     const block = blocks.get(name);
-    if (!block) continue;
-    const lines = name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((stepLine: string) => stepLine && !stepLine.startsWith('#')).map((stepLine: string) => stepLine.replace(/^\$ /, ''));
+    return block ? [[name, block] satisfies [string, Block]] : [];
+  });
+  const tools = new Map<string, string>();
+  for (const [name, block] of entries) {
+    if (!format2 && !['example', 'step'].includes(name)) continue;
+    const lines = format2 ? commandElements(block.html).map(command => command.text) : name === 'example' ? exampleCommands(blocks) : preLines(block.html).filter((stepLine: string) => stepLine && !stepLine.startsWith('#')).map((stepLine: string) => stepLine.replace(/^\$ /, ''));
     for (const line of lines) {
       for (const seg of line.split(/\s\|\s|\s&&\s|\s;\s/)) {
         const words = seg.trim().split(/\s+/).filter((word: string) => word && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
@@ -449,7 +456,17 @@ export function commandTools(blocks: Blocks): Map<string, string> {
 }
 
 // Spec 22 D1: the complete block's command, its withheld part as a wildcard, must be one the example ran.
-function completeFindings(complete: Block, blocks: Blocks, add: AddFinding) {
+function completeFindings(complete: Block, blocks: Blocks, add: AddFinding, raw?: string) {
+  if (raw !== undefined) {
+    const commands = commandElements(complete.html);
+    const workedCommands = commandElements(raw);
+    const examples = blockSpans(raw).filter(block => block.name === 'example');
+    if (!commands.length || commands.some(command => {
+      const worked = workedCommands.find(element => element.id === attrOf(command.attrs, 'data-worked'));
+      return !worked || worked.offset >= complete.start || !examples.some(example => example.start <= worked.offset && worked.end <= example.end);
+    })) add('LESSON_COMPLETE_NOT_WORKED', 'completion must refer to an earlier worked command with data-worked');
+    return;
+  }
   const pres = [...complete.html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)].map((match: RegExpExecArray) => captured(match[1], 'completeFindings'));
   const pre = pres.find((html: string) => WITHHELD.test(html));
   const line = unescapeHtml((pre ?? '').replace(WITHHELD, '\0').replace(/<[^>]*>/g, '')).split('\n').map((commandLine: string) => commandLine.trim()).find((commandLine: string) => commandLine.includes('\0'));
@@ -461,8 +478,13 @@ function completeFindings(complete: Block, blocks: Blocks, add: AddFinding) {
   if (pre !== undefined && pres.indexOf(pre) === pres.length - 1) add('WARN_COMPLETE_NO_OUTPUT', 'complete block has no output <pre> after its command <pre>; show the expected output unless the command prints nothing');
 }
 
-// Advisory: an example <pre> whose non-empty lines are all `$ ` commands shows no output; some commands print nothing.
-function exampleOutputFindings(example: Block, add: AddFinding) {
+// Format 2 validates command/output links across a page; format 1 retains its advisory:
+// an example <pre> whose non-empty lines are all `$ ` commands shows no output; some commands print nothing.
+function exampleOutputFindings(example: Block, add: AddFinding, format2 = false) {
+  if (format2) {
+    for (const finding of commandFindings(example.html, commandElements(example.html))) add(finding.code, finding.message);
+    return;
+  }
   for (const pre of example.html.match(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi) ?? []) {
     const lines = preLines(pre).filter(Boolean);
     const [command] = lines;
@@ -822,14 +844,49 @@ function taskBlockFindings(spans: readonly BlockSpan[], add: AddFinding) {
   for (const id of taskHints(task.html).invalid) add('LESSON_TASK_SOLUTION', `task hint ${id} is open or repeated`);
 }
 
-// The numbered steps of a task block (LESSON-FORMAT.md, Checked task): each <li> of an <ol> outside the closed hints and
+// Format 2 checks every numbered procedure, including disclosures. The legacy branch
+// checks the numbered steps of a task block (LESSON-FORMAT.md, Checked task): each <li> of an <ol> outside the closed hints and
 // solution holds one action and a data-expect element with what the learner sees. An item is overloaded when, with its
 // data-expect element and the contents of its <code> elements left out, a `.`, `?` or `!` is followed by whitespace and
 // a capital letter (a second sentence), or when it holds more than one <code data-command>.
 // ponytail: regex over the block, so a data-expect element that nests its own tag name ends early and an inner list's
 // items are read as the outer item's text; parse elements if a lesson needs either.
 const SECOND_SENTENCE_RE = /[.?!]["')\]]*\s+\p{Lu}/u;
-function taskStepFindings(taskHtml: string, add: AddFinding) {
+function taskStepFindings(taskHtml: string, add: AddFinding, format2 = false) {
+  if (format2) {
+    const elements = lessonElements(taskHtml);
+    const inside = (outer: typeof elements[number], inner: typeof elements[number]) => outer.start <= inner.offset && inner.end <= outer.end;
+    const lists = elements.filter(element => element.name === 'ol' && !elements.some(parent => attrOf(parent.attrs, 'data-step-map') !== null && inside(parent, element)));
+    const items = elements.filter(element => element.name === 'li' && lists.some(list => inside(list, element)));
+    for (const item of items) {
+      if (attrOf(item.attrs, 'data-step') === null || !LOCAL_ID_RE.test(item.id)) add('LESSON_PROCEDURE_LIST', 'each numbered procedure item needs li[data-step] and an id');
+      const children = lessonElements(item.html);
+      const omitted = children.filter(child => ['code', 'pre', 'details', 'label', 'ol', 'ul'].includes(child.name) || attrOf(child.attrs, 'data-expect') !== null);
+      let action = item.html;
+      for (const child of omitted.filter(child => !omitted.some(parent => parent !== child && inside(parent, child))).sort((left, right) => right.offset - left.offset)) {
+        const close = action.indexOf('>', child.end);
+        action = action.slice(0, child.offset) + ' ' + action.slice(close === -1 ? child.end : close + 1);
+      }
+      const commands = commandElements(item.html).filter(command => !children.some(child => ['details', 'li'].includes(child.name) && inside(child, command)));
+      const prose = textOf(action);
+      if (commands.length > 1 || SECOND_SENTENCE_RE.test(prose) || /\b(?:and|then)\s+(?:run|write|create|open|save|check|start|stop|reset|install|type|copy)\b/i.test(prose)) add('LESSON_STEP_OVERLOADED', 'give each procedure step one action');
+      const results = children.filter(child => attrOf(child.attrs, 'data-expect') !== null && textOf(child.html).trim());
+      if (!results.some(result => attrOf(result.attrs, 'data-expect') === item.id || commands.some(command => command.id === attrOf(result.attrs, 'data-expect')))) add('LESSON_STEP_NO_EXPECT', 'each procedure step needs a nonempty expected result');
+    }
+    const minimumProcedureActions = 3;
+    for (const procedure of elements.filter(element => element.name !== 'ol' && attrOf(element.attrs, 'data-procedure') !== null)) {
+      if (elements.filter(element => element.name === 'li' && inside(procedure, element) && !lists.some(list => inside(list, element))).length >= minimumProcedureActions) {
+        add('LESSON_PROCEDURE_LIST', 'put three or more procedure actions in a numbered list');
+      }
+    }
+    for (const block of blockSpans(taskHtml)) {
+      const local = lessonElements(block.html);
+      const steps = local.filter(element => attrOf(element.attrs, 'data-step') !== null);
+      const actions = [...steps, ...commandElements(block.html).filter(command => !steps.some(step => inside(step, command)))].filter(action => !local.some(parent => parent.name === 'ol' && inside(parent, action)));
+      if (actions.length >= minimumProcedureActions) add('LESSON_PROCEDURE_LIST', 'put three or more procedure actions in a numbered list');
+    }
+    return;
+  }
   const open = taskHtml.replace(/<details\b[\s\S]*?<\/details>/gi, '');
   const items = [...open.matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi)].flatMap((list: RegExpExecArray) => [...captured(list[1], 'taskStepFindings').matchAll(/<li\b[^>]*>([\s\S]*?)(?=<li\b|<\/li>|$)/gi)]);
   for (const [i, item] of items.entries()) {
@@ -964,14 +1021,7 @@ function segmentFindings(raw: string, review: boolean, add: AddFinding) {
     // Whether a procedure needs an example is P2; P1a checks the order when an example is present.
     if (worked.length && !worked.some(block => block.end <= activity.offset)) add('LESSON_BLOCK_ORDER', `worked example follows the attempt at ${procedure}`);
   }
-  for (const block of spans.filter(block => block.name === 'complete' || block.name === 'scaffold')) {
-    const commands = lessonElements(block.html, 'data-command');
-    if (!commands.length || commands.some(command => {
-      const worked = elements.find(element => element.id === attrOf(command.attrs, 'data-worked'));
-      return !worked || worked.name !== 'code' || attrOf(worked.attrs, 'data-command') === null ||
-        worked.offset >= block.offset || !spans.some(example => example.name === 'example' && example.start <= worked.offset && worked.end <= example.end);
-    })) add('LESSON_COMPLETE_NOT_WORKED', 'completion must refer to an earlier worked command with data-worked');
-  }
+  for (const block of spans.filter(block => block.name === 'complete' || block.name === 'scaffold')) completeFindings(block, new Map(), add, raw);
   for (const step of lessonElements(raw, 'data-step')) {
     if (!step.id) identity(step.id);
     const controls = [...openingTags(step.html)].filter(tag => attrOf(tag.attrs, 'data-completed') !== null);
@@ -1023,6 +1073,10 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const format2 = cls !== 'reference' && isFormat2(raw);
   if (cls !== 'reference' && !format2) add(draft ? 'LESSON_FORMAT_REQUIRED' : 'LESSON_FORMAT_OLD', 'lesson format 2 is required for drafts; published old lessons retain legacy checks', !draft);
   if (format2) segmentFindings(raw, cls === 'review', add);
+  if (isFormat2(raw) || draft) {
+    exampleOutputFindings({ html: raw, attrs: '', start: 0 }, add, true);
+    taskStepFindings(raw, add, true);
+  }
   const page = publishedPagePath(filePath);
   if (format2 || draft) assetFindings(raw, ws, page, add);
   const { blocks, quiz, cites, links } = parseLesson(raw);
@@ -1049,7 +1103,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (shape === 'task') {
     for (const name of taskBlocksWithVisiblePre(raw, spans)) add('LESSON_TASK_COMMAND', `${name} has a visible <pre>`);
     taskBlockFindings(spans, add);
-    taskStepFindings(blocks.get('task')?.html ?? '', addByDraft);
+    if (!format2 && !draft) taskStepFindings(blocks.get('task')?.html ?? '', addByDraft);
   }
   // The shape's middle blocks that are present, in page order; an optional block has no stated place and is not compared.
   // A debrief before the task is LESSON_TASK_ORDER's.
@@ -1062,8 +1116,8 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const complete = blocks.get('complete');
   if (complete && !format2) completeFindings(complete, blocks, add);
   const example = blocks.get('example');
-  if (example) exampleOutputFindings(example, add);
-  for (const line of preLines(blocks.get('step')?.html ?? '')) {
+  if (example && !isFormat2(raw) && !draft) exampleOutputFindings(example, add);
+  for (const line of isFormat2(raw) || draft ? [] : preLines(blocks.get('step')?.html ?? '')) {
     if (line.startsWith('$ ')) addByDraft('LESSON_STEP_PROMPT', `step line "${line}" starts with the prompt "$ "; state the command without it`);
   }
   const predict = blocks.get('predict');
@@ -1173,7 +1227,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const same = (firstTerms: readonly string[], secondTerms: readonly string[]) => firstTerms.length === secondTerms.length && firstTerms.every((term: string) => secondTerms.includes(term));
       if (!same(line.terms, introduces) || (line.tool ?? null) !== (teaches[0] ?? null)) add('LESSON_PATH_MISMATCH', `PATH.md line ${line.n} says terms: ${line.terms.join(', ') || 'none'}; tool: ${line.tool ?? 'none'}, the lesson declares data-introduces ${introduces.join(', ') || 'none'}; data-teaches ${teaches.join(', ') || 'none'}`);
     }
-    const used = commandTools(blocks);
+    const used = commandTools(raw);
     if (used.size) {
       const known = missionKnownTools(ws);
       if (known === null) add('WARN_MISSION_KNOWN_TOOLS_MISSING', 'MISSION.md has no "Known tools" section, so LESSON_TOOL_NOT_INTRODUCED cannot run');
@@ -1574,6 +1628,13 @@ function lintReadme(ws: string, ctx: Pick<LintContext, 'entries' | 'vaultPath'>)
   const text = readFileSync(join(ws, 'README.md'), 'utf8');
   const findings: Finding[] = [];
   const add = (code: string, message: string) => findings.push({ code, file: 'README.md', message, warning: code.startsWith('WARN_') });
+  const hasFormat2 = [LESSONS_DIR, DRAFTS_DIR].some(folder => {
+    const dir = join(ws, folder);
+    if (!isInside(ws, dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    return readdirSync(dir).some(name => name.endsWith('.html') && isInside(ws, join(dir, name)) &&
+      statSync(join(dir, name), { throwIfNoEntry: false })?.isFile() && isFormat2(readFileSync(join(dir, name), 'utf8')));
+  });
+  if (hasFormat2) for (const finding of commandFindings(markdownHtml(text))) add(finding.code, finding.message);
   const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1/gm, ' ');
   const known = new Set(missionFloor(ws).knownTerms ?? []);
   const words = prose.replace(/\]\([^)]*\)/g, ']');

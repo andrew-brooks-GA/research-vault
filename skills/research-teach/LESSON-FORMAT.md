@@ -90,6 +90,31 @@ A rebuild happens only on the owner's request. Prepare a format 2 draft with the
 
 Format 2 claims units are `segment:<id>/<block>`, `segment:<id>/fact:<n>` (paragraphs counted from zero), `question:<id>`, `frame:<block>`, and `rest`. Each question hashes its complete parsed object, including role and target. Qualified identities are included in the hashes. Block wrappers, headings, question order and outside content remain covered; question-block prose has its own segment block unit. Image and script units remain, and checked activities include requirements and checker dependencies. Format 1 unit names and hashes are unchanged.
 
+## Format 2 steps and commands
+
+One step holds one action. Writing a file and running it are two steps. Every item of a numbered procedure, in every block and segment, is `li[data-step]` with a stable ID and one initially clear Completed checkbox. Use an `ol` for three or more actions. This includes examples, tasks, scaffolds, solutions, hints, reference and setup content.
+
+Every command the learner may type is `code[data-command]` with an ID and `aria-describedby`. Its separate, non-empty result follows it in the same step or worked-example action. The result's `data-expect` names the command ID; `aria-describedby` includes the result ID. A non-command action uses `data-expect="<step-id>"`. Another action, including running a check, needs its own step; do not put it inside the result.
+
+```html
+<ol data-procedure="run-fx-v1"><li data-step id="st-run">
+Run the command.
+<pre><code id="c-run" data-command aria-describedby="e-run">fxctl run 7</code></pre>
+<pre id="e-run" data-expect="c-run">42</pre>
+<label><input type="checkbox" data-completed> Completed</label>
+</li></ol>
+```
+
+Inline commands use the same attributes. A command with a blank uses `data-command="incomplete"`; completion and scaffold commands also name the earlier example command in `data-worked`. A silent command states “No output” in its result, followed by the observable effect where relevant.
+
+Classify displayed code: `code[data-command]` for commands, `pre[data-output]` or an element with `data-expect` for output, `pre[data-code]` for source or data, and `pre[data-transcript]` for a verbatim transcript. A transcript may retain its `$ ` prompts. Prompts never identify format 2 commands.
+
+One element may contain one multiline command, including a continuation or here-document. Preserve meaningful newlines and indentation; do not indent command text merely to indent HTML. Copy selects the decoded command text only. Run uses the same text with the terminal's newline transport conversion. Neither selects results, prompts or labels. Incomplete commands have neither control. Copy works in a static export, with text selection when clipboard access fails; an offline copy has no Run service. Closed solutions and hints receive Copy when opened.
+
+Lint reports `LESSON_COMMAND_MARKUP` for unclassified displayed code, invalid command markup or unmarked blanks; `LESSON_COMMAND_EXPECT` for a missing, empty, misplaced or disagreeing result pair; `LESSON_STEP_PROMPT` for a prompt in a command; `LESSON_STEP_NO_EXPECT` for a step without a non-empty result; `LESSON_STEP_OVERLOADED` for multiple visible actions; and `LESSON_PROCEDURE_LIST` for missing numbered-step markup or three marked actions outside a numbered list. These are errors for format 2 pages and drafts. Published format 1 pages keep their existing findings. Lint sees marked actions and some sentence patterns; the design reader judges actions in prose, meaningful results, and long flags.
+
+Generated export instructions use the same markup and are validated before any file is written. Prerequisite checks, start, shell, verify, stop, reset and permission/environment setup have stable command IDs and linked results. Required user values are incomplete. Until standalone task export is built, generated task reset/check guidance explicitly applies to the original course folder. Automatic tool-stand-in instructions are not generated: the lab manifest has no stand-in identity, invocation or expected result. Authored stand-in commands follow the same command/result checks.
+
 ## Files and ids
 
 - Lessons: `lessons/NNNN-slug.html`, next number after the highest present. The id is the file name without `.html` (`0001-what-fx-returns`). The slug starts with a letter, so the id does not begin with the `YYYY-MM-DD-` prefix of a vault id; do not embed a date in the slug.
@@ -128,7 +153,7 @@ A format 1 lesson with no `data-shape` needs `mission`, `model`, `fact`, `exampl
 
 In `step`, state the command exactly as the experiment's Result quotes it, so the claims gate can match it. A checked task's `./reset N` and `./check N` lines are the two exceptions (Checked task). When the step names the probe's path, keep that path in the captured snippet.
 
-Where a `step` or a `task` block has three or more actions, they are a numbered list with one action in each item. The numbered steps of a `task` block follow the step rules of Checked task.
+Where any instructional block has three or more actions, they are a numbered list with one action in each item. The numbered steps of a `task` block follow the step rules of Checked task.
 
 A `model`, `fact` or `debrief` block may hold `<h3>` headings as siblings of its paragraphs, each a short label for the paragraphs under it. A heading is optional and hides nothing: every paragraph stays in the open and in its order, and no paragraph is cut or shortened to make room for one. A heading is prose: the term rule reads it (`LESSON_TERM_NOT_INTRODUCED`) and the claims gate reads it, so it names what the paragraphs under it say and states nothing they do not.
 
@@ -187,15 +212,15 @@ With `Hints: on request`, no `--hints` and one failure or more, the last line is
 
 The learner creates or empties the task's folder with `./reset N`, N as for `./check`. `./reset` is the workspace's wrapper for `teach reset` (SKILL.md section 1), which runs the task's `evidence/NNNN/setup.sh` from the workspace root, prints what the script prints and exits with its exit code. Before it starts the script it makes the checks `./check --start` makes of a task; on a problem it prints `teach reset: NNNN: <why>` on standard error and exits 2. A lesson names `./reset N` and says in a clause what it does; it does not tell the learner to run a file under `evidence/`.
 
-The numbered steps of a `task` block are an `<ol>` in the block. These rules are guidance, not tested:
+The numbered steps of a `task` block are an `<ol>` in the block. Format 2 uses the linked command and result rules above. The step rules of both formats are guidance, not tested. The legacy markup below describes published format 1 pages:
 
-- Each `<li>` holds one action in one sentence: one command to run or one thing to do. "Write your file and run it with the example's run command" names no command and is still one action, and the task's own commands that reach its result stay out of the open.
-- After the action, the same `<li>` holds the expected result in an element marked `data-expect`, such as `<span data-expect>You see an empty folder teach-NNNN.</span>`: what the learner sees when the step worked. A step whose action reaches the task's results names the check as the way to see it, such as `<span data-expect><code data-command>./check N</code> prints ok for each result.</span>`.
+- Each `<li>` holds one action in one sentence: one command to run or one thing to do. Writing a file and running it are separate actions.
+- After the action, the same `<li>` holds the expected result in an element marked `data-expect`, such as `<span data-expect>You see an empty folder teach-NNNN.</span>`: what the learner sees when the step worked. Give a check command its own action and result.
 - Explanation does not go inside a step. It goes in a paragraph below the list, or in the worked example.
 
 `teach lint` reads each `<li>` of an `<ol>` in the `task` block, outside the closed hints and solution. `LESSON_STEP_OVERLOADED` reports an item that holds more than one sentence or more than one `<code data-command>`, its `data-expect` element left out. The sentence rule: with the contents of every `<code>` element left out, a `.`, `?` or `!` followed by whitespace and a capital letter starts a second sentence. A second sentence that starts with a small letter, a digit or a `<code>` element is not counted, so the rule misses some overloaded steps and does not report an abbreviation such as `e.g.` in the middle of a sentence. `LESSON_STEP_NO_EXPECT` reports an item with no element marked `data-expect`. Both are violations in `drafts/` and warnings on a published lesson.
 
-For a `project` lesson, `step` holds the task statement in prose, with every requirement's `text` word for word, then two bare `<pre>` lines, `./reset N` and `./check N`, with no prompt and no output line. These two lines are the exceptions to stating a command exactly as the experiment's Result quotes it (Blocks): the Result quotes `evidence/NNNN/setup.sh` and `./check --dry-run --hints N`, the forms `run.sh` runs. The step carries no output line because every non-empty, non-comment `<pre>` line in `step` is a command (Commands and tools); `./check` and `./reset` are not read as tools. Then, in prose, the step says the check prints one line for each requirement, and says in one sentence, cited to the experiment, what the check prints for the learner, without reporting how the check was tested. `sources` lists the snippet (the reference solution) and the experiment.
+For a published format 1 `project` lesson, `step` holds the task statement in prose, with every requirement's `text` word for word, then two bare `<pre>` lines, `./reset N` and `./check N`, with no prompt and no output line. These two lines are the exceptions to stating a command exactly as the experiment's Result quotes it (Blocks): the Result quotes `evidence/NNNN/setup.sh` and `./check --dry-run --hints N`, the forms `run.sh` runs. The step carries no output line because every non-empty, non-comment `<pre>` line in `step` is a command (Commands and tools); `./check` and `./reset` are not read as tools. Then, in prose, the step says the check prints one line for each requirement, and says in one sentence, cited to the experiment, what the check prints for the learner, without reporting how the check was tested. `sources` lists the snippet (the reference solution) and the experiment.
 
 When the fit rubric requires hints, it counts the closed hints inside the `task` block of a `task` lesson. In a checked project, hints can follow the `step` block and the rubric counts them across the page.
 
@@ -350,12 +375,12 @@ A screenshot is evidence: it goes in a `fact` or `example` block, never `model`,
 
 ## Commands and tools
 
-A lesson runs only tools the learner already has. `teach lint` reads every command the lesson runs and reports `LESSON_TOOL_NOT_INTRODUCED` for a tool that is neither listed under `## Known tools` in `MISSION.md` nor declared by `data-teaches` on this or an earlier lesson. A tool is the first word of a command, or of each `|`, `&&` or `;` segment, after any `VAR=value` prefixes. The workspace's `./check` and `./reset` wrappers are not tools.
+Format 2 reads explicit command elements in every block, including hints and solutions, and never infers tools from output or transcripts. A lesson runs only tools the learner already has. `teach lint` reads every command the lesson runs and reports `LESSON_TOOL_NOT_INTRODUCED` for a tool that is neither listed under `## Known tools` in `MISSION.md` nor declared by `data-teaches` on this or an earlier lesson. A tool is the first word of a command, or of each `|`, `&&` or `;` segment, after any `VAR=value` prefixes. The workspace's `./check` and `./reset` wrappers are not tools.
 
 A command the learner needs only to get around, of a tool that is not the lesson's subject (moving into a folder, listing it), is given. Name the tool in `data-gives` on `<body>`, comma-separated like `data-teaches`, show the command ready to copy, and say in at most a clause what it is for. The page does not explain the tool or its options, and no one asks the learner about it. `teach lint` reports no `LESSON_TOOL_NOT_INTRODUCED` for a tool named in `data-gives`.
 
-- In `example`, a command is a `<pre>` line starting with `$ `; the lines after it are its output. Put one command and its output in each `<pre>`, with a one-sentence `<p>` before it saying what to look at. An `example` `<pre>` whose non-empty lines are all `$ ` commands draws the advisory `WARN_EXAMPLE_NO_OUTPUT`, a warning because some commands print nothing.
-- In `step`, every non-empty, non-comment `<pre>` line is a command, so a step with no command keeps its expected result out of `<pre>`, or its first words are read as tools. A step command carries no prompt: a line starting with `$ ` is `LESSON_STEP_PROMPT`, and the tool rule reads the rest of the line.
+- In format 1 `example`, a command is a `<pre>` line starting with `$ `; the lines after it are its output. Put one command and its output in each `<pre>`, with a one-sentence `<p>` before it saying what to look at. An `example` `<pre>` whose non-empty lines are all `$ ` commands draws the advisory `WARN_EXAMPLE_NO_OUTPUT`, a warning because some commands print nothing.
+- In format 1 `step`, every non-empty, non-comment `<pre>` line is a command, so a step with no command keeps its expected result out of `<pre>`, or its first words are read as tools. A step command carries no prompt: a line starting with `$ ` is `LESSON_STEP_PROMPT`, and the tool rule reads the rest of the line.
 - A lesson that introduces a tool declares it with `data-teaches` and spends its win on that tool (what it is, one command, how to read the output). The next lesson may use it as evidence.
 - Where a tool has a long form of a flag, a command the learner types uses it.
 - A `task` block uses one name for the workspace folder: the course folder.
@@ -440,7 +465,7 @@ Write the probe, or choose the passages, against the claim lines. The `fact` blo
 
 Lint judges a `held:` or `out of scope:` mark by its form only. `teach next` prints one `owed:` line for each path line that is marked for items no lesson carries yet, `owed: line N: <NNNN> I<n> <the item>; ...`, or `owed: none`. `teach depth <workspace> <lesson id or number>` prints what the depth reader is given: the page, the plan, the vault, the entries of type note or synthesis that the page cites, and the mission's Out of scope bullets. The depth reader (`agents/depth-reader.md`) compares the page with those entries and the inventory, and says for each `here` item whether it is Open, Weakened, Hidden or Missing.
 
-## Example
+## Legacy format 1 example
 
 A published format 1 compatibility example. It receives the old-format warning. It is `test/fixtures/teach/lessons/0001-good.html`, which otherwise draws no `teach lint` finding in the fixture workspace `test/fixtures/teach`; its citations are entries of the test suite's fixture vault (`fixtureVault` in `test/helpers.mjs`), not of a real vault:
 

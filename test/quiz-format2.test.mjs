@@ -38,7 +38,12 @@ function lessonDocument(t, { bodyBundle = 'teach-2', cssBundle = 'teach-2' } = {
         return this.attrs[key] ?? null;
       },
       removeAttribute(key) { delete this.attrs[key]; },
-      append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } },
+      append(...children) { for (const child of children) {
+        const previous = child.parentElement;
+        if (previous) previous.children.splice(previous.children.indexOf(child), 1);
+        child.parentElement = this; this.children.push(child);
+      } },
+      before(child) { const parent = this.parentElement; child.parentElement = parent; parent.children.splice(parent.children.indexOf(this), 0, child); },
       prepend(...children) { for (const child of children.reverse()) { child.parentElement = this; this.children.unshift(child); } },
       after(child) { const parent = this.parentElement; child.parentElement = parent; parent.children.splice(parent.children.indexOf(this) + 1, 0, child); },
       addEventListener(type, callback) { this.listeners[type] = callback; },
@@ -90,8 +95,8 @@ function lessonDocument(t, { bodyBundle = 'teach-2', cssBundle = 'teach-2' } = {
     return segment;
   });
   const step = add(segments[0], 'li', { step: '' }); step.id = 'st-run';
-  add(step, 'code', { command: '' }, 'fxctl run 7');
-  add(step, 'pre', { expect: 'c-run' }, '42');
+  const command = add(step, 'code', { command: '' }, 'fxctl run 7'); command.id = 'c-run'; command.setAttribute('aria-describedby', 'e-run');
+  add(step, 'pre', { expect: 'c-run' }, '42').id = 'e-run';
   const mark = add(step, 'input', { completed: '' }); mark.type = 'checkbox';
   const next = add(segments[0], 'a', { nextSegment: '' }, 'Continue'); next.setAttribute('href', '#s-recall');
   const details = add(step, 'details', { solution: '' }); details.open = false;
@@ -173,7 +178,7 @@ test('format 2 map derives completion from every question and step and clears co
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async () => {} } } });
   t.after(() => { if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor); else delete globalThis.navigator; });
   const command = page.segments[0].querySelector('code');
-  widget.renderCopy({ querySelectorAll: (selector) => selector === '[data-block="task"] code[data-command]' ? [command] : [] });
+  widget.renderCopy({ querySelectorAll: (selector) => selector === 'code[data-command]' ? [command] : [] });
   await page.segments[0].querySelector('.command-copy').fire('click');
   const lab = page.add(page.segments[0], 'section', { lab: 'fixture', labLive: '' });
   globalThis.fetch = async () => ({ ok: true, body: new ReadableStream({ start(controller) {
@@ -306,8 +311,8 @@ test('format 2 appendix lists labelled activity disclosures after question answe
   const model = page.add(connect, 'details', { answer: '' });
   page.add(model, 'summary', {}, 'Show model');
   const pre = page.add(model, 'pre');
-  page.add(pre, 'code', { command: '' }, 'fxctl run 9');
-  page.add(model, 'pre', { expect: 'c-model' }, '54');
+  const command = page.add(pre, 'code', { command: '' }, 'fxctl run 9'); command.id = 'c-model'; command.setAttribute('aria-describedby', 'e-model');
+  page.add(model, 'pre', { expect: 'c-model' }, '54').id = 'e-model';
   page.render();
   const appendix = page.doc.body.children.at(-1);
   assert.equal(appendix.className, 'quiz-appendix');

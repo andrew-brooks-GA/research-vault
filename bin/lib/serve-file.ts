@@ -4,7 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { HTTP } from './http-status.ts';
-import { extractCites, lessonNumberOf, lessonPage, lessonShape, loadsQuizScript, parseBlocks } from './lesson-format.ts';
+import { isFormat2, extractCites, lessonNumberOf, lessonPage, lessonShape, loadsQuizScript, parseBlocks } from './lesson-format.ts';
 import { lessonLab, manifestLab, readLabs } from './labs.ts';
 import { neighbours, pathPosition } from '../../skills/research-teach/assets/quiz.js';
 import type { LessonIndex, LessonRow } from '../../skills/research-teach/assets/quiz.js';
@@ -96,7 +96,22 @@ export const labStepsHtml = (lab: LabSteps): string => labCostHtml(lab) +
   `<details class="lab-scripts"><summary>What the Run${lab.verify ? ', Check my work' : ''} and Reset buttons run on this computer</summary>` +
   [lab.up, lab.verify, lab.down].filter((step: LabStep | undefined) => !!step).map((step: LabStep) => `<pre>${escapeHtml(step.script)}</pre>`).join('') + '</details>';
 
-function labCopyHtml(lab: Labs[string], task: boolean): string {
+function copyCommand(id: string, label: string, command: string, expected: string, incomplete = false): string {
+  return `<li data-step id="st-${id}">${escapeHtml(label)}<pre><code id="${id}" data-command${incomplete ? '="incomplete"' : ''} aria-describedby="e-${id}">${escapeHtml(command)}</code></pre><p id="e-${id}" data-expect="${id}">${escapeHtml(expected)}</p><label><input type="checkbox" data-completed> Completed</label></li>`;
+}
+
+function labCopyHtml(lab: Labs[string], task: boolean, format2 = false): string {
+  if (format2) {
+    return labCostHtml(lab) + "<p>Read the scripts before running them from the folder that holds index.html. Supply each blank before using its command.</p>" +
+      '<ol>' + copyCommand('copy-permission', 'If a script is not executable, repair its permission.', 'chmod +x ____', 'No output. The named script is executable.', true) +
+      (lab.env ?? []).map(name => copyCommand(`copy-env-${name.toLowerCase().replaceAll('_', '-')}`, `Set ${name} before starting.`, `export ${name}=____`, 'No output. The variable is set in this shell.', true)).join('') +
+      (lab.checks ?? []).map((check, i) => copyCommand(`copy-prerequisite-${i + 1}`, check.message, `./${check.script}`, 'The prerequisite script exits successfully; otherwise resolve its reported prerequisite before starting.')).join('') +
+      copyCommand('copy-start', 'Start the lab.', `./${lab.up.script}`, 'The start script exits successfully and the lab is available.') +
+      (lab.shell ? copyCommand('copy-shell', 'Open a shell.', `./${lab.shell.script}`, 'The lab shell opens and shows its prompt.') : '') +
+      (lab.verify ? copyCommand('copy-verify', 'Verify the work.', `./${lab.verify.script}`, 'The verifier reports the result of each check.') : '') +
+      copyCommand('copy-stop', 'Stop the lab.', `./${lab.down.script}`, 'The shutdown script exits successfully and the lab is stopped.') +
+      copyCommand('copy-reset', 'Reset the lab before starting again.', `./${lab.down.script}`, 'The shutdown script exits successfully. The lab can be started again with the Start command.') + '</ol>';
+  }
   const command = (label: string, step: LabStep) => `<p>${escapeHtml(label)}</p><pre>./${escapeHtml(step.script)}</pre>`;
   return labCostHtml(lab) +
     "<p>The lab's scripts are in this copy, so read each one before running it from the folder that holds index.html.</p>" +
@@ -108,7 +123,9 @@ function labCopyHtml(lab: Labs[string], task: boolean): string {
 }
 
 function withTaskCheck(html: string, lessonNumber: string): string {
-  const guidance = `<p>This copy has no automatic check. <code>./check ${Number(lessonNumber)}</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.</p>`;
+  const guidance = isFormat2(html) ? '<p>These commands work only in the original course folder with the plugin. This copy has no automatic check. Compare your result with the hints and solution here.</p><ol>' +
+    copyCommand('copy-task-reset', 'Reset the original task.', `./reset ${Number(lessonNumber)}`, 'The task folder is reset to its starting state.') +
+    copyCommand('copy-task-check', 'Check the original task.', `./check ${Number(lessonNumber)}`, 'The checker prints ok for each result that holds, or FAIL for a result that does not.') + '</ol>' : `<p>This copy has no automatic check. <code>./check ${Number(lessonNumber)}</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.</p>`;
   const task = parseBlocks(html).get('task');
   if (!task) return html.replace(/<\/body\s*>|$/i, (end) => guidance + end);
   const end = task.start + task.html.length;
@@ -140,7 +157,7 @@ function withLessonSteps(ws: string, page: string, html: string, mode: LabMode |
   copy?.onLab(lessonBlock, lab);
   if (!lab) return html;
   const live = mode === 'live' ? ` data-lab-live${lab.verify ? ' data-lab-verify' : ''}` : '';
-  const steps = copy ? labCopyHtml(lab, task !== null) : labStepsHtml(lab);
+  const steps = copy ? labCopyHtml(lab, task !== null, isFormat2(html)) : labStepsHtml(lab);
   return html.slice(0, lessonBlock.start - 1) + live + '>' + steps + (mode === 'open' ? LAB_OPEN_LINE : '') + html.slice(lessonBlock.start);
 }
 

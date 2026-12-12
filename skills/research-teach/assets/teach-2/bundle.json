@@ -2,8 +2,8 @@
   "format": 2,
   "bundle": "teach-2",
   "files": {
-    "lesson.css": "a7f08df10cf4a4b12831f3b0bae4dfd44201709ae1548a39e9dfaef20502a199",
-    "quiz.js": "601738733d2678a793d1a3bdbb4caed198b4832623700579733a7293848ee6fd",
-    "reading.html": "ebeef7fe1de14176a5183af13ce7fa4cc2495b38760b437b34b226f1a489afd6"
+    "lesson.css": "f5376e53195b704567b3cfb0ba01a37bbc51697e226ba66d91a5647e75984bd9",
+    "quiz.js": "9efb8fef45a0eb104fe4a4729683f04709bc6c4461394f358f7700db4f7de855",
+    "reading.html": "81815c64ef1d2551bc5761d950a5cdde94c1215189fe71f29152c4a648dc883e"
   }
 }

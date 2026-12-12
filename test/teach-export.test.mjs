@@ -1187,3 +1187,43 @@ test('R10 export refuses a residual edit and writes nothing', () => {
   assert.equal(result.status, 1, result.stdout);
   assert.deepEqual(tree(out), []);
 });
+
+test('format 2 exported lab instructions link every generated command to its result and mark required values incomplete', async t => {
+  const { commandElements, commandFindings } = await import('../bin/lib/lesson-format.ts');
+  const ws = tempRoot('rv-p4-lab-');
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  mkdirSync(join(ws, 'lessons'));
+  writeFileSync(join(ws, 'lessons/0001-lab.html'), '<body data-lesson-format="2"><section data-block="lab" data-lab="demo"></section></body>');
+  const lab = { cost: 'Local', timeout: 60, env: ['LAB_VALUE'], checks: [{ script: 'labs/check.sh', sha256: 'a'.repeat(64), message: 'Check prerequisites' }], up: { script: 'labs/up.sh' }, down: { script: 'labs/down.sh' }, shell: { script: 'labs/shell.sh' }, verify: { script: 'labs/verify.sh' } };
+  const result = serveFile(ws, '/lessons/0001-lab.html', { lab: { mode: 'copy', manifest: { demo: lab }, onTask() {}, onLab() {} } });
+  const html = result.body.toString();
+  const commands = commandElements(html);
+  assert.deepEqual(commands.map(command => command.id), ['copy-permission', 'copy-env-lab-value', 'copy-prerequisite-1', 'copy-start', 'copy-shell', 'copy-verify', 'copy-stop', 'copy-reset']);
+  assert.deepEqual(commands.filter(command => command.incomplete).map(command => command.id), ['copy-permission', 'copy-env-lab-value']);
+  assert.deepEqual(commandFindings(html), []);
+  assert.match(html, /No output/);
+});
+
+test('format 2 exported task guidance marks original-course check and reset commands with linked results', async t => {
+  const { commandElements, commandFindings } = await import('../bin/lib/lesson-format.ts');
+  const ws = tempRoot('rv-p4-task-');
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  mkdirSync(join(ws, 'lessons'));
+  writeFileSync(join(ws, 'lessons/0004-task.html'), '<body data-lesson-format="2" data-shape="task"><section data-block="task"></section></body>');
+  const result = serveFile(ws, '/lessons/0004-task.html', { lab: { mode: 'copy', manifest: {}, onTask() {}, onLab() {} } });
+  assert.deepEqual(commandElements(result.body.toString()).map(command => command.text), ['./reset 4', './check 4']);
+  assert.deepEqual(commandFindings(result.body.toString()), []);
+  assert.match(result.body.toString(), /original course folder/);
+});
+
+test('export validates format 2 command HTML before writing any file', async t => {
+  const { writeExport } = await import('../bin/lib/teach-export.ts');
+  const dir = tempRoot('rv-p4-refusal-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const before = snapshot(dir);
+  assert.throws(() => writeExport(join(dir, 'copy'), new Map([
+    ['index.html', '<p>Index</p>'],
+    ['lessons/0001-run.html', '<body data-lesson-format="2"><pre><code id="c-run" data-command>fxctl run 2</code></pre></body>'],
+  ]), new Set()), /invalid command markup/);
+  assert.deepEqual(snapshot(dir), before);
+});

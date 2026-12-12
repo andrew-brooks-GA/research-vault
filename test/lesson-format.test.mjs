@@ -309,3 +309,15 @@ test('path procedure identities preserve explicit none and shared procedure ids'
   writeFileSync(join(ws, 'PATH.md'), '1. Save | procedures: save-v1, check-v1\n2. Explain | procedures: none\n3. Old\n');
   assert.deepEqual(readPath(ws).map(line => line.procedures), [['save-v1', 'check-v1'], ['none'], undefined]);
 });
+
+test('commandElements reads only marked code and preserves decoded multiline command text', async () => {
+  const { commandElements } = await import('../bin/lib/lesson-format.ts');
+  assert.equal(typeof commandElements, 'function');
+  const html = '<pre data-transcript>$ ignored</pre><!-- <code data-command>ignored</code> -->' +
+    '<pre><code id="c-run" data-command aria-describedby="e-run">cat &lt;&lt;EOF\n  a &amp; b\nEOF</code></pre>' +
+    '<p id="e-run" data-expect="c-run">a &amp; b</p><code id="c-blank" data-command="incomplete">tool ____</code>';
+  assert.deepEqual(commandElements(html).map(({ id, text, incomplete }) => ({ id, text, incomplete })), [
+    { id: 'c-run', text: 'cat <<EOF\n  a & b\nEOF', incomplete: false },
+    { id: 'c-blank', text: 'tool ____', incomplete: true },
+  ]);
+});

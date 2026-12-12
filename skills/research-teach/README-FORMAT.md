@@ -39,6 +39,28 @@
 - **How to take it, in an exported copy.** Write the section for a learner using `teach serve`. In a copy written by `teach export`, which has no server, `index.html` shows `Open the lessons below in order. Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.` or just `Open the lessons below in order.` for a reading course (`SKILL.md` section 2, item 3), in place of the section's body; the file itself is unchanged.
 - **Gated like a lesson.** `teach lint`, then the `lesson-reader` in README mode, then the claims gate. Once every `PATH.md` line has a lesson, `teach next` prints `readme: missing`, `readme: ungated` or `readme: ok` after `fringe: complete`: no `README.md` regular file that resolves inside the workspace, no `PASS` or `MERIT` for its current content (or no ledger to read), or one. `teach next` accepts an in-workspace link to a regular README.
 
+## Commands
+
+A course with any format 2 lesson or draft must classify every README code fence. Courses containing only published format 1 lessons keep the existing README checks.
+
+Use `sh command=<id>` for a runnable command and a following `text expect=<id>` fence for its non-empty result. IDs are unique local IDs, using lowercase letters, digits and hyphens, starting with a letter. Use `command=<id> incomplete` when a value is blank. Silent commands say “No output”. Use `code` or `output` metadata for non-command fences.
+
+````markdown
+1. Inspect the example.
+
+```sh command=readme-inspect
+fxctl run 2
+```
+
+```text expect=readme-inspect
+12
+```
+````
+
+The renderer escapes all contents and produces the same linked command/result elements as a lesson. Raw HTML stays text. Copy and Run never include the expected result; an incomplete command is not runnable. Keep one action per numbered instruction and place its result immediately after it.
+
+For courses using format 2, lint reports `LESSON_COMMAND_MARKUP` for unclassified fences, duplicate command IDs and unmarked blanks, `LESSON_COMMAND_EXPECT` for missing, empty, duplicate or mismatched results, and `LESSON_STEP_PROMPT` for prompts in commands.
+
 ## What lint checks
 
 `teach lint` reads `README.md` when the workspace has one. Fenced code and the target of an inline Markdown link are not read for terms.

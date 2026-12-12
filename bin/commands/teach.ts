@@ -27,7 +27,7 @@ import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
 import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { screenName, screenText } from '../lib/screen.ts';
-import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
+import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, topicSlug } from '../lib/lesson.ts';
 import { deferrals, depthPrompt } from '../lib/inventory.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { Finding } from '../lib/lesson.ts';
@@ -386,7 +386,7 @@ function edges(ws: string) {
     if (file) {
       built.set(line, lessonNumberOf(basename(file)));
       const html = readFileSync(file, 'utf8');
-      uses.set(line.n, [...lessonUses(html, terms).map((term: string): PathUse => ({ term, via: 'uses' })), ...[...commandTools(parseLesson(html).blocks).keys()].map((term: string): PathUse => ({ term, via: 'runs' }))]);
+      uses.set(line.n, [...lessonUses(html, terms).map((term: string): PathUse => ({ term, via: 'uses' })), ...[...commandTools(html).keys()].map((term: string): PathUse => ({ term, via: 'runs' }))]);
     } else {
       const slug = topicSlug(line.title);
       uses.set(line.n, terms.filter((term: string) => slug.includes(topicSlug(term))).map((term: string) => ({ term, via: 'names' })));

@@ -243,7 +243,7 @@ test('teach lint screens a multiline HTML attribute in a finding message', (t) =
 
 test('teach lint is clean for a task draft beside a published tool lesson with an unmet rubric', (t) => {
   const ws = screenWorkspace(t, 'lessons', 'drafts', 'assets', 'evidence');
-  writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
+  writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n- printf\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
   writeFileSync(join(ws, 'PATH.md'), '1. The fxctl tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n' +
     '2. Predict and check fx | procedures: none | after: 1 | lesson: 0007-task-fx\n');
   for (const file of ['lessons/0004-tool-fxctl.html', 'assets/fxctl.cast', 'evidence/0004', 'evidence/0007']) {
@@ -262,6 +262,10 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
     .replace('<body ', '<body data-lesson-format="2" data-asset-bundle="teach-2" ')
     .replaceAll('../assets/lesson.css', '../assets/teach-2/lesson.css')
     .replaceAll('../assets/quiz.js', '../assets/teach-2/quiz.js')
+    // The solution's two commands take the format 2 command markup, each with its expected result.
+    .replace(/<pre><code>(printf[^\n]*)\n([^<]*)<\/code><\/pre>/, (_, first, second) =>
+      `<pre><code id="c-sol-1" data-command aria-describedby="e-sol-1">${first}</code></pre><p id="e-sol-1" data-expect="c-sol-1">No output. The prediction file holds 48.</p>` +
+      `<pre><code id="c-sol-2" data-command aria-describedby="e-sol-2">${second}</code></pre><p id="e-sol-2" data-expect="c-sol-2">No output. The output file holds 48.</p>`)
     .replace('<section data-block="model"', '<nav data-step-map><a href="#s-task" aria-current="step">Task</a><a href="#s-final">Recall</a></nav>' +
       '<section data-segment id="s-task"><h2>Predict and check</h2>' + quiz('predict', [question('q-open', 'opening', 0)]) +
       '<section id="t-model" data-block="model"')

@@ -997,3 +997,36 @@ test('format 2 example skip moves focus and scroll without hiding content or com
   assert.deepEqual(state.value.steps, {});
   assert.equal(example.hidden, false);
 });
+
+test('format 2 Copy uses runnable command text alone even offline and falls back to its selection', { timeout: 5000 }, async t => {
+  const { code, copied, selected } = copyPage(t, { body: { lessonFormat: '2', export: 'yes' }, origin: 'null', writeText: async () => { throw new Error('refused'); } });
+  const placed = [];
+  code.textContent = 'cat <<EOF\n  a & b\nEOF';
+  code.getAttribute = name => name === 'data-command' ? '' : null;
+  code.before = box => placed.push(box);
+  const incomplete = { getAttribute: () => 'incomplete', after() { assert.fail('incomplete command has no Copy'); } };
+  const root = { querySelectorAll(selector) { return selector === 'code[data-command]' ? [code, incomplete] : []; } };
+  stateWidget.renderCopy(root);
+  assert.equal(placed.length, 1);
+  await placed[0].children[1].listeners.click();
+  assert.deepEqual(selected, [code]);
+  navigator.clipboard.writeText = async text => copied.push(text);
+  await placed[0].children[1].listeners.click();
+  assert.deepEqual(copied, ['cat <<EOF\n  a & b\nEOF']);
+});
+
+test('format 2 Copy places its button outside the command pre so terminal controls can replace it', t => {
+  const { code } = copyPage(t, { body: { lessonFormat: '2' }, origin: 'null' });
+  const placements = [];
+  const pre = { nodeName: 'PRE', before: box => placements.push(box) };
+  code.parentElement = pre;
+  code.getAttribute = () => '';
+  stateWidget.renderCopy({ querySelectorAll: () => [code] });
+  assert.equal(placements.length, 1);
+  assert.equal(placements[0].className, 'command-box');
+  assert.deepEqual(placements[0].children.map(node => node === pre ? 'pre' : node.tag), ['pre', 'button']);
+  code.parentElement = null;
+  code.before = box => placements.push(box);
+  stateWidget.renderCopy({ querySelectorAll: () => [code] });
+  assert.equal(placements[1].className, 'command-inline');
+});

@@ -556,11 +556,9 @@ export function renderLab(section) {
   section.append(bar);
 }
 
-// Stage C P17: a Copy button on each step command <pre> and on each task command marked <code data-command>, on a
-// served page only: whether the clipboard works on an exported copy opened from disk is not verified. complete and
-// scaffold commands get none. A refused clipboard selects the command, as the terminal page's Copy does.
+// Format 2 Copy selects only runnable commands, including offline and in disclosures.
+// A refused clipboard selects the command, as the terminal page's Copy does.
 export function renderCopy(root) {
-  if (!served()) return;
   const add = (command, place) => {
     const label = `Copy: ${command.textContent.trim().split('\n')[0].slice(0, 60)}`;
     const button = el('button', 'command-copy', 'Copy');
@@ -589,12 +587,14 @@ export function renderCopy(root) {
     });
     place(button);
   };
-  for (const pre of root.querySelectorAll('[data-block="step"] pre')) {
-    const box = el('div', 'command-box');
-    pre.before(box);
-    add(pre, (button) => box.append(pre, button));
+  for (const code of root.querySelectorAll('code[data-command]')) {
+    if (code.getAttribute('data-command') !== '') continue;
+    const pre = code.parentElement?.nodeName === 'PRE' ? code.parentElement : null;
+    const display = pre ?? code;
+    const box = el(pre ? 'div' : 'span', pre ? 'command-box' : 'command-inline');
+    display.before(box);
+    add(code, button => box.append(display, button));
   }
-  for (const code of root.querySelectorAll('[data-block="task"] code[data-command]')) add(code, (button) => code.after(button));
 }
 
 // Adapter for the pinned asciinema player: native marker stops use recording time at every speed.
