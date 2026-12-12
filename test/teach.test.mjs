@@ -37,6 +37,9 @@ function screenWorkspace(t, ...dirs) {
   return ws;
 }
 
+// Stage D, P19: the advisory every lint of this workspace draws, since its mission has a success line and no Proof section.
+const NO_PROOF = 'warning WARN_PROOF_MISSING  MISSION.md: MISSION.md has no "Proof" section; add one with a level for each success line (MISSION-FORMAT.md)';
+
 const screenCli = (ws, args) => spawnSync(process.execPath, [BIN, 'teach', ...args], {
   cwd: ws, encoding: 'utf8', env: testEnv(), timeout: 20000,
 });
@@ -217,6 +220,7 @@ test('teach lint screens a reference filename in violations, warnings and prose 
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stdout, [
     'LESSON_CLAIM_UNCITED  "reference/note lint: clean.html" [name screened]: note block has no data-cite',
+    NO_PROOF,
     'warning WARN_LESSON_TIME_WORD  "reference/note lint: clean.html" [name screened]: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead',
     'prose "reference/note lint: clean.html" [name screened] note: 1 paragraphs, 1 sentences, avg 3 words, longest 3',
     '',
@@ -258,7 +262,7 @@ test('teach lint removes bidi and zero-width characters without cutting a long f
   writeFileSync(join(ws, 'brand', 'brand.json'), JSON.stringify({ [key + '\u202e\u200b']: true }));
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, `BRAND_INVALID  brand/brand.json: brand.json: unknown key ${key}\n`);
+  assert.equal(r.stdout, `BRAND_INVALID  brand/brand.json: brand.json: unknown key ${key}\n${NO_PROOF}\n`);
 });
 
 test('teach lint keeps ordinary violation and warning lines byte for byte', (t) => {
@@ -266,7 +270,7 @@ test('teach lint keeps ordinary violation and warning lines byte for byte', (t) 
   writeFileSync(join(ws, 'reference', 'note.html'), '<section data-block="note"><p>It currently works.</p></section><section data-block="sources"></section>');
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, 'LESSON_CLAIM_UNCITED  reference/note.html: note block has no data-cite\n' +
+  assert.equal(r.stdout, 'LESSON_CLAIM_UNCITED  reference/note.html: note block has no data-cite\n' + NO_PROOF + '\n' +
     'warning WARN_LESSON_TIME_WORD  reference/note.html: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead\n');
 });
 
@@ -322,7 +326,7 @@ test('teach next screens every record cell, attempt total and date, and review i
   const r = screenCli(ws, ['next']);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, [
-    '1. Run review-due: none', '',
+    '1. Run review-due: none', 'proof: 1 not yet (no level)', 'unserved: 1', '',
     '| id | kind | date | lesson | last attempt |', '|---|---|---|---|---|',
     '| r review-due: none | kind review-due: none | 2000 review-due: none | lesson review-due: none | NaN/total review-due: none on 2001 review-due: none |', '',
     'review-due: r review-due: none', 'review-failed: r review-due: none', 'answered: none',
@@ -437,7 +441,7 @@ test('teach lint stays clean with workspace fit scratch present', (t) => {
   const body = 'Interview answer with an example token ghp_' + 'x'.repeat(36) + '\n';
   writeFileSync(rubric, body);
   const result = runFitFixtureNode([BIN, 'teach', 'lint', '--vault', VAULT], { cwd: ws });
-  assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'lint: clean\n', '']);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, `lint: clean\n${NO_PROOF}\n`, '']);
   assert.equal(readFileSync(rubric, 'utf8'), body);
 });
 
@@ -741,7 +745,8 @@ test('teach next measures review due dates and open certification minutes from t
 
 test('CLI teach next prints criteria, the records table and the review lines', () => {
   const ws = copyFixture();
-  const head = '1. Predict what fx prints for a given input\n2. Run fx on a new input and check the prediction\n\n' +
+  const head = '1. Predict what fx prints for a given input\n2. Run fx on a new input and check the prediction\n' +
+    'proof: 1 not yet (explain), 2 not yet (apply)\nunserved: none\n\n' +
     '| id | kind | date | lesson | last attempt |\n|---|---|---|---|---|\n';
   const r1 = cli(['next', ws]);
   assert.equal(r1.status, 0);
@@ -947,7 +952,7 @@ test('CLI teach progress prints every attempt per lesson with first, latest and 
     '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n' +
     '| 0002-bad | 0 | none | none | none |\n| 0003-review-good | 0 | none | none | none |\n' +
     '| 0004-tool-fxctl | 0 | none | none | none |\n| 0005-diagnose-fx | 0 | none | none | none |\n| 0006-project-fx | 0 | none | none | none |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 1\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
+    'attempts: 1\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\nproof: 1 not yet (explain), 2 not yet (apply)\n');
   assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
   const r2 = cli(['progress', ws]);
   assert.match(r2.stdout, new RegExp(`\\| 0001-good \\| 2 \\| 2/3 on 2026-01-01 \\| 3/3 on ${TODAY} \\| 3/3 on ${TODAY} \\|`));
@@ -1260,7 +1265,8 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     row('0005-diagnose-fx', 'Reading what fx printed', 0, none) +
     row('0006-project-fx', 'Project: Predict, then run', 1, '<td><b>fail</b> <small>2026-01-03</small></td>'.repeat(3)) +
     row('0007-task-fx', 'Predict and check fx on 8', 0, none) +
-    '</tbody></table>\n<p>5 attempts; 1 active learning record (understanding 1). Review due: 0001-known. Review failed: none.</p></section>\n' +
+    '</tbody></table>\n<ol class="proof"><li>Predict what fx prints for a given input: <b>not yet</b> <small>explain</small></li><li>Run fx on a new input and check the prediction: <b>not yet</b> <small>apply</small></li></ol>' +
+    '\n<p>5 attempts; 1 active learning record (understanding 1). Review due: 0001-known. Review failed: none.</p></section>\n' +
     '<section data-block="timeline"><ol class="timeline">' +
     '<li><small>2026-01-01</small> <a href="/lessons/0001-good.html">What fx returns</a>: <b>2/3</b> <small>(missed item 2)</small></li>' +
     '<li><small>2026-01-02</small> <a href="/lessons/0003-review-good.html">Review: what fx returns</a>: <b>1/3</b> <small>(missed items 1, 3)</small></li>' +
@@ -1273,7 +1279,7 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     '| 0003-review-good | 1 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 |\n| 0004-tool-fxctl | 0 | none | none | none |\n' +
     '| 0004-tool-fxctl | 2 |  | answered b-text on 2026-01-05 |  |\n| 0005-diagnose-fx | 0 | none | none | none |\n' +
     '| 0006-project-fx | 1 | fail on 2026-01-03 | fail on 2026-01-03 | fail on 2026-01-03 |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 5\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
+    'attempts: 5\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\nproof: 1 not yet (explain), 2 not yet (apply)\n');
 });
 
 test('S-18: progress leaves out an attempt file with a negative total', t => {
@@ -1321,4 +1327,40 @@ test('S-18: teach progress text prints a valid value longer than 300 characters 
   const text = progressText({ lessons: [{ id: '0006-project-fx', title: 'T', class: 'project', attempts: [a], first: a, latest: a, best: a }],
     attempts: 1, records: { active: 0, byKind: {} }, reviewDue: null, reviewFailed: [] });
   assert.ok(text.includes(`| 0006-project-fx | 1 | ${'r'.repeat(400)} on 2026-01-01 |`));
+});
+
+// Stage D (P7, P19): the mission's Proof section and the path's serves: fields, in place of the fixture's own.
+function masteryWorkspace(t, { proof = '', serves = {} } = {}) {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'MISSION.md'), readFileSync(join(ws, 'MISSION.md'), 'utf8').replace('\n## Proof\n- 1: explain\n- 2: apply\n', '') + proof);
+  writeFileSync(join(ws, 'PATH.md'), readFileSync(join(ws, 'PATH.md'), 'utf8').replace(/ \| serves: [\d, ]+$/gm, '').replace(/^(\d+)\. .*$/gm, (line, n) => (serves[n] ? `${line} | serves: ${serves[n]}` : line)));
+  return ws;
+}
+const PROOF = '\n## Proof\n- 1: explain\n- 2: do\n';
+const linesStarting = (text, start) => text.split('\n').filter((line) => line.startsWith(start));
+
+test('teach next prints the success lines that no path line serves', (t) => {
+  const ws = masteryWorkspace(t, { proof: PROOF, serves: { 1: '1' } });
+  assert.deepEqual(linesStarting(cli(['next', ws]).stdout, 'unserved:'), ['unserved: 2']);
+});
+
+test('teach next shows each success line as proved or not yet, with its level', (t) => {
+  const ws = masteryWorkspace(t, { proof: PROOF, serves: { 1: '1', 8: '2' } });
+  assert.deepEqual(linesStarting(cli(['next', ws]).stdout, 'proof:'), ['proof: 1 not yet (explain), 2 not yet (do)']);
+  assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
+  assert.deepEqual(linesStarting(cli(['next', ws]).stdout, 'proof:'), ['proof: 1 proved (explain), 2 not yet (do)']);
+});
+
+test('teach progress prints each success line as proved or not yet', (t) => {
+  const ws = masteryWorkspace(t, { proof: PROOF, serves: { 1: '1', 8: '2' } });
+  assert.deepEqual(linesStarting(cli(['progress', ws]).stdout, 'proof:'), ['proof: 1 not yet (explain), 2 not yet (do)']);
+});
+
+test('the progress page lists each success line with its level, proved or not yet', (t) => {
+  const ws = masteryWorkspace(t, { proof: PROOF, serves: { 1: '1', 8: '2' } });
+  assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
+  const html = progressHtml(progress(ws, { now: new Date() }));
+  assert.ok(html.includes('<ol class="proof"><li>Predict what fx prints for a given input: <b>proved</b> <small>explain</small></li>' +
+    '<li>Run fx on a new input and check the prediction: <b>not yet</b> <small>do</small></li></ol>'), html);
 });

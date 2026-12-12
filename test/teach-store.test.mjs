@@ -641,3 +641,51 @@ test('lesson.css hides the page\'s Copy button beside the terminal page\'s butto
   assert.ok(css.includes('.command-box:has(.term-run) > .command-copy { display: none; }'));
   assert.match(css.split('@media print')[1], /\.command-copy, \.term-run \{ display: none; \}/);
 });
+
+// Stage D, P19: a success line is proved by the latest attempt of a built lesson whose path line serves it.
+function proofWorkspace(t, level, { checked = false } = {}) {
+  const dir = ws();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), `## Success looks like\n- Read a total\n\n## Proof\n- 1: ${level}\n`);
+  writeFileSync(join(dir, 'PATH.md'), '1. Totals | lesson: 0001-x | serves: 1\n');
+  lesson(dir, '0001-x', [item(0)]);
+  mkdirSync(join(dir, 'attempts'));
+  if (checked) {
+    mkdirSync(join(dir, 'evidence', '0001'), { recursive: true });
+    writeFileSync(join(dir, 'evidence', '0001', 'requirements.json'), '{}');
+  }
+  return dir;
+}
+const proofAttempt = (dir, time, fields) => writeFileSync(join(dir, 'attempts', `a-20261026-${time}-0001.md`),
+  `---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-x\n${fields}\n---\n`);
+const QUIZ_RIGHT = 'total: 1\nwrong: []\nrecords: []';
+const CHECK_OK = 'total: 2\nwrong: []\nrecords: []\npassed: [a, b]\nfailed: []\nunreached: []\ntested: []';
+const success = (dir) => progress(dir, { now: NOW }).success.map(({ n, text, level, proved }) => ({ n, text, level, proved }));
+
+test('progress carries each success line with its level, proved once the latest quiz attempt has every item right', (t) => {
+  const dir = proofWorkspace(t, 'explain');
+  assert.deepEqual(success(dir), [{ n: 1, text: 'Read a total', level: 'explain', proved: false }]);
+  proofAttempt(dir, '120000', QUIZ_RIGHT);
+  assert.deepEqual(success(dir), [{ n: 1, text: 'Read a total', level: 'explain', proved: true }]);
+});
+
+test('a success line is not proved when the latest attempt has an item wrong', (t) => {
+  const dir = proofWorkspace(t, 'apply');
+  proofAttempt(dir, '120000', QUIZ_RIGHT);
+  proofAttempt(dir, '130000', 'total: 1\nwrong: [0]\nrecords: []');
+  assert.deepEqual(success(dir).map(({ proved }) => proved), [false]);
+});
+
+test('a quiz does not prove a do line, and a check with every requirement ok does', (t) => {
+  const dir = proofWorkspace(t, 'do', { checked: true });
+  proofAttempt(dir, '120000', QUIZ_RIGHT);
+  assert.deepEqual(success(dir).map(({ proved }) => proved), [false]);
+  proofAttempt(dir, '130000', CHECK_OK);
+  assert.deepEqual(success(dir).map(({ proved }) => proved), [true]);
+});
+
+test('a check with every requirement ok proves a line whose level is lower than do', (t) => {
+  const dir = proofWorkspace(t, 'explain', { checked: true });
+  proofAttempt(dir, '120000', CHECK_OK);
+  assert.deepEqual(success(dir).map(({ proved }) => proved), [true]);
+});

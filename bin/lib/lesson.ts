@@ -15,7 +15,7 @@ import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
-import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
+import { validateEntry, missionPrefs, missionProof, successProof, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
@@ -110,7 +110,7 @@ export const FIGURE_LABEL_MAX: number = 40;
 // D3: a project's scaffold is optional (the mission's first project carries one), so it is not listed.
 const FRAME = ['mission', 'sources', 'followup'];
 export const SHAPES: Readonly<Partial<Record<string, readonly string[]>>> = {
-  concept: ['model', 'fact', 'quiz', 'connect'],
+  concept: ['model', 'fact', 'quiz'],
   tool: ['model', 'example', 'complete', 'step'],
   diagnose: ['predict', 'model', 'fact', 'quiz'],
   project: ['step'],
@@ -199,6 +199,20 @@ function quizFindings(quiz: Quiz, cls: 'lesson' | 'review', ws: string, add: Add
       }
     }
   });
+}
+
+// Stage D (P11), advisory: an item's `tests` names the fact paragraph it tests, `fact:N` as the claims gate numbers the
+// units of the fact block (unitHashes: its <p> elements, from 0). One warning names the items without the key, in a lesson
+// whose shape lists a quiz; a `tests` that names no paragraph warns in any lesson. Review items name a `record` instead.
+function quizTestsFindings(items: readonly unknown[], required: boolean, paragraphs: number, add: AddFinding) {
+  const missing: number[] = [];
+  items.forEach((item: unknown, itemIndex: number) => {
+    const tests = isRecord(item) ? item.tests : undefined;
+    if (tests === undefined) { missing.push(itemIndex); return; }
+    const paragraph = typeof tests === 'string' ? /^fact:(\d+)$/.exec(tests)?.[1] : undefined;
+    if (paragraph === undefined || Number(paragraph) >= paragraphs) add('WARN_QUIZ_TESTS_UNKNOWN', `quiz item ${itemIndex} tests ${JSON.stringify(tests)}, which names no paragraph of the fact block (${paragraphs} paragraphs, counted from fact:0)`);
+  });
+  if (required && missing.length) add('WARN_QUIZ_TESTS_MISSING', `quiz item${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'have' : 'has'} no "tests" naming the fact paragraph each tests ("tests": "fact:N")`);
 }
 
 function quizScriptOffsets(html: string) {
@@ -443,13 +457,15 @@ function authoredRequirementIds(file: string): Set<string> | null {
 
 // A <details> without open or an element with hidden, in page order. A checked task's <details data-solution> and a
 // <details data-hint> naming one of the lesson's requirement ids stay closed (LESSON_TASK_SOLUTION); with `hintIds` null
-// (requirements.json is reported missing or unreadable) no hint is judged.
-function closedContentFindings(html: string, solutionAllowed: boolean, hintIds: ReadonlySet<string> | null, add: AddFinding) {
-  for (const { name, attrs, complete } of openingTags(html)) {
+// (requirements.json is reported missing or unreadable) no hint is judged. Stage D (P20): a <details data-answer> inside
+// a connect block, the prompt's model answer, stays closed too.
+function closedContentFindings(html: string, solutionAllowed: boolean, hintIds: ReadonlySet<string> | null, connects: readonly BlockSpan[], add: AddFinding) {
+  for (const { name, attrs, offset, complete } of openingTags(html)) {
     if (!complete) continue;
+    const answer = attrOf(attrs, 'data-answer') !== null && connects.some(({ start, end }) => start <= offset && offset < end);
     if (attrOf(attrs, 'hidden') !== null) add('LESSON_CONTENT_CLOSED', `<${name}> has the hidden attribute; content must be in the open`);
-    else if (name === 'details' && attrOf(attrs, 'open') === null && !(solutionAllowed && attrOf(attrs, 'data-solution') !== null) && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
-      add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution and a hint for one of its requirement ids may be closed)");
+    else if (name === 'details' && attrOf(attrs, 'open') === null && !answer && !(solutionAllowed && attrOf(attrs, 'data-solution') !== null) && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
+      add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)");
     }
   }
 }
@@ -782,6 +798,10 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (followup && !textOf(followup.html).includes(FOLLOWUP)) add('LESSON_FOLLOWUP_MISSING', `followup block lacks: ${FOLLOWUP}`);
   const connect = blocks.get('connect');
   if (connect && !textOf(connect.html).startsWith(CONNECT_LEAD)) add('WARN_CONNECT_LEAD', `connect block does not open with: ${CONNECT_LEAD}`);
+  // Stage D (P20), advisory: a learner with nobody to judge the answer compares their own with the closed model answer.
+  if (connect && ![...openingTags(connect.html)].some(({ name, attrs }) => name === 'details' && attrOf(attrs, 'data-answer') !== null && attrOf(attrs, 'open') === null)) {
+    add('WARN_CONNECT_NO_ANSWER', 'connect block has no closed <details data-answer> holding a model answer with a citation');
+  }
 
   const fact = blocks.get('fact');
   if (fact) {
@@ -840,6 +860,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   }
 
   if (cls !== 'reference' && blocks.has('quiz')) quizFindings(quiz, cls, ws, add);
+  if (cls === 'lesson' && blocks.has('quiz') && quiz.items) quizTestsFindings(quiz.items, middle?.includes('quiz') === true, fact?.html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi)?.length ?? 0, add);
   if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add);
 
   if (cls === 'lesson') {
@@ -943,7 +964,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       if (word) add('WARN_TASK_CHECK_MUTATES', `check.sh line ${i + 1}: ${word}`);
     });
   }
-  closedContentFindings(raw, checkedTaskShape(shape), hintIds, addByDraft);
+  closedContentFindings(raw, checkedTaskShape(shape), hintIds, spans.filter(({ name }) => name === 'connect'), addByDraft);
   return findings;
 }
 
@@ -1355,6 +1376,34 @@ function readLabManifest(ws: string): LabManifest {
   try { return readLabs(ws); } catch (caught) { return caught instanceof Error ? caught : new Error('cannot read ' + LAB_MANIFEST); }
 }
 
+// Stage D (P7, P19), all advisory. With PATH.md: a serves: value that names no success line, and a success line no path
+// line serves. For a mission with success lines: no `## Proof` section (one warning), or with one, each bullet not read,
+// each success line no bullet names, and each served line with a level that no built lesson can prove (successProof).
+function lintSuccess(ws: string, path: readonly PathLine[] | null): Finding[] {
+  const findings: Finding[] = [];
+  const warn = (code: string, file: string, message: string) => findings.push({ code, file, message, warning: true });
+  const success = successProof(ws, []);
+  if (path !== null) {
+    for (const line of path) for (const value of line.serves ?? []) {
+      if (!success.some(({ n }) => String(n) === value)) warn('WARN_PATH_SERVES_UNKNOWN', 'PATH.md', `line ${line.n} serves: ${value} names no success line of MISSION.md`);
+    }
+    for (const { n, served } of success) {
+      if (!served) warn('WARN_SUCCESS_UNSERVED', 'PATH.md', `success line ${n} of MISSION.md is served by no path line; add "serves: ${n}" to the line whose lesson proves it`);
+    }
+  }
+  if (!success.length) return findings;
+  const { section, levels, invalid } = missionProof(ws, success.length);
+  if (!section) warn('WARN_PROOF_MISSING', 'MISSION.md', 'MISSION.md has no "Proof" section; add one with a level for each success line (MISSION-FORMAT.md)');
+  else {
+    for (const message of invalid) warn('WARN_PROOF_LEVEL', 'MISSION.md', message);
+    for (const { n, level, served, provable } of success) {
+      if (!levels.has(n)) warn('WARN_PROOF_MISSING', 'MISSION.md', `success line ${n} has no level in the Proof section`);
+      if (level !== null && served && !provable) warn('WARN_PROOF_UNPROVABLE', 'MISSION.md', `success line ${n} (${level}): no built lesson whose path line serves it holds ${level === 'do' ? 'a checked task' : 'a quiz or a checked task'}`);
+    }
+  }
+  return findings;
+}
+
 export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspaceDir?: string | undefined }): Finding[] {
   // Spec 50 D7: the brand is read once, and only a workspace with a brand/ folder gets the BRAND_ codes.
   const brand = existsSync(join(workspaceDir, 'brand')) ? readBrand(workspaceDir) : null;
@@ -1427,6 +1476,7 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   } else if (drafts.length || listDir(join(workspaceDir, 'lessons'), '.html').length) {
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
+  findings.push(...lintSuccess(workspaceDir, path));
   return findings.map((finding) => ({ ...finding, file: secretSafe(finding.file, values), message: secretSafe(finding.message, values) }))
     .sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
 }

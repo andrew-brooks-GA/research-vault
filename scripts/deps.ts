@@ -1314,6 +1314,26 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson.ts', 'test/teach.test.mjs', 'the CLI lint test prints the example output advisory for the bad fixture lesson', 'has no output line; show the output unless the command prints nothing'],
   ['bin/lib/teach.ts', 'test/lesson.test.mjs', 'missionPrefs names the kinds of course in its message for a Depth: bullet that courseKind does not read', 'is not "Depth: <value>" with one of'],
   ['bin/lib/teach.ts', 'skills/research-teach/SKILL.md', 'the Depth: values courseKind reads are the three of interview item 3 and the three older ones it names', 'explain it with a diagram'],
+  // Stage D: the mastery chain (serves:, Proof levels, quiz tests, the connect model answer).
+  ...['WARN_SUCCESS_UNSERVED', 'WARN_PATH_SERVES_UNKNOWN'].flatMap<Coupling>(literal => ['skills/research-teach/PATH-FORMAT.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/lesson.ts', endpoint, 'the advisory codes for a success line no path line serves and a serves: value that names no success line', literal])),
+  ...['WARN_PROOF_MISSING', 'WARN_PROOF_LEVEL', 'WARN_PROOF_UNPROVABLE'].flatMap<Coupling>(literal => ['skills/research-teach/MISSION-FORMAT.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/lesson.ts', endpoint, 'the advisory codes for the Proof section of MISSION.md', literal])),
+  ...['WARN_QUIZ_TESTS_MISSING', 'WARN_QUIZ_TESTS_UNKNOWN', 'WARN_CONNECT_NO_ANSWER'].flatMap<Coupling>(literal => ['skills/research-teach/LESSON-FORMAT.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/lesson.ts', endpoint, 'the advisory codes for a quiz item\'s tests key and a connect block with no model answer', literal])),
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/PATH-FORMAT.md', 'readPath reads the serves: field the path format gives', 'serves:'],
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/SKILL.md', 'the path-planning paragraph says to fill in the serves: field readPath reads', 'serves:'],
+  ['bin/lib/teach.ts', 'skills/research-teach/MISSION-FORMAT.md', 'PROOF_LEVELS are the three levels the mission format gives, in rising order', /explain[`']?, [`']?apply[`']?(?:,| and| or) [`']?do\b/],
+  ['bin/lib/teach.ts', 'skills/research-teach/SKILL.md', 'the read-back before item 4 proposes one of PROOF_LEVELS for each success line and writes it under the Proof heading missionProof reads', /explain[`']?, [`']?apply[`']?(?:,| and| or) [`']?do\b/],
+  ['bin/lib/teach.ts', 'test/lesson.test.mjs', 'missionProof names the form and the levels in its message for a Proof bullet it does not read', 'with the number of a success line and one of'],
+  ['bin/lib/teach-pages.ts', 'docs/REFERENCE.md', 'proofText is the proof: line of teach next and teach progress', 'proof: '],
+  ['bin/lib/teach-pages.ts', 'test/teach.test.mjs', 'the tests pin the proof: line of teach next and teach progress and the list on the progress page', 'not yet'],
+  ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'teach next prints the unserved success lines', 'unserved: '],
+  ['bin/commands/teach.ts', 'test/teach.test.mjs', 'teach next prints the unserved success lines', 'unserved: '],
+  ['bin/lib/lesson.ts', 'bin/lib/gate.ts', 'a quiz item\'s tests value numbers the fact paragraphs as unitHashes numbers the fact units, from 0', 'fact:'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'the closed model answer LESSON_CONTENT_CLOSED exempts inside a connect block', 'data-answer'],
+  ['bin/lib/lesson.ts', 'skills/research-teach/SKILL.md', 'step 5 puts the model answer of a connect prompt in the element the lint exempts', 'data-answer'],
+  ['bin/lib/lesson.ts', 'agents/lesson-reader.md', 'the reader leaves out what the lint lets stay closed: hints, the solution and the model answer of a connect prompt', /closed model answer of a `connect` prompt|data-answer/],
   ['bin/lib/lesson.ts', 'test/lesson.test.mjs', 'the task lint tests check the messages for a lab on either side of the required position', /(?=[\s\S]*lab stands before task)[\s\S]*lab stands after debrief/],
   ['bin/lib/rubric.ts', 'skills/research-teach/SKILL.md', 'task-checked requires the task shape on a regular Tasks course line with a task environment', 'task-checked'],
   ['bin/lib/rubric.ts', 'skills/research-teach/MISSION-FORMAT.md', 'the task shape requires a Task environment bullet with a value', /task environment/i],

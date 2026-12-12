@@ -10,8 +10,8 @@ import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
-import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt, certificationRuns } from '../lib/teach.ts';
-import { progressText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
+import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt, certificationRuns, successProof } from '../lib/teach.ts';
+import { progressText, proofText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
 import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
@@ -218,12 +218,16 @@ function next(ws: string, args: Args, now: Date) {
     return EXIT_ERROR;
   }
   const active = idx.records.filter((record: IndexedRecord) => record.status === 'active');
+  const success = successProof(ws, idx.attempts);
   const run: RunResult = readRun(ws);
   const ids = (rows: readonly Pick<IndexedRecord, 'id'>[]) => (rows.length > 1 || rows[0]?.id) ? rows.map((row: Pick<IndexedRecord, 'id'>) => screenText(row.id)).join(', ') : 'none';
   // Issue 79 D6: a task attempt reads ok, failed or answered, never a score.
   const last = (attempt: IndexedRecord['lastAttempt']) => (attempt ? `${attempt.kind === 'answered' ? 'answered' : attempt.kind === 'task' ? (attempt.wrongHere ? 'failed' : 'ok') : `${attempt.score}/${screenText(attempt.total)}`} on ${screenText(attempt.date)}` : 'none');
   out([
     ...idx.criteria.map((criterion: string, i: number) => `${i + 1}. ${screenText(criterion, WORKSPACE_TEXT_MAX)}`),
+    // Stage D (P19, P7): each success line as proved or not yet, with its Proof level, and the lines no path line serves.
+    proofText(success),
+    `unserved: ${success.filter(({ served }) => !served).map(({ n }) => n).join(', ') || 'none'}`,
     '',
     '| id | kind | date | lesson | last attempt |',
     '|---|---|---|---|---|',

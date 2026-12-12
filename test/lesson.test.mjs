@@ -337,7 +337,7 @@ test('lesson-specific codes fire on their own fixture and not on the good lesson
 // Spec 22 D1-D2: one fixture lesson per shape (0001-good is concept by default); each code on an edited copy.
 test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elements part', () => {
   assert.deepEqual(SHAPES, {
-    concept: ['model', 'fact', 'quiz', 'connect'], tool: ['model', 'example', 'complete', 'step'],
+    concept: ['model', 'fact', 'quiz'], tool: ['model', 'example', 'complete', 'step'],
     diagnose: ['predict', 'model', 'fact', 'quiz'], project: ['step'], task: ['model', 'task', 'debrief'],
   });
   const dir = copyFixture();
@@ -357,10 +357,11 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
     'LESSON_PLAN_NO_ELEMENTS evidence/0001/PLAN.md has no Elements part',
     `LESSON_SHAPE_UNKNOWN data-shape lab is not one of concept, tool, diagnose, project, task`,
   ]);
-  // A declared concept lesson needs connect; the old list's example and step become optional.
+  // A declared concept lesson needs no connect (stage D, P20); the old list's example and step become optional.
+  // Its shape requires a quiz, so the items without tests draw the advisory (P11).
   assert.deepEqual(run('lessons/0001-good.html', (h) => h.replace('<body ', '<body data-shape="concept" ')), [
     'LESSON_PLAN_NO_ELEMENTS evidence/0001/PLAN.md has no Elements part',
-    'LESSON_SHAPE_BLOCK_MISSING missing block: connect (shape concept)',
+    'WARN_QUIZ_TESTS_MISSING quiz items 0, 1, 2 have no "tests" naming the fact paragraph each tests ("tests": "fact:N")',
   ]);
   // Dropping or adding data-teaches also breaks the PATH.md line (and the tool rule), so only the shape finding is compared.
   const shapeOnly = (f) => f.filter((x) => x.startsWith('LESSON_SHAPE_'));
@@ -605,7 +606,7 @@ test('missionFloor reads the two Floor term lists and readPath parses every fiel
   assert.deepEqual([...floor.newTerms], ['fx', 'sextuple']);
   const path = readPath(FIX);
   assert.equal(path.length, 9);
-  assert.deepEqual(path[0], { n: 1, title: 'What fx returns', terms: ['fx'], tool: null, after: ['floor'], lesson: '0001-good' });
+  assert.deepEqual(path[0], { n: 1, title: 'What fx returns', terms: ['fx'], tool: null, after: ['floor'], lesson: '0001-good', serves: ['1', '2'] });
   assert.deepEqual(path[3], { n: 4, title: 'The sextuple, named', terms: ['sextuple'], tool: null, after: ['1'], lesson: null });
   assert.equal(readPath(join(tmpdir(), 'nowhere-' + Date.now())), null);
 });
@@ -1904,7 +1905,7 @@ test('a closed details is LESSON_CONTENT_CLOSED, a violation in drafts and a war
   const { ws, html, save } = editLesson(t, TOOL_LESSON);
   save(html.replace('<p>Run fx on 7 through fxctl:</p>', '$&<details><summary>More</summary><p>More.</p></details>'));
   const closed = (page) => lintFile(ws, page).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED');
-  const message = '<details> is closed; content must be in the open (only a task\'s solution and a hint for one of its requirement ids may be closed)';
+  const message = '<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)';
   assert.deepEqual(closed(TOOL_LESSON), [{ code: 'LESSON_CONTENT_CLOSED', file: TOOL_LESSON, message, warning: true }]);
   const draft = TOOL_LESSON.replace('lessons/', 'drafts/');
   mkdirSync(join(ws, 'drafts'));
@@ -1923,7 +1924,7 @@ test('lintLesson reports an element with the hidden attribute in a reference pag
 test('a closed task hint is exempt from LESSON_CONTENT_CLOSED only for a requirement id', (t) => {
   const dir = taskShapeFixture(t, (html) => html.replace('</details>\n</section>', '</details>\n<details data-hint="extra"><summary>More</summary><p>More.</p></details>\n</section>'));
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED').map(({ message }) => message),
-    ['<details> is closed; content must be in the open (only a task\'s solution and a hint for one of its requirement ids may be closed)']);
+    ['<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)']);
 });
 
 test('lintLesson warns for a complete block with no output after its command', (t) => {
@@ -1982,4 +1983,97 @@ test('the term rule reads an <h3> heading in a fact block as prose', (t) => {
 test('a task command marked <code data-command> draws no finding', (t) => {
   const dir = taskShapeFixture(t, (html) => html.replace('<code>evidence/0007/setup.sh</code>', '<code data-command>evidence/0007/setup.sh</code>').replace('<code>./check 7</code>', '<code data-command>./check 7</code>'));
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
+});
+
+// Stage D: the mastery chain. Each test writes the mission's Proof section and the path's serves: fields it needs,
+// in place of the fixture's own.
+const SUCCESS_CODES = ['WARN_SUCCESS_UNSERVED', 'WARN_PATH_SERVES_UNKNOWN', 'WARN_PROOF_MISSING', 'WARN_PROOF_LEVEL', 'WARN_PROOF_UNPROVABLE'];
+function masteryFindings(t, { proof = '', serves = {} } = {}) {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(dir, 'MISSION.md'), 'utf8').replace('\n## Proof\n- 1: explain\n- 2: apply\n', '') + proof);
+  const path = readFileSync(join(dir, 'PATH.md'), 'utf8').replace(/ \| serves: [\d, ]+$/gm, '').replace(/^(\d+)\. .*$/gm, (line, n) => (serves[n] ? `${line} | serves: ${serves[n]}` : line));
+  writeFileSync(join(dir, 'PATH.md'), path);
+  return lintWorkspace(dir, ctxFor(dir)).filter(({ code }) => SUCCESS_CODES.includes(code));
+}
+const BOTH_SERVED = { 1: '1', 8: '2' };
+
+// P7
+test('lintWorkspace warns for a success line that no path line serves', (t) => {
+  assert.deepEqual(masteryFindings(t, { proof: '\n## Proof\n- 1: explain\n- 2: explain\n', serves: { 1: '1' } }), [{
+    code: 'WARN_SUCCESS_UNSERVED', file: 'PATH.md', message: 'success line 2 of MISSION.md is served by no path line; add "serves: 2" to the line whose lesson proves it', warning: true,
+  }]);
+});
+
+test('lintWorkspace warns for a serves value that names no success line', (t) => {
+  assert.deepEqual(masteryFindings(t, { proof: '\n## Proof\n- 1: explain\n- 2: explain\n', serves: { ...BOTH_SERVED, 7: '3' } }), [{
+    code: 'WARN_PATH_SERVES_UNKNOWN', file: 'PATH.md', message: 'line 7 serves: 3 names no success line of MISSION.md', warning: true,
+  }]);
+});
+
+// P19
+test('lintWorkspace warns once for a mission with success lines and no Proof section', (t) => {
+  assert.deepEqual(masteryFindings(t, { serves: BOTH_SERVED }), [{
+    code: 'WARN_PROOF_MISSING', file: 'MISSION.md', message: 'MISSION.md has no "Proof" section; add one with a level for each success line (MISSION-FORMAT.md)', warning: true,
+  }]);
+});
+
+test('lintWorkspace warns for each success line without a level in the Proof section', (t) => {
+  assert.deepEqual(masteryFindings(t, { proof: '\n## Proof\n- 1: explain\n', serves: BOTH_SERVED }), [{
+    code: 'WARN_PROOF_MISSING', file: 'MISSION.md', message: 'success line 2 has no level in the Proof section', warning: true,
+  }]);
+});
+
+test('lintWorkspace warns for a Proof level that is none of explain, apply and do', (t) => {
+  assert.deepEqual(masteryFindings(t, { proof: '\n## Proof\n- 1: explain\n- 2: master\n', serves: BOTH_SERVED }), [{
+    code: 'WARN_PROOF_LEVEL', file: 'MISSION.md', message: 'line 27: "2: master" is not "<n>: <level>" with the number of a success line and one of: explain, apply, do', warning: true,
+  }]);
+});
+
+test('lintWorkspace warns for a success line that no built lesson can prove at its level', (t) => {
+  // Line 8's lesson holds a quiz and no checked task: it can prove explain and apply, and not do.
+  assert.deepEqual(masteryFindings(t, { proof: '\n## Proof\n- 1: apply\n- 2: do\n', serves: BOTH_SERVED }), [{
+    code: 'WARN_PROOF_UNPROVABLE', file: 'MISSION.md', message: 'success line 2 (do): no built lesson whose path line serves it holds a checked task', warning: true,
+  }]);
+});
+
+// P11
+const DIAGNOSE_LESSON = 'lessons/0005-diagnose-fx.html';
+const quizTests = ({ code }) => code.startsWith('WARN_QUIZ_TESTS_');
+test('lintLesson warns for the quiz items with no tests in a shape that requires a quiz', (t) => {
+  const { html, save, lint } = editLesson(t, DIAGNOSE_LESSON);
+  save(html.replaceAll('"tests": "fact:0", ', ''));
+  assert.deepEqual(lint().filter(quizTests), [{
+    code: 'WARN_QUIZ_TESTS_MISSING', file: DIAGNOSE_LESSON, message: 'quiz items 0, 1, 2 have no "tests" naming the fact paragraph each tests ("tests": "fact:N")', warning: true,
+  }]);
+});
+
+test('lintLesson warns for a quiz item whose tests names no paragraph of the fact block', (t) => {
+  const { html, save, lint } = editLesson(t, DIAGNOSE_LESSON);
+  save(html.replace('"options": ["12", "66", "78"], "tests": "fact:0"', '"options": ["12", "66", "78"], "tests": "fact:9"'));
+  assert.deepEqual(lint().filter(quizTests), [{
+    code: 'WARN_QUIZ_TESTS_UNKNOWN', file: DIAGNOSE_LESSON, message: `quiz item 1 tests "fact:9", which names no paragraph of the fact block (2 paragraphs, counted from fact:0)`, warning: true,
+  }]);
+});
+
+// P20
+const CONNECT = '<section data-block="connect" aria-label="say it back">\n<p>Type your answer to Claude Code in the terminal, in a few sentences: how does fx relate to a function?</p>\n';
+const ANSWER = '<details data-answer><summary>A model answer</summary><p>fx is a function of one input. <a data-cite="2026-01-01-fx-doc">[1]</a></p></details>\n';
+const withConnect = (html, inner) => html.replace('<section data-block="sources"', `${CONNECT}${inner}</section>\n\n$&`);
+
+test('a closed model answer is exempt from LESSON_CONTENT_CLOSED inside a connect block and nowhere else', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(withConnect(html, ANSWER));
+  assert.deepEqual(lint(), []);
+  save(withConnect(html, ANSWER).replace('<section data-block="sources"', `${ANSWER}$&`));
+  assert.deepEqual(lint().map(({ code, message }) => `${code} ${message}`),
+    ['LESSON_CONTENT_CLOSED <details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)']);
+});
+
+test('lintLesson warns for a connect block with no model answer', (t) => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(withConnect(html, ''));
+  assert.deepEqual(lint(), [{
+    code: 'WARN_CONNECT_NO_ANSWER', file: 'lessons/0001-good.html', message: 'connect block has no closed <details data-answer> holding a model answer with a citation', warning: true,
+  }]);
 });

@@ -28,6 +28,15 @@ test('lesson-reader body reads only the lesson and ends with READS or REVISE', (
   assert.match(fm[2], /the model, fact and example blocks tell one story/, 'Thread check reads the three (spec 41)');
 });
 
+// Stage D, P20 and P19: the closed model answer of a connect prompt, and the new-case rule for an apply item.
+test('lesson-reader leaves the closed model answer of a connect prompt out of its reading', () => {
+  assert.match(fm[2], /Leave closed hints, the closed solution and the closed model answer of a `connect` prompt out of your reading of the page's teaching\./);
+});
+
+test('lesson-reader checks that a quiz item meant to test applying uses an object the page did not show', () => {
+  assert.match(fm[2], /\*\*Quiz\.\*\*[^\n]*An item meant to test applying uses an object the page did not show/);
+});
+
 test('lesson-reader has a README mode that reads a workspace README.md as a newcomer and reports terms, register and setup (issue 66)', () => {
   assert.match(fm[2], /^## README mode$/m);
   assert.match(fm[2], /When the path is a workspace's `README\.md`, read it as a newcomer who has not opened a lesson/);

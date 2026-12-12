@@ -17,6 +17,10 @@
 - {Another specific thing}
 - {…}
 
+## Proof
+- 1: {explain, apply or do: how the first success line will be proved}
+- 2: {one bullet for each success line, by its number}
+
 ## Floor
 ### Known tools
 - {One tool per bullet the learner runs daily, e.g. kubectl or a spreadsheet. Lessons may run only these and the tools this or an earlier lesson teaches (`data-teaches`)}
@@ -47,6 +51,7 @@
 - **Scope first, then the floor.** Ask what the sessions should include and leave out before asking about any tool or term; then check only the tools and terms that scope needs. A tool the learner uses daily but no lesson needs stays out of the Floor.
 - **The Floor is what the learner showed, not rated.** Check each term the scope needs with one dialog question (`SKILL.md` section 2, item 4); a correct pick or sentence goes to Known terms, anything else to New to me, and the `prior-knowledge` record says whether a Known term was recognised or produced. Ask "daily, have run it, or never" for each tool a lesson will run. `teach lint` enforces both lists.
 - **Three preferences, in a fixed form.** The interview's last item (`SKILL.md` section 2, item 7) writes one bullet for each under `## Constraints`: `- Hints: always` or `- Hints: on request`; `- Path reviews: yes` or `- Path reviews: no`; `- Reminders: none` or `- Reminders: every <N> days`, N a whole number from 1 to 3650 (`every 1 day` also). Any spaces may follow the colon. A bullet named `hints`, `path reviews` or `reminders` in any letter case is read only when it is spelled as here, and a second bullet of one name is never read; `teach lint` reports `MISSION_PREF_INVALID` for each such bullet under `## Constraints` that it does not read. With no bullet read, the answer is `always`, `no` or `none`, and `teach next` lists that preference on its `preferences-unset:` line (the default answers are on its `preferences:` line). With `Reminders: every <N> days`, an active record written before the date N days ago is `review-due` when no attempt on or after that date names it or is on a lesson whose quiz tests it (a checked task's attempt counts only for the records its `tested` list names); with `none`, no record is. With `Path reviews: yes`, `PATH.md` plans review lines. To change an answer, edit its bullet; that is not a mission shift.
+- **Each success line records how it will be proved.** `## Proof` holds one bullet for each success line, by the line's number as `teach next` prints it, counted from 1 in file order: `- 1: do`. The success lines themselves do not change, and no line of the fit rubric reads this section. The levels, in rising order: `explain`, the learner shows they can say what it is and why, by answering questions on what the lesson taught; `apply`, the learner answers questions on an object the lesson did not show; `do`, the learner does it unaided, in a checked task. They correspond to the older Depth answers `explain it with a diagram`, `apply it to a case` and `do it unaided`. The interview sets them (`SKILL.md` section 2, the read-back before item 4). A lesson can prove a success line when its `PATH.md` line names the line in `serves:` and the lesson holds an activity for the level or a higher one: a quiz for `explain`; for `apply` a quiz item on an object the lesson did not show, which `teach lint` cannot judge, so for the lint any quiz counts (`LESSON-FORMAT.md`, Quiz data, has the author's rule); for `do` a checked task, a `task` lesson or a checked project, which the lint reads as a lesson with `evidence/NNNN/requirements.json`. A `complete` block and a `connect` prompt prove no level. A line is proved when such a lesson is built and its latest attempt is a quiz with every item right or, for any level, a check with every requirement `ok`; `teach next`, `teach progress` and the served Progress page show each line as `proved` or `not yet`. `teach lint` warns, and nothing blocks publishing: `WARN_PROOF_MISSING` once for a mission with success lines and no `## Proof` section, and with the section once for each success line no bullet names; `WARN_PROOF_LEVEL` for a bullet that is not `<n>: <level>` with the number of a success line and one of the three levels, or that repeats a line; `WARN_PROOF_UNPROVABLE` for a line with a level that a path line serves and no built lesson can prove.
 - **Keep it short.** If `MISSION.md` runs past a screen, it has stopped being a compass and started being a plan.
 
 ## Drafts and profiles
@@ -60,6 +65,7 @@ When a workspace starts from a profile, write `- Draft: <entry id>` under `## Co
 | Option | Where it is written | When not set, ask the learner |
 |---|---|---|
 | Depth | `Depth:` under `## Constraints` | Item 3 of the interview in `SKILL.md` asks which of the three kinds the learner wants, with one suggested; a value that a profile set is the suggestion |
+| Proof levels | `## Proof`, one bullet for each success line | The read-back before item 4 proposes a level for each success line; levels that a profile set are the proposal, and the learner may change them |
 | Session length and how the learner learns best | Free bullets under `## Constraints` | Item 6: session length and how they learn best |
 | Hints | `Hints:` under `## Constraints`, in the form above | Whether to show a hint straight away when a check fails |
 | Path reviews | `Path reviews:` under `## Constraints`, in the form above | Whether to plan reviews into the path |
@@ -79,6 +85,9 @@ Make a small gift by hand.
 
 ## Success looks like
 - Fold a paper boat from a square sheet without help.
+
+## Proof
+- 1: do
 
 ## Floor
 ### Known tools

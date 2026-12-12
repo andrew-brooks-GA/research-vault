@@ -131,6 +131,12 @@ test('lessonItems ignores a loose quiz when there is a predict block and no quiz
   assert.deepEqual(lessonItems(html), { items: [{ options: ['Prediction'] }] });
 });
 
+// Stage D, P11: the server's reader keeps a quiz item's tests key and reads nothing from it.
+test('lessonItems takes a quiz item with a tests key', () => {
+  const html = '<section data-block="quiz"><script type="application/json" data-quiz>{"items":[{"options":["One"],"tests":"fact:0"}]}</script></section>';
+  assert.deepEqual(lessonItems(html), { items: [{ options: ['One'], tests: 'fact:0' }] });
+});
+
 test('readPath matches field names case-insensitively and preserves the lesson value as written', (t) => {
   const dir = pathFixture(t, '1. Inspect results | Terms: output | TOOL: fxctl | After: floor | Lesson: 0001-Inspect\n');
   assert.deepEqual(readPath(dir), [
@@ -159,6 +165,12 @@ test('readPath treats CRLF as a line ending, including on an untitled draft line
     { n: 1, title: 'Inspect results', terms: ['output'], tool: null, after: [], lesson: null },
     { n: 3, title: 'Check status', terms: [], tool: null, after: [], lesson: '0003-status' },
   ]);
+});
+
+// Stage D, P7: the success lines a path line serves; a line without the field reads as before.
+test('readPath reads the serves field as a list of values', (t) => {
+  const dir = pathFixture(t, '1. Inspect results | serves: 1, 3\n2. Check status\n');
+  assert.deepEqual(readPath(dir).map(({ serves }) => serves), [['1', '3'], undefined]);
 });
 
 test('attrOf reads a double-quoted value', () => {

@@ -12,13 +12,14 @@ import type { readBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml } from './escape.ts';
 import { listedLessons, listedPages, lessonTitle } from './teach.ts';
-import type { Progress } from './teach.ts';
+import type { Progress, SuccessLine } from './teach.ts';
 
 const README_LESSON_MAP_INDEX = 3;
 const README_LABS_INDEX = 4;
 
 type ScoreView = { date: unknown; summary?: unknown; result?: unknown; score?: unknown; total?: unknown };
-type ProgressView<Attempt extends ScoreView> = Omit<Progress, 'lessons'> & {
+type ProgressView<Attempt extends ScoreView> = Omit<Progress, 'lessons' | 'success'> & {
+  success?: readonly SuccessLine[] | undefined;
   lessons: readonly {
     id: unknown;
     title: unknown;
@@ -59,13 +60,17 @@ const itemNumber = (i: unknown) => {
   return typeof value === 'string' ? value + 1 : Number(value) + 1;
 };
 
+// Stage D (P19): the line `teach next` and `teach progress` print: each success line by its number, proved or not yet, with its Proof level.
+export const proofText = (success: readonly SuccessLine[]): string => `proof: ${success.map(({ n, level, proved }) => `${n} ${proved ? 'proved' : 'not yet'} (${level ?? 'no level'})`).join(', ')}`;
+
 // S-18: every workspace value goes through screenText, uncut, as progressHtml escapes it: none can add a line or hide text.
 export function progressText(view: ProgressView<ScoreView>): string {
   const showText = (value: unknown) => screenText(value, Infinity);
   const lines = ['| lesson | attempts | first | latest | best |', '|---|---|---|---|---|'];
   for (const lesson of view.lessons) lines.push(`| ${showText(lesson.id)} | ${lesson.attempts.length} | ${showText(fmtCell(lesson, lesson.first))} | ${showText(fmtCell(lesson, lesson.latest))} | ${showText(fmtCell(lesson, lesson.best))} |`);
   lines.push('', `attempts: ${view.attempts}`, `records: ${view.records.active} active (${showText(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')) || 'none'})`,
-    ...(view.reviewDue ? [`review-due: ${showText(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${showText(view.reviewFailed.join(', ')) || 'none'}`);
+    ...(view.reviewDue ? [`review-due: ${showText(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${showText(view.reviewFailed.join(', ')) || 'none'}`,
+    ...(view.success?.length ? [proofText(view.success)] : []));
   return lines.join('\n') + '\n';
 }
 
@@ -75,10 +80,12 @@ export function progressHtml(view: ProgressView<TimelineAttempt>): string {
   const timeline = view.lessons.flatMap((lesson) => lesson.attempts.map((attempt) => ({ ...attempt, lesson: lesson.title, lid: lesson.id })))
     .sort((left, right) => timelineOrder(left.id, right.id))
     .map((timelineAttempt) => `<li><small>${escapeHtml(String(timelineAttempt.date))}</small> <a href="/lessons/${escapeHtml(String(timelineAttempt.lid))}.html">${escapeHtml(String(timelineAttempt.lesson))}</a>: <b>${escapeHtml(String(scoreOf(timelineAttempt)))}</b>${timelineAttempt.summary === undefined && timelineAttempt.wrong.length && !timelineAttempt.result ? ` <small>(missed item${timelineAttempt.wrong.length > 1 ? 's' : ''} ${escapeHtml(String(timelineAttempt.wrong.map(itemNumber).join(', ')))})</small>` : ''}</li>`).join('');
+  // Stage D (P19): each success line of the mission, proved or not yet, with its Proof level.
+  const proof = view.success?.length ? `\n<ol class="proof">${view.success.map(({ text, level, proved }) => `<li>${escapeHtml(text)}: <b>${proved ? 'proved' : 'not yet'}</b> <small>${level ?? 'no level'}</small></li>`).join('')}</ol>` : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}<h1>Progress</h1>
-<section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>${rows}</tbody></table>
+<section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>${rows}</tbody></table>${proof}
 <p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')))})` : ''}.${view.reviewDue ? ` Review due: ${escapeHtml(String(view.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
 <section data-block="timeline"><ol class="timeline">${timeline || '<li>No attempts yet.</li>'}</ol></section>
 </body></html>

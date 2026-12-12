@@ -7,6 +7,10 @@ Read and predict the output of the fixture function before running it.
 - Predict what fx prints for a given input
 - Run fx on a new input and check the prediction
 
+## Proof
+- 1: explain
+- 2: apply
+
 ## Floor
 ### Known tools
 - node

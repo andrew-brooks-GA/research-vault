@@ -10,7 +10,8 @@ import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
-import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, readPath, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
@@ -96,6 +97,7 @@ type SummarizedAttempt = { id: string; date: string; summary: string; result?: n
 type ProgressLesson = { id: unknown; title: unknown; class: IndexedLesson['class'] };
 type ScoredLesson = ProgressLesson & { kind?: never; attempts: ScoredAttempt[] };
 type TaskLesson = ProgressLesson & { kind: 'task'; attempts: SummarizedAttempt[] };
+export type SuccessLine = { n: number; text: string; level: string | null; served: boolean; provable: boolean; proved: boolean };
 export type Progress = {
   lessons: (
     (ScoredLesson & { first: ScoredAttempt | null; latest: ScoredAttempt | null; best: ScoredAttempt | null }) |
@@ -105,6 +107,7 @@ export type Progress = {
   records: { active: number; byKind: Record<string, number> };
   reviewDue: string[] | null;
   reviewFailed: string[];
+  success: SuccessLine[];
 };
 
 export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
@@ -483,6 +486,28 @@ export function missionCriteria(workspaceDir: string) {
 
 export const CONSTRAINTS_HEADING = /^#{1,6}\s+constraints\b/i;
 
+// Stage D (P19): MISSION.md's `## Proof` section, one bullet `- <n>: <level>` for success line n as `teach next` numbers
+// it. `levels` holds each line's level, null where its bullet is not read; `invalid` one message per bullet not read;
+// `section` is false when the mission has no such heading. No rubric line reads this section (rubric.ts), so it changes no fit hash.
+const PROOF_HEADING = /^#{1,6}\s+proof\b/i;
+export const PROOF_LEVELS: readonly string[] = ['explain', 'apply', 'do'];
+
+export function missionProof(workspaceDir: string, criteria: number = missionCriteria(workspaceDir).length): { section: boolean; levels: Map<number, string | null>; invalid: string[] } {
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  const section = isInside(workspaceDir, missionFile) && existsSync(missionFile) && readFileSync(missionFile, 'utf8').split(/\r?\n/).some((line) => PROOF_HEADING.test(line));
+  const levels = new Map<number, string | null>();
+  const invalid: string[] = [];
+  for (const { text, lineNumber } of missionBullets(workspaceDir, PROOF_HEADING)) {
+    const [, number, level] = /^(\d+):\s*(.*)$/.exec(text) ?? [];
+    const line = Number(number);
+    const read = level !== undefined && PROOF_LEVELS.includes(level);
+    if (line >= 1 && line <= criteria && levels.has(line)) invalid.push(`line ${lineNumber}: a second bullet for success line ${line} is not read`);
+    else if (!read || line < 1 || line > criteria) invalid.push(`line ${lineNumber}: ${show(text)} is not "<n>: <level>" with the number of a success line and one of: ${PROOF_LEVELS.join(', ')}`);
+    if (line >= 1 && line <= criteria && !levels.has(line)) levels.set(line, read ? level : null);
+  }
+  return { section, levels, invalid };
+}
+
 function valueAfterLabel(text: string, label: string): string | undefined {
   return text.startsWith(label) ? text.slice(label.length).trim() : undefined;
 }
@@ -711,6 +736,37 @@ const wellFormed = (attempt: StoredRow): attempt is WellFormedAttempt => {
     wrong.every((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < total) &&
     ['passed', 'failed', 'unreached', 'tested', 'answered'].every((key) => idList(attempt[key]));
 };
+// Stage D (P7, P19): each success line of the mission, numbered as `teach next` prints it, with its Proof level.
+// `served`: a path line names it in serves:. `provable`: a built lesson of such a line holds an activity for the level
+// or a higher one: for explain and apply a quiz (code cannot judge whether an item uses an object the lesson did not
+// show), for every level a checked task, a lesson with evidence/NNNN/requirements.json. `proved`: that lesson's latest
+// attempt of the kind has every item right or every requirement ok. `attempts` in chronological order, as teachIndex gives them.
+export function successProof(workspaceDir: string, attempts: readonly StoredRow[]): SuccessLine[] {
+  const criteria = missionCriteria(workspaceDir);
+  const { levels } = missionProof(workspaceDir, criteria.length);
+  const path = readPath(workspaceDir) ?? [];
+  const allRight = (lesson: string, task: boolean) => {
+    const latest = attempts.filter((attempt) => attempt.lesson === lesson && isTaskAttempt(attempt) === task && attempt.result === undefined).at(-1);
+    return latest !== undefined && wellFormed(latest) && latest.total > 0 && latest.wrong.length === 0;
+  };
+  return criteria.map((text, i) => {
+    const number = i + 1;
+    const level = levels.get(number) ?? null;
+    const serving = path.filter((line) => line.serves?.includes(String(number)));
+    let provable = false, proved = false;
+    for (const line of level === null ? [] : serving) {
+      const page = builtLessonPath(workspaceDir, line);
+      if (page === null || line.lesson === null) continue;
+      const quiz = level !== 'do' && (lessonItems(readFileSync(page, 'utf8')).items?.length ?? 0) > 0;
+      const requirements = join(workspaceDir, 'evidence', lessonNumberOf(line.lesson), TASK_REQUIREMENTS_FILE);
+      const checked = isInside(workspaceDir, requirements) && existsSync(requirements);
+      provable ||= quiz || checked;
+      proved ||= (quiz && allRight(line.lesson, false)) || (checked && allRight(line.lesson, true));
+    }
+    return { n: number, text, level, served: serving.length > 0, provable, proved };
+  });
+}
+
 export function progress(workspaceDir: string, { now }: Now): Progress {
   const idx = teachIndex(workspaceDir, { now });
   const byLesson = new Map<unknown, ScoredLesson>(idx.lessons.map((lesson) => [lesson.id, { id: lesson.id, title: lesson.title, class: lesson.class, attempts: [] }]));
@@ -745,5 +801,6 @@ export function progress(workspaceDir: string, { now }: Now): Progress {
     records: { active: idx.records.filter((record) => record.status === 'active').length, byKind },
     reviewDue: idx.prefs.reminders ? idx.records.filter((record) => record.reviewDue).map((record) => record.id) : null,
     reviewFailed: idx.records.filter((record) => record.reviewFailed).map((record) => record.id),
+    success: successProof(workspaceDir, idx.attempts),
   };
 }

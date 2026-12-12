@@ -25,6 +25,16 @@ test('shuffleOptions keeps why aligned, remaps correct, and order maps back', ()
   assert.equal(seq.length, 0);
 });
 
+// Stage D, P11: an item may name the fact paragraph it tests; the widget carries the key and reads nothing from it.
+test('shuffleOptions and grade take an item with a tests key as one without', () => {
+  const item = { q: 'q', options: ['a', 'b', 'c'], correct: 2, why: ['wa', 'wb', 'wc'] };
+  const plain = shuffleOptions(item, () => 0.999);
+  const { tests, ...rest } = shuffleOptions({ ...item, tests: 'fact:1' }, () => 0.999);
+  assert.equal(tests, 'fact:1');
+  assert.deepEqual(rest, plain);
+  assert.deepEqual(grade([{ ...item, tests: 'fact:1' }], [2]), { total: 1, wrong: [] });
+});
+
 test('grade uses authored-order answers and lists wrong item indexes', () => {
   const items = [{ correct: 0 }, { correct: 2 }, { correct: 1 }, { correct: 3 }];
   assert.deepEqual(grade(items, [0, 1, 1, 0]), { total: 4, wrong: [1, 3] });

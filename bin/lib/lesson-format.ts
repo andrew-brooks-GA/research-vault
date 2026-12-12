@@ -422,7 +422,7 @@ export function lessonItems(html: string): QuizResult {
 
 export const DRAFT_PATH_UNASSIGNED = 'add the lesson: field in PATH.md for this draft';
 
-type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null; toolAnswer?: string; termsAnswer?: string };
+type PathLine = { n: number; title: string; terms: string[]; tool: string | null; after: string[]; lesson: string | null; serves?: string[]; toolAnswer?: string; termsAnswer?: string };
 
 export function lessonPathLine(workspace: string, id: string): PathLine | undefined {
   return readPath(workspace, { answers: true })?.find(({ lesson }) => lesson === id);
@@ -436,7 +436,8 @@ export function builtLessonPath(workspace: string, { lesson }: Pick<PathLine, 'l
   return isInsideWorkspaceFolder(workspace, dir, page) && statSync(page, { throwIfNoEntry: false })?.isFile() ? page : null;
 }
 
-// PATH.md lines: `N. <title> | terms: a, b | tool: x | after: 1, 2 | lesson: <id>`.
+// PATH.md lines: `N. <title> | terms: a, b | tool: x | after: 1, 2 | lesson: <id> | serves: 1, 2`.
+// `serves` (the numbers of the success lines the lesson serves, as written) is set only on a line that carries the field.
 export function readPath(workspaceDir: string, { answers = false } = {}): PathLine[] | null {
   const pathFile = join(workspaceDir, 'PATH.md');
   if (!isInside(workspaceDir, pathFile) || !existsSync(pathFile)) return null;
@@ -463,6 +464,7 @@ export function readPath(workspaceDir: string, { answers = false } = {}): PathLi
       }
       else if (key === 'after') line.after = vals.map((prerequisite: string) => prerequisite.toLowerCase());
       else if (key === 'lesson') line.lesson = vals[0] ?? null;
+      else if (key === 'serves') line.serves = vals;
     }
     lines.push(line);
   }

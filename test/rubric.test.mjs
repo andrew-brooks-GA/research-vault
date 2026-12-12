@@ -66,6 +66,12 @@ test('the rubric builds the fixed interview requirements in order', (t) => {
   assert.deepEqual(rubric(workspace(t)), expected);
 });
 
+// Stage D, P19: the Proof section and a serves: field are read by no rubric line, so they change no fit hash.
+test('a Proof section in the mission and a serves field on the path line leave the rubric lines as they were', (t) => {
+  const ws = workspace(t, { answer: `${mission}## Proof\n- 1: do\n- 2: explain\n`, path: 'tool: awk | serves: 1, 2' });
+  assert.deepEqual(rubric(ws), expected);
+});
+
 test('the same mission and path give the same ordered rubric on each read', (t) => {
   const ws = workspace(t);
   assert.deepEqual(rubric(ws), expected);

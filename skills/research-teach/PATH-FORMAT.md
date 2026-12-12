@@ -7,9 +7,9 @@
 ```md
 # Path: {Topic}
 
-1. {The win, as a short title} | terms: {a, b} | after: floor
+1. {The win, as a short title} | terms: {a, b} | after: floor | serves: 1
 2. {The win} | terms: {c} | after: 1
-3. {The win} | tool: {x} | after: 1, 2
+3. {The win} | tool: {x} | after: 1, 2 | serves: 1, 2
 4. Project: {the capability 1 to 3 build} | after: 1, 2, 3
 5. Review of 1 to 3 | after: 4
 ```
@@ -20,6 +20,7 @@
 - `terms:` names the terms the lesson introduces, at most three, matching the lesson's `data-introduces`.
 - `tool:` names the one tool the lesson teaches, matching the lesson's `data-teaches`.
 - `after:` lists prerequisite line numbers, or `floor`. Numbers name earlier lines only; a line with no `after:` is ready from the start, as `floor` is. `teach lint` reports `PATH_AFTER_FORWARD` for a value naming a later, missing or own line and `PATH_AFTER_CYCLE` for a loop. `teach path edges` proposes an `after:` value when a built lesson's prose uses a term, or its commands run a tool, that an earlier line introduces or teaches and this line's `after:` does not reach, and when an untaken line's title names one; it skips `Project:` lines, which use every term they integrate; it writes nothing.
+- `serves:` lists the success lines of `MISSION.md` the lesson serves, by number as `teach next` prints them (counted from 1 in file order), comma-separated. The field is optional on a line, and a path written before it existed reads as it did. Fill it in when planning the path, so that every success line is served by at least one line: a lesson can prove a success line only when its line serves it (`MISSION-FORMAT.md`, Rules). `teach lint` gives two advisory warnings, `WARN_SUCCESS_UNSERVED` for a success line that no path line serves, so a path with no `serves:` field draws it for every success line, and `WARN_PATH_SERVES_UNKNOWN` for a value that names no success line; `teach next` prints the unserved lines on its `unserved:` line.
 - Add `lesson:` with the lesson id while drafting. `teach lint` checks the lesson against its line. The line becomes built when the assigned lesson exists in `lessons/`.
 
 ## Rules
