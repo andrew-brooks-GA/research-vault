@@ -24,6 +24,7 @@ import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
 import { readRequirements, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord } from './unknowns.ts';
+import { deferrals, parseInventory } from './inventory.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
 
@@ -915,7 +916,22 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
     const plan = join(evidenceDir, 'PLAN.md');
     if (!existsSync(evidenceDir)) add('WARN_EVIDENCE_FOLDER_MISSING', `no evidence/${basename(evidenceDir)}/ folder (lesson predates plan-before-probe)`);
     else if (!existsSync(plan)) add('EVIDENCE_PLAN_MISSING', `evidence/${basename(evidenceDir)}/ has no PLAN.md`);
-    else if (shape && !/^#{1,6}\s+elements\b/im.test(readFileSync(plan, 'utf8'))) add('LESSON_PLAN_NO_ELEMENTS', `evidence/${basename(evidenceDir)}/PLAN.md has no Elements part`);
+    else if (shape) {
+      const planText = readFileSync(plan, 'utf8');
+      const planName = `evidence/${basename(evidenceDir)}/PLAN.md`;
+      if (!/^#{1,6}\s+elements\b/im.test(planText)) add('LESSON_PLAN_NO_ELEMENTS', `${planName} has no Elements part`);
+      // Stage E (P1): the Inventory part, its lines, and a `line N` mark that names no path line. The deferral chain
+      // is read over the whole workspace (lintWorkspace).
+      const inventory = parseInventory(planText);
+      if (inventory === null) addByDraft('LESSON_PLAN_NO_INVENTORY', `${planName} has no Inventory part`);
+      else {
+        for (const { line, why } of inventory.problems) addByDraft('LESSON_INVENTORY_LINE', `${planName} inventory line "${line}": ${why}`);
+        const pathLines = new Set((readPath(ws) ?? []).map(({ n }) => n));
+        for (const item of inventory.items) {
+          if (item.line !== null && !pathLines.has(item.line)) addByDraft('LESSON_INVENTORY_NO_LINE', `${planName} marks ${item.id} line ${item.line}, and PATH.md has no line ${item.line}`);
+        }
+      }
+    }
   }
   // Issue 79 D9 (after issue 3, spec 46 D4): a checked task is three scripts and requirements.json under evidence/NNNN/,
   // a `./check N` instruction, each requirement's text, and an experiment in sources.
@@ -1477,6 +1493,19 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
   findings.push(...lintSuccess(workspaceDir, path));
+  // Stage E (P1): an item one plan marks `line N` that the lesson built for line N does not carry as `here`, reported
+  // on that lesson. A warning when that lesson is published and either its plan predates inventories or the lesson
+  // that marked the item is published too.
+  for (const { from, fromDraft, item, line, page, state } of deferrals(workspaceDir)) {
+    if (!page || (state !== 'not carried' && state !== 'no inventory')) continue;
+    const plan = `evidence/${lessonNumberOf(page.id)}/PLAN.md`;
+    const what = `"${item.text}" (${item.note})`;
+    findings.push({
+      code: 'LESSON_INVENTORY_OWED', file: page.file, warning: !page.draft && (state === 'no inventory' || !fromDraft),
+      message: state === 'no inventory' ? `${plan} has no Inventory part, so line ${line}'s lesson ${page.id} does not carry ${item.id} of lesson ${from}: ${what}`
+        : `${plan} does not carry ${item.id} of lesson ${from} as here: line ${line}'s lesson ${page.id} owes ${what}`,
+    });
+  }
   return findings.map((finding) => ({ ...finding, file: secretSafe(finding.file, values), message: secretSafe(finding.message, values) }))
     .sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
 }

@@ -380,7 +380,7 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
   // Spec 22 D3: a later project carries no scaffold, so a project lesson without one is clean.
   assert.deepEqual(run(proj, (h) => h.replace(/<section data-block="scaffold"[\s\S]*?<\/section>/, '')), []);
   const plan = join(dir, 'evidence', '0006', 'PLAN.md');
-  writeFileSync(plan, readFileSync(plan, 'utf8').replace(/## Elements[\s\S]*$/, ''));
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace(/## Elements[\s\S]*?(?=\n## Inventory)/, ''));
   assert.deepEqual(codes(lintFile(dir, proj)), ['LESSON_PLAN_NO_ELEMENTS']);
   // A review lesson keeps its list whatever it declares.
   assert.deepEqual(run('lessons/0003-review-good.html', (h) => h.replace('<body ', '<body data-shape="tool" ')), []);
@@ -2076,4 +2076,85 @@ test('lintLesson warns for a connect block with no model answer', (t) => {
   assert.deepEqual(lint(), [{
     code: 'WARN_CONNECT_NO_ANSWER', file: 'lessons/0001-good.html', message: 'connect block has no closed <details data-answer> holding a model answer with a citation', warning: true,
   }]);
+});
+
+// Stage E (P1): the Inventory part of a shaped lesson's plan. The fixture's lesson 0005 is on PATH.md line 8,
+// lesson 0004 on line 7, and line 4 has no lesson.
+const INVENTORY_LESSON = '0005-diagnose-fx';
+const HELD_LINE = '- I1 | 2026-01-01-fx-snippet | fact | fx returns its argument multiplied by six. | here';
+const EDGE = '2026-01-01-fx-doc | edge | fx(0) prints 0.';
+function inventoryFixture(t, lines, { number = '0005', draft = [] } = {}) {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  setInventory(dir, number, lines);
+  mkdirSync(join(dir, 'drafts'));
+  for (const id of draft) renameSync(join(dir, 'lessons', `${id}.html`), join(dir, 'drafts', `${id}.html`));
+  return dir;
+}
+function setInventory(dir, number, lines) {
+  const plan = join(dir, 'evidence', number, 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace(/\n## Inventory\n[\s\S]*$/, lines === null ? '' : `\n## Inventory\n${lines.join('\n')}\n`));
+}
+const inventoryFindings = (findings) => findings.filter(({ code }) => code === 'LESSON_PLAN_NO_INVENTORY' || code.startsWith('LESSON_INVENTORY_'))
+  .map(({ code, file, message, warning }) => `${warning ? 'warning ' : ''}${code} ${file}: ${message}`);
+
+test('a shaped draft whose plan has no Inventory part draws LESSON_PLAN_NO_INVENTORY', (t) => {
+  const dir = inventoryFixture(t, null, { draft: [INVENTORY_LESSON] });
+  assert.deepEqual(inventoryFindings(lintFile(dir, `drafts/${INVENTORY_LESSON}.html`)),
+    [`LESSON_PLAN_NO_INVENTORY drafts/${INVENTORY_LESSON}.html: evidence/0005/PLAN.md has no Inventory part`]);
+});
+
+test('a published lesson whose plan has no Inventory part draws LESSON_PLAN_NO_INVENTORY as a warning', (t) => {
+  const dir = inventoryFixture(t, null);
+  assert.deepEqual(inventoryFindings(lintFile(dir, `lessons/${INVENTORY_LESSON}.html`)),
+    [`warning LESSON_PLAN_NO_INVENTORY lessons/${INVENTORY_LESSON}.html: evidence/0005/PLAN.md has no Inventory part`]);
+});
+
+for (const [name, line, why] of [
+  ['an unknown kind', '- I2 | 2026-01-01-fx-doc | trivia | fx(0) prints 0. | here', 'the kind "trivia" is not fact, step, edge or caveat'],
+  ['an unknown mark', `- I2 | ${EDGE} | later`, 'the mark "later" is not here, line N, held: <what> or out of scope: <bullet>'],
+  ['a missing field', '- I2 | 2026-01-01-fx-doc | edge | here', 'it needs five fields: I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>'],
+  ['a repeated id', `- I1 | ${EDGE} | here`, 'I1 is given twice'],
+]) {
+  test(`an inventory line with ${name} draws one LESSON_INVENTORY_LINE naming the line`, (t) => {
+    const dir = inventoryFixture(t, [HELD_LINE, line], { draft: [INVENTORY_LESSON] });
+    assert.deepEqual(inventoryFindings(lintFile(dir, `drafts/${INVENTORY_LESSON}.html`)),
+      [`LESSON_INVENTORY_LINE drafts/${INVENTORY_LESSON}.html: evidence/0005/PLAN.md inventory line "${line}": ${why}`]);
+  });
+}
+
+test('an inventory mark line N that names no line of PATH.md draws LESSON_INVENTORY_NO_LINE', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 12`], { draft: [INVENTORY_LESSON] });
+  assert.deepEqual(inventoryFindings(lintFile(dir, `drafts/${INVENTORY_LESSON}.html`)),
+    [`LESSON_INVENTORY_NO_LINE drafts/${INVENTORY_LESSON}.html: evidence/0005/PLAN.md marks I2 line 12, and PATH.md has no line 12`]);
+});
+
+const OWED = 'evidence/0004/PLAN.md does not carry I2 of lesson 0005 as here: line 7\'s lesson 0004-tool-fxctl owes "fx(0) prints 0." (2026-01-01-fx-doc)';
+
+test('an item marked line N that the draft built for line N does not carry draws LESSON_INVENTORY_OWED on that draft', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 7`], { draft: ['0004-tool-fxctl'] });
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))), [`LESSON_INVENTORY_OWED drafts/0004-tool-fxctl.html: ${OWED}`]);
+});
+
+test('an item marked line N that line N\'s plan carries as here, with the same note id and sentence, draws nothing', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 7`], { draft: ['0004-tool-fxctl'] });
+  setInventory(dir, '0004', [`- I1 |  ${EDGE}  | here`]);
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))), []);
+});
+
+test('an item a draft marks line N draws LESSON_INVENTORY_OWED when line N\'s published lesson does not carry it', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 7`], { draft: [INVENTORY_LESSON] });
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))), [`LESSON_INVENTORY_OWED lessons/0004-tool-fxctl.html: ${OWED}`]);
+});
+
+test('an owed item between two published lessons is a warning', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 7`]);
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))), [`warning LESSON_INVENTORY_OWED lessons/0004-tool-fxctl.html: ${OWED}`]);
+});
+
+test('an item a draft marks line N is a warning when line N\'s lesson was published before inventories existed', (t) => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | line 7`], { draft: [INVENTORY_LESSON] });
+  setInventory(dir, '0004', null);
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))).filter((line) => line.includes('LESSON_INVENTORY_OWED')),
+    ['warning LESSON_INVENTORY_OWED lessons/0004-tool-fxctl.html: evidence/0004/PLAN.md has no Inventory part, so line 7\'s lesson 0004-tool-fxctl does not carry I2 of lesson 0005: "fx(0) prints 0." (2026-01-01-fx-doc)']);
 });

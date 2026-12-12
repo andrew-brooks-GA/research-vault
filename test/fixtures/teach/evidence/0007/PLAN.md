@@ -50,3 +50,7 @@ FAIL prediction: The file teach-0007/prediction.txt contains the predicted value
 not reached output: The file teach-0007/output.txt contains the output of running fx on 8.
 exit 1
 ```
+
+## Inventory
+- I1 | 2026-01-01-fx-doc | fact | fx reads an integer and prints a value. | here
+- I2 | 2026-01-01-fx-experiment | fact | Run with 7, fx printed 42. | held: 0001-good

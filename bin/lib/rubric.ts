@@ -31,7 +31,7 @@ const RUBRIC = {
 };
 
 const SKIP_CONSTRAINTS = new Set(['depth', 'hints', 'path reviews', 'reminders', 'draft', 'task environment']);
-const OUT_OF_SCOPE_HEADING = /^#{1,6}\s+out of scope\b/i;
+export const OUT_OF_SCOPE_HEADING: RegExp = /^#{1,6}\s+out of scope\b/i;
 
 export function rubricEvidence(ws: string, id: string): Map<string, Buffer | null> {
   return new Map(TASK_EVIDENCE_FILES.map((name) => {

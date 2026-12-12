@@ -27,6 +27,7 @@ import { ptyAvailable } from '../lib/terminal.ts';
 import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
+import { deferrals, depthPrompt } from '../lib/inventory.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { Finding } from '../lib/lesson.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -50,7 +51,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -211,6 +212,18 @@ function pathLines(ws: string, args: Args) {
   return [...head, ...(inner.length ? inner.map((line: PathLine) => `inner: ${pathLineText(line)}`) : ['inner: none'])];
 }
 
+// Stage E (P1): one `owed:` line per path line that an inventory item is marked for (`line N`) and that no lesson
+// carries yet: a line with no draft and no lesson, a line whose lesson does not carry the item, or a line PATH.md lacks.
+function owedLines(ws: string) {
+  const owed = Map.groupBy(deferrals(ws).filter(({ state }) => state !== 'carried'), ({ line }) => line);
+  if (!owed.size) return ['owed: none'];
+  return [...owed].sort(([left], [right]) => left - right).map(([line, items]) => {
+    const [first] = items;
+    const why = first?.state === 'no line' ? ' (not in PATH.md)' : first?.page ? ` (${screenText(first.page.id)} does not carry it)` : '';
+    return `owed: line ${line}${why}: ${items.map(({ from, item }) => `${from} ${screenText(item.id)} ${screenText(item.text, WORKSPACE_TEXT_MAX)}`).join('; ')}`;
+  });
+}
+
 function next(ws: string, args: Args, now: Date) {
   const idx = teachIndex(ws, { now });
   if (!idx.criteria.length) {
@@ -243,6 +256,7 @@ function next(ws: string, args: Args, now: Date) {
     `preferences: hints ${idx.prefs.hints}, path reviews ${idx.prefs.pathReviews ? 'yes' : 'no'}, reminders ${
       idx.prefs.reminders ? `every ${idx.prefs.reminders} day${idx.prefs.reminders === 1 ? '' : 's'}` : 'none'}`,
     ...(idx.prefs.unset.length ? [`preferences-unset: ${idx.prefs.unset.join(', ')}`] : []),
+    ...owedLines(ws),
     ...pathLines(ws, args),
   ].join('\n'));
   return EXIT_OK;
@@ -621,6 +635,26 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_OK;
     } catch (err) {
       process.stderr.write(`teach publish: ${screenProblem(err instanceof Error ? err.message : String(err))}\n`);
+      return EXIT_FAIL;
+    }
+  }
+  // Stage E (P1): the depth reader's prompt on stdout; nothing is written.
+  if (verb === 'depth') {
+    const ws = sub && workspace(sub, true);
+    const [id, extra] = rest;
+    if (!ws || !id || extra !== undefined) return usage();
+    try {
+      const vaultPath = resolve(resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path);
+      if (!existsSync(vaultPath)) throw new Error(`no vault at ${displayPath(vaultPath)}`);
+      const { page, plan, entries, outOfScope } = depthPrompt(ws, id, buildManifest(vaultPath, now).entries);
+      out([
+        `Page: ${displayPath(page)}`, `Plan: ${displayPath(plan)}`, `Vault: ${displayPath(vaultPath)}`,
+        'Entries (read ONLY these vault entries):', ...(entries.length ? entries : ['(none)']),
+        'Out of scope:', ...(outOfScope.length ? outOfScope : ['(none)']).map((bullet) => `- ${screenText(bullet, WORKSPACE_TEXT_MAX)}`),
+      ].join('\n'));
+      return EXIT_OK;
+    } catch (err) {
+      process.stderr.write(`teach depth: ${screenProblem(err instanceof Error ? err.message : String(err))}\n`);
       return EXIT_FAIL;
     }
   }

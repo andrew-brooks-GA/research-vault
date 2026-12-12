@@ -19,3 +19,7 @@ None: the quiz is the check.
 ## Elements
 - held: fx multiplies its input by six (lesson 0001).
 - new: one structure, reading an output back to its input by dividing by six.
+
+## Inventory
+- I1 | 2026-01-01-fx-snippet | fact | fx returns its argument multiplied by six. | here
+- I2 | 2026-01-01-fx-experiment | fact | Run with 7, fx printed 42. | here

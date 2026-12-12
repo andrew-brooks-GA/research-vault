@@ -1331,6 +1331,22 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'teach next prints the unserved success lines', 'unserved: '],
   ['bin/commands/teach.ts', 'test/teach.test.mjs', 'teach next prints the unserved success lines', 'unserved: '],
   ['bin/lib/lesson.ts', 'bin/lib/gate.ts', 'a quiz item\'s tests value numbers the fact paragraphs as unitHashes numbers the fact units, from 0', 'fact:'],
+  // Stage E: the depth check (the plan's Inventory part, teach depth, the depth reader).
+  ...['LESSON_PLAN_NO_INVENTORY', 'LESSON_INVENTORY_LINE', 'LESSON_INVENTORY_NO_LINE', 'LESSON_INVENTORY_OWED'].flatMap<Coupling>(literal => ['skills/research-teach/LESSON-FORMAT.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/lesson.ts', endpoint, 'the codes for the Inventory part of a plan and the deferral chain', literal])),
+  ...['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md', 'agents/depth-reader.md', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/inventory.ts', endpoint, 'parseInventory reads the inventory line the format gives: five fields, the four kinds and the four marks', 'fact|step|edge|caveat']),
+  ['bin/lib/inventory.ts', 'test/lesson.test.mjs', 'the tests pin the message for an inventory line that is not of the form', 'it needs five fields'],
+  ...['agents/depth-reader.md', 'docs/REFERENCE.md', 'test/teach.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/commands/teach.ts', endpoint, 'teach depth prints the prompt form the depth reader is told to expect', 'Entries (read ONLY these vault entries):']),
+  ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'section 5 runs teach depth and reads (none) under Entries; section 6 reads owed: none', /(?=[\s\S]*teach depth)[\s\S]*owed: none/],
+  ['bin/commands/teach.ts', 'test/teach.test.mjs', 'the usage line includes the depth command', 'depth <workspace> <lesson id or number>'],
+  ...['docs/REFERENCE.md', 'skills/research-teach/LESSON-FORMAT.md', 'test/teach.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/commands/teach.ts', endpoint, 'teach next prints the items owed to a path line', 'owed: line ']),
+  ['agents/depth-reader.md', 'skills/research-teach/SKILL.md', 'section 5 dispatches the depth reader with the output of teach depth and acts on its verdict', 'VERDICT: INCOMPLETE'],
+  ['agents/depth-reader.md', 'skills/research-teach/LESSON-FORMAT.md', 'the four states the depth reader gives a here item', /Open, Weakened, Hidden or Missing|`Weakened`/],
+  ['bin/lib/lesson.ts', 'agents/depth-reader.md', 'the depth reader counts as closed on purpose what the lint lets stay closed: a task\'s solution; and never the model answer of a connect prompt', /(?=[\s\S]*data-solution)[\s\S]*data-answer/],
+  ['docs/CODEX.md', 'agents/depth-reader.md', 'the Codex guide says the depth reader has no Codex definition', /depth[- ]reader/],
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'the closed model answer LESSON_CONTENT_CLOSED exempts inside a connect block', 'data-answer'],
   ['bin/lib/lesson.ts', 'skills/research-teach/SKILL.md', 'step 5 puts the model answer of a connect prompt in the element the lint exempts', 'data-answer'],
   ['bin/lib/lesson.ts', 'agents/lesson-reader.md', 'the reader leaves out what the lint lets stay closed: hints, the solution and the model answer of a connect prompt', /closed model answer of a `connect` prompt|data-answer/],

@@ -201,7 +201,7 @@ quiz.js then starts a player in each element that has `data-cast`; without the f
 
 ## Terms
 
-A lesson uses only terms the learner already has. The workspace tracks every term under `## Floor` / `### New to me` in `MISSION.md` plus every lesson's `data-introduces`. For a lesson, the allowed terms are the Floor's `### Known terms` plus the `data-introduces` of this and every earlier lesson. `teach lint` reports `LESSON_TERM_NOT_INTRODUCED` when a tracked term appears in the lesson's prose (every block but `sources` and `followup`, with `<pre>` output excluded and the `predict` and `quiz` items included) before it is allowed. A lesson introduces at most three terms (`LESSON_INTRODUCES_TOO_MANY`), each in a `<dfn>` (`LESSON_DFN_MISSING`). There is no word cap: the cap is on new ideas. A cap moves content and never removes it. What does not fit in a lesson goes to a path line, which the path requires (`PATH-FORMAT.md`). A reference doc is not a destination for content a lesson's notes state.
+A lesson uses only terms the learner already has. The workspace tracks every term under `## Floor` / `### New to me` in `MISSION.md` plus every lesson's `data-introduces`. For a lesson, the allowed terms are the Floor's `### Known terms` plus the `data-introduces` of this and every earlier lesson. `teach lint` reports `LESSON_TERM_NOT_INTRODUCED` when a tracked term appears in the lesson's prose (every block but `sources` and `followup`, with `<pre>` output excluded and the `predict` and `quiz` items included) before it is allowed. A lesson introduces at most three terms (`LESSON_INTRODUCES_TOO_MANY`), each in a `<dfn>` (`LESSON_DFN_MISSING`). There is no word cap: the cap is on new ideas. A cap moves content and never removes it. What does not fit in a lesson goes to a path line, which the path requires (`PATH-FORMAT.md`), and the plan's inventory marks it `line N` (Plan before probe). A reference doc is not a destination for content a lesson's notes state.
 
 ## The model block
 
@@ -289,7 +289,7 @@ A reference doc renders one vault note. The note body goes in `<div data-block="
 
 ## Plan before probe
 
-Before any probe or draft, write `evidence/NNNN/PLAN.md` for lesson NNNN, in six parts:
+Before any probe or draft, write `evidence/NNNN/PLAN.md` for lesson NNNN, in seven parts:
 
 1. The win, one sentence. The first line names the mission criterion it serves.
 2. The fact to teach.
@@ -297,8 +297,31 @@ Before any probe or draft, write `evidence/NNNN/PLAN.md` for lesson NNNN, in six
 4. The probe: what to run and what output would support each claim, or `none: document claims` and, per claim, the entry and the passage that supports it. When the probe needs an environment, this part names where it comes from: the repo's lab tooling, an environment an earlier lesson built, or another environment with an `own environment: <reason>` line. When the binding has a `lab` block, `teach lint` reports the advisory `WARN_LAB_BYPASSED`, `line N: <string>; the binding's lab is <first docs path>`, once for each `.sh` file under the workspace's `labs/`, `evidence/` and `lessons/` trees that holds no non-comment, non-`echo` line containing a `uses` string and whose first non-comment line containing a `bypass` string, quoted strings read as empty, is line N. An `own environment: <reason>` line at the start of a line anywhere in `evidence/NNNN/PLAN.md` silences it for the files under `evidence/NNNN/` and `lessons/files/NNNN-`. It reads each line as written: a `bypass` string inside quotes is not seen, an unquoted `$(...)` and a heredoc body line are read like any other line, and a script a script calls is seen only when it is itself a `.sh` file under those three trees.
 5. The step: the real-world action and its observable result.
 6. Elements, under an `## Elements` heading: the parts the learner must hold at once to understand this win, one per line, each marked `held` (a Floor term, an earlier lesson's term or tool, a learning record) or `new`. A lesson adds one `new` structure.
+7. The inventory, under an `## Inventory` heading: one line for each fact, step, edge case and caveat that the note and synthesis entries the lesson cites state about the lesson's topic, read from the entries' bodies.
+
+   ```text
+   - I<n> | <note id> | fact|step|edge|caveat | <the item, in one sentence> | <mark>
+   ```
+
+   The mark is one of four, and it holds no `|`:
+
+   - `here`: the lesson states the item.
+   - `line N`: a later path line states it. N is a line of `PATH.md` that exists.
+   - `held: <term, tool or lesson id>`: the learner already has it, from the Floor or an earlier lesson, and the lesson links to it.
+   - `out of scope: <the bullet of the mission's Out of scope list>`.
+
+   An item is never dropped from the inventory to make a page pass: it is marked. The plan of the lesson built for line N copies each line marked `line N`, with the same note id and the same sentence, and marks it `here`. A review lesson has no plan and no inventory.
 
 Write the probe, or choose the passages, against the claim lines. The `fact` block states only claims the plan lists. When a probe contradicts a claim line, or the claims gate narrows one, never edit the line: append a `## Revisions` section naming the line, the result or finding, and the replacement claim. For a lesson NNNN that has a `fact` block or declares `data-shape` (not a review lesson), an `evidence/NNNN/` folder with no `PLAN.md` is a lint finding. The `fact` block states claims about `new` elements; a `held` element gets a link to the lesson that taught it instead of a restatement. A lesson that declares `data-shape` needs the Elements part in its plan (`LESSON_PLAN_NO_ELEMENTS`). A plan for a lesson with no `data-shape` predates the part and is not checked for it.
+
+`teach lint` reads the inventory of a lesson that declares `data-shape`. Each finding is an error on a draft and a warning on a published lesson, so a lesson published before the part existed only warns:
+
+- `LESSON_PLAN_NO_INVENTORY`: the plan has no `## Inventory` heading.
+- `LESSON_INVENTORY_LINE`: a list line under the heading is not of the form above. It has fewer than five fields, an id that is not `I<n>`, a kind or a mark outside those named, or an id an earlier line has. The finding quotes the line.
+- `LESSON_INVENTORY_NO_LINE`: a mark `line N` where `PATH.md` has no line N.
+- `LESSON_INVENTORY_OWED`: an item some plan marks `line N`, when line N's lesson exists, as a draft or published, and its plan's inventory holds no `here` line with the same note id and sentence. It is reported on line N's lesson, the one that owes the item. It is an error when either lesson is a draft, except that it is a warning when line N's lesson is published and its plan has no Inventory part, because it was published before the part existed. Between two published lessons it is a warning.
+
+Lint judges a `held:` or `out of scope:` mark by its form only. `teach next` prints one `owed:` line for each path line that is marked for items no lesson carries yet, `owed: line N: <NNNN> I<n> <the item>; ...`, or `owed: none`. `teach depth <workspace> <lesson id or number>` prints what the depth reader is given: the page, the plan, the vault, the entries of type note or synthesis that the page cites, and the mission's Out of scope bullets. The depth reader (`agents/depth-reader.md`) compares the page with those entries and the inventory, and says for each `here` item whether it is Open, Weakened, Hidden or Missing.
 
 ## Example
 

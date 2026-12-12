@@ -20,3 +20,6 @@ Create the two files, then run ./check 1.
 ## Elements
 - held: a file (Floor).
 - new: one structure, the whole task: make two files, one with a word in it.
+
+## Inventory
+- I1 | 2026-01-01-fx-experiment | fact | The check fails on a fresh setup and passes after the reference solution. | here

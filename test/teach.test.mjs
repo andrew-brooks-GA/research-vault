@@ -17,7 +17,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -331,7 +331,7 @@ test('teach next screens every record cell, attempt total and date, and review i
     '| r review-due: none | kind review-due: none | 2000 review-due: none | lesson review-due: none | NaN/total review-due: none on 2001 review-due: none |', '',
     'review-due: r review-due: none', 'review-failed: r review-due: none', 'answered: none',
     'preferences: hints always, path reviews no, reminders every 1 day', 'preferences-unset: hints, path reviews',
-    'fringe: none (write PATH.md)', '',
+    'owed: none', 'fringe: none (write PATH.md)', '',
   ].join('\n'));
 });
 
@@ -750,12 +750,12 @@ test('CLI teach next prints criteria, the records table and the review lines', (
     '| id | kind | date | lesson | last attempt |\n|---|---|---|---|---|\n';
   const r1 = cli(['next', ws]);
   assert.equal(r1.status, 0);
-  assert.equal(r1.stdout, head + '| 0001-known | understanding | 2026-01-01 | 0001-good | none |\n\nreview-due: 0001-known\nreview-failed: none\nanswered: none\n' + PREFS + FRINGE);
+  assert.equal(r1.stdout, head + '| 0001-known | understanding | 2026-01-01 | 0001-good | none |\n\nreview-due: 0001-known\nreview-failed: none\nanswered: none\n' + PREFS + 'owed: none\n' + FRINGE);
   // A wrong answer on the review item today: no longer due, now failed. Run from the cwd.
   assert.equal(cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,0,1', ws]).status, 0);
   const r2 = cli(['next'], ws);
   assert.equal(r2.status, 0);
-  assert.equal(r2.stdout, head + `| 0001-known | understanding | 2026-01-01 | 0001-good | 2/3 on ${TODAY} |\n\nreview-due: none\nreview-failed: 0001-known\nanswered: none\n` + PREFS + FRINGE);
+  assert.equal(r2.stdout, head + `| 0001-known | understanding | 2026-01-01 | 0001-good | 2/3 on ${TODAY} |\n\nreview-due: none\nreview-failed: 0001-known\nanswered: none\n` + PREFS + 'owed: none\n' + FRINGE);
 });
 
 // Issue 79 D1 and D2: the preferences lines, and no review-due line without reminders.
@@ -1364,3 +1364,94 @@ test('the progress page lists each success line with its level, proved or not ye
   assert.ok(html.includes('<ol class="proof"><li>Predict what fx prints for a given input: <b>proved</b> <small>explain</small></li>' +
     '<li>Run fx on a new input and check the prediction: <b>not yet</b> <small>do</small></li></ol>'), html);
 });
+
+// Stage E (P1): the inventory's deferral chain in teach next, and teach depth, which prints the depth reader's prompt.
+function setInventory(ws, number, lines) {
+  const plan = join(ws, 'evidence', number, 'PLAN.md');
+  writeFileSync(plan, readFileSync(plan, 'utf8').replace(/\n## Inventory\n[\s\S]*$/, `\n## Inventory\n${lines.join('\n')}\n`));
+}
+function depthWorkspace(t) {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  return ws;
+}
+const EDGE_ITEM = '2026-01-01-fx-doc | edge | fx(0) prints 0.';
+const tree = (dir) => readdirSync(dir, { recursive: true }).sort().join('\n');
+
+test('teach next prints one owed: line for an unbuilt path line with the items marked for it', (t) => {
+  const ws = depthWorkspace(t);
+  setInventory(ws, '0005', [`- I1 | ${EDGE_ITEM} | line 4`, '- I2 | 2026-01-01-fx-doc | caveat | fx takes integers only. | line 4']);
+  assert.deepEqual(linesStarting(cli(['next', ws]).stdout, 'owed:'), ['owed: line 4: 0005 I1 fx(0) prints 0.; 0005 I2 fx takes integers only.']);
+});
+
+test('teach next prints an item a built lesson does not carry beside fringe: complete', (t) => {
+  const ws = depthWorkspace(t);
+  writeFileSync(join(ws, 'PATH.md'), '# Path\n\n1. Tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n2. Reading | after: 1 | lesson: 0005-diagnose-fx\n');
+  setInventory(ws, '0005', [`- I1 | ${EDGE_ITEM} | line 1`]);
+  assert.deepEqual(cli(['next', ws]).stdout.split('\n').filter((line) => /^(fringe|readme|owed):/.test(line)),
+    ['owed: line 1 (0004-tool-fxctl does not carry it): 0005 I1 fx(0) prints 0.', 'fringe: complete', 'readme: missing']);
+});
+
+test('teach depth prints the page, the plan, the vault, the cited note without the cited source, and the Out of scope bullets', (t) => {
+  const ws = depthWorkspace(t);
+  const page = join(ws, 'lessons', '0005-diagnose-fx.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<p>The factor is six. ', '<p>The factor is six. <a data-cite="2026-01-01-old">[4]</a> '));
+  writeFileSync(join(ws, 'MISSION.md'), readFileSync(join(ws, 'MISSION.md'), 'utf8') + '\n## Out of scope\n- Writing fx\n- Functions other than fx\n');
+  const before = tree(ws);
+  const r = cli(['depth', ws, '0005-diagnose-fx']);
+  assert.equal(r.stdout, `Page: ${page}\nPlan: ${join(ws, 'evidence', '0005', 'PLAN.md')}\nVault: ${VAULT}\n` +
+    'Entries (read ONLY these vault entries):\n2026-01-01-old [note]\nOut of scope:\n- Writing fx\n- Functions other than fx\n');
+  assert.equal(r.status, 0);
+  assert.equal(tree(ws), before, 'writes nothing');
+});
+
+test('teach depth prints (none) under Entries for a lesson that cites no note or synthesis, and under Out of scope for a mission without the list', (t) => {
+  const ws = depthWorkspace(t);
+  const r = cli(['depth', ws, '5']);
+  assert.equal(r.stdout.slice(r.stdout.indexOf('Entries')), 'Entries (read ONLY these vault entries):\n(none)\nOut of scope:\n- (none)\n');
+  assert.equal(r.status, 0);
+});
+
+test('teach depth reads a draft of the lesson', (t) => {
+  const ws = depthWorkspace(t);
+  mkdirSync(join(ws, 'drafts'));
+  writeFileSync(join(ws, 'drafts', '0005-diagnose-fx.html'), readFileSync(join(ws, 'lessons', '0005-diagnose-fx.html')));
+  rmSync(join(ws, 'lessons', '0005-diagnose-fx.html'));
+  assert.equal(cli(['depth', ws, '5']).stdout.split('\n')[0], `Page: ${join(ws, 'drafts', '0005-diagnose-fx.html')}`);
+});
+
+for (const [name, selector, setup, message] of [
+  ['a lesson that does not exist', '0042-missing', () => {}, 'teach depth: no draft or lesson 0042-missing\n'],
+  ['a lesson whose plan does not exist', '5', (ws) => rmSync(join(ws, 'evidence', '0005', 'PLAN.md')), 'teach depth: no evidence/0005/PLAN.md\n'],
+  ['a review lesson', '3', () => {}, 'teach depth: 0003-review-good is a review lesson: it has no plan and skips the depth reader\n'],
+]) {
+  test(`teach depth refuses ${name} and prints no prompt`, (t) => {
+    const ws = depthWorkspace(t);
+    setup(ws);
+    const before = tree(ws);
+    const r = cli(['depth', ws, selector]);
+    assert.equal(r.status, 1);
+    assert.equal(r.stderr, message);
+    assert.equal(r.stdout, '');
+    assert.equal(tree(ws), before);
+  });
+}
+
+for (const [name, target] of [['page', ['lessons', '0005-diagnose-fx.html']], ['plan', ['evidence', '0005', 'PLAN.md']]]) {
+  test(`teach depth refuses a ${name} that is a link out of the workspace`, (t) => {
+    const ws = depthWorkspace(t);
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-outside-')));
+    t.after(() => rmSync(outside, { recursive: true, force: true }));
+    const file = join(ws, ...target);
+    const kept = join(outside, 'kept');
+    writeFileSync(kept, readFileSync(file));
+    rmSync(file);
+    symlinkSync(kept, file);
+    const bytes = readFileSync(kept);
+    const r = cli(['depth', ws, '0005-diagnose-fx']);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    assert.deepEqual(readFileSync(kept), bytes);
+    assert.deepEqual(readdirSync(outside), ['kept']);
+  });
+}

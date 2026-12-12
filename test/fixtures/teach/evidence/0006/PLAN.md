@@ -19,3 +19,6 @@ Run `node -e "console.log(fx(5))"` and see 30 printed.
 - held: fx multiplies by six (lesson 0001).
 - held: reading an output back to its input (lesson 0005).
 - new: one structure, the whole task: predict, run, compare.
+
+## Inventory
+- I1 | 2026-01-01-fx-snippet | fact | fx returns its argument multiplied by six. | held: 0001-good
