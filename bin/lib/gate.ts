@@ -15,7 +15,7 @@ import { SKIP_DIRS, expandFiles, insideFileFilter, isFitScratchPath } from './fi
 import { runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
-import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
+import { parseBlocks, blockSpans, parseSegments, lessonElements, isFormat2, attrOf, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
 import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
@@ -214,7 +214,8 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + suffix++;
     return name;
   };
-  for (const { name, html: inner, start, end } of spans) {
+  if (isFormat2(html)) format2Units(html, units, removed, task || null, requirementsBlock);
+  for (const { name, html: inner, start, end } of isFormat2(html) ? [] : spans) {
     const repeated = seen.has(name);
     seen.add(name);
     const cover = (spanStart: number, spanEnd: number, replacement: string = '\0') => removed.push({ start: spanStart, end: spanEnd, replacement });
@@ -250,17 +251,69 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     offset = span.end;
   }
   units.rest = contentHash('rest\0' + rest + html.slice(offset));
+  if (isFormat2(html) && task) {
+    const checker = join(dirname(task), 'check.sh');
+    const name = `script:evidence/${basename(dirname(task))}/check.sh`;
+    const bytes = isInside(workspaceOf(page ?? task), checker) && existsSync(checker) ? readFileSync(checker) : null;
+    units[name] = contentHash(Buffer.concat([Buffer.from(name + (bytes === null ? '\0missing\0' : '\0file\0')), bytes ?? Buffer.alloc(0)]));
+  }
   if (page) {
     for (const script of imageRefs(html, page, { scripts: true })) {
-      units[unique(`script:${script.src}`)] = scriptHash(script);
+      const name = unique(`script:${script.src}`);
+      units[name] = dependencyUnitHash(html, name, scriptHash(script));
     }
     for (const im of imageRefs(html, page)) {
       let name = `img:${im.src}`;
       while (name === '__proto__' || Object.hasOwn(units, name)) name += '#';
-      units[name] = contentHash(Buffer.concat([Buffer.from(im.markup + '\0'), im.body ? Buffer.concat([Buffer.from('f'), im.body]) : Buffer.from('m')]));
+      units[name] = dependencyUnitHash(html, name, contentHash(Buffer.concat([Buffer.from(im.markup + '\0'), im.body ? Buffer.concat([Buffer.from('f'), im.body]) : Buffer.from('m')])));
     }
   }
   return units;
+}
+
+function dependencyUnitHash(html: string, name: string, hash: string): string {
+  return isFormat2(html) ? contentHash(name + '\0' + hash) : hash;
+}
+
+// Format 2 identities are part of each hash: equal claims in different segments need their own review.
+function format2Units(html: string, units: UnitHashes, removed: RemovedSpan[], task: string | null, requirementsBlock: string): void {
+  const segments = parseSegments(html);
+  const add = (base: string, text: string | Buffer) => {
+    let name = base;
+    while (Object.hasOwn(units, name)) name += '#';
+    units[name] = contentHash(Buffer.concat([Buffer.from(name + '\0'), Buffer.from(text)]));
+    return name;
+  };
+  for (const block of blockSpans(html)) {
+    const segment = segments.find(segment => block.offset >= segment.start && block.end <= segment.end);
+    const name = segment ? `segment:${segment.id}/${block.name}` : `frame:${block.name}`;
+    const cover = (start: number, end: number, identity: string) => removed.push({ start, end, replacement: '\0' + identity + '\0' });
+    if (block.name === 'fact') {
+      const paragraphs = [...block.html.matchAll(/<p\b[^>]*>[\s\S]*?<\/p>/gi)];
+      if (paragraphs.length) {
+        paragraphs.forEach((paragraph, i) => cover(block.start + paragraph.index, block.start + paragraph.index + paragraph[0].length, add(`${name}:${i}`, paragraph[0])));
+        continue;
+      }
+    }
+    let inner = block.html;
+    const identities: string[] = [];
+    if (block.name === 'predict' || block.name === 'quiz') {
+      const scripts = lessonElements(inner, 'data-quiz').filter(script => script.name === 'script' && attrOf(script.attrs, 'type') === 'application/json');
+      for (const script of scripts.toReversed()) {
+        let quiz: unknown;
+        try { quiz = parseJson(script.html); } catch { continue; }
+        if (!isRecord(quiz) || !Array.isArray(quiz.items) || !quiz.items.every(item => isRecord(item) && typeof item.id === 'string')) continue;
+        const names = quiz.items.map((item: unknown) => {
+          if (!isRecord(item)) throw new Error('expected a question object');
+          return add(`question:${String(item.id)}`, JSON.stringify(item));
+        });
+        identities.unshift(...names);
+        inner = inner.slice(0, script.start) + JSON.stringify({ ...quiz, items: names }) + inner.slice(script.end);
+      }
+    }
+    const bytes = block.name === requirementsBlock && task ? Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)]) : inner;
+    cover(block.start, block.end, add(name, bytes) + '\0' + identities.join('\0'));
+  }
 }
 
 // A page's data-block elements, none for a Markdown file: what it quotes in a code span or fence is not its own block.
@@ -404,7 +457,7 @@ function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, u
       for (const coveredHash of Object.values<unknown>(hashes)) covered.add(coveredHash);
     }
   }
-  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((script: ImageRef) => script.shipped).map(scriptHash));
+  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((script: ImageRef) => script.shipped).flatMap(script => Object.keys(units).filter(name => name.startsWith('script:')).map(name => dependencyUnitHash(content.toString('utf8'), name, scriptHash(script)))));
   return Object.entries(units).filter(([id, unitHash]: [string, string]) => !covered.has(unitHash) && !(id.startsWith('script:') && shipped.has(unitHash))).map(([id]: [string, string]) => id);
 }
 
@@ -458,7 +511,7 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   // since. Only step keeps the legacy exception for rows without its hash.
   const hitUnits = hit?.units;
   const requirementsBlock = taskRequirementsBlock(lessonShape(content.toString('utf8')));
-  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') ||
+  if (hit && !(isFormat2(content.toString('utf8')) && pending.length) && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') ||
     (unitId === requirementsBlock && (requirementsBlock === 'task' || (isRecord(hitUnits) && hitUnits.step))))) {
     return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   }

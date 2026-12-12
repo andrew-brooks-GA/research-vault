@@ -15,12 +15,12 @@ import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX
 import { progressText, proofText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
-import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
+import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, isFormat2, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { hasVerdict } from '../lib/gate.ts';
+import { contentHash, hasVerdict } from '../lib/gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
@@ -52,7 +52,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -490,7 +490,19 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
   return EXIT_OK;
 }
 
-export function publishLesson(ws: string, selector: string, vaultPath: string): string {
+// Preflight the archive before creating any folder or replacing the publication.
+function rebuildArchive(ws: string, published: string): { path: string; bytes: Buffer } {
+  const archive = join(ws, 'archive');
+  const lessons = join(archive, LESSONS_DIR);
+  const bytes = readFileSync(published);
+  const path = join(lessons, `${basename(published, '.html')}-${contentHash(bytes)}.html`);
+  assertInsideWorkspaceFolder(ws, archive);
+  assertInsideWorkspaceFolder(archive, lessons, path, { regular: true });
+  if (existsSync(path) && !readFileSync(path).equals(bytes)) throw new Error('lesson archive already exists with different bytes');
+  return { path, bytes };
+}
+
+export function publishLesson(ws: string, selector: string, vaultPath: string, { rebuild = false } = {}): string {
   const drafts = join(ws, DRAFTS_DIR);
   assertInsideWorkspaceFolder(ws, drafts);
   let draft = join(drafts, `${selector}.html`);
@@ -509,12 +521,17 @@ export function publishLesson(ws: string, selector: string, vaultPath: string): 
   const published = publishedPagePath(draft);
   const lessons = dirname(published);
   assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
-  if (!lstatSync(draft, { throwIfNoEntry: false })?.isFile()) throw new Error(`no draft ${displayPath(draft)}`);
+  if (!lstatSync(draft, { throwIfNoEntry: false })?.isFile()) throw new Error(`no draft ${DRAFTS_DIR}/${basename(draft)}`);
   assertInsideWorkspaceFolder(ws, lessons, published);
-  const ensureAbsent = () => {
-    if (lstatSync(published, { throwIfNoEntry: false })) throw new Error(`${displayPath(published)} already exists`);
+  const ensureDestination = () => {
+    if (rebuild) {
+      assertInsideWorkspaceFolder(ws, lessons, published, { regular: true });
+      if (!lstatSync(published, { throwIfNoEntry: false })?.isFile() || !isFormat2(readFileSync(draft, 'utf8')) || isFormat2(readFileSync(published, 'utf8'))) {
+        throw new Error('rebuild requires a format 2 draft and a published format 1 lesson');
+      }
+    } else if (lstatSync(published, { throwIfNoEntry: false })) throw new Error(`${LESSONS_DIR}/${basename(published)} already exists`);
   };
-  ensureAbsent();
+  ensureDestination();
   const subject = fitSubject(draft);
   if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
   if (!hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
@@ -522,15 +539,22 @@ export function publishLesson(ws: string, selector: string, vaultPath: string): 
 
   assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
   assertInsideWorkspaceFolder(ws, lessons, published);
-  ensureAbsent();
+  ensureDestination();
+  const archive = rebuild ? rebuildArchive(ws, published) : null;
   const created = !lstatSync(lessons, { throwIfNoEntry: false });
   if (created) mkdirSync(lessons);
-  try { renameSync(draft, published); }
-  catch (err) {
+  try {
+    if (archive) {
+      mkdirSync(dirname(archive.path), { recursive: true });
+      if (!existsSync(archive.path)) writeFileSync(archive.path, archive.bytes, { flag: 'wx' });
+    }
+    renameSync(draft, published);
+  }
+  catch {
     if (created) {
       try { rmdirSync(lessons); } catch { /* another process may have used the new folder */ }
     }
-    throw err;
+    throw new Error('could not publish the lesson; the draft is retained');
   }
   return `published ${LESSONS_DIR}/${basename(published)}`;
 }
@@ -657,10 +681,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (!ws || !id || extra !== undefined) return usage();
     try {
       const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
-      out(publishLesson(ws, id, vaultPath));
+      out(publishLesson(ws, id, vaultPath, { rebuild: args.rebuild === true }));
       return EXIT_OK;
     } catch (err) {
-      process.stderr.write(`teach publish: ${screenProblem(err instanceof Error ? err.message : String(err))}\n`);
+      const message = isRecord(err) && typeof err.syscall === 'string' ? 'could not read or write lesson publication files' : err instanceof Error ? err.message : 'could not publish the lesson';
+      process.stderr.write(`teach publish: ${screenProblem(message)}\n`);
       return EXIT_FAIL;
     }
   }

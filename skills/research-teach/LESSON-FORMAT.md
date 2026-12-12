@@ -6,7 +6,7 @@ A lesson is one HTML page the learner opens in a browser. It is built from block
 
 Every draft declares `data-lesson-format="2"` on its body. A published page without that declaration retains the format 1 checks and receives one `LESSON_FORMAT_OLD` warning. A draft without it receives `LESSON_FORMAT_REQUIRED`. The format 2 structural findings below are errors on both drafts and published format 2 pages. Publication history enforcement is not yet implemented.
 
-This section defines the format 2 parser, lint, page behavior and workspace persistence. Exported state, replay pause export and gate units remain separate slices. Widget and export behavior described later in this document applies to format 1 unless stated otherwise.
+This section defines the format 2 parser, lint, page behavior and workspace persistence. Exported state and replay pause export remain separate slices. Widget and export behavior described later in this document applies to format 1 unless stated otherwise.
 
 Install the format 2 bundle with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach assets upgrade <workspace>`, not `cp -n`. It installs `assets/teach-2/lesson.css`, `quiz.js`, `reading.html` and `bundle.json` with SHA-256 hashes. An identical complete bundle is success; a differing or partial bundle is refused. Installation stages the files and renames the complete directory. It leaves pages, legacy assets, brands and learner state unchanged.
 
@@ -85,6 +85,10 @@ Local identities for segments, questions, steps, commands and targets match `^[a
 Every authored step has a stable ID and exactly one initially clear checkbox marked `data-completed`. Never author `checked` (`LESSON_STEP_COMPLETED_MISSING`). Completed marks show position, not learning evidence.
 
 The sections below retain format 1 details where explicitly labelled. Format 2 uses the page model above for block scope, order, questions and identities.
+
+A rebuild happens only on the owner's request. Prepare a format 2 draft with the same lesson ID while keeping the old published page. `teach publish <workspace> <lesson id or number> --rebuild` requires a format 2 draft over a published format 1 page and the current claims and fit gates. It archives the old exact bytes at `archive/lessons/<id>-<sha256>.html`, then atomically renames the draft over the publication. Without `--rebuild`, an existing destination is refused without writes. Lint allows this format pair; every other draft/publication duplicate remains `LESSON_DRAFT_DUPLICATE`. Old positional attempts stay unchanged and are never mapped to new question IDs. Old receipts do not pass changed content. Additional gate enforcement and format history belong to P8.
+
+Format 2 claims units are `segment:<id>/<block>`, `segment:<id>/fact:<n>` (paragraphs counted from zero), `question:<id>`, `frame:<block>`, and `rest`. Each question hashes its complete parsed object, including role and target. Qualified identities are included in the hashes. Block wrappers, headings, question order and outside content remain covered; question-block prose has its own segment block unit. Image and script units remain, and checked activities include requirements and checker dependencies. Format 1 unit names and hashes are unchanged.
 
 ## Files and ids
 

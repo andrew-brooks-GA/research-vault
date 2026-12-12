@@ -323,6 +323,10 @@ Then run `chmod +x check` in the workspace, and keep it and the run's state out 
 
 `teach publish <workspace> <lesson id or number>` moves the named draft to `lessons/` in a single rename. It requires a regular draft, an unused destination name, and a current claims verdict. A non-review draft also needs a `lesson:` assignment in `PATH.md` and a current `FITS` from the [fit gate](#lesson-fit-gate). `teach lint` reports a missing draft assignment as `LESSON_PATH_UNASSIGNED`. Published lessons from older courses can remain unassigned. `teach publish` prints `published lessons/<id>.html` on success and adds no ledger row. The lesson server shows pages in `lessons/`.
 
+For an owner-requested rebuild only, add `--rebuild`. It requires a format 2 draft and a published format 1 page under the same lesson ID, with current claims and fit verdicts as above. Before atomically replacing the publication, it archives the exact old bytes in `archive/lessons/<id>-<sha256>.html`. An identical archive is retained; a conflicting archive or linked archive path is refused. Without the flag, an existing destination still refuses without writes. Lint exempts only this format pair from `LESSON_DRAFT_DUPLICATE`. Attempts remain unchanged and positional answers are not mapped to question IDs. Old receipts cannot cover changed content. Additional gates and format-history enforcement are deferred to P8.
+
+Format 2 claims use `segment:<id>/<block>`, `segment:<id>/fact:<n>`, `question:<id>`, `frame:<block>` and `rest`. Question hashes include the complete parsed object. Qualified identities are hashed, and rest covers wrappers, headings, order and outside content. Image, script, requirements and checker dependencies remain covered. Format 1 names and hashes remain unchanged.
+
 ### teach depth
 
 `teach depth <workspace> <lesson id or number>` prints what the `depth-reader` agent is given for a lesson, and writes nothing. It reads the lesson's draft in `drafts/`, else its page in `lessons/`, and prints, with absolute paths:

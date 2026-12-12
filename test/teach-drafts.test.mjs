@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { parseArgs } from '../bin/lib/args.ts';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, lstatSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -82,14 +84,14 @@ test('teach lint names task-checked when a Tasks lesson is missing check.sh', (t
 for (const [label, prepare, why] of [
   ['a current FITS verdict', (ctx) => claims(ctx), /fit gate/],
   ['a current claims verdict', (ctx) => fit(ctx), /claims verdict/],
-  ['an available destination', (ctx) => { claims(ctx); fit(ctx); writeFileSync(ctx.page, 'Existing page'); }, /already exists/],
+  ['an available destination', (ctx) => { writeFileSync(ctx.draft, REBUILT); claims(ctx); fit(ctx); writeFileSync(ctx.page, HTML); }, /already exists/],
 ]) {
   test(`teach publish leaves both folders and the ledger untouched without ${label}`, (t) => {
     const ctx = workspace(t);
     prepare(ctx);
-    const before = lessonFiles(ctx);
+    const before = snapshotTree(ctx.root);
     assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), why);
-    assert.deepEqual(lessonFiles(ctx), before);
+    assert.deepEqual(snapshotTree(ctx.root), before);
   });
 }
 
@@ -228,4 +230,102 @@ test('teach next keeps a draft-only path line on the fringe and holds its depend
   finally { process.stdout.write = write; }
   assert.equal(await result, 0);
   assert.deepEqual(out.split('\n').filter((line) => line.startsWith('fringe:')), [`fringe: 1. Find the total | after: floor | lesson: ${ID}`]);
+});
+
+const REBUILT = HTML.replace('<body>', '<body data-lesson-format="2">');
+function snapshotTree(root) {
+  return readdirSync(root).sort().flatMap(name => {
+    const path = join(root, name);
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) return [[name, 'link', readlinkSync(path)]];
+    if (stat.isDirectory()) return [[name, 'directory'], ...snapshotTree(path).map(([child, ...rest]) => [name + '/' + child, ...rest])];
+    return [[name, readFileSync(path).toString('hex')]];
+  });
+}
+function rebuildWorkspace(t) {
+  const ctx = workspace(t);
+  writeFileSync(ctx.page, HTML);
+  writeFileSync(ctx.draft, REBUILT);
+  return ctx;
+}
+
+test('teach publish --rebuild archives old bytes and atomically replaces the same lesson id', async t => {
+  const ctx = rebuildWorkspace(t);
+  claims(ctx); fit(ctx);
+  const ledger = readFileSync(ctx.ledger);
+  mkdirSync(join(ctx.ws, 'attempts'));
+  const attempt = '{"lesson":"0001-total","answers":[0],"score":1}\n';
+  writeFileSync(join(ctx.ws, 'attempts', 'old.json'), attempt);
+  const args = parseArgs(['teach', 'publish', ctx.ws, ID, '--rebuild', '--vault', ctx.vault]);
+  let out = '';
+  const write = process.stdout.write;
+  process.stdout.write = chunk => { out += chunk; return true; };
+  try { assert.equal(await teach(args), 0); } finally { process.stdout.write = write; }
+  assert.equal(out, 'published lessons/0001-total.html\n');
+  const hash = createHash('sha256').update(HTML).digest('hex');
+  assert.equal(readFileSync(join(ctx.ws, 'archive', 'lessons', `${ID}-${hash}.html`), 'utf8'), HTML);
+  assert.equal(readFileSync(ctx.page, 'utf8'), REBUILT);
+  assert.equal(existsSync(ctx.draft), false);
+  assert.deepEqual(readFileSync(ctx.ledger), ledger);
+  assert.equal(readFileSync(join(ctx.ws, 'attempts', 'old.json'), 'utf8'), attempt);
+  assert.equal(existsSync(join(ctx.ws, '.teach-state')), false);
+});
+
+test('teach lint permits only the format 2 draft over format 1 rebuild pair', t => {
+  const ctx = rebuildWorkspace(t);
+  const duplicates = () => lint(ctx).filter(({ code }) => code === 'LESSON_DRAFT_DUPLICATE').map(({ file }) => file);
+  assert.deepEqual(duplicates(), []);
+  for (const [draft, page] of [[HTML, HTML], [HTML, REBUILT], [REBUILT, REBUILT]]) {
+    writeFileSync(ctx.draft, draft); writeFileSync(ctx.page, page);
+    assert.deepEqual(duplicates(), [`drafts/${ID}.html`]);
+  }
+});
+
+for (const [label, prepare, reason] of [
+  ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /current claims verdict/],
+  ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /current FITS verdict/],
+  ['format 2 draft', ctx => { writeFileSync(ctx.draft, HTML); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
+  ['format 1 publication', ctx => { writeFileSync(ctx.page, REBUILT); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
+]) {
+  test(`requested rebuild refuses without ${label} and changes no names or bytes`, t => {
+    const ctx = rebuildWorkspace(t); prepare(ctx);
+    const before = snapshotTree(ctx.root);
+    assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true }), reason);
+    assert.deepEqual(snapshotTree(ctx.root), before);
+  });
+}
+
+for (const place of ['archive', 'archive/lessons', 'archive file']) {
+  test(`requested rebuild refuses a linked ${place} and preserves the outside names and bytes`, t => {
+    const ctx = rebuildWorkspace(t); claims(ctx); fit(ctx);
+    const outside = join(ctx.root, 'outside'); mkdirSync(outside);
+    writeFileSync(join(outside, 'old.html'), 'outside');
+    const hash = createHash('sha256').update(HTML).digest('hex');
+    if (place !== 'archive') mkdirSync(join(ctx.ws, 'archive'));
+    if (place === 'archive file') mkdirSync(join(ctx.ws, 'archive', 'lessons'));
+    const target = place === 'archive file' ? join(ctx.ws, 'archive', 'lessons', `${ID}-${hash}.html`) : join(ctx.ws, place);
+    symlinkSync(place === 'archive file' ? join(outside, 'old.html') : outside, target);
+    const before = snapshotTree(ctx.root);
+    const outsideBefore = snapshotTree(outside);
+    assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true }), /outside its workspace folder/);
+    assert.deepEqual(snapshotTree(ctx.root), before);
+    assert.deepEqual(snapshotTree(outside), outsideBefore);
+  });
+}
+
+test('requested rebuild reports an unreadable publication without a path or system error and writes nothing', async t => {
+  const ctx = rebuildWorkspace(t); claims(ctx); fit(ctx);
+  const before = snapshotTree(ctx.root);
+  chmodSync(ctx.page, 0);
+  let err = '';
+  const write = process.stderr.write;
+  process.stderr.write = chunk => { err += chunk; return true; };
+  try {
+    assert.equal(await teach({ _: ['teach', 'publish', ctx.ws, ID], rebuild: true, vault: ctx.vault }), 1);
+    assert.equal(err, 'teach publish: could not read or write lesson publication files\n');
+  } finally {
+    process.stderr.write = write;
+    chmodSync(ctx.page, 0o600);
+    assert.deepEqual(snapshotTree(ctx.root), before);
+  }
 });

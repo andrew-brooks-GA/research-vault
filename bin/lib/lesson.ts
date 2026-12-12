@@ -7,7 +7,7 @@ import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
 import type { buildManifest } from './manifest.ts';
 import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
-import { isInside, mayBeInside } from './containment.ts';
+import { isInsideWorkspaceFolder, isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
 import { isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
@@ -1684,7 +1684,10 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   const drafts = listedPages(workspaceDir, draftDir, (file) => lessonPage(join(draftDir, file)) !== null);
   for (const draft of drafts) {
     const file = join(draftDir, draft);
-    if (lstatSync(publishedPagePath(file), { throwIfNoEntry: false })) {
+    const published = publishedPagePath(file);
+    const rebuild = isInsideWorkspaceFolder(workspaceDir, join(workspaceDir, LESSONS_DIR), published) &&
+      lstatSync(published, { throwIfNoEntry: false })?.isFile() && isFormat2(readFileSync(file, 'utf8')) && !isFormat2(readFileSync(published, 'utf8'));
+    if (lstatSync(published, { throwIfNoEntry: false }) && !rebuild) {
       findings.push({ code: 'LESSON_DRAFT_DUPLICATE', file: `${DRAFTS_DIR}/${draft}`, message: `the same lesson exists in ${LESSONS_DIR}/`, warning: false });
     }
     findings.push(...lintLesson(file, workspaceContext));

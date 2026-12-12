@@ -17,7 +17,7 @@ import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { missingEvidence, stagedGates } from '../bin/lib/gate.ts';
 import {
-  unitHashes, changedUnits, mdUnits,
+  unitHashes, changedUnits, draftState, mdUnits,
   LEDGER_FILENAME, contentHash, ledgerKey, recordVerdict, gateStatus, reviewerHash,
   evidenceFor, renderEvidence, findWorkspaces, gatedFiles, referencedImages, taskFile,
   renderChangedUnits,
@@ -2397,4 +2397,85 @@ test('unitHashes excludes a protocol-relative script URL that matches a local as
   const { root, file } = scriptDraft(t, ['//assets/a.js']);
   writeFileSync(join(root, 'assets/a.js'), 'one');
   assert.deepEqual(Object.keys(unitHashes(readFileSync(file), null, file)), ['note', 'rest']);
+});
+
+const segmentedQuestion = { id: 'q-open', role: 'opening', tests: 't-rule', q: 'Which rule?', options: ['Multiply', 'Add', 'Divide'], correct: 0, why: ['Factor.', 'Other rule.', 'Inverse.'] };
+function segmentedPage(question = segmentedQuestion) {
+  return `<body data-lesson-format="2"><h1>Rule</h1><div data-block="mission">Learn.</div>
+<section data-segment id="s-one"><h2>One</h2><div data-block="model">Same.</div><div data-block="fact"><p>First.</p><p>Second.</p></div><div data-block="predict"><script type="application/json" data-quiz>${JSON.stringify({ items: [question] })}</script><p>Choose.</p></div></section>
+<section data-segment id="s-two"><h2>Two</h2><div data-block="model">Same.</div></section><p>Outside.</p></body>`;
+}
+
+test('format 2 claims name segment blocks, facts, questions and frame units with qualified hashes', () => {
+  const units = unitHashes(segmentedPage());
+  assert.deepEqual(Object.keys(units).sort(), ['frame:mission', 'question:q-open', 'rest', 'segment:s-one/fact:0', 'segment:s-one/fact:1', 'segment:s-one/model', 'segment:s-one/predict', 'segment:s-two/model']);
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  assert.equal(units['segment:s-one/model'], hash('segment:s-one/model\0Same.'));
+  assert.equal(units['segment:s-two/model'], hash('segment:s-two/model\0Same.'));
+  assert.equal(units['question:q-open'], hash('question:q-open\0' + JSON.stringify(segmentedQuestion)));
+});
+
+test('format 2 claims reopen the complete changed question and preserve other units', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-segment-gate-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'lesson.html');
+  writeFileSync(file, segmentedPage());
+  recordVerdict(root, file, 'PASS');
+  for (const change of [{ role: 'retrieval' }, { tests: 't-other' }, { extra: 'claim' }]) {
+    writeFileSync(file, segmentedPage({ ...segmentedQuestion, ...change }));
+    assert.deepEqual(changedUnits(root, file), ['question:q-open']);
+    assert.deepEqual(gateStatus(root, file).units, ['question:q-open']);
+    assert.equal(draftState(root, file).units['question:q-open'], createHash('sha256').update('question:q-open\0' + JSON.stringify({ ...segmentedQuestion, ...change })).digest('hex'));
+  }
+});
+
+test('format 2 rest tracks wrappers, headings, unit order and outside prose', () => {
+  const first = JSON.stringify(segmentedQuestion);
+  const second = JSON.stringify({ ...segmentedQuestion, id: 'q-second' });
+  const html = segmentedPage().replace(first, first + ',' + second);
+  const before = unitHashes(html);
+  for (const changed of [html.replace('<h2>One', '<h2>First'), html.replace('data-segment id="s-one"', 'data-segment class="wide" id="s-one"'), html.replace('Outside.', 'Other.'), html.replace(first + ',' + second, second + ',' + first), html.replace('id="s-one"', 'id="s-new"')]) {
+    assert.notEqual(unitHashes(changed).rest, before.rest);
+  }
+});
+
+test('format 2 checked activity dependencies reopen claims when checker or requirements bytes change', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-segment-task-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'lessons'));
+  mkdirSync(join(root, 'evidence', '0001'), { recursive: true });
+  writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+  const page = join(root, 'lessons', '0001-task.html');
+  const requirements = join(root, 'evidence', '0001', 'requirements.json');
+  const checker = join(root, 'evidence', '0001', 'check.sh');
+  writeFileSync(page, '<body data-lesson-format="2" data-shape="task"><section data-segment id="s-do"><div data-block="task">Do it.</div></section></body>');
+  writeFileSync(requirements, '{"requirements":[]}');
+  writeFileSync(checker, 'echo ok first\n');
+  recordVerdict(root, page, 'PASS');
+  writeFileSync(checker, 'echo ok second\n');
+  assert.deepEqual(gateStatus(root, page).units, ['script:evidence/0001/check.sh']);
+  recordVerdict(root, page, 'PASS');
+  writeFileSync(requirements, '{"requirements":["changed"]}');
+  assert.deepEqual(gateStatus(root, page).units, ['segment:s-do/task']);
+});
+
+test('format 2 image and script dependency hashes include each qualified unit identity', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-segment-assets-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'lessons')); mkdirSync(join(root, 'assets'));
+  writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+  writeFileSync(join(root, 'assets', 'picture.svg'), '<svg/>');
+  writeFileSync(join(root, 'assets', 'custom.js'), 'void 0;');
+  const file = join(root, 'lessons', '0001-assets.html');
+  const html = '<body data-lesson-format="2"><div data-block="mission">See.</div><img src="../assets/picture.svg"><img src="../assets/picture.svg"><script src="../assets/custom.js"></script><script src="../assets/custom.js"></script></body>';
+  writeFileSync(file, html);
+  const units = unitHashes(html, null, file);
+  assert.notEqual(units['img:../assets/picture.svg'], units['img:../assets/picture.svg#']);
+  assert.notEqual(units['script:../assets/custom.js'], units['script:../assets/custom.js#2']);
+  recordVerdict(root, file, 'PASS');
+  writeFileSync(join(root, 'assets', 'picture.svg'), '<svg>changed</svg>');
+  assert.deepEqual(changedUnits(root, file), ['img:../assets/picture.svg', 'img:../assets/picture.svg#']);
+  recordVerdict(root, file, 'PASS');
+  writeFileSync(join(root, 'assets', 'custom.js'), 'void 1;');
+  assert.deepEqual(changedUnits(root, file), ['script:../assets/custom.js', 'script:../assets/custom.js#2']);
 });

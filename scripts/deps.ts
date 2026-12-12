@@ -51,6 +51,15 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/gate.ts', 'agents/claims-reviewer.md', 'format 2 segment, question, frame and rest unit names'],
+  ['bin/lib/gate.ts', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 qualified claims hashes and dependency units'],
+  ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'format 2 claims unit names and qualified identities'],
+  ['bin/lib/gate.ts', 'bin/lib/lesson-format.ts', 'format 2 segment offsets, question script objects and stable IDs'],
+  ['bin/lib/args.ts', 'bin/commands/teach.ts', 'teach publish rebuild boolean flag'],
+  ['bin/commands/teach.ts', 'bin/lib/lesson.ts', 'format 2 draft over format 1 publication is the rebuild pair'],
+  ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'explicit rebuild request and archive/lessons content-hash filename'],
+  ['bin/commands/teach.ts', 'skills/research-teach/LESSON-FORMAT.md', 'rebuild archive and duplicate exception'],
+  ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'rebuild flag, archive layout and gate requirements'],
   ['bin/lib/lesson.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'data-cast-pauses JSON IDs, at seconds and action labels; LESSON_CAST_PAUSES validation'],
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'LESSON_CAST_PAUSES scope, identity grammar and recording time bounds'],
   ['bin/lib/cast.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'pinned player marker stops, pauseOnMarkers and seeked event adapter'],
