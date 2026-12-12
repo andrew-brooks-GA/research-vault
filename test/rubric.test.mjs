@@ -106,6 +106,12 @@ test('example-first stands where task-first stood, after task-result', (t) => {
   assert.deepEqual(rubric(workspace(t)).slice(0, 3).map(({ id }) => id), ['task-checked', 'task-result', 'example-first']);
 });
 
+test('a Learns best bullet gives no constraint line and a Session length bullet still gives one (issue 158)', (t) => {
+  const answer = mission.replace('- Use plain words.\n', '- Learns best: diagram first\n- LEARNS BEST : read\n- Session length: 30 minutes\n- Use plain words.\n');
+  assert.deepEqual(rubric(workspace(t, { answer })).filter(({ id }) => id.startsWith('constraint-')).map(({ id, from }) => [id, from]),
+    [['constraint-1', 'Session length: 30 minutes'], ['constraint-2', 'Use plain words.'], ['constraint-3', 'Keep it short.']]);
+});
+
 test('default hints add no rubric requirement', (t) => {
   assert.equal(rubric(workspace(t, { answer: mission.replace('- Hints:  always\n', '') })).some(({ id }) => id === 'hints'), false);
 });

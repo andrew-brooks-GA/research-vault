@@ -125,7 +125,7 @@ test('teach skill names teach next, PLAN.md, teach lint, the assets copy, teach 
   const s = read('skills/research-teach/SKILL.md');
   assert.match(s.split('## 2.')[1].split('## 3.')[0], /position varies/, 'section 2 names the hygiene rule (spec 40)');
   for (const x of [
-    'LESSON-FORMAT.md', 'teach next', 'evidence/NNNN/PLAN.md', '## Revisions', 'teach lint', 'cp -n', 'AskUserQuestion', 'up to four terms per call', '`Pass` is not always last', 'have run it', '.gitignore',
+    'LESSON-FORMAT.md', 'teach next', 'evidence/NNNN/PLAN.md', '## Revisions', 'teach lint', 'cp -n', 'AskUserQuestion', 'up to four terms per call', '`Pass` is not always last', '.gitignore',
     '.teach-serve.json', 'kill -0', 'teach serve', 'http://127.0.0.1:<port>/lessons/<id>.html', 'xdg-open', '`open`',
     'attempts/', 'teach record add', 'teach record supersede', 'lessons/NNNN-review-slug.html', 'review-due', 'review-failed', 'fringe:', 'inner:', 'teach path candidates', 'teach path edges',
   ]) {
@@ -145,6 +145,34 @@ test('the teach skill and formats state the three preferences and reviews as off
   const mf = read('skills/research-teach/MISSION-FORMAT.md');
   for (const x of ['- Hints: always', 'on request', '- Path reviews: yes', '- Reminders: none', 'every <N> days', 'MISSION_PREF_INVALID']) assert.ok(mf.includes(x), `MISSION-FORMAT lacks ${x}`);
   assert.ok(read('skills/research-teach/PATH-FORMAT.md').includes('Path reviews: yes'), 'PATH-FORMAT plans reviews only with Path reviews: yes');
+});
+
+// Issue 158, stage H: the interview asks what the evidence does not decide and states the rest.
+test('the teach interview asks for facts, writes the preferences as defaults and reads the success lines back after item 5 (issue 158)', () => {
+  const s = read('skills/research-teach/SKILL.md');
+  const s2 = s.split('## 2.')[1].split('## 3.')[0];
+  for (const gone of ['how they learn best', 'diagram first', 'have run it', 'too low or too high', '`daily`', 'Before item 4', 'item 7', 'Item 4 still asks those terms']) {
+    assert.ok(!s.includes(gone), `the teach skill still holds: ${gone}`);
+  }
+  for (const x of [
+    'Ask only what this section lists', 'has the learner done this kind of thing before', 'who is it for',
+    'near misses', 'A correct pick is recognition', 'After item 5, state the success lines once', 'Do not ask the learner to pick a level',
+    'Offer no option that drops a line', '`Hints: always`, `Path reviews: yes` and `Reminders: every 7 days`', 'untested default',
+    '`command -v docker`', '`Yes, use that`', '`None, as stated`', '`No, start here`', 'no review lessons and no reminders', 'fit one sitting',
+  ]) assert.ok(s2.includes(x), `section 2 of the teach skill lacks: ${x}`);
+  assert.ok(s2.indexOf('\n5. Tools:') < s2.indexOf('After item 5, state the success lines once'), 'the success lines are read back after item 5');
+  assert.ok(s2.indexOf('\n4. Terms:') > s2.indexOf('\n3. Depth:'), 'item 4 follows item 3 with no read-back between');
+  assert.ok(!s2.slice(s2.indexOf('\n3. Depth:'), s2.indexOf('\n4. Terms:')).includes('success line'), 'no success line is read back before item 4');
+  const s4 = s.slice(s.indexOf('## 4.'), s.indexOf('## 5.'));
+  assert.match(s4, /`preferences-unset:`, do not ask/);
+  const mf = read('skills/research-teach/MISSION-FORMAT.md');
+  for (const gone of ['learns best', 'learn best', 'daily', 'item 7', 'Item 6', 'before item 4']) assert.ok(!mf.includes(gone), `MISSION-FORMAT still holds: ${gone}`);
+  for (const x of ['the read-back after item 5', 'does not ask', 'Path reviews: yes', 'Reminders: every 7 days', 'recognised']) assert.ok(mf.includes(x), `MISSION-FORMAT lacks: ${x}`);
+  const pf = read('skills/research-teach/PATH-FORMAT.md');
+  assert.ok(!pf.includes('daily') && !pf.includes('item 7'), 'PATH-FORMAT names no daily tool and no item 7');
+  assert.ok(pf.includes('whose tool the learner showed') && pf.includes('planned from scratch too'), 'PATH-FORMAT states the cut by what the learner showed, for every path');
+  const lf = read('skills/research-teach/LESSON-FORMAT.md');
+  assert.equal(lf.split('carries `tool:` or `terms:`').length - 1, lf.split('carries `tool:` or `terms:` and is not a `Project:` line').length - 1, 'every tool-or-terms condition of LESSON-FORMAT excludes Project: lines');
 });
 
 test('the teach skill and LESSON-FORMAT state the checked task form: ./check and requirements.json (issue 79 D3, D4)', () => {

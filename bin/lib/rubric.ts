@@ -31,7 +31,8 @@ const RUBRIC = {
   constraint: { absence: false, text: (answer: string) => `The page respects this, in the learner's words: ${answer}` },
 };
 
-const SKIP_CONSTRAINTS = new Set(['depth', 'hints', 'path reviews', 'reminders', 'draft', 'task environment']);
+// 'learns best': the interview no longer asks it (issue 158); a bullet an older mission holds is not a requirement.
+const SKIP_CONSTRAINTS = new Set(['depth', 'hints', 'path reviews', 'reminders', 'draft', 'task environment', 'learns best']);
 export const OUT_OF_SCOPE_HEADING: RegExp = /^#{1,6}\s+out of scope\b/i;
 
 export function rubricEvidence(ws: string, id: string): Map<string, Buffer | null> {
