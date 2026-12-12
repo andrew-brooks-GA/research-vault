@@ -252,7 +252,11 @@ The gate judges non-review workspace pages in `drafts/` or `lessons/` with an as
 
 <!-- evidence: 2026-11-03-lines-behind-research-teach-skill-claims 2026-11-03-path-verbs-probe-candidates-pool-edges 2026-11-03-path-verbs-probe-runner-at-e9a1559 2026-11-03-second-lines-behind-issue-3-teach 2026-11-03-teach-row-probe-lint-exit-codes 2026-11-11-lines-behind-spec-48-teach-export 2026-11-11-research-vault-issue-66-readme-code 2026-11-11-spec-48-commit-1-review-round 2026-11-11-spec-48-commit-2-review-round 2026-11-12-third-lines-snippet-behind-spec-49 -->
 
-The `teach` verbs, one heading each. The workspace is the positional path, which must hold `MISSION.md`, else the cwd when it holds `MISSION.md`; otherwise usage and exit 2. `teach serve`, `teach export`, `teach publish` and `teach depth` also require `MISSION.md` to resolve inside the workspace. Their binding lookup skips a workspace binding linked outside the workspace and continues above it; `teach next` uses this lookup when checking a contained regular README after the path is complete. The path checks have the limits in [SECURITY.md](../SECURITY.md#threat-model-in-one-line).
+The `teach` verbs, one heading each. Except for `teach assets upgrade`, which requires an explicit workspace, the workspace is the positional path, which must hold `MISSION.md`, else the cwd when it holds `MISSION.md`; otherwise usage and exit 2. `teach serve`, `teach export`, `teach publish`, `teach depth` and `teach assets upgrade` also require `MISSION.md` to resolve inside the workspace. Their binding lookup skips a workspace binding linked outside the workspace and continues above it; `teach next` uses this lookup when checking a contained regular README after the path is complete. The path checks have the limits in [SECURITY.md](../SECURITY.md#threat-model-in-one-line).
+
+### teach assets upgrade
+
+`research-vault teach assets upgrade <workspace>` installs the shipped format 2 bundle in `assets/teach-2/`. The workspace must contain `MISSION.md`. Exit 0 means the complete bundle was installed through staging and directory rename, or already matched byte for byte. Exit 1 refuses a partial, differing or linked bundle; exit 2 reports invalid usage. The command changes no lesson page, legacy asset, brand file or learner state. Format 2 pages declare `data-asset-bundle="teach-2"` and load `../assets/teach-2/lesson.css` and `../assets/teach-2/quiz.js`. Published old lessons keep their old asset URLs.
 
 ### teach record add
 

@@ -20,7 +20,7 @@ const VAULT = fixtureVault();
 const oldFormatWarning = (lesson) => `warning LESSON_FORMAT_OLD  lessons/${lesson}.html: lesson format 2 is required for drafts; published old lessons retain legacy checks\n`;
 const GOOD_FORMAT_WARNINGS = oldFormatWarning('0001-good') + oldFormatWarning('0003-review-good');
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -259,7 +259,9 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
     why: ['It uses a factor.', 'It uses a factor.', 'It uses a factor.'] });
   const quiz = (block, items) => `<section data-block="${block}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></section>`;
   const draft = readFileSync(join(FIX, 'lessons/0007-task-fx.html'), 'utf8')
-    .replace('<body ', '<body data-lesson-format="2" ')
+    .replace('<body ', '<body data-lesson-format="2" data-asset-bundle="teach-2" ')
+    .replaceAll('../assets/lesson.css', '../assets/teach-2/lesson.css')
+    .replaceAll('../assets/quiz.js', '../assets/teach-2/quiz.js')
     .replace('<section data-block="model"', '<nav data-step-map><a href="#s-task" aria-current="step">Task</a><a href="#s-final">Recall</a></nav>' +
       '<section data-segment id="s-task"><h2>Predict and check</h2>' + quiz('predict', [question('q-open', 'opening', 0)]) +
       '<section id="t-model" data-block="model"')
@@ -267,6 +269,7 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
       '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
       quiz('quiz', [question('q-final-one', 'final', 0), question('q-final-two', 'final', 0)]) + '</section>' +
       '<section data-block="sources"');
+  cpSync(join(ROOT, 'skills/research-teach/assets/teach-2'), join(ws, 'assets/teach-2'), { recursive: true });
   writeFileSync(join(ws, 'drafts/0007-task-fx.html'), draft);
   const r = screenCli(ws, ['lint', '--vault', VAULT]);
   assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);

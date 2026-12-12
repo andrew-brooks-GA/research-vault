@@ -6,7 +6,21 @@ A lesson is one HTML page the learner opens in a browser. It is built from block
 
 Every draft declares `data-lesson-format="2"` on its body. A published page without that declaration retains the format 1 checks and receives one `LESSON_FORMAT_OLD` warning. A draft without it receives `LESSON_FORMAT_REQUIRED`. The format 2 structural findings below are errors on both drafts and published format 2 pages. Publication history enforcement is not yet implemented.
 
-This section defines the format 2 parser and lint contract. The runtime, versioned assets, saved state, replay pauses and gate units are separate implementation slices. The widget and export behavior described later in this document remains format 1 behavior until those slices land.
+This section defines the format 2 parser and lint contract. The runtime, saved state, replay pauses and gate units are separate implementation slices. The versioned asset bundle and its lint checks are installed by P1b. The widget and export behavior described later in this document remains format 1 behavior until those slices land.
+
+Install the format 2 bundle with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach assets upgrade <workspace>`, not `cp -n`. It installs `assets/teach-2/lesson.css`, `quiz.js`, `reading.html` and `bundle.json` with SHA-256 hashes. An identical complete bundle is success; a differing or partial bundle is refused. Installation stages the files and renames the complete directory. It leaves pages, legacy assets, brands and learner state unchanged.
+
+```html
+<link rel="stylesheet" href="../assets/teach-2/lesson.css">
+<body data-lesson-format="2" data-asset-bundle="teach-2" data-lesson="0001-example" data-shape="concept">
+<!-- lesson content -->
+<script type="module" src="../assets/teach-2/quiz.js"></script>
+</body>
+```
+
+Load exactly one bundle stylesheet and one quiz runtime. `LESSON_ASSET_VERSION` reports an absent or incompatible bundle declaration, wrong asset paths, duplicate quiz runtimes or an invalid manifest identity. `LESSON_ASSET_HASH` reports changed files or manifest hashes. `LESSON_ASSET_MISSING` reports missing or uncontained bundle files. These are errors for drafts and format 2 pages; published format 1 pages never receive them. Serve reads the workspace bundle at those URLs and never substitutes another widget for a missing file. Published old lessons retain their unversioned URLs and existing serve behavior.
+
+Customize in `brand/` or an additional local stylesheet, not the immutable bundle. The additional stylesheet becomes a gate input in the later gate slice. The widget exports `ASSET_BUNDLE` and CSS defines `--teach-asset-bundle`; the runtime identity comparison is a later slice. While teach-2 is unreleased, maintainers regenerate its manifest after intentional edits with `node scripts/teach-bundle.mjs`. A later released asset revision needs a new bundle name.
 
 Declare a shape: `concept`, `tool`, `diagnose`, `task`, or `project`. A review keeps its `NNNN-review-slug.html` filename and declares `data-shape="review"`. Reading is a course kind, not a shape. Reading courses have the same opening, retrieval and final questions; practical activities remain optional.
 
@@ -66,7 +80,7 @@ The sections below retain format 1 details where explicitly labelled. Format 2 u
 - The body declares the terms the lesson introduces: `data-introduces="Envoy,data plane"`, at most three, each defined in a `<dfn>` element where it is first explained. See Terms.
 - The body declares the lesson's shape: `<body data-lesson="<id>" data-shape="tool">`, with a value from the Shapes table. A format 1 lesson with no `data-shape` is a `concept` lesson with the block list it had before shapes.
 - The body may declare the tools the lesson teaches: `<body data-lesson="<id>" data-teaches="istioctl">` (comma-separated). A later lesson may then run that tool; see Commands and tools.
-- The page loads the shared components with `<link rel="stylesheet" href="../assets/lesson.css">` in the head and `<script type="module" src="../assets/quiz.js"></script>` before `</body>`, and the body carries the lesson id: `<body data-lesson="<id>">`, where `data-lesson` equals the file name without `.html`. The widget takes the id from the served path `/lessons/<id>.html` first and falls back to `data-lesson`.
+- A published format 1 page keeps the shared components with `<link rel="stylesheet" href="../assets/lesson.css">` in the head and `<script type="module" src="../assets/quiz.js"></script>` before `</body>`, and the body carries the lesson id: `<body data-lesson="<id>">`, where `data-lesson` equals the file name without `.html`. The widget takes the id from the served path `/lessons/<id>.html` first and falls back to `data-lesson`.
 - Links the lint resolves: `../GLOSSARY.md#<heading-slug>`, `<id>.html` for another lesson (`../lessons/<id>.html` from a reference doc), `../reference/<slug>.html` for a reference doc. A link to any of these that does not exist is a finding.
 
 ## Blocks

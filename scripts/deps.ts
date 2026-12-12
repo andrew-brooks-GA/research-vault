@@ -51,6 +51,19 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/teach-assets.ts', 'scripts/teach-bundle.mjs', 'teach-2 bundle identity, format and manifest members'],
+  ['bin/lib/teach-assets.ts', 'skills/research-teach/assets/teach-2/bundle.json', 'shipped format 2 identity and file hashes'],
+  ['scripts/teach-bundle.mjs', 'skills/research-teach/assets/teach-2/bundle.json', 'generated SHA-256 bundle manifest'],
+  ['skills/research-teach/assets/teach-2/bundle.json', 'skills/research-teach/assets/teach-2/lesson.css', 'bundle member hash and CSS bundle identity'],
+  ['skills/research-teach/assets/teach-2/bundle.json', 'skills/research-teach/assets/teach-2/quiz.js', 'bundle member hash and JavaScript bundle identity'],
+  ['skills/research-teach/assets/teach-2/bundle.json', 'skills/research-teach/assets/teach-2/reading.html', 'bundle member hash'],
+  ['bin/lib/teach-assets.ts', 'bin/commands/teach.ts', 'upgrade success message names teach-2'],
+  ['bin/lib/teach-assets.ts', 'bin/lib/lesson.ts', 'bundle compatibility and asset finding codes'],
+  ['bin/lib/teach-assets.ts', 'test/teach-assets.test.mjs', 'immutable bundle layout and regeneration instruction'],
+  ['bin/lib/teach-assets.ts', 'skills/research-teach/LESSON-FORMAT.md', 'bundle identity, upgrade and lint contract'],
+  ['bin/lib/teach-assets.ts', 'skills/research-teach/SKILL.md', 'format 2 upgrade operation and old asset preservation'],
+  ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'teach assets upgrade command and exit codes'],
+  ['bin/commands/teach.ts', 'test/teach.test.mjs', 'the usage line includes assets upgrade', 'assets upgrade <workspace>'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 segment scope, local identity grammar and question roles'],
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 structural finding codes, question minimum, frame and local order'],
   ['bin/lib/lesson.ts', 'skills/research-teach/SKILL.md', 'draft format 2 requirement and questions in reading courses'],
@@ -1682,7 +1695,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/brand.ts', 'skills/research-teach/BRAND-FORMAT.md', "the format states readBrand's keys (dividers among them), its path, colour, family and audience rules and the eight-alias limit, and withBrand's link, style, header and footer", 'brand-footer'],
   ['bin/commands/teach.ts', 'docs/REFERENCE.md', "serve's start line for an invalid brand.json is quoted", 'brand: brand/brand.json is invalid; run teach lint'],
   ['bin/commands/teach.ts', 'test/teach-containment.test.mjs', 'the server test checks the invalid brand startup line', 'brand: brand/brand.json is invalid; run teach lint'],
-  ['bin/commands/teach.ts', 'test/teach-containment.test.mjs', 'the mission link test checks the CLI usage line', 'usage: research-vault teach record add|supersede ...'],
+  ['bin/commands/teach.ts', 'test/teach-containment.test.mjs', 'the mission link test checks the CLI usage line', 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ...'],
   ['bin/commands/teach.ts', 'test/teach-containment.test.mjs', 'the next test checks the README status after a complete path', 'readme: ungated'],
   ['bin/commands/teach.ts', 'test/teach-write-containment.test.mjs', 'the serve tests check the state file refusal', 'cannot use as a regular workspace state file'],
   ['bin/commands/teach.ts', 'test/teach-write-containment.test.mjs', 'the serve tests read the workspace and the port from the serving line', 'serving '],

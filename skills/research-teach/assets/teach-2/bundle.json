@@ -1,0 +1,9 @@
+{
+  "format": 2,
+  "bundle": "teach-2",
+  "files": {
+    "lesson.css": "668ee84894ad7fe4e09d9a2c7d36279b9ed8a1d874e53f23ca2df8dc07558699",
+    "quiz.js": "f7312c8ba16e6b122dc0c2a20107333e29605611298b5704f9944875bee88ed4",
+    "reading.html": "2912a96108cefff4bc4d2395c8db86e97dbefbe6b44d1862e63a2402aaf1d02f"
+  }
+}

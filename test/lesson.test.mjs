@@ -2232,11 +2232,11 @@ test('./reset 1 in a step draws no LESSON_TOOL_NOT_INTRODUCED', () => {
   assert.deepEqual(lintFile(dir, TASK_LESSON), []);
 });
 
-// P1a: one teaching segment and a final retrieval segment; no runtime assets are required by this slice.
+// P1a page model with the P1b bundle declaration and paths.
 function segmentPage() {
   const question = (id, role) => ({ id, role, tests: 't-rule', q: 'Which rule?', options: ['Multiply', 'Subtract', 'Addition'], correct: 0, why: ['Uses a factor.', 'Changes the rule.', 'Uses a sum.'] });
   const block = (name, items) => `<div data-block="${name}"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div>`;
-  return '<body data-lesson-format="2" data-shape="concept"><h1>Rule</h1><div data-block="mission">Learn the rule.</div>' +
+  return '<head><link rel="stylesheet" href="../assets/teach-2/lesson.css"></head><body data-lesson-format="2" data-asset-bundle="teach-2" data-shape="concept"><h1>Rule</h1><div data-block="mission">Learn the rule.</div>' +
     '<nav data-step-map><a href="#s-rule" aria-current="step">Rule</a><a href="#s-final">Recall</a></nav>' +
     '<section data-segment id="s-rule"><h2>Rule</h2>' + block('predict', [question('q-open', 'opening')]) +
     '<div data-block="model" data-no-figure><p id="t-rule">Multiply by six.</p></div><div data-block="fact"><p>The result is twelve.</p></div>' +
@@ -2244,7 +2244,7 @@ function segmentPage() {
     block('quiz', [question('q-recall', 'retrieval')]) + '</section>' +
     '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
     block('quiz', [question('q-final-one', 'final'), question('q-final-two', 'final')]) + '</section>' +
-    '<div data-block="sources"></div><div data-block="followup">You can ask follow-up questions in the terminal.</div></body>';
+    '<div data-block="sources"></div><div data-block="followup">You can ask follow-up questions in the terminal.</div><script type="module" src="../assets/teach-2/quiz.js"></script></body>';
 }
 
 function segmentSnapshot(dir) {
@@ -2257,6 +2257,7 @@ function segmentSnapshot(dir) {
 
 function segmentLint(t, html = segmentPage(), folder = 'drafts') {
   const dir = copyFixture();
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, folder), { recursive: true });
   const path = join(dir, folder, '0010-segments.html');
@@ -2269,7 +2270,7 @@ function segmentLint(t, html = segmentPage(), folder = 'drafts') {
 
 test('format 2 accepts repeated quiz blocks in separate segments', t => {
   const findings = segmentLint(t);
-  assert.deepEqual(findings.filter(({ code }) => /^(LESSON_BLOCK_REPEATED|LESSON_QUIZ_SCRIPT_EXTRA)/.test(code)), []);
+  assert.deepEqual(findings.filter(({ code }) => /^(LESSON_BLOCK_REPEATED|LESSON_QUIZ_SCRIPT_EXTRA|LESSON_ASSET_)/.test(code)), []);
 });
 
 for (const [name, edit, code] of [
@@ -2299,6 +2300,7 @@ for (const [name, edit, code] of [
 
 test('format 2 question rules also apply to reading courses', t => {
   const dir = copyFixture();
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'MISSION.md'), '# Mission\n## Constraints\n- Depth: reading\n');
   const page = join(dir, 'lessons', '0010-reading.html');
@@ -2309,9 +2311,9 @@ test('format 2 question rules also apply to reading courses', t => {
 });
 
 test('published old format keeps legacy checks and adds one format warning', t => {
-  const findings = segmentLint(t, segmentPage().replace('data-lesson-format="2"', ''), 'lessons');
+  const findings = segmentLint(t, segmentPage().replace('data-lesson-format="2"', '').replace('data-asset-bundle="teach-2"', '').replaceAll('../assets/teach-2/', '../assets/'), 'lessons');
   assert.equal(findings.filter(finding => finding.code === 'LESSON_FORMAT_OLD' && finding.warning).length, 1);
-  assert.ok(!findings.some(finding => finding.code === 'LESSON_SEGMENT_MISSING'));
+  assert.ok(!findings.some(finding => finding.code === 'LESSON_SEGMENT_MISSING' || finding.code.startsWith('LESSON_ASSET_')));
 });
 
 test('a draft without format 2 is an error', t => {
@@ -2348,6 +2350,7 @@ test('format 2 completion refers to an earlier worked command', t => {
 
 test('format 2 requires review pages to declare the review shape', t => {
   const dir = copyFixture();
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const page = join(dir, 'lessons', '0010-review-rule.html');
   writeFileSync(page, segmentPage());
@@ -2363,6 +2366,7 @@ test('format 2 rejects teaching prose outside its segments', t => {
 
 test('format 2 prose metrics include the later occurrence of a block', t => {
   const dir = copyFixture();
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'lessons', '0010-segments.html'), segmentPage().replace('<h2>Recall</h2>', '<h2>Recall</h2><div data-block="model"><p>Later prose has five words.</p></div>'));
   const parsed = parseLesson(readFileSync(join(dir, 'lessons', '0010-segments.html'), 'utf8'));
@@ -2391,4 +2395,58 @@ test('format 2 places its h1 before the lesson frame', t => {
 test('format 2 checks a repeated model dependency in its own segment', t => {
   const html = segmentPage().replace('<section data-segment data-retrieval="lesson"', '<section data-segment id="s-later"><h2>Later</h2><div data-block="fact"><p>Another fact.</p></div><div data-block="model"><p>Its model comes too late.</p></div></section><section data-segment data-retrieval="lesson"');
   assert.ok(segmentLint(t, html).some(finding => finding.code === 'LESSON_BLOCK_ORDER'));
+});
+
+// P1b asset checks use real workspace files and compare names and bytes around lint.
+function assetLint(t, edit = html => html, change = () => {}, folder = 'drafts') {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundle = join(dir, 'assets/teach-2');
+  mkdirSync(bundle, { recursive: true });
+  cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), bundle, { recursive: true });
+  mkdirSync(join(dir, folder), { recursive: true });
+  const page = join(dir, folder, '0010-segments.html');
+  const html = segmentPage().replace('</head>', '<link rel="stylesheet" href="../assets/custom.css"></head>');
+  writeFileSync(join(dir, 'assets/custom.css'), 'body { color: black; }');
+  writeFileSync(page, html);
+  assert.deepEqual(lintLesson(page, ctxFor(dir)).filter(({ code }) => code.startsWith('LESSON_ASSET_')), [], 'a complete bundle and additional local stylesheet are valid');
+  writeFileSync(page, edit(html));
+  change(bundle);
+  const before = segmentSnapshot(dir);
+  const findings = lintLesson(page, ctxFor(dir)).filter(({ code }) => code.startsWith('LESSON_ASSET_'));
+  assert.deepEqual(segmentSnapshot(dir), before);
+  return findings;
+}
+for (const [name, edit] of [
+  ['a missing body bundle', html => html.replace('data-asset-bundle="teach-2"', '')],
+  ['an incompatible body bundle', html => html.replace('data-asset-bundle="teach-2"', 'data-asset-bundle="teach-1"')],
+  ['an old stylesheet', html => html.replace('teach-2/lesson.css', 'lesson.css')],
+  ['an old quiz runtime', html => html.replace('teach-2/quiz.js', 'quiz.js')],
+  ['duplicate quiz runtimes', html => html.replace('</body>', '<script src="../assets/teach-2/quiz.js"></script></body>')],
+  ['an absolute bundle URL', html => html.replaceAll('../assets/teach-2/', 'http://teach.local/assets/teach-2/')],
+  ['a missing stylesheet link', html => html.replace(/<link[^>]*>/, '')],
+  ['a non-executable quiz script', html => html.replace('type="module" src=', 'type="application/json" src=')],
+  ['a missing quiz runtime', html => html.replace('<script type="module" src="../assets/teach-2/quiz.js"></script>', '')],
+]) test(`asset lint rejects ${name}`, t => {
+  assert.ok(assetLint(t, edit).some(finding => finding.code === 'LESSON_ASSET_VERSION' && !finding.warning));
+});
+
+test('asset lint rejects changed bundle bytes even when the workspace manifest is rewritten', t => {
+  const findings = assetLint(t, undefined, bundle => {
+    writeFileSync(join(bundle, 'lesson.css'), 'changed');
+    const manifest = JSON.parse(readFileSync(join(bundle, 'bundle.json'), 'utf8'));
+    manifest.files['lesson.css'] = createHash('sha256').update('changed').digest('hex');
+    writeFileSync(join(bundle, 'bundle.json'), JSON.stringify(manifest));
+  });
+  assert.ok(findings.some(finding => finding.code === 'LESSON_ASSET_HASH' && !finding.warning));
+});
+
+test('asset lint reports a missing bundle member on a published format 2 page', t => {
+  assert.ok(assetLint(t, undefined, bundle => rmSync(join(bundle, 'reading.html')), 'lessons')
+    .some(finding => finding.code === 'LESSON_ASSET_MISSING' && !finding.warning));
+});
+
+test('asset lint checks drafts even without their format declaration', t => {
+  assert.ok(assetLint(t, html => html.replace('data-lesson-format="2"', '').replace('data-asset-bundle="teach-2"', ''))
+    .some(finding => finding.code === 'LESSON_ASSET_VERSION' && !finding.warning));
 });

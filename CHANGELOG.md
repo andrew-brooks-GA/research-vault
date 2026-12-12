@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add the teach-2 asset bundle, `teach assets upgrade <workspace>`, and format 2 bundle version, hash and missing-file lint checks (P1b). Preserve old assets and workspace serving behavior; widget behavior and export changes remain later slices.
+
 - **Tests:** preserve published format 1 rule assertions while expecting D7 format warnings in CLI output and format 2 on clean drafts; keep the full format 1 example byte-identical to its fixture.
 
 - Add the format 2 lesson page parser and segment, question, identity, heading, map and completed-control lint rules (P1a); drafts require format 2, while published format 1 pages retain their checks with an old-format warning.

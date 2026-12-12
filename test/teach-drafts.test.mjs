@@ -47,7 +47,8 @@ const lessonFiles = (ctx) => [ctx.draft, ctx.page, ctx.ledger].map((file) => exi
 
 test('teach lint reports each missing lesson block on a draft', (t) => {
   const ctx = workspace(t);
-  const findings = lint(ctx).filter(({ file }) => file === `drafts/${ID}.html`);
+  // The subject is the missing blocks: the asset findings of a draft with no bundle are tested in lesson.test.mjs.
+  const findings = lint(ctx).filter(({ file, code }) => file === `drafts/${ID}.html` && !code.startsWith('LESSON_ASSET_'));
   assert.deepEqual(findings.map(({ code, message }) => [code, message]), [
     ['LESSON_FORMAT_REQUIRED', 'lesson format 2 is required for drafts; published old lessons retain legacy checks'],
     ['LESSON_SHAPE_BLOCK_MISSING', 'missing block: mission'],

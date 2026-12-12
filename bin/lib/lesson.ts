@@ -18,6 +18,7 @@ import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
 import { validateEntry, missionPrefs, missionProof, successProof, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
+import { TEACH_BUNDLE, teachAssetIssues } from './teach-assets.ts';
 import { sha256Hex } from './hash.ts';
 import { scanCast, PLAYER_FILES, PLAYER_VERSION } from './cast.ts';
 import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
@@ -917,6 +918,34 @@ function segmentFindings(raw: string, review: boolean, add: AddFinding) {
   }
 }
 
+// Asset membership is read from real tags, including drafts at their published URL.
+function assetFindings(html: string, workspace: string, page: string, add: AddFinding): void {
+  const bundle = lessonBodyAttr(html, 'data-asset-bundle');
+  if (!isFormat2(html) || bundle !== TEACH_BUNDLE) add('LESSON_ASSET_VERSION', 'format 2 requires data-asset-bundle="teach-2" on the body');
+  const base = new URL(relative(workspace, page).replaceAll('\\', '/'), 'http://teach.local/');
+  const paths = (tagName: string, attribute: string) => [...openingTags(html)]
+    .filter(tag => tag.name === tagName && (tagName !== 'script' || SCRIPT_TYPES.has((attrOf(tag.attrs, 'type') ?? '').trim().toLowerCase())) && (tagName !== 'link' || (attrOf(tag.attrs, 'rel') ?? '').toLowerCase().split(/\s+/).includes('stylesheet')))
+    .flatMap(tag => {
+      const value = attrOf(tag.attrs, attribute);
+      if (value === null) return [];
+      try {
+        const url = new URL(value, base);
+        return [{ local: !OTHER_ADDRESS_RE.test(value.trim()) && url.origin === base.origin, path: decodeURIComponent(url.pathname) }];
+      } catch { return [{ local: false, path: value }]; }
+    });
+  const styles = paths('link', 'href');
+  const scripts = paths('script', 'src');
+  for (const [name, loaded] of [['lesson.css', styles], ['quiz.js', scripts]] satisfies [string, typeof styles][]) {
+    const members = loaded.filter(item => item.path.endsWith('/' + name));
+    const expected = `/assets/${TEACH_BUNDLE}/${name}`;
+    if (members.length !== 1 || members.some(item => !item.local || item.path !== expected)) {
+      add('LESSON_ASSET_VERSION', `load exactly one ${name} from ${expected}`);
+    }
+  }
+  if (styles.some(item => !item.local)) add('LESSON_ASSET_VERSION', 'additional stylesheets must be local');
+  for (const issue of teachAssetIssues(workspace)) add(issue.code, issue.message);
+}
+
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const cls = lessonClass(filePath);
   if (!cls) return [];
@@ -932,6 +961,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (cls !== 'reference' && !format2) add(draft ? 'LESSON_FORMAT_REQUIRED' : 'LESSON_FORMAT_OLD', 'lesson format 2 is required for drafts; published old lessons retain legacy checks', !draft);
   if (format2) segmentFindings(raw, cls === 'review', add);
   const page = publishedPagePath(filePath);
+  if (format2 || draft) assetFindings(raw, ws, page, add);
   const { blocks, quiz, cites, links } = parseLesson(raw);
   const spans = blockSpans(raw);
   const occurrences = new Map<string, number>();

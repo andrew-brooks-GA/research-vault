@@ -1,4 +1,5 @@
 // research-teach workspace verbs: record, attempt, lint and next (spec 12 "Workspace store").
+import { upgradeTeachAssets } from '../lib/teach-assets.ts';
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { basename, join, dirname, resolve } from 'node:path';
@@ -51,7 +52,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -539,6 +540,19 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const [, verb, sub, ...rest] = args._;
   const teachSchema = loadTeachSchema(PLUGIN_ROOT);
 
+  if (verb === 'assets' && sub === 'upgrade') {
+    const [pos, extra] = rest;
+    const ws = pos && workspace(pos, true);
+    if (!ws || extra !== undefined) return usage();
+    try {
+      upgradeTeachAssets(ws);
+      out('assets: teach-2 ready');
+      return EXIT_OK;
+    } catch (err) {
+      process.stderr.write(`teach assets upgrade: ${screenProblem(err instanceof Error ? err.message : String(err))}\n`);
+      return EXIT_FAIL;
+    }
+  }
   if (verb === 'progress') {
     const ws = workspace(sub);
     if (!ws) return usage();
