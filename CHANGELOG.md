@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Changed:** the lesson format says that a cap moves content and never removes it: what does not fit in a lesson goes to a path line, and a reference doc is not a destination for content a lesson's notes state. In a `task` lesson the short `model` and `debrief` bound the block and not the lesson, and a correct quiz option is never shortened below what its note states.
+- **Changed:** the lesson reader does not count a limit, an exception or a condition stated as a fact about the subject as a hedge, and the changes it asks for never include removing a fact. The teach skill answers a reader finding about a limit, exception or caveat by rewording or moving it, never by cutting it.
+- **Changed:** the teach interview reads each success line back in plain words before item 4 and asks the learner to keep or change it, from scratch and from a profile.
+- **Changed:** in the lesson format, a `step` with a command also states its expected result and what a mismatch means, and a `task` block carries the sentence "This check fails on a fresh setup and passes after the reference solution."
+- **Changed:** in the lesson format, three or more actions in a `step` or `task` block are a numbered list with one action each, and a model pair may hold several paragraphs after its figure, one topic each.
+- **Changed:** in the lesson format, a command the learner types uses the long form of a flag where the tool has one, and a `task` block uses one name for the workspace folder.
+
 ## [0.17.2] - 2026-12-11
 
 - **Fixed:** the unprotected research workflow has the CLI make its run folder: `research folder <run key>` creates `.research-tasks/<run key>` at its own place in the vault and refuses a `.research-tasks` or a run folder that a link takes elsewhere, and an existing run folder that holds anything but regular files.
