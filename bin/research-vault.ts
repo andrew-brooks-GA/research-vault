@@ -13,6 +13,11 @@ function caughtMessage(value: unknown): unknown {
 }
 
 export async function main(): Promise<void> {
+  // A reader that closes the pipe early (`... | head -1`) is not an error of this program: end quietly.
+  process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') process.exit(typeof process.exitCode === 'number' ? process.exitCode : 0);
+    throw error;
+  });
   const { parseArgs, commandAt, wantsHelp } = await import('./lib/args.ts');
   const { EXIT_OK, EXIT_FAIL, EXIT_ERROR } = await import('./lib/exit-codes.ts');
 
