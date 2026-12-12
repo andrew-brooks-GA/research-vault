@@ -383,6 +383,8 @@ const termRe = (term: string, flags: string = 'iu') => new RegExp(`(^|[^\\p{L}\\
 
 const unescapeHtml = (escaped: string) => escaped.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
+// Tools a lesson gives without teaching them: commands the learner needs only to get around (issue 158).
+const givesList = (html: string) => (lessonBodyAttr(html, 'data-gives') ?? '').split(',').map((tool: string) => tool.trim().toLowerCase()).filter(Boolean);
 const teachesList = (html: string) => (lessonBodyAttr(html, 'data-teaches') ?? '').split(',').map((tool: string) => tool.trim().toLowerCase()).filter(Boolean);
 
 // Tools declared by `data-teaches="a,b"` on the <body> of every lesson numbered at or below `lessonId`.
@@ -902,7 +904,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const known = missionKnownTools(ws);
       if (known === null) add('WARN_MISSION_KNOWN_TOOLS_MISSING', 'MISSION.md has no "Known tools" section, so LESSON_TOOL_NOT_INTRODUCED cannot run');
       else {
-        const taught = new Set([...taughtTools(ws, id), ...teaches]);
+        const taught = new Set([...taughtTools(ws, id), ...teaches, ...givesList(raw)]);
         for (const [tool, block] of used) {
           if (!known.has(tool) && !taught.has(tool)) add('LESSON_TOOL_NOT_INTRODUCED', `${block} runs ${tool}, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)`);
         }

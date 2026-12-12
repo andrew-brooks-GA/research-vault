@@ -1085,6 +1085,16 @@ test('the fixture task lints clean, with no LESSON_TOOL_NOT_INTRODUCED for ./che
     ['LESSON_TOOL_NOT_INTRODUCED step runs other, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)']);
 });
 
+test('a command of a tool the lesson gives (data-gives) draws no LESSON_TOOL_NOT_INTRODUCED; another tool still does (issue 158)', () => {
+  const dir = checkedTask();
+  editTask(dir, TASK_LESSON, '<pre><code>./check 1</code></pre>', '<pre><code>./check 1</code></pre>\n<pre><code>./other 1</code></pre>\n<pre><code>cd work</code></pre>');
+  editTask(dir, TASK_LESSON, '<body ', '<body data-gives="other, CD" ');
+  assert.deepEqual(lintFile(dir, TASK_LESSON), []);
+  editTask(dir, TASK_LESSON, 'data-gives="other, CD"', 'data-gives="other"');
+  assert.deepEqual(lintFile(dir, TASK_LESSON).map((f) => `${f.code} ${f.message}`),
+    ['LESSON_TOOL_NOT_INTRODUCED step runs cd, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)']);
+});
+
 test('a checked task missing a part reports one LESSON_TASK_INCOMPLETE naming it', () => {
   const cases = [
     ...['setup', 'check', 'solution'].map((s) => [(dir) => rmSync(join(dir, 'evidence', '0001', `${s}.sh`)), `evidence/0001/${s}.sh is missing`]),

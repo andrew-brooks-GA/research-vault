@@ -170,7 +170,7 @@ test('the teach interview asks for facts, writes the preferences as defaults and
   for (const x of ['the read-back after item 5', 'does not ask', 'Path reviews: yes', 'Reminders: every 7 days', 'recognised']) assert.ok(mf.includes(x), `MISSION-FORMAT lacks: ${x}`);
   const pf = read('skills/research-teach/PATH-FORMAT.md');
   assert.ok(!pf.includes('daily') && !pf.includes('item 7'), 'PATH-FORMAT names no daily tool and no item 7');
-  assert.ok(pf.includes('whose tool the learner showed') && pf.includes('planned from scratch too'), 'PATH-FORMAT states the cut by what the learner showed, for every path');
+  assert.ok(pf.includes('whose tool the learner has said they already use') && pf.includes('planned from scratch too'), 'PATH-FORMAT states the cut by what the learner showed, for every path');
   const lf = read('skills/research-teach/LESSON-FORMAT.md');
   assert.equal(lf.split('carries `tool:` or `terms:`').length - 1, lf.split('carries `tool:` or `terms:` and is not a `Project:` line').length - 1, 'every tool-or-terms condition of LESSON-FORMAT excludes Project: lines');
 });
@@ -402,6 +402,18 @@ test('the teach interview skips what an answer made redundant and keeps a questi
     '`30 minutes`', 'Do not restate the goal or the Floor', 'ask nothing here: say that the course starts at the first line',
     'offer no sentences to pick', 'is a setup fact',
   ]) assert.ok(s2.includes(x), `section 2 of the teach skill lacks: ${x}`);
+});
+
+test('the teach interview asks about no tool that is not a subject of the course, and lessons give such commands (issue 158)', () => {
+  const s = read('skills/research-teach/SKILL.md');
+  const s2 = s.split('## 2.')[1].split('## 3.')[0];
+  for (const gone of ['names an everyday command of the tool', 'two near misses, and `Pass`; the learner\'s own sentence arrives through the free-text answer. The hygiene rule applies as in item 4']) {
+    assert.ok(!s2.includes(gone), `section 2 of the teach skill still holds: ${gone}`);
+  }
+  for (const x of ['Ask about no tool', 'gives its commands ready to copy', 'only when the learner says so unasked']) assert.ok(s2.includes(x), `section 2 of the teach skill lacks: ${x}`);
+  assert.ok(s.includes('`data-gives`'), 'the teach skill names data-gives');
+  const lf = read('skills/research-teach/LESSON-FORMAT.md');
+  for (const x of ['`data-gives`', 'ready to copy', 'does not explain']) assert.ok(lf.includes(x), `LESSON-FORMAT lacks: ${x}`);
 });
 
 test('teach profile formats share their markers and interview references', () => {
