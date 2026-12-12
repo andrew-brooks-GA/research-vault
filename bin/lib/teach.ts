@@ -1,16 +1,19 @@
 // research-teach workspace store: learning records, attempts and the derived index.
 // Pure logic over a workspace directory; the verbs live in bin/commands/teach.ts.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, lstatSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { sha256Hex } from './hash.ts';
+import { takeWriterLock } from './writer-lock.ts';
 import { join, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
-import { writeEntry } from './fsutil.ts';
+import { writeEntry, writeAtomic } from './fsutil.ts';
 import { loadTeachSchema } from './schema.ts';
 import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
-import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, readPath, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, readPath, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf, isFormat2, lessonElements, parseSegments, attrOf, LOCAL_ID_RE } from './lesson-format.ts';
 import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
@@ -40,7 +43,7 @@ type RecordOptions = {
 type PathResult = { path: string };
 type WriteResult = PathResult & { id: string };
 type QuizItem = Frontmatter & { options: unknown[] };
-type AttemptFields = {
+type AttemptFields = Frontmatter & {
   total: number;
   wrong: number[];
   records: unknown[];
@@ -92,7 +95,7 @@ type WellFormedAttempt = StoredRow & {
   tested?: string[] | undefined;
   answered?: string[] | undefined;
 };
-type ScoredAttempt = { id: string; date: string; score: number; total: number; wrong: number[]; result?: string; summary?: never };
+type ScoredAttempt = { id: string; date: string; score: number; total: number; wrong: number[]; result?: string; summary?: string };
 type SummarizedAttempt = { id: string; date: string; summary: string; result?: never; score?: never; total?: never; wrong?: never };
 type ProgressLesson = { id: unknown; title: unknown; class: IndexedLesson['class'] };
 type ScoredLesson = ProgressLesson & { kind?: never; attempts: ScoredAttempt[] };
@@ -302,6 +305,8 @@ function gradeAttempt(workspaceDir: string, lesson: string, answers: unknown, re
     return { result, total: 1, wrong: result === 'pass' ? [] : [0], records: [] };
   }
   const { items } = readQuiz(workspaceDir, lesson);
+  const page = lessonFile(workspaceDir, lesson);
+  if (page && isFormat2(readFileSync(page, 'utf8'))) return gradeStableAttempt(items, answers);
   if (!fits(items, answers)) {
     throw Object.assign(new Error(`answers must be one in-range integer per quiz item (${items.length} items)`), { code: 'INVALID_ANSWERS' });
   }
@@ -405,6 +410,8 @@ export function importAttempts(workspaceDir: string, text: string, { schema, now
   const plan = checked.map((attempt) => {
     const base = attemptId(new Date(attempt.at), lessonNumberOf(attempt.lesson), () => false);
     if (planned.has(base) || recordedImportAttempt(workspaceDir, dir, base)) return { line: `skipped ${base}: already recorded` };
+    const page = lessonFile(workspaceDir, attempt.lesson);
+    if (page && isFormat2(readFileSync(page, 'utf8'))) return { changed: true, line: `changed ${attempt.lesson}: positional results cannot be applied to format 2` };
     let items: QuizItem[] = [];
     try { ({ items } = readQuiz(workspaceDir, attempt.lesson)); } catch { items = []; } // no quiz that parses: now -/0
     const regrade = items.length && fits(items, attempt.answers) ? gradeQuiz(items, attempt.answers) : null;
@@ -672,7 +679,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
       const id = lessonIdOf(lessonFilename);
       const html = readFileSync(join(lessonsDir, lessonFilename), 'utf8');
       let records: unknown[] = [];
-      try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
+      try { records = uniq(lessonItems(html).items?.filter(quizItem).map((it) => it.role === 'opening' && isFormat2(html) ? undefined : it.record).filter(Boolean) ?? []); } catch { /* malformed quiz */ }
       return { id, number: lessonNumberOf(id), class: id.slice(LESSON_SLUG_START).startsWith('review-') ? 'review' : 'lesson', title: lessonTitle(html, id), cites: extractCites(html), records };
     });
   const tests = new Map<string, unknown[]>(lessons.map((lesson) => [lesson.id, lesson.records]));
@@ -697,7 +704,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
       const key = typeof lesson === 'symbol' ? lesson : `${lesson}`;
       return typeof key === 'string' && tests.get(key)?.includes(record.id);
     };
-    const last = attempts.filter((attempt) => (isTaskAttempt(attempt) ? attempt.tested.includes(record.id) : wrongIn(attempt) || testedIn(attempt.lesson))).at(-1);
+    const last = attempts.filter((attempt) => (isTaskAttempt(attempt) ? attempt.tested.includes(record.id) : attempt.format === LESSON_STATE_VERSION ? listOf(attempt, 'retrieved').includes(record.id) : wrongIn(attempt) || testedIn(attempt.lesson))).at(-1);
     const wrong = last?.wrong;
     const length = typeof wrong === 'string' || Array.isArray(wrong) || isRecord(wrong) ? wrong.length : undefined;
     const lastAttempt: IndexedRecord['lastAttempt'] = last
@@ -747,7 +754,7 @@ export function successProof(workspaceDir: string, attempts: readonly StoredRow[
   const path = readPath(workspaceDir) ?? [];
   const allRight = (lesson: string, task: boolean) => {
     const latest = attempts.filter((attempt) => attempt.lesson === lesson && isTaskAttempt(attempt) === task && attempt.result === undefined).at(-1);
-    return latest !== undefined && wellFormed(latest) && latest.total > 0 && latest.wrong.length === 0;
+    return latest !== undefined && wellFormed(latest) && latest.total > 0 && latest.wrong.length === 0 && (latest.format !== LESSON_STATE_VERSION || latest.total === latest.coverage);
   };
   return criteria.map((text, i) => {
     const number = i + 1;
@@ -757,7 +764,8 @@ export function successProof(workspaceDir: string, attempts: readonly StoredRow[
     for (const line of level === null ? [] : serving) {
       const page = builtLessonPath(workspaceDir, line);
       if (page === null || line.lesson === null) continue;
-      const quiz = level !== 'do' && (lessonItems(readFileSync(page, 'utf8')).items?.length ?? 0) > 0;
+      const html = readFileSync(page, 'utf8');
+      const quiz = level !== 'do' && (lessonItems(html).items?.some(item => !isFormat2(html) || (isRecord(item) && item.role !== 'opening')) ?? false);
       const requirements = join(workspaceDir, 'evidence', lessonNumberOf(line.lesson), TASK_REQUIREMENTS_FILE);
       const checked = isInside(workspaceDir, requirements) && existsSync(requirements);
       provable ||= quiz || checked;
@@ -780,7 +788,7 @@ export function progress(workspaceDir: string, { now }: Now): Progress {
       let task = tasks.get(attempt.lesson);
       if (!task) tasks.set(attempt.lesson, task = { id: scoredLesson.id, title: scoredLesson.title, class: scoredLesson.class, kind: 'task', attempts: [] });
       task.attempts.push({ id: attempt.id, date: String(attempt.date), summary: taskSummary(attempt) });
-    } else scoredLesson.attempts.push({ id: attempt.id, date: String(attempt.date), score: total - wrong.length, total, wrong, ...(attempt.result ? { result: String(attempt.result) } : {}) });
+    } else scoredLesson.attempts.push({ id: attempt.id, date: String(attempt.date), score: total - wrong.length, total, wrong, ...(attempt.format === LESSON_STATE_VERSION ? { summary: total ? `Answered: ${total} of ${attempt.coverage}. Correct: ${total - wrong.length} of ${total} answered. Skipped: ${listOf(attempt, 'skipped_roles').filter(role => role !== 'opening').length}` : 'No graded answers.' } : {}), ...(attempt.result ? { result: String(attempt.result) } : {}) });
   }
   const ratio = (scoredAttempt: ScoredAttempt) => (scoredAttempt.total ? scoredAttempt.score / scoredAttempt.total : 0);
   const lessons = [...byLesson.values()].flatMap<Progress['lessons'][number]>((scoredLesson) => {
@@ -803,4 +811,222 @@ export function progress(workspaceDir: string, { now }: Now): Progress {
     reviewFailed: idx.records.filter((record) => record.reviewFailed).map((record) => record.id),
     success: successProof(workspaceDir, idx.attempts),
   };
+}
+
+// Format 2 resume state is mutable; attempts above remain append-only.
+const LESSON_STATE_VERSION = 2;
+const HASH_RE = /^[a-f0-9]{64}$/;
+const COURSE_UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+type QuestionState = { revision: string; state: 'skipped'; answer?: never } | { revision: string; state: 'answered'; answer: number };
+type StepState = { revision: string; completed: boolean; by: 'learner' | 'check' };
+type LessonState = {
+  version: number; course: string; lesson: string; revision: number;
+  position: { segment: string; step?: string };
+  questions: Record<string, QuestionState>; steps: Record<string, StepState>;
+};
+type LessonStateView = LessonState & { contentRevision: string; questionRevisions: Record<string, string>; stepRevisions: Record<string, string>; changedQuestions: string[] };
+
+export function questionRevision(item: Frontmatter): string {
+  return sha256Hex(JSON.stringify(['question-v2', item.id, item.role, item.q, item.options, item.correct, item.why, item.tests ?? null, item.record ?? null]));
+}
+
+export function stepRevision(id: string, procedure: string | null, authoredHtml: string, expectedHtml: string, checkDigest: string | null): string {
+  return sha256Hex(JSON.stringify(['step-v2', id, procedure, authoredHtml, expectedHtml, checkDigest]));
+}
+
+function stateInvalid(message: string): never { throw Object.assign(new Error(message), { code: 'INVALID_STATE' }); }
+const ownKeys = (value: Frontmatter, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
+const fullElement = (html: string, element: ReturnType<typeof lessonElements>[number]) => {
+  const closing = new RegExp(`^</${element.name}\\s*>`, 'i').exec(html.slice(element.end))?.[0] ?? '';
+  return html.slice(element.offset, element.end) + closing;
+};
+
+function stateDefinition(ws: string, lesson: string) {
+  if (!LESSON_ID_RE.test(lesson)) throw Object.assign(new Error('invalid lesson id'), { code: 'INVALID_LESSON_ID' });
+  const file = lessonFile(ws, lesson);
+  if (!file || !existsSync(file)) throw Object.assign(new Error('lesson not found'), { code: 'LESSON_NOT_FOUND' });
+  const html = readFileSync(file, 'utf8');
+  if (!isFormat2(html)) stateInvalid('state requires lesson format 2');
+  const { items } = readQuiz(ws, lesson);
+  const questions: Record<string, QuizItem> = {};
+  for (const item of items) {
+    if (typeof item.id !== 'string' || !LOCAL_ID_RE.test(item.id) || Object.hasOwn(questions, item.id) || !['opening', 'retrieval', 'final'].includes(String(item.role))) throw new Error('invalid question identity');
+    questions[item.id] = item;
+  }
+  const segments = parseSegments(html);
+  if (!segments.length) throw new Error('lesson has no segments');
+  const procedures = lessonElements(html, 'data-procedure');
+  const expected = lessonElements(html, 'data-expect');
+  const stepRevisions: Record<string, string> = {};
+  const stepSegments: Record<string, string> = {};
+  for (const step of lessonElements(html, 'data-step')) {
+    if (!LOCAL_ID_RE.test(step.id) || Object.hasOwn(stepRevisions, step.id)) throw new Error('invalid step identity');
+    const procedure = procedures.filter(node => node.offset <= step.offset && node.end >= step.end).at(-1);
+    const commandIds = lessonElements(step.html, 'data-command').map(node => node.id);
+    const results = expected.filter(node => [step.id, ...commandIds].includes(attrOf(node.attrs, 'data-expect') ?? ''));
+    const check = attrOf(step.attrs, 'data-check');
+    let checkDigest = null;
+    if (check !== null) {
+      const evidence = join(ws, 'evidence');
+      const requirements = join(evidence, lessonNumberOf(lesson), TASK_REQUIREMENTS_FILE);
+      const checker = join(evidence, lessonNumberOf(lesson), 'check.sh');
+      assertInsideWorkspaceFolder(ws, evidence, requirements, { regular: true });
+      let requirementsText: string | null = null;
+      try { requirementsText = readFileSync(requirements, 'utf8'); }
+      catch (caught) { if (errorCode(caught) !== 'ENOENT') throw caught; }
+      if (requirementsText !== null) {
+        const definitions = parseJson(requirementsText);
+        if (!isRecord(definitions) || !Array.isArray(definitions.requirements)) throw new Error('invalid linked check definitions');
+        if (definitions.requirements.some((entry: unknown) => isRecord(entry) && entry.id === check)) {
+          assertInsideWorkspaceFolder(ws, evidence, checker, { regular: true });
+          checkDigest = sha256Hex(JSON.stringify([check, requirementsText, readFileSync(checker, 'utf8')]));
+        }
+      }
+    }
+    // Source bytes contain neither restored state nor generated widget controls.
+    stepRevisions[step.id] = stepRevision(step.id, procedure ? attrOf(procedure.attrs, 'data-procedure') : null, fullElement(html, step), results.map(node => fullElement(html, node)).join(''), checkDigest);
+    const segment = segments.find(node => node.offset < step.offset && node.end >= step.end);
+    if (segment) stepSegments[step.id] = segment.id;
+  }
+  return { questions, segments: segments.map(node => node.id), stepSegments, stepRevisions,
+    questionRevisions: Object.fromEntries(Object.entries(questions).map(([id, item]) => [id, questionRevision(item)])),
+    contentRevision: sha256Hex(JSON.stringify([html, stepRevisions])) };
+}
+
+function statePaths(ws: string, lesson: string) {
+  const dir = join(ws, '.teach-state'), lessons = join(dir, 'lessons');
+  const course = join(dir, 'course.json'), file = join(lessons, `${lesson}.json`);
+  assertInsideWorkspaceFolder(ws, dir);
+  assertInsideWorkspaceFolder(dir, lessons);
+  assertInsideWorkspaceFolder(ws, dir, course, { regular: true });
+  assertInsideWorkspaceFolder(dir, lessons, file, { regular: true });
+  return { dir, lessons, course, file };
+}
+
+function questionState(value: unknown): value is QuestionState {
+  return isRecord(value) && typeof value.revision === 'string' && HASH_RE.test(value.revision) &&
+    ((value.state === 'skipped' && ownKeys(value, ['state', 'revision'])) ||
+     (value.state === 'answered' && isIntegerInRange(value.answer, 0, Number.MAX_SAFE_INTEGER) && ownKeys(value, ['state', 'revision', 'answer'])));
+}
+function stepState(value: unknown): value is StepState {
+  return isRecord(value) && typeof value.revision === 'string' && HASH_RE.test(value.revision) && typeof value.completed === 'boolean' &&
+    (value.by === 'learner' || value.by === 'check') && ownKeys(value, ['revision', 'completed', 'by']);
+}
+
+function storedState(ws: string, lesson: string, definition: ReturnType<typeof stateDefinition>): LessonStateView {
+  const paths = statePaths(ws, lesson);
+  const courseData = existsSync(paths.course) ? parseJson(readFileSync(paths.course, 'utf8')) : null;
+  if (existsSync(paths.course) && (!isRecord(courseData) || typeof courseData.course !== 'string' || !COURSE_UUID_RE.test(courseData.course))) throw new Error('invalid course state');
+  const course = isRecord(courseData) && typeof courseData.course === 'string' ? courseData.course : '';
+  const raw = existsSync(paths.file) ? parseJson(readFileSync(paths.file, 'utf8')) : null;
+  const first = definition.segments[0];
+  if (first === undefined) throw new Error('missing first segment');
+  const state: LessonStateView = { version: LESSON_STATE_VERSION, course, lesson, revision: 0, position: { segment: first }, questions: {}, steps: {},
+    contentRevision: definition.contentRevision, questionRevisions: definition.questionRevisions, stepRevisions: definition.stepRevisions, changedQuestions: [] };
+  if (!existsSync(paths.file)) return state;
+  if (!isRecord(raw) || raw.version !== LESSON_STATE_VERSION || !course || raw.course !== course || raw.lesson !== lesson || !isIntegerInRange(raw.revision, 0, Number.MAX_SAFE_INTEGER) ||
+      !isRecord(raw.questions) || !isRecord(raw.steps) || !isRecord(raw.position) || typeof raw.position.segment !== 'string' || (raw.position.step !== undefined && typeof raw.position.step !== 'string')) throw new Error('invalid lesson state');
+  state.revision = raw.revision;
+  if (definition.segments.includes(raw.position.segment)) {
+    state.position = { segment: raw.position.segment };
+    if (typeof raw.position.step === 'string' && definition.stepSegments[raw.position.step] === raw.position.segment) state.position.step = raw.position.step;
+  }
+  for (const [id, entry] of Object.entries(raw.questions)) {
+    if (!LOCAL_ID_RE.test(id) || !questionState(entry)) throw new Error('invalid saved question');
+    if (entry.revision !== definition.questionRevisions[id]) { if (Object.hasOwn(definition.questions, id)) state.changedQuestions.push(id); continue; }
+    const item = definition.questions[id];
+    if (!item || (entry.state === 'answered' && entry.answer >= item.options.length)) throw new Error('invalid saved answer');
+    state.questions[id] = entry;
+  }
+  for (const [id, entry] of Object.entries(raw.steps)) {
+    if (!LOCAL_ID_RE.test(id) || !stepState(entry)) throw new Error('invalid saved step');
+    if (entry.revision === definition.stepRevisions[id]) state.steps[id] = entry;
+  }
+  return state;
+}
+
+function withStateWriter<Result>(ws: string, work: () => Result): Result {
+  const lock = takeWriterLock(ws, 'teach-state', new Date());
+  if (lock.stage !== undefined) throw new Error(`cannot lock lesson state: ${lock.stage}`);
+  try { return work(); } finally { lock.release(); }
+}
+
+// Explicit state reads may create the course identity. Preflight never calls this function.
+export function readLessonState(ws: string, lesson: string): LessonStateView {
+  const definition = stateDefinition(ws, lesson);
+  const state = storedState(ws, lesson, definition);
+  if (state.course) return state;
+  return withStateWriter(ws, () => {
+    const current = storedState(ws, lesson, definition);
+    if (current.course) return current;
+    const paths = statePaths(ws, lesson);
+    mkdirSync(paths.lessons, { recursive: true });
+    current.course = randomUUID();
+    writeAtomic(paths.course, JSON.stringify({ version: LESSON_STATE_VERSION, course: current.course }) + '\n', { vaultPath: ws, exclusive: true });
+    return current;
+  });
+}
+
+export function writeLessonState(ws: string, request: unknown): LessonStateView {
+  if (!isRecord(request) || typeof request.lesson !== 'string' || !isRecord(request.operation)) stateInvalid('invalid state operation');
+  const lesson = request.lesson, operation = request.operation;
+  const definition = stateDefinition(ws, lesson);
+  // Validate stored bytes and operation before taking a lock or creating anything.
+  const checked = storedState(ws, lesson, definition);
+  if (!checked.course) stateInvalid('load lesson state first');
+  const apply = (state: LessonStateView) => {
+    if (request.revision !== state.revision || request.contentRevision !== state.contentRevision) throw Object.assign(new Error('lesson state changed'), { code: 'STATE_CONFLICT', state });
+    const { kind, id, entry } = operation;
+    if (!isRecord(entry)) stateInvalid('invalid state entry');
+    if (kind === 'clear-question' && typeof id === 'string' && Object.hasOwn(definition.questions, id) && ownKeys(entry, [])) {
+      delete state.questions[id];
+    } else if (kind === 'questions' && typeof id === 'string' && Object.hasOwn(definition.questions, id)) {
+      const item = definition.questions[id], revision = definition.questionRevisions[id];
+      if (!item || revision === undefined) stateInvalid('unknown question');
+      const value = { ...entry, revision };
+      if (!questionState(value) || (value.state === 'answered' && value.answer >= item.options.length)) stateInvalid('invalid answer or skip');
+      state.questions[id] = value;
+    } else if (kind === 'steps' && typeof id === 'string' && Object.hasOwn(definition.stepRevisions, id)) {
+      const value = { ...entry, revision: definition.stepRevisions[id] };
+      if (!stepState(value) || value.by !== 'learner') stateInvalid('invalid completed mark');
+      state.steps[id] = value;
+    } else if (kind === 'position' && typeof entry.segment === 'string' && definition.segments.includes(entry.segment) && ownKeys(entry, ['segment', 'step']) &&
+        (entry.step === undefined || (typeof entry.step === 'string' && definition.stepSegments[entry.step] === entry.segment))) {
+      state.position = { segment: entry.segment, ...(typeof entry.step === 'string' ? { step: entry.step } : {}) };
+    } else stateInvalid('unknown state id or operation');
+    return state;
+  };
+  apply(checked);
+  return withStateWriter(ws, () => {
+    const state = apply(storedState(ws, lesson, stateDefinition(ws, lesson)));
+    state.revision++;
+    const { contentRevision, questionRevisions, stepRevisions, changedQuestions, ...stored } = state;
+    const paths = statePaths(ws, lesson);
+    writeAtomic(paths.file, JSON.stringify(stored) + '\n', { vaultPath: ws });
+    return { ...state, changedQuestions: [] };
+  });
+}
+
+function gradeStableAttempt(items: QuizItem[], answers: unknown): AttemptFields {
+  if (!isRecord(answers)) throw Object.assign(new Error('format 2 answers must be an id map'), { code: 'INVALID_ANSWERS' });
+  const ids = new Set(items.map(item => item.id));
+  if (Object.keys(answers).some(id => !ids.has(id))) throw Object.assign(new Error('unknown question id'), { code: 'INVALID_ANSWERS' });
+  const selected = [], roles = [], revisions = [], questionIds = [], skipped = [], skippedRevisions = [], skippedRoles = [], wrong = [], records = [], retrieved = [];
+  let total = 0;
+  for (const item of items) {
+    const id = item.id;
+    if (typeof id !== 'string' || !Object.hasOwn(answers, id)) continue;
+    const value = answers[id], revision = questionRevision(item);
+    if (!isRecord(value) || (value.revision !== undefined && value.revision !== revision) || !questionState({ ...value, revision }) || (value.state === 'answered' && !isIntegerInRange(value.answer, 0, item.options.length - 1))) {
+      throw Object.assign(new Error('invalid or stale question answer'), { code: 'INVALID_ANSWERS' });
+    }
+    if (value.state === 'skipped') { skipped.push(id); skippedRevisions.push(revision); skippedRoles.push(item.role); continue; }
+    questionIds.push(id); selected.push(value.answer); roles.push(item.role); revisions.push(revision);
+    if (item.role === 'opening') continue;
+    if (item.record) retrieved.push(item.record);
+    if (value.answer !== item.correct) { wrong.push(total); if (item.record) records.push(item.record); }
+    total++;
+  }
+  return { format: LESSON_STATE_VERSION, question_ids: questionIds, question_revisions: revisions, answers: selected, roles, skipped, skipped_revisions: skippedRevisions, skipped_roles: skippedRoles,
+    coverage: items.filter(item => item.role !== 'opening').length, total, wrong, records: uniq(records), retrieved: uniq(retrieved) };
 }

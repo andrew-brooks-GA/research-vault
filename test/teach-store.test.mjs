@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, utimesSync, realpathSync, rmSync } from 'node:fs';
@@ -688,4 +689,179 @@ test('a check with every requirement ok proves a line whose level is lower than 
   const dir = proofWorkspace(t, 'explain', { checked: true });
   proofAttempt(dir, '120000', CHECK_OK);
   assert.deepEqual(success(dir).map(({ proved }) => proved), [true]);
+});
+
+// P1d: stable identities and workspace resume state, independent of a browser origin.
+import * as teachState from '../bin/lib/teach.ts';
+const stateItems = [
+  { ...item(0, '0001-open'), id: 'q-open', role: 'opening' },
+  { ...item(0, '0002-recall'), id: 'q-recall', role: 'retrieval' },
+  { ...item(1, '0003-final'), id: 'q-final', role: 'final' },
+];
+function stateLesson(dir, items = stateItems, step = 'Run', heading = 'Topic') {
+  mkdirSync(join(dir, 'lessons'), { recursive: true });
+  writeFileSync(join(dir, 'lessons', '0001-one.html'), `<body data-lesson-format="2"><section data-segment id="s-one"><h2>${heading}</h2><ol data-procedure="run-v1"><li data-step id="st-run">${step}<input type="checkbox" data-completed></li></ol><div data-block="quiz"><script type="application/json" data-quiz>${JSON.stringify({ items })}</script></div></section></body>`);
+}
+function stateWorkspace(t) {
+  const dir = ws(); t.after(() => rmSync(dir, { recursive: true, force: true })); stateLesson(dir); return dir;
+}
+function operation(state, kind, id, entry) {
+  return { lesson: '0001-one', contentRevision: state.contentRevision, revision: state.revision, operation: { kind, id, entry } };
+}
+test('questionRevision hashes the ordered parsed tuple and ignores JSON formatting', () => {
+  assert.equal(typeof teachState.questionRevision, 'function');
+  const question = { id: 'q-one', role: 'final', q: 'One?', options: ['a', 'b', 'c'], correct: 0, why: ['yes', 'no', 'no'] };
+  // SHA-256 of the contract tuple, independently fixed below.
+  assert.equal(teachState.questionRevision(question), 'f97b1a30a7aa542a266c35cdde4ad0c1d0882fe8968d4513b1c22267bd7a4f2d');
+  assert.equal(teachState.questionRevision(JSON.parse(JSON.stringify(question, null, 2))), teachState.questionRevision(question));
+  for (const change of [{ role: 'opening' }, { q: 'Two?' }, { correct: 1 }, { tests: 't-one' }, { record: '0001-one' }, { options: ['b', 'a', 'c'] }, { why: ['changed', 'no', 'no'] }]) assert.notEqual(teachState.questionRevision({ ...question, ...change }), teachState.questionRevision(question));
+});
+test('lesson state creates a persistent course UUID only on an explicit state read', () => {
+  const dir = ws(); try {
+    stateLesson(dir); teachIndex(dir, { now: NOW });
+    assert.equal(existsSync(join(dir, '.teach-state')), false);
+    assert.equal(typeof teachState.readLessonState, 'function');
+    const first = teachState.readLessonState(dir, '0001-one');
+    assert.match(first.course, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal(first.version, 2); assert.equal(first.revision, 0);
+    assert.deepEqual(first.position, { segment: 's-one' });
+    assert.equal(teachState.readLessonState(dir, '0001-one').course, first.course);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('lesson state restores each answer skip mark and position from workspace bytes', (t) => {
+  const dir = stateWorkspace(t);
+  assert.equal(typeof teachState.readLessonState, 'function');
+  let state = teachState.readLessonState(dir, '0001-one');
+  for (const [kind, id, entry] of [['questions', 'q-open', { state: 'answered', answer: 0 }], ['questions', 'q-final', { state: 'skipped' }], ['steps', 'st-run', { completed: true, by: 'learner' }], ['position', null, { segment: 's-one', step: 'st-run' }]]) state = teachState.writeLessonState(dir, operation(state, kind, id, entry));
+  const restored = teachState.readLessonState(dir, '0001-one');
+  assert.deepEqual(restored, state);
+  assert.equal(restored.revision, 4); assert.equal(restored.questions['q-open'].answer, 0);
+  assert.deepEqual(restored.questions['q-final'], { revision: restored.questionRevisions['q-final'], state: 'skipped' });
+  assert.equal(restored.steps['st-run'].completed, true);
+  assert.deepEqual(restored.position, { segment: 's-one', step: 'st-run' });
+  assert.equal(Object.hasOwn(restored.questions, 'q-recall'), false);
+});
+test('changed question and step revisions clear active state while headings preserve answers and attempts', (t) => {
+  const dir = stateWorkspace(t);
+  assert.equal(typeof teachState.readLessonState, 'function');
+  let state = teachState.readLessonState(dir, '0001-one');
+  state = teachState.writeLessonState(dir, operation(state, 'questions', 'q-open', { state: 'skipped' }));
+  state = teachState.writeLessonState(dir, operation(state, 'questions', 'q-recall', { state: 'answered', answer: 0 }));
+  state = teachState.writeLessonState(dir, operation(state, 'steps', 'st-run', { completed: true, by: 'learner' }));
+  mkdirSync(join(dir, 'attempts')); writeFileSync(join(dir, 'attempts', 'old.md'), 'old attempt bytes');
+  stateLesson(dir, stateItems, 'Run', 'New heading');
+  assert.deepEqual(teachState.readLessonState(dir, '0001-one').questions, state.questions);
+  stateLesson(dir, stateItems.map(question => question.id === 'q-open' ? { ...question, q: 'Changed' } : question), 'Run again');
+  const changed = teachState.readLessonState(dir, '0001-one');
+  assert.deepEqual(changed.changedQuestions, ['q-open']);
+  assert.deepEqual(Object.keys(changed.questions), ['q-recall']); assert.deepEqual(changed.steps, {});
+  assert.equal(readFileSync(join(dir, 'attempts', 'old.md'), 'utf8'), 'old attempt bytes');
+});
+test('format 2 attempts retain stable answers and skipped ids but grade only answered retrieval', (t) => {
+  const dir = stateWorkspace(t);
+  const questions = { 'q-open': { state: 'answered', answer: 1 }, 'q-recall': { state: 'answered', answer: 0 }, 'q-final': { state: 'skipped' } };
+  const attempt = writeAttempt(dir, { lesson: '0001-one', answers: questions, now: NOW }, schema);
+  assert.deepEqual({ score: attempt.score, total: attempt.total, wrong: attempt.wrong }, { score: 1, total: 1, wrong: [] });
+  const stored = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data;
+  assert.equal(stored.format, 2); assert.equal(stored.coverage, 2);
+  assert.deepEqual(stored.skipped, ['q-final']); assert.deepEqual(stored.retrieved, ['0002-recall']);
+  assert.deepEqual(stored.question_ids, ['q-open', 'q-recall']); assert.deepEqual(stored.roles, ['opening', 'retrieval']);
+  assert.deepEqual(stored.answers, [1, 0]); assert.equal(stored.question_revisions.length, 2);
+  assert.deepEqual(stored.records, []);
+});
+test('format 2 skipped and opening review items do not reset record recency', (t) => {
+  const dir = stateWorkspace(t);
+  mkdirSync(join(dir, 'learning-records'));
+  for (const id of ['0001-open', '0002-recall', '0003-final']) writeFileSync(join(dir, 'learning-records', `${id}.md`), '---\ntype: learning-record\nstatus: active\ndate: 2026-01-01\n---\n');
+  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n\n## Success\n\n1. Recall.\n\n## Proof\n\n1. explain\n');
+  writeAttempt(dir, { lesson: '0001-one', answers: { 'q-open': { state: 'answered', answer: 1 }, 'q-recall': { state: 'answered', answer: 0 }, 'q-final': { state: 'skipped' } }, now: NOW }, schema);
+  const records = teachIndex(dir, { now: NOW }).records;
+  assert.equal(records.find(row => row.id === '0001-open').lastAttempt, null);
+  assert.equal(records.find(row => row.id === '0003-final').lastAttempt, null);
+  assert.equal(records.find(row => row.id === '0002-recall').lastAttempt.score, 1);
+});
+test('stepRevision includes authored HTML linked results and check definitions', () => {
+  assert.equal(typeof teachState.stepRevision, 'function');
+  const args = ['st-run', 'run-v1', '<li data-step id="st-run">Run</li>', '<pre data-expect="st-run">42</pre>', null];
+  const first = teachState.stepRevision(...args);
+  assert.match(first, /^[a-f0-9]{64}$/);
+  for (const [index, value] of [[1, 'run-v2'], [2, '<li data-step id="st-run">Run again</li>'], [3, '<pre data-expect="st-run">43</pre>'], [4, 'a'.repeat(64)]]) {
+    const changed = [...args]; changed[index] = value;
+    assert.notEqual(teachState.stepRevision(...changed), first);
+  }
+});
+test('format 2 full coverage alone can prove a quiz success line', t => {
+  const dir = stateWorkspace(t);
+  writeFileSync(join(dir, 'MISSION.md'), '## Success looks like\n- Recall\n\n## Proof\n- 1: explain\n');
+  writeFileSync(join(dir, 'PATH.md'), '1. Recall | lesson: 0001-one | serves: 1\n');
+  const add = answers => writeAttempt(dir, { lesson: '0001-one', answers, now: NOW }, schema);
+  add({ 'q-recall': { state: 'answered', answer: 0 } });
+  assert.equal(progress(dir, { now: NOW }).success[0].proved, false);
+  add({ 'q-open': { state: 'answered', answer: 1 }, 'q-recall': { state: 'answered', answer: 0 }, 'q-final': { state: 'answered', answer: 1 } });
+  assert.equal(progress(dir, { now: NOW }).success[0].proved, true);
+});
+test('lesson state retry creates a new attempt without editing an earlier attempt', t => {
+  const dir = stateWorkspace(t); let state = teachState.readLessonState(dir, '0001-one');
+  state = teachState.writeLessonState(dir, operation(state, 'questions', 'q-open', { state: 'answered', answer: 0 }));
+  const attempt = writeAttempt(dir, { lesson: '0001-one', answers: state.questions, now: NOW }, schema);
+  const before = readFileSync(attempt.path);
+  state = teachState.writeLessonState(dir, operation(state, 'clear-question', 'q-open', {}));
+  assert.deepEqual(state.questions, {});
+  const retry = writeAttempt(dir, { lesson: '0001-one', answers: state.questions, now: NOW }, schema);
+  assert.notEqual(retry.id, attempt.id); assert.equal(retry.total, 0);
+  assert.deepEqual(readFileSync(attempt.path), before);
+});
+test('step revision retains exact authored closing tag bytes', t => {
+  const dir = stateWorkspace(t), file = join(dir, 'lessons', '0001-one.html');
+  const before = teachState.readLessonState(dir, '0001-one').stepRevisions['st-run'];
+  writeFileSync(file, readFileSync(file, 'utf8').replace('</li>', '</LI >'));
+  assert.notEqual(teachState.readLessonState(dir, '0001-one').stepRevisions['st-run'], before);
+});
+test('format 2 skipped attempt entries retain their roles without an answer slot', t => {
+  const dir = stateWorkspace(t);
+  const attempt = writeAttempt(dir, { lesson: '0001-one', answers: { 'q-open': { state: 'skipped' }, 'q-final': { state: 'skipped' } }, now: NOW }, schema);
+  const data = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data;
+  assert.deepEqual(data.skipped_roles, ['opening', 'final']); assert.deepEqual(data.answers, []); assert.deepEqual(data.wrong, []);
+});
+test('format 1 results imported against a format 2 replacement are reported changed without writing', t => {
+  const dir = stateWorkspace(t);
+  const payload = JSON.stringify({ format: 'research-vault-attempts', version: 1, workspace: teachState.workspaceKey(dir), attempts: [{ lesson: '0001-one', answers: [0, 0, 1], at: NOW.toISOString(), total: 3, wrong: [] }] });
+  const before = readdirSync(dir).sort();
+  const result = teachState.importAttempts(dir, payload, { schema, now: NOW });
+  assert.equal(result.code, 1); assert.match(result.lines[0], /^changed 0001-one:/);
+  assert.deepEqual(readdirSync(dir).sort(), before); assert.equal(existsSync(join(dir, 'attempts')), false);
+});
+test('format 2 progress labels an opening-only attempt as having no graded answers', t => {
+  const dir = stateWorkspace(t);
+  writeAttempt(dir, { lesson: '0001-one', answers: { 'q-open': { state: 'answered', answer: 0 }, 'q-final': { state: 'skipped' } }, now: NOW }, schema);
+  assert.equal(progress(dir, { now: NOW }).lessons[0].latest.summary, 'No graded answers.');
+});
+test('successProof does not call an opening-only format 2 lesson provable', t => {
+  const dir = stateWorkspace(t); stateLesson(dir, [stateItems[0]]);
+  writeFileSync(join(dir, 'MISSION.md'), '## Success looks like\n- Recall\n\n## Proof\n- 1: explain\n');
+  writeFileSync(join(dir, 'PATH.md'), '1. Recall | lesson: 0001-one | serves: 1\n');
+  assert.equal(teachState.successProof(dir, [])[0].provable, false);
+});
+
+test('absent linked check definitions use a null digest until their appearance clears completion', t => {
+  for (const missing of ['file', 'id']) {
+    const dir = stateWorkspace(t), page = join(dir, 'lessons', '0001-one.html');
+    writeFileSync(page, readFileSync(page, 'utf8').replace('data-step id=', 'data-step data-check="result" id='));
+    const evidence = join(dir, 'evidence', '0001');
+    mkdirSync(evidence, { recursive: true });
+    if (missing === 'id') writeFileSync(join(evidence, 'requirements.json'), '{"requirements":[]}');
+    let state = teachState.readLessonState(dir, '0001-one');
+    const revision = state.stepRevisions['st-run'];
+    const tuple = ['step-v2', 'st-run', 'run-v1', '<li data-step data-check="result" id="st-run">Run<input type="checkbox" data-completed></li>', '', null];
+    assert.equal(revision, createHash('sha256').update(JSON.stringify(tuple)).digest('hex'));
+    state = teachState.writeLessonState(dir, operation(state, 'questions', 'q-open', { state: 'answered', answer: 0 }));
+    state = teachState.writeLessonState(dir, operation(state, 'steps', 'st-run', { completed: true, by: 'learner' }));
+    assert.deepEqual(teachState.readLessonState(dir, '0001-one'), state);
+    writeFileSync(join(evidence, 'requirements.json'), '{"requirements":[{"id":"result"}]}');
+    writeFileSync(join(evidence, 'check.sh'), '#!/bin/sh\nexit 0\n');
+    const changed = teachState.readLessonState(dir, '0001-one');
+    assert.notEqual(changed.stepRevisions['st-run'], revision);
+    assert.deepEqual(changed.steps, {});
+    assert.deepEqual(changed.questions, state.questions);
+  }
 });

@@ -14,7 +14,7 @@ import { readBrand, withBrand } from './brand.ts';
 import { shellTerminal } from './terminal.ts';
 import { escapeHtml } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
-import { ATTEMPT_BODY_MAX, lessonFile, writeAttempt, keysAre, progress } from './teach.ts';
+import { ATTEMPT_BODY_MAX, lessonFile, writeAttempt, readLessonState, writeLessonState, keysAre, progress } from './teach.ts';
 import type { TeachSchema } from './teach.ts';
 import { progressHtml, lessonIndex, withDividers, dividerHtml, indexHtml } from './teach-pages.ts';
 import { lessonPosition } from './teach-export.ts';
@@ -87,7 +87,7 @@ function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: st
   readBody(req, res, ATTEMPT_BODY_MAX, (text) => {
     let body;
     try { body = parseJson(text); } catch { return send(req, res, HTTP.badRequest, 'malformed JSON\n'); }
-    if (!isRecord(body) || typeof body.lesson !== 'string' || !Array.isArray(body.answers)) {
+    if (!isRecord(body) || typeof body.lesson !== 'string' || (!Array.isArray(body.answers) && !isRecord(body.answers))) {
       return send(req, res, HTTP.badRequest, 'body must be {"lesson": "<id>", "answers": [integers]}\n');
     }
     try {
@@ -102,9 +102,43 @@ function postAttempt(req: IncomingMessage, res: ServerResponse, workspaceDir: st
       // A malformed quiz or a failed write is the server's problem; nothing was written on a 400.
       const code = errorCode(caught);
       const clientError = code === 'INVALID_LESSON_ID' || code === 'LESSON_NOT_FOUND' || code === 'INVALID_ANSWERS';
-      const message = isRecord(caught) ? caught.message : undefined;
+      // A system error's text holds an absolute path: only the plugin's own messages go to the page.
+      const systemError = isRecord(caught) && typeof caught.syscall === 'string';
+      const message = isRecord(caught) && !systemError ? caught.message : 'attempts/: cannot read lesson or write attempt';
       send(req, res, clientError ? HTTP.badRequest : HTTP.internalServerError, `${message}\n`);
     }
+  });
+}
+
+// State mutations are synchronous under the shared writer lock: no request can interleave
+// its revision check and replacement with another request in this process.
+function lessonStateRequest(req: IncomingMessage, res: ServerResponse, ws: string, root: string | null, origin: string, query: string) {
+  res.setHeader('Cache-Control', 'no-store');
+  const reply = (operation: () => unknown) => {
+    try {
+      if (!root || realWorkspaceLocation(ws) !== root) throw new Error('workspace location changed');
+      send(req, res, HTTP.ok, JSON.stringify(operation()), 'application/json');
+    } catch (caught) {
+      const code = errorCode(caught);
+      if (code === 'STATE_CONFLICT' && isRecord(caught)) return send(req, res, HTTP.conflict, JSON.stringify(caught.state), 'application/json');
+      const clientError = code === 'INVALID_STATE' || code === 'INVALID_LESSON_ID' || code === 'LESSON_NOT_FOUND';
+      send(req, res, clientError ? HTTP.badRequest : HTTP.internalServerError, clientError ? 'invalid lesson state request\n' : '.teach-state/: cannot read or write lesson state\n');
+    }
+  };
+  if (req.method === 'GET') {
+    const lessons = new URLSearchParams(query).getAll('lesson');
+    if (lessons.length !== 1 || lessons[0] === undefined) return send(req, res, HTTP.badRequest, 'one lesson is required\n');
+    const lesson = lessons[0];
+    return reply(() => readLessonState(ws, lesson));
+  }
+  if (req.method !== 'POST') return send(req, res, HTTP.methodNotAllowed, 'method not allowed\n');
+  const length = req.headers['content-length'];
+  if (req.headers.origin !== origin || !/^application\/json(;\s*charset=utf-8)?$/i.test(String(req.headers['content-type'] ?? '')) ||
+      (length !== undefined && !(Number(length) <= ATTEMPT_BODY_MAX))) return send(req, res, HTTP.forbidden, 'forbidden\n', undefined, true);
+  readBody(req, res, ATTEMPT_BODY_MAX, text => {
+    let body;
+    try { body = parseJson(text); } catch { return send(req, res, HTTP.badRequest, 'malformed JSON\n'); }
+    reply(() => writeLessonState(ws, body));
   });
 }
 
@@ -309,6 +343,7 @@ export function createServer(workspaceDir: string, { schema, now = () => new Dat
     const queryStart = url.indexOf('?');
     const path = queryStart === -1 ? url : url.slice(0, queryStart);
     const query = queryStart === -1 ? '' : url.slice(queryStart + 1);
+    if (path === '/lesson-state') return lessonStateRequest(req, res, ws, workspaceRoot, `http://${base}`, query);
     if (req.method === 'POST') {
       if (path === '/attempt') return postAttempt(req, res, ws, workspaceRoot, `http://${base}`, schema, clock);
       const name = /^\/lab\/([a-z]+)$/.exec(path)?.[1];

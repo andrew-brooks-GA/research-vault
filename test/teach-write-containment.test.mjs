@@ -1013,3 +1013,74 @@ test('POST /attempt refuses a server whose original workspace location was unava
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+import * as lessonState from '../bin/lib/teach.ts';
+function resumeFixture(t) {
+  const result = fixture(t);
+  writeFileSync(join(result.ws, 'lessons', LESSON + '.html'), '<body data-lesson-format="2"><section data-segment id="s-one"><div data-block="quiz"><script type="application/json" data-quiz>{"items":[{"id":"q-one","role":"final","q":"One?","options":["a","b","c"],"correct":0,"why":["yes","no","no"]}]}</script></div></section></body>');
+  return result;
+}
+function resumeTree(dir) {
+  return readdirSync(dir).sort().flatMap(name => {
+    const path = join(dir, name), stat = lstatSync(path);
+    return stat.isSymbolicLink() ? [[name, 'link', readlinkSync(path)]] : stat.isDirectory() ? [[name, 'directory'], ...resumeTree(path).map(row => [`${name}/${row[0]}`, ...row.slice(1)])] : [[name, readFileSync(path).toString('hex')]];
+  });
+}
+for (const target of ['.teach-state', '.teach-state/lessons', '.teach-state/course.json', `.teach-state/lessons/${LESSON}.json`]) {
+  test(`lesson state refuses linked ${target} without changing workspace or outside bytes`, (t) => {
+    const { ws, outside, marker } = resumeFixture(t);
+    assert.equal(typeof lessonState.readLessonState, 'function');
+    const directory = !target.endsWith('.json');
+    mkdirSync(join(ws, '.teach-state', 'lessons'), { recursive: true });
+    if (directory) rmSync(join(ws, target), { recursive: true });
+    if (!link(t, directory ? outside : marker, join(ws, target), directory ? 'dir' : 'file')) return;
+    const before = resumeTree(ws), outsideBefore = resumeTree(outside);
+    assert.throws(() => lessonState.readLessonState(ws, LESSON));
+    assert.deepEqual(resumeTree(ws), before); assert.deepEqual(resumeTree(outside), outsideBefore);
+  });
+}
+test('lesson state rejects stale revisions and unknown ids without changing stored names or bytes', (t) => {
+  const { ws } = resumeFixture(t);
+  assert.equal(typeof lessonState.readLessonState, 'function');
+  const state = lessonState.readLessonState(ws, LESSON);
+  const request = { lesson: LESSON, revision: state.revision, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'answered', answer: 0 } } };
+  const current = lessonState.writeLessonState(ws, request);
+  const before = resumeTree(ws);
+  assert.throws(() => lessonState.writeLessonState(ws, request), error => error.code === 'STATE_CONFLICT' && error.state.revision === current.revision);
+  assert.deepEqual(resumeTree(ws), before);
+  assert.throws(() => lessonState.writeLessonState(ws, { ...request, revision: current.revision, operation: { ...request.operation, id: 'q-missing' } }));
+  assert.deepEqual(resumeTree(ws), before);
+});
+test('lesson state preserves unreadable stored JSON on read and write failure', (t) => {
+  const { ws } = resumeFixture(t);
+  assert.equal(typeof lessonState.readLessonState, 'function');
+  const state = lessonState.readLessonState(ws, LESSON);
+  writeFileSync(join(ws, '.teach-state', 'lessons', LESSON + '.json'), '{broken');
+  const before = resumeTree(ws);
+  assert.throws(() => lessonState.readLessonState(ws, LESSON));
+  assert.throws(() => lessonState.writeLessonState(ws, { lesson: LESSON, revision: state.revision, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'skipped' } } }));
+  assert.deepEqual(resumeTree(ws), before);
+});
+test('lesson state refuses JSON null as corrupt state without replacing it', t => {
+  const { ws } = resumeFixture(t); lessonState.readLessonState(ws, LESSON);
+  writeFileSync(join(ws, '.teach-state', 'lessons', LESSON + '.json'), 'null');
+  const before = resumeTree(ws);
+  assert.throws(() => lessonState.readLessonState(ws, LESSON));
+  assert.deepEqual(resumeTree(ws), before);
+});
+test('lesson state atomic write failure keeps destination and outside bytes', t => {
+  const { ws, outside, marker } = resumeFixture(t); const state = lessonState.readLessonState(ws, LESSON);
+  const first = lessonState.writeLessonState(ws, { lesson: LESSON, revision: 0, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'skipped' } } });
+  const realOpen = fs.openSync; let made;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (String(file).includes('/.teach-state/lessons/.rv-atomic-')) { symlinkSync(marker, file); made = file; }
+    return realOpen(file, ...args);
+  }); syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const before = resumeTree(ws), outsideBefore = resumeTree(outside);
+  assert.throws(() => lessonState.writeLessonState(ws, { lesson: LESSON, revision: first.revision, contentRevision: first.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'answered', answer: 0 } } }));
+  assert.ok(made); assert.equal(lstatSync(made).isSymbolicLink(), true);
+  // The injected entry is not owned by the writer. It remains; every prior byte is intact.
+  assert.deepEqual(resumeTree(ws).filter(row => row[0] !== made.slice(ws.length + 1)), before);
+  assert.deepEqual(resumeTree(outside), outsideBefore);
+});

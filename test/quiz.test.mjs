@@ -795,3 +795,92 @@ test('served mode: a finished quiz leaves nothing in sessionStorage, so a reload
   assert.deepEqual(again.flatMap((part) => part.options.map((b) => b.textContent)), ['a', 'b', 'c', 'a', 'b', 'c']);
   assert.equal(posts.length, 1);
 });
+
+import * as stateWidget from '../skills/research-teach/assets/teach-2/quiz.js';
+const resumeValue = () => ({ version: 2, course: 'course', lesson: '0001-one', revision: 0, contentRevision: 'content', position: { segment: 's-two' }, questions: { 'q-one': { revision: 'question', state: 'answered', answer: 1 } }, steps: { 'st-one': { revision: 'step', completed: true, by: 'learner' } }, questionRevisions: { 'q-one': 'question', 'q-two': 'question2' }, stepRevisions: { 'st-one': 'step' }, changedQuestions: [] });
+test('format 2 workspace state loads before enabling operations and immediately queues each save', async () => {
+  assert.equal(typeof stateWidget.workspaceLessonState, 'function');
+  const requests = []; let resolveLoad;
+  const state = stateWidget.workspaceLessonState('0001-one', async (url, options) => {
+    requests.push([url, options && JSON.parse(options.body)]);
+    if (!options) return new Promise(resolve => { resolveLoad = resolve; });
+    return { ok: true, status: 200, json: async () => ({ ...resumeValue(), revision: requests.length - 1 }) };
+  });
+  assert.equal(state.loaded, false);
+  state.change('questions', 'q-two', { state: 'skipped' });
+  assert.equal(requests.length, 1);
+  resolveLoad({ ok: true, json: async () => resumeValue() }); await state.ready;
+  assert.equal(state.loaded, true); assert.equal(state.value.questions['q-one'].answer, 1);
+  assert.equal(state.value.steps['st-one'].completed, true); assert.equal(state.value.position.segment, 's-two');
+  state.change('questions', 'q-two', { state: 'skipped' });
+  state.change('steps', 'st-one', { completed: false, by: 'learner' });
+  await state.settled();
+  assert.deepEqual(requests.slice(1).map(([, body]) => [body.revision, body.operation.kind]), [[0, 'questions'], [1, 'steps']]);
+  assert.equal(state.value.questions['q-two'].state, 'skipped');
+});
+test('format 2 workspace save failure retains downloadable in-memory answers and says Not saved', async () => {
+  assert.equal(typeof stateWidget.workspaceLessonState, 'function');
+  const state = stateWidget.workspaceLessonState('0001-one', async (url, options) => options ? { ok: false, status: 500 } : { ok: true, json: async () => resumeValue() });
+  await state.ready; state.change('questions', 'q-two', { state: 'answered', answer: 2 }); await state.settled();
+  assert.equal(state.status, 'Not saved');
+  const copy = JSON.parse(state.download());
+  assert.equal(copy.questions['q-two'].answer, 2); assert.equal(copy.questions['q-one'].answer, 1);
+});
+test('format 2 conflict reloads current state and discards queued stale operations before another save', async () => {
+  assert.equal(typeof stateWidget.workspaceLessonState, 'function');
+  const requests = []; let loads = 0;
+  const current = { ...resumeValue(), revision: 8, questions: { 'q-two': { revision: 'question2', state: 'answered', answer: 0 } } };
+  const state = stateWidget.workspaceLessonState('0001-one', async (url, options) => {
+    if (!options) { loads++; return { ok: true, json: async () => loads === 1 ? resumeValue() : current }; }
+    requests.push(JSON.parse(options.body));
+    return requests.length === 1 ? { ok: false, status: 409, json: async () => current } : { ok: true, json: async () => ({ ...current, revision: 9 }) };
+  });
+  await state.ready;
+  state.change('questions', 'q-two', { state: 'skipped' }); state.change('steps', 'st-one', { completed: false, by: 'learner' });
+  await state.settled();
+  assert.equal(loads, 2); assert.equal(requests.length, 1); assert.deepEqual(state.value.questions, current.questions);
+  state.change('steps', 'st-one', { completed: false, by: 'learner' }); await state.settled();
+  assert.equal(requests[1].revision, 8);
+});
+function stableQuizPage(t) {
+  const doc = fakeDocument();
+  const create = doc.createElement;
+  doc.createElement = tag => { const node = create(tag); node.dataset = {}; return node; };
+  doc.querySelectorAll = () => [];
+  globalThis.document = doc; globalThis.location = { pathname: '/lessons/0001-one.html', origin: 'http://127.0.0.1:12345' };
+  t.after(() => { delete globalThis.document; delete globalThis.location; });
+  const container = doc.createElement('div');
+  const items = ['opening', 'retrieval', 'final'].map(role => ({ id: `q-${role}`, role, q: role, options: ['a', 'b', 'c'], why: ['yes', 'no', 'no'], correct: 0 }));
+  const posts = [];
+  const state = stateWidget.createLessonState({ questions: {}, steps: {}, position: {}, changedQuestions: ['q-final'] });
+  stateWidget.renderQuiz([{ container, items }], { state, rand: () => 0.999, submit: async payload => { posts.push(payload); return { id: 'attempt' }; } });
+  const control = name => container.children.find(node => node.className === name);
+  const question = id => container.children[0].children.find(node => node.id === `q-${id}`);
+  return { container, state, posts, control, question };
+}
+test('format 2 finalization submits a partial stable-id attempt and retry clears active answers only', async t => {
+  const page = stableQuizPage(t);
+  await page.question('opening').children[1].listeners.click();
+  await page.question('retrieval').children[2].listeners.click();
+  const finish = page.control('quiz-finish'); assert.ok(finish);
+  await finish.listeners.click();
+  assert.deepEqual(page.posts, [{ lesson: '0001-one', answers: { 'q-opening': { state: 'answered', answer: 0 }, 'q-retrieval': { state: 'answered', answer: 1 } } }]);
+  const retry = page.control('quiz-retry'); assert.ok(retry); await retry.listeners.click();
+  assert.deepEqual(page.state.value.questions, {});
+  await page.question('retrieval').children[1].listeners.click(); await finish.listeners.click();
+  assert.equal(page.posts[0].answers['q-retrieval'].answer, 1);
+  assert.equal(page.posts[1].answers['q-retrieval'].answer, 0);
+});
+test('format 2 changed question notice is visible until the learner answers it', async t => {
+  const page = stableQuizPage(t), box = page.question('final');
+  assert.equal(box.children.at(-1).textContent, 'This question changed. Answer it again.');
+  await box.children[1].listeners.click(); assert.equal(box.children.at(-1).textContent, 'yes');
+});
+test('format 2 content conflict keeps controls disabled until the changed page is reloaded', async () => {
+  let loads = 0;
+  const state = stateWidget.workspaceLessonState('0001-one', async (url, options) => options
+    ? { ok: false, status: 409 }
+    : { ok: true, json: async () => ({ ...resumeValue(), contentRevision: ++loads === 1 ? 'content' : 'changed-content' }) });
+  await state.ready; state.change('questions', 'q-two', { state: 'skipped' }); await state.settled();
+  assert.equal(state.loaded, false); assert.equal(state.status, 'Lesson changed. Reload this page.');
+});

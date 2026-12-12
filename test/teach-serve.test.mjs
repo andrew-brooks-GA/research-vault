@@ -994,3 +994,113 @@ test('S-18: GET /progress puts no markup from an attempt file\'s wrong list on t
     server.close();
   }
 });
+
+import { PassThrough } from 'node:stream';
+function statePage(ws) {
+  mkdirSync(join(ws, 'lessons'), { recursive: true });
+  writeFileSync(join(ws, 'lessons', '0001-state.html'), '<body data-lesson-format="2"><section data-segment id="s-one"><div data-block="quiz"><script type="application/json" data-quiz>{"items":[{"id":"q-one","role":"final","q":"One?","options":["a","b","c"],"correct":0,"why":["yes","no","no"]}]}</script></div></section></body>');
+}
+// Dispatch through the real HTTP callback without binding a port; transport is covered below.
+function stateDispatch(ws) {
+  const { server } = createServer(ws, { schema: SCHEMA });
+  server.address = () => ({ port: 12345 });
+  return (method, path, payload, headers = {}) => new Promise(resolve => {
+    const incoming = new PassThrough(); incoming.method = method; incoming.url = path;
+    incoming.headers = { host: '127.0.0.1:12345', origin: 'http://127.0.0.1:12345', 'content-type': 'application/json', ...headers };
+    const response = { on() {}, headers: {}, setHeader(name, value) { this.headers[name] = value; }, writeHead(status, headers) { this.status = status; this.headers = { ...this.headers, ...headers }; }, end(body) { resolve({ status: this.status, headers: this.headers, text: String(body ?? '') }); } };
+    server.emit('request', incoming, response); incoming.end(payload === undefined ? '' : JSON.stringify(payload));
+  });
+}
+function stateServerWorkspace(t) {
+  const ws = mkdtempSync(join(tmpdir(), 'rv-state-server-')); t.after(() => rmSync(ws, { recursive: true, force: true })); statePage(ws); return ws;
+}
+test('lesson-state routes serialize concurrent operations and return current state on conflict', { timeout: 5000 }, async t => {
+  const ws = stateServerWorkspace(t), dispatch = stateDispatch(ws);
+  const loaded = await dispatch('GET', '/lesson-state?lesson=0001-state');
+  assert.equal(loaded.status, 200); const state = JSON.parse(loaded.text);
+  const body = { lesson: '0001-state', revision: state.revision, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'answered', answer: 0 } } };
+  const replies = await Promise.all([dispatch('POST', '/lesson-state', body), dispatch('POST', '/lesson-state', body)]);
+  assert.deepEqual(replies.map(reply => reply.status), [200, 409]);
+  assert.deepEqual(JSON.parse(replies[1].text), JSON.parse(replies[0].text));
+});
+function stateServerBytes(ws) {
+  return readdirSync(ws, { recursive: true }).sort().map(name => {
+    try { return [name, readFileSync(join(ws, name)).toString('hex')]; } catch (error) { if (error.code === 'EISDIR') return [name, 'directory']; throw error; }
+  });
+}
+async function savedServerState(t) {
+  const ws = stateServerWorkspace(t), dispatch = stateDispatch(ws);
+  const loaded = await dispatch('GET', '/lesson-state?lesson=0001-state'); assert.equal(loaded.status, 200);
+  const state = JSON.parse(loaded.text);
+  const body = { lesson: '0001-state', revision: state.revision, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'skipped' } } };
+  assert.equal((await dispatch('POST', '/lesson-state', body)).status, 200);
+  return { ws, dispatch, body: { ...body, revision: 1 } };
+}
+test('lesson-state rejects a foreign origin without changing workspace bytes', { timeout: 5000 }, async t => {
+  const { ws, dispatch, body } = await savedServerState(t), before = stateServerBytes(ws);
+  assert.equal((await dispatch('POST', '/lesson-state', body, { origin: 'http://elsewhere' })).status, 403);
+  assert.deepEqual(stateServerBytes(ws), before);
+});
+test('lesson-state rejects an unknown question id without changing workspace bytes', { timeout: 5000 }, async t => {
+  const { ws, dispatch, body } = await savedServerState(t), before = stateServerBytes(ws);
+  assert.equal((await dispatch('POST', '/lesson-state', { ...body, operation: { ...body.operation, id: 'missing' } })).status, 400);
+  assert.deepEqual(stateServerBytes(ws), before);
+});
+test('lesson-state returns 500 for unreadable JSON and preserves stored bytes', { timeout: 5000 }, async t => {
+  const { ws, dispatch, body } = await savedServerState(t);
+  writeFileSync(join(ws, '.teach-state', 'lessons', '0001-state.json'), '{bad');
+  const before = stateServerBytes(ws);
+  assert.equal((await dispatch('GET', '/lesson-state?lesson=0001-state')).status, 500);
+  assert.equal((await dispatch('POST', '/lesson-state', body)).status, 500);
+  assert.deepEqual(stateServerBytes(ws), before);
+});
+test('lesson-state reload on a restarted server at another port restores answers', { timeout: 5000 }, async t => {
+  const ws = stateServerWorkspace(t);
+  const first = await start(ws); t.after(() => first.server.close());
+  const loaded = await req(first.port, { path: '/lesson-state?lesson=0001-state' }); assert.equal(loaded.status, 200);
+  const state = JSON.parse(loaded.text);
+  const body = { lesson: '0001-state', revision: state.revision, contentRevision: state.contentRevision, operation: { kind: 'questions', id: 'q-one', entry: { state: 'answered', answer: 0 } } };
+  const saved = await req(first.port, { method: 'POST', path: '/lesson-state', headers: { Origin: `http://127.0.0.1:${first.port}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); assert.equal(saved.status, 200);
+  // Start the replacement before closing the first to guarantee a distinct address.
+  const second = await start(ws); t.after(() => second.server.close()); first.server.close();
+  assert.notEqual(first.port, second.port);
+  const resumed = await req(second.port, { path: '/lesson-state?lesson=0001-state' });
+  assert.deepEqual(JSON.parse(resumed.text), JSON.parse(saved.text));
+});
+
+test('lesson-state reads forbid caching so a reload obtains current workspace state', { timeout: 5000 }, async t => {
+  const dispatch = stateDispatch(stateServerWorkspace(t));
+  const reply = await dispatch('GET', '/lesson-state?lesson=0001-state');
+  assert.equal(reply.status, 200); assert.equal(reply.headers['Cache-Control'], 'no-store');
+});
+
+test('lesson-state failures screen system errors and malformed linked definitions without changing bytes', { timeout: 5000 }, async t => {
+  const { ws, dispatch, body } = await savedServerState(t);
+  const page = join(ws, 'lessons', '0001-state.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('<div data-block', '<li data-step id="st-run" data-check="result">Run</li><div data-block'));
+  const evidence = join(ws, 'evidence', '0001'); mkdirSync(evidence, { recursive: true });
+  for (const definition of ['{"requirements":[{"id":"result"}]}', '{bad']) {
+    writeFileSync(join(evidence, 'requirements.json'), definition);
+    const before = stateServerBytes(ws);
+    for (const method of ['GET', 'POST']) {
+      const reply = await dispatch(method, method === 'GET' ? '/lesson-state?lesson=0001-state' : '/lesson-state', method === 'POST' ? body : undefined);
+      assert.equal(reply.status, 500);
+      assert.equal(reply.text.includes(ws), false);
+      assert.doesNotMatch(reply.text, /ENOENT|no such file|SyntaxError|JSON at position/);
+      assert.equal(reply.text, '.teach-state/: cannot read or write lesson state\n');
+    }
+    assert.deepEqual(stateServerBytes(ws), before);
+  }
+});
+
+test('attempt failures screen lesson read errors without writing', { timeout: 5000 }, async t => {
+  const ws = stateServerWorkspace(t), dispatch = stateDispatch(ws);
+  const page = join(ws, 'lessons', '0001-state.html');
+  rmSync(page); mkdirSync(page);
+  const before = stateServerBytes(ws);
+  const reply = await dispatch('POST', '/attempt', { lesson: '0001-state', answers: {} });
+  assert.equal(reply.status, 500);
+  assert.equal(reply.text.includes(ws), false);
+  assert.equal(reply.text, 'attempts/: cannot read lesson or write attempt\n');
+  assert.deepEqual(stateServerBytes(ws), before);
+});

@@ -51,13 +51,19 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/teach-server.ts', 'SECURITY.md', 'lesson-state route allowlist, request checks and atomic workspace state persistence', '/lesson-state'],
+  ['bin/lib/teach-server.ts', 'skills/research-teach/assets/teach-2/quiz.js', 'lesson-state GET/POST operations, revision conflicts and Not saved response handling', '/lesson-state'],
+  ['bin/lib/teach.ts', 'schema/teach.schema.json', 'format 2 attempt parallel ID/revision/answer/role arrays, skips, coverage and retrieved records'],
+  ['bin/lib/teach.ts', 'skills/research-teach/LESSON-FORMAT.md', 'question-v2 and step-v2 hash tuples, workspace state fields and immutable attempt fields'],
+  ['bin/lib/teach.ts', 'skills/research-teach/SKILL.md', '.teach-state workspace location and ignore instructions'],
+  ['bin/lib/teach-server.ts', 'docs/REFERENCE.md', 'lesson-state routes, operations, conflict and storage error responses'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/lesson.css', 'bundle identity property, segment status, question and print-view selectors', '--teach-asset-bundle'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'bin/lib/lesson-format.ts', 'format 2 question IDs and roles, segment and completed-step markup, authored page order'],
-  ['skills/research-teach/assets/teach-2/quiz.js', 'bin/lib/teach.ts', 'temporary complete positional attempt payload; server grading remains legacy until P1d'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'bin/lib/teach.ts', 'format 2 stable-ID answers, skip states, revision maps and attempt grades'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/terminal/terminal.mjs', 'mismatch capture blocks later-injected Run buttons'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/reading.html', 'question feedback, skips, completion, print and mismatch message'],
-  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 in-memory page behavior and P1d state seam'],
-  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/SKILL.md', 'temporary positional submission and in-memory state limitations'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/LESSON-FORMAT.md', 'format 2 persisted state, revisions, retry and recovery download'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/SKILL.md', 'format 2 workspace persistence and immutable attempts'],
   ['bin/lib/teach-assets.ts', 'scripts/teach-bundle.mjs', 'teach-2 bundle identity, format and manifest members'],
   ['bin/lib/teach-assets.ts', 'skills/research-teach/assets/teach-2/bundle.json', 'shipped format 2 identity and file hashes'],
   ['scripts/teach-bundle.mjs', 'skills/research-teach/assets/teach-2/bundle.json', 'generated SHA-256 bundle manifest'],

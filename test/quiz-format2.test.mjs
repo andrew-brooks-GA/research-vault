@@ -145,7 +145,7 @@ test('format 2 skip holds no answer or correctness and preserves other answers w
   assert.deepEqual(page.posts, []);
 });
 
-test('format 2 sends one complete attempt in authored page order without showing the legacy server grade', async (t) => {
+test('format 2 finalization sends stable ids with authored option indexes without showing a legacy server grade', async (t) => {
   const page = lessonDocument(t);
   // With rand zero, the displayed order is authored options one, two, zero.
   globalThis.fetch = async (url, options) => {
@@ -157,7 +157,8 @@ test('format 2 sends one complete attempt in authored page order without showing
   widget.renderQuiz(page.parts, { rand: () => 0 });
   await page.choose('final'); await page.choose('opening'); await page.choose('retrieval');
   await page.choose('final');
-  assert.deepEqual(page.posts, [{ lesson: '0001-factor', answers: [1, 1, 1] }]);
+  await page.doc.querySelector('.quiz-finish').fire('click');
+  assert.deepEqual(page.posts, [{ lesson: '0001-factor', answers: { 'q-final': { state: 'answered', answer: 1 }, 'q-opening': { state: 'answered', answer: 1 }, 'q-retrieval': { state: 'answered', answer: 1 } } }]);
   assert.equal(page.doc.querySelector('.quiz-save').textContent, 'Attempt recorded.');
   assert.doesNotMatch(page.doc.querySelector('.quiz-result').textContent, /0\/3/);
 });
@@ -232,11 +233,13 @@ test('format 2 mismatched body or CSS leaves text visible and blocks answers, co
   }
 });
 
-test('format 2 matching initialization renders all scripts in place and enables completed controls', (t) => {
+test('format 2 matching initialization renders all scripts in place and enables completed controls after loading', async (t) => {
   const page = lessonDocument(t);
   assert.equal(typeof widget.initializeLesson, 'function', 'format 2 initialization exists');
   globalThis.fetch = async () => ({ ok: false });
-  widget.initializeLesson();
+  const state = widget.initializeLesson();
+  assert.equal(page.mark.disabled, true);
+  await state.ready;
   assert.deepEqual(page.doc.querySelectorAll('.quiz-item').map((node) => node.id), ['q-opening', 'q-retrieval', 'q-final']);
   assert.equal(page.mark.disabled, false);
   assert.equal(page.doc.querySelector('.asset-mismatch'), null);
@@ -255,11 +258,11 @@ test('format 2 printable questions keep unmarked options while the answer append
   assert.ok(page.doc.querySelector('[data-block="followup"]'));
 });
 
-test('format 2 print opens only other disclosures and restores their previous state', (t) => {
+test('format 2 print opens only other disclosures and restores their previous state', async (t) => {
   const page = lessonDocument(t);
   assert.equal(typeof widget.initializeLesson, 'function', 'print preparation is installed');
   globalThis.fetch = async () => ({ ok: false });
-  widget.initializeLesson();
+  await widget.initializeLesson().ready;
   assert.equal(page.details.open, false);
   const other = page.add(page.segments[0], 'details'); other.open = false;
   const opened = page.add(page.segments[0], 'details'); opened.open = true;

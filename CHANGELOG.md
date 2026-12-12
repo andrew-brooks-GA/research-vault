@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Allow saved lesson state with absent linked check definitions, invalidate completed marks when definitions appear, and screen state and attempt route failures with workspace-relative diagnostics.
+
+- Save format 2 lesson answers, skips, position and completed marks in workspace state with revision invalidation and conflict handling; record immutable stable-ID attempts whose grades and review evidence exclude openings and skips. Keep format 1 behavior and legacy asset bytes unchanged.
+
 - Teach P1c: format 2 questions give immediate feedback and skips, exclude openings from the page grade, derive segment completion from answers and step marks, move focus without hiding text, block controls on mixed assets, and print questions with an answer appendix containing labelled hints, solutions and model answers by activity, hidden beside activities in print. Other disclosures open for print and restore their prior state; the appendix stays hidden on screen. State stays in memory until P1d; complete attempts still use the current positional endpoint. Legacy assets are unchanged.
 
 - Add the teach-2 asset bundle, `teach assets upgrade <workspace>`, and format 2 bundle version, hash and missing-file lint checks (P1b). Preserve old assets and workspace serving behavior; widget behavior and export changes remain later slices.

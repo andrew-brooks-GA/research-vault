@@ -191,25 +191,72 @@ function el(tag, cls, text) {
   return e;
 }
 
-// P1d seam: load an initial value here, then persist each change here. Renderers subscribe
-// to this state; they never store segment completion or use browser storage as resume state.
+// Renderers share this seam; workspace persistence does not depend on browser storage.
 export function createLessonState(initial = { questions: {}, steps: {}, position: {} }, persist = () => {}) {
   const value = structuredClone(initial);
   const listeners = [];
-  return {
-    value,
+  const state = {
+    value, loaded: true, status: '', conflicts: 0,
+    notify() { for (const listener of listeners) listener(); },
     subscribe(listener) { listeners.push(listener); listener(); },
+    replace(next) { for (const key of Object.keys(value)) delete value[key]; Object.assign(value, structuredClone(next)); state.notify(); },
     change(kind, id, entry) {
-      if (kind === 'position') value.position = entry;
-      else value[kind][id] = entry;
-      for (const listener of listeners) listener();
+      if (!state.loaded) return;
+      const revision = kind === 'questions' ? value.questionRevisions?.[id] : value.stepRevisions?.[id];
+      const saved = revision ? { ...entry, revision } : entry;
+      if (kind === 'clear-question') delete value.questions[id];
+      else if (kind === 'position') value.position = entry;
+      else value[kind][id] = saved;
+      state.notify();
       persist({ kind, id, entry }, value);
     },
+    download() { return JSON.stringify(value, null, 2) + '\n'; },
+    settled: async () => {},
   };
+  return state;
 }
 
-// A complete positional attempt is the only format the current server accepts. P1d replaces
-// this adapter, not the ID-keyed state. Never send a skip as a fabricated answer.
+export function workspaceLessonState(lesson, transport = fetch) {
+  let queue = Promise.resolve(), generation = 0, writable = false, unsaved = false;
+  const endpoint = `/lesson-state?lesson=${encodeURIComponent(lesson)}`;
+  const load = async () => {
+    const response = await transport(endpoint);
+    if (!response.ok) throw new Error('state unavailable');
+    return response.json();
+  };
+  const state = createLessonState(undefined, operation => {
+    const own = generation;
+    queue = queue.then(async () => {
+      if (own !== generation) return;
+      try {
+        if (!writable) throw new Error('state unavailable');
+        const response = await transport('/lesson-state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lesson, contentRevision: state.value.contentRevision, revision: state.value.revision, operation }) });
+        if (response.status === 409) {
+          generation++; state.conflicts++; state.loaded = false; state.notify();
+          const current = await load();
+          if (current.contentRevision !== state.value.contentRevision) {
+            state.status = 'Lesson changed. Reload this page.'; state.notify(); return;
+          }
+          state.replace(current); state.status = 'State changed in another tab. Loaded current state.';
+          state.loaded = true; state.notify(); return;
+        }
+        if (!response.ok) throw new Error('save failed');
+        const current = await response.json();
+        state.value.revision = current.revision;
+        state.status = unsaved ? 'Not saved' : 'Saved';
+      } catch { unsaved = true; state.status = 'Not saved'; }
+      state.notify();
+    });
+  });
+  state.loaded = false;
+  state.settled = () => queue;
+  state.ready = load().then(value => { state.replace(value); writable = true; })
+    .catch(() => { state.status = 'Not saved'; })
+    .finally(() => { state.loaded = true; state.notify(); });
+  return state;
+}
+
 export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, state = createLessonState(), enabled = true } = {}) {
   const items = parts.flatMap((part) => part.items);
   const result = el('p', 'quiz-result');
@@ -238,20 +285,9 @@ export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, st
         button.type = 'button';
         button.disabled = !enabled;
         button.addEventListener('click', async () => {
-          if (!enabled || state.value.questions[item.id]?.state === 'answered') return;
+          if (!enabled || !state.loaded || state.value.questions[item.id]?.state === 'answered') return;
           state.change('questions', item.id, { state: 'answered', answer: item.order[index] });
-          if (submitted || !items.every((entry) => state.value.questions[entry.id]?.state === 'answered')) return;
-          submitted = true;
-          if (exportKey() !== undefined) {
-            saved.textContent = 'Answers are kept on this page only.';
-            return;
-          }
-          const reply = await submit({
-            lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson),
-            answers: items.map((entry) => state.value.questions[entry.id].answer),
-          });
-          // The legacy server grades openings too. Do not present that grade as this page's grade.
-          saved.textContent = reply ? 'Attempt recorded.' : 'Attempt not saved. Answers are kept on this page only.';
+
         });
         box.append(button);
         return button;
@@ -260,21 +296,23 @@ export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, st
       skip.type = 'button';
       skip.disabled = !enabled;
       skip.addEventListener('click', () => {
-        if (!enabled || state.value.questions[item.id]?.state === 'answered') return;
+        if (!enabled || !state.loaded || state.value.questions[item.id]?.state === 'answered') return;
         state.change('questions', item.id, { state: 'skipped' });
       });
       box.append(skip, why);
       state.subscribe(() => {
         const entry = state.value.questions[item.id];
+        skip.disabled = !enabled || !state.loaded;
         const answered = entry?.state === 'answered';
         for (const [index, button] of buttons.entries()) {
+          button.disabled = !enabled || !state.loaded;
           const chosen = answered && entry.answer === item.order[index];
           button.textContent = chosen ? `${answerMark(index, item.correct)}: ${item.options[index]}` : item.options[index];
           button.className = `quiz-option${chosen ? index === item.correct ? ' correct' : ' wrong' : ''}`;
           button.setAttribute('aria-disabled', String(answered));
         }
         skip.setAttribute('aria-disabled', String(!!entry));
-        why.textContent = answered ? item.why[item.order.indexOf(entry.answer)] ?? '' : entry?.state === 'skipped' ? 'Skipped' : '';
+        why.textContent = answered ? item.why[item.order.indexOf(entry.answer)] ?? '' : entry?.state === 'skipped' ? 'Skipped' : state.value.changedQuestions?.includes(item.id) ? 'This question changed. Answer it again.' : '';
       });
       const printed = el('div', 'quiz-print');
       printed.append(el('p', null, authored.q));
@@ -288,7 +326,35 @@ export function renderQuiz(parts, { rand = Math.random, submit = postAttempt, st
     }
     part.container.append(root);
   }
-  parts.at(-1)?.container.append(result, saved);
+  const finish = el('button', 'quiz-finish', 'Finalize attempt');
+  finish.type = 'button';
+  finish.addEventListener('click', async () => {
+    if (!enabled || !state.loaded || submitted) return;
+    submitted = true; finish.disabled = true;
+    const answers = structuredClone(state.value.questions), conflicts = state.conflicts;
+    await state.settled();
+    if (state.conflicts !== conflicts || !state.loaded) { submitted = false; state.notify(); return; }
+    const reply = await submit({ lesson: lessonIdFrom(location.pathname, document.body.dataset.lesson), answers });
+    saved.textContent = reply ? `${state.status === 'Not saved' ? 'Not saved. ' : ''}Attempt recorded.` : 'Not saved';
+    submitted = false; finish.disabled = false;
+    finish.textContent = 'Record another attempt';
+  });
+  const retry = el('button', 'quiz-retry', 'Retry questions');
+  retry.type = 'button';
+  retry.addEventListener('click', () => {
+    if (!enabled || !state.loaded || submitted) return;
+    for (const item of items) if (state.value.questions[item.id]) state.change('clear-question', item.id, {});
+  });
+  const download = el('button', 'quiz-download', 'Download answers');
+  download.type = 'button';
+  download.addEventListener('click', () => {
+    const link = el('a');
+    const url = URL.createObjectURL(new Blob([state.download()], { type: 'application/json' }));
+    link.href = url; link.download = `lesson-state-${document.body.dataset.lesson}.json`;
+    document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+  });
+  state.subscribe(() => { saved.textContent = state.status; finish.disabled = !enabled || !state.loaded || submitted; retry.disabled = finish.disabled; });
+  parts.at(-1)?.container.append(result, saved, finish, retry, download);
   for (const disclosure of document.querySelectorAll('details[data-hint], details[data-solution], details[data-answer]')) {
     const label = disclosure.dataset.hint !== undefined ? 'Hint' : disclosure.dataset.solution !== undefined ? 'Solution' : 'Model answer';
     const activity = disclosure.dataset.hint || disclosure.dataset.for ||
@@ -327,11 +393,11 @@ export function renderSegments(root, state) {
     return status;
   });
   const current = (segment) => {
-    if (segment && state.value.position.segment !== segment.id) state.change('position', null, { segment: segment.id });
+    if (state.loaded && segment && state.value.position.segment !== segment.id) state.change('position', null, { segment: segment.id });
   };
   const move = (event, link) => {
     const segment = segments.find((node) => `#${node.id}` === link.getAttribute('href'));
-    if (!segment) return;
+    if (!segment || !state.loaded) return;
     event.preventDefault();
     current(segment);
     segment.setAttribute('tabindex', '-1');
@@ -362,7 +428,7 @@ export function renderSegments(root, state) {
       statuses[index].textContent = total && completed === total ? 'Completed' : completed ? 'Partly completed' : questions.some((entry) => entry?.state === 'skipped') ? 'Skipped' : 'Not completed';
       for (const step of steps) {
         const mark = step.querySelector('input[data-completed]');
-        if (mark) mark.checked = !!state.value.steps[step.id]?.completed;
+        if (mark) { mark.checked = !!state.value.steps[step.id]?.completed; mark.disabled = !state.loaded; }
       }
     }
   });
@@ -571,7 +637,7 @@ export function initializeLesson() {
   const parts = [...document.querySelectorAll('script[data-quiz]')].map((script) => ({
     container: script.closest('[data-block]'), items: JSON.parse(script.textContent).items,
   }));
-  const state = createLessonState();
+  const state = enabled && served() ? workspaceLessonState(lessonIdFrom(location.pathname, document.body.dataset.lesson)) : createLessonState();
   renderQuiz(mergeQuizzes(parts), { state, enabled });
   let disclosures;
   globalThis.addEventListener('beforeprint', () => {
@@ -587,6 +653,11 @@ export function initializeLesson() {
   });
   if (!enabled) return state;
   renderSegments(document, state);
+  const page = document;
+  state.ready?.then(() => {
+    const segment = [...page.querySelectorAll('[data-segment]')].find(node => node.id === state.value.position.segment);
+    if (segment) segment.scrollIntoView({ block: 'start' });
+  });
   renderNav();
   renderLab(document.querySelector('[data-block="lab"]'));
   renderCopy(document);
