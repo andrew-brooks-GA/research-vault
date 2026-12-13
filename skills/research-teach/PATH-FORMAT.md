@@ -37,14 +37,28 @@ A procedure remains new until an active learning record identifies a passed chec
 
 ## Course research file
 
-After the course research run's review passes, write `RESEARCH.md` at the workspace root. Line one is `Synthesis: <entry id>`. A section `## Inventory` has one line for every item the run's synthesis and notes state, with no filter:
+After the course research run's review passes, or fails with the recovery below, write `RESEARCH.md` at the workspace root. Line one is `Synthesis: <entry id>`. A section `## Inventory` has one line for every item the run's synthesis and notes state, with no filter:
 
 ```
 - I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>
 ```
 
-The second field names the note that states the item; use the synthesis id only when no note states it. Give each item its own I-number. Marks are `line N` for an existing path line that is not a `Review of` line; `out of scope: <an existing Out of scope bullet>`; `held: <term, tool or lesson id>` meaning the learner already has it from the Floor or an earlier lesson; or `setup: <tool>`. `here` is not valid in this file. `setup: <tool>` is valid only here, for a tool that is not the topic (installing, an editor or a shell); the lesson needing it supplies its commands as interview item 5 requires. No Out of scope bullet is added to place an item. Put an item that fits no bullet and no line to the learner in the path read-back.
+The second field names the note that states the item; use the synthesis id only when no note states it. Give each item its own I-number. Marks are `line N` for an existing path line that is not a `Review of` line; `out of scope: <an existing Out of scope bullet>`; `held: <term, tool or lesson id>` meaning the learner already has it from the Floor or an earlier lesson; `setup: <tool>`; or `open: <question entry id or short words>`. `here` is not valid in this file. `setup: <tool>` is valid only here, for a tool that is not the topic (installing, an editor or a shell); the lesson needing it supplies its commands as interview item 5 requires. No Out of scope bullet is added to place an item. Do not add a path line only to hold items that fit no existing line and no Out of scope bullet; put those items to the learner in the path read-back sentence and ask where they belong.
 
 When `PATH.md` is renumbered or a line is added, edit `RESEARCH.md` in the same change. An item is never deleted; only its mark changes. Every `line N` names an existing non-review line; order lessons to respect dependencies stated by the notes. `teach export` does not carry this file.
 
 Lint reports malformed inventory lines and `here` as `LESSON_INVENTORY_LINE`, and missing or review destinations as `COURSE_RESEARCH_NO_LINE`, always errors on `RESEARCH.md`. Owed items use `RESEARCH` as their origin in lint and `teach next`. Carry an item with the same note id and sentence marked `here` in the receiving lesson's plan; I-numbers need not match. An owed course item is an error on a draft and a warning on a published lesson.
+
+For `RESEARCH.md`, take items from a note’s summary line as well as its body; a statement made only in its summary still gets a line.
+
+When a review fails, keep the items of notes with no finding as for a passed run. Nothing stated only by a failed synthesis line is a fact. A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim. A fact stated by a note with no finding gets a normal mark even when a failed sentence states it too; only the part of the failed sentence that no note with no finding states becomes an `open:` line. If a later reviewed statement of the same course research contradicts an item of a note with no finding, give that item an `open:` line, not a factual line. The teaching skill makes at most one follow-up run on the failed subjects, with its own review, and adds the items of its notes with no finding. Represent a subject established by the follow-up with its supported item from a note with no finding and a normal mark. Account for unresolved failed statements as open questions, keeping their source ids and subjects so the course reader can match them to the entries. If the follow-up cannot yield a recorded review, keep the clean notes already obtained and leave unresolved subjects open.
+
+Each question entry filed by the first run or the follow-up gets one `open:` line in `RESEARCH.md`, with the question entry’s id as the mark’s value. Use the question entry’s id in the second field too, kind `caveat`, and its question in the item field.
+
+`open: <question entry id or short words>` is valid only in `RESEARCH.md`, never in a lesson plan. Keep the five fields: for an unresolved failed statement, use the source note or synthesis id in the second field, the original kind, and a question about the unresolved subject in the item field. The mark’s nonempty value names a question entry or briefly names the subject; it need not be an entry id unless the line represents a filed question entry. For example:
+
+```
+- I9 | summary-id | caveat | Does this limit apply to all versions? | open: version limit
+```
+
+An open subject is never owed as a fact: `LESSON_INVENTORY_OWED` does not apply and `teach next` does not list it under owed. Count it apart as “not established” in the path read-back and name the subjects to the learner. The learner declining the initial unprotected run, a host unable to run it, a stop code or no recorded review still means no `RESEARCH.md` and planning as before.

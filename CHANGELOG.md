@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- D15 clarifies course research frontmatter claims, supported parts of failed sentences, filed questions, summary-only items, later contradictions and unplaced items; gives the page-text question the reported single-run reading times. Wording checks added; effects on author and reader behaviour and learning are not tested.
+
+- Course research retains notes without review findings after a failed review, makes one narrow follow-up, and records unresolved subjects with course-only `open:` marks, counted as not established and never owed as lesson facts.
+
 - Stage K: plan new courses from reviewed research with a complete course inventory and a fresh course-file reader. Lint course marks and destinations, track course items in teach next and lesson inventories, add their notes to depth, and hash the optional RESEARCH.md into lint and depth receipts. Preserve P5 depth judgments and no-file compatibility; learning benefits and the end-to-end run are not tested.
 
 - P8b: record lesson-scoped lint and captured lesson/depth verdicts, bind reader freshness to the common repair snapshot, and enforce current gates before format 2 publish/export. Add teach lesson, lesson-record, depth-record and gates; retain format 1 compatibility and record format 2 publication history. Reviews use the applicable fit lines and skip only depth. Narrow --skip-ungated to the compatibility path. Procedure evidence excludes unrelated attempts and learner resume state.

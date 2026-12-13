@@ -1586,3 +1586,11 @@ test('teach depth adds uncited course notes for its line but no synthesis or oth
   assert.match(output, /2026-01-01-old \[note\] notes\/2026-01-01-old.md/);
   assert.doesNotMatch(output, /summary|other/);
 });
+
+test('teach next excludes accepted open course subjects from owed items', async t => {
+  const { readResearch } = await import('../bin/lib/inventory.ts');
+  const ws = depthWorkspace(t);
+  writeFileSync(join(ws, 'RESEARCH.md'), `Synthesis: summary\n## Inventory\n- I1 | ${EDGE_ITEM} | open: zero result\n- I2 | ${EDGE_ITEM} | line 4\n`);
+  assert.equal(readResearch(ws).items.find(item => item.id === 'I1')?.mark, 'open: zero result');
+  assert.deepEqual(linesStarting(await courseCommand(['next', ws]), 'owed:'), ['owed: line 4: RESEARCH I2 fx(0) prints 0.']);
+});

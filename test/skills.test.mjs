@@ -664,17 +664,17 @@ test('source scan: teaching starts course research after preferences and before 
   for (const phrase of ['One research run per course', 'Write `MISSION.md` before the run', 'section 2 of `research-orchestrate`', 'section 1 and its invariant "Check the vault first" are set aside', 'no narrowing questions', 'no stop for fresh vault entries', 'no second source interview', 'four pages a lane', 'official documentation', 'books and long-form writing by practitioners', 'community writeups and critiques', 'issue trackers', 'topic and scoped subjects only', 'no text from the Why or success lines', 'not offered and not skippable', 'already has `RESEARCH.md`', 'profile carrying a path']) assert.ok(text.includes(phrase), phrase);
   assert.ok(text.indexOf('One research run per course') < text.indexOf('When the interview starts with no path'));
 });
-test('source scan: teaching asks only page-text retention with reason options and unmeasured time', () => {
+test('source scan: teaching asks only page-text retention with reason options and measured time qualified to one run', () => {
   const text = read('skills/research-teach/SKILL.md');
-  for (const phrase of ['keep the page text', 'do not keep it', 'reviewed summary to plan from', 'later checks reread them', "copies of other people’s pages", 'takes time before the first lesson (how long is not yet measured)', 'answer to `NOTES.md`, never under `## Constraints`', 'protected run cannot start', 'warning and consent question']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['keep the page text', 'do not keep it', 'reviewed summary to plan from', 'later checks reread them', "copies of other people’s pages", 'takes time before the first lesson (in one test run the first reading took about six minutes and a follow-up reading about five; not measured on other topics)', 'answer to `NOTES.md`, never under `## Constraints`', 'protected run cannot start', 'warning and consent question']) assert.ok(text.includes(phrase), phrase);
 });
 test('source scan: teaching continues without research file when no reviewed result is usable', () => {
   const text = read('skills/research-teach/SKILL.md');
-  for (const phrase of ['declines the unprotected run', 'host cannot run it', 'stop code', 'review failed or was not recorded', 'write no `RESEARCH.md`', 'tell the learner in one sentence', 'plan the path as today', 'Delete none of the entries', 'lesson’s own claims gate']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['declines the unprotected run', 'host cannot run it', 'stop code', 'review was not recorded', 'write no `RESEARCH.md`', 'tell the learner in one sentence', 'plan the path as today', 'Delete none of the entries', 'lesson’s own claims gate']) assert.ok(text.includes(phrase), phrase);
 });
 test('source scan: teaching plans from course inventory and retries a fresh course reader before read-back', () => {
   const text = read('skills/research-teach/SKILL.md');
-  for (const phrase of ['research-vault:course-research-reader', 'synthesis and the run’s notes, and nothing else', 'On `INCOMPLETE`, add the missing lines', 'fresh reader again', 'before the path is read back', 'how many items the research found', 'how many are planned into lessons', 'how many are held or out of scope', 'any item that fits nowhere', 'offer to list them', 'items marked for its line plus what the lesson’s own sources add', '| `RESEARCH.md` |']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['research-vault:course-research-reader', 'synthesis, the run’s notes and question entries, and nothing else', 'On `INCOMPLETE`, add the missing lines', 'fresh reader again', 'before the path is read back', 'how many items the research found', 'how many are planned into lessons', 'how many are held or out of scope', 'any item that fits nowhere', 'offer to list them', 'items marked for its line plus what the lesson’s own sources add', '| `RESEARCH.md` |']) assert.ok(text.includes(phrase), phrase);
 });
 test('source scan: course format states exhaustive provenance marks and coordinated renumbering', () => {
   const text = read('skills/research-teach/PATH-FORMAT.md');
@@ -682,4 +682,56 @@ test('source scan: course format states exhaustive provenance marks and coordina
   const lesson = read('skills/research-teach/LESSON-FORMAT.md');
   assert.match(lesson, /RESEARCH.md/);
   assert.match(lesson, /setup:.*only.*RESEARCH.md/);
+});
+
+// Source-scan guards for D14's failed-review recovery contract; no research run is executed.
+test('source scan: failed course review keeps clean notes and researches only failed subjects once', () => {
+  const text = read('skills/research-teach/SKILL.md');
+  for (const phrase of ['When the review fails', 'notes with no finding', 'Nothing stated only by a failed synthesis line goes in as a fact', 'one short follow-up research run', 'only the subjects of the failed sentences', 'no text from the Why or success lines', 'same kinds of source', 'two pages a lane', "learner’s page-text choice", 'follow-up at section 2', 'section 1 and its vault-first invariant set aside', 'its own review', 'At most one follow-up run for each course', 'how many sentences failed', 'those subjects were researched again', 'which subjects stay not established']) assert.ok(text.includes(phrase), phrase);
+});
+test('source scan: course open subjects are documented and counted apart in read-back', () => {
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md', 'LESSON-FORMAT.md']) {
+    const text = read('skills/research-teach/' + file);
+    assert.ok(text.includes('open: <question entry id or short words>'), file);
+    assert.ok(text.includes('not established'), file);
+  }
+  assert.ok(read('skills/research-teach/SKILL.md').includes('how many are not established, counted apart'));
+  const path = read('skills/research-teach/PATH-FORMAT.md');
+  for (const phrase of ['notes with no finding', 'failed synthesis', 'one follow-up', 'never owed as a fact']) assert.ok(path.includes(phrase), phrase);
+  assert.match(read('skills/research-teach/LESSON-FORMAT.md'), /open:.*only.*RESEARCH.md/);
+});
+
+// Source-scan guards for D15 wording; author and reader behaviour is not tested.
+test('source scan: frontmatter findings concern the claim', () => {
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim.'), file);
+  }
+});
+test('source scan: clean-note facts survive a failed sentence', () => {
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md', 'LESSON-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('A fact stated by a note with no finding gets a normal mark even when a failed sentence states it too; only the part of the failed sentence that no note with no finding states becomes an `open:` line.'), file);
+  }
+});
+test('source scan: filed questions each get an open line', () => {
+  const reader = read('agents/course-research-reader.md');
+  for (const phrase of ['every note and question entry', 'notes and question entries listed in the prompt', 'List each question entry from either run that has no `open:` line with its id as the mark’s value']) assert.ok(reader.includes(phrase), phrase);
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('Each question entry filed by the first run or the follow-up gets one `open:` line in `RESEARCH.md`, with the question entry’s id as the mark’s value.'), file);
+  }
+});
+test('source scan: course items include summary-only statements', () => {
+  assert.ok(read('agents/course-research-reader.md').includes('Read the notes’ summary lines as well as their bodies, including statements made only in a summary.'));
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md', 'LESSON-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('For `RESEARCH.md`, take items from a note’s summary line as well as its body; a statement made only in its summary still gets a line.'), file);
+  }
+});
+test('source scan: later reviewed contradictions leave clean-note items open', () => {
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md', 'LESSON-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('If a later reviewed statement of the same course research contradicts an item of a note with no finding, give that item an `open:` line, not a factual line.'), file);
+  }
+});
+test('source scan: unplaced items go to the learner without a holding path line', () => {
+  for (const file of ['SKILL.md', 'PATH-FORMAT.md']) {
+    assert.ok(read('skills/research-teach/' + file).includes('Do not add a path line only to hold items that fit no existing line and no Out of scope bullet; put those items to the learner in the path read-back sentence and ask where they belong.'), file);
+  }
 });

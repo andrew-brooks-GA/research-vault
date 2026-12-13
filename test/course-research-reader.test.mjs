@@ -11,3 +11,8 @@ test('source scan: course research reader checks all entry items and mark forms 
   const text = read();
   for (const line of ['every fact, step, edge case or caveat', 'no line in RESEARCH.md', 'line N', 'out of scope:', 'held:', 'setup:', '`here` is invalid', 'Do not judge whether a mark is wise', 'VERDICT: COMPLETE', 'VERDICT: INCOMPLETE', 'cannot read']) assert.ok(text.includes(line), line);
 });
+
+test('source scan: course reader accepts open subjects without losing exhaustive coverage', () => {
+  const text = read();
+  for (const phrase of ['open: <question entry id or short words>', 'not established', 'including the follow-up', 'Still list every stated item that has no line', 'does not turn it into a fact']) assert.ok(text.includes(phrase), phrase);
+});

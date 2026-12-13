@@ -2779,3 +2779,14 @@ test('absent course research preserves the workspace findings', t => {
   rmSync(join(dir, 'RESEARCH.md'));
   assert.deepEqual(rawLintWorkspace(dir, ctxFor(dir)), before);
 });
+
+// D14: open subjects are valid course inventory, never lesson facts.
+test('course open subjects lint without fact debt and are refused in lesson plans', t => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | open: zero result`]);
+  researchInventory(dir, [`- I2 | ${EDGE} | open: zero result`]);
+  const before = gateTree(dir);
+  const rows = lintWorkspace(dir, ctxFor(dir));
+  assert.deepEqual(rows.filter(row => row.file === 'RESEARCH.md' || row.code === 'LESSON_INVENTORY_OWED'), []);
+  assert.ok(rows.some(row => row.code === 'LESSON_INVENTORY_LINE' && row.message.includes('open: zero result')));
+  assert.deepEqual(gateTree(dir), before, 'refusal changes no file names or bytes');
+});

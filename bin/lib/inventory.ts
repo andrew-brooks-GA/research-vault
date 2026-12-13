@@ -11,7 +11,7 @@ import { listedPages, missionBullets } from './teach.ts';
 export const INVENTORY_KINDS: readonly string[] = ['fact', 'step', 'edge', 'caveat'];
 const INVENTORY_HEADING = /^#{1,6}\s+inventory\b/i;
 const MARK = /^(?:here|line (\d+)|held: \S.*|out of scope: \S.*)$/;
-const COURSE_MARK = /^(?:line (\d+)|held: \S.*|out of scope: \S.*|setup: \S.*)$/;
+const COURSE_MARK = /^(?:line (\d+)|held: \S.*|out of scope: \S.*|setup: \S.*|open: \S.*)$/;
 const FIELDS_MIN = 5;
 const ITEM_FIELD = 3;
 const EVIDENCE_FOLDER = /^\d{4}$/;
@@ -46,7 +46,7 @@ export function parseInventory(plan: string, course = false): Inventory | null {
     const why = fields.length < FIELDS_MIN || !note || !text ? 'it needs five fields: I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>'
       : !/^I\d+$/.test(id) ? `the id "${id}" is not I<n>`
         : !INVENTORY_KINDS.includes(kind) ? `the kind "${kind}" is not ${INVENTORY_KINDS.slice(0, -1).join(', ')} or ${INVENTORY_KINDS.at(-1)}`
-          : !marked ? `the mark "${mark}" is not ${course ? 'setup: <tool>' : 'here'}, line N, held: <what> or out of scope: <bullet>`
+          : !marked ? `the mark "${mark}" is not ${course ? 'setup: <tool>, open: <question entry id or short words>' : 'here'}, line N, held: <what> or out of scope: <bullet>`
             : inventory.items.some((item) => item.id === id) ? `${id} is given twice` : null;
     if (why !== null || !marked) inventory.problems.push({ line, why: why ?? '' });
     else inventory.items.push({ id, note, kind, text, mark, line: marked[1] === undefined ? null : Number(marked[1]) });
