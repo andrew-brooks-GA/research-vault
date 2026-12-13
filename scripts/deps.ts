@@ -93,6 +93,7 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'skills/research-teach/SKILL.md', 'AGENTS.md', 'SECURITY.md', 'test/teach-render.test.mjs', 'test/teach-render-browser.test.mjs'].map<Coupling>(endpoint => ['bin/lib/teach-render.ts', endpoint, 'P8a author Playwright resolution, rendering command and record contract']),
   ['bin/lib/teach-render.ts', 'bin/lib/render-probe.mjs', 'Browser probe entry points passed to Chromium and replay observation globals'],
   ['bin/lib/design-inputs.ts', 'bin/lib/render-probe.mjs', 'Fixed rendering check IDs and observation vocabulary'],
+  ...['bin/lib/teach-render.ts', 'test/design-gate.test.mjs', 'test/teach-gate-fixture.mjs', 'agents/design-reader.md', 'docs/REFERENCE.md', 'skills/research-teach/DESIGN-CHECKLIST.md'].map<Coupling>(endpoint => ['bin/lib/design-inputs.ts', endpoint, 'Rendering record version and fixed checks including stand-in lab evidence']),
   ['bin/lib/design-inputs.ts', 'test/teach-render.test.mjs', 'Rendering input hash map and freshness contract'],
   ['bin/lib/render-probe.mjs', 'skills/research-teach/assets/teach-2/quiz.js', 'Rendered widget selectors, state labels and replay player API'],
   ['bin/lib/render-probe.mjs', 'skills/research-teach/assets/teach-2/lesson.css', 'Theme attribute, print selectors and contrast groups'],

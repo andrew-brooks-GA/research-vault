@@ -4,10 +4,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { designFile, designSnapshot, RENDER_CHECKS } from './design-inputs.ts';
+import { designFile, designSnapshot, RENDER_CHECKS, RENDER_VERSION } from './design-inputs.ts';
 import { createServer } from './teach-server.ts';
 import { sha256Hex } from './hash.ts';
-import { isRecord } from './unknowns.ts';
+import { isRecord, parseJson } from './unknowns.ts';
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const HTTP_ERROR = 400, JSON_INDENT = 2;
@@ -29,7 +29,7 @@ type Page = {
   setDefaultTimeout: (milliseconds: number) => void;
 };
 type Response = { url: () => string; status: () => number };
-type Route = { request: () => { url: () => string }; abort: () => Promise<void>; continue: () => Promise<void> };
+type Route = { request: () => { url: () => string; method: () => string; postData: () => string | null }; fulfill: (reply: { contentType: string; body: string }) => Promise<void>; abort: () => Promise<void>; continue: () => Promise<void> };
 type Request = { url: () => string };
 type RequestEvents = {
   on: (event: 'request' | 'requestfinished' | 'requestfailed', handler: (request: Request) => void) => void;
@@ -166,7 +166,30 @@ function lessonStateQuiet(context: RequestEvents) {
   });
 }
 
-export async function browserDriver(page: Page, context: RequestEvents): Promise<Driver> {
+// Replies are held until the probe has inspected pending status and controls. No lab
+// request is continued to the lesson server, including unexpected actions/methods.
+export function labStandIns() {
+  type Pending = { sent: { path: string; method: string; body: string | null }; reply: (body: string) => Promise<void> };
+  const pending: Pending[] = [];
+  return {
+    route: async (route: Route) => {
+      const request = route.request();
+      await new Promise<void>(resolve => {
+        pending.push({ sent: { path: new URL(request.url()).pathname, method: request.method(), body: request.postData() },
+          reply: async body => { try { await route.fulfill({ contentType: 'text/plain', body }); } finally { resolve(); } } });
+      });
+    },
+    take: async () => {
+      const deadline = Date.now() + TIMEOUT, poll = 10;
+      while (!pending.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, poll));
+      const request = pending.shift();
+      if (!request) throw new Error('lab control sent no request');
+      return request;
+    },
+  };
+}
+
+export async function browserDriver(page: Page, context: RequestEvents, labs?: ReturnType<typeof labStandIns>): Promise<Driver> {
   const waitForSaves = lessonStateQuiet(context);
   const module: unknown = await import(new URL('./render-probe.mjs', import.meta.url).href);
   if (!isRecord(module) || typeof module.browserProbe !== 'function') throw new Error('missing browser probe');
@@ -177,6 +200,10 @@ export async function browserDriver(page: Page, context: RequestEvents): Promise
     await page.evaluate(mode === 'os-dark' ? 'document.documentElement.removeAttribute("data-theme")' : `document.documentElement.setAttribute('data-theme', '${mode === 'dark' ? 'dark' : 'light'}')`);
   };
   return { check: async name => {
+    if (name === 'lab' && labs) {
+      if (typeof module.checkLab !== 'function') throw new Error('missing lab probe');
+      return method(module, 'checkLab')(page, labs);
+    }
     if (name === 'keyboard') {
       const marks = page.locator('input[data-completed]');
       const count = await marks.count();
@@ -236,13 +263,16 @@ export async function renderLesson(ws: string, selector: string, options: { load
     const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' });
     const loaded = new Set<string>();
     let unresolved = false;
+    const labs = labStandIns();
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
-      if (url.origin !== origin) { unresolved = true; await route.abort(); } else await route.continue();
+      if (url.origin !== origin) { unresolved = true; await route.abort(); } else if (url.pathname.startsWith('/lab/')) await labs.route(route);
+      else await route.continue();
     });
     context.on('response', response => {
       try {
         const url = new URL(response.url());
+        if (url.pathname.startsWith('/lab/')) return;
         const decoded = decodeURIComponent(url.pathname.slice(1));
         const name = servedNames.get(decoded) ?? decoded;
         if (['lesson-state', 'lessons.json', 'progress.json'].includes(name)) return;
@@ -258,7 +288,11 @@ export async function renderLesson(ws: string, selector: string, options: { load
     const probeModule: unknown = await import(new URL('./render-probe.mjs', import.meta.url).href);
     if (!isRecord(probeModule) || typeof probeModule.installReplayObserver !== 'function') throw new Error('missing replay observer');
     await page.addInitScript(`(${probeModule.installReplayObserver.toString()})()`);
-    const driver = await browserDriver(page, context);
+    if (typeof probeModule.installLabPreview !== 'function') throw new Error('missing lab preview');
+    const manifest = parseJson(snapshot.renderFiles.get('labs/labs.json')?.toString('utf8') ?? '{}');
+    const verified = isRecord(manifest) && isRecord(manifest.labs) ? Object.entries(manifest.labs).filter(([, lab]) => isRecord(lab) && lab.verify).map(([id]) => id) : [];
+    await page.addInitScript(`(${probeModule.installLabPreview.toString()})(${JSON.stringify(verified)})`);
+    const driver = await browserDriver(page, context, labs);
     await page.goto(`${origin}/${servedPage}`, { waitUntil: 'networkidle' });
     const observations = await runRenderChecks(driver);
     await page.waitForLoadState('networkidle');
@@ -271,7 +305,7 @@ export async function renderLesson(ws: string, selector: string, options: { load
     }
     const current = designSnapshot(ws, selector);
     if (current.repairHash !== snapshot.repairHash) throw new Error('rendering inputs changed');
-    const record = { version: 1, engine: 'playwright-chromium', state: 'Fresh scratch workspace; course learner state is neither read nor changed.', inputs, observations, artifacts: [] };
+    const record = { version: RENDER_VERSION, engine: 'playwright-chromium', state: 'Fresh scratch workspace; course learner state is neither read nor changed.', inputs, observations, artifacts: [] };
     const target = snapshot.renderingName;
     designFile(ws, target, true);
     const temporary = `${target}.tmp`;

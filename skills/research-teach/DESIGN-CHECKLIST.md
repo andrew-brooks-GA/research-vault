@@ -222,4 +222,4 @@ Static:
 - Pasteable commands, purpose, folder context, available long flags, useful segment and step labels.
 
 Rendered:
-- Copy contains exactly command text without expected output; map current/completed state; saved answers, completed marks and position return after reload.
+- Copy contains exactly command text without expected output; map current/completed state; saved answers, completed marks and position return after reload. The `lab` check observes lab requests, running/final feedback and enabled/disabled controls using stand-in replies, including Run and Check my work success/failure, Reset and overlapping Stop. It is not applicable without a lab section; verification applies when configured. This checks the controls, not real lab execution.

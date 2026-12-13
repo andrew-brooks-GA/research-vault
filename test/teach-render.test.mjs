@@ -4,7 +4,6 @@ import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
 import * as render from '../bin/lib/teach-render.ts';
 import { designSnapshot } from '../bin/lib/design-inputs.ts';
 import { browserProbe } from '../bin/lib/render-probe.mjs';
@@ -70,7 +69,7 @@ test('print probe fails when the appendix omits solution text', async t => {
 });
 
 export function fixture(t) {
-  const ws = mkdtempSync(join(tmpdir(), 'teach-render-test-'));
+  const ws = mkdtempSync(join(process.cwd(), '.teach-render-test-'));
   t.after(() => rmSync(ws, { recursive: true, force: true }));
   const put = (file, bytes) => { mkdirSync(dirname(join(ws, file)), { recursive: true }); writeFileSync(join(ws, file), bytes); };
   cpSync(new URL('../skills/research-teach/assets/teach-2/', import.meta.url), join(ws, 'assets/teach-2'), { recursive: true });
@@ -83,7 +82,7 @@ export function fixture(t) {
 export function tree(ws) {
   return readdirSync(ws, { recursive: true }).sort().map(name => [name, lstatSync(join(ws, name)).isFile() ? readFileSync(join(ws, name)).toString('base64') : 'directory']);
 }
-const names = ['questions', 'skip', 'keyboard', 'copy', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
+const names = ['questions', 'skip', 'keyboard', 'copy', 'lab', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
 
 function reloadDriver(context, calls) {
   return render.browserDriver({
@@ -188,7 +187,7 @@ test('missing Chromium refuses before changing any workspace file', async t => {
 
 test('design lists a current render record and marks changed loaded assets stale', t => {
   const ws = fixture(t);
-  const record = { version: 1, engine: 'playwright-chromium', inputs: Object.fromEntries(['drafts/0001-factor.html', 'assets/teach-2/lesson.css', 'assets/teach-2/quiz.js', 'assets/teach-2/bundle.json'].map(name => [name, createHash('sha256').update(readFileSync(join(ws, name))).digest('hex')])), observations: names.map(id => ({ id, status: 'observed', action: 'Synthetic fixture action', seen: 'Synthetic fixture observation', passed: true })), artifacts: [] };
+  const record = { version: 2, engine: 'playwright-chromium', inputs: Object.fromEntries(['drafts/0001-factor.html', 'assets/teach-2/lesson.css', 'assets/teach-2/quiz.js', 'assets/teach-2/bundle.json'].map(name => [name, createHash('sha256').update(readFileSync(join(ws, name))).digest('hex')])), observations: names.map(id => ({ id, status: 'observed', action: 'Synthetic fixture action', seen: 'Synthetic fixture observation', passed: true })), artifacts: [] };
   writeFileSync(join(ws, 'evidence/0001/rendering.json'), JSON.stringify(record));
   const current = designSnapshot(ws, '1');
   assert.equal(current.rendering, true);
@@ -256,4 +255,114 @@ test('render refuses a folder without MISSION in plain words without changing fi
   assert.equal(await run(parseArgs(['teach', 'render', ws, '1'])), 2);
   assert.match(errors.join(''), /not a course.*MISSION\.md/);
   assert.deepEqual(tree(ws), before);
+});
+
+
+test('lab check reports why a page without a lab is not applicable', async t => {
+  const previous = globalThis.document;
+  globalThis.document = { querySelectorAll: () => [] };
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  const probe = await import('../bin/lib/render-probe.mjs');
+  const result = await probe.checkLab({ evaluate: async source => eval(source) }, {});
+  assert.equal(result.status, 'not applicable');
+  assert.match(result.seen, /No lab section/);
+});
+
+test('lab stand-ins intercept requests without forwarding them to the lesson server', async () => {
+  const replies = [], forwarded = [];
+  const standIns = render.labStandIns();
+  const route = { request: () => ({ url: () => 'http://127.0.0.1:1234/lab/run', method: () => 'POST', postData: () => '{"lab":"fixture"}' }),
+    fulfill: async reply => replies.push(reply), continue: async () => forwarded.push('server') };
+  const handled = standIns.route(route);
+  const request = await standIns.take();
+  assert.deepEqual(request.sent, { path: '/lab/run', method: 'POST', body: '{"lab":"fixture"}' });
+  assert.deepEqual(replies, []);
+  await request.reply('lab: exit 0\n');
+  await handled;
+  assert.equal(replies[0].body, 'lab: exit 0\n');
+  assert.deepEqual(forwarded, []);
+});
+
+// Minimal DOM for the real format 2 lab widget; no layout or browser evidence is claimed.
+async function labDocument(t, verify = true) {
+  const { renderLab } = await import('../skills/research-teach/assets/teach-2/quiz.js');
+  const make = () => ({
+    children: [], dataset: {}, className: '', textContent: '', disabled: false,
+    append(...nodes) { this.children.push(...nodes); },
+    setAttribute() {}, getClientRects: () => [{}],
+    addEventListener(name, handler) { this[name] = () => { if (!this.disabled) void handler(); }; },
+    querySelectorAll(selector) { return this.children.flatMap(child => [...(selector === `.${child.className}` ? [child] : []), ...child.querySelectorAll(selector)]); },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+  });
+  const section = make(); section.dataset = { lab: 'fixture', labLive: '', ...(verify ? { labVerify: '' } : {}) };
+  const standIns = render.labStandIns();
+  const globals = {
+    document: { body: { dataset: {} }, createElement: make, querySelectorAll: () => [section] },
+    location: { origin: 'http://127.0.0.1:1234' },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    fetch: (path, options) => new Promise(resolve => {
+      void standIns.route({ request: () => ({ url: () => `http://127.0.0.1:1234${path}`, method: () => options.method, postData: () => options.body }),
+        fulfill: async ({ body }) => resolve(new Response(body)) });
+    }),
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; });
+  }
+  renderLab(section);
+  return { standIns, page: { evaluate: async expression => eval(expression) } };
+}
+
+test('lab probe checks real widget requests, pending controls, Stop and success and failure lines with stand-ins', { timeout: 5000 }, async t => {
+  const { page, standIns } = await labDocument(t);
+  const { checkLab } = await import('../bin/lib/render-probe.mjs');
+  const result = await checkLab(page, standIns);
+  assert.equal(result.passed, true, result.seen);
+  assert.match(result.action, /stand-in/);
+  const rows = JSON.parse(result.seen);
+  assert.deepEqual(rows.map(row => row.action), ['run', 'run', 'reset', 'verify', 'verify']);
+  assert.equal(rows[0].stop.final.status, 'Stop requested.');
+  assert.equal(rows[1].final.status, 'The lab did not start (exit 1).');
+  assert.equal(rows[4].final.status, 'Your work did not pass the check (stand-in failure).');
+});
+
+test('lab probe rejects wrong rendered status even when all requests succeed', { timeout: 5000 }, async t => {
+  const { page, standIns } = await labDocument(t);
+  const evaluate = page.evaluate;
+  page.evaluate = async expression => {
+    const value = await evaluate(expression);
+    if (value && value.status === 'Starting the lab.') value.status = 'Wrong status';
+    return value;
+  };
+  const { checkLab } = await import('../bin/lib/render-probe.mjs');
+  assert.equal((await checkLab(page, standIns)).passed, false);
+});
+
+test('lab preview exposes verification from the manifest before widget initialization', async t => {
+  const sections = [{ dataset: { lab: 'checked' } }, { dataset: { lab: 'unchecked' } }];
+  const previous = { document: globalThis.document, MutationObserver: globalThis.MutationObserver };
+  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value) globalThis[key] = value; else delete globalThis[key]; } });
+  globalThis.document = { querySelectorAll: () => sections };
+  globalThis.MutationObserver = function () { return { observe() {} }; };
+  const { installLabPreview } = await import('../bin/lib/render-probe.mjs');
+  installLabPreview(['checked']);
+  assert.deepEqual(sections.map(section => section.dataset), [{ lab: 'checked', labLive: '', labVerify: '' }, { lab: 'unchecked', labLive: '' }]);
+});
+
+test('render record tracks the selected lab manifest and becomes stale when verification changes', t => {
+  const ws = fixture(t), page = join(ws, 'drafts/0001-factor.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('</body>', '<section data-block="lab" data-lab="demo"></section></body>'));
+  mkdirSync(join(ws, 'labs'));
+  writeFileSync(join(ws, 'labs/run.sh'), '#!/bin/sh\nexit 0\n');
+  const command = { script: 'labs/run.sh', sha256: '0'.repeat(64) };
+  const manifest = { version: 1, labs: { demo: { cost: 'none', timeout: 60, up: command, down: command } } };
+  const manifestPath = join(ws, 'labs/labs.json');
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  const snapshot = designSnapshot(ws, '1');
+  writeFileSync(join(ws, 'evidence/0001/rendering.json'), JSON.stringify({ version: 2, engine: 'playwright-chromium', inputs: snapshot.renderInputs, observations: names.map(id => ({ id, status: 'observed', action: 'Synthetic action', seen: 'Synthetic observation', passed: true })), artifacts: [] }));
+  assert.equal(designSnapshot(ws, '1').rendering, true);
+  manifest.labs.demo.verify = command;
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  assert.equal(designSnapshot(ws, '1').rendering, false);
 });

@@ -35,8 +35,8 @@ export function seedLessonReceipts(ws, page, vault) {
   const root = gate.ledgerRoot(page, vault, { workspaceDir: ws }) ?? ws;
   const id = page.split('/').at(-1).slice(0, -5);
   const design = gate.designSnapshot(ws, id);
-  gatePut(ws, `evidence/${id.slice(0, 4)}/rendering.json`, JSON.stringify({ version: 1, engine: 'playwright-chromium', inputs: design.renderInputs,
-    observations: ['questions', 'skip', 'keyboard', 'copy', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'].map(id => ({ id, status: 'observed', passed: true, action: 'Synthetic fixture', seen: 'Synthetic fixture' })), artifacts: [] }));
+  gatePut(ws, `evidence/${id.slice(0, 4)}/rendering.json`, JSON.stringify({ version: 2, engine: 'playwright-chromium', inputs: design.renderInputs,
+    observations: ['questions', 'skip', 'keyboard', 'copy', 'lab', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'].map(id => ({ id, status: 'observed', passed: true, action: 'Synthetic fixture', seen: 'Synthetic fixture' })), artifacts: [] }));
   for (const name of ['lint', 'lesson', 'design', 'depth']) {
     if (name === 'depth' && id.includes('-review-')) continue;
     const snapshot = name === 'lint' ? lessonLintSnapshot(ws, id, vault) : name === 'design' ? gate.designSnapshot(ws, id) : lessonReaderSnapshot(ws, id, name, vault);

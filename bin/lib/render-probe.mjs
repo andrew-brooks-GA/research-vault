@@ -190,3 +190,90 @@ export function installReplayObserver() {
     },
   });
 }
+
+// Installed before lesson scripts: the parser's mutations are delivered before the
+// module initializes the widget. This enables UI only, never the server's lab runner.
+export function installLabPreview(verified = []) {
+  const mark = () => {
+    for (const section of document.querySelectorAll('[data-block="lab"]')) {
+      section.dataset.labLive = '';
+      if (verified.includes(section.dataset.lab)) section.dataset.labVerify = '';
+    }
+  };
+  new MutationObserver(mark).observe(document, { childList: true, subtree: true });
+  mark();
+}
+
+// Small serializable DOM operation, also exercised against the real widget in a fake DOM.
+export function labProbe(index, action, entry) {
+  const sections = [...document.querySelectorAll('[data-block="lab"]')];
+  if (index === undefined) return sections.map(section => ({ id: section.dataset.lab, verify: section.dataset.labVerify !== undefined }));
+  const section = sections[index];
+  const buttons = Object.fromEntries(['run', 'stop', 'reset', 'verify'].map(name => [name, section.querySelector(`.lab-${name}`)]));
+  if (action) buttons[action]?.click();
+  const statuses = [...section.querySelectorAll('.lab-status')];
+  const status = statuses[entry ?? statuses.length - 1];
+  const visible = node => !!node && getComputedStyle(node).display !== 'none' && getComputedStyle(node).visibility !== 'hidden' && !!node.getClientRects().length;
+  return { status: status?.textContent ?? '', visible: visible(status), entry: statuses.length - 1,
+    buttons: Object.fromEntries(Object.entries(buttons).filter(([, node]) => node).map(([name, node]) => [name, { disabled: node.disabled, visible: visible(node) }])) };
+}
+
+export async function checkLab(page, standIns) {
+  const action = 'Click lab controls with fixed stand-in replies; inspect requests, pending and final status and enabled controls (no real lab).';
+  const inspect = (index, press, entry) => page.evaluate(`(${labProbe.toString()})(${index === undefined ? '' : `${index}, ${JSON.stringify(press)}, ${JSON.stringify(entry)}`})`);
+  const sections = await inspect();
+  if (!sections.length) return { status: 'not applicable', action, seen: 'No lab section on this page.' };
+  const rows = [], POLL = 10, TIMEOUT = 2000;
+  const controls = (state, verify, active) => ['run', 'stop', 'reset', ...(verify ? ['verify'] : [])].every(name => {
+    const button = state.buttons[name];
+    return button?.visible && button.disabled === (name === 'stop' ? !['run', 'verify'].includes(active) : !!active);
+  });
+  const requestMatches = (request, name, id) => {
+    try { const body = JSON.parse(request.body); return request.path === `/lab/${name}` && request.method === 'POST' && body.lab === id && Object.keys(body).length === 1; }
+    catch { return false; }
+  };
+  const finish = async (index, expected, entry) => {
+    const deadline = Date.now() + TIMEOUT;
+    let state;
+    do {
+      state = await inspect(index, undefined, entry);
+      if (state.status === expected) break;
+      await new Promise(resolve => setTimeout(resolve, POLL));
+    } while (Date.now() < deadline);
+    return state;
+  };
+  for (const [index, section] of sections.entries()) {
+    const cases = [
+      ['run', 'lab: exit 0\n', 'Starting the lab.', 'The lab is running.'],
+      ['run', 'lab: exit 1\n', 'Starting the lab.', 'The lab did not start (exit 1).'],
+      ['reset', 'lab: exit 0\n', 'Resetting the lab.', 'The lab is removed. Select Run to start a fresh one.'],
+      ...(section.verify ? [
+        ['verify', 'lab: verify pass\n', 'Checking your work.', 'Your work passed the check.'],
+        ['verify', 'lab: verify fail (stand-in failure)\n', 'Checking your work.', 'Your work did not pass the check (stand-in failure).'],
+      ] : []),
+    ];
+    for (const [name, reply, running, final] of cases) {
+      const before = await inspect(index);
+      await inspect(index, name);
+      const request = await standIns.take();
+      try {
+        const pending = await inspect(index);
+        const row = { lab: section.id, action: name, reply, request: request.sent, before, pending };
+        let stopPassed = true;
+        if (name === 'run' && reply === 'lab: exit 0\n') {
+          await inspect(index, 'stop');
+          const stop = await standIns.take();
+          await stop.reply('lab: stop requested\n');
+          const stopped = await finish(index, 'Stop requested.');
+          row.stop = { request: stop.sent, final: stopped };
+          stopPassed = requestMatches(stop.sent, 'stop', section.id) && stopped.status === 'Stop requested.' && stopped.visible && controls(stopped, section.verify, 'run');
+        }
+        await request.reply(reply);
+        row.final = await finish(index, final, pending.entry);
+        row.passed = requestMatches(request.sent, name, section.id) && controls(before, section.verify) && pending.status === running && pending.visible && controls(pending, section.verify, name) && row.final.status === final && row.final.visible && controls(row.final, section.verify) && stopPassed;
+        rows.push(row);
+      } catch (error) { await request.reply(reply); throw error; }
+    }
+  }
+  return { status: 'observed', action, seen: JSON.stringify(rows), passed: rows.every(row => row.passed) };
+}

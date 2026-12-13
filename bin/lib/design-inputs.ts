@@ -15,7 +15,8 @@ const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DYNAMIC_IMPORT_GROUP = 2;
 const EXECUTABLE_BITS = 0o111;
 const RULES = ['LESSON-FORMAT.md', 'PATH-FORMAT.md', 'LAB-CONTRACT.md', 'README-FORMAT.md', 'BRAND-FORMAT.md'];
-export const RENDER_CHECKS = ['questions', 'skip', 'keyboard', 'copy', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
+export const RENDER_VERSION = 2;
+export const RENDER_CHECKS = ['questions', 'skip', 'keyboard', 'copy', 'lab', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
 const SCRIPT_TYPES = new Set(['', 'module', 'text/javascript', 'application/javascript']);
 export type DesignOptions = { rendering?: string };
 export type Input = { bytes: Buffer | null; read: boolean; rendering: boolean };
@@ -175,7 +176,7 @@ function snapshot(ws: string, selector: string, options: DesignOptions) {
     if (!key.startsWith('workspace/') || !input.bytes) continue;
     const name = key.slice('workspace/'.length);
     renderFiles.set(name, input.bytes);
-    if (name === page || seen.has(name) || name === 'assets/teach-2/bundle.json' || name === 'brand/brand.json') renderInputs[name] = sha256Hex(input.bytes);
+    if (name === page || seen.has(name) || name === 'assets/teach-2/bundle.json' || name === 'brand/brand.json' || name === 'labs/labs.json') renderInputs[name] = sha256Hex(input.bytes);
   }
   const renderingName = `evidence/${lessonNumberOf(id)}/rendering.json`;
   const recordName = options.rendering ?? renderingName;
@@ -186,13 +187,13 @@ function snapshot(ws: string, selector: string, options: DesignOptions) {
     renderingState = 'stale';
     let doc: unknown;
     try { doc = parseJson(record.toString('utf8')); } catch { doc = null; }
-    if (isRecord(doc) && doc.version === 1 && doc.engine === 'playwright-chromium' && isRecord(doc.inputs) && Array.isArray(doc.observations) && Array.isArray(doc.artifacts)) {
+    if (isRecord(doc) && doc.version === RENDER_VERSION && doc.engine === 'playwright-chromium' && isRecord(doc.inputs) && Array.isArray(doc.observations) && Array.isArray(doc.artifacts)) {
       const hashes = doc.inputs;
       const rows = doc.observations;
       const valid = rows.length === RENDER_CHECKS.length && RENDER_CHECKS.every(id => rows.filter(row => isRecord(row) && row.id === id && ['observed', 'not applicable', 'unrun'].includes(String(row.status)) && (row.status === 'not applicable' || typeof row.passed === 'boolean') && typeof row.action === 'string' && row.action && typeof row.seen === 'string' && row.seen).length === 1);
       rendering = valid && Object.entries(renderInputs).every(([name, hash]) => (hashes[name] ?? hashes[name.replace(/^lessons\//, 'drafts/')]) === hash) && Object.entries(hashes).every(([name, hash]) => {
         const selected = name.replace(/^drafts\//, 'lessons/') === page.replace(/^drafts\//, 'lessons/') ? page : name;
-        const bytes = designFile(ws, selected, true);
+        const bytes = selected === 'labs/labs.json' && labRef ? inputs.get('workspace/labs/labs.json')?.bytes ?? null : designFile(ws, selected, true);
         return bytes !== null && sha256Hex(bytes) === hash;
       });
       if (rendering) {
