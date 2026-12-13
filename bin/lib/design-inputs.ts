@@ -18,7 +18,7 @@ const RULES = ['LESSON-FORMAT.md', 'PATH-FORMAT.md', 'LAB-CONTRACT.md', 'README-
 export const RENDER_CHECKS = ['questions', 'skip', 'keyboard', 'copy', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
 const SCRIPT_TYPES = new Set(['', 'module', 'text/javascript', 'application/javascript']);
 export type DesignOptions = { rendering?: string };
-type Input = { bytes: Buffer | null; read: boolean; rendering: boolean };
+export type Input = { bytes: Buffer | null; read: boolean; rendering: boolean };
 
 // Reject links in every component, including missing optional files under linked parents.
 export function designFile(root: string, name: string, optional = false): Buffer | null {
@@ -32,7 +32,11 @@ export function designFile(root: string, name: string, optional = false): Buffer
   return readFileSync(join(root, name));
 }
 
-function pageName(ws: string, selector: string): string {
+export function pageName(ws: string, selector: string): string {
+  if (/^(?:drafts|lessons)\/[^/]+\.html$/.test(selector) && LESSON_ID_RE.test(selector.split('/')[1]?.slice(0, -'.html'.length) ?? '')) {
+    designFile(ws, selector);
+    return selector;
+  }
   const wanted = LESSON_ID_RE.test(selector) ? selector : /^\d+$/.test(selector) && selector.length <= LESSON_NUMBER_DIGITS ? selector.padStart(LESSON_NUMBER_DIGITS, '0') : '';
   if (!wanted) throw new Error('design input: expected a lesson id or number');
   const pages: string[] = [];
@@ -50,9 +54,9 @@ function pageName(ws: string, selector: string): string {
   return first;
 }
 
-function framed(inputs: Map<string, Input>, repair = false): string {
-  return sha256Hex(Buffer.concat([...inputs].filter(([, input]) => !repair || !input.rendering).sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0).flatMap(([name, { bytes }]) => [
-    Buffer.from(JSON.stringify([name, bytes?.length ?? null]) + '\n'), ...(bytes === null ? [] : [bytes]),
+export function framed(inputs: Map<string, Input>, repair = false): string {
+  return sha256Hex(Buffer.concat([...new Map([...inputs].map(([name, input]) => [name.replace(/^workspace\/drafts\//, 'workspace/lessons/'), input]))].filter(([, input]) => !repair || !input.rendering).sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0).flatMap(([name, { bytes }]) => [
+    Buffer.from(JSON.stringify([name.replace(/^workspace\/drafts\//, 'workspace/lessons/'), bytes?.length ?? null]) + '\n'), ...(bytes === null ? [] : [bytes]),
   ])));
 }
 
@@ -186,8 +190,9 @@ function snapshot(ws: string, selector: string, options: DesignOptions) {
       const hashes = doc.inputs;
       const rows = doc.observations;
       const valid = rows.length === RENDER_CHECKS.length && RENDER_CHECKS.every(id => rows.filter(row => isRecord(row) && row.id === id && ['observed', 'not applicable', 'unrun'].includes(String(row.status)) && (row.status === 'not applicable' || typeof row.passed === 'boolean') && typeof row.action === 'string' && row.action && typeof row.seen === 'string' && row.seen).length === 1);
-      rendering = valid && Object.entries(renderInputs).every(([name, hash]) => hashes[name] === hash) && Object.entries(hashes).every(([name, hash]) => {
-        const bytes = designFile(ws, name, true);
+      rendering = valid && Object.entries(renderInputs).every(([name, hash]) => (hashes[name] ?? hashes[name.replace(/^lessons\//, 'drafts/')]) === hash) && Object.entries(hashes).every(([name, hash]) => {
+        const selected = name.replace(/^drafts\//, 'lessons/') === page.replace(/^drafts\//, 'lessons/') ? page : name;
+        const bytes = designFile(ws, selected, true);
         return bytes !== null && sha256Hex(bytes) === hash;
       });
       if (rendering) {
@@ -215,5 +220,5 @@ function snapshot(ws: string, selector: string, options: DesignOptions) {
     `Rendering: ${renderingState}${rendering ? '' : '; run teach render before the design reader. Required rendered parts are CANNOT JUDGE.'}`,
   ].join('\n');
   if (/[\p{Cc}\u2028\u2029]/u.test(base(ws) + base(PLUGIN_ROOT))) throw new Error('invalid base');
-  return { page, sha256: sha256Hex(bytes), inputHash, repairHash, prompt, read, rendering, renderInputs, renderFiles, renderingName };
+  return { page, sha256: sha256Hex(bytes), inputHash, repairHash, prompt, read, inputs, rendering, renderInputs, renderFiles, renderingName };
 }

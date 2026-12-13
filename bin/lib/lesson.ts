@@ -1,3 +1,7 @@
+import { storeLintReceipt } from './fit-store.ts';
+import { lessonLintSnapshot } from './lesson-inputs.ts';
+export { lessonLintSnapshot } from './lesson-inputs.ts';
+import { appendLedgerRow, ledgerKey, ledgerRoot } from './ledger.ts';
 import { readTaskExport } from './task-export.ts';
 import { taskDiagnosisProblem, checkerEvidenceProblem, CHECKER_VERSION } from './task.ts';
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
@@ -44,6 +48,7 @@ type AddFinding = (code: string, message: string) => void;
 type LabConfig = { docs: readonly string[]; uses: readonly string[]; bypass: readonly string[] };
 type BrandResult = ReturnType<typeof readBrand>;
 type LintContext = {
+  recordReceipts?: boolean;
   entries: ReturnType<typeof buildManifest>['entries'];
   schema: Parameters<typeof checkCitations>[2];
   teachSchema: Parameters<typeof validateEntry>[1];
@@ -1964,6 +1969,24 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
       message: state === 'no inventory' ? `${plan} has no Inventory part, so line ${line}'s lesson ${page.id} does not carry ${item.id} of lesson ${from}: ${what}`
         : `${plan} does not carry ${item.id} of lesson ${from} as here: line ${line}'s lesson ${page.id} owes ${what}`,
     });
+  }
+  if (ctx.recordReceipts && ctx.vaultPath) for (const folder of [DRAFTS_DIR, LESSONS_DIR]) {
+    for (const name of listedPages(workspaceDir, join(workspaceDir, folder), name => name.endsWith('.html'))) {
+      const page = join(workspaceDir, folder, name);
+      if (!isFormat2(readFileSync(page, 'utf8'))) continue;
+      try {
+        const snapshot = lessonLintSnapshot(workspaceDir, name.slice(0, -'.html'.length), ctx.vaultPath);
+        if (snapshot.page !== `${folder}/${name}`) continue;
+        const root = ledgerRoot(page, ctx.vaultPath, { workspaceDir });
+        if (!root) continue;
+        const applicable = findings.filter(finding => snapshot.inputs.has(`workspace/${finding.file}`) || finding.file === snapshot.page);
+        storeLintReceipt(workspaceDir, snapshot.inputHash, { findings: applicable }, () => appendLedgerRow(root, { event: 'teach-gate', version: 2, gate: 'lint', file: ledgerKey(root, page), sha256: snapshot.sha256,
+          inputHash: snapshot.inputHash, verdict: applicable.some(finding => !finding.warning) ? 'FAIL' : 'PASS',
+          ts: (ctx.now instanceof Date ? ctx.now : new Date()).toISOString(), readers: [], evidence: { findings: applicable } }));
+      } catch {
+        findings.push({ file: `${folder}/${name}`, code: 'LESSON_GATE_RECEIPT', message: 'cannot resolve the lesson inputs or record its receipt', warning: false });
+      }
+    }
   }
   return findings.map((finding) => ({ ...finding, file: secretSafe(finding.file, values), message: secretSafe(finding.message, values) }))
     .sort((left: Finding, right: Finding) => (left.file < right.file ? -1 : left.file > right.file ? 1 : left.code < right.code ? -1 : left.code > right.code ? 1 : 0));

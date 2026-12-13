@@ -50,3 +50,5 @@ If no draft was named, ask which file to gate.
 | Hand-typing the evidence list | Paste `gate evidence` output verbatim |
 | Re-rolling the reviewer for a PASS | Two rounds, then decide on merit in `GATE-LOG.md` |
 | Recording `PASS` from a round on a packet | A packet round can only fail a draft; a `PASS` needs a round on the whole sources |
+
+For a format 2 lesson, repeat the same `--extra <ids>` on `gate record` that you supplied to `gate evidence`. The review hash and receipt include those exact source entries. After a repair, repeat lint, fit, lesson, rendering, design and applicable depth readers before the final claims pass.

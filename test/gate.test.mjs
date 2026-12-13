@@ -2451,6 +2451,11 @@ test('format 2 checked activity dependencies reopen claims when checker or requi
   writeFileSync(page, '<body data-lesson-format="2" data-shape="task"><section data-segment id="s-do"><div data-block="task" data-key-point>Do it.</div></section></body>');
   writeFileSync(requirements, '{"requirements":[]}');
   writeFileSync(checker, 'echo ok first\n');
+  writeFileSync(join(root, 'PATH.md'), '1. Fixture | procedures: none | lesson: 0001-task\n');
+  mkdirSync(join(root, 'assets/teach-2'), { recursive: true });
+  writeFileSync(join(root, 'assets/teach-2/bundle.json'), '{}');
+  mkdirSync(join(root, 'evidence/0001'), { recursive: true });
+  writeFileSync(join(root, 'evidence/0001/PLAN.md'), '# Plan\n## Inventory\n');
   recordVerdict(root, page, 'PASS');
   writeFileSync(checker, 'echo ok second\n');
   assert.deepEqual(gateStatus(root, page).units, ['script:evidence/0001/check.sh']);
@@ -2472,10 +2477,251 @@ test('format 2 image and script dependency hashes include each qualified unit id
   const units = unitHashes(html, null, file);
   assert.notEqual(units['img:../assets/picture.svg'], units['img:../assets/picture.svg#']);
   assert.notEqual(units['script:../assets/custom.js'], units['script:../assets/custom.js#2']);
+  writeFileSync(join(root, 'PATH.md'), '1. Fixture | procedures: none | lesson: 0001-assets\n');
+  mkdirSync(join(root, 'assets/teach-2'), { recursive: true });
+  writeFileSync(join(root, 'assets/teach-2/bundle.json'), '{}');
+  mkdirSync(join(root, 'evidence/0001'), { recursive: true });
+  writeFileSync(join(root, 'evidence/0001/PLAN.md'), '# Plan\n## Inventory\n');
   recordVerdict(root, file, 'PASS');
   writeFileSync(join(root, 'assets', 'picture.svg'), '<svg>changed</svg>');
   assert.deepEqual(changedUnits(root, file), ['img:../assets/picture.svg', 'img:../assets/picture.svg#']);
   recordVerdict(root, file, 'PASS');
   writeFileSync(join(root, 'assets', 'custom.js'), 'void 1;');
   assert.deepEqual(changedUnits(root, file), ['script:../assets/custom.js', 'script:../assets/custom.js#2']);
+});
+
+test('a format 2 review has a fit subject and only mission scope terms and constraint rubric lines', async t => {
+  const { fitSubject } = await import('../bin/lib/fit.ts');
+  const { buildRubric } = await import('../bin/lib/rubric.ts');
+  const root = mkdtempSync(join(tmpdir(), 'review-fit-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'drafts'));
+  writeFileSync(join(root, 'MISSION.md'), '## Success looks like\n- Explain totals\n## Out of scope\n- Fractions\n## Constraints\n- Depth: tasks first\n- Session: short\n');
+  writeFileSync(join(root, 'PATH.md'), '1. Recall totals | terms: total | procedures: none | lesson: 0001-review-total\n');
+  const page = join(root, 'drafts/0001-review-total.html');
+  writeFileSync(page, '<body data-lesson-format="2" data-shape="review">Recall totals.</body>');
+  const subject = fitSubject(page);
+  assert.ok(subject, 'review needs a fit subject');
+  assert.deepEqual(buildRubric(root, subject.line).map(row => row.id), ['path-terms', 'success', 'out-of-scope', 'constraint-1']);
+});
+
+for (const kind of ['lesson', 'depth']) test(`${kind} receipt captures its verdict and ignores unrelated learner activity`, async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  assert.equal(typeof gates.lessonReaderPrompt, 'function');
+  const prepared = gates.lessonReaderPrompt(ws, '1', kind, vault);
+  const reply = kind === 'lesson' ? 'The text is clear.\nVERDICT: READS' : 'The inventory is covered.\nVERDICT: COMPLETE';
+  assert.equal(gates.recordLessonReader(ws, ws, '1', kind, prepared.reader, reply, vault).verdict, 'PASS');
+  gatePut(ws, '.teach-state/answers.json', '{"answer":2}');
+  gatePut(ws, 'attempts/unrelated.md', 'unrelated attempt');
+  assert.equal(gates.lessonGateStatus(ws, join(ws, 'drafts/0001-total.html'), vault).gates.find(row => row.gate === kind).status, 'PASS');
+});
+
+for (const kind of ['lesson', 'depth']) for (const cause of ['malformed', 'repair', 'other lesson']) test(`${kind} recorder refuses ${cause} without writes or processes`, async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  assert.equal(typeof gates.lessonReaderPrompt, 'function');
+  const prepared = gates.lessonReaderPrompt(ws, '1', kind, vault);
+  let selector = '1';
+  if (cause === 'repair') gatePut(ws, 'GLOSSARY.md', 'Repaired terms');
+  if (cause === 'other lesson') {
+    selector = '2';
+    gatePut(ws, 'drafts/0002-other.html', '<body data-lesson-format="2">Other</body>');
+    gatePut(ws, 'evidence/0002/PLAN.md', '# Plan');
+    gatePut(ws, 'PATH.md', readFileSync(join(ws, 'PATH.md'), 'utf8') + '2. Other | procedures: none | lesson: 0002-other\n');
+  }
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const reply = cause === 'malformed' ? 'Looks fine' : `Covered.\nVERDICT: ${kind === 'lesson' ? 'READS' : 'COMPLETE'}`;
+  assert.throws(() => gates.recordLessonReader(ws, ws, selector, kind, prepared.reader, reply, vault), cause === 'malformed' ? /verdict/ : /snapshot/);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('design hashes survive the draft to publication rename', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture } = await import('./teach-gate-fixture.mjs');
+  const { renameSync } = await import('node:fs');
+  const ws = gateFixture(t);
+  const before = gates.designSnapshot(ws, '1');
+  mkdirSync(join(ws, 'lessons'));
+  renameSync(join(ws, 'drafts/0001-total.html'), join(ws, 'lessons/0001-total.html'));
+  const after = gates.designSnapshot(ws, '1');
+  assert.equal(after.inputHash, before.inputHash);
+  assert.equal(after.repairHash, before.repairHash);
+});
+
+test('lint records lesson findings and stales on context repairs but not unrelated attempts', async t => {
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const { lintWorkspace } = await import('../bin/lib/lesson.ts');
+  const { loadSchema, loadTeachSchema } = await import('../bin/lib/schema.ts');
+  const gates = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  lintWorkspace(ws, { entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), vaultPath: vault, recordReceipts: true });
+  const row = gates.ledgerRows(ws).find(row => row.gate === 'lint');
+  assert.ok(row, 'lint must record its lesson findings');
+  assert.equal(row.verdict, 'FAIL');
+  assert.ok(row.evidence.findings.some(finding => finding.code === 'LESSON_SHAPE_BLOCK_MISSING'));
+  gatePut(ws, 'attempts/unrelated.md', 'unrelated');
+  const { lessonLintSnapshot } = await import('../bin/lib/lesson.ts');
+  assert.equal(lessonLintSnapshot(ws, '1', vault).inputHash, row.inputHash);
+  gatePut(ws, 'MISSION.md', '# Changed mission');
+  assert.notEqual(lessonLintSnapshot(ws, '1', vault).inputHash, row.inputHash);
+});
+
+test('format 2 claims require a complete current snapshot after a context repair', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), page = join(ws, 'drafts/0001-total.html');
+  const row = gates.recordVerdict(ws, page, 'PASS');
+  assert.match(row.inputHash, /^[a-f0-9]{64}$/);
+  assert.equal(gates.gateStatus(ws, page).verdict, 'PASS');
+  gatePut(ws, 'MISSION.md', '# Repair');
+  assert.equal(gates.gateStatus(ws, page).verdict, null);
+});
+
+test('a repair to format 2 context requires fresh fit readers', async t => {
+  const { fitSubject, recordFit, fitStatus } = await import('../bin/lib/fit.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), subject = fitSubject(join(ws, 'drafts/0001-total.html'));
+  const recorded = recordFit(ws, subject);
+  assert.equal(recorded.verdict, 'FITS');
+  gatePut(ws, 'GLOSSARY.md', '# Repair');
+  assert.equal(fitStatus(ws, subject).verdict, null);
+});
+
+
+test('published gate status reads the publication even while its same-id draft differs', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut, acceptLessonGates } = await import('./teach-gate-fixture.mjs');
+  const { publishLesson } = await import('../bin/commands/teach.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  await acceptLessonGates(ws, join(ws, 'drafts/0001-total.html'), vault);
+  publishLesson(ws, '1', vault);
+  gatePut(ws, 'drafts/0001-total.html', '<body data-lesson-format="2">Changed draft.</body>');
+  assert.equal(gates.lessonGateStatus(ws, join(ws, 'lessons/0001-total.html'), vault).pass, true);
+});
+
+test('format 2 claims hash extra source evidence and refuse its changed body', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  put(vault, 'source', '2026-01-01-extra', { source_type: 'article', source_url: 'https://example.org' }, 'First source body.');
+  const options = { vaultPath: vault, extra: ['2026-01-01-extra'] };
+  const first = gates.draftState(ws, page, options);
+  const row = gates.recordVerdict(ws, page, 'PASS', undefined, first.reviewHash, new Date(), undefined, options);
+  assert.deepEqual(row.extra, options.extra);
+  assert.equal(gates.gateStatus(ws, page).verdict, 'PASS');
+  appendFileSync(join(vault, 'sources/2026-01-01-extra.md'), '\nChanged source body.');
+  assert.equal(gates.gateStatus(ws, page).verdict, null);
+});
+
+test('fit hashes procedure records only when their evidence omits a worked example', async t => {
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const { writeAttempt, writeRecord } = await import('../bin/lib/teach.ts');
+  const { fitSubject, fitHash } = await import('../bin/lib/fit.ts');
+  const { loadTeachSchema } = await import('../bin/lib/schema.ts');
+  const { parseFrontmatter } = await import('../bin/lib/frontmatter.ts');
+  const ws = gateFixture(t), page = join(ws, 'lessons/0001-total.html');
+  gatePut(ws, 'PATH.md', '1. Total | procedures: sum-v1 | lesson: 0001-total\n');
+  gatePut(ws, 'lessons/0001-total.html', '<body data-lesson-format="2"><div data-block="example" data-procedure="sum-v1">Add two values.</div></body>');
+  const schema = loadTeachSchema(REPO_ROOT), now = new Date('2026-01-01T00:00:00Z');
+  const attempt = writeAttempt(ws, { lesson: '0001-total', conversation: { procedures: ['sum-v1'], check_prompt: 'Add two values', observed_response: 'Added correctly', pass_decision: 'pass' }, now }, schema);
+  const digest = parseFrontmatter(readFileSync(attempt.path, 'utf8')).data.check_digest;
+  const record = writeRecord(ws, { title: 'Sum', kind: 'understanding', lesson: '0001-total', procedures: ['sum-v1'], checkAttempt: attempt.id, checkDigest: digest, now }, schema);
+  const subject = fitSubject(page), before = fitHash(subject);
+  appendFileSync(record.path, '\nMore detail about the passed check.');
+  assert.equal(fitHash(subject), before, 'the visible example uses no omission evidence');
+  gatePut(ws, 'lessons/0001-total.html', '<body data-lesson-format="2">Attempt the known procedure.</body>');
+  const omitted = fitHash(subject);
+  appendFileSync(record.path, '\nChanged omission evidence.');
+  assert.notEqual(fitHash(subject), omitted);
+});
+
+test('depth refuses COMPLETE when a deferred item is needed here without writes or processes', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  put(vault, 'source', '2026-01-01-factor', { source_type: 'article', source_url: 'https://example.org' }, 'A factor multiplies the input.');
+  gatePut(ws, 'evidence/0001/PLAN.md', '# Plan\n## Inventory\n- I1 | 2026-01-01-factor | fact | A factor multiplies | line 2\n');
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'depth', vault);
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  assert.throws(() => gates.recordLessonReader(ws, ws, '1', 'depth', prepared.reader, 'I1 | fact | line 2 | needed here | first action needs it\nLacking: none\nVERDICT: COMPLETE', vault), /deferral/);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('lint stores the exact lesson findings in its own capture namespace', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture } = await import('./teach-gate-fixture.mjs');
+  const { lintWorkspace } = await import('../bin/lib/lesson.ts');
+  const { loadSchema, loadTeachSchema } = await import('../bin/lib/schema.ts');
+  const ws = gateFixture(t);
+  lintWorkspace(ws, { entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), vaultPath: join(ws, 'vault'), recordReceipts: true });
+  const receipt = gates.ledgerRows(ws).find(row => row.gate === 'lint');
+  const capture = join(ws, '.teach-fit/readers/lint', receipt.inputHash + '.reply.json');
+  assert.ok(existsSync(capture), 'lint findings need a capture');
+  assert.deepEqual(JSON.parse(readFileSync(capture, 'utf8')).reply, receipt.evidence);
+});
+
+test('design status validates the rendering record selected by its captured prompt', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, acceptLessonGates } = await import('./teach-gate-fixture.mjs');
+  const { renameSync } = await import('node:fs');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  await acceptLessonGates(ws, page, vault);
+  renameSync(join(ws, 'evidence/0001/rendering.json'), join(ws, 'evidence/0001/custom-rendering.json'));
+  const prepared = gates.designPrompt(ws, '1', { rendering: 'evidence/0001/custom-rendering.json' });
+  const reply = { version: 1, criteria: ['V01', 'V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V08', 'V09', 'V10', 'V11', 'V12'].map(id => ({ id, status: 'MET', reason: 'Synthetic fixture evidence.', evidence: [{ file: 'workspace/drafts/0001-total.html', location: 'h1', quote: 'Total' }] })) };
+  gates.recordDesign(ws, ws, '1', prepared.reader, reply);
+  assert.equal(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === 'design').status, 'PASS');
+});
+
+test('lesson status uses the selected vault for the claims evidence snapshot', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'selected-vault'), page = join(ws, 'drafts/0001-total.html');
+  mkdirSync(vault);
+  put(vault, 'source', '2026-01-01-selected', { source_type: 'article', source_url: 'https://example.org' }, 'Selected evidence.');
+  gatePut(ws, 'drafts/0001-total.html', '<body data-lesson-format="2"><a data-cite="2026-01-01-selected">Evidence</a></body>');
+  gates.recordVerdict(ws, page, 'PASS', undefined, undefined, new Date(), undefined, { vaultPath: vault });
+  assert.equal(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === 'claims').status, 'PASS');
+});
+
+test('depth snapshots include an assigned destination plan before its page is built', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  put(vault, 'source', '2026-01-01-factor', { source_type: 'article', source_url: 'https://example.org' }, 'A factor multiplies the input.');
+  gatePut(ws, 'PATH.md', '1. Total | procedures: none | lesson: 0001-total\n2. Later | procedures: none | lesson: 0002-later\n');
+  gatePut(ws, 'evidence/0001/PLAN.md', '# Plan\n## Inventory\n- I1 | 2026-01-01-factor | fact | A factor multiplies | line 2\n');
+  gatePut(ws, 'evidence/0002/PLAN.md', '# Later plan');
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'depth', vault);
+  assert.match(prepared.prompt, /evidence\/0002\/PLAN.md/);
+  const { lessonReaderSnapshot } = await import('../bin/lib/lesson-inputs.ts');
+  const before = lessonReaderSnapshot(ws, '1', 'depth', vault).inputHash;
+  gatePut(ws, 'evidence/0002/PLAN.md', '# Changed destination plan');
+  assert.notEqual(lessonReaderSnapshot(ws, '1', 'depth', vault).inputHash, before);
+});
+
+test('format 2 claims include source bodies selected by URL citations', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  put(vault, 'source', '2026-01-01-linked', { source_type: 'article', source_url: 'https://example.org/linked' }, 'First body.');
+  gatePut(ws, 'drafts/0001-total.html', '<body data-lesson-format="2"><a href="https://example.org/linked">Evidence</a></body>');
+  gates.recordVerdict(ws, page, 'PASS');
+  appendFileSync(join(vault, 'sources/2026-01-01-linked.md'), '\nChanged body.');
+  assert.equal(gates.gateStatus(ws, page).verdict, null);
+});
+
+test('lint reports an unresolved receipt dependency without writing a capture or starting a process', async t => {
+  const { gateFixture, gatePut, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lintWorkspace } = await import('../bin/lib/lesson.ts');
+  const { loadSchema, loadTeachSchema } = await import('../bin/lib/schema.ts');
+  const ws = gateFixture(t);
+  gatePut(ws, 'drafts/0001-total.html', '<body data-lesson-format="2"><link rel="stylesheet" href="../assets/missing.css"></body>');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const findings = lintWorkspace(ws, { entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), vaultPath: join(ws, 'vault'), recordReceipts: true });
+  assert.ok(findings.some(finding => finding.code === 'LESSON_GATE_RECEIPT' && !finding.warning));
+  assert.deepEqual(gateTree(ws), before); noProcesses();
 });

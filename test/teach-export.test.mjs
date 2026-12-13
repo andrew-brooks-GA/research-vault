@@ -1,3 +1,5 @@
+import { gatePut, seedLessonReceipts } from './teach-gate-fixture.mjs';
+import { upgradeTeachAssets } from '../bin/lib/teach-assets.ts';
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -68,6 +70,11 @@ function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 
   for (const f of ['lessons/0001-one.html', 'lessons/0002-two.html', 'reference/note.html', 'README.md']) {
     if (ungated.includes(f)) continue;
     const page = join(ws, f);
+    if (readFileSync(page, 'utf8').includes('data-lesson-format="2"')) {
+      upgradeTeachAssets(ws);
+      if (!existsSync(join(ws, 'evidence/0001/PLAN.md'))) gatePut(ws, 'evidence/0001/PLAN.md', '# Plan\n## Inventory\n');
+      seedLessonReceipts(ws, page, vault);
+    }
     recordVerdict(repo, page, 'PASS');
     acceptFixtureFit(repo, page);
   }
@@ -1373,7 +1380,7 @@ test('format 2 export refuses changed dependency bytes before creating output', 
   const before = snapshot(course.repo);
   const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
   assert.equal(result.code, 1);
-  assert.ok(result.lines.some(line => line.startsWith('task-export ')));
+  assert.ok(result.lines.some(line => line.includes('missing or stale')));
   assert.deepEqual(snapshot(course.repo), before);
 });
 
@@ -1417,6 +1424,7 @@ test('copied standalone wrapper runs after the plugin that built it has been rem
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   manifest.files.find(file => file.path.endsWith('/requirements.json')).sha256 = labHash(readFileSync(requirementPath));
   writeFileSync(manifestPath, JSON.stringify(manifest));
+  seedLessonReceipts(course.ws, join(course.ws, LAB_LESSON), course.vault);
   recordVerdict(course.repo, join(course.ws, LAB_LESSON), 'PASS');
   acceptFixtureFit(course.repo, join(course.ws, LAB_LESSON));
   const root = tempRoot('rv-export-relocation-');
@@ -1540,4 +1548,44 @@ test('format 2 export manifest hashes every generated page and both derived widg
   for (const [path, bytes] of result.files) {
     if (path.endsWith('.html') || ['assets/quiz.js', 'assets/teach-2/quiz-classic.js', 'check', 'reset', 'runtime/main.mjs', 'runtime/package.json'].includes(path)) assert.equal(manifest.derived[path], labHash(bytes), path);
   }
+});
+
+test('format 2 export refuses missing gates even with skip-ungated without writes or processes', async t => {
+  const { gateFixture, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { renameSync } = await import('node:fs');
+  const { exportWorkspace } = await import('../bin/lib/teach-export.ts');
+  const ws = gateFixture(t);
+  mkdirSync(join(ws, 'lessons'));
+  renameSync(join(ws, 'drafts/0001-total.html'), join(ws, 'lessons/0001-total.html'));
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const result = exportWorkspace(ws, { vaultPath: join(ws, 'vault'), entries: [], skipUngated: true });
+  assert.equal(result.code, 1);
+  for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(result.lines.some(line => line.includes(`${name}: missing or stale`)), name);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('export rechecks the prepared lesson snapshot before creating the destination', async t => {
+  const { gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { writeExport } = await import('../bin/lib/teach-export.ts');
+  const course = standaloneCourse(t);
+  const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
+  assert.equal(result.code, 0, result.lines.join('\n'));
+  assert.equal(typeof result.recheck, 'function');
+  writeFileSync(join(course.ws, 'MISSION.md'), '# Repaired mission');
+  const before = gateTree(course.repo), noProcesses = forbidProcesses(t);
+  assert.throws(() => writeExport(join(course.repo, 'copy'), result.files, result.executable, result.recheck), /gates changed/);
+  assert.deepEqual(gateTree(course.repo), before); noProcesses();
+});
+
+test('skip-ungated cannot hide a format 2 lesson with an invalid filename', async t => {
+  const { gateFixture, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { renameSync } = await import('node:fs');
+  const ws = gateFixture(t);
+  mkdirSync(join(ws, 'lessons'));
+  renameSync(join(ws, 'drafts/0001-total.html'), join(ws, 'lessons/invalid.html'));
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const result = exportWorkspace(ws, { vaultPath: join(ws, 'vault'), entries: [], skipUngated: true });
+  assert.equal(result.code, 1);
+  assert.ok(result.lines.some(line => line.includes('format: invalid lesson identity')));
+  assert.deepEqual(gateTree(ws), before); noProcesses();
 });

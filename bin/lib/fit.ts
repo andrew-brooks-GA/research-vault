@@ -1,11 +1,12 @@
+import { designSnapshot } from './design-inputs.ts';
 import { readFileSync, statSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isInsideWorkspaceFolder } from './containment.ts';
 import { FIT_PATH_LINE_BREAK_RE, fitReplies, removeRubric, restartFitReaders, rubricMatches, rubricPath, storeRubric } from './fit-store.ts';
 import type { FitReply } from './fit-store.ts';
-import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
-import { isFormat2, isLessonWorkspace, lessonPage, lessonPathLine, lessonSourceQuoteText, visibleLessonText } from './lesson-format.ts';
+import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows } from './ledger.ts';
+import { attrOf, openingTags, isFormat2, isLessonWorkspace, lessonPage, lessonPathLine, lessonSourceQuoteText, visibleLessonText } from './lesson-format.ts';
 import { buildRubric, decideCodeLines, rubricEvidence } from './rubric.ts';
 import type { RubricLine } from './rubric.ts';
 import { screenName, screenText } from './screen.ts';
@@ -20,7 +21,7 @@ const DIAGNOSTIC_MAX = 4096;
 export function fitSubject(page: string) {
   const abs = resolve(page);
   const lesson = lessonPage(abs);
-  if (!lesson || lesson.review || !isInsideWorkspaceFolder(lesson.workspace, dirname(abs), abs)) return null;
+  if (!lesson || !isInsideWorkspaceFolder(lesson.workspace, dirname(abs), abs) || (lesson.review && !isFormat2(readFileSync(abs, 'utf8')))) return null;
   if (!isLessonWorkspace(lesson.workspace)) return null;
   const line = lessonPathLine(lesson.workspace, lesson.id);
   return line ? { ...lesson, abs, line } : null;
@@ -63,10 +64,12 @@ function fitSnapshot({ workspace, id, abs, line }: Subject, agentBytes?: Buffer,
     ['rubric', Buffer.from(JSON.stringify(lines))], ['page', page], ['reader', agentBytes ?? readFileSync(FIT_READER)], ...files,
   ];
   if (!legacy) {
-    inputs.push(['procedures', Buffer.from(JSON.stringify(line.procedures ?? null))], ...procedureEvidence(workspace, line.procedures ?? []));
-    if (isFormat2(page.toString('utf8'))) inputs.push(['rubric.ts', readFileSync(new URL('./rubric.ts', import.meta.url))]);
+    const demonstrated = new Set([...openingTags(page.toString('utf8'))].filter(tag => attrOf(tag.attrs, 'data-block') === 'example').map(tag => attrOf(tag.attrs, 'data-procedure')));
+    inputs.push(['procedures', Buffer.from(JSON.stringify(line.procedures ?? null))], ...procedureEvidence(workspace, (line.procedures ?? []).filter(procedure => !demonstrated.has(procedure))));
+    if (isFormat2(page.toString('utf8'))) inputs.push(['rubric.ts', readFileSync(new URL('./rubric.ts', import.meta.url))], ['repair', Buffer.from(designSnapshot(workspace, relative(workspace, abs).replaceAll('\\', '/')).repairHash)]);
   }
-  const fit = contentHash(Buffer.concat(inputs.flatMap(([name, bytes]) => [
+  const orderedInputs = isFormat2(page.toString('utf8')) ? inputs.toSorted(([left], [right]) => left < right ? -1 : left > right ? 1 : 0) : inputs;
+  const fit = contentHash(Buffer.concat(orderedInputs.flatMap(([name, bytes]) => [
     Buffer.from(JSON.stringify([name, bytes?.length ?? null]) + '\n'), ...(bytes ? [bytes] : []),
   ])));
   return { page, files, lines, fit };
@@ -218,7 +221,7 @@ export function recordFit(root: string, subject: Subject, now = new Date()) {
   }
   const verdict: Verdict = misses.length ? 'MISFIT' : 'FITS';
   const file = ledgerKey(root, subject.abs);
-  appendLedgerRow(root, { ts: now.toISOString(), event: 'fit', file, sha256: contentHash(page), fit, verdict, code, readers: readers.map(({ row }) => row) });
+  appendLedgerRow(root, { ts: now.toISOString(), event: 'fit', file, sha256: contentHash(page), fit, ...(isFormat2(html) ? { inputHash: fit, repairHash: designSnapshot(subject.workspace, relative(subject.workspace, subject.abs).replaceAll('\\', '/')).repairHash } : {}), verdict, code, readers: readers.map(({ row }) => row) });
   let cleanupWarning;
   try { removeRubric(subject.workspace, path); }
   catch (err) { cleanupWarning = `gate fit: could not remove rubric scratch: ${show(err instanceof Error ? err.message : 'unknown error')}`; }

@@ -1,8 +1,8 @@
 import { renderLesson, PLAYWRIGHT_INSTALL } from '../lib/teach-render.ts';
-import { designFile } from '../lib/design-inputs.ts';
+import { designFile, pageName } from '../lib/design-inputs.ts';
 // research-teach workspace verbs: record, attempt, lint and next (spec 12 "Workspace store").
 import { upgradeTeachAssets } from '../lib/teach-assets.ts';
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { basename, join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,13 +17,12 @@ import { procedureCheckDigest, writeRecord, supersedeRecord, writeAttempt, impor
 import { progressText, proofText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
-import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, isFormat2, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
+import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, isFormat2, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
 import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { machineLines, taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { contentHash, hasVerdict, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
-import { fitSubject, lessonFits } from '../lib/fit.ts';
+import { appendLedgerRow, LEDGER_FILENAME, ledgerKey, contentHash, hasVerdict, lessonReaderPrompt, recordLessonReader, lessonGateStatus, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
@@ -54,7 +53,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -123,7 +122,7 @@ function lint(ws: string, args: Args, now: Date) {
   }
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   const findings = lintWorkspace(ws, {
-    workspaceDir: ws, vaultPath, entries: buildManifest(vaultPath, now).entries,
+    recordReceipts: true, workspaceDir: ws, vaultPath, entries: buildManifest(vaultPath, now).entries,
     schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now, env: process.env,
     lab: labRules(loadProjectConfig(ws, { schema })?.config.lab),
   });
@@ -179,7 +178,8 @@ function exportCopy(ws: string, args: Args, now: Date) {
     if (exported.error) process.stderr.write(exported.error + '\n');
     return exported.code;
   }
-  try { writeExport(dir, exported.files, exported.executable); } catch (caught) {
+  try { writeExport(dir, exported.files, exported.executable, exported.recheck); } catch (caught) {
+    if (errorCode(caught) === 'LESSON_GATES_CHANGED') { process.stderr.write('teach export: lesson gates changed; nothing written\n'); return EXIT_FAIL; }
     return refuse(`cannot write under ${shownDir} (${readError(caught)}); removed what this run wrote`);
   }
   out(`wrote ${exported.files.size} files to ${shownDir}`);
@@ -543,16 +543,25 @@ export function publishLesson(ws: string, selector: string, vaultPath: string, {
   ensureDestination();
   const diagnosisProblem = taskDiagnosisProblem(ws, lessonNumberOf(basename(draft)));
   if (diagnosisProblem) throw new Error(`TASK_CHECK_DIAGNOSIS: ${diagnosisProblem}`);
-  const subject = fitSubject(draft);
-  if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
-  if (!hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
-  if (subject && !lessonFits(draft, vaultPath)) throw new Error('draft needs a current FITS verdict from the fit gate');
+  const root = ledgerRoot(draft, vaultPath, { workspaceDir: ws });
+  if (!root) throw new Error('lesson gates: no ledger root');
+  const checkGates = () => {
+    const status = lessonGateStatus(root, draft, vaultPath);
+    if (!status.pass) throw new Error(`lesson gates refused; nothing written\n${status.lines.join('\n')}`);
+  };
+  checkGates();
 
   assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
   assertInsideWorkspaceFolder(ws, lessons, published);
   ensureDestination();
   const archive = rebuild ? rebuildArchive(ws, published) : null;
+  checkGates();
   const created = !lstatSync(lessons, { throwIfNoEntry: false });
+  const ledger = join(root, LEDGER_FILENAME);
+  const previousLedger = existsSync(ledger) ? readFileSync(ledger) : null;
+  const archiveExisted = archive ? existsSync(archive.path) : true;
+  const archiveFolderExisted = existsSync(join(ws, 'archive'));
+  let moved = false;
   if (created) mkdirSync(lessons);
   try {
     if (archive) {
@@ -560,8 +569,18 @@ export function publishLesson(ws: string, selector: string, vaultPath: string, {
       if (!existsSync(archive.path)) writeFileSync(archive.path, archive.bytes, { flag: 'wx' });
     }
     renameSync(draft, published);
+    moved = true;
+    appendLedgerRow(root, { event: 'teach-publish', version: 2, file: ledgerKey(root, published), sha256: contentHash(readFileSync(published)), ts: new Date().toISOString() });
   }
   catch {
+    if (moved) renameSync(published, draft);
+    if (archive) {
+      if (moved) writeFileSync(published, archive.bytes);
+      if (!archiveExisted) rmSync(archive.path, { force: true });
+      if (!archiveFolderExisted) rmSync(join(ws, 'archive'), { recursive: true, force: true });
+    }
+    if (previousLedger) writeFileSync(ledger, previousLedger);
+    else rmSync(ledger, { force: true });
     if (created) {
       try { rmdirSync(lessons); } catch { /* another process may have used the new folder */ }
     }
@@ -704,7 +723,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_OK;
     } catch (err) {
       const message = isRecord(err) && typeof err.syscall === 'string' ? 'could not read or write lesson publication files' : err instanceof Error ? err.message : 'could not publish the lesson';
-      process.stderr.write(`teach publish: ${screenProblem(message)}\n`);
+      const safe = /^lesson gates refused; nothing written\n(?:[a-z]+: (?:PASS|missing or stale|format 2 declaration required|not required for a review lesson)(?:\n|$))+$/.test(message) ? message : screenProblem(message);
+      process.stderr.write(`teach publish: ${safe}\n`);
       return EXIT_FAIL;
     }
   }
@@ -722,6 +742,39 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return result.passed ? EXIT_OK : EXIT_FAIL;
     } catch (error) {
       process.stderr.write(`teach render: ${error instanceof Error && error.message === PLAYWRIGHT_INSTALL ? PLAYWRIGHT_INSTALL : 'cannot render the lesson; check its files, assets and browser installation.'}\n`);
+      return EXIT_FAIL;
+    }
+  }
+  if (['lesson', 'lesson-record', 'depth-record', 'gates'].includes(verb ?? '')) {
+    const [id, extra] = rest;
+    if (!sub || !id || extra !== undefined) return usage();
+    try {
+      const ws = workspace(sub, true);
+      if (!ws) throw new Error('reader input: missing workspace');
+      const vault = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path;
+      const root = ledgerRoot(join(ws, 'lessons'), vault, { workspaceDir: ws });
+      if (!root) throw new Error('reader input: no ledger root');
+      if (verb === 'lesson') {
+        const prepared = lessonReaderPrompt(ws, id, 'lesson', vault);
+        out(`Reader: ${prepared.reader}\nPage: ${prepared.prompt}`);
+        return EXIT_OK;
+      }
+      if (verb === 'gates') {
+        const status = lessonGateStatus(root, join(ws, pageName(ws, id)), vault);
+        out(status.lines.join('\n'));
+        return status.pass ? EXIT_OK : EXIT_FAIL;
+      }
+      const reader = textFlag(args, 'reader'), reply = textFlag(args, 'reply');
+      if (!reader || !reply) return usage();
+      const bytes = designFile(ws, reply);
+      if (!bytes) throw new Error('reader reply: missing reply');
+      const kind = verb === 'depth-record' ? 'depth' : 'lesson';
+      const recorded = recordLessonReader(root, ws, id, kind, reader, bytes.toString('utf8'), vault, now);
+      out(`recorded ${kind} ${recorded.verdict} for ${screenName(recorded.file)}`);
+      return recorded.verdict === 'PASS' ? EXIT_OK : EXIT_FAIL;
+    } catch (error) {
+      const cause = error instanceof Error && /^(?:reader|depth|design) (?:input|reply|capture):/.test(error.message) ? error.message : 'cannot resolve the lesson, capture or reply';
+      process.stderr.write(`teach ${verb}: ${cause}\n`);
       return EXIT_FAIL;
     }
   }
@@ -764,6 +817,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const vaultPath = resolve(resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path);
       if (!existsSync(vaultPath)) throw new Error(`no vault at ${displayPath(vaultPath)}`);
       const { page, plan, entries, outOfScope } = depthPrompt(ws, id, buildManifest(vaultPath, now).entries, vaultPath);
+      if (isFormat2(readFileSync(page, 'utf8'))) {
+        const prepared = lessonReaderPrompt(ws, id, 'depth', vaultPath);
+        out(`Reader: ${prepared.reader}\n${prepared.prompt}`);
+        return EXIT_OK;
+      }
       out([
         `Page: ${displayPath(page)}`, `Plan: ${displayPath(plan)}`, `Vault: ${displayPath(vaultPath)}`,
         'Entries (read ONLY these vault entries):', ...(entries.length ? entries : ['(none)']),

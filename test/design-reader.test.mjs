@@ -45,10 +45,9 @@ test('source scan: every design verdict has distinct format 2 acceptance pages a
 // Source-scan guard: workflow order and repair loop must agree with the stored design verdict.
 test('source scan: teaching runs design between lesson reading and depth and repeats every reader after repair', () => {
   const text = read('skills/research-teach/SKILL.md');
-  assert.match(text, /lesson reader, design reader, depth reader/);
+  assert.match(text, /lesson reader, `teach render`, design reader, depth reader/);
   assert.match(text, /After any repair, every reader runs again/);
   assert.match(text, /teach design-record/);
-  assert.match(text, /P8b/);
 });
 
 // Source-scan guard: every verdict fixes the static/rendered boundary used by independent readers.

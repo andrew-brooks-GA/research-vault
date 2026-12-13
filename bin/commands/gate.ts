@@ -108,7 +108,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (sub === 'evidence') {
     const extra = csvList(args.extra);
     // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
-    const { reviewHash } = draftState(repoRoot, abs);
+    const { reviewHash } = draftState(repoRoot, abs, { vaultPath, extra });
     const language = codeLang(repoRoot, abs);
     // With --changed, a Markdown draft's list holds only the citations in the changed units (evidenceFor).
     const changed = args.changed ? changedUnits(repoRoot, abs) : null;
@@ -142,7 +142,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (sub === 'record') {
     let row;
-    try { row = recordVerdict(repoRoot, abs, verdict, note, expect, now); } catch (err) {
+    try { row = recordVerdict(repoRoot, abs, verdict, note, expect, now, undefined, { vaultPath, extra: csvList(args.extra) }); } catch (err) {
       const code = errorCode(err);
       if (code === 'UNIT_NAME_SCREENED') {
         const units = isRecord(err) ? err.units : undefined;
@@ -159,7 +159,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write(`recorded claims ${verdict} for ${screenName(row.file)} @ ${row.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}\n`);
     return EXIT_OK;
   }
-  const status = gateStatus(repoRoot, abs);
+  const status = gateStatus(repoRoot, abs, { vaultPath });
   const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
   process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
   const subject = fitSubject(abs);

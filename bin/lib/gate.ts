@@ -1,3 +1,8 @@
+import { lessonClaimsSnapshot, lessonLintSnapshot, lessonReaderSnapshot } from './lesson-inputs.ts';
+import type { LessonReaderKind } from './lesson-inputs.ts';
+import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows, relativeFile, LEDGER_FILENAME } from './ledger.ts';
+export { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows, relativeFile, LEDGER_FILENAME } from './ledger.ts';
+import { fitStatus, fitSubject } from './fit.ts';
 import { designSnapshot } from './design-inputs.ts';
 import type { DesignOptions } from './design-inputs.ts';
 import { readReaderPrompt, storeReaderPrompt, storeReaderReply } from './fit-store.ts';
@@ -5,7 +10,7 @@ import { readReaderPrompt, storeReaderPrompt, storeReaderReply } from './fit-sto
 // so any edit to the draft invalidates the record. Also derives a draft's evidence list
 // from what it cites, and finds the files the gate covers. A code file the binding's
 // code.globs name is keyed by linked symbol (spec 15); everything else as before.
-import { readFileSync, appendFileSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { join, resolve, relative, dirname, extname, basename, isAbsolute, matchesGlob, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,13 +29,12 @@ import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
-import { sha256Hex } from './hash.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { isoDay } from './time.ts';
 
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
-type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined };
+type GateOptions = ConfigReadOptions & { vaultPath?: string; content?: Buffer | null | undefined };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
@@ -43,7 +47,8 @@ type MarkdownUnit = UnitStart & { end: number; row?: true };
 type UnitHashes = Record<string, string>;
 type RemovedSpan = { start: number; end: number; replacement: string };
 type ImageRef = { shipped: boolean; src: string; markup: string; path: string; file: string; ok: boolean; body: Buffer | null };
-type DraftState = { sha256: string; units: UnitHashes; reviewHash: string };
+type ClaimsSnapshotOptions = { vaultPath?: string; extra?: readonly string[] };
+type DraftState = { extra?: readonly string[]; inputHash?: string; repairHash?: string; sha256: string; units: UnitHashes; reviewHash: string };
 type RecordedVerdict = Omit<DraftState, 'reviewHash'> & {
   ts: string; event: 'claims'; file: string; verdict: unknown; reviewer?: string; note?: unknown; manual?: true; run?: string;
 };
@@ -77,7 +82,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const UNIT_SLUG_MAX_CHARS = 40;
 const UNIT_SUFFIX_START = 2;
 
-export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
+
 export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
 const SATISFIES = new Set(['PASS', 'MERIT']);
 const REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'claims-reviewer.md');
@@ -98,23 +103,6 @@ const isPassingRow = (row: LedgerRow, file: string, hashes: (string | null)[]) =
   row.event === 'claims' && row.file === file && passing(row.verdict) && knownReviewer(row.reviewer, hashes);
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
-export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
-
-// The ledger root for a file: the repo bound above it, else the vault when the file is inside it, else null.
-export function ledgerRoot(abs: string, vaultPath: string, opts?: ConfigReadOptions): string | null {
-  if (compareContainment(vaultPath, abs, undefined, null)) assertInsideVault(vaultPath, abs);
-  const cfg = findProjectConfig(dirname(abs), opts);
-  return cfg ? dirname(cfg.path) : isInside(vaultPath, abs) ? resolve(vaultPath) : null;
-}
-
-export function relativeFile(repoRoot: string, filePath: string): string {
-  return relative(resolve(repoRoot), resolve(repoRoot, filePath)).replace(/\\/g, '/');
-}
-
-export function ledgerKey(repoRoot: string, filePath: string): string {
-  return relativeFile(repoRoot, publishedPagePath(resolve(repoRoot, filePath)));
-}
-
 // Markdown sections: one unit per ATX heading, `sec:<slug>`, from the heading line to the line before
 // the next heading (headings inside fenced code are text); what precedes the first heading is
 // `sec:preamble`. A document with no heading has no sections. Line numbers are 1-based.
@@ -416,25 +404,6 @@ export function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOp
   return codeFiles(cfg, repoRoot).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
 }
 
-export function ledgerRows(repoRoot: string): LedgerRow[] {
-  const ledger = join(repoRoot, LEDGER_FILENAME);
-  assertInsideVault(repoRoot, ledger);
-  return existsSync(ledger)
-    ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).flatMap((line: string) => {
-      try {
-        const row = parseJson(line);
-        return isRecord(row) ? [row] : [];
-      } catch { return []; }
-    }) : [];
-}
-
-export function appendLedgerRow(repoRoot: string, row: LedgerRow): void {
-  const ledger = join(repoRoot, LEDGER_FILENAME);
-  const line = JSON.stringify(row) + '\n';
-  assertInsideVault(repoRoot, ledger);
-  appendFileSync(ledger, line);
-}
-
 export function hasRecordedPass(repoRoot: string, filePath: string, sha256: string, run: string, reviewer: string): boolean {
   const file = ledgerKey(repoRoot, filePath);
   return ledgerRows(repoRoot).some(row =>
@@ -467,21 +436,25 @@ function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, u
 // What a claims row stores of the draft and the files beside it (its sha256 and its unit hashes, which hold the
 // images, scripts and requirements file), with `reviewHash`, the SHA-256 over exactly those: `gate evidence` prints
 // it and `gate record --expect` compares it, so a row is refused when anything it would store changed since.
-export function draftState(repoRoot: string, filePath: string): DraftState {
-  return draftStateFor(repoRoot, filePath, readFileSync(resolve(repoRoot, filePath)));
+export function draftState(repoRoot: string, filePath: string, options: ClaimsSnapshotOptions = {}): DraftState {
+  return draftStateFor(repoRoot, filePath, readFileSync(resolve(repoRoot, filePath)), options);
 }
 
-function draftStateFor(repoRoot: string, filePath: string, content: Buffer): DraftState {
+function draftStateFor(repoRoot: string, filePath: string, content: Buffer, options: ClaimsSnapshotOptions = {}): DraftState {
   const state = { sha256: contentHash(content), units: unitHashes(content, codeLang(repoRoot, filePath)?.lang, resolve(repoRoot, filePath)) };
-  return { ...state, reviewHash: contentHash(JSON.stringify(state)) };
+  const lesson = lessonPage(resolve(repoRoot, filePath));
+  const cfg = loadProjectConfig(repoRoot, { schema: loadSchema(PLUGIN_ROOT) });
+  const vault = options.vaultPath ?? (cfg?.config.vault ? resolve(dirname(cfg.path), cfg.config.vault) : repoRoot);
+  const snapshot = lesson && isFormat2(content.toString('utf8')) ? { ...lessonClaimsSnapshot(lesson.workspace, relativeFile(lesson.workspace, resolve(repoRoot, filePath)), vault, options.extra), extra: options.extra ?? [] } : {};
+  return { ...state, ...snapshot, reviewHash: contentHash(JSON.stringify({ ...state, ...snapshot })) };
 }
 
 // `expect` is the review hash `gate evidence` printed: a mismatch throws (code DRAFT_CHANGED, `actual` the current
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
-export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date(), runReview?: { run: string; reviewer: string }): RecordedVerdict {
+export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date(), runReview?: { run: string; reviewer: string }, options: ClaimsSnapshotOptions = {}): RecordedVerdict {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
   const content = readFileSync(resolve(repoRoot, filePath));
-  const { sha256, units, reviewHash } = draftStateFor(repoRoot, filePath, content);
+  const { sha256, units, reviewHash, inputHash, repairHash, extra } = draftStateFor(repoRoot, filePath, content, options);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
@@ -491,7 +464,7 @@ export function recordVerdict(repoRoot: string, filePath: string, verdict: unkno
       throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
     }
   }
-  const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units };
+  const row: RecordedVerdict = { ts: now.toISOString(), event: 'claims', file: ledgerKey(repoRoot, filePath), sha256, verdict, units, ...(inputHash ? { inputHash, repairHash, extra } : {}) };
   const reviewer = runReview?.reviewer ?? reviewerHash();
   if (reviewer) row.reviewer = reviewer;
   if (runReview) row.run = runReview.run;
@@ -508,6 +481,16 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
   const hashes = reviewers();
+  if (isFormat2(content.toString('utf8')) && lessonPage(resolve(repoRoot, filePath))) {
+    try {
+      const row = rows.findLast(row => {
+        if (!isPassingRow(row, file, hashes) || row.sha256 !== sha256 || !Array.isArray(row.extra) || !row.extra.every((id: unknown): id is string => typeof id === 'string')) return false;
+        const snapshot = draftStateFor(repoRoot, filePath, content, { extra: row.extra, ...(opts?.vaultPath ? { vaultPath: opts.vaultPath } : {}) });
+        return row.inputHash === snapshot.inputHash && row.repairHash === snapshot.repairHash;
+      });
+      return { file, sha256, verdict: row?.verdict ?? null, ts: row?.ts ?? null, units: row ? [] : changedUnits(repoRoot, filePath, { ...opts, content }) };
+    } catch { return { file, sha256, verdict: null, ts: null, units: [] }; }
+  }
   const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.sha256 === sha256);
   const pending = changedUnits(repoRoot, filePath, { ...opts, content });
   // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
@@ -532,7 +515,7 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
 // false when no ledger resolves or the file cannot be read. `teach next` and `teach export` ask this.
 export function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null): boolean {
   try {
-    const opts = { workspaceDir };
+    const opts = { workspaceDir, vaultPath };
     const root = ledgerRoot(file, vaultPath, opts);
     return Boolean(root && gateStatus(root, file, opts).verdict);
   } catch { return false; }
@@ -742,7 +725,7 @@ export function stagedGates(bindingRoot: string, vaultPath: string, cfg?: GateCo
   const cache: ManifestCache = {};
   return pages.map((pagePath: string) => {
     const content = read(pagePath) ?? undefined;
-    const { verdict, reviewerChanged, units } = gateStatus(repoRoot, pagePath, { content });
+    const { verdict, reviewerChanged, units } = gateStatus(repoRoot, pagePath, { content, vaultPath });
     const missing = verdict ? 0 : missingEvidence(repoRoot, pagePath, vaultPath, units, cache, content, now);
     const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
     return { file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(missing && { missing }), ...(differs.length && { differs }) };
@@ -842,9 +825,94 @@ export function recordDesign(root: string, workspace: string, selector: string, 
   const current = designSnapshot(workspace, selector, options);
   if (current.inputHash !== snapshot.inputHash) throw new Error('design reply: snapshot changed before recording');
   storeReaderReply(workspace, 'design', reader, result.evidence, () => appendLedgerRow(root, {
-    event: 'teach-gate', version: 2, gate: 'design', file, sha256: snapshot.sha256,
+    event: 'teach-gate', version: 2, gate: 'design', file, sha256: snapshot.sha256, renderingRecord: options.rendering ?? snapshot.renderingName,
     inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: result.verdict,
     ts: now.toISOString(), readers: [reader], evidence: result.evidence,
   }));
   return { verdict: result.verdict, file };
+}
+
+export function lessonReaderPrompt(workspace: string, selector: string, kind: LessonReaderKind, vault: string) {
+  const snapshot = lessonReaderSnapshot(workspace, selector, kind, vault);
+  const reader = storeReaderPrompt(workspace, kind, snapshot);
+  return { reader, prompt: snapshot.prompt };
+}
+
+export function recordLessonReader(root: string, workspace: string, selector: string, kind: LessonReaderKind, reader: string, reply: string, vault: string, now = new Date()) {
+  const capture = readReaderPrompt(workspace, kind, reader);
+  const snapshot = lessonReaderSnapshot(workspace, selector, kind, vault);
+  if (capture.page !== snapshot.page || capture.inputHash !== snapshot.inputHash || capture.repairHash !== snapshot.repairHash) throw new Error('reader reply: snapshot changed; prepare a fresh reader');
+  const matches = [...reply.matchAll(/^VERDICT: (READS|REVISE|COMPLETE|INCOMPLETE)\s*$/gm)];
+  const verdict = matches[0]?.[1];
+  const allowed = kind === 'lesson' ? ['READS', 'REVISE'] : ['COMPLETE', 'INCOMPLETE'];
+  if (matches.length !== 1 || !verdict || !allowed.includes(verdict) || !reply.trimEnd().endsWith(`VERDICT: ${verdict}`)) throw new Error('reader reply: missing or malformed final verdict');
+  const passed = verdict === 'READS' || verdict === 'COMPLETE';
+  if (verdict === 'COMPLETE') for (const id of snapshot.deferred) {
+    const matching = reply.split(/\r?\n/).map(line => line.replace(/^\s*\||\|\s*$/g, '').split('|').map(field => field.trim())).filter(fields => fields[0] === id);
+    const stateIndex = 3;
+    const evidenceIndex = 4;
+    if (matching.length !== 1 || matching[0]?.[stateIndex] !== 'safe later' || !matching[0]?.[evidenceIndex]) throw new Error('reader reply: each deferral needs one safe later assessment with evidence');
+  }
+  const file = ledgerKey(root, join(workspace, snapshot.page));
+  if (file.startsWith('../') || isAbsolute(file)) throw new Error('reader reply: ledger does not contain the lesson');
+  assertInsideVault(root, join(root, LEDGER_FILENAME));
+  const current = lessonReaderSnapshot(workspace, selector, kind, vault);
+  if (current.inputHash !== snapshot.inputHash) throw new Error('reader reply: snapshot changed before recording');
+  storeReaderReply(workspace, kind, reader, reply, () => appendLedgerRow(root, {
+    event: 'teach-gate', version: 2, gate: kind, file, sha256: snapshot.sha256,
+    inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: passed ? 'PASS' : 'FAIL',
+    ts: now.toISOString(), readers: [reader], evidence: { reply },
+  }));
+  return { verdict: passed ? 'PASS' : 'FAIL', file };
+}
+
+const LESSON_GATE_VERSION = 2;
+type LessonGateRow = { gate: string; status: string };
+export function lessonGateStatus(root: string, page: string, vault: string) {
+  const lesson = lessonPage(page);
+  if (!lesson) throw new Error('lesson gates: expected one lesson');
+  const file = ledgerKey(root, page);
+  const rows = ledgerRows(root).filter(row => row.file === file);
+  const modern = isFormat2(readFileSync(page, 'utf8'));
+  const gates: LessonGateRow[] = [];
+  const inputs: string[] = [contentHash(readFileSync(page))];
+  if (!modern) {
+    const history = rows.some(row => row.event === 'teach-publish' && row.version === LESSON_GATE_VERSION);
+    if (history || lesson.draft) gates.push({ gate: 'format', status: 'format 2 declaration required' });
+    else {
+      gates.push({ gate: 'claims', status: gateStatus(root, page).verdict ? 'PASS' : 'missing or stale' });
+      const subject = fitSubject(page);
+      if (subject) gates.push({ gate: 'fit', status: fitStatus(root, subject).verdict === 'FITS' ? 'PASS' : 'missing or stale' });
+    }
+  } else {
+    for (const gate of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) {
+      if (gate === 'depth' && lesson.review) { gates.push({ gate, status: 'not required for a review lesson' }); continue; }
+      let pass = false;
+      try {
+        if (gate === 'lint') {
+          const snapshot = lessonLintSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), vault);
+          const row = rows.findLast(row => row.event === 'teach-gate' && row.gate === 'lint');
+          inputs.push(snapshot.inputHash);
+          pass = row?.verdict === 'PASS' && row.inputHash === snapshot.inputHash;
+        } else if (gate === 'fit') {
+          const subject = fitSubject(page);
+          const fit = subject && fitStatus(root, subject);
+          if (fit) inputs.push(fit.hash);
+          pass = Boolean(fit && fit.verdict === 'FITS');
+        } else if (gate === 'claims') {
+          const claims = gateStatus(root, page, { vaultPath: vault });
+          inputs.push(JSON.stringify(claims));
+          pass = Boolean(claims.verdict);
+        } else if (gate === 'lesson' || gate === 'depth' || gate === 'design') {
+          const row = rows.findLast(row => row.event === 'teach-gate' && row.gate === gate);
+          const options = typeof row?.renderingRecord === 'string' ? { rendering: row.renderingRecord } : {};
+          const snapshot = gate === 'design' ? designSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), options) : lessonReaderSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), gate, vault);
+          inputs.push(snapshot.inputHash);
+          pass = row?.verdict === 'PASS' && row.inputHash === snapshot.inputHash && row.repairHash === snapshot.repairHash && (gate !== 'design' || 'rendering' in snapshot && snapshot.rendering === true);
+        }
+      } catch { /* An unreadable input cannot pass. */ }
+      gates.push({ gate, status: pass ? 'PASS' : 'missing or stale' });
+    }
+  }
+  return { inputHash: contentHash(JSON.stringify(inputs)), pass: gates.every(row => row.status === 'PASS' || row.status === 'not required for a review lesson'), gates, lines: gates.map(row => `${row.gate}: ${row.status}`) };
 }

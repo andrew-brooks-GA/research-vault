@@ -1,3 +1,4 @@
+import { gatePut, seedLessonReceipts } from './teach-gate-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { parseArgs } from '../bin/lib/args.ts';
@@ -42,6 +43,14 @@ function workspace(t, mission = '# Mission\n') {
   return { root, ws, vault, draft, page, ledger };
 }
 
+function modern(ctx) {
+  writeFileSync(ctx.draft, REBUILT);
+  gatePut(ctx.ws, 'assets/teach-2/bundle.json', '{}');
+  gatePut(ctx.ws, 'evidence/0001/PLAN.md', '# Plan\n## Inventory\n');
+  seedLessonReceipts(ctx.ws, ctx.draft, ctx.vault);
+  return ctx;
+}
+
 const fit = (ctx) => assert.equal(recordFit(ctx.root, fitSubject(ctx.draft)).verdict, 'FITS');
 const claims = (ctx) => recordVerdict(ctx.root, ctx.draft, 'PASS');
 const lint = (ctx) => lintWorkspace(ctx.ws, { entries: [], schema: SCHEMA, teachSchema: TEACH, vaultPath: ctx.vault });
@@ -83,12 +92,12 @@ test('teach lint names task-checked when a Tasks lesson is missing check.sh', (t
 });
 
 for (const [label, prepare, why] of [
-  ['a current FITS verdict', (ctx) => claims(ctx), /fit gate/],
-  ['a current claims verdict', (ctx) => fit(ctx), /claims verdict/],
+  ['a current FITS verdict', (ctx) => claims(ctx), /fit: missing or stale/],
+  ['a current claims verdict', (ctx) => fit(ctx), /claims: missing or stale/],
   ['an available destination', (ctx) => { writeFileSync(ctx.draft, REBUILT); claims(ctx); fit(ctx); writeFileSync(ctx.page, HTML); }, /already exists/],
 ]) {
   test(`teach publish leaves both folders and the ledger untouched without ${label}`, (t) => {
-    const ctx = workspace(t);
+    const ctx = modern(workspace(t));
     prepare(ctx);
     const before = snapshotTree(ctx.root);
     assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), why);
@@ -113,8 +122,8 @@ for (const [label, source] of [['draft folder', true], ['lessons folder', false]
   });
 }
 
-test('after publication both ledger verdicts still apply and the ledger bytes are unchanged', (t) => {
-  const ctx = workspace(t);
+test('after publication gate receipts still apply and format history is appended', (t) => {
+  const ctx = modern(workspace(t));
   claims(ctx);
   fit(ctx);
   const before = readFileSync(ctx.ledger);
@@ -127,7 +136,8 @@ test('after publication both ledger verdicts still apply and the ledger bytes ar
   };
   assert.equal(cli('teach', 'publish', ctx.ws, '1'), 'published lessons/0001-total.html\n');
   assert.match(cli('gate', 'status', ctx.page, '--check'), /^ws\/lessons\/0001-total\.html: PASS @ [a-f\d]{12}\nfit: FITS @ [a-f\d]{12}\n$/);
-  assert.deepEqual(readFileSync(ctx.ledger), before);
+  assert.ok(readFileSync(ctx.ledger).subarray(0, before.length).equals(before));
+  assert.equal(JSON.parse(readFileSync(ctx.ledger, 'utf8').trim().split('\n').at(-1)).event, 'teach-publish');
 });
 
 test('draft pages stay out of the lesson server index', (t) => {
@@ -149,7 +159,7 @@ async function withServer(ctx, visit) {
 }
 
 test('the lesson server index includes the published lesson', { timeout: 10_000 }, async (t) => {
-  const ctx = workspace(t);
+  const ctx = modern(workspace(t));
   claims(ctx);
   fit(ctx);
   publishLesson(ctx.ws, ID, ctx.vault);
@@ -161,7 +171,7 @@ test('the lesson server index includes the published lesson', { timeout: 10_000 
 });
 
 test('the lesson server serves the published lesson URL', { timeout: 10_000 }, async (t) => {
-  const ctx = workspace(t);
+  const ctx = modern(workspace(t));
   claims(ctx);
   fit(ctx);
   publishLesson(ctx.ws, ID, ctx.vault);
@@ -206,11 +216,11 @@ test('gate status --check requires a current fit verdict as well as claims', asy
 
 
 test('teach publish refuses an unassigned draft after its claims pass', (t) => {
-  const ctx = workspace(t);
-  writeFileSync(join(ctx.ws, 'PATH.md'), '1. Find the total | after: floor\n');
+  const ctx = modern(workspace(t));
   claims(ctx);
+  writeFileSync(join(ctx.ws, 'PATH.md'), '1. Find the total | after: floor\n');
   const before = lessonFiles(ctx);
-  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /add the lesson: field in PATH.md/);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /fit: missing or stale/);
   assert.deepEqual(lessonFiles(ctx), before);
 });
 
@@ -246,7 +256,7 @@ function snapshotTree(root) {
 function rebuildWorkspace(t) {
   const ctx = workspace(t);
   writeFileSync(ctx.page, HTML);
-  writeFileSync(ctx.draft, REBUILT);
+  modern(ctx);
   return ctx;
 }
 
@@ -267,7 +277,8 @@ test('teach publish --rebuild archives old bytes and atomically replaces the sam
   assert.equal(readFileSync(join(ctx.ws, 'archive', 'lessons', `${ID}-${hash}.html`), 'utf8'), HTML);
   assert.equal(readFileSync(ctx.page, 'utf8'), REBUILT);
   assert.equal(existsSync(ctx.draft), false);
-  assert.deepEqual(readFileSync(ctx.ledger), ledger);
+  assert.ok(readFileSync(ctx.ledger).subarray(0, ledger.length).equals(ledger));
+  assert.equal(JSON.parse(readFileSync(ctx.ledger, 'utf8').trim().split('\n').at(-1)).event, 'teach-publish');
   assert.equal(readFileSync(join(ctx.ws, 'attempts', 'old.json'), 'utf8'), attempt);
   assert.equal(existsSync(join(ctx.ws, '.teach-state')), false);
 });
@@ -283,8 +294,8 @@ test('teach lint permits only the format 2 draft over format 1 rebuild pair', t 
 });
 
 for (const [label, prepare, reason] of [
-  ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /current claims verdict/],
-  ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /current FITS verdict/],
+  ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /claims: missing or stale/],
+  ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /fit: missing or stale/],
   ['format 2 draft', ctx => { writeFileSync(ctx.draft, HTML); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
   ['format 1 publication', ctx => { writeFileSync(ctx.page, REBUILT); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
 ]) {
@@ -340,4 +351,64 @@ test('publish refuses a checker without current diagnostic captures before chang
   const before = snapshotTree(ctx.root);
   assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /TASK_CHECK_DIAGNOSIS/);
   assert.deepEqual(snapshotTree(ctx.root), before);
+});
+
+test('format 2 publish refuses every missing gate before any write or process', async t => {
+  const { gateFixture, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  assert.throws(() => publishLesson(ws, '1', vault), error => {
+    for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(error.message.includes(`${name}: missing or stale`), name);
+    return true;
+  });
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('publication preserves all receipts and records format history that refuses a removed declaration', async t => {
+  const { gateFixture, gatePut, gateTree, acceptLessonGates, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lessonGateStatus } = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), draft = join(ws, 'drafts/0001-total.html'), page = join(ws, 'lessons/0001-total.html');
+  await acceptLessonGates(ws, draft, vault);
+  assert.equal(lessonGateStatus(ws, draft, vault).pass, true);
+  publishLesson(ws, '1', vault);
+  assert.equal(lessonGateStatus(ws, page, vault).pass, true, 'publication must preserve freshness');
+  gatePut(ws, 'lessons/0001-total.html', readFileSync(page, 'utf8').replace(' data-lesson-format="2"', ''));
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  assert.deepEqual(lessonGateStatus(ws, page, vault).lines, ['format: format 2 declaration required']);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('lesson reader commands capture replies and gates prints every status without writes', async t => {
+  const { gateFixture, gatePut, gateTree } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t);
+  let out = '', err = '';
+  const stdout = process.stdout.write, stderr = process.stderr.write;
+  process.stdout.write = text => { out += text; return true; };
+  process.stderr.write = text => { err += text; return true; };
+  try {
+    assert.equal(await teach(parseArgs(['teach', 'lesson', ws, '1', '--vault', join(ws, 'vault')])), 0);
+    const reader = /^Reader: (.+)$/m.exec(out)?.[1];
+    assert.ok(reader); assert.ok(!out.includes(ws));
+    gatePut(ws, 'reply.txt', 'Clear.\nVERDICT: READS');
+    out = '';
+    assert.equal(await teach(parseArgs(['teach', 'lesson-record', ws, '1', '--reader', reader, '--reply', 'reply.txt', '--vault', join(ws, 'vault')])), 0);
+    assert.equal(out, 'recorded lesson PASS for lessons/0001-total.html\n');
+    out = '';
+    const before = gateTree(ws);
+    assert.equal(await teach(parseArgs(['teach', 'gates', ws, '1', '--vault', join(ws, 'vault')])), 1);
+    assert.match(out, /lesson: PASS/); assert.match(out, /claims: missing or stale/);
+    assert.deepEqual(gateTree(ws), before); assert.equal(err, '');
+  } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+});
+
+test('teach publish prints one plain line per refused gate', async t => {
+  const { gateFixture, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), before = gateTree(ws), noProcesses = forbidProcesses(t);
+  let output = '';
+  const stderr = process.stderr.write;
+  process.stderr.write = text => { output += text; return true; };
+  try { assert.equal(await teach(parseArgs(['teach', 'publish', ws, '1', '--vault', join(ws, 'vault')])), 1); }
+  finally { process.stderr.write = stderr; }
+  assert.equal(output, 'teach publish: lesson gates refused; nothing written\nlint: missing or stale\nfit: missing or stale\nlesson: missing or stale\ndesign: missing or stale\ndepth: missing or stale\nclaims: missing or stale\n');
+  assert.deepEqual(gateTree(ws), before); noProcesses();
 });

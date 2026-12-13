@@ -225,7 +225,7 @@ export function runFitHook(handle: (event: unknown) => void): void {
 
 // Other reader kinds have workspace-local namespaces. The legacy fit prompt and store stay unchanged.
 export type ReaderKind = 'lesson' | 'design' | 'depth';
-function readerFolder(workspace: string, kind: ReaderKind): string {
+function readerFolder(workspace: string, kind: ReaderKind | 'lint'): string {
   let folder = workspace;
   for (const part of [FIT_SCRATCH_DIR, 'readers', kind]) {
     folder = join(folder, part);
@@ -235,7 +235,7 @@ function readerFolder(workspace: string, kind: ReaderKind): string {
   return folder;
 }
 
-function readerFile(workspace: string, kind: ReaderKind, reader: string, suffix: string): string {
+function readerFile(workspace: string, kind: ReaderKind | 'lint', reader: string, suffix: string): string {
   if (!AGENT_ID.test(reader)) throw new Error('reader capture: invalid reader id');
   const file = join(readerFolder(workspace, kind), reader + suffix);
   const stat = lstatSync(file, { throwIfNoEntry: false });
@@ -266,6 +266,19 @@ export function storeReaderReply(workspace: string, kind: ReaderKind, reader: st
     try { publish(); } catch {
       unlinkSync(file);
       throw new Error('reader capture: verdict could not be recorded');
+    }
+  });
+}
+
+// Lint captures machine findings, without inventing a reader or a reader verdict.
+export function storeLintReceipt(workspace: string, hash: string, evidence: unknown, publish: () => void): void {
+  const file = readerFile(workspace, 'lint', hash, '.reply.json');
+  const previous = lstatSync(file, { throwIfNoEntry: false }) ? readFileSync(file) : null;
+  completeFile(dirname(file), JSON.stringify({ agentKind: 'lint', reply: evidence }), temp => {
+    renameSync(temp, file);
+    try { publish(); } catch {
+      if (previous) writeFileSync(file, previous); else unlinkSync(file);
+      throw new Error('lint capture: verdict could not be recorded');
     }
   });
 }

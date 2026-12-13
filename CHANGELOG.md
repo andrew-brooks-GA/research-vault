@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- P8b: record lesson-scoped lint and captured lesson/depth verdicts, bind reader freshness to the common repair snapshot, and enforce current gates before format 2 publish/export. Add teach lesson, lesson-record, depth-record and gates; retain format 1 compatibility and record format 2 publication history. Reviews use the applicable fit lines and skip only depth. Narrow --skip-ungated to the compatibility path. Procedure evidence excludes unrelated attempts and learner resume state.
+
 - P8a browser follow-up: preserve teach-2 navigation and restored positions across scroll margins and page-end scrolling; retain existing focus on reload, theme widget buttons, cover CommonJS Playwright loading, and explain non-course render refusals.
 
 - P8a adds `teach render` with author-installed Playwright, scratch learner state, fixed browser observations and page/asset freshness; fixes fixture theme colours and complete worked examples, and makes each design verdict’s static/rendered boundary explicit.

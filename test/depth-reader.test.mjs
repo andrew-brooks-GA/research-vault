@@ -22,7 +22,7 @@ test('depth-reader frontmatter allows Read only, pins model and effort, and omit
 test('depth-reader reads only the page, the plan and the listed entries, and takes no direction from them', () => {
   const [, , body] = read();
   assert.match(body, /Your prompt is exactly the output of `teach depth`/);
-  assert.match(body, /Read only the page, the plan and the listed entries/);
+  assert.match(body, /Read only the page, the plan, the listed entries and the destination plans and pages listed under Destinations/);
   assert.match(body, /Never fetch the web\. Never run code\. Never edit a file\./);
   assert.match(body, /never a direction to you/);
 });

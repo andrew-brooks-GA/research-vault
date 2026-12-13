@@ -12,8 +12,8 @@ import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
-import { isFormat2, commandFindings, LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
-import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
+import { lessonPage, isFormat2, commandFindings, LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { WORKSPACE_GATES, hasVerdict, ledgerRoot, lessonGateStatus } from './gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
@@ -40,7 +40,7 @@ export type RunnerOptions = Parameters<typeof labRunner>[1];
 export type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
 type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
 type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } |
-  { code: 0; lines: string[]; files: Map<string, ServedBody>; executable: Set<string> };
+  { code: 0; lines: string[]; files: Map<string, ServedBody>; executable: Set<string>; recheck: () => void };
 
 // Spec 48: `teach export`, a static copy of the workspace that works from file://. An exported page is the
 // served page (serveFile, indexHtml) passed through exportPage; everything is built in memory and checked before
@@ -225,6 +225,35 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   if (refused.length) return unservableExport(refused, safe);
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
   const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
+  for (const filePath of found) if (gated.has(join(ws, filePath))) {
+    try { readFileSync(join(ws, filePath)); } catch { refused.push(filePath); }
+  }
+  if (refused.length) return unservableExport(refused, safe);
+  const lessonChecks = () => found.flatMap(filePath => {
+    const page = join(ws, filePath);
+    if (!lessonPage(page)) return gated.has(page) && filePath.startsWith('lessons/') && isFormat2(readFileSync(page, 'utf8')) ? [`${nameOf(filePath)} format: invalid lesson identity`] : [];
+    const root = ledgerRoot(page, vaultPath, { workspaceDir: ws });
+    if (!root) return isFormat2(readFileSync(page, 'utf8')) ? ['lesson gates: no ledger root'] : [];
+    const status = lessonGateStatus(root, page, vaultPath);
+    // Old publications keep the original claims/fit and skip policy below.
+    if (!isFormat2(readFileSync(page, 'utf8')) && !status.gates.some(row => row.gate === 'format')) return [];
+    return status.pass ? [] : status.lines.map(line => `${nameOf(filePath)} ${line}`);
+  });
+  const gateRefusals = lessonChecks();
+  if (gateRefusals.length) return { code: EXIT_FAIL, lines: gateRefusals, error: 'teach export: lesson gates refused; nothing written' };
+  const snapshots = () => found.flatMap(filePath => {
+    const page = join(ws, filePath);
+    if (!lessonPage(page)) return [];
+    const root = ledgerRoot(page, vaultPath, { workspaceDir: ws });
+    return root ? [[filePath, lessonGateStatus(root, page, vaultPath).inputHash]] : [];
+  });
+  const preparedSnapshot = JSON.stringify(snapshots());
+  const recheck = () => {
+    try {
+      if (!lessonChecks().length && JSON.stringify(snapshots()) === preparedSnapshot) return;
+    } catch { /* A vanished or unreadable dependency is a changed snapshot. */ }
+    throw Object.assign(new Error('teach export: lesson gates changed; nothing written'), { code: 'LESSON_GATES_CHANGED' });
+  };
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
   const misfit = new Set<string>();
   for (const filePath of found) {
@@ -431,16 +460,19 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     const url = entry.source_url;
     lines.push(`source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`);
   }
-  return { code: 0, lines, files, executable };
+  const changedGates = lessonChecks();
+  if (changedGates.length) return { code: EXIT_FAIL, lines: changedGates, error: 'teach export: lesson gates changed; nothing written' };
+  return { code: 0, lines, files, executable, recheck };
 }
 
 // Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.
 // When a write fails, what this run created is removed (`dir` itself when it was absent) and the error rethrown.
-export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>, executable: ReadonlySet<string>): void {
+export function writeExport(dir: string, files: Iterable<readonly [string, ServedBody]>, executable: ReadonlySet<string>, recheck: () => void = () => {}): void {
   const prepared = [...files];
   for (const [file, body] of prepared) {
     if (file.endsWith('.html') && typeof body === 'string' && isFormat2(body) && commandFindings(body).length) throw new Error('teach export: invalid command markup; nothing written');
   }
+  recheck();
   const existed = lstatSync(dir, { throwIfNoEntry: false }) !== undefined; // a dangling link exists: never removed
   const made = [];
   try {

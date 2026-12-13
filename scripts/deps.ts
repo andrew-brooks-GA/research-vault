@@ -51,6 +51,13 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ...['docs/REFERENCE.md', 'docs/CODEX.md', 'skills/research-teach/SKILL.md', 'test/teach-drafts.test.mjs'].map<Coupling>(endpoint => ['bin/commands/teach.ts', endpoint, 'P8b reader capture verbs, read-only gate status and refusal output']),
+  ['bin/lib/lesson-inputs.ts', 'agents/depth-reader.md', 'Workspace-relative captured depth prompt and listed deferral destinations'],
+  ['bin/lib/fit-store.ts', 'test/gate.test.mjs', 'Lint capture namespace and stored findings envelope'],
+  ['bin/lib/gate.ts', 'test/teach-gate-fixture.mjs', 'Version 2 receipt fields and synthetic gate fixtures'],
+  ['bin/lib/design-inputs.ts', 'bin/lib/lesson-inputs.ts', 'Shared named byte inputs and publication-normalized repair snapshot'],
+  ['bin/lib/ledger.ts', 'docs/REFERENCE.md', 'Normalized lesson ledger keys and append-only receipt rows'],
+  ['bin/commands/gate.ts', 'skills/research-claims-gate/SKILL.md', 'Format 2 extra evidence ids repeated when recording the review hash'],
   ...['docs/REFERENCE.md', 'skills/research-teach/SKILL.md', 'AGENTS.md', 'SECURITY.md', 'test/teach-render.test.mjs', 'test/teach-render-browser.test.mjs'].map<Coupling>(endpoint => ['bin/lib/teach-render.ts', endpoint, 'P8a author Playwright resolution, rendering command and record contract']),
   ['bin/lib/teach-render.ts', 'bin/lib/render-probe.mjs', 'Browser probe entry points passed to Chromium and replay observation globals'],
   ['bin/lib/design-inputs.ts', 'bin/lib/render-probe.mjs', 'Fixed rendering check IDs and observation vocabulary'],
@@ -1303,7 +1310,7 @@ export const COUPLINGS: Coupling[] = [
   ['skills/research-orchestrate/SKILL.md', 'vault-template/.gitignore', 'unprotected recovery names the ignored run directory', '.research-tasks'],
   ['bin/lib/files.ts', '.gitignore', 'SKIP_DIRS and the ignore list both name _index and _obsidian', '_obsidian'],
   ['bin/lib/citations.ts', 'bin/lib/gate.ts', "checkCitations status values 'ok', 'stale', 'uncovered'"],
-  ['bin/lib/gate.ts', 'skills/research-claims-gate/SKILL.md', 'VERDICTS, LEDGER_FILENAME and the fact:N/quiz:N unit names', '.research-vault-ledger.jsonl'],
+  ['bin/lib/ledger.ts', 'skills/research-claims-gate/SKILL.md', 'The ledger filename', '.research-vault-ledger.jsonl'],
   ['bin/lib/gate.ts', 'agents/claims-reviewer.md', 'the renderEvidence line format, unit names and verdict tokens; recordVerdict hashes this file into the reviewer field'],
   ['bin/lib/gate.ts', 'skills/research-claims-gate/SKILL.md', "the 'image: <workspace-relative path> sha256:<hash>' evidence line and the img:<src> unit name are copied", 'image: '],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', "the 'image: <workspace-relative path> sha256:<hash>' evidence line and the img:<src> unit name are copied", 'image: '],
@@ -1318,8 +1325,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/gate.ts', 'test/gate.test.mjs', 'the bad-verdict test checks the CLI usage line', 'rubric <lesson page>'],
   ['bin/lib/gate.ts', 'bin/lib/codex-review.ts', 'the shared wording for the marked-unit refusal', 'has a changed unit whose name cannot be printed as it is'],
   ['bin/lib/codex-review.ts', 'test/codex-review.test.mjs', 'the exact marked-unit refusal message', 'review draft has a changed unit whose name cannot be printed as it is; give it a plain name'],
-  ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'the ledger filename and the verdicts', '.research-vault-ledger.jsonl'],
-  ['bin/lib/gate.ts', 'test/gate.test.mjs', 'each ledger line is one compact JSON object followed by a newline', /(?:JSON\.stringify\(row\) \+ '|\{"event":"fit","file":"draft\.md","verdict":"FITS"\})\\n'/],
+  ['bin/lib/ledger.ts', 'docs/REFERENCE.md', 'the ledger filename', '.research-vault-ledger.jsonl'],
+  ['bin/lib/ledger.ts', 'test/gate.test.mjs', 'each ledger line is one compact JSON object followed by a newline', /(?:JSON\.stringify\(row\) \+ '|\{"event":"fit","file":"draft\.md","verdict":"FITS"\})\\n'/],
   ['bin/lib/gate.ts', 'bin/lib/lesson-format.ts', "unitHashes depends on blockSpans returning the data-block names 'fact' and 'quiz' and their inner HTML offsets"],
   ['bin/lib/gate.ts', 'skills/research-claims-gate/SKILL.md', "changedCites's rules are restated: the changed units' citations, a changed row's section, the whole file's when none"],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', "changedCites's rules are restated: the changed units' citations, a changed row's section, the whole file's when none"],

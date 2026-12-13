@@ -53,7 +53,8 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
     result.push({ id, from, text: text(...args), by, absence });
   const { kind, answer } = courseKind(ws, true);
   const constraints = answers(ws, CONSTRAINTS_HEADING);
-  if (kind === 'tasks') {
+  const review = isReviewLesson(line.lesson ?? '');
+  if (kind === 'tasks' && !review) {
     const needsTaskShape = !isProject(line) && !isReviewLesson(line.lesson ?? '') &&
       constraints.some((bullet) => /^task environment\s*:\s*\S/i.test(bullet));
     const { absence, text } = RUBRIC.taskChecked;
@@ -66,20 +67,20 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
       else add('task-first', answer, RUBRIC.legacyTaskFirst);
     }
   }
-  const procedures = legacy ? [] : newProcedures(ws, line.procedures ?? []);
+  const procedures = legacy || review ? [] : newProcedures(ws, line.procedures ?? []);
   if (procedures.length) add('example-first', `procedures: ${procedures.join(', ')}`, RUBRIC.exampleFirst, procedures);
   const prefs = missionPrefs(ws);
-  if (prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
+  if (!review && prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
     const hint = constraints.find((bullet) => missionBulletKey(bullet) === 'hints');
     if (hint !== undefined) add('hints', hint, RUBRIC.hints);
   }
   const storedTools = answers(ws, KNOWN_TOOLS_HEADING);
   const tools = storedTools.length ? missionKnownTools(ws) : null;
-  if (tools?.size) add('known-tools', storedTools.join(', '), legacy ? RUBRIC.legacyKnownTools : RUBRIC.knownTools, tools);
-  if (line.tool) add('path-tool', line.toolAnswer ?? `tool: ${line.tool}`, RUBRIC.pathTool, line.tool, kind === 'reading');
+  if (!review && tools?.size) add('known-tools', storedTools.join(', '), legacy ? RUBRIC.legacyKnownTools : RUBRIC.knownTools, tools);
+  if (!review && line.tool) add('path-tool', line.toolAnswer ?? `tool: ${line.tool}`, RUBRIC.pathTool, line.tool, kind === 'reading');
   else if (line.terms.length) add('path-terms', line.termsAnswer ?? `terms: ${line.terms.join(', ')}`, RUBRIC.pathTerms, line.terms);
   const success = missionCriteria(ws);
-  if (success.length) add('success', success.join(' / '), RUBRIC.success, success, kind === 'reading');
+  if (success.length) add('success', success.join(' / '), RUBRIC.success, success, review || kind === 'reading');
   const scope = answers(ws, OUT_OF_SCOPE_HEADING);
   if (scope.length) add('out-of-scope', scope.join(' / '), RUBRIC.outOfScope, scope);
   const other = constraints.filter((bullet) => !SKIP_CONSTRAINTS.has(missionBulletKey(bullet)));

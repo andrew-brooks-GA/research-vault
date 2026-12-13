@@ -99,14 +99,14 @@ export function deferrals(ws: string): Deferral[] {
 // What `teach depth` prints for the depth reader: the page (a draft before a published page), its plan, the entries of
 // type note or synthesis the page cites, every inventory source entry, and the mission's Out of scope bullets.
 // Throws when the lesson or its plan is not a regular file in the workspace, and for a review lesson, which has no plan.
-export function depthPrompt(ws: string, selector: string, entries: readonly { id: string; type?: unknown }[], vault: string): { page: string; plan: string; entries: string[]; outOfScope: string[] } {
+export function depthPrompt(ws: string, selector: string, entries: readonly { id: string; type?: unknown }[], vault: string, pageFile?: string): { page: string; plan: string; entries: string[]; outOfScope: string[] } {
   let wanted = selector;
   if (!LESSON_ID_RE.test(selector)) {
     if (!/^\d+$/.test(selector) || selector.length > LESSON_NUMBER_DIGITS) throw new Error('expected a lesson id or number');
     wanted = selector.padStart(LESSON_NUMBER_DIGITS, '0');
   }
   const pages = lessonPages(ws, wanted);
-  const [found] = pages;
+  const found = pageFile ? pages.find(page => page.file === pageFile) : pages[0];
   if (!found) throw new Error(`no draft or lesson ${wanted}`);
   if (pages.some(({ id }) => id !== found.id)) throw new Error(`more than one lesson ${wanted}; give the lesson id`);
   if (isReviewLesson(found.id)) throw new Error(`${found.id} is a review lesson: it has no plan and skips the depth reader`);
