@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Explain missing, failed and stale format 2 lesson receipts in `teach gates` and publication refusals, distinguishing page, repair-input and rendering changes without running gates; preserve format 1 output and exit codes.
+
 - Clarify that the teach interview asks every success or scope term across calls and states preferences before research and interview completion, with wording guards.
 
 - Name every teach verb in `teach --help`, guard the list against USAGE, and document `teach reset` in its own section.

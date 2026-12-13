@@ -725,7 +725,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const message = isRecord(err) && typeof err.syscall === 'string' ? 'could not read or write lesson publication files' : err instanceof Error ? err.message : 'could not publish the lesson';
       const lines = message.split('\n');
       const safe = lines[0] === 'lesson gates refused; nothing written' && lines.slice(1).every(line =>
-        /^(?:[a-z]+: (?:PASS|missing or stale|format 2 declaration required|not required for a review lesson)|findings: \d+ open)$/.test(line) ||
+        /^(?:[a-z]+: (?:PASS|missing or stale|missing: no receipt|failed: last receipt is (?:FAIL|MISFIT|FAIL-as-sent)|stale: (?:page changed|repair inputs changed|rendering record changed|rendering record missing or stale|inputs changed)|format 2 declaration required|not required for a review lesson)|findings: \d+ open)$/.test(line) ||
         /^  (?:lesson|depth|design)-[^:]+-\d+: /.test(line) && line.trimStart() === screenText(line.trimStart(), WORKSPACE_TEXT_MAX)) ? message : screenProblem(message);
       process.stderr.write(`teach publish: ${safe}\n`);
       return EXIT_FAIL;

@@ -1380,7 +1380,7 @@ test('format 2 export refuses changed dependency bytes before creating output', 
   const before = snapshot(course.repo);
   const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {} });
   assert.equal(result.code, 1);
-  assert.ok(result.lines.some(line => line.includes('missing or stale')));
+  assert.ok(result.lines.some(line => line.includes('stale: inputs changed')), result.lines.join('\n'));
   assert.deepEqual(snapshot(course.repo), before);
 });
 
@@ -1560,7 +1560,7 @@ test('format 2 export refuses missing gates even with skip-ungated without write
   const before = gateTree(ws), noProcesses = forbidProcesses(t);
   const result = exportWorkspace(ws, { vaultPath: join(ws, 'vault'), entries: [], skipUngated: true });
   assert.equal(result.code, 1);
-  for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(result.lines.some(line => line.includes(`${name}: missing or stale`)), name);
+  for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(result.lines.some(line => line.includes(`${name}: missing: no receipt`)), name);
   assert.deepEqual(gateTree(ws), before); noProcesses();
 });
 

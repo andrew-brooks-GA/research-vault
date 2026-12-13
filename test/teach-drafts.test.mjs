@@ -92,8 +92,8 @@ test('teach lint names task-checked when a Tasks lesson is missing check.sh', (t
 });
 
 for (const [label, prepare, why] of [
-  ['a current FITS verdict', (ctx) => claims(ctx), /fit: missing or stale/],
-  ['a current claims verdict', (ctx) => fit(ctx), /claims: missing or stale/],
+  ['a current FITS verdict', (ctx) => claims(ctx), /fit: missing: no receipt/],
+  ['a current claims verdict', (ctx) => fit(ctx), /claims: missing: no receipt/],
   ['an available destination', (ctx) => { writeFileSync(ctx.draft, REBUILT); claims(ctx); fit(ctx); writeFileSync(ctx.page, HTML); }, /already exists/],
 ]) {
   test(`teach publish leaves both folders and the ledger untouched without ${label}`, (t) => {
@@ -220,7 +220,7 @@ test('teach publish refuses an unassigned draft after its claims pass', (t) => {
   claims(ctx);
   writeFileSync(join(ctx.ws, 'PATH.md'), '1. Find the total | after: floor\n');
   const before = lessonFiles(ctx);
-  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /fit: missing or stale/);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /fit: missing: no receipt/);
   assert.deepEqual(lessonFiles(ctx), before);
 });
 
@@ -294,8 +294,8 @@ test('teach lint permits only the format 2 draft over format 1 rebuild pair', t 
 });
 
 for (const [label, prepare, reason] of [
-  ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /claims: missing or stale/],
-  ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /fit: missing or stale/],
+  ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /claims: stale: page changed/],
+  ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /fit: stale: page changed/],
   ['format 2 draft', ctx => { writeFileSync(ctx.draft, HTML); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
   ['format 1 publication', ctx => { writeFileSync(ctx.page, REBUILT); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
 ]) {
@@ -358,7 +358,7 @@ test('format 2 publish refuses every missing gate before any write or process', 
   const ws = gateFixture(t), vault = join(ws, 'vault');
   const before = gateTree(ws), noProcesses = forbidProcesses(t);
   assert.throws(() => publishLesson(ws, '1', vault), error => {
-    for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(error.message.includes(`${name}: missing or stale`), name);
+    for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(error.message.includes(`${name}: missing: no receipt`), name);
     return true;
   });
   assert.deepEqual(gateTree(ws), before); noProcesses();
@@ -396,7 +396,7 @@ test('lesson reader commands capture replies and gates prints every status witho
     out = '';
     const before = gateTree(ws);
     assert.equal(await teach(parseArgs(['teach', 'gates', ws, '1', '--vault', join(ws, 'vault')])), 1);
-    assert.match(out, /lesson: PASS/); assert.match(out, /claims: missing or stale/);
+    assert.match(out, /lesson: PASS/); assert.match(out, /claims: missing: no receipt/);
     assert.deepEqual(gateTree(ws), before); assert.equal(err, '');
   } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
 });
@@ -409,6 +409,85 @@ test('teach publish prints one plain line per refused gate', async t => {
   process.stderr.write = text => { output += text; return true; };
   try { assert.equal(await teach(parseArgs(['teach', 'publish', ws, '1', '--vault', join(ws, 'vault')])), 1); }
   finally { process.stderr.write = stderr; }
-  assert.equal(output, 'teach publish: lesson gates refused; nothing written\nlint: missing or stale\nfit: missing or stale\nlesson: missing or stale\ndesign: missing or stale\ndepth: missing or stale\nclaims: missing or stale\nfindings: PASS\n');
+  assert.equal(output, 'teach publish: lesson gates refused; nothing written\nlint: missing: no receipt\nfit: missing: no receipt\nlesson: missing: no receipt\ndesign: missing: no receipt\ndepth: missing: no receipt\nclaims: missing: no receipt\nfindings: PASS\n');
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+for (const [change, expected] of [
+  ['page', 'stale: page changed'],
+  ['repair', 'stale: repair inputs changed'],
+]) test(`format 2 gates explain ${change} changes without writes or processes`, async t => {
+  const { gateFixture, acceptLessonGates, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lessonGateStatus } = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  await acceptLessonGates(ws, page, vault);
+  const target = change === 'page' ? page : join(ws, 'evidence/0001/PLAN.md');
+  writeFileSync(target, readFileSync(target, 'utf8') + '\n');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const status = lessonGateStatus(ws, page, vault);
+  for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(status.lines.includes(`${name}: ${expected}`), status.lines.join('\n'));
+  assert.equal(status.pass, false);
+  let output = '';
+  const stderr = process.stderr.write;
+  process.stderr.write = text => { output += text; return true; };
+  try { assert.equal(await teach(parseArgs(['teach', 'publish', ws, '1', '--vault', vault])), 1); }
+  finally { process.stderr.write = stderr; }
+  assert.equal(output, `teach publish: lesson gates refused; nothing written\n${status.lines.join('\n')}\n`);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('format 2 gates explain current failing receipts', async t => {
+  const { gateFixture, acceptLessonGates, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lessonGateStatus, LEDGER_FILENAME } = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  await acceptLessonGates(ws, page, vault);
+  const ledger = join(ws, LEDGER_FILENAME);
+  const rows = readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  for (const row of rows) {
+    row.verdict = row.event === 'fit' ? 'MISFIT' : row.event === 'claims' ? 'FAIL-as-sent' : 'FAIL';
+    if (row.gate === 'lint') delete row.repairHash; // Real lint receipts retain only inputHash.
+  }
+  writeFileSync(ledger, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const status = lessonGateStatus(ws, page, vault);
+  for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) assert.ok(status.lines.includes(`${name}: failed: last receipt is ${name === 'fit' ? 'MISFIT' : name === 'claims' ? 'FAIL-as-sent' : 'FAIL'}`), status.lines.join('\n'));
+  assert.equal(status.pass, false);
+  let output = '';
+  const stderr = process.stderr.write;
+  process.stderr.write = text => { output += text; return true; };
+  try { assert.equal(await teach(parseArgs(['teach', 'publish', ws, '1', '--vault', vault])), 1); }
+  finally { process.stderr.write = stderr; }
+  assert.equal(output, `teach publish: lesson gates refused; nothing written\n${status.lines.join('\n')}\n`);
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+for (const [change, expected] of [
+  ['missing', 'stale: rendering record missing or stale'],
+  ['changed', 'stale: rendering record changed'],
+]) test(`format 2 design explains a ${change} rendering record`, async t => {
+  const { gateFixture, acceptLessonGates, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lessonGateStatus } = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  await acceptLessonGates(ws, page, vault);
+  const record = join(ws, 'evidence/0001/rendering.json');
+  if (change === 'missing') rmSync(record);
+  else writeFileSync(record, readFileSync(record, 'utf8') + '\n');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const status = lessonGateStatus(ws, page, vault);
+  assert.ok(status.lines.includes(`design: ${expected}`), status.lines.join('\n'));
+  for (const name of ['lint', 'fit', 'lesson', 'depth', 'claims']) assert.ok(status.lines.includes(`${name}: PASS`));
+  assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('format 2 gates use an input fallback for an unclassified snapshot change', async t => {
+  const { gateFixture, acceptLessonGates, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const { lessonGateStatus } = await import('../bin/lib/gate.ts');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  await acceptLessonGates(ws, page, vault);
+  gatePut(ws, 'RESEARCH.md', '# Changed research\n');
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  const status = lessonGateStatus(ws, page, vault);
+  assert.ok(status.lines.includes('lint: stale: inputs changed'));
+  assert.ok(status.lines.includes('depth: stale: inputs changed'));
   assert.deepEqual(gateTree(ws), before); noProcesses();
 });

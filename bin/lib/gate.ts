@@ -985,6 +985,18 @@ export function keepLessonFinding(root: string, page: string, finding: string, r
 
 const LESSON_GATE_VERSION = 2;
 type LessonGateRow = { gate: string; status: string };
+// Receipts retain aggregate hashes, not per-file hashes: never infer a particular
+// repair file from repairHash. Only design separates rendering from repair inputs.
+function lessonReceiptReason(row: LedgerRow | undefined, snapshot: { sha256: string; repairHash: string; inputHash: string; rendering?: boolean }, rendering = false): string {
+  if (!row) return 'missing: no receipt';
+  if (row.sha256 !== snapshot.sha256) return 'stale: page changed';
+  if (typeof row.repairHash === 'string' && row.repairHash !== snapshot.repairHash) return 'stale: repair inputs changed';
+  if (rendering && !snapshot.rendering) return 'stale: rendering record missing or stale';
+  if (row.inputHash !== snapshot.inputHash) return rendering && row.repairHash === snapshot.repairHash ? 'stale: rendering record changed' : 'stale: inputs changed';
+  if (row.verdict === 'FAIL' || row.verdict === 'MISFIT' || row.verdict === 'FAIL-as-sent') return `failed: last receipt is ${row.verdict}`;
+  return 'stale: inputs changed';
+}
+
 export function lessonGateStatus(root: string, page: string, vault: string) {
   const lesson = lessonPage(page);
   if (!lesson) throw new Error('lesson gates: expected one lesson');
@@ -992,7 +1004,8 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
   const rows = ledgerRows(root).filter(row => row.file === file);
   const modern = isFormat2(readFileSync(page, 'utf8'));
   const gates: LessonGateRow[] = [];
-  const inputs: string[] = [contentHash(readFileSync(page))];
+  const sha256 = contentHash(readFileSync(page));
+  const inputs: string[] = [sha256];
   if (!modern) {
     const history = rows.some(row => row.event === 'teach-publish' && row.version === LESSON_GATE_VERSION);
     if (history || lesson.draft) gates.push({ gate: 'format', status: 'format 2 declaration required' });
@@ -1005,10 +1018,12 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
     for (const gate of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) {
       if (gate === 'depth' && lesson.review) { gates.push({ gate, status: 'not required for a review lesson' }); continue; }
       let pass = false;
+      const row = rows.findLast(row => gate === 'fit' || gate === 'claims' ? row.event === gate : row.event === 'teach-gate' && row.gate === gate);
+      let reason = !row ? 'missing: no receipt' : row.sha256 !== sha256 ? 'stale: page changed' : 'stale: inputs changed';
       try {
         if (gate === 'lint') {
           const snapshot = lessonLintSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), vault);
-          const row = rows.findLast(row => row.event === 'teach-gate' && row.gate === 'lint');
+          reason = lessonReceiptReason(row, snapshot);
           inputs.push(snapshot.inputHash);
           pass = row?.verdict === 'PASS' && row.inputHash === snapshot.inputHash;
         } else if (gate === 'fit') {
@@ -1016,19 +1031,25 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
           const fit = subject && fitStatus(root, subject);
           if (fit) inputs.push(fit.hash);
           pass = Boolean(fit && fit.verdict === 'FITS');
+          if (fit) reason = lessonReceiptReason(row && { ...row, inputHash: row.fit }, { sha256, repairHash: designSnapshot(lesson.workspace, relativeFile(lesson.workspace, page)).repairHash, inputHash: fit.hash });
         } else if (gate === 'claims') {
           const claims = gateStatus(root, page, { vaultPath: vault });
           inputs.push(JSON.stringify(claims));
           pass = Boolean(claims.verdict);
+          if (row && Array.isArray(row.extra) && row.extra.every((id: unknown): id is string => typeof id === 'string')) {
+            const snapshot = lessonClaimsSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), vault, row.extra);
+            reason = lessonReceiptReason(row, { ...snapshot, sha256 });
+            if (row.sha256 === sha256 && row.repairHash === snapshot.repairHash && !knownReviewer(row.reviewer, reviewers())) reason = 'stale: inputs changed';
+          }
         } else if (gate === 'lesson' || gate === 'depth' || gate === 'design') {
-          const row = rows.findLast(row => row.event === 'teach-gate' && row.gate === gate);
           const options = typeof row?.renderingRecord === 'string' ? { rendering: row.renderingRecord } : {};
           const snapshot = gate === 'design' ? designSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), options) : lessonReaderSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), gate, vault);
           inputs.push(snapshot.inputHash);
+          reason = lessonReceiptReason(row, snapshot, gate === 'design');
           pass = row?.verdict === 'PASS' && row.inputHash === snapshot.inputHash && row.repairHash === snapshot.repairHash && (gate !== 'design' || 'rendering' in snapshot && snapshot.rendering === true);
         }
       } catch { /* An unreadable input cannot pass. */ }
-      gates.push({ gate, status: pass ? 'PASS' : 'missing or stale' });
+      gates.push({ gate, status: pass ? 'PASS' : reason });
     }
   }
   const open = modern ? lessonFindings(rows).filter(finding => !findingClosed(rows, finding)) : [];
