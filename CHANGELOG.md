@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Clarify that the teach interview asks every success or scope term across calls and states preferences before research and interview completion, with wording guards.
+
 - Name every teach verb in `teach --help`, guard the list against USAGE, and document `teach reset` in its own section.
 
 - Accept explanations on and after failing lesson/depth reader verdicts; keep passing verdicts bare and final, reject multiple verdict lines, and preserve findings before the verdict.

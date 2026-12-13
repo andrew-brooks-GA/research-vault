@@ -160,6 +160,28 @@ test('the teach skill and formats state the three preferences and reviews as off
   assert.ok(read('skills/research-teach/PATH-FORMAT.md').includes('Path reviews: yes'), 'PATH-FORMAT plans reviews only with Path reviews: yes');
 });
 
+// Guard the 2026-12-12 interview fault: four terms per call must not cap the whole interview.
+test('source scan: the teach interview asks every success or scope term across calls', () => {
+  const section = read('skills/research-teach/SKILL.md').split('## 2.')[1].split('## 3.')[0];
+  const terms = section.split('\n4. Terms:')[1].split('\n5. Tools:')[0];
+  for (const phrase of [
+    'Ask every term that a success line or the scope rests on, each in its own question.',
+    'Ask up to four terms per call. When there are more than four, use more than one call.',
+    'A term left unasked is not written to the Floor.',
+  ]) assert.ok(terms.includes(phrase), `item 4 lacks: ${phrase}`);
+});
+
+// Guard against treating preference defaults written to MISSION.md as a completed interview.
+test('source scan: the teach interview states preferences before research and completion', () => {
+  const section = read('skills/research-teach/SKILL.md').split('## 2.')[1].split('## 3.')[0];
+  const preferences = section.split('Preferences are not asked.')[1].split('\n\n')[0];
+  for (const phrase of [
+    'Tell the learner in two or three plain sentences what the three mean',
+    'State these preferences to the learner before the research run.',
+    'Until they are stated, the interview is not complete and `MISSION.md` does not count as written.',
+  ]) assert.ok(preferences.includes(phrase), `preferences paragraph lacks: ${phrase}`);
+});
+
 // Issue 158, stage H: the interview asks what the evidence does not decide and states the rest.
 test('the teach interview asks for facts, writes the preferences as defaults and reads the success lines back after item 5 (issue 158)', () => {
   const s = read('skills/research-teach/SKILL.md');
