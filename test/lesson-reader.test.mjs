@@ -37,6 +37,22 @@ test('lesson-reader checks that a quiz item meant to test applying uses an objec
   assert.match(fm[2], /\*\*Quiz\.\*\*[^\n]*An item meant to test applying uses an object the page did not show/);
 });
 
+// Source-scan guards for the owner's 2026-12-13 lesson checks; reader behaviour is not tested.
+test('source scan: lesson-reader quotes both contradictory sentences', () => {
+  const lesson = fm[2].split('## README mode')[0];
+  assert.ok(lesson.includes('9. **Contradictions.** Two sentences of the page that cannot both be true for the learner. Quote both.'));
+});
+
+test('source scan: lesson-reader names setup missing before the first step', () => {
+  const lesson = fm[2].split('## README mode')[0];
+  assert.ok(lesson.includes('10. **Before the first step.** What the learner must have on the machine, or must have running, before the first step or command, that the page does not name before that step. Name the step and what is missing.'));
+});
+
+test('source scan: lesson-reader quotes words missing their meaning for the learner', () => {
+  const lesson = fm[2].split('## README mode')[0];
+  assert.ok(lesson.includes('11. **Meaning for the learner.** A word or phrase whose meaning for the learner the page does not state where it first appears: what it means for what they do, see or keep. Quote it.'));
+});
+
 test('lesson-reader has a README mode that reads a workspace README.md as a newcomer and reports terms, register and setup (issue 66)', () => {
   assert.match(fm[2], /^## README mode$/m);
   assert.match(fm[2], /When the path is a workspace's `README\.md`, read it as a newcomer who has not opened a lesson/);

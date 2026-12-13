@@ -53,6 +53,7 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'agents/design-reader.md', 'Design reply criteria and optional notes shape'],
   ['bin/lib/gate.ts', 'agents/lesson-reader.md', 'Numbered findings before the verdict line'],
+  ['agents/lesson-reader.md', 'test/lesson-reader.test.mjs', 'Owner 2026-12-13 wording guards for contradictions, setup before the first step and meaning for the learner'],
   ['bin/lib/gate.ts', 'agents/fix-checker.md', 'One fixed or not fixed line per finding and the final CHECKED verdict'],
   ['bin/lib/gate.ts', 'agents/depth-reader.md', 'Finding bullets under Lacking and Not asked'],
   ['bin/lib/gate.ts', 'bin/commands/teach.ts', 'Screened gate and finding lines in publication refusals'],

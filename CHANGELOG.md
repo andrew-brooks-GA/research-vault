@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add lesson-reader checks for contradictions, setup not named before the first step and unstated meaning for the learner (owner decision 2026-12-13), guarded by wording tests.
+
 - Add fresh `fix-checker` confirmation through `teach fixes` and `teach fixes-record`: capture open findings and page bytes, validate replies without writes on refusal, and close only confirmed fixes while keeping ordinary readers fresh.
 
 - Block format 2 publication on open lesson, depth and design findings from every reader round; add owner-only `teach finding keep --reason`, optional design notes, and screened findings in gate and publication output.
