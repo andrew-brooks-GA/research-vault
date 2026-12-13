@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix `teach render` print comparisons to ignore generated command Copy controls while still requiring solution text in the appendix.
+
 - D15 clarifies course research frontmatter claims, supported parts of failed sentences, filed questions, summary-only items, later contradictions and unplaced items; gives the page-text question the reported single-run reading times. Wording checks added; effects on author and reader behaviour and learning are not tested.
 
 - Course research retains notes without review findings after a failed review, makes one narrow follow-up, and records unresolved subjects with course-only `open:` marks, counted as not established and never owed as lesson facts.

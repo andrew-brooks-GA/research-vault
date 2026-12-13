@@ -135,7 +135,12 @@ export async function browserProbe(check) {
     const appendixAfter = !!appendix && visible(appendix) && !!lastSegment && !!(lastSegment.compareDocumentPosition(appendix) & Node.DOCUMENT_POSITION_FOLLOWING);
     const background = getComputedStyle(document.body).backgroundColor;
     const disclosures = all('details[data-hint], details[data-solution], details[data-answer]');
-    const taskAnswersCopied = disclosures.every(node => { const copy = node.cloneNode(true); copy.querySelector('summary')?.remove(); return appendix?.textContent.includes(copy.textContent.trim()); });
+    const taskAnswersCopied = disclosures.every(node => {
+      const copy = node.cloneNode(true);
+      copy.querySelector('summary')?.remove();
+      for (const button of copy.querySelectorAll('button.command-copy')) button.remove();
+      return appendix?.textContent.includes(copy.textContent.trim());
+    });
     const rows = { questions: questions.length, unmarked, hiddenTaskAnswers: hidden, taskAnswersCopied, appendixAfter, background };
     dispatchEvent(new Event('afterprint'));
     return observed('Emulate print media; inspect question options, answer appendix order, task disclosures and page background', rows, unmarked && hidden && taskAnswersCopied && (!(questions.length || disclosures.length) || appendixAfter) && background === 'rgb(255, 255, 255)');

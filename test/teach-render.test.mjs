@@ -6,6 +6,67 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as render from '../bin/lib/teach-render.ts';
 import { designSnapshot } from '../bin/lib/design-inputs.ts';
+import { browserProbe } from '../bin/lib/render-probe.mjs';
+
+// Model the print probe's DOM inputs only; layout and widget initialization need Chromium.
+function printDocument(t, appendixText) {
+  const make = (tag, text = '', children = [], className = '') => ({
+    tag, text, children, className,
+    get textContent() { return this.text + this.children.map(child => child.textContent).join(''); },
+    querySelectorAll(selector) {
+      return this.children.flatMap(child => [
+        ...(selector.split(',').some(part => part.trim() === child.tag || part.trim() === `${child.tag}.${child.className}`) ? [child] : []),
+        ...child.querySelectorAll(selector),
+      ]);
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    cloneNode() {
+      const copy = make(this.tag, this.text, this.children.map(child => child.cloneNode()), this.className);
+      for (const child of copy.children) child.remove = () => { copy.children.splice(copy.children.indexOf(child), 1); };
+      return copy;
+    },
+    getClientRects: () => [{}],
+  });
+  const button = make('button', 'Copy', [], 'command-copy');
+  const solution = make('details', '', [make('summary', 'Solution'), make('div', '', [make('pre', '', [make('code', './odin run teach-0001')]), button]), make('pre', '42')]);
+  solution.open = false;
+  const appendix = make('section', appendixText);
+  const document = {
+    body: { dataset: { lessonFormat: '2' } },
+    querySelector: selector => selector === '.quiz-appendix' ? appendix : null,
+    querySelectorAll: selector => selector.includes('details[data-solution]') ? [solution] : selector === '[data-segment]' ? [{ compareDocumentPosition: () => 4 }] : [],
+  };
+  const globals = { document, Node: { DOCUMENT_POSITION_FOLLOWING: 4 }, dispatchEvent: () => {}, getComputedStyle: node => ({ display: node === solution ? 'none' : 'block', backgroundColor: 'rgb(255, 255, 255)' }) };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; });
+  }
+  return { solution, button };
+}
+
+test('print probe ignores generated Copy feedback in a closed runnable solution', async t => {
+  const { solution, button } = printDocument(t, 'Solution — Run./odin run teach-000142');
+  for (const label of ['Copy', 'Copied']) {
+    button.text = label;
+    const before = solution.textContent;
+    const result = await browserProbe('print');
+    assert.equal(JSON.parse(result.seen).taskAnswersCopied, true);
+    assert.equal(result.passed, true);
+    assert.equal(solution.textContent, before);
+    assert.equal(solution.open, false);
+  }
+});
+
+test('print probe fails when the appendix omits solution text', async t => {
+  const { solution } = printDocument(t, 'Solution — Run./odin run teach-0001');
+  const before = solution.textContent;
+  const result = await browserProbe('print');
+  assert.equal(JSON.parse(result.seen).taskAnswersCopied, false);
+  assert.equal(result.passed, false);
+  assert.equal(solution.textContent, before);
+  assert.equal(solution.open, false);
+});
 
 export function fixture(t) {
   const ws = mkdtempSync(join(tmpdir(), 'teach-render-test-'));
