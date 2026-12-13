@@ -34,6 +34,8 @@ The plan has an `## Inventory` part, one line for each item:
 
 The mark is `here` (the lesson states the item), `line N` (a later lesson states it), `held: <term, tool or lesson id>` (the learner already has it) or `out of scope: <a bullet of the Out of scope list>`.
 
+Keeping teaching text open is the owner's rule.
+
 The lesson's topic is what the page's title and its mission block say it teaches. Judge the page as the learner sees it when it first opens in a browser.
 
 Do five things, in this order:

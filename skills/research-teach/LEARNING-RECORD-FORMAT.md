@@ -4,7 +4,7 @@
 
 Learning records live in `./learning-records/`, one file per record. The id is the file name without `.md`, of the form `NNNN-slug` (`0001-fx-multiplies-by-six`); the slug starts with a letter. The directory is created with the first record. If present, it must be a real directory at its own place in the workspace.
 
-They are the teaching equivalent of ADRs: they capture non-obvious lessons, key insights, and stated prior knowledge that will steer future sessions. They are used to calculate the zone of proximal development.
+They are the teaching equivalent of ADRs: they capture non-obvious lessons, key insights, and stated prior knowledge that will steer future sessions. Use them to choose what to teach next; they do not calculate a tested learning boundary.
 
 ## Writing one
 
@@ -51,7 +51,7 @@ Write one when any of these is true, with the matching `kind`:
 
 1. `understanding`: **the user demonstrated genuine understanding of something non-trivial**: not just exposure, but evidence they can use the concept correctly. This sets a new floor for what to teach next.
 2. `prior-knowledge`: **the user disclosed prior knowledge**: "I already know X." Record it so future sessions don't re-teach it. Also record the _depth_ claimed.
-3. `misconception`: **a misconception was corrected**: the user previously believed something wrong and now sees why. These are high-value: they predict future stumbling blocks for related topics.
+3. `misconception`: **a misconception was corrected**: the user previously believed something wrong and now sees why. Use these records to choose follow-up questions; their ability to predict later difficulties is untested.
 4. `mission-shift`: **the mission shifted in response to learning**: the user discovered they cared about something different than they thought. Cross-link to [[MISSION.md]] and update it.
 
 ### What does _not_ qualify

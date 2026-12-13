@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- P7: label the teaching term cap and one-new-structure rule as untested project limits, open teaching text as the owner's rule, and page-format advice as guidance; bound learning claims and state the full feedback condition without changing lint conditions or severity.
+
 - Teach P6 print headings reserve following-text room for Firefox with a print-only, unsplittable heading and a space-neutral pseudo-element; retain break-after hints and pin the fallback in the CSS guard.
 
 - Teach format 2 page design (P6): static key-point marks and presence/motion lint, extended brand contrast, ordered-list map numbering, and independent print colors with white pages and headings kept with following text. Legacy assets remain unchanged.

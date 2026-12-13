@@ -17,7 +17,7 @@
 ## Fields
 
 - The number and title are required. The title is the win in a few words.
-- `terms:` names the terms the lesson introduces, at most three, matching the lesson's `data-introduces`.
+- `terms:` names the terms the lesson introduces, at most three, matching the lesson's `data-introduces`. The three-term cap is an untested project limit.
 - `tool:` names the one tool the lesson teaches, matching the lesson's `data-teaches`.
 - `procedures:` is required for each format 2 lesson. List comma-separated stable procedure IDs, or exclusive `none`. IDs match `^[a-z][a-z0-9-]{0,63}$`. Reuse an ID only for the same required actions and success condition; a new combination needs a new ID. Every page `data-procedure` must be listed, and every listed procedure must occur on an activity or worked example. `PATH_PROCEDURES` rejects invalid or repeated IDs and mixed `none`.
 - `after:` lists prerequisite line numbers, or `floor`. Numbers name earlier lines only; a line with no `after:` is ready from the start, as `floor` is. `teach lint` reports `PATH_AFTER_FORWARD` for a value naming a later, missing or own line and `PATH_AFTER_CYCLE` for a loop. `teach path edges` proposes an `after:` value when a built lesson's prose uses a term, or its commands run a tool, that an earlier line introduces or teaches and this line's `after:` does not reach, and when an untaken line's title names one; it skips `Project:` lines, which use every term they integrate; it writes nothing.

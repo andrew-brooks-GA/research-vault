@@ -570,3 +570,90 @@ test('source scan: teach repairs needed deferrals before use and allows only saf
     assert.match(line, /only what the current task or explanation does not need/);
   }
 });
+
+// P7 wording guards: keep the evidence labels next to the authoring requirements.
+test('teach labels every three-term cap as an untested project limit', () => {
+  for (const file of ['SKILL.md', 'LESSON-FORMAT.md', 'PATH-FORMAT.md']) {
+    const paragraphs = read(`skills/research-teach/${file}`).split('\n\n');
+    const limits = paragraphs.filter(text => /at most three(?: terms|, matching|, each)/.test(text));
+    assert.ok(limits.length, file);
+    for (const text of limits) assert.ok(text.includes('The three-term cap is an untested project limit.'), file);
+  }
+});
+
+test('teach labels every one-new-structure rule as an untested project limit', () => {
+  for (const file of ['SKILL.md', 'LESSON-FORMAT.md']) {
+    const limits = read(`skills/research-teach/${file}`).split('\n\n').filter(text => /adds one `new` structure/.test(text));
+    assert.ok(limits.length, file);
+    for (const text of limits) assert.ok(text.includes('The one-new-structure rule is an untested project limit.'), file);
+  }
+});
+
+test('teach labels open teaching content as the owner rule', () => {
+  for (const file of ['skills/research-teach/SKILL.md', 'skills/research-teach/LESSON-FORMAT.md', 'agents/depth-reader.md']) {
+    assert.ok(read(file).includes("Keeping teaching text open is the owner's rule."), file);
+  }
+});
+
+test('teach states the full untested ADHD feedback condition', () => {
+  assert.ok(read('skills/research-teach/SKILL.md').includes('Give results at once. Keep the command or question and its result visible with the feedback. This use for learners with ADHD is untested.'));
+});
+
+for (const [claim, replacement, removed] of [
+  ['retention', 'A lesson can teach an incorrect claim. Check its claims before publication.', 'lessons are built for retention'],
+  ['working memory and scope', 'Keep one clear win in each lesson. Give the instruction needed to reach it.', 'Working memory is small.'],
+  ['difficulty and order', 'Show a worked example before a procedure that is new to the learner.', 'Difficulty is the enemy of acquisition'],
+  ['fluency and retrieval', 'Reading fluently does not establish learning. Use retrieval to check what the learner can recall or apply.', 'the quiz is where learning happens'],
+]) {
+  test(`teach bounds its ${claim} claim to the approved contract`, () => {
+    const skill = read('skills/research-teach/SKILL.md');
+    assert.ok(skill.includes(replacement));
+    assert.ok(!skill.includes(removed));
+    if (claim === 'difficulty and order') assert.ok(skill.includes('The wider order of attempt and instruction is unsettled.'));
+  });
+}
+
+for (const topic of ['Short one-topic paragraphs', 'One action per step', 'Outline headings', 'Expected output', 'Progress marks', 'Pasteable commands']) {
+  test(`teach labels ${topic.toLowerCase()} as guidance, not tested`, () => {
+    for (const file of ['SKILL.md', 'LESSON-FORMAT.md']) {
+      assert.ok(read(`skills/research-teach/${file}`).includes(`${topic}: guidance, not tested.`), file);
+    }
+    if (['One action per step', 'Expected output', 'Pasteable commands'].includes(topic)) {
+      assert.ok(read('skills/research-teach/README-FORMAT.md').includes(`${topic}: guidance, not tested.`));
+    }
+  });
+}
+
+test('glossary reuse is guidance rather than a demonstrated learning effect', () => {
+  const format = read('skills/research-teach/GLOSSARY-FORMAT.md');
+  assert.ok(format.includes('Reusing glossary terms is guidance, not tested.'));
+  assert.ok(!format.includes('This is what makes complex terms easier to grasp later.'));
+});
+
+test('the followup describes practice without claiming the win was learned', () => {
+  const format = read('skills/research-teach/LESSON-FORMAT.md');
+  assert.ok(format.includes('one sentence stating the win practised'));
+  assert.ok(!format.includes('the win now held'));
+  // The reading page of the old assets stays as it is, because published format 1 lessons use it.
+  const page = read('skills/research-teach/assets/teach-2/reading.html');
+  assert.ok(page.includes('What you practised, and a reminder that you can ask follow-up questions.'));
+  assert.ok(!page.includes('What you can now do,'));
+});
+
+test('teach review scheduling does not equate due dates with memory decay', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  assert.ok(skill.includes('These schedules flag records for review; they do not measure forgetting.'));
+  assert.ok(!skill.includes('Same mechanism, two kinds of decay.'));
+});
+
+for (const [name, file, old, replacement] of [
+  ['glossary definitions', 'GLOSSARY-FORMAT.md', 'Building it is itself part of learning: compressing a concept into a tight definition is evidence the user understands it.', 'Ask the learner to define a concept, then check whether they can use it correctly before adding it.'],
+  ['record-based lesson choice', 'LEARNING-RECORD-FORMAT.md', 'They are used to calculate the zone of proximal development.', 'Use them to choose what to teach next; they do not calculate a tested learning boundary.'],
+  ['misconception records', 'LEARNING-RECORD-FORMAT.md', 'These are high-value: they predict future stumbling blocks for related topics.', 'Use these records to choose follow-up questions; their ability to predict later difficulties is untested.'],
+]) {
+  test(`teach qualifies ${name} without asserting an untested learning effect`, () => {
+    const format = read(`skills/research-teach/${file}`);
+    assert.ok(format.includes(replacement));
+    assert.ok(!format.includes(old));
+  });
+}

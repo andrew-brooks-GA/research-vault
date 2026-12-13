@@ -1924,7 +1924,7 @@ test('a closed details is LESSON_CONTENT_CLOSED, a violation in drafts and a war
   const { ws, html, save } = editLesson(t, TOOL_LESSON);
   save(html.replace('<p>Run fx on 7 through fxctl:</p>', '$&<details><summary>More</summary><p>More.</p></details>'));
   const closed = (page) => lintFile(ws, page).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED');
-  const message = '<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)';
+  const message = '<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed). Keeping teaching text open is the owner\'s rule.';
   assert.deepEqual(closed(TOOL_LESSON), [{ code: 'LESSON_CONTENT_CLOSED', file: TOOL_LESSON, message, warning: true }]);
   const draft = TOOL_LESSON.replace('lessons/', 'drafts/');
   mkdirSync(join(ws, 'drafts'));
@@ -1936,14 +1936,14 @@ test('lintLesson reports an element with the hidden attribute in a reference pag
   const { html, save, lint } = editLesson(t, 'reference/good.html');
   save(html.replace('</body>', '<p hidden>More.</p></body>'));
   assert.deepEqual(lint(), [{
-    code: 'LESSON_CONTENT_CLOSED', file: 'reference/good.html', message: '<p> has the hidden attribute; content must be in the open', warning: true,
+    code: 'LESSON_CONTENT_CLOSED', file: 'reference/good.html', message: '<p> has the hidden attribute; content must be in the open. Keeping teaching text open is the owner\'s rule.', warning: true,
   }]);
 });
 
 test('a closed task hint is exempt from LESSON_CONTENT_CLOSED only for a requirement id', (t) => {
   const dir = taskShapeFixture(t, (html) => html.replace('</details>\n</section>', '</details>\n<details data-hint="extra"><summary>More</summary><p>More.</p></details>\n</section>'));
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_CONTENT_CLOSED').map(({ message }) => message),
-    ['<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)']);
+    ['<details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed). Keeping teaching text open is the owner\'s rule.']);
 });
 
 test('lintLesson warns for a complete block with no output after its command', (t) => {
@@ -2086,7 +2086,7 @@ test('a closed model answer is exempt from LESSON_CONTENT_CLOSED inside a connec
   assert.deepEqual(lint(), []);
   save(withConnect(html, ANSWER).replace('<section data-block="sources"', `${ANSWER}$&`));
   assert.deepEqual(lint().map(({ code, message }) => `${code} ${message}`),
-    ['LESSON_CONTENT_CLOSED <details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)']);
+    ['LESSON_CONTENT_CLOSED <details> is closed; content must be in the open (only a task\'s solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed). Keeping teaching text open is the owner\'s rule.']);
 });
 
 test('lintLesson warns for a connect block with no model answer', (t) => {
@@ -2698,5 +2698,27 @@ test('segment maps use ordered-list numbering with unnumbered labels', t => {
   assert.deepEqual(segmentLint(t).filter(f => f.code === 'LESSON_SEGMENT_MAP'), []);
   for (const html of [segmentPage().replace('>Rule</a>', '>1 Rule</a>'), segmentPage().replace('<ol><li><a', '<ul><li><a').replace('</a></li></ol></nav>', '</a></li></ul></nav>')]) {
     assert.ok(segmentLint(t, html).some(f => f.code === 'LESSON_SEGMENT_MAP'));
+  }
+});
+
+test('lint labels the three-term cap as an untested project limit and keeps its boundary', t => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('data-introduces="fx"', 'data-introduces="fx,alpha,beta,gamma"'));
+  assert.deepEqual(lint().filter(finding => finding.code === 'LESSON_INTRODUCES_TOO_MANY'), [{
+    code: 'LESSON_INTRODUCES_TOO_MANY', file: 'lessons/0001-good.html', warning: false,
+    message: 'data-introduces names 4 terms (max 3). The three-term cap is an untested project limit.',
+  }]);
+  save(html.replace('data-introduces="fx"', 'data-introduces="fx,alpha,beta"'));
+  assert.deepEqual(lint().filter(finding => finding.code === 'LESSON_INTRODUCES_TOO_MANY'), []);
+});
+
+test('lint labels both closed teaching content findings as the owner rule', t => {
+  const { html, save, lint } = editLesson(t, 'lessons/0001-good.html');
+  save(html.replace('</body>', '<details><summary>More</summary><p>Teaching.</p></details><p hidden>Teaching.</p></body>'));
+  const findings = lint().filter(finding => finding.code === 'LESSON_CONTENT_CLOSED');
+  assert.equal(findings.length, 2);
+  for (const finding of findings) {
+    assert.ok(finding.message.endsWith("Keeping teaching text open is the owner's rule."));
+    assert.equal(finding.warning, true);
   }
 });

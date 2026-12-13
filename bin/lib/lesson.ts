@@ -549,9 +549,9 @@ function closedContentFindings(html: string, solutionAllowed: boolean, hintIds: 
   for (const { name, attrs, offset, complete } of openingTags(html)) {
     if (!complete) continue;
     const answer = attrOf(attrs, 'data-answer') !== null && connects.some(({ start, end }) => start <= offset && offset < end);
-    if (attrOf(attrs, 'hidden') !== null) add('LESSON_CONTENT_CLOSED', `<${name}> has the hidden attribute; content must be in the open`);
+    if (attrOf(attrs, 'hidden') !== null) add('LESSON_CONTENT_CLOSED', `<${name}> has the hidden attribute; content must be in the open. Keeping teaching text open is the owner's rule.`);
     else if (name === 'details' && attrOf(attrs, 'open') === null && !answer && !((solutionAllowed || activities.has(attrOf(attrs, 'data-for') ?? '')) && attrOf(attrs, 'data-solution') !== null) && !activities.has(attrOf(attrs, 'data-hint') ?? '') && !(hintIds ? hintIds.has(attrOf(attrs, 'data-hint') ?? '') : attrOf(attrs, 'data-hint') !== null)) {
-      add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed)");
+      add('LESSON_CONTENT_CLOSED', "<details> is closed; content must be in the open (only a task's solution, a hint for one of its requirement ids and the model answer inside a connect block may be closed). Keeping teaching text open is the owner's rule.");
     }
   }
 }
@@ -1308,7 +1308,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       if (types.size && [...types].every((entryType: unknown) => entryType === 'experiment' || entryType === 'snippet')) add('WARN_MODEL_LAB_ONLY', 'model block cites only experiment or snippet entries; a model is a "the docs say" claim, cite a source or note');
     }
     const introduces = bodyAttrList(html, 'data-introduces');
-    if (introduces.length > MAX_INTRODUCES) add('LESSON_INTRODUCES_TOO_MANY', `data-introduces names ${introduces.length} terms (max ${MAX_INTRODUCES})`);
+    if (introduces.length > MAX_INTRODUCES) add('LESSON_INTRODUCES_TOO_MANY', `data-introduces names ${introduces.length} terms (max ${MAX_INTRODUCES}). The three-term cap is an untested project limit.`);
     const dfns = [...html.matchAll(/<dfn\b[^>]*>([\s\S]*?)<\/dfn>/gi)].map((definitionMatch: RegExpExecArray) => textOf(captured(definitionMatch[1], 'lintLesson')).toLowerCase());
     for (const introducedTerm of introduces) if (!dfns.includes(introducedTerm)) add('LESSON_DFN_MISSING', `data-introduces names ${introducedTerm} but no <dfn>${introducedTerm}</dfn> defines it`);
     const floor = missionFloor(ws);
