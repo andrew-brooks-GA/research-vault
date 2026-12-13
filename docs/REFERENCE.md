@@ -369,7 +369,7 @@ The gate order is lint, fit, lesson reader, teach render, design reader, depth, 
 
 ### teach lesson and lesson-record
 
-`teach lesson <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 snapshot and prints `Reader: <id>` and `Page: <workspace-relative page>`. Dispatch the lesson reader with only that page path and the workspace as its working directory. It still reads only the page. `teach lesson-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` captures the exact text reply and records PASS for `VERDICT: READS`, FAIL for `VERDICT: REVISE`. It prints `recorded lesson PASS|FAIL for <relative lesson>`. Missing, malformed, mismatched and stale captures refuse without writes. Exit 0 is PASS; exit 1 is FAIL or refusal.
+`teach lesson <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 snapshot and prints `Reader: <id>` and `Page: <workspace-relative page>`. Dispatch the lesson reader with only that page path and the workspace as its working directory. It still reads only the page. `teach lesson-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` captures the exact text reply and records PASS for `VERDICT: READS`, FAIL for `VERDICT: REVISE`. Exactly one `VERDICT:` line is required. READS must be the bare last line (trailing whitespace is allowed). REVISE may have text on the same line and after it, provided the verdict word ends at the end of the line or before a non-letter. Only numbered items before the verdict become findings. It prints `recorded lesson PASS|FAIL for <relative lesson>`. Missing, malformed, mismatched and stale captures refuse without writes. Exit 0 is PASS; exit 1 is FAIL or refusal.
 
 ### teach fixes and fixes-record
 
@@ -389,7 +389,7 @@ After repairing the page and before rerunning the readers, give exactly that out
 
 ### teach depth-record
 
-`teach depth-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` captures the exact text reply for the Reader id from `teach depth`. It records PASS for `VERDICT: COMPLETE`, FAIL for `VERDICT: INCOMPLETE`, and prints `recorded depth PASS|FAIL for <relative lesson>`. COMPLETE requires a `safe later` assessment with evidence for every deferral. Malformed, mismatched or stale captures refuse without writes. Exit 0 is PASS; exit 1 is FAIL or refusal.
+`teach depth-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` captures the exact text reply for the Reader id from `teach depth`. It records PASS for `VERDICT: COMPLETE`, FAIL for `VERDICT: INCOMPLETE`, and prints `recorded depth PASS|FAIL for <relative lesson>`. Exactly one `VERDICT:` line is required. COMPLETE must be the bare last line (trailing whitespace is allowed). INCOMPLETE may have text on the same line and after it, provided the verdict word ends at the end of the line or before a non-letter. Only `Lacking:` and `Not asked:` items before the verdict become findings. COMPLETE requires a `safe later` assessment with evidence for every deferral. Malformed, mismatched or stale captures refuse without writes. Exit 0 is PASS; exit 1 is FAIL or refusal.
 
 ### Course research inventory
 

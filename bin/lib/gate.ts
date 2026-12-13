@@ -843,11 +843,11 @@ export function recordLessonReader(root: string, workspace: string, selector: st
   const capture = readReaderPrompt(workspace, kind, reader);
   const snapshot = lessonReaderSnapshot(workspace, selector, kind, vault);
   if (capture.page !== snapshot.page || capture.inputHash !== snapshot.inputHash || capture.repairHash !== snapshot.repairHash) throw new Error('reader reply: snapshot changed; prepare a fresh reader');
-  const matches = [...reply.matchAll(/^VERDICT: (READS|REVISE|COMPLETE|INCOMPLETE)\s*$/gm)];
-  const verdict = matches[0]?.[1];
+  const matches = [...reply.matchAll(/^VERDICT:.*$/gm)];
+  const verdict = /^VERDICT: (READS|REVISE|COMPLETE|INCOMPLETE)(?!\p{L})/u.exec(matches[0]?.[0] ?? '')?.[1];
   const allowed = kind === 'lesson' ? ['READS', 'REVISE'] : ['COMPLETE', 'INCOMPLETE'];
-  if (matches.length !== 1 || !verdict || !allowed.includes(verdict) || !reply.trimEnd().endsWith(`VERDICT: ${verdict}`)) throw new Error('reader reply: missing or malformed final verdict');
   const passed = verdict === 'READS' || verdict === 'COMPLETE';
+  if (matches.length !== 1 || !verdict || !allowed.includes(verdict) || (passed && !/^VERDICT: (READS|COMPLETE)\s*$/.test(reply.slice(matches[0]?.index)))) throw new Error('reader reply: missing or malformed final verdict');
   if (verdict === 'COMPLETE') for (const id of snapshot.deferred) {
     const matching = reply.split(/\r?\n/).map(line => line.replace(/^\s*\||\|\s*$/g, '').split('|').map(field => field.trim())).filter(fields => fields[0] === id);
     const stateIndex = 3;
