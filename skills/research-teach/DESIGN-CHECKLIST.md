@@ -1,5 +1,7 @@
 # Lesson design checklist
 
+Owner decision (2026-12-13): the page’s one lab section stands before the first step or block that uses it, including a worked example’s lab-start instruction or first command needing the lab. In format 2 it is inside that step’s segment or before it. Cite the experiment there. A lab after the task and before the debrief is valid when no earlier step uses it. Check the actual dependencies; lint’s `WARN_LAB_AFTER_USE` is a conservative warning.
+
 These are the twelve adopted verdicts of the synthesis **Lesson design for attention difficulties without cost to other learners: what the checked evidence supports** (2026-12-11), mapped to table B of the approved lesson format 2 contract (2026-12-12). The verdicts are the synthesis author's inferences, not a claim that this plugin has measured learning. No study establishes the whole text-beside-terminal design or that all choices are cost-free.
 
 A structural lint pass does not establish a semantic verdict.

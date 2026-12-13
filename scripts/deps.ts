@@ -51,6 +51,8 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ...['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'agents/depth-reader.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Lab precedes first use; owner decision 2026-12-13', 'WARN_LAB_AFTER_USE']),
+  ['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md', 'One page-wide lab before first use, inside or before its segment'],
   ['bin/commands/teach.ts', 'test/smoke.test.mjs', 'the teach help source scan parses verbs and compact alternatives from USAGE'],
   ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'the teach command table row names every verb in USAGE'],
   ['bin/lib/gate.ts', 'agents/design-reader.md', 'Design reply criteria and optional notes shape'],
@@ -1535,7 +1537,6 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'the closed model answer LESSON_CONTENT_CLOSED exempts inside a connect block', 'data-answer'],
   ['bin/lib/lesson.ts', 'skills/research-teach/SKILL.md', 'step 5 puts the model answer of a connect prompt in the element the lint exempts', 'data-answer'],
   ['bin/lib/lesson.ts', 'agents/lesson-reader.md', 'the reader leaves out what the lint lets stay closed: hints, the solution and the model answer of a connect prompt', /closed model answer of a `connect` prompt|data-answer/],
-  ['bin/lib/lesson.ts', 'test/lesson.test.mjs', 'the task lint tests check the messages for a lab on either side of the required position', /(?=[\s\S]*lab stands before task)[\s\S]*lab stands after debrief/],
   ['bin/lib/rubric.ts', 'skills/research-teach/SKILL.md', 'task-checked requires the task shape on a regular Tasks course line with a task environment', 'task-checked'],
   ['bin/lib/rubric.ts', 'skills/research-teach/MISSION-FORMAT.md', 'the task shape requires a Task environment bullet with a value', /task environment/i],
   ['bin/lib/serve-file.ts', 'skills/research-teach/LESSON-FORMAT.md', 'an exported format 1 task lab directs the learner to run the check in the original workspace', /original (?:course folder|workspace)/],

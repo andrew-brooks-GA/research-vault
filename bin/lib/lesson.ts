@@ -16,7 +16,7 @@ import { checkCitations, extractCitations, SPAN_RE } from './citations.ts';
 import { isInsideWorkspaceFolder, isInside, mayBeInside } from './containment.ts';
 import { isFitScratchPath } from './files.ts';
 import { traverse } from './graph.ts';
-import { commandElements, commandFindings, isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
+import { labFollowsUse, commandElements, commandFindings, isFormat2, parseSegments, lessonElements, lessonItems, LOCAL_ID_RE, extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
 import { markdownHtml } from './teach-pages.ts';
 import { decodeHtmlEntities } from './extract.ts';
 import { escapeRegExp } from './escape.ts';
@@ -850,9 +850,6 @@ function taskBlockFindings(spans: readonly BlockSpan[], add: AddFinding) {
   if (!task) return;
   const debrief = spans.find(({ name }) => name === 'debrief');
   if (debrief && debrief.start < task.start) add('LESSON_TASK_ORDER', 'debrief stands before task');
-  const lab = spans.find(({ name }) => name === 'lab');
-  if (lab && lab.offset < task.end) add('LESSON_TASK_ORDER', 'lab stands before task');
-  if (lab && debrief && lab.end > debrief.offset) add('LESSON_TASK_ORDER', 'lab stands after debrief');
   const solutions = [...openingTags(task.html)].filter(({ name, attrs, complete }) =>
     name === 'details' && complete && attrOf(attrs, 'data-solution') !== null);
   if (solutions.length !== 1 || solutions.some(({ attrs }) => attrOf(attrs, 'open') !== null)) {
@@ -939,7 +936,7 @@ function segmentFindings(raw: string, review: boolean, add: AddFinding) {
   const containing = (offset: number) => segments.find(segment => segment.start <= offset && offset < segment.end);
   const frame = new Set([...FRAME, 'prereq']);
   if (tags.some(tag => /^(?:p|pre|ol|ul|figure|table)$/.test(tag.name) && !containing(tag.offset) &&
-      !spans.some(block => frame.has(block.name) && block.start <= tag.offset && tag.offset < block.end) &&
+      !spans.some(block => (frame.has(block.name) || block.name === 'lab') && block.start <= tag.offset && tag.offset < block.end) &&
       !lessonElements(raw, 'data-step-map').some(map => map.start <= tag.offset && tag.offset < map.end))) {
     add('LESSON_SEGMENT_MISSING', 'teaching content belongs inside a segment');
   }
@@ -949,7 +946,7 @@ function segmentFindings(raw: string, review: boolean, add: AddFinding) {
     const key = frame.has(block.name) || block.name === 'lab' ? block.name : `${segment?.offset ?? 'outside'}/${block.name}`;
     if (seen.has(key)) add('LESSON_BLOCK_REPEATED', `repeated block: ${key}`);
     seen.add(key);
-    if (frame.has(block.name) ? segment !== undefined : segment === undefined) add('LESSON_BLOCK_ORDER', `${block.name} is outside its frame or segment scope`);
+    if (block.name !== 'lab' && (frame.has(block.name) ? segment !== undefined : segment === undefined)) add('LESSON_BLOCK_ORDER', `${block.name} is outside its frame or segment scope`);
   }
   const maps = lessonElements(raw, 'data-step-map');
   const map = maps[0];
@@ -1300,6 +1297,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
 
   if (cls !== 'reference' && (format2 || blocks.has('quiz'))) quizFindings(quiz, cls, ws, add, format2);
   if (!format2 && cls === 'lesson' && blocks.has('quiz') && quiz.items) quizTestsFindings(quiz.items, middle?.includes('quiz') === true, fact?.html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi)?.length ?? 0, add);
+  if (cls !== 'reference' && labFollowsUse(raw)) add('WARN_LAB_AFTER_USE', 'place the lab before its first use; an earlier instruction or runnable command may need it', true);
   if (cls !== 'reference' && LAB_OPEN_RE.test(raw)) labSectionFindings(ws, raw, blocks, shape, ctx, add, lessonNumberOf(basename(filePath)), draft);
 
   if (cls === 'lesson') {

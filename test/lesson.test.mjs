@@ -140,12 +140,12 @@ test('a task without check.sh misses the Tasks course rubric line', (t) => {
 });
 
 function taskWithLab(t, { verify = true, shellCheck = true, output = '', edit = (html) => html } = {}) {
-  const start = '<p>On the live lesson, first start the lab with <strong>Run</strong> in the lab box below the task.</p>';
+  const start = '<p>On the live lesson, first start the lab with <strong>Run</strong> in the lab box above the task.</p>';
   const check = '<p>Use Check my work on the live lesson to check both files.</p>';
   const section = `<section data-block="lab" aria-label="lab" data-lab="demo"><p>The lab sets up the task folder. <a data-cite="2026-01-01-fx-experiment">[2]</a></p>${output}</section>\n`;
   const dir = taskShapeFixture(t, (html) => edit(html.replace(/<p>[^<]*<code>evidence\/0007\/setup\.sh<\/code>[^<]*<\/p>/, start)
     .replace(TASK_CHECK_SENTENCE, (shellCheck ? TASK_CHECK_SENTENCE : '') + check)
-    .replace(TASK_BLOCK, `$&${section}`)));
+    .replace(TASK_BLOCK, `${section}$&`)));
   declareLicense(dir);
   const path = join(dir, 'labs/labs.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
@@ -161,21 +161,37 @@ function taskWithLab(t, { verify = true, shellCheck = true, output = '', edit = 
 }
 
 test('task lint allows a lab between the task and debrief', (t) => {
-  const findings = lintFile(taskWithLab(t), TASK_SHAPE_LESSON);
-  assert.ok(!codes(findings).includes('LESSON_TASK_ORDER'));
+  const dir = taskWithLab(t, { edit: html => html.replace(LAB_BLOCK, '').replace(TASK_BLOCK, match =>
+    match.replace(/<p>On the live lesson,[^]*?<\/p>/, '') + html.match(LAB_BLOCK)[0]) });
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) =>
+    ['LESSON_TASK_ORDER', 'WARN_LAB_AFTER_USE'].includes(code)), []);
 });
 
-for (const [name, block, replacement, message] of [
-  ['before the task', TASK_BLOCK, (lab, task) => lab + task, 'lab stands before task'],
-  ['after the debrief', DEBRIEF_BLOCK, (lab, debrief) => debrief + lab, 'lab stands after debrief'],
-]) {
-  test(`task lint reports a lab ${name}`, (t) => {
-    const dir = taskWithLab(t, { edit: (html) => html.replace(LAB_BLOCK, '')
-      .replace(block, (match) => replacement(html.match(LAB_BLOCK)[0], match)) });
-    const findings = lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'LESSON_TASK_ORDER');
-    assert.deepEqual(findings, [{ code: 'LESSON_TASK_ORDER', file: TASK_SHAPE_LESSON, message, warning: false }]);
+test('task lint allows a lab before the first task use', (t) => {
+  const dir = taskWithLab(t, { edit: html => html.replace(LAB_BLOCK, '')
+    .replace(TASK_BLOCK, match => html.match(LAB_BLOCK)[0] + match) });
+  assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) =>
+    ['LESSON_TASK_ORDER', 'LESSON_BLOCK_ORDER', 'WARN_LAB_AFTER_USE'].includes(code)), []);
+});
+
+for (const use of ['Start the <strong>lab</strong> with Run.', '<code data-command>./odin run demo</code>', '<pre><code>./odin run demo</code></pre>']) {
+  test(`lint warns when a lab follows its first use: ${use}`, t => {
+    const dir = taskWithLab(t, { edit: html => html.replace('<section data-block="lab"',
+      `<div data-block="example"><p>${use}</p></div><section data-block="lab"`) });
+    const findings = lintFile(dir, TASK_SHAPE_LESSON).filter(({ code }) => code === 'WARN_LAB_AFTER_USE');
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].warning, true);
   });
 }
+
+test('format 2 allows the page-wide lab inside or before the first-use segment', t => {
+  const lab = '<div data-block="lab" data-lab="demo"><p>Lab setup.</p></div>';
+  for (const anchor of ['<section data-segment id="s-rule">', '<div data-block="step">']) {
+    const html = segmentPage().replace(anchor, lab + anchor).replace('Run it.', 'Start the lab with Run.');
+    assert.deepEqual(segmentLint(t, html).filter(({ code }) =>
+      ['LESSON_BLOCK_ORDER', 'LESSON_SEGMENT_MISSING', 'LESSON_BLOCK_REPEATED', 'WARN_LAB_AFTER_USE'].includes(code)), []);
+  }
+});
 
 test('a task lab requires verify', (t) => {
   assert.ok(codes(lintFile(taskWithLab(t, { verify: false }), TASK_SHAPE_LESSON)).includes('LAB_VERIFY_MISSING'));

@@ -589,3 +589,21 @@ export const isProject = (line: { title: string }): boolean => /^project:/i.test
 
 // README-FORMAT.md's five section headings, in order.
 export const README_SECTIONS: readonly [string, string, string, string, string] = ['What this is for', 'Before you start', 'How to take it', 'Lesson map', 'Labs'];
+
+// Placement warning is conservative: prose that starts/uses the lab, links to its box,
+// and runnable commands can need it. Readers judge dependencies that markup cannot express.
+export function labFollowsUse(html: string): boolean {
+  const spans = blockSpans(html);
+  const lab = spans.find(block => block.name === 'lab');
+  if (!lab) return false;
+  const earlier = html.slice(0, lab.offset);
+  let legacyCommand = false;
+  const text = readVisibleLesson(earlier, undefined, offset => {
+    if (!isFormat2(html) && spans.some(block => ['step', 'example'].includes(block.name) &&
+        block.start <= offset && offset < block.end)) legacyCommand = true;
+  });
+  const labId = attrOf(lab.attrs, 'id');
+  return /\b(?:start|run|open|use|enter)\b[^.!?]*\blab\b/i.test(text) ||
+    (labId !== null && lessonElements(earlier).some(element => attrOf(element.attrs, 'href') === `#${labId}`)) ||
+    legacyCommand || commandElements(earlier).some(command => !command.incomplete);
+}

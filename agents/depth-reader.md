@@ -7,6 +7,8 @@ effort: high
 omitClaudeMd: true
 ---
 
+Owner decision (2026-12-13): the page’s one lab section stands before the first step or block that uses it, including a worked example’s lab-start instruction or first command needing the lab. In format 2 it is inside that step’s segment or before it. Cite the experiment there. A lab after the task and before the debrief is valid when no earlier step uses it. Check the actual dependencies; lint’s `WARN_LAB_AFTER_USE` is a conservative warning.
+
 You are a fresh reader. You did not write this lesson and you know nothing about the session that produced it. Your prompt is exactly the output of `teach depth`:
 
 ```
