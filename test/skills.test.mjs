@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { FLOATING } from '../bin/lib/fill.ts';
 import { slugify } from '../bin/lib/ids.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
+import { MENTION_RE } from '../bin/lib/teach-export.ts';
 import { context, extract } from '../scripts/deps.ts';
 import { readFileSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -17,6 +18,18 @@ const skillMarkdown = ctx.files.filter(f => /^skills\/[^/]+\/.+\.md$/.test(f));
 const skillAndCommandMarkdown = [...skillMarkdown, ...ctx.files.filter(f => /^commands\/[^/]+\.md$/.test(f))];
 const readBody = file => read(file).replace(/^---\n[\s\S]*?\n---\n/, '');
 const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+// Guard the owner decision of 2026-12-13: workspace instructions also apply without a terminal beside the page.
+test('source scan: lesson workspace instructions apply in whatever terminal the learner uses', () => {
+  const format = read('skills/research-teach/LESSON-FORMAT.md');
+  const paragraph = format.split('\n').find(line => line.startsWith('A step whose commands need a folder'));
+  assert.ok(paragraph);
+  assert.ok(paragraph.includes('The step tells the learner to change to the workspace folder before the first command that needs it, in whatever terminal the learner uses.'));
+  const example = /This sentence holds none of those phrases: "([^"]+)"/.exec(paragraph)?.[1];
+  assert.equal(example, 'Before the first command that needs this folder, change to it.');
+  assert.doesNotMatch(example, MENTION_RE);
+  assert.doesNotMatch(paragraph, /terminal beside/);
+});
 
 // Guard copyable CLI commands against reliance on a PATH shim in Claude skill and command Markdown.
 test('source scan: skills and command files contain no bare research-vault invocations', () => {

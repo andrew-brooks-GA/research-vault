@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Make lesson workspace instructions apply in whichever terminal the learner uses, including pages opened without a terminal beside them (owner decision 2026-12-13), with a plain folder-change example and a wording test against the export refusal matcher.
+
 - Fix `teach render` reload checks to wait for lesson-state requests to settle for 500 ms before snapshotting and reloading, and fail if saves remain active for 15 seconds.
 
 - Add lesson-reader checks for contradictions, setup not named before the first step and unstated meaning for the learner (owner decision 2026-12-13), guarded by wording tests.
