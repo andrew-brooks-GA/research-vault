@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Name every teach verb in `teach --help`, guard the list against USAGE, and document `teach reset` in its own section.
+
 - Accept explanations on and after failing lesson/depth reader verdicts; keep passing verdicts bare and final, reject multiple verdict lines, and preserve findings before the verdict.
 
 - Make lesson workspace instructions apply in whichever terminal the learner uses, including pages opened without a terminal beside them (owner decision 2026-12-13), with a plain folder-change example and a wording test against the export refusal matcher.

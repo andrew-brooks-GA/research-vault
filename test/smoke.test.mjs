@@ -101,6 +101,36 @@ test('every command option is named in its reference row or section', () => {
   }
 });
 
+// Guard teach help against missing verbs in USAGE, including compound verbs and compact alternatives.
+test('source scan: teach --help names every verb in teach USAGE', async (t) => {
+  const source = readFileSync(join(REPO_ROOT, 'bin', 'commands', 'teach.ts'), 'utf8');
+  const usage = source.match(/^const USAGE = 'usage: research-vault teach (.*)';$/m);
+  assert.ok(usage, 'teach USAGE string');
+  const verbs = new Set(usage[1].split(' | ').flatMap(form => {
+    const prefix = form.match(/^[a-z][a-z-]*(?: [a-z][a-z-]*(?:\|[a-z][a-z-]*)*)*/)[0];
+    const words = prefix.split(' ');
+    return words.pop().split('|').map(verb => [...words, verb].join(' '));
+  }));
+  const { main } = await import('../bin/research-vault.ts');
+  const argv = process.argv;
+  const listeners = process.stdout.listeners('error');
+  t.after(() => {
+    process.argv = argv;
+    for (const listener of process.stdout.listeners('error')) {
+      if (!listeners.includes(listener)) process.stdout.removeListener('error', listener);
+    }
+  });
+  process.argv = [process.execPath, CLI, 'teach', '--help'];
+  let stdout = '';
+  const write = t.mock.method(process.stdout, 'write', chunk => { stdout += chunk; return true; });
+  const stopped = new Error('CLI exited');
+  const exit = t.mock.method(process, 'exit', code => { assert.equal(code, 0); throw stopped; });
+  try { await assert.rejects(main(), error => error === stopped); }
+  finally { write.mock.restore(); exit.mock.restore(); }
+  const named = new Set([...stdout.matchAll(/`([^`]+)`/g)].map(match => match[1]));
+  assert.deepEqual([...verbs].filter(verb => !named.has(verb)), [], 'verbs missing from teach --help');
+});
+
 // Issue 72 item 9: --help or -h after a command prints usage and runs nothing, even with no vault yet.
 test('a command given --help or -h prints its row of the command table and writes nothing', () => {
   const root = mkdtempSync(join(tmpdir(), 'rv-help-'));

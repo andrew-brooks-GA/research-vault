@@ -51,6 +51,8 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/commands/teach.ts', 'test/smoke.test.mjs', 'the teach help source scan parses verbs and compact alternatives from USAGE'],
+  ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'the teach command table row names every verb in USAGE'],
   ['bin/lib/gate.ts', 'agents/design-reader.md', 'Design reply criteria and optional notes shape'],
   ['bin/lib/gate.ts', 'agents/lesson-reader.md', 'Numbered findings before the verdict line'],
   ['agents/lesson-reader.md', 'test/lesson-reader.test.mjs', 'Owner 2026-12-13 wording guards for contradictions, setup before the first step and meaning for the learner'],
