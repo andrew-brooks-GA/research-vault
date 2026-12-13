@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, lstatSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -84,6 +85,60 @@ export function tree(ws) {
 }
 const names = ['questions', 'skip', 'keyboard', 'copy', 'map', 'reload', 'narrow', 'contrast-light', 'contrast-dark', 'contrast-os-dark', 'animation', 'print', 'replay'];
 
+function reloadDriver(context, calls) {
+  return render.browserDriver({
+    waitForLoadState: async () => {},
+    reload: async () => calls.push('reload'),
+    evaluate: async expression => {
+      if (expression.endsWith('("before-reload")')) calls.push('before-reload');
+      return { status: 'observed', action: 'Compare saved state', seen: 'Same answers, marks and position', passed: true };
+    },
+  }, context);
+}
+
+test('reload waits for queued lesson-state requests and a fresh quiet period before snapshotting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const context = new EventEmitter(), calls = [];
+  const driver = await reloadDriver(context, calls);
+  const first = { url: () => 'http://localhost/lesson-state' };
+  const second = { url: () => 'http://localhost/lesson-state?lesson=1' };
+  const unrelated = { url: () => 'http://localhost/other' };
+  context.emit('request', first);
+  const checking = driver.check('reload');
+  await Promise.resolve();
+  assert.deepEqual(calls, []);
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  assert.deepEqual(calls, []);
+  context.emit('requestfinished', first);
+  t.mock.timers.tick(499);
+  context.emit('request', second);
+  t.mock.timers.tick(500);
+  await Promise.resolve();
+  assert.deepEqual(calls, []);
+  context.emit('request', unrelated);
+  context.emit('requestfailed', second);
+  t.mock.timers.tick(499);
+  await Promise.resolve();
+  assert.deepEqual(calls, []);
+  t.mock.timers.tick(1);
+  assert.equal((await checking).passed, true);
+  assert.deepEqual(calls, ['before-reload', 'reload']);
+});
+
+test('reload fails without snapshotting or navigating when saves remain running at the deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const context = new EventEmitter(), calls = [];
+  const driver = await reloadDriver(context, calls);
+  context.emit('request', { url: () => 'http://localhost/lesson-state' });
+  const checking = driver.check('reload');
+  t.mock.timers.tick(15000);
+  const observation = await checking;
+  assert.equal(observation.passed, false);
+  assert.match(observation.seen, /saves.*still running/i);
+  assert.deepEqual(calls, []);
+});
+
 test('render checks call the injected driver in fixed order and preserve observations without claiming browser evidence', async () => {
   const called = [], phases = [];
   const driver = await render.browserDriver({
@@ -99,10 +154,10 @@ test('render checks call the injected driver in fixed order and preserve observa
       called.push(name);
       return { status: 'observed', action: `Injected ${name}`, seen: 'Synthetic driver result', passed: true };
     },
-  });
+  }, new EventEmitter());
   const observations = await render.runRenderChecks(driver);
   assert.deepEqual(called, names.flatMap(name => name === 'animation' ? ['animation', 'animation', 'animation'] : [name]));
-  assert.deepEqual(phases, ['networkidle', 'reload', 360, 1200, { media: 'screen', colorScheme: 'light' }, 1200, { media: 'screen', colorScheme: 'light' }, 1200, { media: 'screen', colorScheme: 'dark' }, { media: 'screen', colorScheme: 'light' }, { media: 'screen', colorScheme: 'light' }, { media: 'screen', colorScheme: 'dark' }, { media: 'print' }, { media: 'screen' }]);
+  assert.deepEqual(phases, ['reload', 360, 1200, { media: 'screen', colorScheme: 'light' }, 1200, { media: 'screen', colorScheme: 'light' }, 1200, { media: 'screen', colorScheme: 'dark' }, { media: 'screen', colorScheme: 'light' }, { media: 'screen', colorScheme: 'light' }, { media: 'screen', colorScheme: 'dark' }, { media: 'print' }, { media: 'screen' }]);
   assert.deepEqual(observations.map(row => row.id), names);
   assert.equal(observations[0].seen, 'Synthetic driver result');
 });
@@ -166,7 +221,7 @@ test('browser driver uses keyboard Space for completed controls before reading t
   const driver = await render.browserDriver({
     locator: selector => ({ count: async () => 1, nth: () => ({ press: async key => calls.push([selector, key]) }) }),
     evaluate: async expression => { calls.push(expression.includes('keyboard')); return { status: 'observed', action: 'Keyboard Space', seen: 'checked', passed: true }; },
-  });
+  }, new EventEmitter());
   await driver.check('keyboard');
   assert.deepEqual(calls[0], ['input[data-completed]', 'Space']);
   assert.equal(calls.at(-1), true);

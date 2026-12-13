@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix `teach render` reload checks to wait for lesson-state requests to settle for 500 ms before snapshotting and reloading, and fail if saves remain active for 15 seconds.
+
 - Add lesson-reader checks for contradictions, setup not named before the first step and unstated meaning for the learner (owner decision 2026-12-13), guarded by wording tests.
 
 - Add fresh `fix-checker` confirmation through `teach fixes` and `teach fixes-record`: capture open findings and page bytes, validate replies without writes on refusal, and close only confirmed fixes while keeping ordinary readers fresh.

@@ -11,6 +11,7 @@ import { isRecord } from './unknowns.ts';
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const HTTP_ERROR = 400, JSON_INDENT = 2;
+const SAVE_QUIET = 500, SAVE_TIMEOUT = 15000;
 const WIDTH = 1200, HEIGHT = 900, NARROW = 360, TIMEOUT = 10000;
 export const PLAYWRIGHT_INSTALL = 'Install the author tool with npm install playwright and npx playwright install chromium. Set RESEARCH_VAULT_PLAYWRIGHT to the folder holding that installation.';
 type Observation = { id?: string; status: string; action: string; seen: string; passed?: boolean };
@@ -29,7 +30,11 @@ type Page = {
 };
 type Response = { url: () => string; status: () => number };
 type Route = { request: () => { url: () => string }; abort: () => Promise<void>; continue: () => Promise<void> };
-type Context = {
+type Request = { url: () => string };
+type RequestEvents = {
+  on: (event: 'request' | 'requestfinished' | 'requestfailed', handler: (request: Request) => void) => void;
+};
+type Context = RequestEvents & {
   newPage: () => Promise<Page>;
   route: (pattern: string, handler: (route: Route) => Promise<void>) => Promise<void>;
   on: (event: 'response', handler: (response: Response) => void) => void;
@@ -131,7 +136,38 @@ export async function runRenderChecks(driver: Driver): Promise<Observation[]> {
   return observations;
 }
 
-export async function browserDriver(page: Page): Promise<Driver> {
+// A load-state milestone can already have fired while the page still queues saves.
+// Track from before navigation, including requests that predate the reload check.
+function lessonStateQuiet(context: RequestEvents) {
+  const pending = new Set<Request>();
+  let changed = () => {};
+  context.on('request', request => {
+    if (new URL(request.url()).pathname !== '/lesson-state') return;
+    pending.add(request);
+    changed();
+  });
+  const finished = (request: Request) => { if (pending.delete(request)) changed(); };
+  context.on('requestfinished', finished);
+  context.on('requestfailed', finished);
+  return () => new Promise<boolean>(resolve => {
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settled: boolean) => {
+      clearTimeout(quiet);
+      clearTimeout(deadline);
+      changed = () => {};
+      resolve(settled);
+    };
+    const deadline = setTimeout(() => finish(false), SAVE_TIMEOUT);
+    changed = () => {
+      clearTimeout(quiet);
+      if (pending.size === 0) quiet = setTimeout(() => finish(true), SAVE_QUIET);
+    };
+    changed();
+  });
+}
+
+export async function browserDriver(page: Page, context: RequestEvents): Promise<Driver> {
+  const waitForSaves = lessonStateQuiet(context);
   const module: unknown = await import(new URL('./render-probe.mjs', import.meta.url).href);
   if (!isRecord(module) || typeof module.browserProbe !== 'function') throw new Error('missing browser probe');
   const source = module.browserProbe.toString();
@@ -147,7 +183,7 @@ export async function browserDriver(page: Page): Promise<Driver> {
       for (let i = 0; i < count; i++) await marks.nth(i).press('Space');
     }
     if (name === 'reload') {
-      await page.waitForLoadState('networkidle');
+      if (!await waitForSaves()) return { status: 'observed', action: 'Wait for saves before comparing reloaded state', seen: 'Lesson-state saves were still running after 15 seconds; reload was not attempted.', passed: false };
       const before = await probe('before-reload');
       await page.reload({ waitUntil: 'networkidle' });
       await page.evaluate(`globalThis.renderBefore = ${JSON.stringify(before)}`);
@@ -222,8 +258,9 @@ export async function renderLesson(ws: string, selector: string, options: { load
     const probeModule: unknown = await import(new URL('./render-probe.mjs', import.meta.url).href);
     if (!isRecord(probeModule) || typeof probeModule.installReplayObserver !== 'function') throw new Error('missing replay observer');
     await page.addInitScript(`(${probeModule.installReplayObserver.toString()})()`);
+    const driver = await browserDriver(page, context);
     await page.goto(`${origin}/${servedPage}`, { waitUntil: 'networkidle' });
-    const observations = await runRenderChecks(await browserDriver(page));
+    const observations = await runRenderChecks(driver);
     await page.waitForLoadState('networkidle');
     if (unresolved) throw new Error('rendering assets could not be loaded');
     const inputs = { ...snapshot.renderInputs };
