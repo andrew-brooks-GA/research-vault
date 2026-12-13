@@ -22,7 +22,7 @@ import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { machineLines, taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { appendLedgerRow, LEDGER_FILENAME, ledgerKey, contentHash, hasVerdict, lessonReaderPrompt, recordLessonReader, keepLessonFinding, lessonGateStatus, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
+import { appendLedgerRow, LEDGER_FILENAME, ledgerKey, contentHash, hasVerdict, lessonReaderPrompt, recordLessonReader, fixesPrompt, recordFixes, keepLessonFinding, lessonGateStatus, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
@@ -53,7 +53,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | finding keep <workspace> <lesson id or number> <finding id> --reason <text> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | fixes <workspace> <lesson id or number> | fixes-record <workspace> <lesson id or number> --reader <id> --reply <file> | finding keep <workspace> <lesson id or number> <finding id> --reason <text> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -766,7 +766,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_FAIL;
     }
   }
-  if (['lesson', 'lesson-record', 'depth-record', 'gates'].includes(verb ?? '')) {
+  if (['lesson', 'lesson-record', 'depth-record', 'fixes', 'fixes-record', 'gates'].includes(verb ?? '')) {
     const [id, extra] = rest;
     if (!sub || !id || extra !== undefined) return usage();
     try {
@@ -775,6 +775,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const vault = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path;
       const root = ledgerRoot(join(ws, 'lessons'), vault, { workspaceDir: ws });
       if (!root) throw new Error('reader input: no ledger root');
+      if (verb === 'fixes') {
+        out(fixesPrompt(root, ws, id));
+        return EXIT_OK;
+      }
       if (verb === 'lesson') {
         const prepared = lessonReaderPrompt(ws, id, 'lesson', vault);
         out(`Reader: ${prepared.reader}\nPage: ${prepared.prompt}`);
@@ -789,6 +793,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       if (!reader || !reply) return usage();
       const bytes = designFile(ws, reply);
       if (!bytes) throw new Error('reader reply: missing reply');
+      if (verb === 'fixes-record') {
+        const recorded = recordFixes(root, ws, id, reader, bytes.toString('utf8'), now);
+        out(`recorded fixes: ${recorded.fixed} fixed, ${recorded.notFixed} not fixed`);
+        return EXIT_OK;
+      }
       const kind = verb === 'depth-record' ? 'depth' : 'lesson';
       const recorded = recordLessonReader(root, ws, id, kind, reader, bytes.toString('utf8'), vault, now);
       out(`recorded ${kind} ${recorded.verdict} for ${screenName(recorded.file)}`);

@@ -224,7 +224,7 @@ export function runFitHook(handle: (event: unknown) => void): void {
 }
 
 // Other reader kinds have workspace-local namespaces. The legacy fit prompt and store stay unchanged.
-export type ReaderKind = 'lesson' | 'design' | 'depth';
+export type ReaderKind = 'lesson' | 'design' | 'depth' | 'fixes';
 function readerFolder(workspace: string, kind: ReaderKind | 'lint'): string {
   let folder = workspace;
   for (const part of [FIT_SCRATCH_DIR, 'readers', kind]) {

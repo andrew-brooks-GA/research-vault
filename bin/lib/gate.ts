@@ -3,7 +3,7 @@ import type { LessonReaderKind } from './lesson-inputs.ts';
 import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows, relativeFile, LEDGER_FILENAME } from './ledger.ts';
 export { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows, relativeFile, LEDGER_FILENAME } from './ledger.ts';
 import { fitStatus, fitSubject } from './fit.ts';
-import { designSnapshot } from './design-inputs.ts';
+import { designSnapshot, designFile, pageName } from './design-inputs.ts';
 import type { DesignOptions } from './design-inputs.ts';
 import { readReaderPrompt, storeReaderPrompt, storeReaderReply } from './fit-store.ts';
 // Claims-gate ledger: append-only JSONL of reviewer verdicts keyed to a draft's sha256,
@@ -908,10 +908,69 @@ function lessonFindings(rows: LedgerRow[]): LessonFinding[] {
   });
 }
 
-// Closure policy is separate from extraction so another closing row kind can be added later.
+// Closure policy is separate from extraction.
 function findingClosed(rows: LedgerRow[], finding: LessonFinding): boolean {
-  return rows.some(row => row.event === 'teach-finding' && row.version === 1 && row.action === 'keep' &&
-    row.finding === finding.id && typeof row.reason === 'string' && row.reason.trim().length > 0);
+  return rows.some(row => row.event === 'teach-finding' && row.version === 1 && row.finding === finding.id &&
+    ((row.action === 'keep' && typeof row.reason === 'string' && row.reason.trim().length > 0) ||
+     (row.action === 'fixed' && typeof row.reader === 'string' && isPlainName(row.reader) &&
+      typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256))));
+}
+
+function fixesSnapshot(workspace: string, selector: string, requireFormat = true) {
+  const page = pageName(workspace, selector);
+  const bytes = designFile(workspace, page);
+  if (!bytes || (requireFormat && !isFormat2(bytes.toString('utf8')))) throw new Error('reader input: fixes requires a format 2 lesson');
+  return { page, sha256: contentHash(bytes) };
+}
+
+export function fixesPrompt(root: string, workspace: string, selector: string) {
+  const snapshot = fixesSnapshot(workspace, selector);
+  const file = ledgerKey(root, join(workspace, snapshot.page));
+  const rows = ledgerRows(root).filter(row => row.file === file);
+  const findings = lessonFindings(rows).filter(finding => !findingClosed(rows, finding));
+  if (!findings.length) return 'no open findings';
+  const reader = storeReaderPrompt(workspace, 'fixes', { ...snapshot, findings });
+  return [`Reader: ${reader}`, `Page: ${screenName(snapshot.page)}`,
+    ...findings.map(finding => `${screenName(finding.id)}: ${screenText(finding.text)}`)].join('\n');
+}
+
+export function recordFixes(root: string, workspace: string, selector: string, reader: string, reply: string, now = new Date()) {
+  const capture = readReaderPrompt(workspace, 'fixes', reader);
+  const snapshot = fixesSnapshot(workspace, selector, false);
+  if (capture.page !== snapshot.page || capture.sha256 !== snapshot.sha256) throw new Error('reader reply: snapshot changed; prepare a fresh checker');
+  if (!Array.isArray(capture.findings) || !capture.findings.length) throw new Error('reader capture: invalid findings');
+  const ids: string[] = [];
+  for (const finding of capture.findings) {
+    if (!isRecord(finding) || typeof finding.id !== 'string' || !isPlainName(finding.id) || typeof finding.text !== 'string') throw new Error('reader capture: invalid finding');
+    ids.push(finding.id);
+  }
+  const lines = reply.split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  if (lines.pop() !== 'VERDICT: CHECKED') throw new Error('reader reply: missing or malformed final verdict');
+  const seen = new Set<string>();
+  const fixed: string[] = [];
+  for (const line of lines) {
+    const match = /^([^|]+) \| (fixed|not fixed) \| (.+)$/.exec(line);
+    const [, id, state, evidence] = match ?? [];
+    if (!id || !evidence || !ids.includes(id) || seen.has(id)) throw new Error('reader reply: unknown, duplicate or malformed finding line');
+    seen.add(id);
+    if (state === 'fixed') {
+      if (!/(?:"[^"\r\n]+?"|“[^”\r\n]+?”|'[^'\r\n]+?')/.test(evidence)) throw new Error('reader reply: fixed finding needs a quote');
+      fixed.push(id);
+    }
+  }
+  if (seen.size !== ids.length) throw new Error('reader reply: missing finding line');
+  const file = ledgerKey(root, join(workspace, snapshot.page));
+  if (file.startsWith('../') || isAbsolute(file)) throw new Error('reader reply: ledger does not contain the lesson');
+  assertInsideVault(root, join(root, LEDGER_FILENAME));
+  if (fixesSnapshot(workspace, selector, false).sha256 !== snapshot.sha256) throw new Error('reader reply: snapshot changed before recording');
+  storeReaderReply(workspace, 'fixes', reader, reply, () => {
+    for (const finding of fixed) appendLedgerRow(root, {
+      event: 'teach-finding', version: 1, action: 'fixed', file, finding, reader,
+      sha256: snapshot.sha256, ts: now.toISOString(),
+    });
+  });
+  return { fixed: fixed.length, notFixed: ids.length - fixed.length };
 }
 
 export function keepLessonFinding(root: string, page: string, finding: string, reason: string, now = new Date()) {

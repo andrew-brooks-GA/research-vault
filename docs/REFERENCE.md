@@ -371,6 +371,14 @@ The gate order is lint, fit, lesson reader, teach render, design reader, depth, 
 
 `teach lesson <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 snapshot and prints `Reader: <id>` and `Page: <workspace-relative page>`. Dispatch the lesson reader with only that page path and the workspace as its working directory. It still reads only the page. `teach lesson-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` captures the exact text reply and records PASS for `VERDICT: READS`, FAIL for `VERDICT: REVISE`. It prints `recorded lesson PASS|FAIL for <relative lesson>`. Missing, malformed, mismatched and stale captures refuse without writes. Exit 0 is PASS; exit 1 is FAIL or refusal.
 
+### teach fixes and fixes-record
+
+`teach fixes <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 page path, its SHA-256 and every open finding with its text. It prints `Reader: <id>`, `Page: <workspace-relative page>`, then screened `<finding id>: <finding text>` lines. With no open findings it prints `no open findings` and succeeds without a capture.
+
+After repairing the page and before rerunning the readers, give exactly that output to one fresh `research-vault:fix-checker`, with the workspace as its working folder. It reads only the page and never judges truth. Save its exact reply in the workspace. Each finding gets one `<finding id> | fixed | <quoted page phrase>` or `<finding id> | not fixed | <quote or reason>` line, followed by the bare final line `VERDICT: CHECKED`.
+
+`teach fixes-record <workspace> <lesson id or number> --reader <id> --reply <workspace-relative file> [--vault <path>]` refuses without writes if the page snapshot changed, the final verdict is malformed, an id is missing, repeated or unknown, or a fixed finding lacks a quote. Otherwise it stores the exact reply beside the prompt and appends a version 1 `teach-finding` row for each fixed finding, with action `fixed`, normalized file, finding id, reader id, page SHA-256 and timestamp. It prints `recorded fixes: <N> fixed, <M> not fixed` and exits successfully. Fixed findings close; findings marked not fixed remain open and need repair or an owner decision. Other gates must still pass. Only the fix checker receives old findings; lesson, design and depth readers stay fresh.
+
 ### teach finding keep
 
 `teach finding keep <workspace> <lesson id or number> <finding id> --reason <text>` records the owner's decision to keep a finding without a fix. The id must belong to the lesson and the reason must be non-empty. It appends a version 1 `teach-finding` ledger row with action `keep`, the normalized lesson file, finding id, reason and timestamp. Unknown ids and empty reasons are refused without writes. A kept finding is closed; other gates must still pass.
