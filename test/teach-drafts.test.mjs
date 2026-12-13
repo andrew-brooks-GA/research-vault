@@ -409,6 +409,6 @@ test('teach publish prints one plain line per refused gate', async t => {
   process.stderr.write = text => { output += text; return true; };
   try { assert.equal(await teach(parseArgs(['teach', 'publish', ws, '1', '--vault', join(ws, 'vault')])), 1); }
   finally { process.stderr.write = stderr; }
-  assert.equal(output, 'teach publish: lesson gates refused; nothing written\nlint: missing or stale\nfit: missing or stale\nlesson: missing or stale\ndesign: missing or stale\ndepth: missing or stale\nclaims: missing or stale\n');
+  assert.equal(output, 'teach publish: lesson gates refused; nothing written\nlint: missing or stale\nfit: missing or stale\nlesson: missing or stale\ndesign: missing or stale\ndepth: missing or stale\nclaims: missing or stale\nfindings: PASS\n');
   assert.deepEqual(gateTree(ws), before); noProcesses();
 });

@@ -16,10 +16,12 @@ Read the checklist and judge V01, V02, V03, V04, V05, V06, V07, V08, V09, V10, V
 Return exactly twelve criterion entries in one JSON object, with no Markdown fences or other text:
 
 ```json
-{"version":1,"criteria":[{"id":"V01","status":"MET","evidence":[{"file":"workspace/drafts/0001-factor.html","location":"c-example","quote":"fxctl run 3"}],"reason":"The example demonstrates the procedure on another input before the attempt."}]}
+{"version":1,"criteria":[{"id":"V01","status":"MET","evidence":[{"file":"workspace/drafts/0001-factor.html","location":"c-example","quote":"fxctl run 3"}],"reason":"The example demonstrates the procedure on another input before the attempt."}],"notes":["An additional weakness that does not change a status."]}
 ```
 
 The example shows one entry only; your result must contain every ID once. Every entry has id, status, a non-empty evidence array (file, location, quote), and a non-empty reason. Use only relative listed file names. Quote actual material and locate it by element ID, line, section or rendering artifact region. For an absent feature, quote the relevant enclosing section and name the absence in the reason. Never include absolute paths or raw system error text.
+
+The top-level `notes` array is optional; when present, it contains only non-empty strings. Put in `notes` each weakness you see that does not change a status.
 
 Use exactly these status words:
 

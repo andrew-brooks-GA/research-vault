@@ -799,6 +799,7 @@ function designReply(doc: unknown, snapshot: ReturnType<typeof designSnapshot>) 
   const seen = new Set<string>();
   let pass = true;
   const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+  if ('notes' in doc && (!Array.isArray(doc.notes) || !doc.notes.every(text))) throw invalid();
   for (const entry of doc.criteria) {
     if (!isRecord(entry) || typeof entry.id !== 'string' || !DESIGN_IDS.includes(entry.id) || seen.has(entry.id) ||
         typeof entry.status !== 'string' || !DESIGN_STATUSES.includes(entry.status) || !text(entry.reason) ||
@@ -866,6 +867,63 @@ export function recordLessonReader(root: string, workspace: string, selector: st
   return { verdict: passed ? 'PASS' : 'FAIL', file };
 }
 
+const FINDING_READER_PREFIX = 8;
+type LessonFinding = { id: string; text: string };
+
+function readerFindings(row: LedgerRow): string[] {
+  if (!isRecord(row.evidence)) return [];
+  if (row.gate === 'design') {
+    const criteria = Array.isArray(row.evidence.criteria) ? row.evidence.criteria : [];
+    const notes = Array.isArray(row.evidence.notes) ? row.evidence.notes : [];
+    return [...criteria.filter(entry => isRecord(entry) && !['MET', 'NOT APPLICABLE'].includes(String(entry.status)))
+      .flatMap(entry => isRecord(entry) && typeof entry.reason === 'string' ? [entry.reason] : []),
+    ...notes.filter((note): note is string => typeof note === 'string' && note.trim().length > 0)];
+  }
+  if (!['lesson', 'depth'].includes(String(row.gate)) || typeof row.evidence.reply !== 'string') return [];
+  const findings: string[] = [];
+  let active = row.gate === 'lesson';
+  let current: string[] | undefined;
+  const finish = () => { if (current) findings.push(current.join('\n').trim()); current = undefined; };
+  for (const line of row.evidence.reply.split(/\r?\n/)) {
+    if (/^\s*VERDICT:/.test(line)) break;
+    if (row.gate === 'depth' && /^\S.*:\s*.*$/.test(line) && !line.startsWith('- ')) {
+      finish();
+      active = /^(?:Lacking|Not asked):\s*$/.test(line);
+      continue;
+    }
+    const item = active && (row.gate === 'lesson' ? /^\s*\d+\.\s+(.*)$/.exec(line) : /^- (.*)$/.exec(line));
+    if (item) { finish(); current = [item[1] ?? '']; }
+    else if (current) current.push(line);
+  }
+  finish();
+  return findings;
+}
+
+function lessonFindings(rows: LedgerRow[]): LessonFinding[] {
+  return rows.flatMap(row => {
+    if (row.event !== 'teach-gate' || !Array.isArray(row.readers) || typeof row.readers[0] !== 'string') return [];
+    const prefix = `${String(row.gate)}-${row.readers[0].slice(0, FINDING_READER_PREFIX)}`;
+    if (!isPlainName(prefix)) return [];
+    return readerFindings(row).map((text, index) => ({ id: `${prefix}-${index + 1}`, text }));
+  });
+}
+
+// Closure policy is separate from extraction so another closing row kind can be added later.
+function findingClosed(rows: LedgerRow[], finding: LessonFinding): boolean {
+  return rows.some(row => row.event === 'teach-finding' && row.version === 1 && row.action === 'keep' &&
+    row.finding === finding.id && typeof row.reason === 'string' && row.reason.trim().length > 0);
+}
+
+export function keepLessonFinding(root: string, page: string, finding: string, reason: string, now = new Date()) {
+  if (!reason.trim()) throw new Error('finding keep: expected a non-empty reason');
+  const file = ledgerKey(root, page);
+  if (file.startsWith('../') || isAbsolute(file)) throw new Error('finding keep: ledger does not contain the lesson');
+  const rows = ledgerRows(root).filter(row => row.file === file);
+  if (!isPlainName(finding) || !lessonFindings(rows).some(entry => entry.id === finding)) throw new Error('finding keep: unknown finding');
+  assertInsideVault(root, join(root, LEDGER_FILENAME));
+  appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file, finding, reason, ts: now.toISOString() });
+}
+
 const LESSON_GATE_VERSION = 2;
 type LessonGateRow = { gate: string; status: string };
 export function lessonGateStatus(root: string, page: string, vault: string) {
@@ -914,5 +972,10 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
       gates.push({ gate, status: pass ? 'PASS' : 'missing or stale' });
     }
   }
-  return { inputHash: contentHash(JSON.stringify(inputs)), pass: gates.every(row => row.status === 'PASS' || row.status === 'not required for a review lesson'), gates, lines: gates.map(row => `${row.gate}: ${row.status}`) };
+  const open = modern ? lessonFindings(rows).filter(finding => !findingClosed(rows, finding)) : [];
+  if (modern) {
+    gates.push({ gate: 'findings', status: open.length ? `${open.length} open` : 'PASS' });
+    inputs.push(JSON.stringify(open));
+  }
+  return { inputHash: contentHash(JSON.stringify(inputs)), pass: gates.every(row => row.status === 'PASS' || row.status === 'not required for a review lesson'), gates, lines: [...gates.map(row => `${row.gate}: ${row.status}`), ...open.map(finding => `  ${screenName(finding.id)}: ${screenText(finding.text)}`)] };
 }

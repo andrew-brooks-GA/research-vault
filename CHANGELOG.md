@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Block format 2 publication on open lesson, depth and design findings from every reader round; add owner-only `teach finding keep --reason`, optional design notes, and screened findings in gate and publication output.
+
 - Fix `teach render` print comparisons to ignore generated command Copy controls while still requiring solution text in the appendix.
 
 - D15 clarifies course research frontmatter claims, supported parts of failed sentences, filed questions, summary-only items, later contradictions and unplaced items; gives the page-text question the reported single-run reading times. Wording checks added; effects on author and reader behaviour and learning are not tested.

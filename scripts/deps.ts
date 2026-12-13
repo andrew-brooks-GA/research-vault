@@ -51,6 +51,10 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/gate.ts', 'agents/design-reader.md', 'Design reply criteria and optional notes shape'],
+  ['bin/lib/gate.ts', 'agents/lesson-reader.md', 'Numbered findings before the verdict line'],
+  ['bin/lib/gate.ts', 'agents/depth-reader.md', 'Finding bullets under Lacking and Not asked'],
+  ['bin/lib/gate.ts', 'bin/commands/teach.ts', 'Screened gate and finding lines in publication refusals'],
   ["skills/research-teach/SKILL.md", "skills/research-teach/PATH-FORMAT.md", "D15 frontmatter findings concern the claim", "A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim."],
   ["skills/research-teach/SKILL.md", "test/skills.test.mjs", "D15 frontmatter findings concern the claim", "A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim."],
   ["skills/research-teach/SKILL.md", "skills/research-teach/PATH-FORMAT.md", "D15 clean-note facts survive a failed sentence", "A fact stated by a note with no finding gets a normal mark even when a failed sentence states it too; only the part of the failed sentence that no note with no finding states becomes an `open:` line."],

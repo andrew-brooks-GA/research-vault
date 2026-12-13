@@ -22,7 +22,7 @@ import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { machineLines, taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { appendLedgerRow, LEDGER_FILENAME, ledgerKey, contentHash, hasVerdict, lessonReaderPrompt, recordLessonReader, lessonGateStatus, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
+import { appendLedgerRow, LEDGER_FILENAME, ledgerKey, contentHash, hasVerdict, lessonReaderPrompt, recordLessonReader, keepLessonFinding, lessonGateStatus, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
 import { ptyAvailable } from '../lib/terminal.ts';
@@ -53,7 +53,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | finding keep <workspace> <lesson id or number> <finding id> --reason <text> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -723,7 +723,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_OK;
     } catch (err) {
       const message = isRecord(err) && typeof err.syscall === 'string' ? 'could not read or write lesson publication files' : err instanceof Error ? err.message : 'could not publish the lesson';
-      const safe = /^lesson gates refused; nothing written\n(?:[a-z]+: (?:PASS|missing or stale|format 2 declaration required|not required for a review lesson)(?:\n|$))+$/.test(message) ? message : screenProblem(message);
+      const lines = message.split('\n');
+      const safe = lines[0] === 'lesson gates refused; nothing written' && lines.slice(1).every(line =>
+        /^(?:[a-z]+: (?:PASS|missing or stale|format 2 declaration required|not required for a review lesson)|findings: \d+ open)$/.test(line) ||
+        /^  (?:lesson|depth|design)-[^:]+-\d+: /.test(line) && line.trimStart() === screenText(line.trimStart(), WORKSPACE_TEXT_MAX)) ? message : screenProblem(message);
       process.stderr.write(`teach publish: ${safe}\n`);
       return EXIT_FAIL;
     }
@@ -742,6 +745,24 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return result.passed ? EXIT_OK : EXIT_FAIL;
     } catch (error) {
       process.stderr.write(`teach render: ${error instanceof Error && error.message === PLAYWRIGHT_INSTALL ? PLAYWRIGHT_INSTALL : 'cannot render the lesson; check its files, assets and browser installation.'}\n`);
+      return EXIT_FAIL;
+    }
+  }
+  if (verb === 'finding') {
+    const [folder, id, finding, extra] = rest;
+    if (sub !== 'keep' || !folder || !id || !finding || extra !== undefined) return usage();
+    try {
+      const ws = workspace(folder, true);
+      if (!ws) throw new Error('finding keep: missing workspace');
+      const vault = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path;
+      const page = join(ws, pageName(ws, id));
+      const root = ledgerRoot(page, vault, { workspaceDir: ws });
+      if (!root) throw new Error('finding keep: no ledger root');
+      keepLessonFinding(root, page, finding, textFlag(args, 'reason') ?? '', now);
+      out(`kept finding ${screenName(finding)}`);
+      return EXIT_OK;
+    } catch (error) {
+      process.stderr.write(`teach finding keep: ${screenProblem(error instanceof Error ? error.message : 'cannot keep finding')}\n`);
       return EXIT_FAIL;
     }
   }
