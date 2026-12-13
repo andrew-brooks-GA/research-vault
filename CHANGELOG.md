@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Allow owner-requested `teach publish --rebuild` repairs of published format 2 lessons (owner decision 2026-12-13), preserving exact archived bytes, current draft gate requirements and unresolved findings from earlier rounds.
+
 - Add version 2 `teach render` lab-control evidence using browser-routed stand-in replies, with no Docker or real lab execution.
 
 - Explain missing, failed and stale format 2 lesson receipts in `teach gates` and publication refusals, distinguishing page, repair-input and rendering changes without running gates; preserve format 1 output and exit codes.

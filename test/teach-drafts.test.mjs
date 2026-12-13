@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
 import { publishLesson, run as teach } from '../bin/commands/teach.ts';
 import { fitSubject, recordFit } from '../bin/lib/fit.ts';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { appendLedgerRow, keepLessonFinding, ledgerKey, lessonGateStatus, recordVerdict } from '../bin/lib/gate.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
@@ -94,7 +94,7 @@ test('teach lint names task-checked when a Tasks lesson is missing check.sh', (t
 for (const [label, prepare, why] of [
   ['a current FITS verdict', (ctx) => claims(ctx), /fit: missing: no receipt/],
   ['a current claims verdict', (ctx) => fit(ctx), /claims: missing: no receipt/],
-  ['an available destination', (ctx) => { writeFileSync(ctx.draft, REBUILT); claims(ctx); fit(ctx); writeFileSync(ctx.page, HTML); }, /already exists/],
+  ['an available destination', (ctx) => { writeFileSync(ctx.draft, REBUILT); claims(ctx); fit(ctx); writeFileSync(ctx.page, REBUILT); }, /already exists/],
 ]) {
   test(`teach publish leaves both folders and the ledger untouched without ${label}`, (t) => {
     const ctx = modern(workspace(t));
@@ -260,8 +260,9 @@ function rebuildWorkspace(t) {
   return ctx;
 }
 
-test('teach publish --rebuild archives old bytes and atomically replaces the same lesson id', async t => {
+for (const oldPage of [HTML, REBUILT.replace('Calculate it.', 'Calculate the old total.')]) test(`teach publish --rebuild archives format ${oldPage === HTML ? 1 : 2} bytes and atomically replaces the same lesson id`, async t => {
   const ctx = rebuildWorkspace(t);
+  writeFileSync(ctx.page, oldPage);
   claims(ctx); fit(ctx);
   const ledger = readFileSync(ctx.ledger);
   mkdirSync(join(ctx.ws, 'attempts'));
@@ -273,8 +274,8 @@ test('teach publish --rebuild archives old bytes and atomically replaces the sam
   process.stdout.write = chunk => { out += chunk; return true; };
   try { assert.equal(await teach(args), 0); } finally { process.stdout.write = write; }
   assert.equal(out, 'published lessons/0001-total.html\n');
-  const hash = createHash('sha256').update(HTML).digest('hex');
-  assert.equal(readFileSync(join(ctx.ws, 'archive', 'lessons', `${ID}-${hash}.html`), 'utf8'), HTML);
+  const hash = createHash('sha256').update(oldPage).digest('hex');
+  assert.equal(readFileSync(join(ctx.ws, 'archive', 'lessons', `${ID}-${hash}.html`), 'utf8'), oldPage);
   assert.equal(readFileSync(ctx.page, 'utf8'), REBUILT);
   assert.equal(existsSync(ctx.draft), false);
   assert.ok(readFileSync(ctx.ledger).subarray(0, ledger.length).equals(ledger));
@@ -283,11 +284,13 @@ test('teach publish --rebuild archives old bytes and atomically replaces the sam
   assert.equal(existsSync(join(ctx.ws, '.teach-state')), false);
 });
 
-test('teach lint permits only the format 2 draft over format 1 rebuild pair', t => {
+test('teach lint permits a format 2 draft over either published format', t => {
   const ctx = rebuildWorkspace(t);
   const duplicates = () => lint(ctx).filter(({ code }) => code === 'LESSON_DRAFT_DUPLICATE').map(({ file }) => file);
   assert.deepEqual(duplicates(), []);
-  for (const [draft, page] of [[HTML, HTML], [HTML, REBUILT], [REBUILT, REBUILT]]) {
+  writeFileSync(ctx.page, REBUILT);
+  assert.deepEqual(duplicates(), []);
+  for (const [draft, page] of [[HTML, HTML], [HTML, REBUILT]]) {
     writeFileSync(ctx.draft, draft); writeFileSync(ctx.page, page);
     assert.deepEqual(duplicates(), [`drafts/${ID}.html`]);
   }
@@ -296,8 +299,8 @@ test('teach lint permits only the format 2 draft over format 1 rebuild pair', t 
 for (const [label, prepare, reason] of [
   ['new claims', ctx => { recordVerdict(ctx.root, ctx.page, 'PASS'); fit(ctx); }, /claims: stale: page changed/],
   ['new fit', ctx => { recordFit(ctx.root, fitSubject(ctx.page)); claims(ctx); }, /fit: stale: page changed/],
-  ['format 2 draft', ctx => { writeFileSync(ctx.draft, HTML); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
-  ['format 1 publication', ctx => { writeFileSync(ctx.page, REBUILT); claims(ctx); fit(ctx); }, /format 2 draft and a published format 1 lesson/],
+  ['format 2 draft', ctx => { writeFileSync(ctx.draft, HTML); claims(ctx); fit(ctx); }, /format 2 draft and a published lesson/],
+  ['a publication', ctx => { rmSync(ctx.page); claims(ctx); fit(ctx); }, /format 2 draft and a published lesson/],
 ]) {
   test(`requested rebuild refuses without ${label} and changes no names or bytes`, t => {
     const ctx = rebuildWorkspace(t); prepare(ctx);
@@ -306,6 +309,37 @@ for (const [label, prepare, reason] of [
     assert.deepEqual(snapshotTree(ctx.root), before);
   });
 }
+
+test('format 2 rebuild rejects old receipts and retains earlier findings until explicitly kept', t => {
+  const ctx = modern(workspace(t));
+  claims(ctx); fit(ctx);
+  renameSync(ctx.draft, ctx.page);
+  appendLedgerRow(ctx.root, { event: 'teach-gate', version: 2, gate: 'lesson',
+    file: ledgerKey(ctx.root, ctx.page), sha256: createHash('sha256').update(REBUILT).digest('hex'),
+    readers: ['oldround-reader'], evidence: { reply: '1. Explain the total.\nVERDICT: READS' } });
+  writeFileSync(ctx.draft, REBUILT.replace('Calculate it.', 'Calculate the repaired total.'));
+  assert.equal(ledgerKey(ctx.root, ctx.draft), ledgerKey(ctx.root, ctx.page));
+  const before = snapshotTree(ctx.root);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true }), error => {
+    for (const name of ['lint', 'fit', 'lesson', 'design', 'depth', 'claims']) {
+      assert.ok(error.message.includes(`${name}: stale: page changed`), error.message);
+    }
+    assert.match(error.message, /findings: 1 open/);
+    return true;
+  });
+  assert.deepEqual(snapshotTree(ctx.root), before);
+  seedLessonReceipts(ctx.ws, ctx.draft, ctx.vault);
+  claims(ctx); fit(ctx);
+  const refreshed = snapshotTree(ctx.root);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true }), /findings: 1 open\n  lesson-oldround-1: Explain the total/);
+  assert.deepEqual(snapshotTree(ctx.root), refreshed);
+  keepLessonFinding(ctx.root, ctx.draft, 'lesson-oldround-1', 'The owner accepts this wording.');
+  const ledger = readFileSync(ctx.ledger);
+  publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true });
+  assert.ok(readFileSync(ctx.ledger).subarray(0, ledger.length).equals(ledger));
+  assert.equal(lessonGateStatus(ctx.root, ctx.page, ctx.vault).pass, true);
+  assert.equal(lessonGateStatus(ctx.root, ctx.page, ctx.vault).lines.at(-1), 'findings: PASS');
+});
 
 for (const place of ['archive', 'archive/lessons', 'archive file']) {
   test(`requested rebuild refuses a linked ${place} and preserves the outside names and bytes`, t => {

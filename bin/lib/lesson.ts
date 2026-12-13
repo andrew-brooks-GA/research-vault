@@ -1909,7 +1909,7 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     const file = join(draftDir, draft);
     const published = publishedPagePath(file);
     const rebuild = isInsideWorkspaceFolder(workspaceDir, join(workspaceDir, LESSONS_DIR), published) &&
-      lstatSync(published, { throwIfNoEntry: false })?.isFile() && isFormat2(readFileSync(file, 'utf8')) && !isFormat2(readFileSync(published, 'utf8'));
+      lstatSync(published, { throwIfNoEntry: false })?.isFile() && isFormat2(readFileSync(file, 'utf8'));
     if (lstatSync(published, { throwIfNoEntry: false }) && !rebuild) {
       findings.push({ code: 'LESSON_DRAFT_DUPLICATE', file: `${DRAFTS_DIR}/${draft}`, message: `the same lesson exists in ${LESSONS_DIR}/`, warning: false });
     }

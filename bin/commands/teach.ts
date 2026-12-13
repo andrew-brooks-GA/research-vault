@@ -535,8 +535,8 @@ export function publishLesson(ws: string, selector: string, vaultPath: string, {
   const ensureDestination = () => {
     if (rebuild) {
       assertInsideWorkspaceFolder(ws, lessons, published, { regular: true });
-      if (!lstatSync(published, { throwIfNoEntry: false })?.isFile() || !isFormat2(readFileSync(draft, 'utf8')) || isFormat2(readFileSync(published, 'utf8'))) {
-        throw new Error('rebuild requires a format 2 draft and a published format 1 lesson');
+      if (!lstatSync(published, { throwIfNoEntry: false })?.isFile() || !isFormat2(readFileSync(draft, 'utf8'))) {
+        throw new Error('rebuild requires a format 2 draft and a published lesson');
       }
     } else if (lstatSync(published, { throwIfNoEntry: false })) throw new Error(`${LESSONS_DIR}/${basename(published)} already exists`);
   };
