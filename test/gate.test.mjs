@@ -2725,3 +2725,15 @@ test('lint reports an unresolved receipt dependency without writing a capture or
   assert.ok(findings.some(finding => finding.code === 'LESSON_GATE_RECEIPT' && !finding.warning));
   assert.deepEqual(gateTree(ws), before); noProcesses();
 });
+
+for (const kind of ['lint', 'depth']) test(`${kind} receipt becomes stale when course research changes its lesson items`, async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut, seedLessonReceipts } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  put(vault, 'note', '2026-01-01-total', {}, 'Add the values.');
+  gatePut(ws, 'RESEARCH.md', 'Synthesis: summary\n## Inventory\n- I1 | 2026-01-01-total | fact | Add the values. | line 1\n');
+  seedLessonReceipts(ws, page, vault);
+  assert.equal(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === kind).status, 'PASS');
+  gatePut(ws, 'RESEARCH.md', 'Synthesis: summary\n## Inventory\n- I1 | 2026-01-01-total | fact | Add all the values. | line 1\n');
+  assert.notEqual(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === kind).status, 'PASS');
+});

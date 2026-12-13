@@ -33,7 +33,7 @@ import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
 import { readRequirements, readRequirementsFile, requirementShape, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
-import { deferrals, parseInventory } from './inventory.ts';
+import { deferrals, parseInventory, readResearch } from './inventory.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
 
@@ -1957,6 +1957,13 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     findings.push({ code: 'WARN_PATH_MISSING', file: 'PATH.md', message: 'no PATH.md; teach next cannot name the next lesson (PATH-FORMAT.md)', warning: true });
   }
   findings.push(...lintSuccess(workspaceDir, path));
+  const research = readResearch(workspaceDir);
+  for (const { line, why } of research?.problems ?? []) findings.push({ code: 'LESSON_INVENTORY_LINE', file: 'RESEARCH.md', message: `inventory line "${line}": ${why}`, warning: false });
+  for (const item of research?.items ?? []) {
+    if (item.line === null) continue;
+    const target = path?.find(line => line.n === item.line);
+    if (!target || /^Review of\b/i.test(target.title)) findings.push({ code: 'COURSE_RESEARCH_NO_LINE', file: 'RESEARCH.md', message: `${item.id} marks line ${item.line}, which is missing or a Review of line in PATH.md`, warning: false });
+  }
   // Stage E (P1): an item one plan marks `line N` that the lesson built for line N does not carry as `here`, reported
   // on that lesson. A warning when that lesson is published and either its plan predates inventories or the lesson
   // that marked the item is published too.

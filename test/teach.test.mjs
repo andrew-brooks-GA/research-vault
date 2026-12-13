@@ -1551,3 +1551,38 @@ test('conversation check-file failure reports a fixed message and leaves workspa
   await assert.rejects(run({ _: ['teach', 'attempt', 'add', ws], lesson: '0001-one', 'check-file': join(ws, 'missing.json') }), { message: 'conversation check file must be readable JSON' });
   assert.deepEqual(snapshot(), before);
 });
+
+async function courseCommand(args, vault = VAULT) {
+  const { run } = await import('../bin/commands/teach.ts');
+  const { parseArgs } = await import('../bin/lib/args.ts');
+  let stdout = '';
+  const original = process.stdout.write;
+  process.stdout.write = chunk => { stdout += chunk; return true; };
+  try { assert.equal(await run(parseArgs(['teach', ...args, '--vault', vault])), 0); }
+  finally { process.stdout.write = original; }
+  return stdout;
+}
+test('teach next lists every course research item owed by an unbuilt line as RESEARCH', async t => {
+  const ws = depthWorkspace(t);
+  writeFileSync(join(ws, 'RESEARCH.md'), `Synthesis: summary\n## Inventory\n- I1 | ${EDGE_ITEM} | line 4\n- I2 | ${EDGE_ITEM} | line 4\n`);
+  assert.deepEqual(linesStarting(await courseCommand(['next', ws]), 'owed:'), ['owed: line 4: RESEARCH I1 fx(0) prints 0.; RESEARCH I2 fx(0) prints 0.']);
+});
+test('teach next without course research preserves its output', async t => {
+  const ws = depthWorkspace(t);
+  const before = await courseCommand(['next', ws]);
+  assert.deepEqual(linesStarting(before, 'owed:'), ['owed: none']);
+  writeFileSync(join(ws, 'RESEARCH.md'), `Synthesis: summary\n## Inventory\n- I1 | ${EDGE_ITEM} | line 4\n`);
+  assert.notEqual(await courseCommand(['next', ws]), before);
+  rmSync(join(ws, 'RESEARCH.md'));
+  assert.equal(await courseCommand(['next', ws]), before);
+});
+test('teach depth adds uncited course notes for its line but no synthesis or other line notes', async t => {
+  const ws = depthWorkspace(t);
+  const vault = fixtureVault(join(ws, 'vault'));
+  put(vault, 'synthesis', '2026-01-01-summary', {}, 'Synthesis only.');
+  put(vault, 'note', '2026-01-01-other', {}, 'Other fact.');
+  writeFileSync(join(ws, 'RESEARCH.md'), 'Synthesis: 2026-01-01-summary\n## Inventory\n- I1 | 2026-01-01-old | fact | Old fact. | line 8\n- I2 | 2026-01-01-summary | fact | Synthesis only. | line 8\n- I3 | 2026-01-01-other | fact | Other fact. | line 4\n');
+  const output = await courseCommand(['depth', ws, '5'], vault);
+  assert.match(output, /2026-01-01-old \[note\] notes\/2026-01-01-old.md/);
+  assert.doesNotMatch(output, /summary|other/);
+});

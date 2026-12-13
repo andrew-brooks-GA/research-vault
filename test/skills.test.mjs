@@ -560,7 +560,7 @@ for (const [name, lanes, pages] of [
 // Source-scan guard: both repair instructions must preserve prerequisites before use.
 test('source scan: teach repairs needed deferrals before use and allows only safe later deferrals', () => {
   const skill = read('skills/research-teach/SKILL.md');
-  for (const line of skill.split('\n').filter(line => line.includes('On `INCOMPLETE`'))) {
+  for (const line of skill.split('\n').filter(line => line.includes('On `INCOMPLETE`') && line.includes('research-vault:depth-reader'))) {
     assert.match(line, /put the item before its use or move the task that needs it/);
     assert.match(line, /`safe later`/);
   }
@@ -657,3 +657,29 @@ for (const [name, file, old, replacement] of [
     assert.ok(!format.includes(old));
   });
 }
+
+// Source-scan guards for stage K's authoring contract; research and learning outcomes are not tested.
+test('source scan: teaching starts course research after preferences and before path planning with scoped choices', () => {
+  const text = read('skills/research-teach/SKILL.md');
+  for (const phrase of ['One research run per course', 'Write `MISSION.md` before the run', 'section 2 of `research-orchestrate`', 'section 1 and its invariant "Check the vault first" are set aside', 'no narrowing questions', 'no stop for fresh vault entries', 'no second source interview', 'four pages a lane', 'official documentation', 'books and long-form writing by practitioners', 'community writeups and critiques', 'issue trackers', 'topic and scoped subjects only', 'no text from the Why or success lines', 'not offered and not skippable', 'already has `RESEARCH.md`', 'profile carrying a path']) assert.ok(text.includes(phrase), phrase);
+  assert.ok(text.indexOf('One research run per course') < text.indexOf('When the interview starts with no path'));
+});
+test('source scan: teaching asks only page-text retention with reason options and unmeasured time', () => {
+  const text = read('skills/research-teach/SKILL.md');
+  for (const phrase of ['keep the page text', 'do not keep it', 'reviewed summary to plan from', 'later checks reread them', "copies of other people’s pages", 'takes time before the first lesson (how long is not yet measured)', 'answer to `NOTES.md`, never under `## Constraints`', 'protected run cannot start', 'warning and consent question']) assert.ok(text.includes(phrase), phrase);
+});
+test('source scan: teaching continues without research file when no reviewed result is usable', () => {
+  const text = read('skills/research-teach/SKILL.md');
+  for (const phrase of ['declines the unprotected run', 'host cannot run it', 'stop code', 'review failed or was not recorded', 'write no `RESEARCH.md`', 'tell the learner in one sentence', 'plan the path as today', 'Delete none of the entries', 'lesson’s own claims gate']) assert.ok(text.includes(phrase), phrase);
+});
+test('source scan: teaching plans from course inventory and retries a fresh course reader before read-back', () => {
+  const text = read('skills/research-teach/SKILL.md');
+  for (const phrase of ['research-vault:course-research-reader', 'synthesis and the run’s notes, and nothing else', 'On `INCOMPLETE`, add the missing lines', 'fresh reader again', 'before the path is read back', 'how many items the research found', 'how many are planned into lessons', 'how many are held or out of scope', 'any item that fits nowhere', 'offer to list them', 'items marked for its line plus what the lesson’s own sources add', '| `RESEARCH.md` |']) assert.ok(text.includes(phrase), phrase);
+});
+test('source scan: course format states exhaustive provenance marks and coordinated renumbering', () => {
+  const text = read('skills/research-teach/PATH-FORMAT.md');
+  for (const phrase of ['Synthesis: <entry id>', '## Inventory', 'every item', 'no filter', 'second field', 'no note states', '`here` is not valid', '`setup: <tool>`', 'not a `Review of` line', 'No Out of scope bullet is added', 'renumbered or a line is added', 'same change', 'never deleted', '`teach export` does not carry']) assert.ok(text.includes(phrase), phrase);
+  const lesson = read('skills/research-teach/LESSON-FORMAT.md');
+  assert.match(lesson, /RESEARCH.md/);
+  assert.match(lesson, /setup:.*only.*RESEARCH.md/);
+});

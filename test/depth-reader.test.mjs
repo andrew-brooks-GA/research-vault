@@ -77,3 +77,8 @@ test('source scan: depth-reader requires facts limits and caveats before depende
   assert.match(body, /facts, limits or caveats needed before the learner acts/);
   assert.match(body, /before their first use/);
 });
+
+// Source-scan guard: the description includes course-supplied notes without changing the P5 method.
+test('source scan: depth reader description names the notes it is given', () => {
+  assert.match(read()[1], /the notes it is given/);
+});

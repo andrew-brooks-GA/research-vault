@@ -34,3 +34,17 @@
 - **Cut a profile's path after the Floor is known.** Write a profile's path with every term and tool taken as new. After the Floor is known, propose to remove each line all of whose terms the learner showed, or whose tool the learner has said they already use, and take a shown term out of a line that keeps other terms. A term the learner only recognised does not remove a line that teaches them to do a thing a success line asks for. That holds for a path planned from scratch too. Ask whether the learner does it, and keep the line if not. Give the reason for each removal, and offer to put a line back. In the workspace's draft `PATH.md`, add or remove `Project:` lines for the resulting depth as part of the cut, including when the profile had no recognised depth or had a different one. A project the profile planned counts as requested only if the learner asks for it. Renumber the lines and their `after:` values. An `after:` value that named a removed line takes that line's own `after:` values. Renumber the `Review of N to M` titles. A project that takes in a joined project names the joined task in its title. Join a `Project:` line left with fewer than two lines in `after:` into the next `Project:` line (in one trial, `teach lint` reported `PATH_PROJECT_AFTER` for a project left with one line). Then run `teach lint` and read the whole cut path back once for confirmation.
 
 A procedure remains new until an active learning record identifies a passed check on it. Tool familiarity, terms, opening answers, reading and completed marks do not prove a procedure. A superseded record supplies no novelty evidence. See `LEARNING-RECORD-FORMAT.md`.
+
+## Course research file
+
+After the course research run's review passes, write `RESEARCH.md` at the workspace root. Line one is `Synthesis: <entry id>`. A section `## Inventory` has one line for every item the run's synthesis and notes state, with no filter:
+
+```
+- I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>
+```
+
+The second field names the note that states the item; use the synthesis id only when no note states it. Give each item its own I-number. Marks are `line N` for an existing path line that is not a `Review of` line; `out of scope: <an existing Out of scope bullet>`; `held: <term, tool or lesson id>` meaning the learner already has it from the Floor or an earlier lesson; or `setup: <tool>`. `here` is not valid in this file. `setup: <tool>` is valid only here, for a tool that is not the topic (installing, an editor or a shell); the lesson needing it supplies its commands as interview item 5 requires. No Out of scope bullet is added to place an item. Put an item that fits no bullet and no line to the learner in the path read-back.
+
+When `PATH.md` is renumbered or a line is added, edit `RESEARCH.md` in the same change. An item is never deleted; only its mark changes. Every `line N` names an existing non-review line; order lessons to respect dependencies stated by the notes. `teach export` does not carry this file.
+
+Lint reports malformed inventory lines and `here` as `LESSON_INVENTORY_LINE`, and missing or review destinations as `COURSE_RESEARCH_NO_LINE`, always errors on `RESEARCH.md`. Owed items use `RESEARCH` as their origin in lint and `teach next`. Carry an item with the same note id and sentence marked `here` in the receiving lesson's plan; I-numbers need not match. An owed course item is an error on a draft and a warning on a published lesson.

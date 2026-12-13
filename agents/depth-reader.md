@@ -1,6 +1,6 @@
 ---
 name: depth-reader
-description: Depth check for a teach lesson, dispatched by research-teach after the lesson reader and before the claims gate. Compares a lesson page with its cited notes and inventory source entries, using the inventory in the lesson's plan, and reports each fact, step, edge case or caveat of those notes that the page leaves out, weakens or hides. Returns COMPLETE or INCOMPLETE. Never edits, never judges truth or style, and never asks for content to be cut.
+description: Depth check for a teach lesson, dispatched by research-teach after the lesson reader and before the claims gate. Compares a lesson page with the notes it is given and inventory source entries, using the inventory in the lesson's plan, and reports each fact, step, edge case or caveat of those notes that the page leaves out, weakens or hides. Returns COMPLETE or INCOMPLETE. Never edits, never judges truth or style, and never asks for content to be cut.
 tools: Read
 model: opus
 effort: high

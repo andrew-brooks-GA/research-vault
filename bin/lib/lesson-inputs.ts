@@ -19,6 +19,7 @@ export function lessonReaderSnapshot(workspace: string, selector: string, kind: 
   let prompt = base.page;
   let deferred: string[] = [];
   if (kind === 'depth') {
+    inputs.set('workspace/RESEARCH.md', { bytes: designFile(workspace, 'RESEARCH.md', true), read: false, rendering: false });
     const depth = depthPrompt(workspace, basename(base.page, '.html'), buildManifest(vault).entries, vault, base.page);
     deferred = (parseInventory(readFileSync(depth.plan, 'utf8'))?.items ?? []).filter(item => item.line !== null).map(item => item.id);
     const add = (name: string, bytes: Buffer | null) => inputs.set(name, { bytes, read: true, rendering: false });
@@ -52,7 +53,8 @@ export function lessonReaderSnapshot(workspace: string, selector: string, kind: 
 export function lessonLintSnapshot(workspace: string, selector: string, vault: string) {
   const base = designSnapshot(workspace, selector);
   const inputs = new Map([...base.inputs].filter(([name, input]) => !input.rendering && !name.startsWith('plugin/agents/') && !name.endsWith('DESIGN-CHECKLIST.md')));
-  for (const name of ['lesson.ts', 'lesson-format.ts']) inputs.set(`plugin/bin/lib/${name}`, { bytes: readFileSync(new URL(name, import.meta.url)), read: false, rendering: false });
+  inputs.set('workspace/RESEARCH.md', { bytes: designFile(workspace, 'RESEARCH.md', true), read: false, rendering: false });
+  for (const name of ['lesson.ts', 'lesson-format.ts', 'inventory.ts']) inputs.set(`plugin/bin/lib/${name}`, { bytes: readFileSync(new URL(name, import.meta.url)), read: false, rendering: false });
   for (const name of ['teach.schema.json', 'teach-taxonomy.json']) inputs.set(`plugin/schema/${name}`, { bytes: readFileSync(new URL(`../../schema/${name}`, import.meta.url)), read: false, rendering: false });
   addSources(inputs, vault, selectedSourceIds(workspace, base.page, vault));
   for (const tag of openingTags(readFileSync(join(workspace, base.page), 'utf8'))) {

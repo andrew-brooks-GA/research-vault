@@ -51,6 +51,11 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ...['skills/research-teach/PATH-FORMAT.md', 'skills/research-teach/LESSON-FORMAT.md', 'agents/course-research-reader.md', 'test/course-research-reader.test.mjs'].map<Coupling>(endpoint => ['bin/lib/inventory.ts', endpoint, 'Course inventory shares item fields and course-only mark forms']),
+  ...['docs/REFERENCE.md', 'skills/research-teach/PATH-FORMAT.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Course destination lint code', 'COURSE_RESEARCH_NO_LINE']),
+  ...['docs/REFERENCE.md', 'docs/CODEX.md', 'skills/research-teach/LESSON-FORMAT.md', 'test/gate.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson-inputs.ts', endpoint, 'Whole optional course file invalidates lint and depth receipts']),
+  ['agents/course-research-reader.md', 'skills/research-teach/SKILL.md', 'Fresh course inventory coverage verdict controls the path read-back'],
+  ['agents/course-research-reader.md', 'docs/CODEX.md', 'Course reader has no generated Codex definition'],
   ...['docs/REFERENCE.md', 'docs/CODEX.md', 'skills/research-teach/SKILL.md', 'test/teach-drafts.test.mjs'].map<Coupling>(endpoint => ['bin/commands/teach.ts', endpoint, 'P8b reader capture verbs, read-only gate status and refusal output']),
   ['bin/lib/lesson-inputs.ts', 'agents/depth-reader.md', 'Workspace-relative captured depth prompt and listed deferral destinations'],
   ['bin/lib/fit-store.ts', 'test/gate.test.mjs', 'Lint capture namespace and stored findings envelope'],

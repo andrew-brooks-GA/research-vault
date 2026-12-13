@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Stage K: plan new courses from reviewed research with a complete course inventory and a fresh course-file reader. Lint course marks and destinations, track course items in teach next and lesson inventories, add their notes to depth, and hash the optional RESEARCH.md into lint and depth receipts. Preserve P5 depth judgments and no-file compatibility; learning benefits and the end-to-end run are not tested.
+
 - P8b: record lesson-scoped lint and captured lesson/depth verdicts, bind reader freshness to the common repair snapshot, and enforce current gates before format 2 publish/export. Add teach lesson, lesson-record, depth-record and gates; retain format 1 compatibility and record format 2 publication history. Reviews use the applicable fit lines and skip only depth. Narrow --skip-ungated to the compatibility path. Procedure evidence excludes unrelated attempts and learner resume state.
 
 - P8a browser follow-up: preserve teach-2 navigation and restored positions across scroll margins and page-end scrolling; retain existing focus on reload, theme widget buttons, cover CommonJS Playwright loading, and explain non-course render refusals.

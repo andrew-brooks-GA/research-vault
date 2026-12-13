@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv, watchFileOpens } from './helpers.mjs';
+import { gateTree } from './teach-gate-fixture.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { checkCitations } from '../bin/commands/check.ts';
@@ -2721,4 +2722,60 @@ test('lint labels both closed teaching content findings as the owner rule', t =>
     assert.ok(finding.message.endsWith("Keeping teaching text open is the owner's rule."));
     assert.equal(finding.warning, true);
   }
+});
+
+function researchInventory(dir, lines) {
+  writeFileSync(join(dir, 'RESEARCH.md'), `Synthesis: 2026-01-01-summary\n\n## Inventory\n${lines.join('\n')}\n`);
+}
+for (const [name, line, code] of [
+  ['malformed item', '- I2 | broken', 'LESSON_INVENTORY_LINE'],
+  ['here mark', `- I2 | ${EDGE} | here`, 'LESSON_INVENTORY_LINE'],
+  ['missing path line', `- I2 | ${EDGE} | line 99`, 'COURSE_RESEARCH_NO_LINE'],
+  ['review path line', `- I2 | ${EDGE} | line 99`, 'COURSE_RESEARCH_NO_LINE'],
+]) test(`course research reports ${name} as an error naming RESEARCH.md`, t => {
+  const dir = inventoryFixture(t, [HELD_LINE]);
+  if (name === 'review path line') writeFileSync(join(dir, 'PATH.md'), readFileSync(join(dir, 'PATH.md'), 'utf8') + '\n99. Review of 1 to 8 | after: 8\n');
+  researchInventory(dir, [line]);
+  const before = gateTree(dir);
+  const rows = lintWorkspace(dir, ctxFor(dir)).filter(row => row.file === 'RESEARCH.md');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].code, code);
+  assert.equal(rows[0].warning, false);
+  assert.match(rows[0].message, /I2/);
+  assert.deepEqual(gateTree(dir), before, 'lint errors change no file names or bytes');
+});
+
+test('course research accepts setup while lesson inventories refuse it', t => {
+  const dir = inventoryFixture(t, [HELD_LINE, `- I2 | ${EDGE} | setup: shell`]);
+  researchInventory(dir, [`- I2 | ${EDGE} | setup: shell`]);
+  const rows = lintWorkspace(dir, ctxFor(dir));
+  assert.deepEqual(rows.filter(row => row.file === 'RESEARCH.md'), []);
+  assert.ok(rows.some(row => row.code === 'LESSON_INVENTORY_LINE'));
+  // Prove the course parser actually reads this file, rather than ignoring all course marks.
+  researchInventory(dir, [`- I2 | ${EDGE} | here`]);
+  assert.ok(lintWorkspace(dir, ctxFor(dir)).some(row => row.file === 'RESEARCH.md'));
+});
+for (const draft of [true, false]) test(`course research owed items are ${draft ? 'errors on drafts' : 'warnings on published lessons'}`, t => {
+  const dir = inventoryFixture(t, [HELD_LINE], { draft: draft ? ['0004-tool-fxctl'] : [] });
+  researchInventory(dir, [`- I88 | ${EDGE} | line 7`]);
+  const rows = lintWorkspace(dir, ctxFor(dir)).filter(row => row.code === 'LESSON_INVENTORY_OWED');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].warning, !draft);
+  assert.match(rows[0].message, /I88 of lesson RESEARCH/);
+});
+test('course research carrying compares note and sentence marked here rather than item id', t => {
+  const dir = inventoryFixture(t, [HELD_LINE]);
+  researchInventory(dir, [`- I88 | ${EDGE} | line 7`]);
+  assert.ok(lintWorkspace(dir, ctxFor(dir)).some(row => row.code === 'LESSON_INVENTORY_OWED'));
+  setInventory(dir, '0004', [`- I1 | ${EDGE} | here`]);
+  assert.deepEqual(lintWorkspace(dir, ctxFor(dir)).filter(row => row.code === 'LESSON_INVENTORY_OWED'), []);
+});
+test('absent course research preserves the workspace findings', t => {
+  const dir = inventoryFixture(t, [HELD_LINE]);
+  const before = rawLintWorkspace(dir, ctxFor(dir));
+  assert.deepEqual(inventoryFindings(lintWorkspace(dir, ctxFor(dir))), []);
+  researchInventory(dir, [`- I88 | ${EDGE} | line 7`]);
+  assert.ok(lintWorkspace(dir, ctxFor(dir)).some(row => row.code === 'LESSON_INVENTORY_OWED'));
+  rmSync(join(dir, 'RESEARCH.md'));
+  assert.deepEqual(rawLintWorkspace(dir, ctxFor(dir)), before);
 });
