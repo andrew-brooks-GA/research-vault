@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Give `teach fixes` long finding text using the existing 4096-character display limit, preserving control-character and line-break screening; keep `teach gates` finding text at 300 characters.
+
 - Use “the facts” and “worked example” as the fact and example block labels in the lesson format, reading pages, stylesheets and fixtures (owner decision, 2026-12-13).
 
 - Tell teach authors to introduce terms shown by page output or quoted messages in the current lesson and move their PATH.md terms there; name this repair in `LESSON_TERM_NOT_INTRODUCED` (owner decision, 2026-12-13).

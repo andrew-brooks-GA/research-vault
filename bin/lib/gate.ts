@@ -931,7 +931,7 @@ export function fixesPrompt(root: string, workspace: string, selector: string) {
   if (!findings.length) return 'no open findings';
   const reader = storeReaderPrompt(workspace, 'fixes', { ...snapshot, findings });
   return [`Reader: ${reader}`, `Page: ${screenName(snapshot.page)}`,
-    ...findings.map(finding => `${screenName(finding.id)}: ${screenText(finding.text)}`)].join('\n');
+    ...findings.map(finding => `${screenName(finding.id)}: ${screenText(finding.text, DISPLAY_MAX)}`)].join('\n');
 }
 
 export function recordFixes(root: string, workspace: string, selector: string, reader: string, reply: string, now = new Date()) {

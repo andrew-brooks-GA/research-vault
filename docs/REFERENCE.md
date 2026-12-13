@@ -375,7 +375,7 @@ The gate order is lint, fit, lesson reader, teach render, design reader, depth, 
 
 ### teach fixes and fixes-record
 
-`teach fixes <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 page path, its SHA-256 and every open finding with its text. It prints `Reader: <id>`, `Page: <workspace-relative page>`, then screened `<finding id>: <finding text>` lines. With no open findings it prints `no open findings` and succeeds without a capture.
+`teach fixes <workspace> <lesson id or number> [--vault <path>]` captures the current format 2 page path, its SHA-256 and every open finding with its text. It prints `Reader: <id>`, `Page: <workspace-relative page>`, then screened `<finding id>: <finding text>` lines. Finding text uses a 4096-character display limit so the checker receives long findings, with control characters removed and line breaks replaced by spaces. `teach gates` keeps its short 300-character finding text. With no open findings it prints `no open findings` and succeeds without a capture.
 
 After repairing the page and before rerunning the readers, give exactly that output to one fresh `research-vault:fix-checker`, with the workspace as its working folder. It reads only the page and never judges truth. Save its exact reply in the workspace. Each finding gets one `<finding id> | fixed | <quoted page phrase>` or `<finding id> | not fixed | <quote or reason>` line, followed by the bare final line `VERDICT: CHECKED`.
 

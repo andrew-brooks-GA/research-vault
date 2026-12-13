@@ -101,6 +101,19 @@ test('fixes captures screened open findings and leaves ordinary readers fresh', 
   assert.deepEqual(gateTree(ws), before);
 });
 
+test('fixes prints complete long findings with controls and line breaks screened', async t => {
+  const { ws, add } = setup(t);
+  const context = 'The design describes the worked example. '.repeat(20);
+  add('design', 'abcdefgh-round', { criteria: [{ status: 'NOT MET', reason: `${context}\u001b\u202e\n\tThe missed key point is why the command needs a folder.` }] });
+  const result = await command(['fixes', ws, '1']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\n').slice(1), [
+    'Page: drafts/0001-total.html',
+    `design-abcdefgh-1: ${context}The missed key point is why the command needs a folder.`,
+    '',
+  ]);
+});
+
 test('fixes-record stores the exact reply and closes only fixed findings', async t => {
   const { ws, page, vault, root, add } = setup(t);
   add('lesson', 'abcdefgh-round', { reply: '1. Explain this\n2. Explain that\nVERDICT: READS' });
