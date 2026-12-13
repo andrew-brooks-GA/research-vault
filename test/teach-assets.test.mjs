@@ -11,6 +11,31 @@ import { serveFile } from '../bin/lib/serve-file.ts';
 
 const shipped = join(REPO_ROOT, 'skills/research-teach/assets/teach-2');
 const names = ['bundle.json', 'lesson.css', 'quiz.js', 'reading.html'];
+
+// Source-scan guard: learner labels agree across the format, page models, shipped CSS and fixtures.
+for (const [block, label] of [['fact', 'the facts'], ['example', 'worked example']]) {
+  test(`${block} blocks use the learner label "${label}" in the format and shipped pages`, () => {
+    const format = readFileSync(join(REPO_ROOT, 'skills/research-teach/LESSON-FORMAT.md'), 'utf8');
+    assert.ok(format.includes(`| \`${block}\` | ${label} |`), 'Blocks table');
+    const pages = [
+      'skills/research-teach/LESSON-FORMAT.md',
+      'skills/research-teach/assets/reading.html',
+      'skills/research-teach/assets/teach-2/reading.html',
+      'test/fixtures/teach/lessons/0001-good.html',
+      'test/fixtures/teach/lessons/0004-tool-fxctl.html',
+      'test/fixtures/teach/lessons/0005-diagnose-fx.html',
+    ];
+    for (const file of pages) {
+      const sections = [...readFileSync(join(REPO_ROOT, file), 'utf8').matchAll(new RegExp(`<section\\b[^>]*data-block="${block}"[^>]*>`, 'g'))];
+      if (!file.startsWith('test/')) assert.ok(sections.length, file);
+      for (const [section] of sections) assert.ok(section.includes(`aria-label="${label}"`), `${file}: ${section}`);
+    }
+    for (const file of ['skills/research-teach/assets/lesson.css', 'skills/research-teach/assets/teach-2/lesson.css']) {
+      assert.ok(readFileSync(join(REPO_ROOT, file), 'utf8').includes(`[data-block="${block}"]::before { content: "${label}"; }`), file);
+    }
+  });
+}
+
 function snapshot(dir) {
   return readdirSync(dir).sort().flatMap(name => {
     const file = join(dir, name);

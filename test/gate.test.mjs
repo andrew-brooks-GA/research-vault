@@ -722,7 +722,8 @@ test('unitHashes over the shared parseBlocks keeps the hashes ledger rows were k
     step: 'ac86fe13d81803cbc782f402f66bffc4dba25a91e1d21505b1c0a61c38dcff30',
     sources: 'a3139580587c951b4271a1b2aa488e43690dfd6917b3439b6e91a11e7a698451',
     followup: '0d56143cfcdc326c0c4dbc65b9615fc233150b86346e096865780ef9e2dcf81e',
-    rest: 'b20889b3a534f72225c05d0e2b915a4c55d8118f8c522fe705b0a988382c920c',
+    // Fixture labels changed on 2026-12-13.
+    rest: '20af1f98117ffce003a7a826ed31fc9faa6b58431ba34927e6c48e26a960dad5',
   });
 });
 

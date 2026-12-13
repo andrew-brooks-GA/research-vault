@@ -1409,6 +1409,7 @@ test('published format 1 course export is byte-identical to the pre-P3b export',
   const result = exportWorkspace(course.ws, { vaultPath: course.vault, entries: buildManifest(course.vault).entries, env: {}, now: new Date('2026-01-01T00:00:00Z') });
   assert.equal(result.code, 0, result.lines.join('\n'));
   // Captured using the HEAD exporter and page transformer before P3b; this is output, not source code.
+  // Fixture labels changed on 2026-12-13.
   const baseline = JSON.parse(readFileSync(join(ROOT, 'test/fixtures/teach-export-format1.json'), 'utf8'));
   assert.deepEqual([...result.files.keys()].sort(), baseline.map(([path]) => path).sort());
   for (const [path, bytes] of baseline) assert.deepEqual(Buffer.from(result.files.get(path)), Buffer.from(bytes, 'base64'), path);

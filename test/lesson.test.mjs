@@ -110,7 +110,7 @@ function assignTask(t, edit, { tool = '', environment = 'Task environment: a loc
 }
 
 test('a task that teaches its path line\'s tool may show a worked example before the task', (t) => {
-  const example = '<section data-block="example" aria-label="the output, read with me">\n<p>Run fx on 7 through fxctl:</p>\n<pre>$ fxctl run 7\n42\n</pre>\n<p>The one line of output is fx(7), from the experiment <a data-cite="2026-01-01-fx-experiment">[2]</a>.</p>\n</section>\n\n';
+  const example = '<section data-block="example" aria-label="worked example">\n<p>Run fx on 7 through fxctl:</p>\n<pre>$ fxctl run 7\n42\n</pre>\n<p>The one line of output is fx(7), from the experiment <a data-cite="2026-01-01-fx-experiment">[2]</a>.</p>\n</section>\n\n';
   const dir = assignTask(t, (html) => html.replace('<body ', '<body data-teaches="fxctl" ').replace(TASK_BLOCK, (task) => example + task), { tool: 'tool: fxctl | ' });
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
 });
@@ -2001,7 +2001,7 @@ test('an <h3> heading among the paragraphs of model, fact and debrief draws no f
     .replace('<section data-block="debrief" aria-label="what you saw">\n', '$&<h3>Why both files agree</h3>\n'));
   assert.deepEqual(lintFile(dir, TASK_SHAPE_LESSON), []);
   const good = join(dir, 'lessons/0001-good.html');
-  writeFileSync(good, readFileSync(good, 'utf8').replace('<section data-block="fact" aria-label="what the evidence shows">\n', '$&<h3>The body</h3>\n').replace('<p>Called with 7', '<h3>One call</h3>\n$&'));
+  writeFileSync(good, readFileSync(good, 'utf8').replace('<section data-block="fact" aria-label="the facts">\n', '$&<h3>The body</h3>\n').replace('<p>Called with 7', '<h3>One call</h3>\n$&'));
   assert.deepEqual(lintFile(dir, 'lessons/0001-good.html'), []);
 });
 
