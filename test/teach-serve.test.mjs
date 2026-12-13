@@ -1112,3 +1112,24 @@ test('markdownHtml renders command fence metadata as escaped linked command and 
   assert.equal(markdownHtml('```sh command=blank incomplete\ntool ____\n```\n```text expect=blank\nOne object.\n```\n```js code\n<a>\n```\n```text output\n$ transcript\n```'),
     '<pre><code id="blank" data-command="incomplete" aria-describedby="expect-blank">tool ____</code></pre>\n<pre id="expect-blank" data-expect="blank">One object.</pre>\n<pre data-code><code>&lt;a&gt;</code></pre>\n<pre data-output><code>$ transcript</code></pre>');
 });
+
+
+test('lesson-state stores a navigated segment and returns it from a fresh server', { timeout: 5000 }, async t => {
+  const ws = stateServerWorkspace(t);
+  const page = join(ws, 'lessons/0001-state.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('</body>', '<section data-segment id="s-two"></section></body>'));
+  const dispatch = stateDispatch(ws);
+  let state = JSON.parse((await dispatch('GET', '/lesson-state?lesson=0001-state')).text);
+  for (const segment of ['s-two', 's-one', 's-two']) {
+    const reply = await dispatch('POST', '/lesson-state', { lesson: '0001-state', revision: state.revision,
+      contentRevision: state.contentRevision, operation: { kind: 'position', id: null, entry: { segment } } });
+    assert.equal(reply.status, 200);
+    state = JSON.parse(reply.text);
+    assert.deepEqual(state.position, { segment });
+    const stored = JSON.parse(readFileSync(join(ws, '.teach-state/lessons/0001-state.json'), 'utf8'));
+    assert.deepEqual(stored.position, { segment });
+    const reloaded = await stateDispatch(ws)('GET', '/lesson-state?lesson=0001-state');
+    assert.equal(reloaded.status, 200);
+    assert.deepEqual(JSON.parse(reloaded.text).position, { segment });
+  }
+});

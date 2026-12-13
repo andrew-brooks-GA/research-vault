@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "checkerVersion": 2,
+  "requirements": [
+    {
+      "id": "saved",
+      "text": "answer.txt contains 42",
+      "read": "answer.txt",
+      "records": [],
+      "procedures": [
+        "save-result"
+      ]
+    }
+  ]
+}

@@ -146,6 +146,9 @@ a[data-cite]:not(.cite):not([href]) { font: 0.75em/1 Inter, system-ui, sans-seri
 [data-block="sources"] a[data-cite][href] { color: var(--link); text-decoration: underline; }
 [data-block="sources"] li { margin: 0.3rem 0; }
 
+/* Shared palette also covers finalization, retry, downloads, labs and replay controls. */
+button { color: var(--ink); background: var(--card); border: 1px solid var(--rule); }
+
 /* Quiz */
 .quiz { counter-reset: q; }
 .quiz-item { margin: 0 0 1.4rem; padding-bottom: 1.2rem; border-bottom: 1px solid var(--rule); }

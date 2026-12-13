@@ -8,6 +8,12 @@
 - **Programs it runs**: the lab scripts of `teach serve --labs` ([Lab runs](#lab-runs-teach-serve---labs)), the shell and `python3` helper of `teach serve --terminal` ([Terminal](#terminal-teach-serve---terminal)), a workspace's `check.sh` and `setup.sh` under `teach check` and `teach reset` ([Local writers](#local-writers)), Git, whose repository configuration can name filter programs ([Git processes](#git-processes)), and the Codex CLI under `host review codex` ([Codex integration](#codex-integration)). `host review codex` writes a prompt to the `codex` CLI with the body of the role's agent file and the draft path, adding the vault path and evidence list for claims reviews and attaching any existing images referenced by a claims-reviewed page as files. `RESEARCH_VAULT_ALLOW_NETWORK` does not gate the review, and the CLI reads files itself (the draft and, for a claims review, the vault's entries; its read-only sandbox does not limit it to those) and may send their contents, the prompt and the attached images to its model provider.
 - **Copies outside the vault**: `export` ([Data export](#data-export-export)), `gate evidence --packet` ([Network refresh](#network-refresh-refresh)) and `teach export` ([Static export](#static-export-teach-export)).
 
+## Author browser tool
+
+By owner decision D13 (2026-12-12), `teach render` is the one place where shipped code loads an outside package: author-installed Playwright. It resolves from `RESEARCH_VAULT_PLAYWRIGHT`, then the course workspace, then the plugin's normal Node resolution. The selected package runs with the author's privileges; use a trusted installation. No dependency is added to the repository or tooling/.
+
+Rendering serves a fresh scratch workspace on loopback without labs or a terminal. Browser interactions persist only in scratch; original learner state is not copied. The browser context blocks service workers and requests outside that server. Only the rendering record is written back after inputs are checked again. Missing Playwright or Chromium writes nothing. This is observation of author-supplied pages, not a sandbox for hostile packages.
+
 ## Reporting a vulnerability
 
 Email **andrew.brooks.aob@gmail.com** with details and a reproduction. Please don't open a public issue for a security report.

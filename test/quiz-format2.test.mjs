@@ -372,3 +372,61 @@ test('print CSS source-scan guard clears the page canvas as well as the body', (
   assert.match(print, /html, body\s*\{[^}]*background: #fff !important;/);
   assert.match(print, /@page\s*\{[^}]*background: #fff;/);
 });
+
+test('segment links save their destination through the scroll-margin scroll event', async t => {
+  const page = lessonDocument(t), saved = [];
+  const state = widget.createLessonState({ questions: {}, steps: {}, position: { segment: 's-rule' } }, operation => saved.push(operation));
+  const skip = page.add(page.segments[0], 'a', { skipExample: '' }, 'Skip example');
+  const target = page.add(page.segments[1], 'div'); target.id = 'destination';
+  skip.setAttribute('href', '#destination');
+  globalThis.getComputedStyle = () => ({ scrollMarginTop: '16px' });
+  widget.renderSegments(page.doc, state);
+  // Native Enter activation dispatches click too; the stub tests that shared handler.
+  for (const link of [page.map.querySelectorAll('a')[1], page.next, skip]) {
+    state.change('position', null, { segment: 's-rule' });
+    await link.fire('click');
+    assert.deepEqual(state.value.position, { segment: 's-recall' });
+    page.segments[0].top = -984; page.segments[1].top = 16;
+    page.windowListeners.scroll();
+    assert.deepEqual(state.value.position, { segment: 's-recall' });
+    assert.deepEqual(saved.at(-1), { kind: 'position', id: null, entry: { segment: 's-recall' } });
+    assert.deepEqual(page.map.querySelectorAll('a').map(node => node.attrs['aria-current']), [undefined, 'step']);
+    // A short final segment cannot reach the scroll margin at the end of the page.
+    page.doc.scrollingElement = { scrollTop: 1200, clientHeight: 900, scrollHeight: 2100 };
+    page.segments[1].top = 250;
+    page.windowListeners.scroll();
+    assert.deepEqual(state.value.position, { segment: 's-recall' });
+    delete page.doc.scrollingElement;
+  }
+});
+
+test('reload restores the saved segment through scrolling and only focuses an otherwise unfocused page', async t => {
+  for (const focus of ['body', 'control', 'fragment']) {
+    const page = lessonDocument(t), sent = [];
+    const existing = focus === 'control' ? page.next : page.doc.body;
+    page.doc.activeElement = existing;
+    if (focus === 'fragment') globalThis.location.hash = '#q-opening';
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => 'teach-2', scrollMarginTop: '16px' });
+    globalThis.fetch = async (url, options) => {
+      if (options) sent.push(JSON.parse(options.body));
+      return { ok: url.startsWith('/lesson-state'), json: async () => ({ questions: {}, steps: {}, position: { segment: 's-recall' }, revision: 0 }) };
+    };
+    const state = widget.initializeLesson();
+    await state.ready;
+    assert.equal(page.segments[1].scrolled, true);
+    page.segments[0].top = -984; page.segments[1].top = 16;
+    page.windowListeners.scroll();
+    await state.settled();
+    assert.deepEqual(state.value.position, { segment: 's-recall' });
+    assert.equal(page.map.querySelectorAll('a')[1].attrs['aria-current'], 'step');
+    assert.equal(page.doc.activeElement, focus === 'body' ? page.segments[1] : existing);
+    assert.deepEqual(sent, []);
+    page.restore();
+  }
+});
+
+test('widget button CSS source-scan guard supplies theme ink and surfaces for unstyled controls', () => {
+  // Guard the shared button palette that DOM stubs cannot render under OS dark mode.
+  const screen = readFileSync(new URL('../skills/research-teach/assets/teach-2/lesson.css', import.meta.url), 'utf8').split('@media print {')[0];
+  assert.match(screen, /(?:^|\n)button\s*\{[^}]*color: var\(--ink\);[^}]*background: var\(--card\);[^}]*border: 1px solid var\(--rule\);/);
+});

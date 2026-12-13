@@ -496,8 +496,9 @@ export function renderSegments(root, state) {
   for (const link of root.querySelectorAll('[data-skip-example]')) {
     link.addEventListener('click', event => {
       const target = [...root.querySelectorAll('[id]')].find(node => `#${node.id}` === link.getAttribute('href'));
-      if (!target) return;
+      if (!target || !state.loaded) return;
       event.preventDefault();
+      current(target.closest('[data-segment]'));
       target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'start' });
@@ -529,7 +530,16 @@ export function renderSegments(root, state) {
     }
   });
   globalThis.addEventListener('scroll', () => {
-    current(segments.filter((segment) => segment.getBoundingClientRect().top <= 0).at(-1) ?? segments[0]);
+    // At the page end a short destination may not reach the scroll margin.
+    const scroller = root.scrollingElement;
+    if (scroller && scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) {
+      const selected = segments.find(segment => segment.id === state.value.position.segment);
+      const top = selected?.getBoundingClientRect().top;
+      current(top >= 0 && top < scroller.clientHeight ? selected : segments.at(-1));
+      return;
+    }
+    // scrollIntoView stops at scroll-margin-top; allow a pixel for layout rounding.
+    current(segments.filter((segment) => segment.getBoundingClientRect().top <= (parseFloat(getComputedStyle(segment).scrollMarginTop) || 0) + 1).at(-1) ?? segments[0]);
   }, { passive: true });
 }
 
@@ -764,7 +774,14 @@ export function initializeLesson() {
   const page = document;
   state.ready?.then(() => {
     const segment = [...page.querySelectorAll('[data-segment]')].find(node => node.id === state.value.position.segment);
-    if (segment) segment.scrollIntoView({ block: 'start' });
+    if (segment) {
+      // Preserve autofocus, a learner's focus while loading, and fragment navigation.
+      if ((!page.activeElement || page.activeElement === page.body || page.activeElement === page.documentElement) && !location.hash) {
+        segment.setAttribute('tabindex', '-1');
+        segment.focus({ preventScroll: true });
+      }
+      segment.scrollIntoView({ block: 'start' });
+    }
   });
   renderNav();
   renderLab(document.querySelector('[data-block="lab"]'));

@@ -1,0 +1,9 @@
+{
+  "checkerSha256": "dad45a84a7a30092c21c4891f2af38551afc0396909dc3e5f01d89693ae53b25",
+  "runs": [
+    {
+      "code": 1,
+      "stdout": "FAIL saved: {\"diagnosis\":\"Expected answer.txt to contain 42; its content differs or the file is missing.\",\"hint\":\"Compare your saved value with the multiplication result.\"}\n"
+    }
+  ]
+}

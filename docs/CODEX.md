@@ -30,7 +30,7 @@ The installer owns these paths:
 - `.research-vault-host/codex/`: a copied package and hash-checking launcher.
 - `.research-vault-host/codex-install.json`: ownership and content hashes.
 - `.agents/skills/`: the nine research skills and seven explicit task aliases, with teaching resources.
-- `.codex/agents/`: claims-reviewer and lesson-reader definitions under research-vault-prefixed names. The depth reader of research-teach has no Codex definition: in this version it runs under Claude Code only.
+- `.codex/agents/`: claims-reviewer and lesson-reader definitions under research-vault-prefixed names. The depth reader and design reader of research-teach have no Codex definitions: in this version they run under Claude Code only.
 - `.codex/hooks.json`: generated hook registration, unless `--without-hooks` is specified.
 
 The installer checks ownership before replacing destination files; tests cover existing hooks, symlink and staging collisions. If you already have a hooks file, use `--without-hooks`; retain your settings and either use the explicit checks below or review and merge the adapter commands yourself. If you merge registrations manually, remove those registrations before uninstalling; they are not installer-owned. Do not register the same hook through two installations. Use one project installation rather than combining this route with another copy of the same Codex skills/plugin.

@@ -1,3 +1,5 @@
+import { renderLesson, PLAYWRIGHT_INSTALL } from '../lib/teach-render.ts';
+import { designFile } from '../lib/design-inputs.ts';
 // research-teach workspace verbs: record, attempt, lint and next (spec 12 "Workspace store").
 import { upgradeTeachAssets } from '../lib/teach-assets.ts';
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
@@ -20,7 +22,7 @@ import { escapeHtml, tryTextValue } from '../lib/escape.ts';
 import { readRequirements } from '../lib/task-requirements.ts';
 import { machineLines, taskDiagnosisProblem, reportLines, checkAttempt, answeredAttempt, taskLesson, checkTask, readRun, runLine, openLine, startRun, endRun, cancelRun, resetTask } from '../lib/task.ts';
 import { scanCast, castTranscript } from '../lib/cast.ts';
-import { contentHash, hasVerdict } from '../lib/gate.ts';
+import { contentHash, hasVerdict, designPrompt, recordDesign, ledgerRoot } from '../lib/gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { readBrand } from '../lib/brand.ts';
@@ -52,7 +54,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -703,6 +705,53 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     } catch (err) {
       const message = isRecord(err) && typeof err.syscall === 'string' ? 'could not read or write lesson publication files' : err instanceof Error ? err.message : 'could not publish the lesson';
       process.stderr.write(`teach publish: ${screenProblem(message)}\n`);
+      return EXIT_FAIL;
+    }
+  }
+  if (verb === 'render') {
+    const [id, extra] = rest;
+    if (!sub || !id || extra !== undefined) return usage();
+    const ws = workspace(sub, true);
+    if (!ws) {
+      process.stderr.write('teach render: not a course folder; expected MISSION.md inside it.\n');
+      return EXIT_ERROR;
+    }
+    try {
+      const result = await renderLesson(ws, id);
+      out(`rendering record: ${result.file}; ${result.passed ? 'checks passed' : 'checks failed or could not run'}`);
+      return result.passed ? EXIT_OK : EXIT_FAIL;
+    } catch (error) {
+      process.stderr.write(`teach render: ${error instanceof Error && error.message === PLAYWRIGHT_INSTALL ? PLAYWRIGHT_INSTALL : 'cannot render the lesson; check its files, assets and browser installation.'}\n`);
+      return EXIT_FAIL;
+    }
+  }
+  if (verb === 'design' || verb === 'design-record') {
+    const [id, extra] = rest;
+    if (!sub || !id || extra !== undefined) return usage();
+    try {
+      const ws = workspace(sub, true);
+      if (!ws) throw new Error('missing workspace');
+      if (verb === 'design') {
+        const rendering = textFlag(args, 'rendering');
+        out(designPrompt(ws, id, rendering === undefined ? {} : { rendering }).prompt);
+        return EXIT_OK;
+      }
+      const reader = textFlag(args, 'reader'), reply = textFlag(args, 'reply');
+      if (!reader || !reply) return usage();
+      const bytes = designFile(ws, reply);
+      if (!bytes) throw new Error('missing reply');
+      const vaultPath = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }).path;
+      const root = ledgerRoot(join(ws, 'lessons'), vaultPath, { workspaceDir: ws });
+      if (!root) throw new Error('no ledger root');
+      const recorded = recordDesign(root, ws, id, reader, parseJson(bytes.toString('utf8')), now);
+      out(`recorded design ${recorded.verdict} for ${screenName(recorded.file)}`);
+      return recorded.verdict === 'PASS' ? EXIT_OK : EXIT_FAIL;
+    } catch (error) {
+      // The plugin's own refusals name their cause and hold no path; a system error's text may hold one, so it is left out.
+      const cause = error instanceof Error && !('syscall' in error) ? ` (${screenProblem(error.message)})` : '';
+      process.stderr.write(verb === 'design'
+        ? `teach design: cannot prepare the reader; check the lesson and its dependencies${cause}.\n`
+        : `teach design-record: cannot record the design reply; check the inputs, capture and reply${cause}.\n`);
       return EXIT_FAIL;
     }
   }

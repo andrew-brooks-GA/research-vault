@@ -985,7 +985,8 @@ test('format 2 example skip moves focus and scroll without hiding content or com
   globalThis.addEventListener = () => {};
   t.after(() => { globalThis.addEventListener = prior; });
   const calls = [];
-  const target = { id: 'st-run', setAttribute: (...args) => calls.push(['attribute', ...args]), focus: () => calls.push(['focus']), scrollIntoView: () => calls.push(['scroll']) };
+  // The target has no segment of its own here, so the skip changes no saved position.
+  const target = { id: 'st-run', closest: () => null, setAttribute: (...args) => calls.push(['attribute', ...args]), focus: () => calls.push(['focus']), scrollIntoView: () => calls.push(['scroll']) };
   const example = { hidden: false };
   const link = { getAttribute: () => '#st-run', addEventListener: (_, handler) => { link.click = handler; } };
   const root = { querySelectorAll: selector => selector === '[data-skip-example]' ? [link] : selector === '[id]' ? [target] : selector === '[data-block="example"]' ? [example] : [] };

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- P8a browser follow-up: preserve teach-2 navigation and restored positions across scroll margins and page-end scrolling; retain existing focus on reload, theme widget buttons, cover CommonJS Playwright loading, and explain non-course render refusals.
+
+- P8a adds `teach render` with author-installed Playwright, scratch learner state, fixed browser observations and page/asset freshness; fixes fixture theme colours and complete worked examples, and makes each design verdict’s static/rendered boundary explicit.
+
+- P8a adds the twelve-verdict design checklist, fresh design reader, `teach design` prompt capture and `teach design-record` snapshot-bound receipts, with manual semantic acceptance pairs. Publish/export enforcement remains P8b.
+
 - P7: label the teaching term cap and one-new-structure rule as untested project limits, open teaching text as the owner's rule, and page-format advice as guidance; bound learning claims and state the full feedback condition without changing lint conditions or severity.
 
 - Teach P6 print headings reserve following-text room for Firefox with a print-only, unsplittable heading and a space-neutral pseudo-element; retain break-after hints and pin the fallback in the CSS guard.

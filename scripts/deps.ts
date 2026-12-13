@@ -51,6 +51,20 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ...['docs/REFERENCE.md', 'skills/research-teach/SKILL.md', 'AGENTS.md', 'SECURITY.md', 'test/teach-render.test.mjs', 'test/teach-render-browser.test.mjs'].map<Coupling>(endpoint => ['bin/lib/teach-render.ts', endpoint, 'P8a author Playwright resolution, rendering command and record contract']),
+  ['bin/lib/teach-render.ts', 'bin/lib/render-probe.mjs', 'Browser probe entry points passed to Chromium and replay observation globals'],
+  ['bin/lib/design-inputs.ts', 'bin/lib/render-probe.mjs', 'Fixed rendering check IDs and observation vocabulary'],
+  ['bin/lib/design-inputs.ts', 'test/teach-render.test.mjs', 'Rendering input hash map and freshness contract'],
+  ['bin/lib/render-probe.mjs', 'skills/research-teach/assets/teach-2/quiz.js', 'Rendered widget selectors, state labels and replay player API'],
+  ['bin/lib/render-probe.mjs', 'skills/research-teach/assets/teach-2/lesson.css', 'Theme attribute, print selectors and contrast groups'],
+  ['skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'Per-verdict static and rendered evidence boundaries'],
+  ...['V01', 'V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V08', 'V09', 'V10', 'V11', 'V12', 'MET', 'NOT MET', 'NOT APPLICABLE', 'CANNOT JUDGE'].flatMap<Coupling>(literal =>
+    ['skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'test/design-reader.test.mjs', 'test/design-gate.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/gate.ts', endpoint, 'P8a design criterion IDs and status vocabulary', literal])),
+  ['bin/lib/design-inputs.ts', 'docs/REFERENCE.md', 'P8a rendering record version and artifact names'],
+  ['bin/lib/fit-store.ts', 'test/design-gate.test.mjs', 'P8a design capture namespace and stored reply envelope'],
+  ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'P8a design prompt and recording command workflow'],
+
   ["bin/lib/lesson.ts", "skills/research-teach/SKILL.md", "P7 shared untested term-cap label", "The three-term cap is an untested project limit."],
   ["bin/lib/lesson.ts", "skills/research-teach/LESSON-FORMAT.md", "P7 shared untested term-cap label", "The three-term cap is an untested project limit."],
   ["bin/lib/lesson.ts", "skills/research-teach/PATH-FORMAT.md", "P7 shared untested term-cap label", "The three-term cap is an untested project limit."],
@@ -135,6 +149,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/teach.ts', 'skills/research-teach/LESSON-FORMAT.md', 'question-v2 and step-v2 hash tuples, workspace state fields and immutable attempt fields'],
   ['bin/lib/teach.ts', 'skills/research-teach/SKILL.md', '.teach-state workspace location and ignore instructions'],
   ['bin/lib/teach-server.ts', 'docs/REFERENCE.md', 'lesson-state routes, operations, conflict and storage error responses'],
+  ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/lesson.css', 'current segment tracking uses the computed scroll-margin-top of the segment scroll destination'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'skills/research-teach/assets/teach-2/lesson.css', 'bundle identity property, segment status, question and print-view selectors', '--teach-asset-bundle'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'bin/lib/lesson-format.ts', 'format 2 question IDs and roles, segment and completed-step markup, authored page order'],
   ['skills/research-teach/assets/teach-2/quiz.js', 'bin/lib/teach.ts', 'format 2 stable-ID answers, skip states, revision maps and attempt grades'],

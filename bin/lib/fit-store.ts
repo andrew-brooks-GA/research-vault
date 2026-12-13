@@ -222,3 +222,50 @@ export function runFitHook(handle: (event: unknown) => void): void {
   try { handle(parseJson(readFileSync(0, 'utf8'))); }
   catch { process.stderr.write('research-vault: could not store fit reader event\n'); }
 }
+
+// Other reader kinds have workspace-local namespaces. The legacy fit prompt and store stay unchanged.
+export type ReaderKind = 'lesson' | 'design' | 'depth';
+function readerFolder(workspace: string, kind: ReaderKind): string {
+  let folder = workspace;
+  for (const part of [FIT_SCRATCH_DIR, 'readers', kind]) {
+    folder = join(folder, part);
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw new Error('reader capture: invalid store folder');
+  }
+  return folder;
+}
+
+function readerFile(workspace: string, kind: ReaderKind, reader: string, suffix: string): string {
+  if (!AGENT_ID.test(reader)) throw new Error('reader capture: invalid reader id');
+  const file = join(readerFolder(workspace, kind), reader + suffix);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error('reader capture: invalid stored file');
+  return file;
+}
+
+export function storeReaderPrompt(workspace: string, kind: ReaderKind, capture: Record<string, unknown>): string {
+  const reader = randomUUID();
+  const file = readerFile(workspace, kind, reader, PROMPT_SUFFIX);
+  completeFile(dirname(file), JSON.stringify({ ...capture, agentKind: kind, reader }), temp => renameSync(temp, file));
+  return reader;
+}
+
+export function readReaderPrompt(workspace: string, kind: ReaderKind, reader: string) {
+  try {
+    const doc = parseJson(readFileSync(readerFile(workspace, kind, reader, PROMPT_SUFFIX), 'utf8'));
+    if (isRecord(doc) && doc.agentKind === kind && doc.reader === reader) return doc;
+  } catch { /* Refuse without exposing system errors or paths. */ }
+  throw new Error('reader capture: prompt is missing or invalid');
+}
+
+export function storeReaderReply(workspace: string, kind: ReaderKind, reader: string, reply: unknown, publish: () => void): void {
+  const file = readerFile(workspace, kind, reader, '.reply.json');
+  if (lstatSync(file, { throwIfNoEntry: false })) throw new Error('reader capture: reply already recorded');
+  completeFile(dirname(file), JSON.stringify({ agentKind: kind, reader, reply }), temp => {
+    linkSync(temp, file);
+    try { publish(); } catch {
+      unlinkSync(file);
+      throw new Error('reader capture: verdict could not be recorded');
+    }
+  });
+}

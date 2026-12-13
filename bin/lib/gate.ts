@@ -1,3 +1,6 @@
+import { designSnapshot } from './design-inputs.ts';
+import type { DesignOptions } from './design-inputs.ts';
+import { readReaderPrompt, storeReaderPrompt, storeReaderReply } from './fit-store.ts';
 // Claims-gate ledger: append-only JSONL of reviewer verdicts keyed to a draft's sha256,
 // so any edit to the draft invalidates the record. Also derives a draft's evidence list
 // from what it cites, and finds the files the gate covers. A code file the binding's
@@ -794,4 +797,54 @@ export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig
     if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
   }
   return [...new Set(files)];
+}
+
+// P8a: design replies are bound to a captured prompt and the complete current input snapshot.
+export { designSnapshot } from './design-inputs.ts';
+export const DESIGN_IDS: readonly string[] = ['V01', 'V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V08', 'V09', 'V10', 'V11', 'V12'];
+export const DESIGN_STATUSES: readonly string[] = ['MET', 'NOT MET', 'NOT APPLICABLE', 'CANNOT JUDGE'];
+
+export function designPrompt(workspace: string, selector: string, options: DesignOptions = {}) {
+  const snapshot = designSnapshot(workspace, selector, options);
+  const reader = storeReaderPrompt(workspace, 'design', { ...snapshot, options });
+  return { reader, prompt: `Reader: ${reader}\n${snapshot.prompt}` };
+}
+
+function designReply(doc: unknown, snapshot: ReturnType<typeof designSnapshot>) {
+  const invalid = () => new Error('design reply: expected twelve known criteria with valid status, evidence and reason');
+  if (!isRecord(doc) || doc.version !== 1 || !Array.isArray(doc.criteria) || doc.criteria.length !== DESIGN_IDS.length) throw invalid();
+  const seen = new Set<string>();
+  let pass = true;
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+  for (const entry of doc.criteria) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !DESIGN_IDS.includes(entry.id) || seen.has(entry.id) ||
+        typeof entry.status !== 'string' || !DESIGN_STATUSES.includes(entry.status) || !text(entry.reason) ||
+        !Array.isArray(entry.evidence) || !entry.evidence.length) throw invalid();
+    seen.add(entry.id);
+    for (const evidence of entry.evidence) if (!isRecord(evidence) || !text(evidence.file) || !snapshot.read.includes(evidence.file) ||
+        !text(evidence.location) || !text(evidence.quote)) throw invalid();
+    if (entry.status === 'NOT APPLICABLE' && (!/^Absent condition:\s*\S.+/s.test(entry.reason) || /(?:cannot|could not|unable to|lack(?:ed|ing)? access|unreadable|not supplied|missing evidence)/i.test(entry.reason))) throw invalid();
+    if (entry.id === 'V11' && !snapshot.rendering && ['MET', 'NOT APPLICABLE'].includes(entry.status)) throw new Error('design reply: V11 needs rendering evidence');
+    if (!['MET', 'NOT APPLICABLE'].includes(entry.status)) pass = false;
+  }
+  return { verdict: pass ? 'PASS' : 'FAIL', evidence: doc };
+}
+
+export function recordDesign(root: string, workspace: string, selector: string, reader: string, reply: unknown, now = new Date()) {
+  const capture = readReaderPrompt(workspace, 'design', reader);
+  const options = isRecord(capture.options) && typeof capture.options.rendering === 'string' ? { rendering: capture.options.rendering } : {};
+  const snapshot = designSnapshot(workspace, selector, options);
+  if (snapshot.page !== capture.page || snapshot.inputHash !== capture.inputHash || snapshot.repairHash !== capture.repairHash) throw new Error('design reply: snapshot changed; run teach design again');
+  const result = designReply(reply, snapshot);
+  const file = ledgerKey(root, join(workspace, snapshot.page));
+  if (file.startsWith('../') || isAbsolute(file)) throw new Error('design reply: ledger does not contain the lesson');
+  assertInsideVault(root, join(root, LEDGER_FILENAME));
+  const current = designSnapshot(workspace, selector, options);
+  if (current.inputHash !== snapshot.inputHash) throw new Error('design reply: snapshot changed before recording');
+  storeReaderReply(workspace, 'design', reader, result.evidence, () => appendLedgerRow(root, {
+    event: 'teach-gate', version: 2, gate: 'design', file, sha256: snapshot.sha256,
+    inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: result.verdict,
+    ts: now.toISOString(), readers: [reader], evidence: result.evidence,
+  }));
+  return { verdict: result.verdict, file };
 }
