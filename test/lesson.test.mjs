@@ -402,7 +402,7 @@ test('lesson shapes: SHAPES table, shape codes, complete, predict and the Elemen
     ['LESSON_PREDICT_INVALID predict block needs one <pre> output and a data-quiz with one item']);
   // The predict item is prose for the term rule; the quiz block, not the predict block, is the lesson's quiz.
   assert.deepEqual(run(diag, (h) => h.replace('Which input was it given?', 'Is 7 a sextuple?')),
-    ['LESSON_TERM_NOT_INTRODUCED uses the term "sextuple" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms']);
+    ['LESSON_TERM_NOT_INTRODUCED uses the term "sextuple" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms; introduce it here (data-introduces and PATH.md terms) or reword']);
   // Spec 22 D3: a later project carries no scaffold, so a project lesson without one is clean.
   assert.deepEqual(run(proj, (h) => h.replace(/<section data-block="scaffold"[\s\S]*?<\/section>/, '')), []);
   const plan = join(dir, 'evidence', '0006', 'PLAN.md');
@@ -2012,7 +2012,7 @@ test('the term rule reads an <h3> heading in a fact block as prose', (t) => {
   const good = join(dir, 'lessons/0001-good.html');
   writeFileSync(good, readFileSync(good, 'utf8').replace('<p>Called with 7', '<h3>The sextuple</h3>\n$&'));
   assert.deepEqual(lintFile(dir, 'lessons/0001-good.html').map(({ code, message }) => `${code} ${message}`),
-    ['LESSON_TERM_NOT_INTRODUCED uses the term "sextuple" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms']);
+    ['LESSON_TERM_NOT_INTRODUCED uses the term "sextuple" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms; introduce it here (data-introduces and PATH.md terms) or reword']);
 });
 
 // Stage C, P17: the marker that gives a task command its Copy button on the served page.
@@ -2805,4 +2805,21 @@ test('course open subjects lint without fact debt and are refused in lesson plan
   assert.deepEqual(rows.filter(row => row.file === 'RESEARCH.md' || row.code === 'LESSON_INVENTORY_OWED'), []);
   assert.ok(rows.some(row => row.code === 'LESSON_INVENTORY_LINE' && row.message.includes('open: zero result')));
   assert.deepEqual(gateTree(dir), before, 'refusal changes no file names or bytes');
+});
+
+// Owner decision 2026-12-13: output vocabulary can be introduced where readers meet it.
+test('the term diagnostic offers a local introduction for prose beside output', (t) => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = join(dir, 'lessons/0001-good.html');
+  const html = readFileSync(page, 'utf8');
+  for (const word of ['procedure', '<q>procedure</q>', '<code>procedure</code>']) {
+    writeFileSync(join(dir, 'PATH.md'), '1. First run | terms: fx | lesson: 0001-good\n5. Procedures | terms: procedure\n');
+    writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(FIX, 'MISSION.md'), 'utf8').replace('sextuple', 'procedure'));
+    const output = `<pre>Undefined entry point procedure 'main'</pre><p>The message says ${word}.</p>`;
+    writeFileSync(page, html.replace('<p>Called with 7', `${output}<p>Called with 7`));
+    assert.deepEqual(lintFile(dir, 'lessons/0001-good.html')
+      .filter(({ code }) => code === 'LESSON_TERM_NOT_INTRODUCED').map(({ message }) => message),
+    ['uses the term "procedure" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms; introduce it here (data-introduces and PATH.md terms) or reword']);
+  }
 });

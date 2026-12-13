@@ -770,3 +770,15 @@ test('source scan: unplaced items go to the learner without a holding path line'
     assert.ok(read('skills/research-teach/' + file).includes('Do not add a path line only to hold items that fit no existing line and no Out of scope bullet; put those items to the learner in the path read-back sentence and ask where they belong.'), file);
   }
 });
+
+// Wording guard for the owner's 2026-12-13 output-term rule; author behaviour is not tested.
+test('teach author guidance introduces terms shown by output before their planned lesson', () => {
+  for (const file of ['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md']) {
+    const text = read(file);
+    assert.match(text, /When output or a quoted message on the page shows a term that `PATH.md` saves for a later lesson, introduce it briefly in this lesson/);
+    assert.match(text, /add it to `data-introduces`, put a `<dfn>` where it is first explained, and explain it in one plain sentence/);
+    assert.match(text, /Move the term from the later path line's `terms:` to this lesson's `terms:` so the later lesson no longer counts it as new/);
+    assert.match(text, /Do not talk around the word/);
+    assert.match(text, /at most three terms/);
+  }
+});

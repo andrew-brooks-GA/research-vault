@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Tell teach authors to introduce terms shown by page output or quoted messages in the current lesson and move their PATH.md terms there; name this repair in `LESSON_TERM_NOT_INTRODUCED` (owner decision, 2026-12-13).
+
 - Place a lesson’s lab before its first use, allow it inside or before a format 2 segment, and warn with `WARN_LAB_AFTER_USE` when it follows use (owner decision, 2026-12-13).
 
 - Allow owner-requested `teach publish --rebuild` repairs of published format 2 lessons (owner decision 2026-12-13), preserving exact archived bytes, current draft gate requirements and unresolved findings from earlier rounds.

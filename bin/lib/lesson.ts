@@ -1319,7 +1319,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
       const allowed = new Set([...(floor.knownTerms ?? []), ...introducedTerms(ws, id), ...introduces]);
       const prose = proseOf(blocks, quiz, false, format2);
       for (const trackedTerm of trackedTerms(ws)) {
-        if (!allowed.has(trackedTerm) && termRe(trackedTerm).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${trackedTerm}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms`);
+        if (!allowed.has(trackedTerm) && termRe(trackedTerm).test(prose)) add('LESSON_TERM_NOT_INTRODUCED', `uses the term "${trackedTerm}" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor's known terms; introduce it here (data-introduces and PATH.md terms) or reword`);
       }
     }
     const line = lessonPathLine(ws, id);

@@ -51,6 +51,7 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ["skills/research-teach/LESSON-FORMAT.md", "skills/research-teach/SKILL.md", "Introduce terms shown by page output in the current lesson; owner decision 2026-12-13", "Do not talk around the word."],
   ...['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'agents/depth-reader.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Lab precedes first use; owner decision 2026-12-13', 'WARN_LAB_AFTER_USE']),
   ['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md', 'One page-wide lab before first use, inside or before its segment'],
   ['bin/commands/teach.ts', 'test/smoke.test.mjs', 'the teach help source scan parses verbs and compact alternatives from USAGE'],
