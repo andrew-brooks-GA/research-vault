@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Require retrieval or final questions to test key points and worked-example skips to land on the first attempt’s block, allowing intervening teaching (owner decision, 2026-12-13)
+
 - Fix lesson-reader output to eleven identified JSON checks, validate it before recording and extract structured findings while retaining older numbered replies and whole-page receipts (owner decision, 2026-12-13).
 
 - Add teach writing guidance, an author checklist, an explanation repair rule and a stop for owner decision after two unsuccessful reader rounds, with wording guards (owner decision, 2026-12-13).

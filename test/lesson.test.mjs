@@ -2554,12 +2554,13 @@ test('path procedure declarations reject mixed none, duplicates and invalid iden
   assert.deepEqual(lintPath([{ n: 1, title: 'Save', after: [], procedures: ['none'] }]), []);
 });
 
-function procedureLint(t, { declaration = 'save-v1', activity = 'save-v1', example = '<a data-skip-example href="#st-run">Skip the worked example</a><div data-block="example" data-procedure="save-v1">Another object.</div>', after = false, old = false } = {}) {
+function procedureLint(t, { declaration = 'save-v1', activity = 'save-v1', example = '<a data-skip-example href="#t-attempt">Skip the worked example</a><div data-block="example" data-procedure="save-v1">Another object.</div>', after = false, old = false } = {}) {
   const dir = copyFixture(); t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(join(REPO_ROOT, 'skills/research-teach/assets/teach-2'), join(dir, 'assets/teach-2'), { recursive: true });
   writeFileSync(join(dir, 'PATH.md'), `10. Save | procedures: ${declaration} | lesson: 0010-segments\n`);
   let html = segmentPage().replace('<div data-block="step"><ol>', `<div data-block="step"><ol data-procedure="${activity}">`);
   html = after ? html.replace('</ol></div>', `</ol></div>${example}`) : html.replace('<div data-block="step">', example + '<div data-block="step">');
+  html = html.replace('<div data-block="step">', '<div data-block="step" id="t-attempt">');
   if (old) html = html.replace('data-lesson-format="2"', '');
   const page = join(dir, 'lessons/0010-segments.html'); writeFileSync(page, html);
   const before = segmentSnapshot(dir);
@@ -2567,6 +2568,45 @@ function procedureLint(t, { declaration = 'save-v1', activity = 'save-v1', examp
   assert.deepEqual(segmentSnapshot(dir), before);
   return findings.filter(f => /^LESSON_(PROCEDURE_UNKNOWN|EXAMPLE_MISSING|EXAMPLE_ORDER|EXAMPLE_SKIP)$/.test(f.code));
 }
+
+function attemptSkipLint(t, { target = 't-attempt', between = '', attempt = true, blockId = true } = {}) {
+  const example = `<a data-skip-example href="#${target}">Skip the worked example</a><div data-block="example" data-procedure="save-v1">Example.</div>`;
+  const task = `<div data-block="task"${blockId ? ' id="t-attempt"' : ''}><ol data-procedure="save-v1"><li data-step id="st-start">Try.<span data-expect="st-start">Saved.</span></li></ol></div>`;
+  const html = segmentPage().replace('<div data-block="step"><ol>', example + between + (attempt ? task : '') + '<div data-block="step"><ol>');
+  return segmentLint(t, html, 'drafts', { 'PATH.md': '10. Save | procedures: save-v1 | lesson: 0010-segments\n' })
+    .filter(f => f.code === 'LESSON_EXAMPLE_SKIP');
+}
+
+test('an example skip lands on the task block holding the first attempt', t => {
+  assert.deepEqual(attemptSkipLint(t), []);
+  const findings = attemptSkipLint(t, { target: 'st-start', blockId: false });
+  assert.deepEqual(findings.map(f => f.warning), [false]);
+  assert.match(findings[0].message, /save-v1.*block needs an id/);
+});
+
+test('an example skip rejects the first step inside the attempt', t => {
+  assert.deepEqual(attemptSkipLint(t), []);
+  assert.deepEqual(attemptSkipLint(t, { target: 'st-start' }).map(f => f.warning), [false]);
+});
+
+test('an example skip rejects a quiz between the example and attempt', t => {
+  const between = '<div data-block="quiz" id="t-between">Recall.</div>';
+  assert.deepEqual(attemptSkipLint(t, { between }), []);
+  assert.deepEqual(attemptSkipLint(t, { between, target: 't-between' }).map(f => f.warning), [false]);
+});
+
+test('an example skip may pass over a fact block to reach the attempt block', t => {
+  const between = '<div data-block="fact" id="t-between">Teaching.</div>';
+  assert.deepEqual(attemptSkipLint(t, { between }), []);
+  assert.deepEqual(attemptSkipLint(t, { between, target: 't-between' }).map(f => f.warning), [false]);
+});
+
+test('an example with no later attempt keeps the target-after-example skip rule', t => {
+  const between = '<div data-block="fact" id="t-between">Teaching.</div>';
+  assert.deepEqual(attemptSkipLint(t, { between, attempt: false, target: 't-between' }), []);
+  assert.deepEqual(attemptSkipLint(t, { between, target: 't-between' }).map(f => f.warning), [false]);
+  assert.deepEqual(attemptSkipLint(t, { attempt: false, target: 's-rule' }).map(f => f.warning), [false]);
+});
 
 test('lesson procedure identities match the path in both directions', t => {
   assert.ok(procedureLint(t, { declaration: 'other-v1' }).some(f => f.code === 'LESSON_PROCEDURE_UNKNOWN'));
@@ -2579,7 +2619,7 @@ test('a new procedure example precedes its first attempt', t => {
   assert.ok(procedureLint(t, { after: true }).some(f => f.code === 'LESSON_EXAMPLE_ORDER'));
 });
 test('each worked example needs a visible skip link to a target after it', t => {
-  for (const link of ['', '<a data-skip-example href="#s-rule">Skip</a>', '<a hidden data-skip-example href="#st-run">Skip</a>']) {
+  for (const link of ['', '<a data-skip-example href="#s-rule">Skip</a>', '<a hidden data-skip-example href="#t-attempt">Skip</a>']) {
     assert.ok(procedureLint(t, { example: link + '<div data-block="example" data-procedure="save-v1">Example.</div>' }).some(f => f.code === 'LESSON_EXAMPLE_SKIP'));
   }
 });
@@ -2698,6 +2738,34 @@ test('format 2 checked task lint requires its export dependency manifest without
   const findings = lintLesson(join(dir, TASK_SHAPE_LESSON), ctxFor(dir));
   assert.ok(findings.some(finding => finding.code === 'TASK_EXPORT_INVALID' && !finding.warning));
   assert.deepEqual(readFileSync(join(dir, 'evidence/0007/check.sh')), before);
+});
+
+function keyPointCoverage(t, roles, folder = 'drafts', format2 = true) {
+  let html = segmentPage().replace(/"role":"(opening|retrieval|final)","tests":"t-rule"/g,
+    (whole, role) => roles.includes(role) ? whole : `"role":"${role}","record":"t-rule"`);
+  if (!format2) html = html.replace('data-lesson-format="2"', '');
+  return segmentLint(t, html, folder).filter(f => f.code === 'LESSON_KEY_POINT_UNTESTED');
+}
+
+for (const role of ['retrieval', 'final']) test(`a key point is covered by a ${role} question testing its paragraph`, t => {
+  for (const folder of ['drafts', 'lessons']) {
+    assert.deepEqual(keyPointCoverage(t, [role], folder), []);
+    const findings = keyPointCoverage(t, [], folder);
+    assert.deepEqual(findings.map(f => f.warning), [false]);
+    assert.match(findings[0].message, /t-rule.*retrieval or final.*tests/);
+  }
+});
+
+test('a key point tested only by an opening question is untested', t => {
+  assert.deepEqual(keyPointCoverage(t, ['opening', 'retrieval']), []);
+  assert.deepEqual(keyPointCoverage(t, ['opening']).map(f => f.warning), [false]);
+});
+
+test('a key point no question tests is untested in drafts but keeps published format 1 behavior', t => {
+  assert.deepEqual(keyPointCoverage(t, ['final']), []);
+  assert.deepEqual(keyPointCoverage(t, []).map(f => f.warning), [false]);
+  assert.deepEqual(keyPointCoverage(t, [], 'drafts', false).map(f => f.warning), [false]);
+  assert.deepEqual(keyPointCoverage(t, [], 'lessons', false), []);
 });
 
 test('key points are required in each teaching segment even without new terms, but not in retrieval or old publications', t => {

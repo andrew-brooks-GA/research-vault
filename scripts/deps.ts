@@ -57,6 +57,7 @@ export const COUPLINGS: Coupling[] = [
   ['skills/research-teach/SKILL.md', 'test/skills.test.mjs', 'C1 to C4 wording guards quote writing guidance, checklist timing, repair and stop rules'],
   ['skills/research-teach/WRITING-CHECKLIST.md', 'test/skills.test.mjs', 'C2 wording guard quotes the ten fault headings and author-aid status'],
   ["skills/research-teach/LESSON-FORMAT.md", "skills/research-teach/SKILL.md", "Introduce terms shown by page output in the current lesson; owner decision 2026-12-13", "Do not talk around the word."],
+  ...['skills/research-teach/LESSON-FORMAT.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Key points need retrieval or final coverage; owner decision 2026-12-13', 'LESSON_KEY_POINT_UNTESTED']),
   ...['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'agents/depth-reader.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Lab precedes first use; owner decision 2026-12-13', 'WARN_LAB_AFTER_USE']),
   ['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md', 'One page-wide lab before first use, inside or before its segment'],
   ['bin/commands/teach.ts', 'test/smoke.test.mjs', 'the teach help source scan parses verbs and compact alternatives from USAGE'],

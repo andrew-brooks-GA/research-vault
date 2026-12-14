@@ -519,7 +519,10 @@ function procedureFindings(ws: string, id: string, raw: string, add: AddFinding)
   for (const activity of lessonElements(raw, 'data-step')) if (!nodes.some(node => node.offset <= activity.offset && node.end >= activity.end)) {
     add('LESSON_PROCEDURE_UNKNOWN', 'activity needs data-procedure on itself or its procedure wrapper');
   }
-  const examples = lessonElements(raw, 'data-block').filter(node => attrOf(node.attrs, 'data-block') === 'example');
+  const blocks = lessonElements(raw, 'data-block');
+  const examples = blocks.filter(node => attrOf(node.attrs, 'data-block') === 'example');
+  const firstAttempt = (procedure: string) => nodes.find(node => attrOf(node.attrs, 'data-procedure') === procedure &&
+    !examples.some(example => example.offset <= node.offset && example.end >= node.end));
   for (const example of examples) if (attrOf(example.attrs, 'data-procedure') === null) add('LESSON_PROCEDURE_UNKNOWN', 'worked example needs data-procedure');
   if (!line?.procedures) add('LESSON_PROCEDURE_UNKNOWN', 'the path line needs procedures: ids or procedures: none');
   for (const node of nodes) if (!listed.includes(attrOf(node.attrs, 'data-procedure') ?? '')) {
@@ -530,8 +533,7 @@ function procedureFindings(ws: string, id: string, raw: string, add: AddFinding)
   }
   for (const procedure of newProcedures(ws, listed)) {
     const worked = examples.filter(node => attrOf(node.attrs, 'data-procedure') === procedure);
-    const first = nodes.find(node => attrOf(node.attrs, 'data-procedure') === procedure &&
-      !examples.some(example => example.offset <= node.offset && example.end >= node.end));
+    const first = firstAttempt(procedure);
     if (!worked.length) add('LESSON_EXAMPLE_MISSING', `new procedure ${procedure} needs a worked example`);
     else if (first && !worked.some(node => node.end < first.offset)) add('LESSON_EXAMPLE_ORDER', `worked example must precede the first attempt at ${procedure}`);
   }
@@ -540,11 +542,18 @@ function procedureFindings(ws: string, id: string, raw: string, add: AddFinding)
   const concealed = [...lessonElements(raw, 'hidden'), ...lessonElements(raw, 'aria-hidden').filter(node => attrOf(node.attrs, 'aria-hidden') === 'true'),
     ...lessonElements(raw, 'style').filter(node => /display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrOf(node.attrs, 'style') ?? ''))];
   for (const example of examples) {
+    const procedure = attrOf(example.attrs, 'data-procedure');
+    const first = procedure ? firstAttempt(procedure) : undefined;
+    const laterAttempt = first && first.offset > example.end;
+    const block = laterAttempt ? blocks.filter(node => node.offset <= first.offset && node.end >= first.end).at(-1) : undefined;
     const previous = examples.filter(node => node.end < example.offset).at(-1);
     const valid = links.some(link => link.name === 'a' && link.offset > (previous?.end ?? -1) && link.offset < example.end &&
       textOf(link.html).trim() && !concealed.some(node => node.offset <= link.offset && node.end >= link.end) &&
-      targets.some(target => `#${target.id}` === attrOf(link.attrs, 'href') && target.offset > example.end));
-    if (!valid) add('LESSON_EXAMPLE_SKIP', 'worked example needs a visible skip link naming a target after the example');
+      targets.some(target => `#${target.id}` === attrOf(link.attrs, 'href') && target.offset > example.end &&
+        (!laterAttempt || (block?.id && target.offset === block.offset))));
+    if (!valid) add('LESSON_EXAMPLE_SKIP', laterAttempt
+      ? `the skip link must name the id of the block that starts the first attempt at ${procedure}: ${block?.id ? block.id : 'the block needs an id'}`
+      : 'worked example needs a visible skip link naming a target after the example');
   }
 }
 
@@ -1093,6 +1102,18 @@ function keyPointMissingFindings(raw: string, add: AddFinding): void {
   }
 }
 
+function keyPointTestFindings(raw: string, add: AddFinding): void {
+  const elements = lessonElements(raw);
+  const targets = new Set((lessonItems(raw).items ?? []).flatMap(item => isRecord(item) &&
+    (item.role === 'retrieval' || item.role === 'final') && !('record' in item) && typeof item.tests === 'string' ? [item.tests] : []));
+  for (const mark of elements.filter(element => attrOf(element.attrs, 'data-key-point') !== null)) {
+    const ancestors = elements.filter(element => element.id && element.offset <= mark.offset && element.end >= mark.end);
+    if (!ancestors.some(element => targets.has(element.id))) {
+      add('LESSON_KEY_POINT_UNTESTED', `key point ${ancestors.at(-1)?.id ?? 'has no ancestor-or-self id'}: a retrieval or final question must name it in tests`);
+    }
+  }
+}
+
 // Static screening, not a browser cascade: conditional rules remain relevant. Complex selectors
 // are conservatively checked rather than claiming that an unparsed selector cannot affect a mark.
 function keyPointMotionFindings(raw: string, workspace: string, page: string, add: AddFinding): void {
@@ -1182,6 +1203,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   if (format2 || draft) {
     assetFindings(raw, ws, page, add);
     keyPointMissingFindings(raw, add);
+    keyPointTestFindings(raw, add);
     keyPointMotionFindings(raw, ws, page, add);
   }
   const { blocks, quiz, cites, links } = parseLesson(raw);
