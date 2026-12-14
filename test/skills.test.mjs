@@ -782,3 +782,67 @@ test('teach author guidance introduces terms shown by output before their planne
     assert.match(text, /at most three terms/);
   }
 });
+
+// Wording guard for C1's writing guidance and C2's author check; author behaviour is not tested.
+test('teach writing rules precede the procedure and step 5 links the author checklist', () => {
+  const section = read('skills/research-teach/SKILL.md').split('## 4. Build the lesson\n')[1].split('\n## 5.')[0];
+  const guidance = section.split('Procedure, in order:')[0];
+  assert.ok(guidance.includes('Writing rules: guidance, not tested.'));
+  for (const rule of [
+    'One idea in each sentence. One topic in each paragraph. Aim for 20 words or fewer in a sentence.',
+    'Give each fact one main explanation. Retrieval questions, expected output and short reminders that the format requires are allowed. Within the block order of `LESSON-FORMAT.md`, do not explain a thing before the learner needs it.',
+    'Write for the learner, never for a reviewer. Do not add clauses to satisfy a gate.',
+    'When a claim exceeds the evidence, remove the unsupported part, state the condition the evidence supports, or run a probe. A precise condition is allowed ("in this course, hints are on"). A vague hedge ("may", "usually", "in some cases") is not. Never drop an inventory item (`LESSON-FORMAT.md`, Plan before probe).',
+    'Name what must run before the first step, before that step.',
+  ]) assert.ok(guidance.includes(rule), rule);
+  const step = section.split('Procedure, in order:')[1].split('\n5. ')[1].split('\n6. ')[0];
+  assert.ok(step.includes('Before the first reader runs, and after each substantive repair, check the draft against [WRITING-CHECKLIST.md](WRITING-CHECKLIST.md) and repair each fault found.'));
+});
+
+// Wording guard for C2's ten linked fault examples; author behaviour is not tested.
+test('teach author checklist has ten faults with examples and existing rule links', () => {
+  const file = 'skills/research-teach/WRITING-CHECKLIST.md';
+  assert.ok(isFile(join(ROOT, file)));
+  const text = read(file);
+  assert.ok(text.includes('an author aid, not a gate input'));
+  assert.ok(text.includes('adds no new requirement'));
+  const items = text.split(/^## /m).slice(1);
+  assert.deepEqual(items.map(item => item.split('\n')[0]), [
+    '1. Author voice on the page',
+    '2. A term before its definition',
+    '3. A fact with no reason or consequence',
+    '4. One fact explained twice',
+    '5. New material after the task',
+    '6. A quiz item about a source and not the subject',
+    '7. A rule contradicted by a later example',
+    '8. A general claim from one probed case',
+    '9. Setup not named before the first step',
+    '10. One word in two meanings',
+  ]);
+  for (const item of items) {
+    assert.match(item, /^Fault: .+/m);
+    assert.match(item, /^Repair: .+/m);
+    const links = [...item.matchAll(/\[[^\]\n]+\]\(([^)]+)\)/g)];
+    assert.ok(links.length > 0, item);
+    for (const [, target] of links) {
+      const destination = resolve(ROOT, dirname(file), target.split('#')[0]);
+      assert.ok(destination.startsWith(ROOT + '/'), target);
+      assert.ok(isFile(destination), target);
+    }
+  }
+});
+
+// Wording guard for C3's explanation repair rule; author behaviour is not tested.
+test('teach reader repairs keep the affected explanation within the writing rules', () => {
+  const section = read('skills/research-teach/SKILL.md').split('## 5. Gate and publish the draft\n')[1].split('\n## 6.')[0];
+  assert.ok(section.includes('A reader finding about a limit, exception or caveat is answered by rewording or moving it, never by cutting it. A repair must leave the affected explanation within the writing rules. If it cannot, rewrite that explanation.'));
+});
+
+// Wording guard for C4's two-round stop and owner decision; author behaviour is not tested.
+test('teach reader stops repairs after two unsuccessful rounds for an owner decision', () => {
+  const section = read('skills/research-teach/SKILL.md').split('## 5. Gate and publish the draft\n')[1].split('\n## 6.')[0];
+  assert.ok(section.includes('After two unsuccessful rounds of one reader, stop the repairs. Run the fix checker. Show the owner the distinct faults that stay open. Recommend a targeted repair, a rewrite of the affected explanation, or a rewrite of the page. The owner decides. Keep earlier keep decisions. Do not clear the ledger for a rewrite.'));
+  assert.ok(section.includes('The stop rule applies to the lesson, design and depth readers. The fit gate keeps its own rule for a third `MISFIT`. A page that the depth reader finds lacking an item is still not shown.'));
+  assert.ok(section.includes('Do not treat an unresolved `REVISE` as `READS`.'));
+  assert.ok(!section.includes('When repeated reader rounds still return'));
+});

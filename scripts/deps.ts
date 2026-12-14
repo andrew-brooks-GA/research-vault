@@ -51,6 +51,11 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['skills/research-teach/WRITING-CHECKLIST.md', 'agents/lesson-reader.md', 'Writing checklist quotes lesson-reader checks 2 Thread, 3 Terms, 4 Why, 6 Quiz, 8 Register, 9 Contradictions, 10 Before the first step and 11 Meaning for the learner'],
+  ['skills/research-teach/WRITING-CHECKLIST.md', 'skills/research-teach/DESIGN-CHECKLIST.md', 'Writing checklist quotes the needed-instruction verdict', 'V07. Keep needed detail. Cut only unrelated material'],
+  ['skills/research-teach/WRITING-CHECKLIST.md', 'agents/claims-reviewer.md', 'Writing checklist quotes the generalisation evidence rule', 'Automatic `exceeds-evidence`'],
+  ['skills/research-teach/SKILL.md', 'test/skills.test.mjs', 'C1 to C4 wording guards quote writing guidance, checklist timing, repair and stop rules'],
+  ['skills/research-teach/WRITING-CHECKLIST.md', 'test/skills.test.mjs', 'C2 wording guard quotes the ten fault headings and author-aid status'],
   ["skills/research-teach/LESSON-FORMAT.md", "skills/research-teach/SKILL.md", "Introduce terms shown by page output in the current lesson; owner decision 2026-12-13", "Do not talk around the word."],
   ...['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/DESIGN-CHECKLIST.md', 'agents/design-reader.md', 'agents/depth-reader.md', 'docs/REFERENCE.md', 'test/lesson.test.mjs'].map<Coupling>(endpoint => ['bin/lib/lesson.ts', endpoint, 'Lab precedes first use; owner decision 2026-12-13', 'WARN_LAB_AFTER_USE']),
   ['skills/research-teach/LESSON-FORMAT.md', 'skills/research-teach/SKILL.md', 'One page-wide lab before first use, inside or before its segment'],

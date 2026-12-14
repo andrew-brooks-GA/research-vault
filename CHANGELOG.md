@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add teach writing guidance, an author checklist, an explanation repair rule and a stop for owner decision after two unsuccessful reader rounds, with wording guards (owner decision, 2026-12-13).
+
 - Name Claude and the terminal where the course runs in the required lesson follow-up sentence, including lint, export and author guidance (owner decision, 2026-12-13).
 
 - Let the owner keep each teach fault once with `--fault`; show kept faults to the fix checker and record quoted `same as kept` findings without another owner decision, while lesson, design and depth readers stay fresh (owner decision, 2026-12-13).
