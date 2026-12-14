@@ -38,6 +38,8 @@ The mark is `here` (the lesson states the item), `line N` (a later lesson states
 
 Keeping teaching text open is the owner's rule.
 
+Also confirm that each declared `data-teaches-item` link matches its inventory item, using `data-needs` to locate declared dependencies, and name any link that does not.
+
 The lesson's topic is what the page's title and its mission block say it teaches. Judge the page as the learner sees it when it first opens in a browser.
 
 Do five things, in this order:

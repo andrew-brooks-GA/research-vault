@@ -2298,9 +2298,9 @@ function segmentLint(t, html = segmentPage(), folder = 'drafts', files = {}) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), content);
   }
-  const before = segmentSnapshot(dir);
+  const before = gateTree(dir);
   const findings = lintLesson(path, ctxFor(dir));
-  assert.deepEqual(segmentSnapshot(dir), before, 'lint changes no file names or bytes');
+  assert.deepEqual(gateTree(dir), before, 'lint changes no file names or bytes');
   return findings;
 }
 
@@ -2905,4 +2905,133 @@ test('the term diagnostic offers a local introduction for prose beside output', 
       .filter(({ code }) => code === 'LESSON_TERM_NOT_INTRODUCED').map(({ message }) => message),
     ['uses the term "procedure" before this or an earlier lesson introduces it (data-introduces) and it is not in the Floor\'s known terms; introduce it here (data-introduces and PATH.md terms) or reword']);
   }
+});
+
+// D1/D2b: paired pages isolate each declaration rule; segmentLint also compares names and bytes.
+const ITEM_CITE = '<a data-cite="2026-01-01-fx-doc">source</a>';
+const ITEM_TEACHING = `<p id="t-rule" data-teaches-item="I1">Multiply by six. ${ITEM_CITE}</p>`;
+function itemPage(content = ITEM_TEACHING) {
+  return segmentPage().replace('<p id="t-rule"><span data-key-point>Multiply by six.</span></p>', content);
+}
+function itemFindings(t, html, code, { folder = 'drafts', inventory = '- I1 | 2026-01-01-fx-doc | fact | Multiply by six. | here', files = {} } = {}) {
+  return segmentLint(t, html, folder, {
+    'evidence/0010/PLAN.md': inventory === null ? '## Elements\n' : `## Elements\n\n## Inventory\n${inventory}\n`,
+    ...files,
+  }).filter(finding => finding.code === code);
+}
+function itemPair(t, code, good, bad, options = {}) {
+  assert.deepEqual(itemFindings(t, good, code, options), []);
+  const findings = itemFindings(t, bad, code, options);
+  assert.ok(findings.length, code);
+  assert.ok(findings.every(finding => !finding.warning && /I1|I99|t-rule|q-|sextuple|<div>|<li>/.test(finding.message)), JSON.stringify(findings));
+}
+
+test('item index rejects duplicate open teaching locations', t => {
+  itemPair(t, 'LESSON_ITEM_DUPLICATE', itemPage(), itemPage(ITEM_TEACHING + ITEM_TEACHING.replace('id="t-rule"', 'id="t-second"')));
+});
+test('item index requires a declared location for each here item', t => {
+  itemPair(t, 'LESSON_ITEM_MISSING', itemPage(), itemPage('<p id="t-rule">Multiply by six.</p>'));
+});
+test('item index requires teaching before a declared need', t => {
+  const need = '<p data-needs="I1">Use the rule.</p>';
+  itemPair(t, 'LESSON_NEED_BEFORE_TEACHING', itemPage(ITEM_TEACHING + need), itemPage(need + ITEM_TEACHING));
+});
+const TERM_DEFINITION = '<p>A <dfn>sextuple</dfn> is six times a value.</p>';
+const TERM_USE = '<p>A sextuple gives the result.</p>';
+const termPage = content => itemPage(content + ITEM_TEACHING).replace('data-shape="concept"', 'data-shape="concept" data-introduces="sextuple"');
+const TERM_FILES = { 'MISSION.md': '## Floor\n### New to me\n- sextuple\n### Known terms\n- number\n' };
+test('item index rejects prose use before the definition sentence', t => {
+  itemPair(t, 'LESSON_TERM_BEFORE_DEFINITION', termPage(TERM_DEFINITION + TERM_USE), termPage(TERM_USE + TERM_DEFINITION), { files: TERM_FILES });
+});
+test('item index requires retrieval and final targets to contain teaching links', t => {
+  itemPair(t, 'LESSON_TEACHING_TARGET', itemPage(`<div id="t-rule">${ITEM_TEACHING.replace('id="t-rule"', '')}</div>`), itemPage('<p id="t-rule">Recall.</p>' + ITEM_TEACHING.replace('id="t-rule"', '')));
+});
+test('item index requires a resolving teaching citation', t => {
+  itemPair(t, 'LESSON_TEACHING_CITE', itemPage(), itemPage(ITEM_TEACHING.replace(ITEM_CITE, '')));
+  assert.ok(itemFindings(t, itemPage(ITEM_TEACHING.replace('2026-01-01-fx-doc', 'missing-entry')), 'LESSON_TEACHING_CITE').length);
+});
+test('item index restricts teaching and need attributes to their allowed elements', t => {
+  for (const tag of ['p', 'li', 'figure']) {
+    itemPair(t, 'LESSON_ITEM_ELEMENT', itemPage(ITEM_TEACHING.replaceAll('<p ', `<${tag} `).replace('</p>', `</${tag}>`)), itemPage(ITEM_TEACHING.replaceAll('<p ', '<div ').replace('</p>', '</div>')));
+  }
+  itemPair(t, 'LESSON_ITEM_ELEMENT', itemPage(ITEM_TEACHING + '<li data-step data-needs="I1">Use it.</li><p data-needs="I1">Recall it.</p>'), itemPage(ITEM_TEACHING + '<li data-needs="I1">Use it.</li>'));
+});
+for (const folder of ['drafts', 'lessons']) test(`item index rejects unknown IDs on ${folder}`, t => {
+  for (const attribute of ['data-teaches-item', 'data-needs']) {
+    itemPair(t, 'LESSON_ITEM_UNKNOWN', itemPage(), itemPage(ITEM_TEACHING + `<p ${attribute}="I99">Unknown.</p>`), { folder });
+  }
+});
+test('item index treats all declared IDs as unknown without an Inventory', t => {
+  itemPair(t, 'LESSON_ITEM_UNKNOWN', itemPage('<p id="t-rule">Rule.</p>'), itemPage(), { inventory: null });
+  assert.deepEqual(itemFindings(t, itemPage(), 'LESSON_ITEM_MISSING', { inventory: null }), []);
+});
+test('item index exempts Floor known terms from definition order', t => {
+  const html = termPage(TERM_USE + TERM_DEFINITION);
+  assert.deepEqual(itemFindings(t, html, 'LESSON_TERM_BEFORE_DEFINITION', { files: { 'MISSION.md': '### Known terms\n- sextuple\n### New to me\n- sextuple\n' } }), []);
+  assert.ok(itemFindings(t, html, 'LESSON_TERM_BEFORE_DEFINITION', { files: TERM_FILES }).length);
+});
+test('item index exempts earlier lessons terms but not the published rebuild itself', t => {
+  const html = termPage(TERM_USE + TERM_DEFINITION);
+  const earlier = '<body data-introduces="sextuple"></body>';
+  assert.deepEqual(itemFindings(t, html, 'LESSON_TERM_BEFORE_DEFINITION', { files: { ...TERM_FILES, 'lessons/0009-earlier.html': earlier } }), []);
+  assert.ok(itemFindings(t, html, 'LESSON_TERM_BEFORE_DEFINITION', { files: { ...TERM_FILES, 'lessons/0010-segments.html': earlier } }).length);
+});
+test('item index allows first use in the definition sentence', t => {
+  for (const sentence of ['A sextuple, or <dfn>sextuple</dfn>, is six times a value.', 'The sextuple of 1.5 is nine; a <dfn>sextuple</dfn> is six times a value.']) {
+    itemPair(t, 'LESSON_TERM_BEFORE_DEFINITION', termPage(`<p>${sentence}</p>`), termPage(TERM_USE + TERM_DEFINITION), { files: TERM_FILES });
+  }
+});
+test('item index excludes pre and code from term uses', t => {
+  itemPair(t, 'LESSON_TERM_BEFORE_DEFINITION', termPage('<pre>sextuple</pre><p><code>sextuple</code></p>' + TERM_DEFINITION), termPage(TERM_USE + TERM_DEFINITION), { files: TERM_FILES });
+});
+for (const attr of ['data-hint="q-open"', 'data-solution', 'data-answer']) test(`item index ignores teaching hidden in closed ${attr}`, t => {
+  itemPair(t, 'LESSON_ITEM_MISSING', itemPage(), itemPage(`<details ${attr}><summary>Show</summary>${ITEM_TEACHING}</details>`));
+  assert.deepEqual(itemFindings(t, itemPage(ITEM_TEACHING + `<details ${attr}>${ITEM_TEACHING}</details>`), 'LESSON_ITEM_DUPLICATE'), []);
+});
+test('item index permits task solving steps in the closed solution only', t => {
+  const html = itemPage(`<details data-solution>${ITEM_TEACHING}</details>`).replace('data-shape="concept"', 'data-shape="task"');
+  const inventory = '- I1 | 2026-01-01-fx-doc | step | Multiply by six. | here';
+  itemPair(t, 'LESSON_ITEM_MISSING', html, html.replace('data-solution', 'data-hint="q-open"'), { inventory });
+  assert.ok(itemFindings(t, html, 'LESSON_ITEM_MISSING').length);
+});
+test('item index exempts opening question targets', t => {
+  const good = itemPage().replace('"id":"q-open","role":"opening","tests":"t-rule"', '"id":"q-open","role":"opening","tests":"st-run"');
+  itemPair(t, 'LESSON_TEACHING_TARGET', good, good.replace('"role":"opening"', '"role":"retrieval"'));
+});
+test('item index exempts review questions naming records', t => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'drafts'), { recursive: true });
+  mkdirSync(join(dir, 'evidence/0010'), { recursive: true });
+  writeFileSync(join(dir, 'evidence/0010/PLAN.md'), '## Inventory\n- I1 | 2026-01-01-fx-doc | fact | Multiply by six. | here\n');
+  const path = join(dir, 'drafts/0010-review-rule.html');
+  writeFileSync(path, itemPage('<p id="t-rule">Recall.</p>').replace('data-shape="concept"', 'data-shape="review"').replaceAll('"tests":"t-rule"', '"record":"2026-01-01-rule"'));
+  assert.deepEqual(lintLesson(path, ctxFor(dir)).filter(f => f.code === 'LESSON_TEACHING_TARGET'), []);
+  assert.ok(itemFindings(t, itemPage('<p id="t-rule">Recall.</p>'), 'LESSON_TEACHING_TARGET').length);
+});
+test('item index permits debrief teaching unless an earlier element needs it', t => {
+  const html = itemPage('<p id="t-rule">Try it.</p>').replace('<div data-block="sources">', `<div data-block="debrief">${ITEM_TEACHING.replace('id="t-rule"', '')}</div><div data-block="sources">`);
+  itemPair(t, 'LESSON_NEED_BEFORE_TEACHING', html, html.replace('<p id="t-rule">', '<p id="t-rule" data-needs="I1">'));
+});
+test('item index accepts citations in the enclosing block', t => {
+  const html = itemPage(ITEM_TEACHING.replace(ITEM_CITE, '') + ITEM_CITE);
+  itemPair(t, 'LESSON_TEACHING_CITE', html, html.replace(ITEM_CITE, ''));
+});
+test('item index leaves published format 2 location checks unchanged', t => {
+  const html = itemPage('<p id="t-rule">Rule.</p>');
+  assert.deepEqual(itemFindings(t, html, 'LESSON_ITEM_MISSING', { folder: 'lessons' }), []);
+  assert.ok(itemFindings(t, html, 'LESSON_ITEM_MISSING').length);
+});
+test('item index allows needs of held deferred and out of scope items without locations', t => {
+  for (const mark of ['held: number', 'line 11', 'out of scope: advanced']) {
+    const inventory = `- I1 | 2026-01-01-fx-doc | fact | Multiply by six. | ${mark}`;
+    const html = itemPage('<p id="t-rule" data-needs="I1">Rule.</p>');
+    assert.deepEqual(itemFindings(t, html, 'LESSON_ITEM_MISSING', { inventory }), []);
+    assert.deepEqual(itemFindings(t, html, 'LESSON_ITEM_UNKNOWN', { inventory }), []);
+    assert.ok(itemFindings(t, html, 'LESSON_ITEM_MISSING').length);
+  }
+});
+test('item index lint writes no index file or other workspace changes', t => {
+  // segmentLint compares the full file tree and each file's bytes for both pages.
+  itemPair(t, 'LESSON_ITEM_MISSING', itemPage(), itemPage('<p id="t-rule">Rule.</p>'));
 });

@@ -33,7 +33,7 @@ import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
 import { readRequirements, readRequirementsFile, requirementShape, parseRequirementsDocument, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
-import { deferrals, parseInventory, readResearch } from './inventory.ts';
+import { deferrals, parseInventory, readPlan, readResearch } from './inventory.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
 
@@ -366,12 +366,12 @@ const bodyAttrList = (html: string, attr: string) => {
   return match ? captured(match[BODY_ATTR_VALUE_GROUP], 'bodyAttrList').split(',').map((term: string) => term.trim().toLowerCase()).filter(Boolean) : [];
 };
 
-// Terms declared by `data-introduces` on every lesson numbered at or below `lessonId`.
-export function introducedTerms(workspaceDir: string, lessonId: string): Set<string> {
+// Terms declared by `data-introduces` on published lessons at or below `lessonId`, or strictly earlier when requested.
+export function introducedTerms(workspaceDir: string, lessonId: string, earlierOnly = false): Set<string> {
   const out = new Set<string>();
   for (const lessonFile of listDir(join(workspaceDir, 'lessons'), '.html')) {
     const id = lessonIdOf(lessonFile);
-    if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId)) continue;
+    if (!LESSON_ID_RE.test(id) || lessonNumberOf(id) > lessonNumberOf(lessonId) || earlierOnly && lessonNumberOf(id) === lessonNumberOf(lessonId)) continue;
     for (const term of bodyAttrList(readFileSync(join(workspaceDir, 'lessons', lessonFile), 'utf8'), 'data-introduces')) out.add(term);
   }
   return out;
@@ -1181,6 +1181,89 @@ function keyPointMotionFindings(raw: string, workspace: string, page: string, ad
   }
 }
 
+// D1: one ephemeral index joins this lesson's inventory with authored links, targets and citations.
+function lessonIndex(raw: string, inventory: ReturnType<typeof parseInventory>) {
+  const elements = lessonElements(raw);
+  const contains = (outer: typeof elements[number], inner: typeof elements[number]) => outer.offset <= inner.offset && inner.end <= outer.end;
+  const closed = elements.filter(element => attrOf(element.attrs, 'hidden') !== null || element.name === 'details' && attrOf(element.attrs, 'open') === null);
+  const blocks = elements.filter(element => attrOf(element.attrs, 'data-block') !== null);
+  const ids = (attrs: string, name: string) => [...new Set((attrOf(attrs, name) ?? '').split(/\s+/).filter(Boolean))];
+  const links = elements.map(element => {
+    const block = blocks.filter(block => contains(block, element)).at(-1);
+    const citations = elements.filter(link => link.name === 'a' && attrOf(link.attrs, 'data-cite') !== null &&
+      (contains(element, link) || block && contains(block, link))).flatMap(link => extractCites(raw.slice(link.offset, link.start)));
+    return { element, teaches: ids(element.attrs, 'data-teaches-item'), needs: ids(element.attrs, 'data-needs'),
+      closed: closed.filter(outer => contains(outer, element)), citations };
+  });
+  const items = (inventory?.items ?? []).map(item => {
+    const declared = links.filter(link => link.teaches.includes(item.id) && ['p', 'li', 'figure'].includes(link.element.name));
+    const open = declared.filter(link => !link.closed.length);
+    const locations = declared.filter(link => !link.closed.length || item.kind === 'step' && lessonShape(raw) === 'task' &&
+      link.closed.every(outer => outer.name === 'details' && attrOf(outer.attrs, 'data-solution') !== null && attrOf(outer.attrs, 'hidden') === null));
+    return { ...item, open, locations };
+  });
+  const questions = (lessonItems(raw).items ?? []).filter(isRecord).map(item => {
+    const target = elements.find(element => element.id === item.tests);
+    return { id: item.id, role: item.role, target, teaches: target && links.some(link => link.teaches.length && contains(target, link.element)) };
+  });
+  return { elements, links, items, questions };
+}
+
+function itemIndexFindings(raw: string, ws: string, id: string, draft: boolean, review: boolean, entries: LintContext['entries'], add: AddFinding) {
+  const plan = readPlan(ws, lessonNumberOf(id));
+  const inventory = plan === null ? null : parseInventory(plan);
+  const index = lessonIndex(raw, inventory);
+  for (const link of index.links) {
+    const { element } = link;
+    const label = element.id || `<${element.name}>`;
+    for (const item of new Set([...link.teaches, ...link.needs])) {
+      if (!index.items.some(known => known.id === item)) add('LESSON_ITEM_UNKNOWN', `${label} names unknown inventory item ${item}`);
+    }
+    if (!draft || !inventory) continue;
+    if (attrOf(element.attrs, 'data-teaches-item') !== null && !['p', 'li', 'figure'].includes(element.name) ||
+        attrOf(element.attrs, 'data-needs') !== null && !(element.name === 'p' || element.name === 'li' && attrOf(element.attrs, 'data-step') !== null)) {
+      add('LESSON_ITEM_ELEMENT', `${label} has a teaching or need attribute on an unsupported element`);
+    }
+    if (link.teaches.length && (!link.citations.length || link.citations.some(cite => !entries.some(entry => entry.id === cite)))) {
+      add('LESSON_TEACHING_CITE', `${label} teaching ${link.teaches.join(' ')} needs resolving data-cite links in the element or its enclosing block`);
+    }
+  }
+  if (!draft) return;
+  if (inventory) {
+    for (const item of index.items.filter(item => item.mark === 'here')) {
+      if (item.open.length > 1) add('LESSON_ITEM_DUPLICATE', `${item.id} has more than one declared open teaching location`);
+      if (!item.locations.length) add('LESSON_ITEM_MISSING', `${item.id} has no declared teaching location outside closed content`);
+      const first = item.locations[0];
+      for (const link of index.links) if (first && link.needs.includes(item.id) && link.element.offset < first.element.offset) {
+        add('LESSON_NEED_BEFORE_TEACHING', `${link.element.id || `<${link.element.name}>`} needs ${item.id} before its first declared teaching location`);
+      }
+    }
+    if (!review) for (const question of index.questions) {
+      if (['retrieval', 'final'].includes(String(question.role)) && !question.teaches) add('LESSON_TEACHING_TARGET', `question ${String(question.id)} has no target carrying or containing data-teaches-item`);
+    }
+  }
+  // Read each block in page order through the same prose reader as term availability. The prefix
+  // of the definition's sentence is allowed; completed sentences and earlier blocks are not.
+  const known = new Set([...(missionFloor(ws).knownTerms ?? []), ...introducedTerms(ws, id, true)]);
+  const introduces = bodyAttrList(raw, 'data-introduces');
+  for (const term of trackedTerms(ws)) {
+    if (known.has(term) || !introduces.includes(term)) continue;
+    const definition = index.elements.find(element => element.name === 'dfn' && textOf(element.html).toLowerCase() === term);
+    if (!definition) continue; // LESSON_DFN_MISSING owns missing definitions.
+    let before = '';
+    for (const block of blockSpans(raw)) {
+      if (block.offset >= definition.offset) break;
+      const holdsDefinition = block.start <= definition.offset && definition.offset < block.end;
+      const html = holdsDefinition ? raw.slice(block.start, definition.offset) : block.html;
+      const quiz = ['predict', 'quiz'].includes(block.name) && !holdsDefinition ? parseQuiz(html, true) : { items: [] };
+      const prose = proseOf(new Map([[block.name, { ...block, html }]]), quiz, true, true);
+      const sentenceEnd = [...prose.matchAll(/[.!?](?=\s|$)/g)].at(-1);
+      before += ' ' + (holdsDefinition ? prose.slice(0, (sentenceEnd?.index ?? -1) + 1) : prose);
+    }
+    if (termRe(term).test(before)) add('LESSON_TERM_BEFORE_DEFINITION', `term "${term}" is used before the sentence defining it in <dfn>`);
+  }
+}
+
 export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const cls = lessonClass(filePath);
   if (!cls) return [];
@@ -1195,6 +1278,7 @@ export function lintLesson(filePath: string, ctx: LessonContext): Finding[] {
   const format2 = cls !== 'reference' && isFormat2(raw);
   if (cls !== 'reference' && !format2) add(draft ? 'LESSON_FORMAT_REQUIRED' : 'LESSON_FORMAT_OLD', 'lesson format 2 is required for drafts; published old lessons retain legacy checks', !draft);
   if (format2) segmentFindings(raw, cls === 'review', add);
+  if (isFormat2(raw)) itemIndexFindings(raw, ws, lessonIdOf(basename(filePath)), draft, cls === 'review', ctx.entries, add);
   if (isFormat2(raw) || draft) {
     exampleOutputFindings({ html: raw, attrs: '', start: 0 }, add, true);
     taskStepFindings(raw, add, true);

@@ -305,6 +305,8 @@ test('teach lint is clean for a task draft beside a published tool lesson with a
       '<section data-segment id="s-task"><h2>Predict and check</h2>' + quiz('predict', [question('q-open', 'opening', 0)]) +
       '<section id="t-model" data-block="model"')
     .replace('fx takes a number and returns a number.', '<span data-key-point>fx takes a number and returns a number.</span>')
+    // The model paragraph teaches the plan's here item I1 (data-teaches-item, W6).
+    .replace('<p>Like any function with one input', '<p data-teaches-item="I1">Like any function with one input')
     .replace('<section data-block="sources"', quiz('quiz', [question('q-recall', 'retrieval', 0)]) + '</section>' +
       '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
       quiz('quiz', [question('q-final-one', 'final', 0), question('q-final-two', 'final', 0)]) + '</section>' +

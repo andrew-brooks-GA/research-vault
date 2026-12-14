@@ -2,6 +2,25 @@
 
 A lesson is one HTML page the learner opens in a browser. It is built from blocks, each marked with a `data-block` attribute, so `teach lint` can check it before the claims gate does. Run `teach lint` after writing a lesson and after every revision.
 
+## Teaching and dependency links
+
+On format 2 pages, mark an item's main teaching element with `data-teaches-item="I4"`; space-separated IDs let one element teach several items, for example `data-teaches-item="I4 I6"`. Only `p`, `li` (including `li[data-step]`) and `figure` may carry it. Mark paragraphs (`p`) or procedure steps (`li[data-step]`) that need items with `data-needs="I4 I6"`. IDs belong to this lesson's `evidence/NNNN/PLAN.md`, under `## Inventory`: the identity is the lesson plus its inventory ID. Lint builds one index in memory from that inventory, the page's links, question `tests` and `role`, and citations; it writes no index file or persistent graph.
+
+These checks are errors only for format 2 pages in `drafts/`; published pages keep their existing checks until rebuilt as drafts. The exception is an unknown item ID, which is an error on every format 2 page. With no Inventory, all declared IDs are unknown and the other item checks do not run.
+
+- `LESSON_ITEM_ELEMENT`: a teaching or need attribute is on an element outside the allowed elements above.
+- `LESSON_ITEM_UNKNOWN`: `data-teaches-item` or `data-needs` names an ID absent from this lesson's inventory.
+- `LESSON_ITEM_DUPLICATE`: a `here` item has more than one declared teaching element outside closed content.
+- `LESSON_ITEM_MISSING`: a `here` item has no declared teaching location outside closed content, subject to the solving-step exception below.
+- `LESSON_NEED_BEFORE_TEACHING`: an element needs a `here` item whose first declared teaching location comes later.
+- `LESSON_TERM_BEFORE_DEFINITION`: a tracked term introduced by this lesson occurs in prose before the sentence holding its `<dfn>`.
+- `LESSON_TEACHING_TARGET`: a retrieval or final question's `tests` target neither carries `data-teaches-item` nor contains an element that does.
+- `LESSON_TEACHING_CITE`: a teaching element has no `data-cite` link in itself or its enclosing `data-block`, or one of those cited IDs does not resolve to an entry in the lint context.
+
+Known terms of the Floor and terms introduced in earlier lessons need no new definition. A `<dfn>` in the sentence of first use counts as defined there. Term uses follow lint's prose reading, excluding `<pre>` and `<code>`; sources and followup blocks do not count, while question text, options and feedback do. Teaching inside closed hints, closed solutions, closed model answers or hidden content does not count as a location, except that an inventory `step` solving a task may be in that task lesson's closed solution. This exception does not open a nested hint or model answer. Opening questions may precede their targets and do not need teaching links; review questions name records and are not checked for teaching targets. A debrief may teach an item after the task when no earlier element declares a need for it. Items marked `held: ...`, `line N` or `out of scope: ...` need no location, and may appear in `data-needs`. A resolving citation may be in the teaching element or elsewhere in its enclosing block; stale entries still resolve, as with existing citation lint.
+
+Valid links do not prove valid teaching: authors can omit a link or put it on the wrong element. Readers retain the checks of repeated meaning, evidence support and question meaning, and the depth reader confirms that each declared teaching link matches its inventory item.
+
 ## Format 2 page model
 
 Every draft declares `data-lesson-format="2"` on its body. A published page without that declaration retains the format 1 checks and receives one `LESSON_FORMAT_OLD` warning. A draft without it receives `LESSON_FORMAT_REQUIRED`. The format 2 structural findings below are errors on both drafts and published format 2 pages. Publication history enforcement is not yet implemented.
