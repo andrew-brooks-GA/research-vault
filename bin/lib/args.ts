@@ -32,7 +32,7 @@ const TABLES: Record<string, OptionNames> = {
   related: ['depth direction format rel', ''],
   research: ['question slots store-text live-check give-up', ''],
   search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
-  teach: ['rendering reader reply check-file check-attempt check-digest procedures answered answers body-file by kind lesson minutes needle out pass reason result title topic',
+  teach: ['rendering reader reply check-file check-attempt check-digest procedures answered answers body-file by kind lesson minutes needle out pass reason fault result title topic',
     'cancel certify dry-run fix hints labs machine no-hints prose rebuild skip-ungated start terminal'],
   trust: ['', 'revoke show yes'],
   verify: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'],

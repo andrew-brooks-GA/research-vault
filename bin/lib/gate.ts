@@ -912,7 +912,7 @@ function lessonFindings(rows: LedgerRow[]): LessonFinding[] {
 function findingClosed(rows: LedgerRow[], finding: LessonFinding): boolean {
   return rows.some(row => row.event === 'teach-finding' && row.version === 1 && row.finding === finding.id &&
     ((row.action === 'keep' && typeof row.reason === 'string' && row.reason.trim().length > 0) ||
-     (row.action === 'fixed' && typeof row.reader === 'string' && isPlainName(row.reader) &&
+     ((row.action === 'fixed' || (row.action === 'same-as-kept' && typeof row.fault === 'string' && row.fault.length > 0 && isPlainName(row.fault))) && typeof row.reader === 'string' && isPlainName(row.reader) &&
       typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256))));
 }
 
@@ -927,11 +927,22 @@ export function fixesPrompt(root: string, workspace: string, selector: string) {
   const snapshot = fixesSnapshot(workspace, selector);
   const file = ledgerKey(root, join(workspace, snapshot.page));
   const rows = ledgerRows(root).filter(row => row.file === file);
-  const findings = lessonFindings(rows).filter(finding => !findingClosed(rows, finding));
-  if (!findings.length) return 'no open findings';
-  const reader = storeReaderPrompt(workspace, 'fixes', { ...snapshot, findings });
+  const allFindings = lessonFindings(rows);
+  const findings = allFindings.filter(finding => !findingClosed(rows, finding));
+  const kept = new Map<string, { reason: string; finding: LessonFinding }>();
+  for (const row of rows) {
+    if (row.event !== 'teach-finding' || row.version !== 1 || row.action !== 'keep' ||
+        typeof row.fault !== 'string' || !row.fault || !isPlainName(row.fault) || kept.has(row.fault) ||
+        typeof row.reason !== 'string' || !row.reason.trim()) continue;
+    const finding = allFindings.find(entry => entry.id === row.finding);
+    if (finding) kept.set(row.fault, { reason: row.reason, finding });
+  }
+  const keptLines = kept.size ? ['Kept faults:', ...[...kept].map(([fault, { reason, finding }]) =>
+    `${screenName(fault)}: ${screenText(reason, DISPLAY_MAX)} (first kept as ${screenName(finding.id)}: ${screenText(finding.text, DISPLAY_MAX)})`)] : [];
+  if (!findings.length) return ['no open findings', ...keptLines].join('\n');
+  const reader = storeReaderPrompt(workspace, 'fixes', { ...snapshot, findings, keptFaults: [...kept.keys()] });
   return [`Reader: ${reader}`, `Page: ${screenName(snapshot.page)}`,
-    ...findings.map(finding => `${screenName(finding.id)}: ${screenText(finding.text, DISPLAY_MAX)}`)].join('\n');
+    ...findings.map(finding => `${screenName(finding.id)}: ${screenText(finding.text, DISPLAY_MAX)}`), ...keptLines].join('\n');
 }
 
 export function recordFixes(root: string, workspace: string, selector: string, reader: string, reply: string, now = new Date()) {
@@ -949,14 +960,24 @@ export function recordFixes(root: string, workspace: string, selector: string, r
   if (lines.pop() !== 'VERDICT: CHECKED') throw new Error('reader reply: missing or malformed final verdict');
   const seen = new Set<string>();
   const fixed: string[] = [];
+  const sameAsKept: { finding: string; fault: string }[] = [];
   for (const line of lines) {
-    const match = /^([^|]+) \| (fixed|not fixed) \| (.+)$/.exec(line);
+    const match = /^([^|]+) \| (fixed|not fixed|same as kept) \| (.+)$/.exec(line);
     const [, id, state, evidence] = match ?? [];
     if (!id || !evidence || !ids.includes(id) || seen.has(id)) throw new Error('reader reply: unknown, duplicate or malformed finding line');
     seen.add(id);
     if (state === 'fixed') {
       if (!/(?:"[^"\r\n]+?"|“[^”\r\n]+?”|'[^'\r\n]+?')/.test(evidence)) throw new Error('reader reply: fixed finding needs a quote');
       fixed.push(id);
+    }
+    if (state === 'same as kept') {
+      const fault = Array.isArray(capture.keptFaults) ? capture.keptFaults.find((name): name is string =>
+        typeof name === 'string' && name.length > 0 && isPlainName(name) && evidence.startsWith(`${name} | `)) : undefined;
+      if (!fault) throw new Error('reader reply: unknown kept fault');
+      const quote = evidence.slice(`${fault} | `.length);
+      if (![...quote.matchAll(/"([^"\r\n]+)"|“([^”\r\n]+)”|'([^'\r\n]+)'/g)]
+        .some(([, straight, curly, single]) => (straight ?? curly ?? single ?? '').trim().length > 0)) throw new Error('reader reply: same as kept finding needs a non-empty quote');
+      sameAsKept.push({ finding: id, fault });
     }
   }
   if (seen.size !== ids.length) throw new Error('reader reply: missing finding line');
@@ -969,18 +990,23 @@ export function recordFixes(root: string, workspace: string, selector: string, r
       event: 'teach-finding', version: 1, action: 'fixed', file, finding, reader,
       sha256: snapshot.sha256, ts: now.toISOString(),
     });
+    for (const { finding, fault } of sameAsKept) appendLedgerRow(root, {
+      event: 'teach-finding', version: 1, action: 'same-as-kept', file, finding, fault, reader,
+      sha256: snapshot.sha256, ts: now.toISOString(),
+    });
   });
-  return { fixed: fixed.length, notFixed: ids.length - fixed.length };
+  return { fixed: fixed.length, sameAsKept: sameAsKept.length, notFixed: ids.length - fixed.length - sameAsKept.length };
 }
 
-export function keepLessonFinding(root: string, page: string, finding: string, reason: string, now = new Date()) {
+export function keepLessonFinding(root: string, page: string, finding: string, reason: string, fault: string, now = new Date()) {
   if (!reason.trim()) throw new Error('finding keep: expected a non-empty reason');
+  if (!fault || !isPlainName(fault)) throw new Error('finding keep: expected a non-empty plain fault name');
   const file = ledgerKey(root, page);
   if (file.startsWith('../') || isAbsolute(file)) throw new Error('finding keep: ledger does not contain the lesson');
   const rows = ledgerRows(root).filter(row => row.file === file);
   if (!isPlainName(finding) || !lessonFindings(rows).some(entry => entry.id === finding)) throw new Error('finding keep: unknown finding');
   assertInsideVault(root, join(root, LEDGER_FILENAME));
-  appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file, finding, reason, ts: now.toISOString() });
+  appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file, finding, reason, fault, ts: now.toISOString() });
 }
 
 const LESSON_GATE_VERSION = 2;

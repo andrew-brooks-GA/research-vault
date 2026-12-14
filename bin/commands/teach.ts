@@ -53,7 +53,7 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LAB_OPEN_TOKEN_BYTES = 32;
 // Keep sentences and longer workspace text readable after screening.
 const WORKSPACE_TEXT_MAX = 4096;
-const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | fixes <workspace> <lesson id or number> | fixes-record <workspace> <lesson id or number> --reader <id> --reply <file> | finding keep <workspace> <lesson id or number> <finding id> --reason <text> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
+const USAGE = 'usage: research-vault teach assets upgrade <workspace> | record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints|--no-hints] [--machine] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | render <workspace> <lesson id or number> | design <workspace> <lesson id or number> [--rendering <record>] | design-record <workspace> <lesson id or number> --reader <id> --reply <file> | lesson <workspace> <lesson id or number> | lesson-record <workspace> <lesson id or number> --reader <id> --reply <file> | depth-record <workspace> <lesson id or number> --reader <id> --reply <file> | fixes <workspace> <lesson id or number> | fixes-record <workspace> <lesson id or number> --reader <id> --reply <file> | finding keep <workspace> <lesson id or number> <finding id> --reason <text> --fault <name> | gates <workspace> <lesson id or number> | depth <workspace> <lesson id or number> | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> [--rebuild] | readme [workspace] | reset <N> [workspace] | serve [--labs] [--terminal] [workspace]';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -758,7 +758,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const page = join(ws, pageName(ws, id));
       const root = ledgerRoot(page, vault, { workspaceDir: ws });
       if (!root) throw new Error('finding keep: no ledger root');
-      keepLessonFinding(root, page, finding, textFlag(args, 'reason') ?? '', now);
+      keepLessonFinding(root, page, finding, textFlag(args, 'reason') ?? '', textFlag(args, 'fault') ?? '', now);
       out(`kept finding ${screenName(finding)}`);
       return EXIT_OK;
     } catch (error) {
@@ -795,7 +795,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       if (!bytes) throw new Error('reader reply: missing reply');
       if (verb === 'fixes-record') {
         const recorded = recordFixes(root, ws, id, reader, bytes.toString('utf8'), now);
-        out(`recorded fixes: ${recorded.fixed} fixed, ${recorded.notFixed} not fixed`);
+        out(`recorded fixes: ${recorded.fixed} fixed, ${recorded.sameAsKept} same as kept, ${recorded.notFixed} not fixed`);
         return EXIT_OK;
       }
       const kind = verb === 'depth-record' ? 'depth' : 'lesson';

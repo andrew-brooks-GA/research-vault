@@ -333,7 +333,7 @@ test('format 2 rebuild rejects old receipts and retains earlier findings until e
   const refreshed = snapshotTree(ctx.root);
   assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true }), /findings: 1 open\n  lesson-oldround-1: Explain the total/);
   assert.deepEqual(snapshotTree(ctx.root), refreshed);
-  keepLessonFinding(ctx.root, ctx.draft, 'lesson-oldround-1', 'The owner accepts this wording.');
+  keepLessonFinding(ctx.root, ctx.draft, 'lesson-oldround-1', 'The owner accepts this wording.', 'wording');
   const ledger = readFileSync(ctx.ledger);
   publishLesson(ctx.ws, ID, ctx.vault, { rebuild: true });
   assert.ok(readFileSync(ctx.ledger).subarray(0, ledger.length).equals(ledger));

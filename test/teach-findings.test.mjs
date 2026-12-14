@@ -24,6 +24,89 @@ function setup(t) {
   return { ws, page, vault, root, add };
 }
 
+test('finding keep requires a non-empty plain fault name without writes', async t => {
+  const { ws, add } = setup(t);
+  add('lesson', 'abcdefgh-round', { reply: '1. Source list\nVERDICT: READS' });
+  const before = gateTree(ws);
+  for (const fault of [undefined, '', '  ', 'source\nlist', 'source\u001blist', ' source list', 'x'.repeat(4097)]) {
+    const args = ['finding', 'keep', ws, '1', 'lesson-abcdefgh-1', '--reason', 'Accepted'];
+    if (fault !== undefined) args.push('--fault', fault);
+    const result = await command(args);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /fault/);
+    assert.deepEqual(gateTree(ws), before);
+  }
+});
+
+test('fixes prints the first keep per fault with screened text and keeps readers fresh', async t => {
+  const { ws, page, vault, root, add } = setup(t);
+  const lesson = lessonReaderSnapshot(ws, '1', 'lesson', vault);
+  const depth = lessonReaderSnapshot(ws, '1', 'depth', vault);
+  const design = gate.designSnapshot(ws, '1');
+  const context = 'Source list detail. '.repeat(25);
+  add('lesson', 'abcdefgh-round', { reply: `1. ${context}\u001b\u202e\n  Original\n2. Second\nVERDICT: READS` });
+  for (const [finding, reason] of [['lesson-abcdefgh-1', 'Owner\u001b\naccepts'], ['lesson-abcdefgh-2', 'Later reason']]) {
+    gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding, fault: 'source list', reason });
+  }
+  add('depth', 'ijklmnop-round', { reply: 'Lacking:\n- Sources again\nVERDICT: INCOMPLETE' });
+  const result = await command(['fixes', ws, '1']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\n').slice(1), [
+    'Page: drafts/0001-total.html', 'depth-ijklmnop-1: Sources again', 'Kept faults:',
+    `source list: Owner accepts (first kept as lesson-abcdefgh-1: ${context}Original)`, '',
+  ]);
+  assert.deepEqual(lessonReaderSnapshot(ws, '1', 'lesson', vault), lesson);
+  assert.deepEqual(lessonReaderSnapshot(ws, '1', 'depth', vault), depth);
+  assert.deepEqual(gate.designSnapshot(ws, '1'), design);
+});
+
+test('fixes-record closes later findings of a kept fault across reader kinds', async t => {
+  const { ws, page, vault, root, add } = setup(t);
+  add('lesson', 'abcdefgh-round', { reply: '1. Source list\nVERDICT: READS' });
+  gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', fault: 'source list', reason: 'Accepted' });
+  add('lesson', 'ijklmnop-round', { reply: '1. Sources again\n2. Fixed item\n3. Different fault\nVERDICT: READS' });
+  add('design', 'qrstuvwx-round', { notes: ['Sources again'] });
+  add('depth', 'yzabcdef-round', { reply: 'Lacking:\n- Sources again\nVERDICT: INCOMPLETE' });
+  const prepared = await command(['fixes', ws, '1']);
+  const reader = prepared.stdout.split('\n')[0].slice('Reader: '.length);
+  const ids = ['lesson-ijklmnop-1', 'design-qrstuvwx-1', 'depth-yzabcdef-1'];
+  const reply = [...ids.map(id => `${id} | same as kept | source list | "Sources again"`),
+    'lesson-ijklmnop-2 | fixed | "Add the values."', 'lesson-ijklmnop-3 | not fixed | Different substance', 'VERDICT: CHECKED', ''].join('\n');
+  gatePut(ws, 'reply.txt', reply);
+  const result = await command(['fixes-record', ws, '1', '--reader', reader, '--reply', 'reply.txt']);
+  assert.deepEqual(result, { code: 0, stdout: 'recorded fixes: 1 fixed, 3 same as kept, 1 not fixed\n', stderr: '' });
+  const rows = gate.ledgerRows(root).filter(row => row.action === 'same-as-kept');
+  assert.deepEqual(rows.map(row => ({ ...row, sha256: '<hash>', ts: '<time>' })), ids.map(finding => ({
+    event: 'teach-finding', version: 1, action: 'same-as-kept', file: 'lessons/0001-total.html',
+    finding, fault: 'source list', reader, sha256: '<hash>', ts: '<time>',
+  })));
+  for (const row of rows) {
+    assert.match(row.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isFinite(Date.parse(row.ts)));
+  }
+  assert.deepEqual(gate.lessonGateStatus(root, page, vault).lines.slice(-2), ['findings: 1 open', '  lesson-ijklmnop-3: Different fault']);
+});
+
+test('fixes-record refuses unprinted faults and empty quotes without writes', async t => {
+  const { ws, page, root, add } = setup(t);
+  add('lesson', 'abcdefgh-round', { reply: '1. Source list\n2. Sources again\nVERDICT: READS' });
+  const keep = fault => gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', fault, reason: 'Accepted' });
+  keep('source list');
+  const prepared = await command(['fixes', ws, '1']);
+  const reader = prepared.stdout.split('\n')[0].slice('Reader: '.length);
+  keep('later fault');
+  for (const evidence of ['unknown | "Sources"', 'later fault | "Sources"', 'source list | No quote', 'source list | ""', 'source list | "   "']) {
+    gatePut(ws, 'reply.txt', `lesson-abcdefgh-2 | same as kept | ${evidence}\nVERDICT: CHECKED\n`);
+    const before = gateTree(ws);
+    const result = await command(['fixes-record', ws, '1', '--reader', reader, '--reply', 'reply.txt']);
+    assert.notEqual(result.code, 0);
+    assert.deepEqual(gateTree(ws), before);
+  }
+  gatePut(ws, 'reply.txt', 'lesson-abcdefgh-2 | same as kept | source list | "Sources again"\nVERDICT: CHECKED\n');
+  const valid = await command(['fixes-record', ws, '1', '--reader', reader, '--reply', 'reply.txt']);
+  assert.equal(valid.code, 0, valid.stderr);
+});
+
 test('findings retain every reader round and extract only the specified reply items', t => {
   const { ws, page, vault, root, add } = setup(t);
   add('lesson', 'abcdefgh-old', { reply: '1. First\n   continued\n2. Second\nVERDICT: REVISE\n3. Not a finding' });
@@ -42,10 +125,10 @@ test('finding keep closes a known finding with an owner reason and normalized le
   const { ws, page, vault, root, add } = setup(t);
   add('lesson', 'abcdefgh-round', { reply: '1. Explain this\nVERDICT: READS' });
   acceptLessonGates(ws, page, vault);
-  const result = await command(['finding', 'keep', ws, '1', 'lesson-abcdefgh-1', '--reason', 'The owner accepts this wording.']);
+  const result = await command(['finding', 'keep', ws, '1', 'lesson-abcdefgh-1', '--reason', 'The owner accepts this wording.', '--fault', 'source list']);
   assert.equal(result.code, 0, result.stderr);
   const row = gate.ledgerRows(root).at(-1);
-  assert.deepEqual({ ...row, ts: '<time>' }, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', reason: 'The owner accepts this wording.', ts: '<time>' });
+  assert.deepEqual({ ...row, ts: '<time>' }, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', reason: 'The owner accepts this wording.', fault: 'source list', ts: '<time>' });
   assert.ok(Number.isFinite(Date.parse(row.ts)));
   assert.equal(gate.lessonGateStatus(root, page, vault).pass, true);
   assert.equal(gate.lessonGateStatus(root, page, vault).lines.at(-1), 'findings: PASS');
@@ -56,7 +139,7 @@ test('finding keep refuses unknown ids and empty reasons without changing files'
   add('lesson', 'abcdefgh-round', { reply: '1. Explain this\nVERDICT: READS' });
   const before = gateTree(ws);
   for (const [id, reason, message] of [['lesson-unknown1-1', 'Accept', /unknown finding/], ['lesson-abcdefgh-1', '  ', /non-empty reason/]]) {
-    const result = await command(['finding', 'keep', ws, '1', id, '--reason', reason]);
+    const result = await command(['finding', 'keep', ws, '1', id, '--reason', reason, '--fault', 'source list']);
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, message);
     assert.deepEqual(gateTree(ws), before);
@@ -95,7 +178,7 @@ test('fixes captures screened open findings and leaves ordinary readers fresh', 
   assert.deepEqual(lessonReaderSnapshot(ws, '1', 'lesson', vault), beforeLesson);
   assert.deepEqual(lessonReaderSnapshot(ws, '1', 'depth', vault), beforeDepth);
   assert.deepEqual(gate.designSnapshot(ws, '1'), beforeDesign);
-  gate.keepLessonFinding(root, page, 'lesson-abcdefgh-1', 'Owner accepts');
+  gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'keep', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', reason: 'Owner accepts' });
   const before = gateTree(ws);
   assert.deepEqual(await command(['fixes', ws, '1']), { code: 0, stdout: 'no open findings\n', stderr: '' });
   assert.deepEqual(gateTree(ws), before);
@@ -123,7 +206,7 @@ test('fixes-record stores the exact reply and closes only fixed findings', async
   const reply = 'lesson-abcdefgh-1 | fixed | "Add the values."\nlesson-abcdefgh-2 | not fixed | Still missing\nVERDICT: CHECKED\n';
   gatePut(ws, 'reply.txt', reply);
   const result = await command(['fixes-record', ws, '1', '--reader', reader, '--reply', 'reply.txt']);
-  assert.deepEqual(result, { code: 0, stdout: 'recorded fixes: 1 fixed, 1 not fixed\n', stderr: '' });
+  assert.deepEqual(result, { code: 0, stdout: 'recorded fixes: 1 fixed, 0 same as kept, 1 not fixed\n', stderr: '' });
   const row = gate.ledgerRows(root).at(-1);
   assert.deepEqual({ ...row, ts: '<time>' }, { event: 'teach-finding', version: 1, action: 'fixed', file: gate.ledgerKey(root, page), finding: 'lesson-abcdefgh-1', reader, sha256: gate.contentHash(readFileSync(page)), ts: '<time>' });
   assert.ok(Number.isFinite(Date.parse(row.ts)));
