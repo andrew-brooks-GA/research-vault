@@ -106,7 +106,7 @@ test('LESSON-FORMAT.md names every block, the quiz rules and PLAN.md', () => {
   for (const s of [
     'lessons/NNNN-slug.html', 'lessons/NNNN-review-slug.html', 'reference/<slug>.html', 'data-cite', 'data-quiz', 'data-lesson',
     '"record"', 'data-introduces', 'at most three', '`model`', '<dfn>', 'PATH-FORMAT.md', 'at least 3 items', '3 non-empty options by default; 4 are allowed', 'nameable misreading', '`Not this one`', 'item 0', '1.6', 'evidence/NNNN/PLAN.md', '## Revisions', 'data-shape', 'Elements',
-    'You can ask follow-up questions in the terminal.', '../assets/lesson.css', '../assets/quiz.js', 'teach lint',
+    'You can ask Claude follow-up questions in the terminal where this course runs.', '../assets/lesson.css', '../assets/quiz.js', 'teach lint',
   ]) {
     assert.ok(f.includes(s), `format lacks ${s}`);
   }

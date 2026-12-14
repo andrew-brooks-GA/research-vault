@@ -192,7 +192,7 @@ Keeping teaching text open is the owner's rule. Keep required explanations, limi
 - **Cite.** Every claim links its vault entry or primary source. Recommend one primary source to read.
 - **Reuse components.** Read `assets/` before writing; the shared stylesheet is the first asset. It follows the OS light or dark scheme (`<html data-theme="light|dark">` forces one), labels every block, and stacks fact above example and lays quiz beside step from 1100px wide. Lessons link to each other and to reference docs by anchor. A brand (colours, logo, fonts, footer) goes in `brand/` ([BRAND-FORMAT.md](BRAND-FORMAT.md)), never in `assets/lesson.css`.
 - **Wisdom is delegated.** Questions about idiom or real-world practice get an answer and a pointer to a community (a captured source with `authority_basis: community-report`). Respect an opt-out recorded in `NOTES.md`.
-- **Reminder in every lesson** that the learner can ask follow-up questions in the terminal.
+- **Reminder in every lesson** that the learner can ask Claude follow-up questions in the terminal where this course runs.
 
 Short one-topic paragraphs: guidance, not tested. One action per step: guidance, not tested. Outline headings: guidance, not tested. Expected output: guidance, not tested. Progress marks: guidance, not tested. Pasteable commands: guidance, not tested.
 

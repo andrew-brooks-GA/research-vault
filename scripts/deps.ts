@@ -1446,7 +1446,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'the secret refusal names the path and kind or environment name', /secret (?:\$\{nameOf\(path\)\}|lessons\/0002-two\.html):/],
   ['bin/lib/secrets.ts', 'test/secrets.test.mjs', 'the matcher test pins the token kind and the returned index', 'aws-access-key'],
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'block names (with complete, predict, connect and scaffold), ASKING_BLOCKS for reading courses, MAX_INTRODUCES, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, and WARN_CONNECT_LEAD named', /['`]quiz['`], ['`]predict['`], ['`]connect['`], ['`]complete['`](?:,| and) ['`]step['`]/],
-  ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'FOLLOWUP is the fixed sentence in the followup block', 'You can ask follow-up questions in the terminal.'],
+  ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'FOLLOWUP is the fixed sentence in the followup block', 'You can ask Claude follow-up questions in the terminal where this course runs.'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/LESSON-FORMAT.md', 'CONNECT_LEAD is the fixed opening sentence in the connect block', 'Type your answer to Claude Code in the terminal, in a few sentences:'],
   ['bin/lib/lesson-format.ts', 'test/lesson-format.test.mjs', 'the lesson file name test pins the extensionless id and the four-digit number'],
   ['bin/lib/teach-export.ts', 'skills/research-teach/LESSON-FORMAT.md', "EXPORT_TEXT's two replacements for FOLLOWUP and CONNECT_LEAD and MENTION_RE's three phrases are quoted in the connect rules", 'You can ask your instructor follow-up questions.'],

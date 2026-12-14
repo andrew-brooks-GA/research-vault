@@ -187,7 +187,7 @@ export function extractCites(html: string): string[] {
   }));
 }
 
-export const FOLLOWUP: string = 'You can ask follow-up questions in the terminal.';
+export const FOLLOWUP: string = 'You can ask Claude follow-up questions in the terminal where this course runs.';
 
 // Spec 48 D7: the connect block's opening sentence; `teach export` replaces it, and WARN_CONNECT_LEAD flags another.
 export const CONNECT_LEAD: string = 'Type your answer to Claude Code in the terminal, in a few sentences:';

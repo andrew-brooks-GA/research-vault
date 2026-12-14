@@ -721,7 +721,8 @@ test('unitHashes over the shared parseBlocks keeps the hashes ledger rows were k
     'quiz:2': 'dd6315f923221f2ad643a98e193b61e94037229cec8025ea8d4d6baf322aaf4a',
     step: 'ac86fe13d81803cbc782f402f66bffc4dba25a91e1d21505b1c0a61c38dcff30',
     sources: 'a3139580587c951b4271a1b2aa488e43690dfd6917b3439b6e91a11e7a698451',
-    followup: '0d56143cfcdc326c0c4dbc65b9615fc233150b86346e096865780ef9e2dcf81e',
+    // Fixture follow-up line changed on 2026-12-13.
+    followup: '5792a1fa0fcc43dcd2323bf12f7eedb5b780485da4aad4d5239fabbdecff826a',
     // Fixture labels changed on 2026-12-13.
     rest: '20af1f98117ffce003a7a826ed31fc9faa6b58431ba34927e6c48e26a960dad5',
   });
@@ -1624,7 +1625,8 @@ test('a checked project keeps the unit hashes from before the task shape', () =>
     mission: '73acde4a392d6309b74573c73cecb1ddc000a23a444ed00c7573435eacfcbae0',
     step: 'aa5cf1b604e007f45211766001f84627cad6f7605842d93f38d414202e0634ff',
     sources: '53a2292e807e0468f8e7b352c6101cbd3c52a7affc03b9b4a80ccceac2117029',
-    followup: '60713363e743d60699e5abf54b334c91bb2b58ed7ffa2227bfde71eec06f949e',
+    // Fixture follow-up line changed on 2026-12-13.
+    followup: 'd07904d361835a349d52d73d322d56855ca09ff0a012c5b98a59eb786c6e7166',
     rest: 'f1b20cf909b60c0b11841864d8deeadebb8d94bcab8d9eb269fe32f39e0b9216',
     'script:../assets/quiz.js': 'c88961ca29f62717915122a4abd516711ad16cd1ba0cce1eb03b62409a6d38b7',
   });

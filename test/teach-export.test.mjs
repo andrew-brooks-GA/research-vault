@@ -14,7 +14,7 @@ import { recordVerdict } from '../bin/lib/gate.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { readLessonState, serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
-import { MENTION_RE, exportWorkspace } from '../bin/lib/teach-export.ts';
+import { MENTION_RE, exportWorkspace, exportPage } from '../bin/lib/teach-export.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { createHash } from 'node:crypto';
 import { CONNECT_LEAD } from '../bin/lib/lesson.ts';
@@ -33,7 +33,7 @@ const lessonHtml = (id, title, middle) => `<!doctype html>
 <section data-block="prereq"><p>See <a href="../GLOSSARY.md#term">Term</a> and <a href="../reference/note.html">the note</a>.</p></section>
 ${middle}
 <section data-block="sources"><ul><li><a data-cite="2026-01-01-fx-doc" href="https://example.org/fx">fx doc</a> (recommended read)</li><li><a data-cite="2026-01-01-fx-snippet">snippet</a></li></ul></section>
-<section data-block="followup"><p>You hold it now. You can ask follow-up questions in the terminal.</p></section>
+<section data-block="followup"><p>You hold it now. You can ask Claude follow-up questions in the terminal where this course runs.</p></section>
 <script type="module" src="../assets/quiz.js"></script>
 </body></html>
 `;
@@ -606,7 +606,7 @@ test('a phrase wrapped across a source line or joined by &nbsp; is refused; a wr
   }
   const { ws } = exportRepo({ edit: (w) => {
     const f = join(w, 'lessons', '0001-one.html');
-    writeFileSync(f, readFileSync(f, 'utf8').replace('follow-up questions in the terminal.', 'follow-up questions in the\n  terminal.').replace('in the terminal, in a few', 'in the\nterminal, in a  few'));
+    writeFileSync(f, readFileSync(f, 'utf8').replace('follow-up questions in the terminal where this course runs.', 'follow-up questions in the\n  terminal where this course runs.').replace('in the terminal, in a few', 'in the\nterminal, in a  few'));
   } });
   const out = outDir();
   assert.equal(cli(ws, '--out', out).status, 0);
@@ -657,7 +657,7 @@ test('GLOSSARY.md symlinked inside the workspace returns 404 and is omitted from
 test('vault titles in a lesson\'s sources block are not checked, and sources.html keeps a title as written', () => {
   const { ws } = exportRepo({ edit: (w, vault) => {
     put(vault, 'source', '2026-04-04-cc-hooks', { source_type: 'article', source_url: 'https://example.org/hooks', title: 'Claude Code hooks reference' });
-    put(vault, 'source', '2026-04-05-followup', { source_type: 'article', source_url: 'file:///etc/passwd', title: 'You can ask follow-up questions in the terminal.' });
+    put(vault, 'source', '2026-04-05-followup', { source_type: 'article', source_url: 'file:///etc/passwd', title: 'You can ask Claude follow-up questions in the terminal where this course runs.' });
     const f = join(w, 'lessons', '0001-one.html');
     writeFileSync(f, readFileSync(f, 'utf8').replace('<li><a data-cite="2026-01-01-fx-snippet">snippet</a></li>',
       '<li><a data-cite="2026-01-01-fx-snippet">snippet</a></li><li><a data-cite="2026-04-04-cc-hooks">h</a></li><li><a data-cite="2026-04-05-followup">f</a></li>'));
@@ -667,7 +667,7 @@ test('vault titles in a lesson\'s sources block are not checked, and sources.htm
   assert.equal(r.status, 0, r.stdout);
   const src = read(out, 'sources.html');
   assert.ok(src.includes('<li id="2026-04-04-cc-hooks"><a href="https://example.org/hooks">Claude Code hooks reference</a>'));
-  assert.ok(src.includes('<li id="2026-04-05-followup">You can ask follow-up questions in the terminal. <small>2026-04-05</small></li>'), 'unreplaced, a file: URL not linked');
+  assert.ok(src.includes('<li id="2026-04-05-followup">You can ask Claude follow-up questions in the terminal where this course runs. <small>2026-04-05</small></li>'), 'unreplaced, a file: URL not linked');
   assert.ok(lines(r, 'source 2026-04-05').join().endsWith('file:///etc/passwd'));
 });
 
@@ -1589,4 +1589,14 @@ test('skip-ungated cannot hide a format 2 lesson with an invalid filename', asyn
   assert.equal(result.code, 1);
   assert.ok(result.lines.some(line => line.includes('format: invalid lesson identity')));
   assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('export replaces the Claude followup sentence including wrapped whitespace', () => {
+  const sentence = 'You can ask Claude follow-up questions in the terminal where this course runs.';
+  for (const text of [sentence, sentence.replace('Claude follow-up', 'Claude\n  follow-up').replace('terminal where', 'terminal\nwhere')]) {
+    const html = '<section data-block="followup"><p>' + text + '</p></section>';
+    const result = exportPage(html, 'reference/note.html', { key: 'course', index: { lessons: [] } });
+    assert.equal(result, '<section data-block="followup"><p>You can ask your instructor follow-up questions.</p></section>');
+    assert.doesNotMatch(result, MENTION_RE);
+  }
 });

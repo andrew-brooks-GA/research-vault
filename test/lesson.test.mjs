@@ -331,6 +331,21 @@ test('a bad lesson reports each expected code exactly once', () => {
   assert.ok(f.every((x) => x.file === 'lessons/0002-bad.html' && x.warning === (x.code === 'WARN_EXAMPLE_NO_OUTPUT')));
 });
 
+test('followup requires Claude and the course terminal on published lessons', (t) => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rel = 'lessons/0001-good.html';
+  const file = join(dir, rel);
+  const sentence = 'You can ask Claude follow-up questions in the terminal where this course runs.';
+  const html = readFileSync(file, 'utf8').replace(/You can ask[^<]+terminal(?: where this course runs)?\./, sentence);
+  writeFileSync(file, html);
+  assert.deepEqual(lintFile(dir, rel), []);
+  const old = html.replace(sentence, sentence.replace('Claude ', '').replace(' where this course runs', ''));
+  writeFileSync(file, old);
+  assert.deepEqual(codes(lintFile(dir, rel)), ['LESSON_FOLLOWUP_MISSING']);
+  assert.equal(readFileSync(file, 'utf8'), old, 'lint leaves the published page unchanged');
+});
+
 test('lesson-specific codes fire on their own fixture and not on the good lesson', () => {
   const dir = copyFixture();
   const good = readFileSync(join(dir, 'lessons', '0001-good.html'), 'utf8');
@@ -342,7 +357,7 @@ test('lesson-specific codes fire on their own fixture and not on the good lesson
   };
   // Positive control: the unedited copy is clean.
   assert.deepEqual(variant('unchanged', (h) => h), []);
-  assert.deepEqual(codes(variant('no fixed sentence', (h) => h.replace('You can ask follow-up questions in the terminal.', 'Ask me anything.'))), ['LESSON_FOLLOWUP_MISSING']);
+  assert.deepEqual(codes(variant('no fixed sentence', (h) => h.replace('You can ask Claude follow-up questions in the terminal where this course runs.', 'Ask me anything.'))), ['LESSON_FOLLOWUP_MISSING']);
   const noFollowup = variant('no followup block', (h) => h.replace(/<section data-block="followup" aria-label="follow up">[\s\S]*?<\/section>/, ''));
   assert.deepEqual(codes(noFollowup), ['LESSON_SHAPE_BLOCK_MISSING']);
   assert.equal(noFollowup[0].message, 'missing block: followup');
@@ -1413,10 +1428,10 @@ function editLesson(t, rel) {
 
 function assertExtraQuiz(t, rel, insert, message) {
   const { html, save, lint } = editLesson(t, rel);
-  const original = html.replace('You can ask follow-up questions in the terminal.', 'Ask a question.');
+  const original = html.replace('You can ask Claude follow-up questions in the terminal where this course runs.', 'Ask a question.');
   save(original);
   const before = lint();
-  assert.deepEqual(before, [{ code: 'LESSON_FOLLOWUP_MISSING', file: rel, message: 'followup block lacks: You can ask follow-up questions in the terminal.', warning: false }]);
+  assert.deepEqual(before, [{ code: 'LESSON_FOLLOWUP_MISSING', file: rel, message: 'followup block lacks: You can ask Claude follow-up questions in the terminal where this course runs.', warning: false }]);
   save(insert(original));
   const after = lint();
   assert.deepEqual(after.filter((f) => f.code === 'LESSON_QUIZ_SCRIPT_EXTRA'),
@@ -1548,9 +1563,9 @@ test('complete commands match brackets outside the withheld part literally', (t)
 });
 
 test('export rewrites the fixed followup sentence with whitespace runs and literal punctuation', () => {
-  const html = '<p>You can ask follow-up questions in the\n terminal.</p><p>You can ask follow-up questions in the terminal!</p>';
+  const html = '<p>You can ask Claude follow-up questions in the\n terminal where this course runs.</p><p>You can ask Claude follow-up questions in the terminal where this course runs!</p>';
   assert.equal(exportPage(html, 'index.html', { key: 'test', index: { lessons: [] }, year: 2026 }),
-    '<p>You can ask your instructor follow-up questions.</p><p>You can ask follow-up questions in the terminal!</p>');
+    '<p>You can ask your instructor follow-up questions.</p><p>You can ask Claude follow-up questions in the terminal where this course runs!</p>');
 });
 
 test('taughtTools ignores data-teaches inside a title and reads a real data-teaches', (t) => {
@@ -2261,7 +2276,7 @@ function segmentPage() {
     block('quiz', [question('q-recall', 'retrieval')]) + '</section>' +
     '<section data-segment data-retrieval="lesson" id="s-final"><h2>Recall</h2>' +
     block('quiz', [question('q-final-one', 'final'), question('q-final-two', 'final')]) + '</section>' +
-    '<div data-block="sources"></div><div data-block="followup">You can ask follow-up questions in the terminal.</div><script type="module" src="../assets/teach-2/quiz.js"></script></body>';
+    '<div data-block="sources"></div><div data-block="followup">You can ask Claude follow-up questions in the terminal where this course runs.</div><script type="module" src="../assets/teach-2/quiz.js"></script></body>';
 }
 
 function segmentSnapshot(dir) {

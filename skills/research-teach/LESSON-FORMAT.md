@@ -153,7 +153,7 @@ In format 1, each block is an element with a unique `data-block="<name>"`, norma
 | `debrief` | what you saw | task | Explain what the learner saw in the task, with citations. Keep the block short: only what the current task or explanation does not need may go on a later path line when the block has no room for it. |
 | `connect` | say it back | optional in a concept lesson | The terminal prompt, opening with exactly `Type your answer to Claude Code in the terminal, in a few sentences:`: say how the new term relates to two terms you already hold; the prompt names the terms and nothing of how they relate, and a closed `<details data-answer>` after it, inside the block, holds a model answer with a citation |
 | `sources` | sources | lesson, review, reference | The vault ids cited, with one marked `(recommended read)`; source anchors carry `href` (Citation anchors) |
-| `followup` | follow up | lesson, review | Exactly the sentence `You can ask follow-up questions in the terminal.`, after one sentence stating the win practised |
+| `followup` | follow up | lesson, review | Exactly the sentence `You can ask Claude follow-up questions in the terminal where this course runs.`, after one sentence stating the win practised |
 | `note` | reference | reference | The rendered vault note body, with `data-cite` on the block element |
 
 A format 1 lesson with no `data-shape` needs `mission`, `model`, `fact`, `example`, `quiz`, `step`, `sources` and `followup`. A missing required block is `LESSON_SHAPE_BLOCK_MISSING`; a repeated name is `LESSON_BLOCK_REPEATED`. In a published format 1 reading course (`SKILL.md` section 2, item 3), `quiz`, `predict`, `connect`, `complete`, `step` and `task` are optional, and the legacy format permits leaving them out, whatever the tables and rules of this file ask for those blocks, and has no activity sentence in its `mission` block.
@@ -582,7 +582,7 @@ A published format 1 compatibility example. It receives the old-format warning. 
 </section>
 
 <section data-block="followup" aria-label="follow up">
-<p>You can ask follow-up questions in the terminal.</p>
+<p>You can ask Claude follow-up questions in the terminal where this course runs.</p>
 </section>
 
 <script type="module" src="../assets/quiz.js"></script>

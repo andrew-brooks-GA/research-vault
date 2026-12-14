@@ -9,7 +9,7 @@ import { testEnv } from './helpers.mjs';
 
 // Existing export tests exercise other policies. Seed current fit rows through the production
 // gate with synthetic readers, in a private store that is discarded after the record is made.
-export function acceptFixtureFit(root, page, quote = 'You can ask follow-up questions in the terminal.') {
+export function acceptFixtureFit(root, page, quote = 'You can ask Claude follow-up questions in the terminal where this course runs.') {
   const subject = fitSubject(page);
   if (!subject) return;
   const state = mkdtempSync(join(tmpdir(), 'rv-fixture-fit-'));
