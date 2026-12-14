@@ -1,3 +1,4 @@
+import { lessonChecks, lessonReply } from './teach-gate-fixture.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -243,17 +244,22 @@ const failedReaderReplies = [
   ["depth", "| id | kind | mark | state | quoted phrase or \"nothing on the page\" |\n|---|---|---|---|---|\n| I1 | fact | here | Hidden | \"Line 1 is a declaration, a line that states a name.\" / \"Line 3 is an import\" / \"Lines 5 to 7 declare `main`.\" / \"Line 6 is the one call that prints.\" These are only inside the first worked example (`data-block=\"example\"`). The visible \"Skip the worked example\" link (`href=\"#st-start\"`) jumps past it. Outside the example, only the closed hint says \"Give your file the same four parts as the file of the example\". |\n| I2 | fact | here | Open | Recall: \"Where does an Odin program start to run?\" … \"The program starts at main, with the code between its braces.\" Debrief: \"printed by your own program, from its `main`\" |\n| I3 | step | here | Open | \"You name a folder. The compiler takes the files in that folder that have a name with `.odin` at the end.\"; \"Odin's Overview writes the command as `odin run .`, with a dot for the folder.\" |\n| I4 | fact | here | Open | \"`odin run` compiles the folder and then runs the executable\" |\n| I5 | fact | here | Open | \"`odin build` compiles and stops. Use it when you do not want to run the executable after compilation\" |\n| I6 | fact | here | Open | \"By default the compiler works on a folder, not on one file.\" … \"The compiler turns them together into one executable.\" |\n| I7 | edge | here | Open | \"Name the file in place of the folder and add `-file` after it, as in the Overview's `odin run hellope.odin -file`.\" |\n| I8 | fact | line 2 | safe later | The page says only \"It gives a name to the group of files that this file is a part of … The next lesson explains line 1.\" The task uses one file and copies line 1 as is. |\n| I9 | caveat | line 2 | safe later | \"In this lesson the folder holds one file.\"; hint: \"Keep one `.odin` file in the folder.\" `./reset 1` empties the folder. The task never puts two files in one folder. |\n| I10 | fact | line 2 | safe later | \"`core:fmt` … are explained in later lessons. For now, copy them as they are.\" |\n| I11 | edge | line 2 | safe later | The task copies `import \"core:fmt\"` unchanged and writes no import without a prefix. |\n| I12 | fact | line 2 | safe later | \"Here that code gets the name `fmt`.\" The task only reuses `fmt.` as in the example. |\n| I13 | caveat | line 2 | safe later | The task declares no package of its own other than the copied `package main`, so it does not depend on this rule. |\n| I14 | edge | line 2 | safe later | The task uses the default name `fmt`. |\n| I15 | fact | line 18 | safe later | \"A later lesson shows how to get Odin onto your own machine.\" The lab holds the compiler. |\n| I16 | caveat | line 18 | safe later | No package manager is used. The lab holds \"Odin's official December 2026 release\". |\n| I17 | fact | line 18 | safe later | The compiler runs in the lab, not on the learner's machine. |\n| I18 | step | line 18 | safe later | The learner downloads nothing. \"Each start downloads the compiler.\" |\n| I19 | step | line 18 | safe later | The learner installs nothing. The lab provides the compiler. |\n| I20 | step | line 18 | safe later | \"Where Odin's documentation writes `odin`, you type `./odin`.\" No path setup is needed. |\n| I21 | caveat | line 18 | safe later | The compiler's folder layout is inside the lab. No task action depends on it. |\n| I22 | fact | line 18 | safe later | \"Odin's official December 2026 release\" is named only as what the lab holds. Nothing needs the naming rule. |\n| I23 | fact | line 18 | safe later | No archive is chosen or downloaded by the learner. |\n| I24 | fact | line 18 | safe later | Help sources are not needed for the task. The check gives a diagnosis and a hint. |\n| I25 | fact | line 2 | safe later | \"The compiler turns them together into one executable.\" The task does not need the word for the unit. |\n| I26 | edge | line 2 | safe later | \"The compiler can also take one file as the full program.\" The task does not use `-file`. |\n| I27 | caveat | here | Open | \"They do not say where the executable is written, what its name is, or what the compiler prints on an error.\" |\n\nLacking: none\n\nNot asked:\n- I7 (edge): no quiz or predict item asks about `-file`.\n- I27 (caveat): no quiz or predict item asks what the Overview's Hellope and Packages sections leave out.\n\nVERDICT: INCOMPLETE. I1 is Hidden. The names of the four parts are stated only inside the first worked example, and the visible \"Skip the worked example\" link jumps past it to `#st-start`. Outside that example, only the closed hint \"Hint: the compiler accepts it\" names \"the same four parts\", and the task needs them before the learner writes the file. To fix: state the four parts (a package declaration, an import, a declaration named `main`, and one call that prints) where every learner meets them before the task, for example in the model block or in the task text before the steps. Then I1 is Open and its `here` mark stands.\n", ["I7 (edge): no quiz or predict item asks about `-file`.", "I27 (caveat): no quiz or predict item asks what the Overview's Hellope and Packages sections leave out."]]
 ];
 
-for (const [kind, reply, expected] of failedReaderReplies) test(`${kind}-record saves the real failed reply and preserves its findings`, async t => {
-  const { ws, root } = setup(t);
+for (const [kind, reply, expected] of failedReaderReplies) test(`${kind} real failed reply preserves its stored findings`, async t => {
+  const { ws, root, add } = setup(t);
   const prepared = gate.lessonReaderPrompt(ws, '1', kind, join(ws, 'vault'));
   gatePut(ws, 'reply.txt', reply);
-  const result = await command([`${kind}-record`, ws, '1', '--reader', prepared.reader, '--reply', 'reply.txt']);
-  assert.deepEqual(result, { code: 1, stdout: `recorded ${kind} FAIL for lessons/0001-total.html\n`, stderr: '' });
-  const row = gate.ledgerRows(root).at(-1);
-  assert.equal(row.verdict, 'FAIL');
-  assert.equal(row.evidence.reply, reply);
-  const stored = gateTree(ws).find(([name]) => name.endsWith(prepared.reader + '.reply.json'));
-  assert.equal(JSON.parse(Buffer.from(stored[1], 'base64')).reply, reply);
+  if (kind === 'lesson') {
+    add(kind, prepared.reader, { reply });
+    assert.equal(gate.ledgerRows(root).at(-1).evidence.reply, reply);
+  } else {
+    const result = await command([`${kind}-record`, ws, '1', '--reader', prepared.reader, '--reply', 'reply.txt']);
+    assert.deepEqual(result, { code: 1, stdout: `recorded ${kind} FAIL for lessons/0001-total.html\n`, stderr: '' });
+    const row = gate.ledgerRows(root).at(-1);
+    assert.equal(row.verdict, 'FAIL');
+    assert.equal(row.evidence.reply, reply);
+    const stored = gateTree(ws).find(([name]) => name.endsWith(prepared.reader + '.reply.json'));
+    assert.equal(JSON.parse(Buffer.from(stored[1], 'base64')).reply, reply);
+  }
   const status = await command(['gates', ws, '1']);
   assert.deepEqual(status.stdout.trimEnd().split('\n').filter(line => line.startsWith('  ')),
     expected.map((text, index) => `  ${kind}-${prepared.reader.slice(0, 8)}-${index + 1}: ${text}`));
@@ -264,14 +270,16 @@ for (const kind of ['lesson', 'depth']) test(`${kind} recorder accepts failure s
   for (const suffix of ['', '\n', '. Fix this.\n', ': Fix this.\n', '1\n', '_details\n', ' Fix this.\n']) {
     const { ws, root, page, vault } = setup(t);
     const prepared = gate.lessonReaderPrompt(ws, '1', kind, vault);
-    const before = kind === 'lesson' ? '1. Keep this\n   continuation\n2. Keep that\n' : 'Lacking:\n- Keep this\n   continuation\nNot asked:\n- Keep that\n';
+    const checks = lessonChecks();
+    checks[2] = { id: 'L03', result: 'FAIL', findings: [{ location: 'model', quote: 'this', problem: 'Keep this continuation' }, { location: 'task', quote: 'that', problem: 'Keep that' }] };
+    const before = kind === 'lesson' ? lessonReply(checks).split('VERDICT:')[0] : 'Lacking:\n- Keep this\n   continuation\nNot asked:\n- Keep that\n';
     const after = '\n3. Ignore this\nLacking:\n- Ignore this too\nNot asked:\n- Ignore that\n';
     const reply = before + `VERDICT: ${fail}` + suffix + after;
     assert.equal(gate.recordLessonReader(root, ws, '1', kind, prepared.reader, reply, vault).verdict, 'FAIL');
     assert.deepEqual(gate.lessonGateStatus(root, page, vault).lines.slice(-3), [
       'findings: 2 open',
-      `  ${kind}-${prepared.reader.slice(0, 8)}-1: Keep this continuation`,
-      `  ${kind}-${prepared.reader.slice(0, 8)}-2: Keep that`,
+      `  ${kind}-${prepared.reader.slice(0, 8)}-1: ${kind === 'lesson' ? 'L03 Terms, model: "this" — Keep this continuation' : 'Keep this continuation'}`,
+      `  ${kind}-${prepared.reader.slice(0, 8)}-2: ${kind === 'lesson' ? 'L03 Terms, task: "that" — Keep that' : 'Keep that'}`,
     ]);
   }
 });
@@ -307,7 +315,28 @@ for (const kind of ['lesson', 'depth']) test(`${kind} recorder still accepts onl
   for (const whitespace of ['', ' \t\n']) {
     const { ws, root, vault } = setup(t);
     const prepared = gate.lessonReaderPrompt(ws, '1', kind, vault);
-    const reply = `Covered.\nVERDICT: ${kind === 'lesson' ? 'READS' : 'COMPLETE'}${whitespace}`;
+    const reply = (kind === 'lesson' ? lessonReply() : 'Covered.\nVERDICT: COMPLETE') + whitespace;
     assert.equal(gate.recordLessonReader(root, ws, '1', kind, prepared.reader, reply, vault).verdict, 'PASS');
   }
+});
+
+test('fixes lists JSON failures and cannot-judge reasons in check order beside legacy numbered findings', async t => {
+  const { ws, add } = setup(t);
+  const checks = lessonChecks();
+  checks[2] = { id: 'L03', result: 'FAIL', findings: [
+    { location: 's-model, t-folder', quote: 'the course folder', problem: 'used before the page says what it is' },
+    { location: 'example', quote: 'cat file | sort', problem: 'command not explained' },
+  ] };
+  checks[5] = { id: 'L06', result: 'CANNOT JUDGE', reason: 'quiz unreadable' };
+  add('lesson', 'abcdefgh-json', { reply: lessonReply(checks.reverse()) });
+  add('lesson', 'ijklmnop-legacy', { reply: '1. Older finding\nVERDICT: REVISE' });
+  const result = await command(['fixes', ws, '1']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\n').slice(1), [
+    'Page: drafts/0001-total.html',
+    'lesson-abcdefgh-1: L03 Terms, s-model, t-folder: "the course folder" — used before the page says what it is',
+    'lesson-abcdefgh-2: L03 Terms, example: "cat file | sort" — command not explained',
+    'lesson-abcdefgh-3: L06 Quiz: CANNOT JUDGE — quiz unreadable',
+    'lesson-ijklmnop-1: Older finding', '',
+  ]);
 });

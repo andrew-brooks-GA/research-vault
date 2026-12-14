@@ -839,6 +839,43 @@ export function lessonReaderPrompt(workspace: string, selector: string, kind: Le
   return { reader, prompt: snapshot.prompt };
 }
 
+const LESSON_CHECKS: Readonly<Record<string, string>> = {
+  L01: 'Lead', L02: 'Thread', L03: 'Terms', L04: 'Why', L05: 'Example', L06: 'Quiz',
+  L07: 'Step or task', L08: 'Register', L09: 'Contradictions', L10: 'Before the first step', L11: 'Meaning for the learner',
+};
+type ReaderFinding = { location: string; quote: string; problem: string };
+type ReaderCheck = { id: string; result: string; findings: ReaderFinding[]; reason: string };
+
+function lessonReply(reply: string): ReaderCheck[] {
+  const block = /^\s*```json\r?\n([\s\S]*?)\r?\n```[ \t]*\r?\n(?:[ \t]*\r?\n)*(?=VERDICT:)/.exec(reply);
+  if (!block) throw new Error('reader reply: expected one fenced JSON block before the verdict');
+  let doc: unknown;
+  try { doc = JSON.parse(block[1] ?? ''); }
+  catch { throw new Error('reader reply: malformed JSON'); }
+  const invalid = () => new Error('reader reply: expected eleven known checks with valid result, location, quote, problem and reason');
+  if (!isRecord(doc) || doc.version !== 1 || !Array.isArray(doc.checks) || doc.checks.length !== Object.keys(LESSON_CHECKS).length) throw invalid();
+  const seen = new Set<string>();
+  const checks: ReaderCheck[] = [];
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+  for (const entry of doc.checks) {
+    if (!isRecord(entry) || !text(entry.id) || !Object.hasOwn(LESSON_CHECKS, entry.id) || seen.has(entry.id) ||
+        !text(entry.result) || !['PASS', 'FAIL', 'CANNOT JUDGE'].includes(entry.result)) throw invalid();
+    seen.add(entry.id);
+    const findings: ReaderFinding[] = [];
+    if (entry.result === 'FAIL') {
+      if (!Array.isArray(entry.findings) || !entry.findings.length) throw invalid();
+      for (const finding of entry.findings) {
+        if (!isRecord(finding) || !text(finding.location) || !text(finding.quote) || !text(finding.problem)) throw invalid();
+        findings.push({ location: finding.location, quote: finding.quote, problem: finding.problem });
+      }
+    }
+    if (entry.result === 'PASS' && 'findings' in entry && (!Array.isArray(entry.findings) || entry.findings.length)) throw invalid();
+    if (entry.result === 'CANNOT JUDGE' && !text(entry.reason)) throw invalid();
+    checks.push({ id: entry.id, result: entry.result, findings, reason: text(entry.reason) ? entry.reason : '' });
+  }
+  return checks.sort((left, right) => left.id.localeCompare(right.id));
+}
+
 export function recordLessonReader(root: string, workspace: string, selector: string, kind: LessonReaderKind, reader: string, reply: string, vault: string, now = new Date()) {
   const capture = readReaderPrompt(workspace, kind, reader);
   const snapshot = lessonReaderSnapshot(workspace, selector, kind, vault);
@@ -848,6 +885,7 @@ export function recordLessonReader(root: string, workspace: string, selector: st
   const allowed = kind === 'lesson' ? ['READS', 'REVISE'] : ['COMPLETE', 'INCOMPLETE'];
   const passed = verdict === 'READS' || verdict === 'COMPLETE';
   if (matches.length !== 1 || !verdict || !allowed.includes(verdict) || (passed && !/^VERDICT: (READS|COMPLETE)\s*$/.test(reply.slice(matches[0]?.index)))) throw new Error('reader reply: missing or malformed final verdict');
+  if (kind === 'lesson' && lessonReply(reply).every(check => check.result === 'PASS') !== passed) throw new Error('reader reply: verdict disagrees with checks');
   if (verdict === 'COMPLETE') for (const id of snapshot.deferred) {
     const matching = reply.split(/\r?\n/).map(line => line.replace(/^\s*\||\|\s*$/g, '').split('|').map(field => field.trim())).filter(fields => fields[0] === id);
     const stateIndex = 3;
@@ -880,6 +918,13 @@ function readerFindings(row: LedgerRow): string[] {
     ...notes.filter((note): note is string => typeof note === 'string' && note.trim().length > 0)];
   }
   if (!['lesson', 'depth'].includes(String(row.gate)) || typeof row.evidence.reply !== 'string') return [];
+  if (row.gate === 'lesson' && /^\s*```json\s*$/m.test(row.evidence.reply)) {
+    return lessonReply(row.evidence.reply).flatMap(check => {
+      const label = `${check.id} ${LESSON_CHECKS[check.id]}`;
+      if (check.result === 'CANNOT JUDGE') return [`${label}: CANNOT JUDGE — ${check.reason}`];
+      return check.findings.map(finding => `${label}, ${finding.location}: "${finding.quote}" — ${finding.problem}`);
+    });
+  }
   const findings: string[] = [];
   let active = row.gate === 'lesson';
   let current: string[] | undefined;

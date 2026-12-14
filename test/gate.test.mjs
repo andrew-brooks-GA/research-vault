@@ -1,3 +1,4 @@
+import { lessonChecks, lessonReply } from './teach-gate-fixture.mjs';
 import { inTestWorker } from './helpers.mjs';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
@@ -2514,7 +2515,7 @@ for (const kind of ['lesson', 'depth']) test(`${kind} receipt captures its verdi
   const ws = gateFixture(t), vault = join(ws, 'vault');
   assert.equal(typeof gates.lessonReaderPrompt, 'function');
   const prepared = gates.lessonReaderPrompt(ws, '1', kind, vault);
-  const reply = kind === 'lesson' ? 'The text is clear.\nVERDICT: READS' : 'The inventory is covered.\nVERDICT: COMPLETE';
+  const reply = kind === 'lesson' ? lessonReply() : 'The inventory is covered.\nVERDICT: COMPLETE';
   assert.equal(gates.recordLessonReader(ws, ws, '1', kind, prepared.reader, reply, vault).verdict, 'PASS');
   gatePut(ws, '.teach-state/answers.json', '{"answer":2}');
   gatePut(ws, 'attempts/unrelated.md', 'unrelated attempt');
@@ -2536,7 +2537,7 @@ for (const kind of ['lesson', 'depth']) for (const cause of ['malformed', 'repai
     gatePut(ws, 'PATH.md', readFileSync(join(ws, 'PATH.md'), 'utf8') + '2. Other | procedures: none | lesson: 0002-other\n');
   }
   const before = gateTree(ws), noProcesses = forbidProcesses(t);
-  const reply = cause === 'malformed' ? 'Looks fine' : `Covered.\nVERDICT: ${kind === 'lesson' ? 'READS' : 'COMPLETE'}`;
+  const reply = cause === 'malformed' ? 'Looks fine' : kind === 'lesson' ? lessonReply() : 'Covered.\nVERDICT: COMPLETE';
   assert.throws(() => gates.recordLessonReader(ws, ws, selector, kind, prepared.reader, reply, vault), cause === 'malformed' ? /verdict/ : /snapshot/);
   assert.deepEqual(gateTree(ws), before); noProcesses();
 });
@@ -2739,4 +2740,61 @@ for (const kind of ['lint', 'depth']) test(`${kind} receipt becomes stale when c
   assert.equal(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === kind).status, 'PASS');
   gatePut(ws, 'RESEARCH.md', 'Synthesis: summary\n## Inventory\n- I1 | 2026-01-01-total | fact | Add all the values. | line 1\n');
   assert.notEqual(gates.lessonGateStatus(ws, page, vault).gates.find(row => row.gate === kind).status, 'PASS');
+});
+
+for (const result of ['PASS', 'FAIL', 'CANNOT JUDGE']) test(`lesson recorder records JSON ${result} checks with the agreeing verdict`, async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gateTree } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  const checks = lessonChecks();
+  checks[2] = result === 'FAIL' ? { id: 'L03', result, findings: [{ location: 's-model, t-folder', quote: 'cat file | sort', problem: 'Used before definition' }] }
+    : result === 'CANNOT JUDGE' ? { id: 'L03', result, reason: 'Text unreadable' } : { id: 'L03', result };
+  const reply = lessonReply(checks);
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'lesson', vault);
+  const expected = result === 'PASS' ? 'PASS' : 'FAIL';
+  assert.equal(gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, reply, vault).verdict, expected);
+  const row = gates.ledgerRows(ws).at(-1);
+  assert.equal(row.verdict, expected);
+  assert.equal(row.evidence.reply, reply);
+  const stored = gateTree(ws).find(([name]) => name.endsWith(prepared.reader + '.reply.json'));
+  assert.equal(JSON.parse(Buffer.from(stored[1], 'base64')).reply, reply);
+});
+
+for (const [fault, change] of [
+  ['missing location', checks => { delete checks[2].findings[0].location; }],
+  ['unknown ID', checks => { checks[2].id = 'L12'; }],
+  ['missing quote', checks => { delete checks[2].findings[0].quote; }],
+  ['duplicate ID', checks => { checks[2].id = 'L01'; }],
+  ['missing check', checks => { checks.pop(); }],
+  ['empty findings', checks => { checks[2].findings = []; }],
+  ['invalid result', checks => { checks[2].result = 'MET'; }],
+  ['missing reason', checks => { checks[2] = { id: 'L03', result: 'CANNOT JUDGE' }; }],
+  ['PASS with findings', checks => { checks[2].result = 'PASS'; }],
+  ['disagreeing READS', () => {}],
+  ['disagreeing REVISE', checks => { checks[2] = { id: 'L03', result: 'PASS' }; }],
+]) test(`lesson recorder refuses ${fault} without changing ledger bytes or captures`, async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gateTree } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  gates.appendLedgerRow(ws, { event: 'fixture' });
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'lesson', vault);
+  const checks = lessonChecks();
+  checks[2] = { id: 'L03', result: 'FAIL', findings: [{ location: 'model', quote: 'folder', problem: 'Undefined' }] };
+  change(checks);
+  const reply = lessonReply(checks, fault === 'disagreeing READS' ? 'READS' : 'REVISE');
+  const ledger = join(ws, gates.LEDGER_FILENAME), before = readFileSync(ledger), tree = gateTree(ws);
+  assert.throws(() => gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, reply, vault), /^Error: reader reply:/);
+  assert.deepEqual(readFileSync(ledger), before);
+  assert.deepEqual(gateTree(ws), tree);
+});
+
+test('lesson recorder accepts blank lines between the JSON block and the verdict line', async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'lesson', vault);
+  const reply = lessonReply().replace('\n```\nVERDICT:', '\n```\n\n\nVERDICT:');
+  assert.match(reply, /```\n\n\nVERDICT: READS$/);
+  assert.equal(gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, reply, vault).verdict, 'PASS');
+  assert.equal(gates.ledgerRows(ws).at(-1).evidence.reply, reply);
 });

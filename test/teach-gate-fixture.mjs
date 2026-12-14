@@ -49,3 +49,11 @@ export function acceptLessonGates(ws, page, vault) {
   acceptFixtureFit(root, page, 'Add the values.');
   gate.recordVerdict(root, page, 'PASS');
 }
+
+export function lessonChecks() {
+  return ['L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11']
+    .map(id => ({ id, result: 'PASS', findings: [] }));
+}
+export function lessonReply(checks = lessonChecks(), verdict = checks.every(check => check.result === 'PASS') ? 'READS' : 'REVISE') {
+  return '```json\n' + JSON.stringify({ version: 1, checks }) + '\n```\nVERDICT: ' + verdict;
+}

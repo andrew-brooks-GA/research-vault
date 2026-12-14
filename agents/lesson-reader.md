@@ -15,21 +15,42 @@ Read the page as the person it is for, learning this topic for the first time, w
 
 Report where the page stops talking to that person. Check, in this order:
 
-1. **Lead.** After the mission block, can the reader say in one sentence what this page will teach? Quote the sentence that says it, or name its absence.
-2. **Thread.** Do the model, fact and example blocks tell one story a reader can follow from the first paragraph to the last, or are they a list of true sentences, or the same run told twice? Name the paragraph where the thread breaks or the retelling starts and what question the reader is left with.
-3. **Terms.** List every term, acronym, object name or tool the page uses before it says what it is. A term counts as defined only if the page defines it in the sentence that first uses it, or an earlier paragraph did. Names in code formatting count as terms.
-4. **Why.** Does the reader learn why each object or behaviour exists, or only that it exists? Name the paragraphs that state a fact with no reason or consequence. Name the paragraph where a reader who knows only what the page says they know would need a concrete example to follow, and none is given.
-5. **Example.** Does the example block show the reader how to look at the output, or only dump it? Name any block of output with no sentence telling the reader what to notice. Name any command the page runs without a sentence before it saying why it is run now.
-6. **Quiz.** For each item, can a reader who understood the model and fact blocks answer it from the page alone? Name items that need knowledge the page never gave, items whose options use names the page never showed, and items that test recall of a label rather than the idea. An item meant to test applying uses an object the page did not show: name such an item when its object is one the page showed, and do not count the new object as a name the page never showed when the idea that answers the item is on the page.
-7. **Step or task.** Can the reader do the step or task with the tools the page assumes, and will they know what success looks like? Name any command the page runs without a sentence before it saying why it is run now.
-8. **Register.** Sentences that read as lab notes, evidence logs or a reviewer's hedges rather than teaching ("in the lab", "the experiment quotes", "trimmed to the lines this lesson rests on", oddly precise corrections), and the words "note that", "of course" and "obviously". Quote them. A limit, an exception or a condition stated as a fact about the subject is not a hedge.
-9. **Contradictions.** Two sentences of the page that cannot both be true for the learner. Quote both.
-10. **Before the first step.** What the learner must have on the machine, or must have running, before the first step or command, that the page does not name before that step. Name the step and what is missing.
-11. **Meaning for the learner.** A word or phrase whose meaning for the learner the page does not state where it first appears: what it means for what they do, see or keep. Quote it.
+1. L01 **Lead.** Can the reader name what this page will teach after the mission? After the mission block, can the reader say in one sentence what this page will teach? Quote the sentence that says it, or name its absence.
+2. L02 **Thread.** Does the teaching follow one thread without retelling the same run? Do the model, fact and example blocks tell one story a reader can follow from the first paragraph to the last, or are they a list of true sentences, or the same run told twice? Name the paragraph where the thread breaks or the retelling starts and what question the reader is left with.
+3. L03 **Terms.** Is each term defined by its first use? List every term, acronym, object name or tool the page uses before it says what it is. A term counts as defined only if the page defines it in the sentence that first uses it, or an earlier paragraph did. Names in code formatting count as terms.
+4. L04 **Why.** Does each fact have a reason or consequence the reader can follow? Does the reader learn why each object or behaviour exists, or only that it exists? Name the paragraphs that state a fact with no reason or consequence. Name the paragraph where a reader who knows only what the page says they know would need a concrete example to follow, and none is given.
+5. L05 **Example.** Does the example explain what to notice in its output? Does the example block show the reader how to look at the output, or only dump it? Name any block of output with no sentence telling the reader what to notice. Name any command the page runs without a sentence before it saying why it is run now.
+6. L06 **Quiz.** Can the reader answer each quiz item using the page alone? For each item, can a reader who understood the model and fact blocks answer it from the page alone? Name items that need knowledge the page never gave, items whose options use names the page never showed, and items that test recall of a label rather than the idea. An item meant to test applying uses an object the page did not show: name such an item when its object is one the page showed, and do not count the new object as a name the page never showed when the idea that answers the item is on the page.
+7. L07 **Step or task.** Can the reader complete the step or task and recognize success? Can the reader do the step or task with the tools the page assumes, and will they know what success looks like? Name any command the page runs without a sentence before it saying why it is run now.
+8. L08 **Register.** Does each sentence speak to the learner as teaching? Sentences that read as lab notes, evidence logs or a reviewer's hedges rather than teaching ("in the lab", "the experiment quotes", "trimmed to the lines this lesson rests on", oddly precise corrections), and the words "note that", "of course" and "obviously". Quote them. A limit, an exception or a condition stated as a fact about the subject is not a hedge.
+9. L09 **Contradictions.** Are the page’s statements consistent for the learner? Two sentences of the page that cannot both be true for the learner. Quote both.
+10. L10 **Before the first step.** Does the page name all required setup before the first step? What the learner must have on the machine, or must have running, before the first step or command, that the page does not name before that step. Name the step and what is missing.
+11. L11 **Meaning for the learner.** Does each phrase state its meaning for what the learner does, sees or keeps? A word or phrase whose meaning for the learner the page does not state where it first appears: what it means for what they do, see or keep. Quote it.
 
-Output: a numbered list of findings, each with the block and a quoted phrase, worst first, then one final line: `VERDICT: READS` when a first-time reader can follow the page without outside help, or `VERDICT: REVISE` with the three changes that would help most. The changes you ask for never include removing a fact. Do not praise. Do not rewrite the page. Do not comment on whether the facts are true; that is another gate's job.
+Judge L02 Thread, L06 Quiz, L09 Contradictions and L10 Before the first step over the whole page, after reading it all, because they span passages.
 
-Your final message is the findings list and the verdict line, nothing else.
+Output: one fenced JSON block with `version: 1` and a `checks` array, then the verdict line. Include each ID L01 to L11 exactly once, in check order. Each check has separate `id` and `result` fields; `result` is `PASS`, `FAIL` or `CANNOT JUDGE`. For `FAIL`, give a non-empty `findings` array, worst finding first within the check; each finding has non-empty strings `location` (an element ID or block name), `quote` and `problem`. For `PASS`, omit `findings` or give an empty array. A check whose block is absent from the page (for example no quiz) is `PASS`. For `CANNOT JUDGE`, give a non-empty `reason`.
+
+```json
+{"version":1,"checks":[
+ {"id":"L01","result":"PASS","findings":[]},
+ {"id":"L02","result":"PASS","findings":[]},
+ {"id":"L03","result":"FAIL","findings":[{"location":"s-model, t-folder","quote":"the course folder","problem":"used before the page says what it is"}]},
+ {"id":"L04","result":"PASS","findings":[]},
+ {"id":"L05","result":"PASS","findings":[]},
+ {"id":"L06","result":"CANNOT JUDGE","reason":"The quiz text is unreadable."},
+ {"id":"L07","result":"PASS","findings":[]},
+ {"id":"L08","result":"PASS","findings":[]},
+ {"id":"L09","result":"PASS","findings":[]},
+ {"id":"L10","result":"PASS","findings":[]},
+ {"id":"L11","result":"PASS","findings":[]}
+]}
+```
+VERDICT: REVISE
+
+Use `VERDICT: READS` exactly when every check is `PASS`; otherwise use `VERDICT: REVISE` with the three changes that would help most on the same line or after it. READS must be the bare last line, with nothing after it. The changes you ask for never include removing a fact. Do not praise. Do not rewrite the page. Do not comment on whether the facts are true; that is another gate's job.
+
+Your final message is the JSON block and the verdict line (including the changes for REVISE), nothing else.
 
 ## README mode
 

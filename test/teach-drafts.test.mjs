@@ -1,3 +1,4 @@
+import { lessonReply } from './teach-gate-fixture.mjs';
 import { gatePut, seedLessonReceipts } from './teach-gate-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -423,7 +424,7 @@ test('lesson reader commands capture replies and gates prints every status witho
     assert.equal(await teach(parseArgs(['teach', 'lesson', ws, '1', '--vault', join(ws, 'vault')])), 0);
     const reader = /^Reader: (.+)$/m.exec(out)?.[1];
     assert.ok(reader); assert.ok(!out.includes(ws));
-    gatePut(ws, 'reply.txt', 'Clear.\nVERDICT: READS');
+    gatePut(ws, 'reply.txt', lessonReply());
     out = '';
     assert.equal(await teach(parseArgs(['teach', 'lesson-record', ws, '1', '--reader', reader, '--reply', 'reply.txt', '--vault', join(ws, 'vault')])), 0);
     assert.equal(out, 'recorded lesson PASS for lessons/0001-total.html\n');
@@ -524,4 +525,31 @@ test('format 2 gates use an input fallback for an unclassified snapshot change',
   assert.ok(status.lines.includes('lint: stale: inputs changed'));
   assert.ok(status.lines.includes('depth: stale: inputs changed'));
   assert.deepEqual(gateTree(ws), before); noProcesses();
+});
+
+test('changed lesson-reader rules stale a recorded receipt and refuse publication without writes', async t => {
+  const fs = await import('node:fs');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, acceptLessonGates, gateTree, forbidProcesses } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault'), page = join(ws, 'drafts/0001-total.html');
+  acceptLessonGates(ws, page, vault);
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'lesson', vault);
+  gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, lessonReply(), vault);
+  assert.equal(gates.lessonGateStatus(ws, page, vault).pass, true);
+  // Simulate changed reader bytes at the filesystem boundary without mutating shared plugin files.
+  const read = fs.default.readFileSync;
+  t.mock.method(fs.default, 'readFileSync', (path, ...args) => {
+    const bytes = read(path, ...args);
+    if (!String(path).endsWith('/agents/lesson-reader.md')) return bytes;
+    return typeof bytes === 'string' ? bytes + '\nChanged reader rule.\n' : Buffer.concat([bytes, Buffer.from('\nChanged reader rule.\n')]);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const status = gates.lessonGateStatus(ws, page, vault);
+  assert.ok(status.lines.includes('lesson: stale: repair inputs changed'), status.lines.join('\n'));
+  const before = gateTree(ws), noProcesses = forbidProcesses(t);
+  assert.throws(() => publishLesson(ws, '1', vault), /lesson: stale: repair inputs changed/);
+  assert.deepEqual(gateTree(ws), before);
+  noProcesses();
 });
