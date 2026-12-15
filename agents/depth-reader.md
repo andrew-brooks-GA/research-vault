@@ -1,6 +1,6 @@
 ---
 name: depth-reader
-description: Depth check for a teach lesson, dispatched by research-teach after the lesson reader and before the claims gate. Compares a lesson page with the notes it is given and inventory source entries, using the inventory in the lesson's plan, and reports each fact, step, edge case or caveat of those notes that the page leaves out, weakens or hides. Returns COMPLETE or INCOMPLETE. Never edits, never judges truth or style, and never asks for content to be cut.
+description: Depth check for a teach lesson, dispatched by research-teach after the lesson reader and before the claims gate. Compares a lesson page with the notes it is given and inventory source entries, using the inventory in the lesson's plan, and reports each fact, step, edge case or caveat of those notes that the page leaves out, weakens or hides. Returns COMPLETE or INCOMPLETE. Never edits and never judges truth or style.
 tools: Read
 model: opus
 effort: high
@@ -73,7 +73,7 @@ Output, in this order:
 3. An advisory list headed `Not asked:` of the `edge` and `caveat` items marked `here` that no quiz item, `predict` item, `complete` block or `step` block on the page asks about. This list never changes the verdict. Leave it out when the page has none of those blocks.
 4. One final line. `VERDICT: COMPLETE` when the Lacking list is empty, every `here` item is `Open`, every `out of scope` mark is covered and every `held` mark is borne out and every deferral is `safe later`. Otherwise `VERDICT: INCOMPLETE`, followed by what to add to the page, what to open, and which items to mark again. Any `needed here` or `cannot judge` gives `VERDICT: INCOMPLETE`. For `needed here`, put the item before its use or move the task that needs it. For `cannot judge`, supply the missing evidence and judge again.
 
-Never propose removing or shortening anything. Never judge whether a fact is true. Never comment on style. Do not praise. Do not rewrite the page.
+Never judge whether a fact is true. Never comment on style. Do not praise. Do not rewrite the page.
 
 Your final message is the table, the lists and the verdict line, nothing else.
 

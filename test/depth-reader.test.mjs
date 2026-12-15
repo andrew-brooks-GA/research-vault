@@ -47,9 +47,9 @@ test('depth-reader ends with VERDICT: COMPLETE or VERDICT: INCOMPLETE, and the N
   assert.match(body, /`Not asked:`[^\n]*never changes the verdict/);
 });
 
-test('depth-reader never asks for content to be cut and never judges truth or style', () => {
+test('depth-reader never judges truth or style', () => {
   const [, , body] = read();
-  assert.match(body, /Never propose removing or shortening anything\. Never judge whether a fact is true\. Never comment on style\./);
+  assert.match(body, /Never judge whether a fact is true\. Never comment on style\./);
 });
 
 // Source-scan guard: the reader must judge deferrals; no model runs in this test.

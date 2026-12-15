@@ -835,7 +835,7 @@ test('teach author checklist has ten faults with examples and existing rule link
 // Wording guard for C3's explanation repair rule; author behaviour is not tested.
 test('teach reader repairs keep the affected explanation within the writing rules', () => {
   const section = read('skills/research-teach/SKILL.md').split('## 5. Gate and publish the draft\n')[1].split('\n## 6.')[0];
-  assert.ok(section.includes('A reader finding about a limit, exception or caveat is answered by rewording or moving it, never by cutting it. A repair must leave the affected explanation within the writing rules. If it cannot, rewrite that explanation.'));
+  assert.ok(section.includes('A repair must leave the affected explanation within the writing rules. If it cannot, rewrite that explanation.'));
 });
 
 // Wording guard for C4's two-round stop and owner decision; author behaviour is not tested.

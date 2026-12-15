@@ -48,7 +48,7 @@ Output: one fenced JSON block with `version: 1` and a `checks` array, then the v
 ```
 VERDICT: REVISE
 
-Use `VERDICT: READS` exactly when every check is `PASS`; otherwise use `VERDICT: REVISE` with the three changes that would help most on the same line or after it. READS must be the bare last line, with nothing after it. The changes you ask for never include removing a fact. Do not praise. Do not rewrite the page. Do not comment on whether the facts are true; that is another gate's job.
+Use `VERDICT: READS` exactly when every check is `PASS`; otherwise use `VERDICT: REVISE` with the three changes that would help most on the same line or after it. READS must be the bare last line, with nothing after it. Do not praise. Do not rewrite the page. Do not comment on whether the facts are true; that is another gate's job.
 
 Your final message is the JSON block and the verdict line (including the changes for REVISE), nothing else.
 
