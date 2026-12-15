@@ -77,7 +77,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'agents/lesson-reader.md', 'Lesson replies use a fenced JSON checks block before the agreeing verdict line; older numbered findings remain readable'],
   ['agents/lesson-reader.md', 'test/lesson-reader.test.mjs', 'Owner 2026-12-13 wording guards for contradictions, setup before the first step and meaning for the learner'],
   ['bin/lib/gate.ts', 'agents/fix-checker.md', 'Kept faults prompt section, one fixed, not fixed or same as kept line per finding, and the final CHECKED verdict'],
-  ['bin/lib/gate.ts', 'agents/depth-reader.md', 'Finding bullets under Lacking and Not asked'],
+  ['bin/lib/gate.ts', 'agents/depth-reader.md', 'Finding bullets under Lacking only'],
   ['bin/lib/gate.ts', 'bin/commands/teach.ts', 'Screened gate reasons (missing, failed, page, repair inputs, rendering, fallback) and finding lines in publication refusals'],
   ["skills/research-teach/SKILL.md", "skills/research-teach/PATH-FORMAT.md", "D15 frontmatter findings concern the claim", "A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim."],
   ["skills/research-teach/SKILL.md", "test/skills.test.mjs", "D15 frontmatter findings concern the claim", "A review finding on a synthesis frontmatter title or summary line concerns what that line claims; the subject of the finding is that claim."],

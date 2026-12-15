@@ -238,12 +238,12 @@ test('design prompt refuses a computed module dependency without writing', t => 
   assert.deepEqual(tree(ws), before);
 });
 
-test('design recorder accepts optional notes and retains them as findings', t => {
+test('design recorder stores optional notes without making them findings', t => {
   const ws = fixture(t), prepared = prepare(ws), doc = reply();
   doc.notes = ['A weakness that leaves the status MET.'];
   gate.recordDesign(ws, ws, '1', prepared.reader, doc);
   assert.deepEqual(gate.ledgerRows(ws).at(-1).evidence.notes, doc.notes);
-  assert.ok(gate.lessonGateStatus(ws, join(ws, 'drafts/0001-factor.html'), ws).lines.includes(`  design-${prepared.reader.slice(0, 8)}-1: A weakness that leaves the status MET.`));
+  assert.ok(!gate.lessonGateStatus(ws, join(ws, 'drafts/0001-factor.html'), ws).lines.includes(`  design-${prepared.reader.slice(0, 8)}-1: A weakness that leaves the status MET.`));
 });
 
 test('design recorder refuses malformed notes without writing', t => {

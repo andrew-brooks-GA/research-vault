@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Design notes and the depth reader's `Not asked:` list stay in the stored reply and are no longer open findings that block publishing; stored finding ids keep their numbers (owner decision, 2026-12-14).
 - The lesson reader skips the sources and the fixed follow-up sentence, as lint's term rules do (owner decision, 2026-12-14).
 - Every format 2 receipt in an existing course (lint, fit, lesson, design, depth and claims) reads stale after this release, because reader instructions and rule files that the repair hash covers changed. Run the gates again before `teach publish` or `teach export` (owner decision, 2026-12-14).
 - Fix the design record test so it no longer depends on a vault binding in the checkout or writes to the checkout's claims ledger.

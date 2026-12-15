@@ -908,14 +908,14 @@ export function recordLessonReader(root: string, workspace: string, selector: st
 const FINDING_READER_PREFIX = 8;
 type LessonFinding = { id: string; text: string };
 
-function readerFindings(row: LedgerRow): string[] {
+function readerFindings(row: LedgerRow): (string | null)[] {
   if (!isRecord(row.evidence)) return [];
   if (row.gate === 'design') {
     const criteria = Array.isArray(row.evidence.criteria) ? row.evidence.criteria : [];
     const notes = Array.isArray(row.evidence.notes) ? row.evidence.notes : [];
     return [...criteria.filter(entry => isRecord(entry) && !['MET', 'NOT APPLICABLE'].includes(String(entry.status)))
       .flatMap(entry => isRecord(entry) && typeof entry.reason === 'string' ? [entry.reason] : []),
-    ...notes.filter((note): note is string => typeof note === 'string' && note.trim().length > 0)];
+    ...notes.filter(note => typeof note === 'string' && note.trim().length > 0).map(() => null)];
   }
   if (!['lesson', 'depth'].includes(String(row.gate)) || typeof row.evidence.reply !== 'string') return [];
   if (row.gate === 'lesson' && /^\s*```json\s*$/m.test(row.evidence.reply)) {
@@ -925,15 +925,17 @@ function readerFindings(row: LedgerRow): string[] {
       return check.findings.map(finding => `${label}, ${finding.location}: "${finding.quote}" — ${finding.problem}`);
     });
   }
-  const findings: string[] = [];
+  const findings: (string | null)[] = [];
   let active = row.gate === 'lesson';
+  let advisory = false;
   let current: string[] | undefined;
-  const finish = () => { if (current) findings.push(current.join('\n').trim()); current = undefined; };
+  const finish = () => { if (current) findings.push(advisory ? null : current.join('\n').trim()); current = undefined; };
   for (const line of row.evidence.reply.split(/\r?\n/)) {
     if (/^\s*VERDICT:/.test(line)) break;
     if (row.gate === 'depth' && /^\S.*:\s*.*$/.test(line) && !line.startsWith('- ')) {
       finish();
       active = /^(?:Lacking|Not asked):\s*$/.test(line);
+      advisory = /^Not asked:/.test(line);
       continue;
     }
     const item = active && (row.gate === 'lesson' ? /^\s*\d+\.\s+(.*)$/.exec(line) : /^- (.*)$/.exec(line));
@@ -949,7 +951,8 @@ function lessonFindings(rows: LedgerRow[]): LessonFinding[] {
     if (row.event !== 'teach-gate' || !Array.isArray(row.readers) || typeof row.readers[0] !== 'string') return [];
     const prefix = `${String(row.gate)}-${row.readers[0].slice(0, FINDING_READER_PREFIX)}`;
     if (!isPlainName(prefix)) return [];
-    return readerFindings(row).map((text, index) => ({ id: `${prefix}-${index + 1}`, text }));
+    return readerFindings(row).map((text, index) => ({ id: `${prefix}-${index + 1}`, text }))
+      .filter((finding): finding is LessonFinding => finding.text !== null);
   });
 }
 
