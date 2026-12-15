@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The lesson reader skips the sources and the fixed follow-up sentence, as lint's term rules do (owner decision, 2026-12-14).
+- Every format 2 receipt in an existing course (lint, fit, lesson, design, depth and claims) reads stale after this release, because reader instructions and rule files that the repair hash covers changed. Run the gates again before `teach publish` or `teach export` (owner decision, 2026-12-14).
 - Fix the design record test so it no longer depends on a vault binding in the checkout or writes to the checkout's claims ledger.
 - Add in-memory lesson teaching and dependency links with draft checks for locations, order, definitions, question targets and citations, and unknown-ID errors on all format 2 pages (owner decision, 2026-12-14)
 - Require retrieval or final questions to test key points and worked-example skips to land on the first attempt’s block, allowing intervening teaching (owner decision, 2026-12-13)
