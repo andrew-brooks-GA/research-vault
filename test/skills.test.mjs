@@ -841,8 +841,8 @@ test('teach reader repairs keep the affected explanation within the writing rule
 // Wording guard for C4's two-round stop and owner decision; author behaviour is not tested.
 test('teach reader stops repairs after two unsuccessful rounds for an owner decision', () => {
   const section = read('skills/research-teach/SKILL.md').split('## 5. Gate and publish the draft\n')[1].split('\n## 6.')[0];
-  assert.ok(section.includes('After two unsuccessful rounds of one reader, stop the repairs. Run the fix checker. Show the owner the distinct faults that stay open. Recommend a targeted repair, a rewrite of the affected explanation, or a rewrite of the page. The owner decides. Keep earlier keep decisions. Do not clear the ledger for a rewrite.'));
-  assert.ok(section.includes('The stop rule applies to the lesson, design and depth readers. The fit gate keeps its own rule for a third `MISFIT`. A page that the depth reader finds lacking an item is still not shown.'));
+  assert.ok(section.includes('After two unsuccessful rounds of one reader, stop the repairs. For a format 2 lesson, run the fix checker. Show the owner the distinct faults that stay open. Recommend a targeted repair, a rewrite of the affected explanation, or a rewrite of the page. The owner decides. Keep earlier keep decisions. Do not clear the ledger for a rewrite.'));
+  assert.ok(section.includes('The stop rule applies to the lesson, design, depth and course research readers, and to the lesson reader on a reference doc or a README. For course research, a reference doc or a README there is no fix checker: take the open findings straight to the owner. The fit gate keeps its own rule for a third `MISFIT`. A page that the depth reader finds lacking an item is still not shown.'));
   assert.ok(section.includes('Do not treat an unresolved `REVISE` as `READS`.'));
   assert.ok(!section.includes('When repeated reader rounds still return'));
 });
