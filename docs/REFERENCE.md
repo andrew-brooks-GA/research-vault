@@ -437,7 +437,7 @@ Format 2 checked tasks and projects additionally require `evidence/NNNN/export.j
 
 The copy includes portable check/reset wrappers and a shared Node runtime. Check output retains protocol 2 diagnoses and hint policy. Shell results are written under the copy's attempts folder. Open a lesson through the server once before export to create the course UUID; export preflight creates no state. The copy starts with empty answers and marks. Its root export manifest records course/export identities and derived-file hashes; the exact teach-2 bundle and recording pause data are retained.
 
-Format 2 lesson controls use Download answers and Import results for this lesson. Results version 2 carries stable IDs, revisions, answers, skipped IDs and check results. Import validates all attempts before writing, regrades current answers and rejects stale question/check revisions. Supplied scores and procedure flags create no evidence. Marks may transfer as resume state in the browser. Storage failure shows “Not saved in this browser.” and keeps a downloadable in-memory copy. Version 1 results retain the old importer. New lint/reader/depth export gates remain P8.
+Format 2 lesson controls use Download answers and Import results for this lesson. Results version 2 carries stable IDs, revisions, answers, skipped IDs and check results. Import validates all attempts before writing, regrades current answers and rejects stale question/check revisions. Supplied scores and procedure flags create no evidence. Marks may transfer as resume state in the browser. Storage failure shows “Not saved in this browser.” and keeps a downloadable in-memory copy. Version 1 results retain the old importer.
 
 ### teach lint
 
