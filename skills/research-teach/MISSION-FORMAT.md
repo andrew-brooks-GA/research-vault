@@ -39,7 +39,7 @@
 - Reminders: {none or every <N> days}
 
 ## Out of scope
-- {Adjacent topics the user explicitly does not want to chase right now, protecting the zone of proximal development}
+- {Adjacent topics the user does not want to chase right now, or that no success line needs (`SKILL.md` section 2), protecting the zone of proximal development}
 ```
 
 ## Rules

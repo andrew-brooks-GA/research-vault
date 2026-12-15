@@ -709,11 +709,11 @@ test('source scan: teaching continues without research file when no reviewed res
 });
 test('source scan: teaching plans from course inventory and retries a fresh course reader before read-back', () => {
   const text = read('skills/research-teach/SKILL.md');
-  for (const phrase of ['research-vault:course-research-reader', 'synthesis, the run’s notes and question entries, and nothing else', 'On `INCOMPLETE`, add the missing lines', 'fresh reader again', 'before the path is read back', 'how many items the research found', 'how many are planned into lessons', 'how many are held or out of scope', 'any item that fits nowhere', 'offer to list them', 'items marked for its line plus what the lesson’s own sources add', '| `RESEARCH.md` |']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['research-vault:course-research-reader', 'synthesis, the run’s notes and question entries, and nothing else', 'On `INCOMPLETE`, add the missing lines', 'fresh reader again', 'before the path is read back', 'how many items the research found', 'how many are planned into lessons', 'how many are held or out of scope', 'any item that fits nowhere', 'offer to list them', 'Ask for no yes', 'items marked for its line plus what the lesson’s own sources add', '| `RESEARCH.md` |']) assert.ok(text.includes(phrase), phrase);
 });
 test('source scan: course format states exhaustive provenance marks and coordinated renumbering', () => {
   const text = read('skills/research-teach/PATH-FORMAT.md');
-  for (const phrase of ['Synthesis: <entry id>', '## Inventory', 'every item', 'second field', 'no note states', '`here` is not valid', '`setup: <tool>`', 'not a `Review of` line', 'only after the learner confirms it', 'renumbered or a line is added', 'same change', 'never deleted', '`teach export` does not carry']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['Synthesis: <entry id>', '## Inventory', 'every item', 'second field', 'no note states', '`here` is not valid', '`setup: <tool>`', 'not a `Review of` line', 'name the success line that fails without the item', 'renumbered or a line is added', 'same change', 'never deleted', '`teach export` does not carry']) assert.ok(text.includes(phrase), phrase);
   const lesson = read('skills/research-teach/LESSON-FORMAT.md');
   assert.match(lesson, /RESEARCH.md/);
   assert.match(lesson, /setup:.*only.*RESEARCH.md/);
