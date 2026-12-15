@@ -37,13 +37,13 @@ A procedure remains new until an active learning record identifies a passed chec
 
 ## Course research file
 
-After the course research run's review passes, or fails with the recovery below, write `RESEARCH.md` at the workspace root. Line one is `Synthesis: <entry id>`. A section `## Inventory` has one line for every item the run's synthesis and notes state, with no filter:
+After the course research run's review passes, or fails with the recovery below, write `RESEARCH.md` at the workspace root. Line one is `Synthesis: <entry id>`. A section `## Inventory` has one line for every item the run's synthesis and notes state:
 
 ```
 - I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>
 ```
 
-The second field names the note that states the item; use the synthesis id only when no note states it. Give each item its own I-number. Marks are `line N` for an existing path line that is not a `Review of` line; `out of scope: <an existing Out of scope bullet>`; `held: <term, tool or lesson id>` meaning the learner already has it from the Floor or an earlier lesson; `setup: <tool>`; or `open: <question entry id or short words>`. `here` is not valid in this file. `setup: <tool>` is valid only here, for a tool that is not the topic (installing, an editor or a shell); the lesson needing it supplies its commands as interview item 5 requires. No Out of scope bullet is added to place an item. Do not add a path line only to hold items that fit no existing line and no Out of scope bullet; put those items to the learner in the path read-back sentence and ask where they belong.
+The second field names the note that states the item; use the synthesis id only when no note states it. Give each item its own I-number. Marks are `line N` for an existing path line that is not a `Review of` line; `out of scope: <an Out of scope bullet, existing or proposed in the path read-back>`; `held: <term, tool or lesson id>` meaning the learner already has it from the Floor or an earlier lesson; `setup: <tool>`; or `open: <question entry id or short words>`. `here` is not valid in this file. `setup: <tool>` is valid only here, for a tool that is not the topic (installing, an editor or a shell); the lesson needing it supplies its commands as interview item 5 requires. An item that no success line needs may be marked `out of scope: <proposed bullet>`; the bullet joins `MISSION.md` only after the learner confirms it in the path read-back (`SKILL.md` section 2). Do not add a path line only to hold items that fit no existing line and no Out of scope bullet; put those items to the learner in the path read-back sentence and ask where they belong.
 
 When `PATH.md` is renumbered or a line is added, edit `RESEARCH.md` in the same change. An item is never deleted; only its mark changes. Every `line N` names an existing non-review line; order lessons to respect dependencies stated by the notes. `teach export` does not carry this file.
 

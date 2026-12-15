@@ -17,7 +17,7 @@ RESEARCH.md starts with `Synthesis: <entry id>`. Its `## Inventory` holds lines 
 - I<n> | <note id> | fact|step|edge|caveat | <the item> | <mark>
 ```
 
-List every fact, step, edge case or caveat the synthesis and notes state that has no line in RESEARCH.md. Read the notes’ summary lines as well as their bodies, including statements made only in a summary. Apply no topic or mission filter. Give the entry id and a quoted phrase for each missing item. An item stated by a note uses that note's id in the second field; only an item no note states uses the synthesis id.
+List every fact, step, edge case or caveat the synthesis and notes state that has no line in RESEARCH.md. Read the notes’ summary lines as well as their bodies, including statements made only in a summary. Give the entry id and a quoted phrase for each missing item. An item stated by a note uses that note's id in the second field; only an item no note states uses the synthesis id.
 
 List each question entry from either run that has no `open:` line with its id as the mark’s value, giving the entry id and a quoted phrase. This applies even when another line accounts for the same subject.
 

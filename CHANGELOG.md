@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The author may propose to leave out course research items that no success line needs; the learner confirms them with one yes in the path read-back, even when they know nothing of the topic, and only then does the mission gain the Out of scope bullet (owner decision, 2026-12-14).
 - Let a repair cut content; the rule that no inventory item is dropped stays (owner decision, 2026-12-14).
 - The teach skill's list of `teach gates` statuses names `PASS (findings closed)` (owner decision, 2026-12-15).
 - `teach gates`, `teach publish` and `teach export` count a current lesson or design FAIL receipt as `PASS (findings closed)` once the owner has kept, or the fix checker has closed on the current page, each finding it gave; a keep never passes the depth gate (owner decision, 2026-12-14).

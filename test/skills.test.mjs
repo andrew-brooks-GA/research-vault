@@ -460,7 +460,7 @@ test('the teach interview skips what an answer made redundant and keeps a questi
   }
   for (const x of [
     'When the answer is the subject for its own sake, do not ask it', 'Put everything a question depends on inside the question itself',
-    '`30 minutes`', 'Do not restate the goal or the Floor', 'ask nothing here: say that the course starts at the first line',
+    '`30 minutes`', 'Do not restate the goal or the Floor', 'ask nothing about the first lines: say that the course starts at the first line',
     'offer no sentences to pick', 'is a setup fact',
   ]) assert.ok(s2.includes(x), `section 2 of the teach skill lacks: ${x}`);
 });
@@ -713,7 +713,7 @@ test('source scan: teaching plans from course inventory and retries a fresh cour
 });
 test('source scan: course format states exhaustive provenance marks and coordinated renumbering', () => {
   const text = read('skills/research-teach/PATH-FORMAT.md');
-  for (const phrase of ['Synthesis: <entry id>', '## Inventory', 'every item', 'no filter', 'second field', 'no note states', '`here` is not valid', '`setup: <tool>`', 'not a `Review of` line', 'No Out of scope bullet is added', 'renumbered or a line is added', 'same change', 'never deleted', '`teach export` does not carry']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of ['Synthesis: <entry id>', '## Inventory', 'every item', 'second field', 'no note states', '`here` is not valid', '`setup: <tool>`', 'not a `Review of` line', 'only after the learner confirms it', 'renumbered or a line is added', 'same change', 'never deleted', '`teach export` does not carry']) assert.ok(text.includes(phrase), phrase);
   const lesson = read('skills/research-teach/LESSON-FORMAT.md');
   assert.match(lesson, /RESEARCH.md/);
   assert.match(lesson, /setup:.*only.*RESEARCH.md/);
