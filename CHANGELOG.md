@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `teach gates`, `teach publish` and `teach export` count a current lesson or design FAIL receipt as `PASS (findings closed)` once the owner has kept, or the fix checker has closed on the current page, each finding it gave; a keep never passes the depth gate (owner decision, 2026-12-14).
 - The teach skill gives the lesson reader the lines `teach lesson` prints for a format 2 lesson, and the absolute path for a format 1 lesson or a reference doc (owner decision, 2026-12-14).
 - One stop rule names every teach reader it covers; the fix checker runs only for a format 2 lesson, and course research, reference doc and README findings go straight to the owner; delete the depth reader's conflicting no-third-round sentence (owner decision, 2026-12-14).
 - Design notes and the depth reader's `Not asked:` list stay in the stored reply and are no longer open findings that block publishing; stored finding ids keep their numbers (owner decision, 2026-12-14).

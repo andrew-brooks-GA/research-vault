@@ -1,7 +1,7 @@
 import { lessonChecks, lessonReply } from './teach-gate-fixture.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { readReaderPrompt } from '../bin/lib/fit-store.ts';
 import { lessonReaderSnapshot } from '../bin/lib/lesson-inputs.ts';
 import { join } from 'node:path';
@@ -348,4 +348,146 @@ test('fixes lists JSON failures and cannot-judge reasons in check order beside l
     'lesson-abcdefgh-3: L06 Quiz: CANNOT JUDGE — quiz unreadable',
     'lesson-ijklmnop-1: Older finding', '',
   ]);
+});
+
+function failReceipt(ws, page, vault, root, kind = 'lesson', reader = 'abcdefgh-fail', findings = ['Explain this', 'Explain that'], snapshot) {
+  snapshot ??= kind === 'design' ? gate.designSnapshot(ws, '1') : lessonReaderSnapshot(ws, '1', kind, vault);
+  const checks = lessonChecks();
+  checks[0] = { ...checks[0], result: 'FAIL', findings: findings.map(problem => ({ location: 'model', quote: 'values', problem })) };
+  const evidence = kind === 'design' ? { criteria: findings.map(reason => ({ status: 'NOT MET', reason })) }
+    : kind === 'depth' ? { reply: 'Lacking:\n- Missing\nVERDICT: INCOMPLETE' } : { reply: lessonReply(checks) };
+  gate.appendLedgerRow(root, { event: 'teach-gate', version: 2, gate: kind, file: gate.ledgerKey(root, page),
+    sha256: snapshot.sha256, inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: 'FAIL', readers: [reader], evidence });
+}
+async function keepFindings(ws, kind = 'lesson', reader = 'abcdefgh', count = 2) {
+  for (let i = 1; i <= count; i++) {
+    const result = await command(['finding', 'keep', ws, '1', `${kind}-${reader}-${i}`, '--reason', 'Owner accepts', '--fault', `fault ${i}`]);
+    assert.equal(result.code, 0, result.stderr);
+  }
+}
+
+test('a current lesson or design FAIL receipt shows PASS (findings closed) once each finding is kept', async t => {
+  for (const kind of ['lesson', 'design']) {
+    const { ws, page, vault, root } = setup(t);
+    acceptLessonGates(ws, page, vault);
+    failReceipt(ws, page, vault, root, kind);
+    await keepFindings(ws, kind);
+    const status = gate.lessonGateStatus(root, page, vault);
+    assert.equal(status.gates.find(row => row.gate === kind).status, 'PASS (findings closed)');
+    assert.equal(status.lines.at(-1), 'findings: PASS');
+    assert.equal(status.pass, true);
+  }
+});
+
+test('a fixed row for the current page closes a FAIL receipt', t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root, 'lesson', 'abcdefgh-fail', ['Explain this']);
+  gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'fixed', file: gate.ledgerKey(root, page),
+    finding: 'lesson-abcdefgh-1', reader: 'fixcheck-reader', sha256: lessonReaderSnapshot(ws, '1', 'lesson', vault).sha256 });
+  const status = gate.lessonGateStatus(root, page, vault);
+  assert.equal(status.gates.find(row => row.gate === 'lesson').status, 'PASS (findings closed)');
+  assert.equal(status.pass, true);
+});
+
+test('a FAIL receipt with one open finding keeps its failed lesson line', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root);
+  await keepFindings(ws, 'lesson', 'abcdefgh', 1);
+  assert.equal(gate.lessonGateStatus(root, page, vault).gates.find(row => row.gate === 'lesson').status, 'failed: last receipt is FAIL');
+});
+
+test('a FAIL receipt that yields no finding never passes', t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  const snapshot = lessonReaderSnapshot(ws, '1', 'lesson', vault);
+  gate.appendLedgerRow(root, { event: 'teach-gate', version: 2, gate: 'lesson', file: gate.ledgerKey(root, page),
+    sha256: snapshot.sha256, inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: 'FAIL', readers: ['abcdefgh-fail'], evidence: { reply: 'VERDICT: REVISE' } });
+  assert.equal(gate.lessonGateStatus(root, page, vault).gates.find(row => row.gate === 'lesson').status, 'failed: last receipt is FAIL');
+});
+
+test('a depth FAIL receipt still fails after its Lacking findings are kept', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root, 'depth');
+  await keepFindings(ws, 'depth', 'abcdefgh', 1);
+  assert.equal(gate.lessonGateStatus(root, page, vault).gates.find(row => row.gate === 'depth').status, 'failed: last receipt is FAIL');
+});
+
+test('a later FAIL receipt replaces a closed one', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root);
+  await keepFindings(ws);
+  failReceipt(ws, page, vault, root, 'lesson', 'ijklmnop-fail', ['New fault']);
+  assert.equal(gate.lessonGateStatus(root, page, vault).gates.find(row => row.gate === 'lesson').status, 'failed: last receipt is FAIL');
+});
+
+test('publish succeeds through a closed lesson FAIL receipt', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root);
+  await keepFindings(ws);
+  const result = await command(['publish', ws, '1']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(existsSync(join(ws, 'lessons/0001-total.html')), true);
+});
+
+test('a publish refusal prints PASS (findings closed) for a closed gate', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root);
+  await keepFindings(ws);
+  failReceipt(ws, page, vault, root, 'depth', 'ijklmnop-fail');
+  const before = gateTree(ws);
+  const status = await command(['gates', ws, '1']);
+  const result = await command(['publish', ws, '1']);
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr, 'teach publish: lesson gates refused; nothing written\n' + status.stdout);
+  assert.ok(result.stderr.split('\n').includes('lesson: PASS (findings closed)'), result.stderr);
+  assert.deepEqual(gateTree(ws), before);
+});
+
+test('a closed FAIL receipt stays stale when repair inputs change on the same page', async t => {
+  const { ws, page, vault, root } = setup(t);
+  const snapshot = lessonReaderSnapshot(ws, '1', 'lesson', vault);
+  gatePut(ws, 'MISSION.md', readFileSync(join(ws, 'MISSION.md'), 'utf8') + '\nChanged mission.\n');
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root, 'lesson', 'abcdefgh-fail', ['Explain this', 'Explain that'], snapshot);
+  await keepFindings(ws);
+  const status = gate.lessonGateStatus(root, page, vault);
+  assert.equal(status.gates.find(row => row.gate === 'lesson').status, 'stale: repair inputs changed');
+  assert.equal(status.pass, false);
+});
+
+test('publish refuses a closed FAIL receipt for an older page, without writes', async t => {
+  const { ws, page, vault, root } = setup(t);
+  const snapshot = lessonReaderSnapshot(ws, '1', 'lesson', vault);
+  writeFileSync(page, readFileSync(page, 'utf8').replace('Add the values.', 'Add the values. More.'));
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root, 'lesson', 'abcdefgh-fail', ['Explain this', 'Explain that'], snapshot);
+  await keepFindings(ws);
+  const before = gateTree(ws);
+  const result = await command(['publish', ws, '1']);
+  assert.equal(result.code, 1);
+  assert.ok(result.stderr.split('\n').includes('lesson: stale: page changed'), result.stderr);
+  assert.deepEqual(gateTree(ws), before);
+});
+
+test('publish refuses a finding fixed only on another page, without writes', async t => {
+  const { ws, page, vault, root } = setup(t);
+  acceptLessonGates(ws, page, vault);
+  failReceipt(ws, page, vault, root, 'lesson', 'abcdefgh-fail', ['Explain this']);
+  const original = readFileSync(page);
+  writeFileSync(page, original.toString().replace('Add the values.', 'Add the values. More.'));
+  gate.appendLedgerRow(root, { event: 'teach-finding', version: 1, action: 'fixed', file: gate.ledgerKey(root, page),
+    finding: 'lesson-abcdefgh-1', reader: 'fixcheck-reader', sha256: lessonReaderSnapshot(ws, '1', 'lesson', vault).sha256 });
+  writeFileSync(page, original);
+  const before = gateTree(ws);
+  const result = await command(['publish', ws, '1']);
+  assert.equal(result.code, 1);
+  assert.ok(result.stderr.split('\n').includes('lesson: failed: last receipt is FAIL'), result.stderr);
+  assert.ok(result.stderr.split('\n').includes('findings: PASS'), result.stderr);
+  assert.deepEqual(gateTree(ws), before);
 });

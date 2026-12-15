@@ -957,11 +957,18 @@ function lessonFindings(rows: LedgerRow[]): LessonFinding[] {
 }
 
 // Closure policy is separate from extraction.
-function findingClosed(rows: LedgerRow[], finding: LessonFinding): boolean {
+function findingClosed(rows: LedgerRow[], finding: LessonFinding, page?: string): boolean {
   return rows.some(row => row.event === 'teach-finding' && row.version === 1 && row.finding === finding.id &&
     ((row.action === 'keep' && typeof row.reason === 'string' && row.reason.trim().length > 0) ||
      ((row.action === 'fixed' || (row.action === 'same-as-kept' && typeof row.fault === 'string' && row.fault.length > 0 && isPlainName(row.fault))) && typeof row.reader === 'string' && isPlainName(row.reader) &&
-      typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256))));
+      typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256) && (page === undefined || row.sha256 === page))));
+}
+
+const CLOSED_PASS = 'PASS (findings closed)';
+function closedFailReceipt(rows: LedgerRow[], row: LedgerRow | undefined, page: string): boolean {
+  if (!row || (row.gate !== 'lesson' && row.gate !== 'design') || row.verdict !== 'FAIL') return false;
+  const findings = lessonFindings([row]);
+  return findings.length > 0 && findings.every(finding => findingClosed(rows, finding, page));
 }
 
 function fixesSnapshot(workspace: string, selector: string, requireFormat = true) {
@@ -1120,7 +1127,9 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
           const snapshot = gate === 'design' ? designSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), options) : lessonReaderSnapshot(lesson.workspace, relativeFile(lesson.workspace, page), gate, vault);
           inputs.push(snapshot.inputHash);
           reason = lessonReceiptReason(row, snapshot, gate === 'design');
-          pass = row?.verdict === 'PASS' && row.inputHash === snapshot.inputHash && row.repairHash === snapshot.repairHash && (gate !== 'design' || 'rendering' in snapshot && snapshot.rendering === true);
+          const fresh = row?.inputHash === snapshot.inputHash && row.repairHash === snapshot.repairHash && (gate !== 'design' || 'rendering' in snapshot && snapshot.rendering === true);
+          pass = row?.verdict === 'PASS' && fresh;
+          if (fresh && row?.sha256 === sha256 && closedFailReceipt(rows, row, sha256)) reason = CLOSED_PASS;
         }
       } catch { /* An unreadable input cannot pass. */ }
       gates.push({ gate, status: pass ? 'PASS' : reason });
@@ -1131,5 +1140,5 @@ export function lessonGateStatus(root: string, page: string, vault: string) {
     gates.push({ gate: 'findings', status: open.length ? `${open.length} open` : 'PASS' });
     inputs.push(JSON.stringify(open));
   }
-  return { inputHash: contentHash(JSON.stringify(inputs)), pass: gates.every(row => row.status === 'PASS' || row.status === 'not required for a review lesson'), gates, lines: [...gates.map(row => `${row.gate}: ${row.status}`), ...open.map(finding => `  ${screenName(finding.id)}: ${screenText(finding.text)}`)] };
+  return { inputHash: contentHash(JSON.stringify(inputs)), pass: gates.every(row => row.status === 'PASS' || row.status === CLOSED_PASS || row.status === 'not required for a review lesson'), gates, lines: [...gates.map(row => `${row.gate}: ${row.status}`), ...open.map(finding => `  ${screenName(finding.id)}: ${screenText(finding.text)}`)] };
 }

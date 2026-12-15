@@ -1,4 +1,5 @@
-import { gatePut, seedLessonReceipts } from './teach-gate-fixture.mjs';
+import { lessonReaderSnapshot } from '../bin/lib/lesson-inputs.ts';
+import { gatePut, seedLessonReceipts, lessonChecks, lessonReply } from './teach-gate-fixture.mjs';
 import { upgradeTeachAssets } from '../bin/lib/teach-assets.ts';
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { recordVerdict, appendLedgerRow, ledgerKey } from '../bin/lib/gate.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { readLessonState, serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
@@ -1599,4 +1600,26 @@ test('export replaces the Claude followup sentence including wrapped whitespace'
     assert.equal(result, '<section data-block="followup"><p>You can ask your instructor follow-up questions.</p></section>');
     assert.doesNotMatch(result, MENTION_RE);
   }
+});
+
+
+test('export succeeds through a closed lesson FAIL receipt', t => {
+  const course = exportRepo({ mission: '# Mission\n', edit: ws => {
+    const page = join(ws, 'lessons/0001-one.html');
+    writeFileSync(page, '<body data-lesson-format="2" data-lesson="0001-one" data-shape="concept"><h1>One</h1><section data-segment id="s-one"><h2>One</h2><p>Explain this.</p></section></body>');
+  } });
+  t.after(() => rmSync(course.repo, { recursive: true, force: true }));
+  readLessonState(course.ws, '0001-one');
+  const page = join(course.ws, 'lessons/0001-one.html');
+  const snapshot = lessonReaderSnapshot(course.ws, '1', 'lesson', course.vault);
+  const checks = lessonChecks();
+  checks[0] = { ...checks[0], result: 'FAIL', findings: [{ location: 'model', quote: 'Explain this.', problem: 'Explain this' }] };
+  appendLedgerRow(course.repo, { event: 'teach-gate', version: 2, gate: 'lesson', file: ledgerKey(course.repo, page),
+    sha256: snapshot.sha256, inputHash: snapshot.inputHash, repairHash: snapshot.repairHash, verdict: 'FAIL', readers: ['abcdefgh-fail'], evidence: { reply: lessonReply(checks) } });
+  const kept = spawnSync(process.execPath, [BIN, 'teach', 'finding', 'keep', course.ws, '1', 'lesson-abcdefgh-1', '--reason', 'Owner accepts', '--fault', 'wording'], { env: testEnv(), encoding: 'utf8', timeout: 30000 });
+  assert.equal(kept.status, 0, kept.stderr);
+  const out = join(course.repo, 'exported');
+  const result = cli(course.ws, '--out', out);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(existsSync(join(out, 'lessons/0001-one.html')), true);
 });
