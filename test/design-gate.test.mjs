@@ -175,6 +175,7 @@ async function command(argv) {
 
 test('teach design prints a captured prompt and teach design-record records its JSON reply', async t => {
   const ws = fixture(t);
+  put(ws, '.research-vault.json', '{}');
   const printed = await command(['design', ws, '1', '--rendering', 'evidence/0001/rendering.json']);
   assert.equal(printed.code, 0); assert.equal(printed.stderr, '');
   assert.match(printed.stdout, /^Reader: [a-f0-9-]+\nWorkspace:/);
