@@ -69,3 +69,10 @@ test('source scan: lesson-reader specifies identified JSON checks and whole-page
   assert.match(lesson, /A check whose block is absent from the page \(for example no quiz\) is `PASS`/);
   assert.match(lesson, /Your final message is the JSON block and the verdict line/);
 });
+
+// Source-scan guard for applying mission knowledge throughout lesson checks and permitting it in quizzes; not a reader evaluation.
+test("source scan: lesson-reader applies the learner's Known terms in every check and lets a quiz assume one", () => {
+  const lesson = fm[2].split('## README mode')[0];
+  assert.ok(lesson.includes('Apply this knowledge in every check below.'));
+  assert.ok(lesson.includes('An item may assume a Known term:'));
+});

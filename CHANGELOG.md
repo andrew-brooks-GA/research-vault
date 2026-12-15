@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `teach lesson` prints the Floor's Known terms and the learner's experience paragraph; the lesson reader treats them as known in every check, a quiz may assume a Known term, and a recognised term is no longer defined again (owner decision, 2026-12-14).
 - Delete ten teach skill sentences that record history or say what is not tested and ask for no action (owner decision, 2026-12-14).
 - Delete six teach statements that disagree with the code: review fit, rebuild gates, the tool or terms example rule, results version 2, publication history and export gates (owner decision, 2026-12-14).
 - The author may propose to leave out course research items that no success line needs; the learner confirms them with one yes in the path read-back, even when they know nothing of the topic, and only then does the mission gain the Out of scope bullet (owner decision, 2026-12-14).

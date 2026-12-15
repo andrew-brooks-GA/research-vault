@@ -553,3 +553,16 @@ test('changed lesson-reader rules stale a recorded receipt and refuse publicatio
   assert.deepEqual(gateTree(ws), before);
   noProcesses();
 });
+
+test("teach lesson prints the Floor's Known terms and the learner paragraph after the page", async t => {
+  const { gateFixture } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t);
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n## Why\nGoal.\n\nThe learner: I have written programs before, in Python.\n## Floor\n### Known terms\n- binary\n- compile\n');
+  let out = '';
+  const stdout = process.stdout.write;
+  process.stdout.write = text => { out += text; return true; };
+  try {
+    assert.equal(await teach(parseArgs(['teach', 'lesson', ws, '1', '--vault', join(ws, 'vault')])), 0);
+  } finally { process.stdout.write = stdout; }
+  assert.ok(out.endsWith('Page: drafts/0001-total.html\nKnown terms: binary, compile\nLearner: I have written programs before, in Python.\n'), out);
+});

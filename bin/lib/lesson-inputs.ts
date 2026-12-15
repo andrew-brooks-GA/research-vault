@@ -10,6 +10,10 @@ import type { Input } from './design-inputs.ts';
 import { depthPrompt, deferrals, parseInventory } from './inventory.ts';
 import { buildManifest } from './manifest.ts';
 import { attrOf, openingTags, readPath, lessonNumberOf } from './lesson-format.ts';
+import { missionBullets, missionLearner } from './teach.ts';
+import { screenText } from './screen.ts';
+
+const LESSON_PROMPT_VALUE_MAX = 4096;
 
 export type LessonReaderKind = 'lesson' | 'depth';
 export function lessonReaderSnapshot(workspace: string, selector: string, kind: LessonReaderKind, vault: string) {
@@ -18,6 +22,12 @@ export function lessonReaderSnapshot(workspace: string, selector: string, kind: 
     ['format', { bytes: Buffer.from('2'), read: false, rendering: false }]]);
   let prompt = base.page;
   let deferred: string[] = [];
+  if (kind === 'lesson') {
+    const knownTerms = Array.from(missionBullets(workspace, /^#{1,6}\s+known terms\b/i), ({ text }) => text).join(', ');
+    prompt = [screenText(base.page, LESSON_PROMPT_VALUE_MAX),
+      `Known terms: ${screenText(knownTerms || '(none)', LESSON_PROMPT_VALUE_MAX)}`,
+      `Learner: ${screenText(missionLearner(workspace) || '(none)', LESSON_PROMPT_VALUE_MAX)}`].join('\n');
+  }
   if (kind === 'depth') {
     inputs.set('workspace/RESEARCH.md', { bytes: designFile(workspace, 'RESEARCH.md', true), read: false, rendering: false });
     const depth = depthPrompt(workspace, basename(base.page, '.html'), buildManifest(vault).entries, vault, base.page);

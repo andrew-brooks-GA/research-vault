@@ -585,6 +585,23 @@ export function* missionBullets(workspaceDir: string, heading: RegExp): Generato
   }
 }
 
+export function missionLearner(workspaceDir: string): string | null {
+  const missionFile = join(workspaceDir, 'MISSION.md');
+  if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return null;
+  let inWhy = false;
+  const paragraph: string[] = [];
+  for (const line of [...readFileSync(missionFile, 'utf8').split(/\r?\n/), '']) {
+    if (/^#{1,6}\s/.test(line) || !line.trim()) {
+      if (paragraph[0]?.startsWith('The learner:')) return paragraph.join(' ').slice('The learner:'.length).trim() || null;
+      paragraph.length = 0;
+      if (/^#{1,6}\s/.test(line)) inWhy = /^##\s+Why\s*$/i.test(line);
+    } else if (inWhy) {
+      paragraph.push(line.trim());
+    }
+  }
+  return null;
+}
+
 export function missionCriteria(workspaceDir: string) {
   return Array.from(missionBullets(workspaceDir, /^#{1,6}\s+success looks like\b/i), ({ text }) => text);
 }

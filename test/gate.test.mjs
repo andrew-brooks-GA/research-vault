@@ -2798,3 +2798,15 @@ test('lesson recorder accepts blank lines between the JSON block and the verdict
   assert.equal(gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, reply, vault).verdict, 'PASS');
   assert.equal(gates.ledgerRows(ws).at(-1).evidence.reply, reply);
 });
+
+test("lesson recorder refuses a reply after the mission's Known terms change, without writes", async t => {
+  const gates = await import('../bin/lib/gate.ts');
+  const { gateFixture, gatePut, gateTree } = await import('./teach-gate-fixture.mjs');
+  const ws = gateFixture(t), vault = join(ws, 'vault');
+  gatePut(ws, 'MISSION.md', '# Mission\n## Floor\n### Known terms\n- binary\n- compile\n');
+  const prepared = gates.lessonReaderPrompt(ws, '1', 'lesson', vault);
+  gatePut(ws, 'MISSION.md', readFileSync(join(ws, 'MISSION.md'), 'utf8') + '- shell\n');
+  const before = gateTree(ws);
+  assert.throws(() => gates.recordLessonReader(ws, ws, '1', 'lesson', prepared.reader, lessonReply(), vault), /snapshot/);
+  assert.deepEqual(gateTree(ws), before);
+});

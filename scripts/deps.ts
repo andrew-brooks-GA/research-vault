@@ -51,6 +51,8 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/lesson-inputs.ts', 'agents/lesson-reader.md', 'the lesson reader prompt lines Known terms and Learner', 'Known terms:'],
+  ['bin/lib/teach.ts', 'skills/research-teach/SKILL.md', 'the Why paragraph that starts The learner: is printed for the lesson reader', 'The learner:'],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'the gate status for a FAIL receipt whose findings are all closed', 'PASS (findings closed)'],
   ['bin/lib/gate.ts', 'skills/research-teach/SKILL.md', 'the gate status for a FAIL receipt whose findings are all closed', 'PASS (findings closed)'],
   ['skills/research-teach/WRITING-CHECKLIST.md', 'agents/lesson-reader.md', 'Writing checklist quotes lesson-reader checks 2 Thread, 3 Terms, 4 Why, 6 Quiz, 8 Register, 9 Contradictions, 10 Before the first step and 11 Meaning for the learner'],

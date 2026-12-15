@@ -11,7 +11,7 @@ Repair: "Save the list to keep it when you close the app."
 
 ## 2. A term before its definition
 
-Rule: [lesson-reader check 3, "Terms"](../../agents/lesson-reader.md). Define the term where it first appears or earlier.
+Rule: [lesson-reader check 3, "Terms"](../../agents/lesson-reader.md). Define each term the learner does not know (lesson-reader check L03) where it first appears or earlier.
 
 Fault: "Choose a delimiter. A delimiter separates fields."
 Repair: "A delimiter is a character that separates fields. Choose a comma as the delimiter."
