@@ -114,7 +114,7 @@ A reference points from the declaring entry to the referenced entry. For the evi
 - **Route first.** Single-fact questions use \`search\` only. Traverse for provenance, dependency, supersession and multi-hop questions.
 - **Plan, then run.** Pick start nodes from \`search\` hits deliberately, state which hops you intend and why, run them, then read bodies last. Do not wander hop by hop.
 - **Read the node row before the body.** \`related\` nodes and manifest rows carry \`summary\`, \`stage\`, \`state\` (question), \`confidence\` (note, synthesis), \`outcome\` (experiment), \`authority_tier\`/\`authority_basis\` (source), \`subject\`, \`series\`, \`status\` and \`superseded_by\`.
-- **Relation meanings.** \`sources\`: a note's evidence. \`contributing_ids\`: what a synthesis was built from. \`source_id\`: the source a snippet was taken from. \`prompt_id\`: the snippet an experiment ran. \`contributing\`: evidence toward a question's answer. \`related\`: association, not evidence. \`superseded_by\`: replacement, never evidence.
+- **Relation meanings.** \`sources\`: a note's evidence. \`contributing_ids\`: what a synthesis was built from. \`source_id\`: the source a snippet was taken from. \`prompt_id\`: the snippet an experiment ran. \`contributing\`: evidence toward a question's answer. \`related\`: association, not evidence. \`superseded_by\`: replacement, never evidence. \`excerpt_of\`: the source an excerpt's passages were cut from; the excerpt repeats part of it and is no second source.
 
 ## 6. Folder ↔ stage
 | Folder | Allowed stage | Default |

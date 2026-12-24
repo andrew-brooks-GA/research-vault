@@ -1,10 +1,12 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, statSync, readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault, put } from './helpers.mjs';
 import { fillSource } from '../bin/lib/fill.ts';
 import { htmlToText, mdToText, extractText } from '../bin/lib/extract.ts';
 import { fetchSource, rawFileUrl } from '../bin/lib/fetchsource.ts';
@@ -156,7 +158,15 @@ test('fill: kept leaves the entry byte-identical, and every refusal and failure 
   mkdirSync(join(dir, 'meta'), { recursive: true });
   writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ pattern: 'raw.githubusercontent.com', scope: 'domain', reason: 'test' }]));
   await same(src(dir, '2026-01-01-blocked', { source_url: 'https://github.com/o/r/blob/main/A.md' }), {}, 'refused');
-  await assert.rejects(fillSource(dir, src(dir, '2026-01-01-noack'), { now: NOW.now, fetch: page() }), /ack-data-egress/);
+  const noAck = src(dir, '2026-01-01-noack');
+  const path = join(dir, 'sources', noAck + '.md');
+  const before = readFileSync(path);
+  await assert.rejects(fillSource(dir, noAck, { now: NOW.now, fetch: page() }), /ack-data-egress/);
+  assert.deepEqual(readFileSync(path), before);
+  const contentFile = join(tmpVault('rv-file-'), 'saved.html');
+  writeFileSync(contentFile, PAGE);
+  await assert.rejects(fillSource(dir, noAck, { now: NOW.now, contentFile }), /ack-data-egress/);
+  assert.deepEqual(readFileSync(path), before);
   await assert.rejects(fillSource(dir, '2026-01-01-noack', NOW), /RESEARCH_VAULT_ALLOW_NETWORK/);
 });
 
@@ -197,22 +207,165 @@ test('fill: --replace refills what a fill wrote and keeps the first hash; --disc
   assert.equal(lintVault(dir, REPO_ROOT).violations.length, 0);
 });
 
-test('fill: --content-file stores extracted text, leaves content_hash alone, refuses other file types, and discard leaves the hash', async () => {
+const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+const timeout = 30000;
+
+function snapshot(dir, skip = []) {
+  return readdirSync(dir, { recursive: true }).sort().filter(name => !skip.includes(name)).map(name => {
+    const path = join(dir, name);
+    return [name, statSync(path).isDirectory() ? null : readFileSync(path)];
+  });
+}
+
+function savedFill(t) {
+  const root = tmpVault();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'vault');
+  cpSync(join(REPO_ROOT, 'test', 'fixtures', 'vault'), dir, { recursive: true });
+  const file = join(root, 'saved, page.html');
+  writeFileSync(file, PAGE);
+  const capture = (status, ...args) => {
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'capture', '--vault', dir, ...args],
+      { env: testEnv(), encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, status, result.stderr || result.stdout);
+    return result.stdout;
+  };
+  const source = ['--type', 'source', '--title', 'Saved page', '--url', 'https://example.org/saved', '--subject-name', 'Page', '--subject-version', '1'];
+  const id = basename(capture(0, ...source).trim(), '.md');
+  const other = () => snapshot(dir, [join('sources', id + '.md'), '.vault-manifest.json']);
+  const before = other();
+  const fill = (...args) => {
+    const result = JSON.parse(capture(0, '--fill', id, '--json', ...args));
+    assert.deepEqual(other(), before);
+    return result.result;
+  };
+  const store = ['--content-file', file, '--ack-data-egress'];
+  assert.equal(fill(...store), 'filled');
+  return {
+    data: () => entry(dir, id).data,
+    discard: () => assert.equal(fill('--discard'), 'discarded'),
+    replace(bytes) {
+      writeFileSync(file, bytes);
+      assert.equal(fill(...store, '--replace'), 'filled');
+    },
+    compare(bytes, answer) {
+      writeFileSync(file, bytes);
+      const tree = snapshot(dir);
+      const { result, id: found } = JSON.parse(capture(1, ...source, ...store, '--store-body', '--json'));
+      assert.deepEqual(snapshot(dir), tree);
+      assert.deepEqual([result, found], [answer, id]);
+    },
+  };
+}
+
+test('saved fill hashes the original HTML bytes', { timeout }, t => {
+  assert.equal(savedFill(t).data().content_hash, digest(PAGE));
+});
+
+test('saved fill notes the missing pointer hash', { timeout }, t => {
+  const row = savedFill(t).data().verifications.at(-1);
+  assert.match(row.notes, /, content_hash absent$/);
+});
+
+test('saved fill discard restores a pointer without a hash', { timeout }, t => {
+  const fx = savedFill(t);
+  assert.equal(fx.data().content_hash, digest(PAGE));
+  fx.discard();
+  assert.equal(fx.data().content_hash, undefined);
+  fx.compare(PAGE, 'unhashed');
+});
+
+test('saved fill replacement makes the second file duplicate and the first ambiguous', { timeout }, t => {
+  const fx = savedFill(t);
+  const changed = Buffer.from(PAGE.toString().replaceAll('stable', 'different'));
+  fx.replace(changed);
+  fx.compare(changed, 'duplicate');
+  fx.compare(PAGE, 'ambiguous');
+});
+
+test('three saved replacements update the file hash and discard restores absence', { timeout }, t => {
+  const fx = savedFill(t);
+  for (const word of ['second', 'third', 'fourth']) {
+    const bytes = Buffer.from(PAGE.toString().replaceAll('stable', word));
+    fx.replace(bytes);
+    assert.equal(fx.data().content_hash, digest(bytes));
+    assert.ok(fx.data().verifications.at(-1).notes.includes(digest(bytes)));
+    assert.match(fx.data().verifications.at(-1).notes, /bytes of text, content_hash absent$/);
+  }
+  fx.discard();
+  assert.equal(fx.data().content_hash, undefined);
+});
+
+test('saved fill makes identical bytes a duplicate', { timeout }, t => {
+  savedFill(t).compare(PAGE, 'duplicate');
+});
+
+test('saved fill makes changed text ambiguous', { timeout }, t => {
+  savedFill(t).compare(Buffer.from(PAGE.toString().replaceAll('stable', 'different')), 'ambiguous');
+});
+
+test('fill: --content-file stores extracted text, keeps the old hash through replacement', async () => {
   const dir = tmpVault();
   const id = src(dir, '2026-01-01-a', { content_hash: 'sha256:old' });
   const file = join(tmpVault('rv-file-'), 'saved.html');
   writeFileSync(file, PAGE);
   writeFileSync(file.replace('.html', '.env'), SENT.repeat(4));
+  const before = snapshot(dir);
   assert.equal((await fillSource(dir, id, { ...NOW, contentFile: file.replace('.html', '.env') })).result, 'refused');
+  assert.deepEqual(snapshot(dir), before);
   assert.equal((await fillSource(dir, id, { ...NOW, contentFile: file })).result, 'filled');
   let e = entry(dir, id);
   assert.ok(e.body.includes('it’s stable.'));
   assert.equal(e.data.content_hash, 'sha256:old');
   const row = e.data.verifications.at(-1);
   assert.equal(row.method, 'human-spot-check');
-  assert.equal(row.notes, `filled-from-file: saved.html, ${sha256Tagged(PAGE)}, ${Buffer.byteLength(extractText(PAGE).trim())} bytes of text`);
+  assert.equal(row.notes, `filled-from-file: saved.html, ${digest(PAGE)}, 285 bytes of text, kept content_hash, content_hash was sha256:old`);
+  writeFileSync(file, PAGE.toString().replaceAll('stable', 'different'));
+  assert.equal((await fillSource(dir, id, { ...NOW, contentFile: file, replace: true })).result, 'filled');
+  assert.equal(entry(dir, id).data.content_hash, 'sha256:old');
   assert.equal((await fillSource(dir, id, { now: NOW.now, discard: true })).result, 'discarded');
   assert.equal(entry(dir, id).data.content_hash, 'sha256:old');
+});
+
+test('saved replacement keeps the fetched hash and discard recovers the baseline across legacy file rows', async () => {
+  const dir = tmpVault();
+  const legacy = { date: NOW.now, notes: 'filled-from-file: old.html, sha256:file, 285 bytes of text' };
+  const id = src(dir, '2026-01-01-legacy', {
+    content_hash: 'sha256:fetched',
+    verifications: [
+      { date: NOW.now, notes: 'filled: 2026-06-12, 285 bytes of text, content_hash was sha256:original, read from https://example.org/final' },
+      legacy, legacy,
+    ],
+  }, '# Page\n' + SENT.repeat(4));
+  const contentFile = join(tmpVault('rv-file-'), 'saved.html');
+  writeFileSync(contentFile, PAGE);
+  assert.equal((await fillSource(dir, id, { ...NOW, contentFile, replace: true })).result, 'filled');
+  assert.equal(entry(dir, id).data.content_hash, 'sha256:fetched');
+  assert.equal((await fillSource(dir, id, { ...NOW, discard: true })).result, 'discarded');
+  assert.equal(entry(dir, id).data.content_hash, 'sha256:original');
+});
+
+test('discard of a legacy saved fill stops at the preceding discard', async () => {
+  const dir = tmpVault();
+  const id = src(dir, '2026-01-01-legacy', {
+    content_hash: 'sha256:current',
+    verifications: [
+      { date: NOW.now, notes: 'filled: 2026-06-12, 285 bytes of text, content_hash was sha256:old' },
+      { date: NOW.now, notes: 'discarded: 2026-06-13, the text of the fill of 2026-06-12' },
+      { date: NOW.now, notes: 'filled-from-file: old.html, sha256:file, 285 bytes of text' },
+    ],
+  }, '# Page\n' + SENT.repeat(4));
+  assert.equal((await fillSource(dir, id, { ...NOW, discard: true })).result, 'discarded');
+  assert.equal(entry(dir, id).data.content_hash, 'sha256:current');
+});
+
+test('fill discard restores a literal none hash', async () => {
+  const dir = tmpVault();
+  const id = src(dir, '2026-01-01-literal', { content_hash: 'none' });
+  assert.equal((await fillSource(dir, id, { ...NOW, fetch: page() })).result, 'filled');
+  assert.equal(entry(dir, id).data.content_hash, digest(PAGE));
+  assert.equal((await fillSource(dir, id, { ...NOW, discard: true })).result, 'discarded');
+  assert.equal(entry(dir, id).data.content_hash, 'none');
 });
 
 test('fill: a fill that names the address it read is undone exactly, through --replace and --discard', async () => {
@@ -244,7 +397,10 @@ test('fill: an id that is not an entry id, a non-source and an untouched entry a
   writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ pattern: 'bad.example.org', scope: 'domain', reason: 'test' }]));
   assert.equal((await fillSource(dir, '2026-01-01-a', { ...NOW, fetch: async () => ({ status: 200, hash: 'h', body: PAGE, url: 'https://bad.example.org/x' }) })).result, 'refused');
   const bad = src(dir, '2026-01-01-bad', { source_url: 'https://bad.example.org/p' });
+  const path = join(dir, 'sources', bad + '.md');
+  const before = readFileSync(path);
   assert.equal((await fillSource(dir, bad, { ...NOW, contentFile: file })).result, 'refused');
+  assert.deepEqual(readFileSync(path), before);
   assert.equal(entry(dir, '2026-01-01-a').body, '# 2026-01-01-a\n');
 });
 

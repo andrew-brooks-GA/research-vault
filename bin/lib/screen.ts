@@ -20,6 +20,8 @@ const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 // The combined expression omits `g`, so its tests do not carry lastIndex between calls.
 const UNSCREENED_RE = new RegExp(`${BREAK_RE.source}|${HIDDEN_RE.source}`, 'u');
 export const SCREEN_MAX = 300;
+// Keep sentences and longer workspace text readable after screening.
+export const WORKSPACE_TEXT_MAX = 4096;
 
 // A ScreenedLine comes from screenText and contains no line breaks, controls,
 // format characters or default-ignorable characters.

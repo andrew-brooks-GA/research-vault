@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Optional, non-load-bearing: print a one-line vault summary at session start, then one line per
-// research-teach workspace in the bound repo (only when the vault resolved from .research-vault.json) that has stale reference docs, an attempt, or
-// review-due records when its mission asks for reminders (issue 79 D2),
+// research-teach workspace in the bound repo (only when the vault resolved from .research-vault.json) that has stale reference docs or an attempt,
 // and, in a checkout of this plugin whose claims reviewer is not the running plugin's, one line that says so (issue 72 item 13).
 // Silent when no vault exists; never blocks; always exits 0.
 import { existsSync, readFileSync } from 'node:fs';
@@ -31,8 +30,7 @@ const TASK_SUMMARY_DISPLAY_MAX = 4096;
 // name defaults to the workspace folder name; the CLI passes the path relative to the project root.
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
 export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir), context?: WorkspaceContext): string {
-  const idx = teachIndex(wsDir, { now });
-  const reviewDueCount = idx.records.filter((record) => record.reviewDue).length;
+  const idx = teachIndex(wsDir);
   const entries = (context?.manifest ?? buildManifest(vaultPath, now)).entries;
   const schema = context ? context.schema() : loadSchema(PLUGIN_ROOT, { vaultPath });
   const staleReferenceCount = idx.reference.filter((referenceDoc) => {
@@ -40,7 +38,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
     return checkCitations(cites, entries, schema, now).some((citationRow) => citationRow.status === 'stale');
   }).length;
   const lastAttempt = idx.attempts.at(-1);
-  if (reviewDueCount + staleReferenceCount === 0 && !lastAttempt) return '';
+  if (staleReferenceCount === 0 && !lastAttempt) return '';
   // Issue 79 D6: a task attempt is named by its summary.
   let last = '';
   if (lastAttempt) {
@@ -51,8 +49,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
       ? `; last attempt on ${lesson}: ${screenText(taskSummary(lastAttempt), TASK_SUMMARY_DISPLAY_MAX)}`
       : `; last attempt ${screenText(Number(lastAttempt.total) - Number(length ?? 0))}/${screenText(lastAttempt.total)} on ${lesson}`;
   }
-  const due = idx.prefs.reminders ? `${reviewDueCount} record(s) review-due; ` : '';
-  return `research-teach ${screenName(name)}: ${due}${staleReferenceCount} reference doc(s) with a stale citation${last}`;
+  return `research-teach ${screenName(name)}: ${staleReferenceCount} reference doc(s) with a stale citation${last}`;
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.

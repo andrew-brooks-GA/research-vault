@@ -72,7 +72,8 @@ export function lineOf(text: string, index: number, fromIndex = 0, fromLine = 1)
   return line;
 }
 
+export const REDACTED = '[redacted]';
 // Some diagnostics quote author-written text. Keep such quotes out of output if they contain a match.
 export function secretSafe(text: string, values: SecretValues = []): string {
-  return findSecrets(text, values, undefined, { first: true }).length ? '[redacted]' : text;
+  return findSecrets(text, values, undefined, { first: true }).length ? REDACTED : text;
 }

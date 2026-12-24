@@ -3,7 +3,7 @@
 // under a temp directory, and every test leaves no process of a group it started.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, symlinkSync, rmSync, unlinkSync, chmodSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, symlinkSync, rmSync, unlinkSync, chmodSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -183,7 +183,7 @@ test('the lab address: 303 with the exact cookie, reusable for the life of the s
     assert.deepEqual(await post(port, 'run', { lab: 'demo' }, { cookie: `rv-labs-${port}=${m[2]}` }).then((r) => [r.status, r.text]), [200, 'lab: exit 0\n']);
     assert.equal((await post(port, 'run', { lab: 'demo' }, { cookie: `rv-labs-${port}=${t}` })).status, 403, 't as the cookie');
     for (const next of ['//evil.example/', 'https://evil.example/', '/lessons/../MISSION.md', '/lessons/0001-lab.html/x', '/lessons/x.html',
-      '/lessons/0001-lab.html\r\nX: y', '/%2F%2Fevil.example', '/\\evil.example', '/lessons/0001-lab.html?x=1', '/lessons/0001-lab.html#x']) {
+      '/lessons/0001-lab.html\r\nX: y', '/%2F%2Fevil.example', '/\\evil.example', '/lessons/0001-lab.html?x=1', '/lessons/0001-lab.html#x', '/term/lessons/0001-lab.html']) {
       const r = await req(port, { path: `/labs/open?t=${t}&next=${encodeURIComponent(next)}` });
       assert.deepEqual([r.status, r.headers.location], [303, '/'], next);
     }
@@ -673,16 +673,16 @@ function functionBody(source, name) {
 // Guard the serve-path process boundary and checked launch sites: exercising a finite set of
 // requests cannot establish that no other branch imports or starts a process, or bypasses a check.
 test('source scan: serve-path process imports, call sites and launch options stay confined', () => {
-  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/task-requirements.ts', 'bin/lib/terminal.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/teach-pages.ts', 'bin/lib/teach-export.ts', 'bin/lib/teach-server.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
+  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/task-requirements.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/teach.ts', 'bin/lib/teach-pages.ts', 'bin/lib/teach-export.ts', 'bin/lib/teach-server.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));
-  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.ts', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/terminal.ts']);
+  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.ts', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/short-replay.ts', 'bin/lib/task.ts']);
   for (const file of serve) {
     const src = read(file);
     assert.doesNotMatch(src, /from\s*['"][^'"]*(?:codex-review\.ts|host-install\.ts)['"]/, file);
     assert.doesNotMatch(src, /\bshell\s*:\s*true\b|(?<![.\w])(?:exec|execSync|execFile|eval)\s*\(|\bnew\s+Function\b/, file);
-    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : file === 'bin/lib/terminal.ts' ? [1, 1, 0] : /\/(?:labs\.ts|task\.ts)$/.test(file) ? [1, 0, 0] : [0, 0, 0];
+    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : /\/(?:labs\.ts|task\.ts)$/.test(file) ? [1, 0, 0] : [0, 0, 0];
     assert.deepEqual(['spawn', 'spawnSync', 'execFileSync'].map((name) => count(src, name)), expected, file);
     if (expected.some((n) => n !== 0)) {
       const imports = [...src.matchAll(/\bimport\s*(?:([^;'"]*?)\s*from\s*)?(['"])(?:node:)?child_process\2/g)];
@@ -697,34 +697,19 @@ test('source scan: serve-path process imports, call sites and launch options sta
   assert.match(gate, /import\s*\{[^}]*\brunGit\b[^}]*\}\s*from\s*['"]\.\/git\.ts['"]/);
   assert.match(gate, /\brunGit\s*\(/);
   assert.match(read('bin/lib/git.ts'), /\bexecFileSync\s*\(\s*['"]git['"]\s*,/);
-  for (const [file, name] of [['task', 'runGroup'], ['labs', 'launch'], ['terminal', 'startShell']]) {
+  for (const [file, name] of [['task', 'runChecker'], ['labs', 'launch']]) {
     const body = functionBody(read('bin/lib/' + file + '.ts'), name);
     assert.equal(count(body, 'spawn'), 1, name);
     assert.match(body, /\bdetached\s*:\s*true\b/);
-    if (file !== 'terminal') {
-      assert.match(body, /\bshell\s*:\s*false\b/);
-      assert.match(body, /\bcwd\s*:\s*ws\b/);
-      assert.match(body, /\benv\b/);
-      assert.match(body, /\bstdio\s*:\s*\[\s*['"]ignore['"]/);
-      assert.match(body, /['"]pipe['"]/);
-    }
+    assert.match(body, /\bshell\s*:\s*false\b/);
+    assert.match(body, /\bcwd\s*:\s*ws\b/);
+    assert.match(body, /\benv\b/);
+    assert.match(body, /\bstdio\s*:\s*\[\s*['"]ignore['"]/);
+    assert.match(body, /['"]pipe['"]/);
   }
-  const task = read('bin/lib/task.ts');
-  const group = functionBody(task, 'runGroup');
-  assert.match(group, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*['"]evidence['"]\s*,\s*lessonNumber\s*,\s*name\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
-  assert.equal([...group.matchAll(/\binherit\s*\?\s*['"]inherit['"]\s*:\s*['"]pipe['"]/g)].length, 2);
-  assert.equal(count(task, 'runGroup'), 3);
-  assert.deepEqual([...task.matchAll(/\brunGroup\s*\(\s*ws\s*,\s*lessonNumber\s*,\s*['"]([^'"]+)['"]/g)].map((m) => m[1]), ['check.sh', 'setup.sh']);
-  const terminal = read('bin/lib/terminal.ts');
-  assert.equal(count(functionBody(terminal, 'ptyAvailable'), 'spawnSync'), 1);
-  for (const name of ['ptyAvailable', 'startShell']) {
-    const body = functionBody(terminal, name);
-    for (const token of [/['"]-I['"]/, /['"]-c['"]/, /\bcwd\s*:\s*PYTHON_CWD\b/, /\benv\s*:\s*pythonEnv\b/]) assert.match(body, token, name);
-  }
-  assert.match(functionBody(terminal, 'ptyAvailable'), /['"]import pty['"]/);
-  assert.match(functionBody(terminal, 'ptyAvailable'), /\bstdio\s*:\s*['"]ignore['"]/);
-  const shell = functionBody(terminal, 'startShell');
-  for (const token of [/\bHELPER\b/, /\bworkspace\b/, /\.\.\.\s*launcherArgs\b/, /['"]--['"]/, /\.\.\.\s*start\.command\b/, /\bstdio\s*:\s*\[\s*['"]pipe['"]\s*,\s*['"]pipe['"]\s*,\s*['"]ignore['"]\s*,\s*['"]pipe['"]\s*,?\s*\]/]) assert.match(shell, token);
+  const checker = functionBody(read('bin/lib/task.ts'), 'runChecker');
+  assert.match(checker, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*['"]evidence['"]\s*,\s*lessonNumber\s*,\s*['"]check\.sh['"]\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
+  assert.match(checker, /\bstdio\s*:\s*\[\s*'ignore'\s*,\s*'pipe'\s*,\s*'pipe'\s*\]/);
   const labs = read('bin/lib/labs.ts');
   const check = functionBody(labs, 'checkPinnedScript');
   assert.match(check, /\breturn readLabScript\(ws, cmd\.script, cmd\.sha256\)/);
@@ -737,7 +722,6 @@ test('source scan: serve-path process imports, call sites and launch options sta
   const refusal = functionBody(labs, 'scriptStartRefusal');
   assert.match(refusal, /\bconst script = checkPinnedScript\(ws, cmd\);[\s\S]*?if \(!script\?\.matchesPin\) return /);
   assert.doesNotMatch(refusal, /\bawait\b/);
-  assert.match(functionBody(labs, 'labShell'), /\bscriptStartRefusal\(ws, script\)/);
   const launch = functionBody(labs, 'launch');
   assert.match(launch, /\bconst refusal = scriptStartRefusal\(ws, cmd\);[\s\S]*?if \(refusal !== null\) return [^\n]+[\s\S]*?\bspawn\s*\(/);
   assert.match(launch, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*cmd\s*\.\s*script\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
@@ -809,6 +793,33 @@ function read(reply) {
   return r;
 }
 const text = async (reply) => { const res = await reply; return [res.status, await res.text()]; };
+
+test('a lesson and lab manifest written for the removed lesson terminal still lint, serve and run', { timeout: 15000 }, async (t) => {
+  const ws = tempDir('rv-labs-terminal-');
+  cpSync(join(ROOT, 'test', 'fixtures', 'teach'), ws, { recursive: true });
+  mkdirSync(join(ws, 'labs'));
+  const script = (rel, body) => { writeFileSync(join(ws, rel), body, { mode: 0o755 }); return { script: rel, sha256: sha(body) }; };
+  const entry = { cost: 'Seconds', timeout: 30, up: script('labs/up.sh', '#!/bin/sh\necho up > up-ran\n'),
+    down: script('labs/down.sh', '#!/bin/sh\nexit 0\n'), shell: script('labs/shell.sh', '#!/bin/sh\necho shell > shell-ran\n') };
+  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({ version: 1, labs: { demo: entry } }));
+  const rel = 'lessons/0001-good.html';
+  const step = '<p>If the terminal beside this page is not in that folder, or you use a terminal of your own, change to it first.</p>\n<pre>node -p "3 * 6"</pre>\n</section>\n\n' +
+    `<section data-block="lab" aria-label="lab" data-lab="demo"><data class="lab-pin" value="${sha(JSON.stringify(['demo', entry]))}"></data><p>It writes one file <a data-cite="2026-01-01-fx-experiment">[3]</a>.</p><pre>up</pre></section>\n\n<section data-block="sources"`;
+  const page = readFileSync(join(ws, rel), 'utf8').replace('</section>\n\n<section data-block="sources"', () => step);
+  writeFileSync(join(ws, rel), page);
+  const vault = fixtureVault();
+  const findings = lintWorkspace(ws, { entries: buildManifest(vault).entries, vaultPath: vault, schema: loadSchema(ROOT), teachSchema: SCHEMA, now: '2026-01-02' });
+  assert.deepEqual(findings.filter((f) => !f.warning && [rel, 'labs/labs.json'].includes(f.file)), []);
+  const s = await labServer(ws);
+  t.after(s.close);
+  const headers = { Cookie: `rv-labs-${s.port}=${s.session}` };
+  const served = await req(s.port, { path: `/${rel}`, headers });
+  assert.equal(served.status, 200);
+  assert.ok(served.text.includes('<p>If the terminal beside this page') && served.text.includes(' data-lab-live>'));
+  assert.equal((await req(s.port, { path: `/term/${rel}`, headers })).status, 404);
+  assert.deepEqual(await text(s.act('run')), [200, 'lab: exit 0\n']);
+  assert.deepEqual([existsSync(join(ws, 'up-ran')), existsSync(join(ws, 'shell-ran'))], [true, false]);
+});
 
 test('spec 49 test 1: two unrelated labs on the same code', async () => {
   // A: up keeps a background sleep, a stand-in service, in its foreground; verify checks it while up runs.

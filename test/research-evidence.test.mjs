@@ -1,3 +1,4 @@
+import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -296,6 +297,17 @@ test('list returns the repaired addresses and final rows for captured, reused, f
     { i: 2, title: 'Failed', url: FAIL, status: 'failed', code: 'policy-refused', claims: 1, quotesFound: 0, text: false },
     { i: 3, title: 'Mirror', url: MIRROR, status: 'same-document', sameAs: 0, claims: 1, quotesFound: 1, text: true },
   ] });
+});
+
+test('a run takes the whole source at an address, and finds its text, with an excerpt of it in the vault', async t => {
+  const fx = fixture(t);
+  oldSource(fx);
+  const cut = captureExcerpt(fx.vault, OLD, [{ quote: QUOTE }, PADDING.trim().slice(0, 80)], { title: 'A cut of the reference', pluginRoot: REPO_ROOT });
+  assert.ok('id' in cut, JSON.stringify(cut));
+  await finish(fx, [page({ claims: [claim(QUOTE)] })]);
+  assert.equal(json(fx, 'page-0.json').sourceId, OLD);
+  assert.deepEqual(answer(await evidence(fx, { view: 'search', words: ['whole sentence'] })),
+    { view: 'search', hits: [{ i: 0, n: 3, text: QUOTE }], more: false });
 });
 
 test('page returns the exact evidence for stored, live and missing quotes', async t => {

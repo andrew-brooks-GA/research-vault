@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { run as gate } from '../bin/commands/gate.ts';
 import { recordVerdict } from '../bin/lib/gate.ts';
-import { testEnv, tmpVault } from './helpers.mjs';
+import { put, testEnv, tmpVault } from './helpers.mjs';
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '..');
 const unbound = 'staged gated files: none (no .research-vault.json binding here, so nothing is gated)\n';
@@ -36,7 +36,7 @@ function repo(t) {
 
 function snapshot(root) {
   return readdirSync(root, { recursive: true }).filter(p => p !== '.git' && !p.startsWith('.git/'))
-    .sort().map(p => [p, lstatSync(join(root, p)).isSymbolicLink() ? readlinkSync(join(root, p)) : readFileSync(join(root, p))]);
+    .sort().map(p => [p, lstatSync(join(root, p)).isSymbolicLink() ? readlinkSync(join(root, p)) : lstatSync(join(root, p)).isDirectory() ? 'folder' : readFileSync(join(root, p))]);
 }
 
 test('gate staged with no binding reports nothing gated, with or without --check', (t) => {
@@ -701,4 +701,257 @@ test('gate staged selects a lesson by a staged requirements file deleted from th
   rmSync(join(root, req));
   const r = cli('--check');
   assert.deepEqual([r.status, r.stdout], [1, differ(req)], r.stderr);
+});
+
+// A bound repository with a second binding, to its own empty vault, in nested/. `pass` adds a PASS row to one of the two ledgers.
+function nestedBinding(t, { outer = ['**/*.md'], inner = ['*.md'], vault = 'research' } = {}) {
+  const ctx = bound(t, { vault: 'research', gates: { globs: outer } });
+  mkdirSync(join(ctx.root, 'nested', 'research'), { recursive: true });
+  writeFileSync(join(ctx.root, 'nested', '.research-vault.json'), JSON.stringify({ vault, gates: { globs: inner } }));
+  const stage = (file, text) => {
+    mkdirSync(dirname(join(ctx.root, file)), { recursive: true });
+    writeFileSync(join(ctx.root, file), text);
+    ctx.git('add', file);
+  };
+  const pass = (folder, file) => recordVerdict(join(ctx.root, folder), join(ctx.root, file), 'PASS');
+  return { ...ctx, stage, pass };
+}
+const LEDGER = '.research-vault-ledger.jsonl';
+
+test('gate staged refuses a file under a nested binding that only the outer ledger passes', { timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, pass } = nestedBinding(t);
+  stage('nested/a.md', 'A claim.\n');
+  pass('.', 'nested/a.md');
+  const before = snapshot(root), index = git('write-tree');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/a.md: none\n', '']);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(existsSync(join(root, 'nested', LEDGER)), false);
+  assert.equal(git('write-tree'), index);
+});
+
+test('gate staged passes a file under a nested binding by the nested ledger, and names it from the outer folder', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage, pass } = nestedBinding(t);
+  stage('nested/a.md', 'A claim.\n');
+  pass('nested', 'nested/a.md');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'nested/a.md: PASS\n', '']);
+  assert.equal(existsSync(join(root, LEDGER)), false);
+});
+
+test('gate staged matches the globs of a nested binding at its own folder, and not the outer globs', { timeout: 60_000 }, (t) => {
+  const { cli, stage } = nestedBinding(t, { inner: ['docs/*.md'] });
+  stage('nested/docs/gated.md', 'A claim.\n');
+  stage('nested/other.md', 'Matched by the outer globs only.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/docs/gated.md: none\n', '']);
+});
+
+test('gate staged run from the folder of a nested binding judges a file above it by the outer binding', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage, pass } = nestedBinding(t);
+  stage('outer.md', 'An outer claim.\n');
+  stage('nested/a.md', 'A claim.\n');
+  pass('.', 'outer.md');
+  pass('nested', 'nested/a.md');
+  const r = cli('--check', '--cwd', join(root, 'nested'));
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'a.md: PASS\n../outer.md: PASS\n', '']);
+});
+
+test('gate staged counts the cited ids that the vault of the nested binding does not hold', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage } = nestedBinding(t);
+  put(join(root, 'research'), 'note', '2026-01-01-outer-only');
+  stage('nested/a.md', '# A\n\n<!-- evidence: 2026-01-01-outer-only -->\n\nA claim.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/a.md: none (1 cited id not in this vault)\n', '']);
+});
+
+test('gate staged judges a page under a nested binding by the nested ledger when only its image is staged', { timeout: 60_000 }, (t) => {
+  const { cli, git, stage, pass } = nestedBinding(t);
+  const page = 'nested/ws/lessons/0001-x.html';
+  stage('nested/ws/MISSION.md', '# m\n');
+  stage(page, FIGURE);
+  stage('nested/ws/assets/shot.png', PNG(1));
+  git('commit', '-qm', 'Lesson');
+  stage('nested/ws/assets/shot.png', PNG(2));
+  pass('nested', page);
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, `${page}: PASS\n`, '']);
+});
+
+test('gate staged exits 2 on an invalid nested binding and names it, though the outer ledger passes the file', { timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, pass } = nestedBinding(t);
+  stage('nested/a.md', 'A claim.\n');
+  pass('.', 'nested/a.md');
+  const binding = join(root, 'nested', '.research-vault.json');
+  const refused = (why) => {
+    const before = snapshot(root), index = git('write-tree');
+    const r = cli('--check');
+    assert.deepEqual([r.status, r.stdout], [2, '']);
+    assert.ok(r.stderr.startsWith(`error: ${binding}: invalid .research-vault.json: ${why}`), r.stderr);
+    assert.deepEqual(snapshot(root), before);
+    assert.equal(git('write-tree'), index);
+  };
+  writeFileSync(binding, '{');
+  refused('Expected property name');
+  writeFileSync(binding, '{"vault":3}');
+  refused('vault must be a string\n');
+  unlinkSync(binding);
+  mkdirSync(binding);
+  refused('must be a regular file\n');
+});
+
+test('gate staged exits 2 on a nested binding to a refused vault, and leaves that vault alone', { timeout: 60_000 }, (t) => {
+  const outside = realpathSync(tmpVault('rv-refused-vault-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(join(outside, 'sentinel'), 'Outside bytes.\n');
+  const { root, git, cli, stage, pass } = nestedBinding(t, { vault: outside });
+  stage('nested/a.md', 'A claim.\n');
+  pass('.', 'nested/a.md');
+  const before = snapshot(root), outsideBefore = snapshot(outside), index = git('write-tree');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout], [2, '']);
+  assert.ok(r.stderr.startsWith(`error: The binding at ${join(root, 'nested', '.research-vault.json')} names a vault outside its repository that is not one of your own.`), r.stderr);
+  assert.deepEqual([snapshot(root), snapshot(outside)], [before, outsideBefore]);
+  assert.equal(git('write-tree'), index);
+});
+
+test('gate staged --vault names the vault for a nested binding too', { timeout: 60_000 }, (t) => {
+  const outside = realpathSync(tmpVault('rv-refused-vault-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const { root, cli, stage, pass } = nestedBinding(t, { vault: outside });
+  stage('nested/a.md', 'A claim.\n');
+  pass('nested', 'nested/a.md');
+  const r = cli('--check', '--vault', join(root, 'research'));
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'nested/a.md: PASS\n', '']);
+});
+
+test('gate staged is not stopped by an invalid binding over a page that references nothing staged, clean or changed', { timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, pass } = nestedBinding(t);
+  stage('nested/ws/MISSION.md', '# m\n');
+  stage('nested/ws/lessons/0001-x.html', FIGURE);
+  git('commit', '-qm', 'Lesson');
+  writeFileSync(join(root, 'nested', '.research-vault.json'), '{');
+  stage('outer.md', 'An outer claim.\n');
+  pass('.', 'outer.md');
+  const clean = cli('--check');
+  assert.deepEqual([clean.status, clean.stdout, clean.stderr], [0, 'outer.md: PASS\n', '']);
+  writeFileSync(join(root, 'nested/ws/lessons/0001-x.html'), '<p>Changed, not staged.</p>\n');
+  const changed = cli('--check');
+  assert.deepEqual([changed.status, changed.stdout, changed.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged selects a page by its staged image when a binding stands over the image alone', { timeout: 60_000 }, (t) => {
+  const { root, git, cli } = lessonWithImage(t);
+  git('reset', '-q');
+  writeFileSync(join(root, 'ws/assets/.research-vault.json'), JSON.stringify({ vault: 'research' }));
+  mkdirSync(join(root, 'ws/assets/research'));
+  git('add', 'ws/assets/shot.png');
+  const r = cli('--check', '--cwd', join(root, 'ws/assets'));
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, '../lessons/0001-x.html: none\n', '']);
+});
+
+test('gate staged selects a page that only its own nested binding gates by a staged image outside that binding', { timeout: 60_000 }, (t) => {
+  const { git, cli, stage, pass } = nestedBinding(t, { outer: ['*.md'], inner: ['*.html'] });
+  stage('nested/p.html', FIGURE);
+  stage('assets/shot.png', PNG(1));
+  pass('nested', 'nested/p.html');
+  git('commit', '-qm', 'Page');
+  stage('assets/shot.png', PNG(2));
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/p.html: none\n', '']);
+});
+
+test('gate staged run from the folder of the only binding gates that folder and nothing outside it', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage } = nestedBinding(t, { inner: ['*.md', '../*.md'] });
+  unlinkSync(join(root, '.research-vault.json'));
+  stage('outer.md', 'Outside the binding.\n');
+  stage('nested/a.md', 'A claim.\n');
+  const r = cli('--check', '--cwd', join(root, 'nested'));
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'a.md: none\n', '']);
+});
+
+test('gate staged is not stopped by a changed page over 1 MiB that no gate covers', { timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, record } = nestedBinding(t);
+  stage('big.html', `<p>${'x'.repeat(1_100_000)}</p>\n`);
+  git('commit', '-qm', 'Large page');
+  writeFileSync(join(root, 'big.html'), '<p>Changed, not staged.</p>\n');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged passes over a page that a sparse checkout leaves out', { timeout: 60_000 }, (t) => {
+  const { root, git, cli, page } = lessonWithImage(t);
+  git('update-index', '--skip-worktree', page);
+  rmSync(join(root, page));
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'staged gated files: none\n', '']);
+});
+
+test('gate staged does not scan a tracked page that no gate covers', { timeout: 60_000 }, (t) => {
+  const { git, cli, stage, record } = nestedBinding(t);
+  // An unclosed <figure on every ninth byte: the search for their ends takes time by the square of the size.
+  stage('big.html', `<section data-block="fact">${'<figure '.repeat(60_000)}\n`);
+  git('commit', '-qm', 'Page');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  const started = Date.now();
+  const r = cli('--check');
+  assert.ok(Date.now() - started < 8000);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged does not read the target of a tracked link that no gate covers, a large file or a folder', { ...posix, timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, record } = nestedBinding(t);
+  const outside = realpathSync(tmpVault('rv-precommit-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  // A file with no data in it, longer than the longest string Node can make: a read of it as text throws.
+  writeFileSync(join(outside, 'large'), '');
+  truncateSync(join(outside, 'large'), 600_000_000);
+  symlinkSync(join(outside, 'large'), join(root, 'large.html'));
+  symlinkSync(outside, join(root, 'folder.html'));
+  git('add', 'large.html', 'folder.html');
+  git('commit', '-qm', 'Links');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged passes over a tracked link that leads to itself', { ...posix, timeout: 60_000 }, (t) => {
+  const { root, git, cli, stage, record } = nestedBinding(t);
+  symlinkSync('loop.html', join(root, 'loop.html'));
+  git('add', 'loop.html');
+  git('commit', '-qm', 'Link');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged passes over a tracked link into a folder that cannot be read, and the page there', { timeout: 60_000, skip: process.getuid === undefined || process.getuid() === 0 }, (t) => {
+  const { root, git, cli, stage, record } = nestedBinding(t);
+  stage('closed/p.html', '<p>A page.</p>\n');
+  symlinkSync('closed/p.html', join(root, 'into.html'));
+  git('add', 'into.html');
+  git('commit', '-qm', 'Pages');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  chmodSync(join(root, 'closed'), 0);
+  let r;
+  try { r = cli('--check'); } finally { chmodSync(join(root, 'closed'), 0o700); }
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
+});
+
+test('gate staged does not wait on a gated page that is a link to a FIFO', { ...posix, timeout: 60_000 }, (t) => {
+  const { root, run, git, cli, stage, record } = nestedBinding(t, { outer: ['*.md', '*.html'] });
+  assert.equal(run('mkfifo', ['pipe']).status, 0);
+  symlinkSync('pipe', join(root, 'fifo.html'));
+  git('add', 'fifo.html');
+  git('commit', '-qm', 'Link');
+  stage('outer.md', 'An outer claim.\n');
+  record('outer.md');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
 });

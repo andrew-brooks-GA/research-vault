@@ -299,7 +299,7 @@ test('fieldOrder uses the source field order for a one-element source list', () 
     'title', 'type', 'created', 'updated', 'domain', 'stage', 'topics', 'status', 'related',
     'volatility', 'verifications', 'superseded_by', 'source_type', 'source_url', 'source_author',
     'source_date', 'captured_via', 'attachments', 'content_hash', 'subject', 'series',
-    'authority_tier', 'authority_basis', 'summary',
+    'authority_tier', 'authority_basis', 'summary', 'excerpt_of', 'excerpt_lines',
   ]);
 });
 

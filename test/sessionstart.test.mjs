@@ -16,10 +16,10 @@ const ver = (date) => [{ date, by_type: 'human', by_id: '', method: 'human-spot-
 const iso = (d) => d.toISOString().slice(0, 10);
 const record = (date) => `---\ntitle: r\ntype: learning-record\ndate: ${iso(date)}\nstatus: active\nkind: understanding\n---\n# r\n`;
 
-// A bound repo with one workspace: two learning records (one review-due) and two reference docs
-// (one stale); `attempt` adds one graded attempt (1 of 3 wrong) on lesson 0001-x. The mission asks for reminders
-// every 21 days unless `reminders` is false (issue 79 D2).
-function repo({ due = true, attempt = false, reminders = true, workspace = 'k8s' } = {}) {
+// A bound repo with one workspace: two learning records and two reference docs (one stale unless `stale` is false);
+// `attempt` adds one graded attempt (1 of 3 wrong) on lesson 0001-x. The mission is an older one that asks for
+// reminders every 21 days, and one record is older than that: neither changes the line.
+function repo({ stale = true, attempt = false, workspace = 'k8s' } = {}) {
   const root = tmpVault('rv-sessionstart-');
   const vault = join(root, 'research');
   mkdirSync(vault, { recursive: true });
@@ -29,11 +29,11 @@ function repo({ due = true, attempt = false, reminders = true, workspace = 'k8s'
   const ws = join(root, 'learn', workspace);
   mkdirSync(join(ws, 'learning-records'), { recursive: true });
   mkdirSync(join(ws, 'reference'), { recursive: true });
-  writeFileSync(join(ws, 'MISSION.md'), reminders ? '# m\n\n## Constraints\n- Reminders: every 21 days\n' : '# m\n');
-  writeFileSync(join(ws, 'learning-records', '0001-a.md'), record(due ? day(21 + 1) : day(1)));
+  writeFileSync(join(ws, 'MISSION.md'), '# m\n\n## Constraints\n- Reminders: every 21 days\n');
+  writeFileSync(join(ws, 'learning-records', '0001-a.md'), record(day(21 + 1)));
   writeFileSync(join(ws, 'learning-records', '0002-b.md'), record(day(1)));
   writeFileSync(join(ws, 'reference', 'fresh.html'), '<a href="https://e.com/fresh">x</a>\n');
-  writeFileSync(join(ws, 'reference', 'stale.html'), `<a href="https://e.com/${due ? 'old' : 'fresh'}">x</a>\n`);
+  writeFileSync(join(ws, 'reference', 'stale.html'), `<a href="https://e.com/${stale ? 'old' : 'fresh'}">x</a>\n`);
   if (attempt) {
     mkdirSync(join(ws, 'attempts'), { recursive: true });
     writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
@@ -42,38 +42,30 @@ function repo({ due = true, attempt = false, reminders = true, workspace = 'k8s'
   return { root, vault, ws };
 }
 
-test('workspaceBrief counts review-due records and stale reference docs', () => {
+test('workspaceBrief counts stale reference docs', () => {
   const { vault, ws } = repo();
   assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation');
+    'research-teach learn/k8s: 1 reference doc(s) with a stale citation');
 });
 
 test('workspaceBrief adds the last attempt clause', () => {
   const { vault, ws } = repo({ attempt: true });
   assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x');
-  // An attempt alone is enough to print the line.
-  const quiet = repo({ due: false, attempt: true });
-  assert.equal(workspaceBrief(quiet.ws, quiet.vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 0 record(s) review-due; 0 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x');
-});
-
-test('workspaceBrief is empty when nothing is due and there is no attempt', () => {
-  const { vault, ws } = repo({ due: false });
-  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'), '');
-});
-
-test('workspaceBrief without reminders leaves out the review-due count (issue 79 D2)', () => {
-  const { vault, ws } = repo({ reminders: false, attempt: true });
-  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
     'research-teach learn/k8s: 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x');
-  const quiet = repo({ reminders: false, due: false });
-  assert.equal(workspaceBrief(quiet.ws, quiet.vault, NOW, 'learn/k8s'), '');
+  // An attempt alone is enough to print the line.
+  const quiet = repo({ stale: false, attempt: true });
+  assert.equal(workspaceBrief(quiet.ws, quiet.vault, NOW, 'learn/k8s'),
+    'research-teach learn/k8s: 0 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x');
+});
+
+test('workspaceBrief is empty when no citation is stale and there is no attempt', () => {
+  const { vault, ws } = repo({ stale: false });
+  assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'), '');
 });
 
 // Issue 79 D6: a task attempt is named by its summary, never a score.
 test('workspaceBrief names a task attempt by its summary (issue 79 D6)', () => {
-  const { vault, ws } = repo({ reminders: false, due: false });
+  const { vault, ws } = repo({ stale: false });
   mkdirSync(join(ws, 'attempts'), { recursive: true });
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 3\nwrong: [0, 1, 2]\nrecords: []\npassed: []\nfailed: [a-exists]\nunreached: [b-exists, b-text]\ntested: []\n---\n');
@@ -90,7 +82,7 @@ test('workspaceBrief screens a line break and right-to-left override in a lesson
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: "0001-x\\nnext\u202eline"\ntotal: 3\nwrong: [2]\nrecords: []\n---\n');
   assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x nextline');
+    'research-teach learn/k8s: 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-x nextline');
 });
 
 test('workspaceBrief keeps task attempt list items on one line', () => {
@@ -98,7 +90,7 @@ test('workspaceBrief keeps task attempt list items on one line', () => {
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntested: []\npassed: ["a\\nb"]\nfailed:\n  - "c\\nd"\nunreached: ["e\\nf"]\n---\n');
   assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt on 0001-x: ok a b; failed c d; not reached e f');
+    'research-teach learn/k8s: 1 reference doc(s) with a stale citation; last attempt on 0001-x: ok a b; failed c d; not reached e f');
 });
 
 test('workspaceBrief keeps a text quiz total on one line after computing the score', () => {
@@ -106,11 +98,11 @@ test('workspaceBrief keeps a text quiz total on one line after computing the sco
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: "3\\n\u200d"\nwrong: [2]\nrecords: []\n---\n');
   assert.equal(workspaceBrief(ws, vault, NOW, 'learn/k8s'),
-    'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt NaN/3 on 0001-x');
+    'research-teach learn/k8s: 1 reference doc(s) with a stale citation; last attempt NaN/3 on 0001-x');
 });
 
 function lastAttempt(t, fields) {
-  const { root, vault, ws } = repo({ due: false, attempt: true });
+  const { root, vault, ws } = repo({ stale: false, attempt: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     `---\ntype: attempt\ndate: 2026-01-01\n${fields}\n---\n`);
@@ -144,7 +136,7 @@ test('CLI prints the workspace line after the summary line', () => {
   assert.equal(r.status, 0);
   const lines = r.stdout.trim().split('\n');
   assert.equal(lines[0], `research-vault: 2 entries; 1 stale; ${vault} (project)`);
-  assert.equal(lines[1], 'research-teach learn/k8s: 1 record(s) review-due; 1 reference doc(s) with a stale citation');
+  assert.equal(lines[1], 'research-teach learn/k8s: 1 reference doc(s) with a stale citation');
   assert.equal(lines.length, 2);
 });
 
@@ -156,16 +148,16 @@ test('CLI quotes a workspace name that could forge a research-vault line', (t) =
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd }), cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0, r.error ?? r.stderr);
   assert.equal(r.stdout, `research-vault: 2 entries; 1 stale; ${vault} (project)\n`
-    + 'research-teach "learn/k8s research-vault: forged" [name screened]: 1 record(s) review-due; 1 reference doc(s) with a stale citation\n');
+    + 'research-teach "learn/k8s research-vault: forged" [name screened]: 1 reference doc(s) with a stale citation\n');
 });
 
 test('CLI outside a bound repo prints the summary line only', () => {
   const { vault } = repo();
-  // cwd has no .research-vault.json but holds a workspace with a review-due learning record.
+  // cwd has no .research-vault.json but holds a workspace with an attempt.
   const elsewhere = tmpVault('rv-sessionstart-cwd-');
-  mkdirSync(join(elsewhere, 'ws', 'learning-records'), { recursive: true });
+  mkdirSync(join(elsewhere, 'ws', 'attempts'), { recursive: true });
   writeFileSync(join(elsewhere, 'ws', 'MISSION.md'), '# m\n');
-  writeFileSync(join(elsewhere, 'ws', 'learning-records', '0001-a.md'), record(day(21 + 1)));
+  writeFileSync(join(elsewhere, 'ws', 'attempts', 'a-20260101-120000-0001.md'), '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 3\nwrong: [2]\nrecords: []\n---\n');
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: elsewhere }), cwd: elsewhere, env: testEnv({ RESEARCH_VAULT_PATH: vault }), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, `research-vault: 2 entries; 1 stale; ${vault} (env)\n`);
@@ -194,7 +186,7 @@ test('CLI names a checkout whose claims reviewer differs from the plugin running
     spawnSync('git', ['-C', dir, 'init', '-q'], { env: testEnv() });
   };
   for (const [name, body, notice] of [['research-vault', 'another reviewer\n', true], ['research-vault', own, false], ['something-else', 'another reviewer\n', false]]) {
-    const { root, vault } = repo({ due: false });
+    const { root, vault } = repo({ stale: false });
     checkout(root, name, body);
     const r = run(root, vault);
     assert.equal(r.status, 0);
@@ -202,7 +194,7 @@ test('CLI names a checkout whose claims reviewer differs from the plugin running
     if (notice) assert.ok(r.stdout.includes(`--plugin-dir ${realpathSync(root)}`), r.stdout);
   }
   // A checkout inside the bound repo, as a worktree is: its own reviewer decides, and the advice names it.
-  const { root, vault } = repo({ due: false });
+  const { root, vault } = repo({ stale: false });
   checkout(root, 'research-vault', own);
   const inner = join(root, 'wt');
   checkout(inner, 'research-vault', 'another reviewer\n');
@@ -380,7 +372,7 @@ test('SessionStart uses the same day for vault staleness and workspace citations
   assert.deepEqual(f.run(JSON.stringify({ cwd: f.cwd })), {
     status: 0,
     stdout: `research-vault: 2 entries; 0 stale; ${f.vault} (project)\n`
-      + 'research-teach learn/teach: 1 record(s) review-due; 0 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good\n',
+      + 'research-teach learn/teach: 0 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good\n',
     stderr: '',
   });
 });
@@ -390,7 +382,7 @@ test('SessionStart keeps the vault stale cutoff at UTC midnight on the cutoff da
   assert.deepEqual(f.run(JSON.stringify({ cwd: f.cwd })), {
     status: 0,
     stdout: `research-vault: 2 entries; 0 stale; ${f.vault} (project)\n`
-      + 'research-teach learn/teach: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good\n',
+      + 'research-teach learn/teach: 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good\n',
     stderr: '',
   });
 });
@@ -416,7 +408,7 @@ test('SessionStart prints only the vault summary when package.json is a list', t
 });
 
 test('workspaceBrief subtracts the length field of a map in wrong', t => {
-  const { root, vault, ws } = repo({ attempt: true, reminders: false });
+  const { root, vault, ws } = repo({ attempt: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 3\nwrong:\n  length: "2"\n---\n');
@@ -425,7 +417,7 @@ test('workspaceBrief subtracts the length field of a map in wrong', t => {
 });
 
 test('workspaceBrief subtracts the length of text in wrong', t => {
-  const { root, vault, ws } = repo({ attempt: true, reminders: false });
+  const { root, vault, ws } = repo({ attempt: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 5\nwrong: abc\n---\n');
@@ -434,7 +426,7 @@ test('workspaceBrief subtracts the length of text in wrong', t => {
 });
 
 test('workspaceBrief gives full credit when wrong is absent', t => {
-  const { root, vault, ws } = repo({ attempt: true, reminders: false });
+  const { root, vault, ws } = repo({ attempt: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(ws, 'attempts', 'a-20260101-120000-0001.md'),
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 3\n---\n');

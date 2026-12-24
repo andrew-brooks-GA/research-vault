@@ -11,6 +11,7 @@ import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
+import { extractText } from '../bin/lib/extract.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 
@@ -27,6 +28,57 @@ function writePlan(entries) {
 }
 
 const NOW = { now: '2026-06-12', pluginRoot: REPO_ROOT };
+
+test('batch: ingest advice retries an unhashed source with single capture', { timeout: 30000 }, async t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const url = 'https://example.org/page.html';
+  const list = join(dirname(dir), 'urls.txt');
+  writeFileSync(list, url);
+  const page = Buffer.from('<html><body><script>tracker=1</script><p>New words</p></body></html>');
+  const fetch = async () => ({ body: page });
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([{ type: 'source', title: 'Pointer', url }]));
+  runBatch(dir, plan, NOW);
+  const before = snapshotBatchVault(dir);
+  const refused = await ingest(dir, list, { ...NOW, fetch, storeBody: true, ackDataEgress: true });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.match(refused.errors[0].error, /unhashed of .*Use single capture with --type source --url <url> --content-file <file holding the page's text> --store-body --ack-data-egress --subject-name <name> --subject-version <unused version> --title <title giving an unused id>/);
+  const file = join(dirname(dir), 'page.txt');
+  writeFileSync(file, extractText(page, 'page.html'));
+  const retry = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'capture', '--vault', dir,
+    '--type', 'source', '--url', url, '--content-file', file, '--store-body', '--ack-data-egress',
+    '--subject-name', 'Page', '--subject-version', '2', '--title', 'Revised'],
+  { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(retry.error);
+  assert.equal(retry.status, 0, retry.stderr);
+  const entry = readEntry(retry.stdout.trim().slice('created '.length));
+  assert.equal(entry.data.subject.version, '2');
+  assert.match(entry.body, /New words/);
+  assert.doesNotMatch(entry.body, /<[^>]+>|tracker/);
+});
+
+test('batch: --continue keeps an unhashed item error before a write failure', async t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const item = { type: 'source', title: 'First', url: 'https://example.org/first' };
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([item]));
+  runBatch(dir, plan, NOW);
+  writeFileSync(plan, JSON.stringify([{ ...item, storeBody: true, content: 'New' },
+    { type: 'source', title: 'Second', url: 'https://example.org/second' }]));
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  t.mock.method(fs, 'linkSync', () => { throw new Error('injected failure'); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const before = snapshotBatchVault(dir);
+  const reply = runBatch(dir, plan, { ...NOW, continue: true, ackDataEgress: true });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(reply.errors.map(item => item.index), [0, -1]);
+  assert.match(reply.errors[0].error, /^unhashed of 2026-06-12-first/);
+  assert.match(reply.errors[1].error, /write failed at .*second.md.*injected failure/);
+});
 
 test('batch: reports an invalid programmatic entry id and still skips a duplicate sibling without writes', t => {
   function snapshotTree(dir) {

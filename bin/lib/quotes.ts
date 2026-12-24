@@ -1,14 +1,14 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
-import { readEntry, writeEntry, TYPE_FOLDER } from './fsutil.ts';
+import { sourceFile } from './excerpt.ts';
+import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.ts';
+import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
@@ -29,7 +29,7 @@ type QuoteOptions = {
   runKey?: unknown;
   preparedPage?: LivePage;
 };
-type Match = { lines: number[]; context: string };
+type Match = { lines: number[]; end: number; context: string };
 type LivePage = { matches: Map<string, Match> } | { error: string };
 type Verification = Exclude<ShapedFields['verifications'], '' | undefined>[number];
 type QuoteResult = { n?: unknown } & (
@@ -55,7 +55,8 @@ const QUOTE_NOTE_EXCERPT_MAX = 300;
 const soft = (text: unknown) => String(text).replace(/`/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
 // A quote can cross adjacent lines, but cannot match the two spaces around a blank line.
 // Count only the first occurrence that starts on each line.
-function matchText(lines: readonly string[]) {
+// `end` is the last line of the first occurrence.
+export function matchText(lines: readonly string[]): (quote: string) => Match | undefined {
   const normalized = lines.map(soft);
   const text = normalized.join(' ');
   return (quote: string): Match | undefined => {
@@ -73,7 +74,7 @@ function matchText(lines: readonly string[]) {
       if (line === lines.length) break;
     }
     const first = hits[0];
-    if (first !== undefined) return { lines: hits, context: around(lines, first, firstEnd) };
+    if (first !== undefined) return { lines: hits, end: firstEnd, context: around(lines, first, firstEnd) };
     return undefined;
   };
 }
@@ -81,8 +82,12 @@ function matchText(lines: readonly string[]) {
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
-const quoteText = (item: unknown) => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
+export const quoteText = (item: unknown): string => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
 const wordCount = (quote: string) => quote ? quote.split(' ').length : 0;
+export function quoteRefusal(quote: string): string | null {
+  const words = wordCount(quote);
+  return words < QUOTE_WORDS_MIN || quote.length < QUOTE_CHARS_MIN ? `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` : null;
+}
 
 export function prepareLiveQuotes(body: Buffer, path: string, items: readonly unknown[]): LivePage {
   const text = extractText(body, path);
@@ -93,7 +98,7 @@ export function prepareLiveQuotes(body: Buffer, path: string, items: readonly un
   const matches = new Map<string, Match>();
   for (const item of items) {
     const quote = quoteText(item);
-    if (quote.length < QUOTE_CHARS_MIN || wordCount(quote) < QUOTE_WORDS_MIN || matches.has(quote)) continue;
+    if (quoteRefusal(quote) || matches.has(quote)) continue;
     const hit = match(quote);
     if (hit) matches.set(quote, hit);
   }
@@ -109,10 +114,11 @@ export function prepareLiveQuotes(body: Buffer, path: string, items: readonly un
 export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unknown, opts: QuoteOptions = {}): Promise<QuoteResult[]> {
   const clock = new Date();
   buildManifest(vaultPath, clock);
-  const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(String(id)) || !existsSync(path)) throw new Error(`not a source entry of this vault: ${id}`);
+  const path = sourceFile(vaultPath, String(id));
+  if (!path) throw new Error(`not a source entry of this vault: ${id}${sameWords(vaultPath, String(id), 'source')}`);
   const entry = readEntry(path);
   if (entry.data.type !== 'source') throw new Error(`not a source entry of this vault: ${id}`);
+  if (entry.data.excerpt_of) throw new Error(`${id} is an excerpt; check quotes against ${screenText(entry.data.excerpt_of)}`);
   if (!Array.isArray(quotes)) throw new Error('--quotes takes a file holding a JSON array of quotes');
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
@@ -162,8 +168,8 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   for (const item of items) {
     const quote = quoteText(item);
     const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
-    const words = wordCount(quote);
-    if (words < QUOTE_WORDS_MIN || quote.length < QUOTE_CHARS_MIN) { out.push({ ...base, found: false, refused: true, reason: `a quote is one whole sentence of four words and twenty characters or more; this one has ${words} words and ${quote.length} characters` }); continue; }
+    const short = quoteRefusal(quote);
+    if (short) { out.push({ ...base, found: false, refused: true, reason: short }); continue; }
     let hit = matchBody?.(quote);
     let foundIn: 'body' | 'page' = 'body', reason = 'not on one line or over adjacent lines of the stored text';
     if (!hit && fetch) {

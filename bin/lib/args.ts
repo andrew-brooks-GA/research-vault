@@ -16,13 +16,13 @@ type ParsedArgs = {
 // and ignored there. `--topics` is a list for capture and init and takes no value for lint and manifest.
 const TABLES: Record<string, OptionNames> = {
   advise: ['', 'json'],
-  capture: ['answer-summary authority-basis authority-tier batch body-file by-id captured-via confidence content content-file content-hash contributing-ids cwd date-run domain fill language model-id operation-id outcome provider question related series source-type sources state subject-name subject-version summary synthesis-basis task title topics type url volatility',
-    'ack-data-egress continue discard force json replace scaffold store-body tested'],
+  capture: ['answer-summary authority-basis authority-tier batch body-file by-id captured-via confidence content content-file content-hash contributing-ids cwd date-run domain excerpt fill language model-id operation-id outcome passages provider question related series source-type sources state subject-name subject-version summary synthesis-basis task title topics type url volatility',
+    'ack-data-egress ack-no-writers remove-writer-lock continue discard force json replace scaffold store-body tested'],
   check: ['cwd now', 'check json report'],
   compile: ['', 'stdout'],
   embed: ['cwd', 'ack-data-egress'],
   export: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'],
-  gate: ['cwd expect extra packet run', 'changed check json'],
+  gate: ['cwd dispatch expect extra packet reply run', 'changed check json'],
   host: ['at cwd draft effort extra model out role', 'dry-run without-hooks'],
   init: ['code-links domain globs topics volatility', 'force project refresh-docs set-default'],
   lint: ['', 'check fix json topics'],
@@ -32,8 +32,8 @@ const TABLES: Record<string, OptionNames> = {
   related: ['depth direction format rel', ''],
   research: ['question slots store-text live-check give-up', ''],
   search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
-  teach: ['answered answers body-file by kind lesson minutes needle out pass reason result title topic',
-    'cancel certify dry-run fix hints labs no-hints prose skip-ungated start terminal'],
+  teach: ['answered answers body-file by kind lesson needle out reason result title topic',
+    'confirm dry-run fix hints labs network prose skip-ungated store'],
   trust: ['', 'revoke show yes'],
   verify: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'],
 };

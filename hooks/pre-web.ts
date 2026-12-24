@@ -60,7 +60,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
       if ([entry.data[field] ?? []].flat().some((ref) => ref && typeof ref !== 'string'))
         throw new Error('buildManifest: expected a string edge target');
     }
-    if (entry.data.status === 'superseded') continue;
+    if (entry.data.status === 'superseded' || entry.data.excerpt_of) continue; // The source it is cut from is the hit.
     if (url && normalizeUrlSafe(entry.data.source_url) === url) urlHits.push(entry);
     const topics = (entry.data.topics || []).map((topic: unknown) => textValue(topic ?? '')).join(' ');
     const hay = `${textValue(entry.data.title || '')} ${topics} ${textValue(entry.data.summary || '')}`.toLowerCase();
@@ -78,7 +78,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
   if (urlHit) {
-    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: it is due for verification)' : ''}. A URL citation with the same normalized URL resolves to that entry. Capture classifies a URL and version match with no conflicting content hashes as a duplicate.`);
+    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: it is due for verification)' : ''}. A URL citation with the same normalized URL resolves to that entry. At the same URL and version, capture reports a duplicate, or unhashed when storing text against a source without a content hash.`);
     return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((urlEntry: WebEntry) => {
       const subject = urlEntry.data.subject;
       return `${screenText(urlEntry.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(urlEntry.id) ? 'STALE' : 'fresh'})`;

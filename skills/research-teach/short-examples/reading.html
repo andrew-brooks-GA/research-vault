@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes · lesson 1</title>
+<link rel="stylesheet" href="../assets/short.css">
+</head>
+<body>
+<main>
+
+<section data-step="open" data-cite="2026-01-01-example-source">
+  <h1>What Kubernetes is</h1>
+  <p>On a first call, an engineering lead says:</p>
+  <p class="quote">“We run about forty services on a Kubernetes cluster. Twelve nodes.”</p>
+  <p>You will follow every word of that, and have one good question to ask back.</p>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1>A container is a sealed box of software</h1>
+  <p>A <dfn>container</dfn> is one piece of a product, packed with everything it needs to run.</p>
+  <p>A product is usually many boxes, each doing one job:</p>
+  <figure class="pic"><span class="box">website</span><span class="box">payments</span><span class="box">search</span><span class="box">email</span></figure>
+  <p>When a lead says “services”, think of these boxes.</p>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1>A node is a machine that runs the boxes</h1>
+  <p>A <dfn>node</dfn> is one computer, usually rented from a cloud provider. One node runs several containers at once.</p>
+  <figure class="pic"><div class="group"><span>Node</span><span class="box">website</span><span class="box">payments</span><span class="box">search</span></div></figure>
+  <p>One machine is never enough for a real product. It fills up, and if it breaks, everything on it stops.</p>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1>A cluster is the machines pooled together</h1>
+  <figure class="pool"><span>Cluster, run by Kubernetes</span>
+    <div class="pic">
+      <div class="group"><span>Node 1</span><span class="box">website</span><span class="box">search</span></div>
+      <div class="group"><span>Node 2</span><span class="box">payments</span><span class="box">website</span></div>
+      <div class="group"><span>Node 3</span><span class="box">email</span><span class="box">search</span></div>
+    </div>
+  </figure>
+  <p>The pool is a <dfn>cluster</dfn>, and Kubernetes is the software in charge of it. The team tells it what should be running. Kubernetes decides which machine runs each box, and replaces any that stop.</p>
+</section>
+
+<section data-step="turn" data-cite="2026-01-01-example-source">
+  <h1>At 3 a.m., Node 2 dies</h1>
+  <figure class="pool"><span>Cluster, run by Kubernetes</span>
+    <div class="pic">
+      <div class="group"><span>Node 1</span><span class="box">website</span><span class="box">search</span></div>
+      <div class="group down"><span>Node 2 · down</span><span class="box">payments</span><span class="box">website</span></div>
+      <div class="group"><span>Node 3</span><span class="box">email</span><span class="box">search</span></div>
+    </div>
+  </figure>
+  <p>What happens to payments?</p>
+  <div class="choices">
+    <button type="button" data-ok="0">Payments is down until someone repairs Node 2.</button>
+    <button type="button" data-ok="0">An engineer is woken up to move payments to another machine by hand.</button>
+    <button type="button" data-ok="1">Kubernetes notices and starts a new payments box on Node 1 or Node 3.</button>
+  </div>
+  <details>
+    <summary>Show the answer</summary>
+    <p><b>Kubernetes starts a replacement on a machine that is still up.</b> Nobody has to be awake. This is the main thing teams buy with Kubernetes: the software keeps running when a machine does not.</p>
+    <p>Two limits worth knowing. The other machines need spare room. And Kubernetes does not repair Node 2; the machines themselves are still the team's job.</p>
+  </details>
+</section>
+
+<section data-step="close" data-cite="2026-01-01-example-source">
+  <h1>Read the sentence again</h1>
+  <p class="quote">“We run about forty services on a Kubernetes cluster. Twelve nodes.”</p>
+  <table>
+    <tr><td>forty services</td><td>about forty kinds of box, each doing one job</td></tr>
+    <tr><td>twelve nodes</td><td>twelve machines running them</td></tr>
+    <tr><td>cluster</td><td>those machines, pooled</td></tr>
+    <tr><td>Kubernetes</td><td>the software placing the boxes and replacing ones that fail</td></tr>
+  </table>
+  <p><b>A question to ask back:</b> “Do you run the cluster yourselves, or does your cloud provider run it for you?”</p>
+  <p>It matters because using Kubernetes is the easy part. Running it is the hard part, and the answer tells you how much of that work their team carries.</p>
+  <details>
+    <summary>Sources</summary>
+    <p><a href="https://kubernetes.io/docs/concepts/overview/">Kubernetes overview</a> and <a href="https://kubernetes.io/docs/concepts/architecture/nodes/">Nodes</a>, kubernetes.io.</p>
+  </details>
+  <nav class="onward"><a href="index.html">All lessons</a></nav>
+</section>
+
+</main>
+<script type="module" src="../assets/short.js"></script>
+</body>
+</html>

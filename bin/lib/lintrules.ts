@@ -6,6 +6,7 @@ import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
 import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
 import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
+import { excerptProblem } from './excerpt.ts';
 import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
 import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
@@ -233,7 +234,11 @@ export function lintVault(vaultPath: string, pluginRoot: string, schema = loadSc
     // provenance, never an independent check) is not authoritative — its only basis is
     // that someone asserted it. Verify by fetch (refetched-source / cross-referenced) or
     // human-spot-check before relying on it. See AGENTS.md §7.
-    if (isUnverifiedSource(data))
+    if (data.excerpt_of) {
+      const problem = excerptProblem(vaultPath, basename(abs, '.md'));
+      if (problem) warn(abs, 'WARN_EXCERPT_STALE', `${screenText(problem)}; cut it again (capture --excerpt) and cite the new entry`);
+    }
+    if (isUnverifiedSource(data) && !data.excerpt_of)
       warn(abs, 'WARN_SOURCE_UNVERIFIED', 'every verification of this source is captured or quote-matched, so it was never independently verified; verify by refetched-source / cross-referenced / human-spot-check before treating it as authoritative');
 
     // A note/synthesis without a one-line summary is opaque to the manifest: retrieval,

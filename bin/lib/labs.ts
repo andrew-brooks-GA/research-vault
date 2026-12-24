@@ -28,7 +28,6 @@ type Labs = Record<string, Lab>;
 type Manifest = { version: 1; labs: Labs };
 type LessonLab = { id: string | null; pin: string | null; start: number; html: string };
 type LabAction = 'run' | 'stop' | 'reset' | 'verify';
-type LabScriptAction = LabAction | 'shell';
 type Env = Record<string, unknown>;
 type Refusal = [typeof HTTP.notFound | typeof HTTP.conflict | typeof HTTP.internalServerError, string];
 type StopLimits = { STOP_GRACE: number; KILL_WAIT: number };
@@ -119,7 +118,7 @@ export function checkPinnedScript(ws: string, cmd: Command) {
 
 // D1: the validated manifest, its keys in the order the spec lists them; a missing file is a manifest with no labs.
 // Throws with one line per problem. Export defers path checks to checkPinnedScript for the labs it copies.
-export function readLabs(ws: string, { checkScriptPaths = true } = {}): Manifest {
+export function readLabs(ws: string, { checkScriptPaths = true, lintNames }: { checkScriptPaths?: boolean; lintNames?: Record<string, { env: string[] }> | undefined } = {}): Manifest {
   const file = join(ws, LAB_MANIFEST);
   const problems: string[] = [];
   const fail: () => never = () => { throw Object.assign(new Error(problems.join('\n')), { code: 'LAB_MANIFEST_INVALID', problems }); };
@@ -153,6 +152,8 @@ export function readLabs(ws: string, { checkScriptPaths = true } = {}): Manifest
       if (Array.isArray(names) && names.every((envName: unknown): envName is string => typeof envName === 'string') && names.every((envName: string) => ENV_RE.test(envName)) && new Set(names).size === names.length) env = names;
       else add('env must be distinct names matching ^[A-Z_][A-Z0-9_]*$');
     }
+    // Keep validated names for lint even when a script problem invalidates the manifest.
+    if (env && lintNames) lintNames[id] = { env };
     const command = (commandEntry: unknown, name: string, extra: string[] = []): Command | undefined => {
       if (!isRecord(commandEntry) || !keysOk(commandEntry, ['script', 'sha256', ...extra])) {
         add(`${name} must have exactly script, sha256${extra.map((key: string) => `, ${key}`).join('')}`);
@@ -211,8 +212,8 @@ export const manifestLab = (labs: Labs, id: string): Lab | undefined => Object.h
 export const labScripts = (lab: Lab): Command[] =>
   [...(lab.checks ?? []), lab.up, lab.down, ...(lab.verify ? [lab.verify] : []), ...(lab.shell ? [lab.shell] : [])];
 
-// The scripts an action hashes before it runs (D2): run, each check then up; reset, down; verify or shell, its script.
-export function actionScripts(lab: Lab, action: LabScriptAction): (Command | undefined)[] {
+// The scripts an action hashes before it runs (D2): run, each check then up; reset, down; verify, its script.
+export function actionScripts(lab: Lab, action: LabAction): (Command | undefined)[] {
   if (action === 'run') return [...(lab.checks ?? []), lab.up];
   if (action === 'reset') return [lab.down];
   if (action === 'stop') return [];
@@ -261,12 +262,12 @@ function lessonStoresPin(ws: string, id: string, lab: Lab) {
 // Check 13's set: the lab's running run (any phase) and verify; Reset's down cannot be stopped from the page.
 const stoppable = (job: Pick<Job, 'id' | 'action'>, id: string) => job.id === id && job.action !== 'reset';
 const stoppedLine = (gone: boolean) => `lab: stopped${gone ? '' : ' (processes remain)'}`;
-export function labRefusal(ws: string, action: LabScriptAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
+export function labRefusal(ws: string, action: LabAction, id: string, env: Env, jobs: readonly Pick<Job, 'id' | 'action' | 'phase'>[] = []): [typeof HTTP.ok, Lab] | Refusal {
   let labs: Labs;
   try { ({ labs } = readLabs(ws)); } catch { return [HTTP.internalServerError, 'labs/labs.json is invalid; run teach lint']; }
   const lab = manifestLab(labs, id);
   if (!lab) return [HTTP.notFound, 'no lab'];
-  if ((action === 'verify' || action === 'shell') && !lab[action]) return [HTTP.notFound, `no ${action}`];
+  if (action === 'verify' && !lab.verify) return [HTTP.notFound, 'no verify'];
   if (action === 'stop') return jobs.some((job: Pick<Job, 'id' | 'action' | 'phase'>) => stoppable(job, id)) ? [HTTP.ok, lab] : [HTTP.conflict, 'not running'];
   if (!lessonStoresPin(ws, id, lab)) return [HTTP.conflict, "no lesson stores this lab's current pin"];
   for (const command of actionScripts(lab, action)) {
@@ -277,7 +278,6 @@ export function labRefusal(ws: string, action: LabScriptAction, id: string, env:
     const envValue = env[name];
     if (typeof envValue !== 'string' || envValue.length < LAB_ENV_VALUE_MIN || /[\r\n]/.test(envValue)) return [HTTP.conflict, `env ${name} is unset, shorter than ${LAB_ENV_VALUE_MIN} characters or multi-line`];
   }
-  if (action === 'shell') return [HTTP.ok, lab];
   // Check 12: verify may run beside this lab's up, and nothing else beside anything.
   const busy = jobs.find((job: Pick<Job, 'id' | 'action' | 'phase'>) => !(action === 'verify' && job.id === id && job.action === 'run' && job.phase === 'up'));
   if (busy) return [HTTP.conflict, `busy: ${busy.id} ${busy.action}`];
@@ -299,14 +299,6 @@ export const labEnv = (env: Env, lab: Pick<Lab, 'env'>): Record<string, string> 
     const value = env[envName];
     return typeof value === 'string' ? [[envName, value]] : [];
   }));
-
-export function labShell(ws: string, id: string, env: Env) {
-  const [status, lab] = labRefusal(ws, 'shell', id, env);
-  if (status !== HTTP.ok) return lab;
-  const script = lab.shell;
-  if (!script) throw new Error('labShell: expected a shell script');
-  return scriptStartRefusal(ws, script) ?? { command: [join(ws, script.script)], env: labEnv(env, lab) };
-}
 
 // D6: one output stream's lines. write() decodes with a streaming UTF-8 decoder and passes on each complete line;
 // end() the final partial one. In a line every character inside any match of any value is marked, and each run of

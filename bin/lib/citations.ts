@@ -14,6 +14,7 @@ type CitationEntry = Parameters<typeof staleness>[0] & {
   source_url?: unknown;
   status?: unknown;
   superseded_by?: unknown;
+  excerpt_of?: string | undefined;
 };
 type CoveredRow = Citation & { id: string; volatility: unknown } & (
   { status: 'ok'; unverified?: true } | { status: 'stale'; reason?: string }
@@ -107,8 +108,11 @@ export function extractCitations(text: string): Citation[] {
 // A URL is keyed as capture keys it (normalizeUrl; the manifest stores source_url normalized). Its
 // candidates are its entries that are not superseded, or all of them when every one is; the row is the
 // best candidate's (ok before stale, then the latest id), and two or more active candidates are listed
-// in `candidates`: reported, never failed.
-export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>()): CitationRow[] {
+// in `candidates`: reported, never failed. The exception is explicit: where the draft (`selecting`, its citations when
+// `citations` are those of a part of it) names an excerpt of the entry at that URL by id, the URL is the excerpt's.
+export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>(), selecting: readonly Citation[] = citations): CitationRow[] {
+  const idsIn = (list: readonly Citation[]) => new Set(list.map(({ type, value }: Citation) => type === 'id' && value));
+  const selected = idsIn(selecting), cited = idsIn(citations);
   const byUrl = new Map<unknown, CitationEntry[]>();
   const byId = new Map<string, CitationEntry>();
   for (const entry of entries) {
@@ -118,6 +122,7 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
   const rowFor = (citation: Citation, entry: CitationEntry): CoveredRow => {
     const row: CoveredRow = { type: citation.type, value: citation.value, status: 'ok', id: entry.id, volatility: entry.volatility };
     if (entry.status === 'superseded') return { ...row, status: 'stale', reason: `superseded by ${entry.superseded_by}` };
+    if (entry.excerpt_problem) return { ...row, status: 'stale', reason: entry.excerpt_problem };
     if (staleness(entry, schema, new Date(now))) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;
   };
@@ -128,11 +133,15 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
     }
     let norm = null;
     try { norm = normalizeUrl(citation.value); } catch { norm = null; }
-    const all = (norm && byUrl.get(norm)) || [];
+    const whole = (norm && byUrl.get(norm)) || [];
+    const cut = entries.filter((entry: CitationEntry) => entry.excerpt_of && selected.has(entry.id) && whole.some(({ id }: CitationEntry) => id === entry.excerpt_of));
+    // Of several excerpts, those cited with the URL come before one that another part of the draft names.
+    const beside = cut.filter((entry: CitationEntry) => cited.has(entry.id));
+    const all = beside.length ? beside : cut.length ? cut : whole;
     if (!all.length) return { type: citation.type, value: citation.value, status: 'uncovered' };
     const active = all.filter((candidate: CitationEntry) => candidate.status !== 'superseded');
     const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => left.id.localeCompare(right.id)).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
-    return active.length > 1 ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
+    return active.length > 1 && !cut.length ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
   });
 }

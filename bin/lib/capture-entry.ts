@@ -76,7 +76,7 @@ type CaptureContext = {
   now?: Date;
 };
 type PreparedEntry =
-  | { dedup: { id: string; ambiguous: boolean; reason: string } }
+  | { dedup: { id: string; kind: 'duplicate' | 'ambiguous' | 'unhashed'; reason: string } }
   | { id: EntryId; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -146,15 +146,22 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     const version = verKey(opts.subjectName ? opts.subjectVersion : null);
     const existing = entries();
     const candidates = [...existing, ...pending.map((pendingEntry: PendingEntry) => ({ id: pendingEntry.id, source_url: normalizeUrlSafe(pendingEntry.data.source_url), subject: pendingEntry.data.subject, content_hash: pendingEntry.data.content_hash }))];
-    for (const candidate of candidates) {
+    const matches = candidates.filter(candidate => {
       const subject = candidate.subject;
-      if (candidate.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version) {
-        if (newHash && candidate.content_hash && newHash !== candidate.content_hash) {
-          // §4.2 tripwire: same url+version but content changed → ambiguous (edit / new version / supersede)
-          return { dedup: { id: candidate.id, ambiguous: true, reason: 'content changed at same url+version — verify (edit / new version / supersede)' } };
-        }
-        return { dedup: { id: candidate.id, ambiguous: false, reason: `existing entry with same url${version ? ' + version' : ''}` } };
+      return candidate.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version;
+    });
+    const candidate = (newHash && matches.find(match =>
+      match.content_hash === newHash && (!('status' in match) || match.status !== 'superseded'))) || matches[0];
+    if (candidate) {
+      if (opts.storeBody && opts.content && !candidate.content_hash) {
+        return { dedup: { id: candidate.id, kind: 'unhashed',
+          reason: 'existing source has no content hash. Retry with --subject-name, a new --subject-version and a title giving an unused id' } };
       }
+      if (newHash && candidate.content_hash && newHash !== candidate.content_hash) {
+        // §4.2 tripwire: same url+version but content changed → ambiguous (edit / new version / supersede)
+        return { dedup: { id: candidate.id, kind: 'ambiguous', reason: 'content changed at same url+version — verify (edit / new version / supersede)' } };
+      }
+      return { dedup: { id: candidate.id, kind: 'duplicate', reason: `existing entry with same url${version ? ' + version' : ''}` } };
     }
   }
 
@@ -170,7 +177,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
     // is of another type, so the id belongs to another entry: an error, not a duplicate to skip.
     if (opts.type === 'source' || where !== folder) throw new Error(`id taken: entry id ${id} already exists in ${where}/ and is another entry; give this entry a more specific title`);
-    return { dedup: { id, ambiguous: false, reason: `entry id ${id} already exists${taken ? ` in ${taken}/` : ''} (supersede via verify, do not overwrite)` } };
+    return { dedup: { id, kind: 'duplicate', reason: `entry id ${id} already exists${taken ? ` in ${taken}/` : ''} (supersede via verify, do not overwrite)` } };
   }
   const stage = schema.taxonomy.stage_by_folder[folder];
   if (!stage) throw new Error('prepareEntry: expected a stage for the entry folder');

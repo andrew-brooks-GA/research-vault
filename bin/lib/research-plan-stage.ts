@@ -49,7 +49,7 @@ export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-r
 export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
 type PlanContext = {
   run: string; vault: Parameters<typeof captureOperation>[0]; runKey: string; now: string;
-  record: { question: string }; options: { event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  record: { question: string }; options: { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
   assertClaim: () => void;
   locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>;
   entry: (id: string) => { data: SourceTags };
@@ -310,7 +310,11 @@ export async function runPlanStage(ctx: PlanContext, slot: number, finished: Pro
     ctx.options.event?.('after-plan-capture');
     return saveResult(ctx, slot, completeResult(ctx, operation, prepared));
   }
-  if (errors.some(fault => fault.code === 'LOCK_BUSY')) return 'lock-busy';
+  const busy = errors.find(fault => fault.code === 'LOCK_BUSY');
+  if (busy) {
+    if (typeof busy.error === 'string') ctx.options.lockWarning?.(busy.error);
+    return 'lock-busy';
+  }
   // The operation checks every vault reference after publishing. A dangling reference
   // anywhere can leave this run's entries written with a manifest-io result.
   for (const fault of errors) {

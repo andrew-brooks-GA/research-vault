@@ -235,6 +235,7 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
     if (!link.symbol) return { ...row, status: 'unattached' };
     const stale = (reason: string): CodeLinkRow => ({ ...row, status: 'stale', reason });
     if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
+    if (entry.excerpt_problem) return stale(entry.excerpt_problem);
     if (link.key !== null) {
       if (!Object.hasOwn(versions, link.key)) return stale(`no key ${link.key} in code.versions`); // a pin key may be `constructor` (S-13)
       if (versions[link.key] !== link.version) return stale(`${link.key} ${link.version} -> ${versions[link.key]}`);

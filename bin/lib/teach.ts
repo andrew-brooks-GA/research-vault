@@ -14,12 +14,11 @@ import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites,
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
-import { ISO_DAY_LENGTH, isoDay, MS_PER_DAY } from './time.ts';
+import { ISO_DAY_LENGTH, isoDay } from './time.ts';
 import { MIB } from './units.ts';
 
 const MARKDOWN_EXT_LENGTH = '.md'.length;
 const LESSON_SLUG_START = LESSON_NUMBER_DIGITS + 1;
-const REMINDER_INTERVAL_MAX_DAYS = 3650;
 
 export type TeachSchema = ReturnType<typeof loadTeachSchema>;
 type Frontmatter = Record<string, unknown>;
@@ -60,16 +59,11 @@ type AttemptResult = WriteResult & {
 };
 type ImportAttempt = { lesson: string; answers: number[]; at: string; total: unknown; wrong: unknown };
 type ImportResult = { code: typeof EXIT_OK | typeof EXIT_FAIL; lines: string[] };
-type PreferenceName = 'hints' | 'path reviews' | 'reminders';
-type Preference = [PreferenceName, string, (value: string) => string | boolean | number | null | undefined, string];
-type MissionPrefs = { hints: string; pathReviews: boolean; reminders: number | null; unset: PreferenceName[]; invalid: string[] };
-type CertificationTask = { lesson: unknown; ok: number; total: number };
-type CertificationRun = { id: string; date: string; ok: number; total: number; tasks: CertificationTask[] };
+type MissionPrefs = { hints: string; unset: boolean; invalid: string[] };
 type IndexedLesson = { id: string; number: string; class: 'review' | 'lesson'; title: string; cites: string[]; records: unknown[] };
 type IndexedRecord = StoredRow & {
   evidence: string[];
   lastAttempt: { id: string; date: unknown; score: number; total: unknown; wrongHere: boolean; kind: 'answered' | 'task' | 'quiz' } | null;
-  reviewDue: boolean;
   reviewFailed: boolean;
   answered: boolean;
 };
@@ -103,7 +97,6 @@ export type Progress = {
   )[];
   attempts: number;
   records: { active: number; byKind: Record<string, number> };
-  reviewDue: string[] | null;
   reviewFailed: string[];
 };
 
@@ -146,7 +139,7 @@ export function listedLessons(ws: string): string[] {
     LESSON_ID_RE.test(lessonIdOf(filename)) && builtLessonPath(ws, { lesson: lessonIdOf(filename) }) !== null);
 }
 
-export function lessonFile(ws: string, id: string) {
+function lessonFile(ws: string, id: string) {
   const dir = join(ws, 'lessons');
   const file = join(dir, `${id}.html`);
   return isInsideWorkspaceFolder(ws, dir, file) ? file : null;
@@ -272,7 +265,7 @@ function attemptExists(workspaceDir: string, dir: string, id: string) {
   return existsSync(path);
 }
 
-export function nextAttemptId(workspaceDir: string, lesson: string, now: Dated): string {
+function nextAttemptId(workspaceDir: string, lesson: string, now: Dated): string {
   const dir = join(workspaceDir, 'attempts');
   return attemptId(now, lessonNumberOf(lesson), (id) => attemptExists(workspaceDir, dir, id));
 }
@@ -466,15 +459,66 @@ export function fixRecordFrontmatters(workspaceDir: string, files: readonly stri
   return fixes.length;
 }
 
-export function* missionBullets(workspaceDir: string, heading: RegExp): Generator<{ text: string; lineNumber: number }> {
+export function* missionLines(source: string) {
+  let fence = '';
+  let inComment = false;
+  let blankBefore = false;
+  for (const [lineIndex, written] of source.split(/\r?\n/).entries()) {
+    if (fence) {
+      const closing = /^\s*(`{3,}|~{3,})\s*$/.exec(written)?.[1];
+      if (closing?.startsWith(fence)) fence = '';
+      continue;
+    }
+    const opening = !inComment && /^\s*(`{3,}(?!`)(?=[^`]*$)|~{3,})/.exec(written)?.[1];
+    if (opening) {
+      fence = opening;
+      continue;
+    }
+    if (!written.trim()) {
+      blankBefore = true;
+      continue;
+    }
+    // Comments inside a fence are literal. Mask only those outside, preserving indentation.
+    let visible = written;
+    let start = inComment ? 0 : written.indexOf('<!--');
+    while (start >= 0) {
+      const end = written.indexOf('-->', inComment ? start : start + '<!--'.length);
+      inComment = end < 0;
+      const after = inComment ? written.length : end + '-->'.length;
+      visible = visible.slice(0, start) + ' '.repeat(after - start) + written.slice(after);
+      start = written.indexOf('<!--', after);
+    }
+    if (!visible.trim()) continue;
+    // Markdown reads a heading with up to three spaces before it.
+    const line = visible.replace(/^ {1,3}(?=#{1,6}\s)/, '');
+    yield { line, lineIndex, blankBefore };
+    blankBefore = false;
+  }
+}
+
+export function* missionBullets(workspaceDir: string, heading: RegExp, { continuations = false, stopAtParagraph = false } = {}): Generator<{ text: string; lineNumber: number }> {
   const missionFile = join(workspaceDir, 'MISSION.md');
   if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return;
   let inSection = false;
-  for (const [lineIndex, line] of readFileSync(missionFile, 'utf8').split(/\r?\n/).entries()) {
-    if (/^#{1,6}\s/.test(line)) { inSection = heading.test(line); continue; }
-    const text = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line)?.[1];
-    if (text) yield { text, lineNumber: lineIndex + 1 };
+  let bullet: { text: string; lineNumber: number } | undefined;
+  let indent = 0;
+  for (const { line, lineIndex, blankBefore } of missionLines(readFileSync(missionFile, 'utf8'))) {
+    const isHeading = /^#{1,6}\s/.test(line);
+    const item = /^(\s*)([-*+]|\d+[.)])\s+(.+?)\s*$/.exec(line);
+    const [, padding = '', marker = '', content] = item ?? [];
+    const spaces = padding.length;
+    if (continuations && bullet && !isHeading && (item ? spaces > indent : !stopAtParagraph || !blankBefore || /^\s/.test(line))) {
+      bullet.text += ` ${line.trim()}`;
+      continue;
+    }
+    if (bullet) yield bullet;
+    indent = spaces;
+    // Keep unfamiliar markers visible to readers checking for ambiguous answers.
+    const text = inSection && (/[+)]$/.test(marker) ? continuations && line.trim() : content);
+    bullet = text ? { text, lineNumber: lineIndex + 1 } : undefined;
+    if (isHeading) inSection = heading.test(line);
   }
+  if (bullet) yield bullet;
 }
 
 export function missionCriteria(workspaceDir: string) {
@@ -482,6 +526,21 @@ export function missionCriteria(workspaceDir: string) {
 }
 
 export const CONSTRAINTS_HEADING = /^#{1,6}\s+constraints\b/i;
+
+// Older missions may combine session length and preference in one bullet.
+export function diagramFirst(workspaceDir: string): boolean {
+  let found = false;
+  for (const { text } of missionBullets(workspaceDir, CONSTRAINTS_HEADING, { continuations: true, stopAtParagraph: true })) {
+    const content = text.replace(/^(?:\+|\d+\))\s+/, '');
+    const last = content.replace(/[*`"'“”‘’]/g, '').split(/[:,;]/).at(-1) ?? '';
+    const answer = last.trim().replace(/\.$/, '').toLowerCase();
+    if (answer === 'diagram first') {
+      if (found) return false;
+      found = true;
+    } else if (/^(example first|try and predict|read)$/.test(answer)) return false;
+  }
+  return found;
+}
 
 function valueAfterLabel(text: string, label: string): string | undefined {
   return text.startsWith(label) ? text.slice(label.length).trim() : undefined;
@@ -515,41 +574,22 @@ export function missionBulletKey(text: string): string {
   return (colon === -1 ? text : text.slice(0, colon)).trim().toLowerCase();
 }
 
-// Issue 79 D1: the three preference bullets under the Constraints heading. A bullet is one of them when its text
-// before the colon is a name in any letter case; it is read only when spelled as below (any spaces after the colon),
-// and a second bullet of one name is never read. `invalid` holds one message per bullet not read.
-const everyDays = (interval: string) => { const days = Number(/^every ([1-9]\d{0,3}) days$/.exec(interval)?.[1]); return days <= REMINDER_INTERVAL_MAX_DAYS ? days : undefined; };
-const PREFS: Preference[] = [
-  ['hints', 'Hints', (choice) => (choice === 'always' || choice === 'on request' ? choice : undefined), '"Hints: always" or "Hints: on request"'],
-  ['path reviews', 'Path reviews', (choice) => (choice === 'yes' ? true : choice === 'no' ? false : undefined), '"Path reviews: yes" or "Path reviews: no"'],
-  ['reminders', 'Reminders', (choice) => (choice === 'none' ? null : choice === 'every 1 day' ? 1 : everyDays(choice)),
-    `"Reminders: none" or "Reminders: every <N> days", N from 1 to ${REMINDER_INTERVAL_MAX_DAYS}`],
-];
-
+// Issue 79 D1: the Hints: bullet under the Constraints heading. A bullet is one when its text before the colon is
+// `hints` in any letter case; it is read only when spelled as below (any spaces after the colon), and a second one is
+// never read. `invalid` holds one message per bullet not read; `unset` is true when none is read.
 export function missionPrefs(workspaceDir: string): MissionPrefs {
-  const seen = new Set<PreferenceName>();
-  const got: Partial<Record<PreferenceName, ReturnType<Preference[2]>>> = {};
+  let seen = false;
+  let hints: string | undefined;
   const invalid: string[] = [];
   for (const { text, lineNumber } of missionBullets(workspaceDir, CONSTRAINTS_HEADING)) {
-    const key = missionBulletKey(text);
-    const pref = PREFS.find(([name]) => key === name);
-    if (!pref) continue;
-    const [name, label, read, forms] = pref;
-    const choice = valueAfterLabel(text, `${label}:`);
-    const value = choice === undefined ? undefined : read(choice);
-    if (seen.has(name)) invalid.push(`line ${lineNumber}: a second ${label}: bullet is not read`);
-    else if (value === undefined) invalid.push(`line ${lineNumber}: ${show(text)} is not ${forms}`);
-    else got[name] = value;
-    seen.add(name);
+    if (missionBulletKey(text) !== 'hints') continue;
+    const choice = valueAfterLabel(text, 'Hints:');
+    if (seen) invalid.push(`line ${lineNumber}: a second Hints: bullet is not read`);
+    else if (choice === 'always' || choice === 'on request') hints = choice;
+    else invalid.push(`line ${lineNumber}: ${show(text)} is not "Hints: always" or "Hints: on request"`);
+    seen = true;
   }
-  const { hints, 'path reviews': pathReviews, reminders } = got;
-  return {
-    hints: typeof hints === 'string' ? hints : 'always',
-    pathReviews: typeof pathReviews === 'boolean' ? pathReviews : false,
-    reminders: typeof reminders === 'number' ? reminders : null,
-    unset: PREFS.map(([name]) => name).filter((name) => !(name in got)),
-    invalid,
-  };
+  return { hints: hints ?? 'always', unset: hints === undefined, invalid };
 }
 
 export const KNOWN_TOOLS_HEADING: RegExp = /^#{1,6}\s+known tools\b/i;
@@ -614,29 +654,11 @@ export const isTaskAttempt = (attempt: Frontmatter): attempt is TaskAttempt => A
 export function taskSummary(attempt: Frontmatter): string {
   if (Array.isArray(attempt.answered)) return `answered ${attempt.answered.join(', ')}`;
   const passed = listOf(attempt, 'passed'), failed = listOf(attempt, 'failed'), unreached = listOf(attempt, 'unreached');
-  if (attempt.certification) return `certification ${passed.length} of ${passed.length + failed.length + unreached.length}`;
   const lists: [string, unknown[]][] = [['ok', passed], ['failed', failed], ['not reached', unreached]];
   return lists.filter(([, ids]) => ids.length).map(([label, ids]) => `${label} ${ids.join(', ')}`).join('; ');
 }
 
-// Issue 79 D8: the grade of each certification run, derived and never stored, from attempts in chronological order:
-// the last attempt of each lesson with the run id; `ok` counts passed ids, `total` the three lists. Oldest run first.
-export function certificationRuns(attempts: readonly Frontmatter[]): CertificationRun[] {
-  const runs = new Map<string, Map<unknown, TaskAttempt>>();
-  for (const attempt of attempts) {
-    if (!isTaskAttempt(attempt) || typeof attempt.certification !== 'string') continue;
-    let lessons = runs.get(attempt.certification);
-    if (!lessons) runs.set(attempt.certification, lessons = new Map<unknown, TaskAttempt>());
-    lessons.set(attempt.lesson, attempt);
-  }
-  return [...runs].map(([id, byLesson]) => {
-    const last = [...byLesson.values()];
-    const tasks = last.map((latestAttempt) => ({ lesson: latestAttempt.lesson, ok: listOf(latestAttempt, 'passed').length, total: ['passed', 'failed', 'unreached'].reduce((taskTotal, listKey) => taskTotal + listOf(latestAttempt, listKey).length, 0) }));
-    return { id, date: String(last.map((latestAttempt) => latestAttempt.date).sort().at(-1)), ok: tasks.reduce((passed, task) => passed + task.ok, 0), total: tasks.reduce((total, task) => total + task.total, 0), tasks };
-  });
-}
-
-export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
+export function teachIndex(workspaceDir: string): TeachIndex {
   const lessonsDir = join(workspaceDir, 'lessons');
   const lessons = listedLessons(workspaceDir)
     .map((lessonFilename): IndexedLesson => {
@@ -658,9 +680,7 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
   }
   const backlinks = Object.fromEntries(backlinkMap);
 
-  // Issue 79 D2: review-due only when the mission asks for reminders, every N days.
   const prefs = missionPrefs(workspaceDir);
-  const cutoff = prefs.reminders ? isoDay(new Date(now.getTime() - prefs.reminders * MS_PER_DAY)) : null;
   const records = parsedRows(workspaceDir, 'learning-records').map((record): IndexedRecord => {
     const wrongIn = (attempt: StoredRow) => Array.isArray(attempt.records) && attempt.records.includes(record.id);
     // A task attempt counts for a record only when its `tested` list names it, never through the lesson's quiz.
@@ -680,8 +700,6 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
       ...record,
       evidence: (typeof record.id === 'string' ? backlinkMap.get(record.id) : undefined) ?? [],
       lastAttempt,
-      // Due when written before the spacing cutoff and not attempted since that cutoff.
-      reviewDue: cutoff !== null && active && String(record.date) < cutoff && !(lastAttempt && String(lastAttempt.date) >= cutoff),
       reviewFailed: active && lastAttempt?.wrongHere === true,
       answered: active && lastAttempt?.kind === 'answered',
     };
@@ -693,12 +711,12 @@ export function teachIndex(workspaceDir: string, { now }: Now): TeachIndex {
 }
 
 // Learner performance over time, from the attempts on disk: every attempt per lesson in
-// chronological order with first, latest and best, plus record counts and what is due for review
-// (null when the mission asks for no reminders, issue 79 D2). Issue 79 D6: a lesson's task attempts make a second row,
+// chronological order with first, latest and best, plus record counts and the records
+// whose review failed. Issue 79 D6: a lesson's task attempts make a second row,
 // `kind: 'task'`, right after the lesson's own, each attempt with its summary and no score; its first and best are null.
 // S-18: an attempt file whose total, wrong or task lists are not what writeAttempt stores (wrong: indexes below total;
 // passed, failed, unreached, tested, answered: lists of ids) is left out of the attempt rows, the timeline and the count;
-// the record review state (review-failed, review-due) still reads every attempt, through teachIndex. teach lint does not
+// the record review state (review-failed) still reads every attempt, through teachIndex. teach lint does not
 // check these types.
 const idList = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((id: unknown) => typeof id === 'string'));
 const wellFormed = (attempt: StoredRow): attempt is WellFormedAttempt => {
@@ -707,8 +725,8 @@ const wellFormed = (attempt: StoredRow): attempt is WellFormedAttempt => {
     wrong.every((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < total) &&
     ['passed', 'failed', 'unreached', 'tested', 'answered'].every((key) => idList(attempt[key]));
 };
-export function progress(workspaceDir: string, { now }: Now): Progress {
-  const idx = teachIndex(workspaceDir, { now });
+export function progress(workspaceDir: string): Progress {
+  const idx = teachIndex(workspaceDir);
   const byLesson = new Map<unknown, ScoredLesson>(idx.lessons.map((lesson) => [lesson.id, { id: lesson.id, title: lesson.title, class: lesson.class, attempts: [] }]));
   const tasks = new Map<unknown, TaskLesson>();
   const shown = idx.attempts.filter(wellFormed);
@@ -739,7 +757,6 @@ export function progress(workspaceDir: string, { now }: Now): Progress {
     lessons,
     attempts: shown.length,
     records: { active: idx.records.filter((record) => record.status === 'active').length, byKind },
-    reviewDue: idx.prefs.reminders ? idx.records.filter((record) => record.reviewDue).map((record) => record.id) : null,
     reviewFailed: idx.records.filter((record) => record.reviewFailed).map((record) => record.id),
   };
 }

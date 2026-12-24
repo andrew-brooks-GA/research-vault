@@ -61,7 +61,7 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
   const records: ExportRecord[] = [];
   for (const abs of walkEntries(vaultPath)) {
     const { id, data, body } = readEntry(abs);
-    if (!scope.includes(data.type)) continue;
+    if (!scope.includes(data.type) || data.excerpt_of) continue; // An excerpt repeats its source.
     const last = lastVerified(data.verifications);
     if (opts.freshOnly) {
       if (schema === null) throw new Error('buildExport: expected a schema for --fresh-only');

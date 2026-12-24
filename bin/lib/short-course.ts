@@ -1,0 +1,178 @@
+// The course page of a short course, short/index.html (SHORT-FORMAT.md, Files): written by teach course and teach
+// publish from MISSION.md, PATH.md and which lesson pages of short/ are published. No text of a lesson is on it: this page
+// has no check of its own.
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { assertInsideWorkspaceFolder, displayPath, isInsideWorkspaceFolder } from './containment.ts';
+import { escapeHtml } from './escape.ts';
+import { writeAtomic } from './fsutil.ts';
+import { attrOf, DRAFTS_DIR, lessonIdOf, LESSONS_DIR, lessonNumberOf, openingTags, readPath } from './lesson-format.ts';
+import { findSecrets } from './secrets.ts';
+import { publication, shortSubject } from './short-checks.ts';
+import type { Publication } from './short-checks.ts';
+import { hasShortCoursePage, isDockerPlace, taskEnvironments, MISSION_FILE, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT, SHORT_STYLE } from './short-lesson.ts';
+import { isRegular } from './short-reader.ts';
+import { KNOWN_TOOLS_HEADING, listedPages, missionBullets, missionCriteria } from './teach.ts';
+import { errorCode } from './unknowns.ts';
+
+const COURSE_FILE = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
+const PATH_FILE = 'PATH.md';
+const NO_FOLDER = new Set<unknown>(['ENOENT', 'ENOTDIR']);
+// The mark of a page this module wrote. A course page without it was written by hand and is never written over.
+const GENERATOR = 'research-vault teach course';
+
+type PathLine = NonNullable<ReturnType<typeof readPath>>[number];
+type CourseState = { state: 'none' | 'by hand' | 'current' | 'stale'; problem: string | null };
+type VaultPath = string | null | undefined;
+type BuiltPage = { page: string; state: Publication };
+type CourseFinding = { code: string; file: string; message: string; warning: boolean };
+
+// The lesson pages of short/ by file name: regular files named NNNN-slug.html.
+export function builtPages(workspace: string): string[] {
+  let names: string[] = [];
+  // A short/ that leads out of the workspace is not read: none of its pages would count.
+  if (!isInsideWorkspaceFolder(workspace, join(workspace, SHORT_DIR))) return names;
+  // With no folder short/, no lesson is built. A folder that cannot be listed is not an empty one.
+  try { names = readdirSync(join(workspace, SHORT_DIR)).sort(); } catch (caught) { if (!NO_FOLDER.has(errorCode(caught))) throw caught; }
+  return names.filter((name: string) => shortSubject(join(workspace, SHORT_DIR, name)) !== null);
+}
+
+// A course of short lessons only: a course page, and no page of the long format, a draft or a reference doc included. teach
+// serve and teach export then start a learner at the course page and not at the lesson index.
+export const isShortCourse = (workspace: string): boolean => hasShortCoursePage(workspace) &&
+  [LESSONS_DIR, DRAFTS_DIR, 'reference'].every((folder: string) => listedPages(workspace, join(workspace, folder), (name: string) => /\.html$/i.test(name)).length === 0);
+
+// For a Docker task place, which no lesson teaches. The page has no claims check: only instructions, a link, and a "may"
+// that explains the instruction beside it stand here; nothing of an image, a version, an output or a time.
+const DOCKER_HELP = `  <p>To install Docker, follow <a href="https://docs.docker.com/get-docker/">Docker's own instructions</a>.</p>
+  <p>To run a lesson's commands, open your computer's terminal app. For each command block, copy the whole block, paste it into that window and press Enter. The first time you run a lesson's <code>docker run</code> line, Docker may download files and print lines that the lesson does not show. Paste the next block only when this has ended without an error.</p>
+`;
+
+// Text of the mission or the path as HTML, with `code` as <code>.
+const inline = (text: string): string => escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+// The mission's task environment, then its known tools, but for one the environment already names.
+function needs(workspace: string): string {
+  const bullets = (heading: RegExp): string[] => Array.from(missionBullets(workspace, heading), ({ text }) => text.replace(/\.$/, ''));
+  const environment = taskEnvironments(workspace).find((text) => text.length > 0);
+  const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}_.+-]+/gu) ?? [];
+  const named = new Set(words(environment ?? ''));
+  const tools = bullets(KNOWN_TOOLS_HEADING).filter((tool: string) => !words(tool).slice(0, 1).some((word: string) => named.has(word)));
+  return [...(environment === undefined ? [] : [environment]), ...tools].join(', ');
+}
+
+// The one rule for what the course page links: the `current` pages, whose present bytes are published, and `publishing`, the
+// page whose row teach publish writes next.
+function publications(workspace: string, vaultPath: VaultPath, publishing: string | undefined): BuiltPage[] {
+  return builtPages(workspace).map((page: string) => {
+    const subject = shortSubject(join(workspace, SHORT_DIR, page));
+    return { page, state: !subject ? 'never' : subject.file === publishing ? 'current' : publication(subject, vaultPath, readFileSync(subject.abs)) };
+  });
+}
+
+function entry(line: PathLine, built: BuiltPage | undefined): string {
+  // As the path writes them; `terms` holds them in lower case.
+  const terms = (line.termsAnswer ?? '').replace(/^[a-z]+:/i, '').split(',').map((term: string) => term.trim()).filter(Boolean);
+  const label = `<span class="n">${line.n}</span><span>${inline(line.title)}${terms.length ? `<small>${inline(terms.join(', '))}</small>` : ''}</span>`;
+  // The page script writes the state of a linked lesson.
+  return built?.state !== 'current' ? `<li><div class="soon">${label}<span class="state">${built?.state === 'changed' ? 'not current' : 'not built yet'}</span></div></li>`
+    : `<li><a href="${escapeHtml(built.page)}">${label}<span class="state"></span></a></li>`;
+}
+
+export const pageNumber = (page: string): number => Number(lessonNumberOf(lessonIdOf(page)));
+
+// The whole course page, with `pages` as the lessons that are built. Throws when the files do not hold one.
+function courseHtml(workspace: string, pages: readonly BuiltPage[]): string {
+  const mission = isRegular(workspace, MISSION_FILE) ? readFileSync(join(workspace, MISSION_FILE), 'utf8') : '';
+  const topic = /^#\s+mission:[ \t]*(\S.*?)\s*$/im.exec(mission)?.[1];
+  if (topic === undefined) throw new Error(`${MISSION_FILE} has no "# Mission: <topic>" heading`);
+  const goals = missionCriteria(workspace);
+  if (goals.length === 0) throw new Error(`${MISSION_FILE} has no line under "Success looks like"`);
+  const lines = isRegular(workspace, PATH_FILE) ? readPath(workspace, { answers: true }) ?? [] : [];
+  if (lines.length === 0) throw new Error(`${PATH_FILE} has no lesson line`);
+  const numbers = lines.map(({ n }: PathLine) => n);
+  const twice = numbers.find((number: number, index: number) => numbers.indexOf(number) !== index);
+  if (twice !== undefined) throw new Error(`${PATH_FILE} has two lines numbered ${twice}`);
+  const byNumber = new Map<number, BuiltPage>();
+  for (const built of pages) {
+    const { page } = built;
+    const number = pageNumber(page);
+    const other = byNumber.get(number);
+    if (other !== undefined) throw new Error(`${SHORT_DIR}/${other.page} and ${SHORT_DIR}/${page} have one number`);
+    if (!numbers.includes(number)) throw new Error(`${SHORT_DIR}/${page} has no line ${number} in ${PATH_FILE}`);
+    byNumber.set(number, built);
+  }
+  const need = needs(workspace);
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="${GENERATOR}">
+<title>${escapeHtml(topic.replaceAll('`', ''))}</title>
+<link rel="stylesheet" href="${SHORT_STYLE}">
+</head>
+<body>
+<main>
+  <div class="where">Course</div>
+  <h1>${inline(topic)}</h1>
+  <p>What you will be able to do:</p>
+  <ul>
+${goals.map((goal: string) => `    <li>${inline(goal)}</li>`).join('\n')}
+  </ul>
+${need ? `  <p>What you need: ${inline(need)}.</p>\n` : ''}${isDockerPlace(taskEnvironments(workspace)) ? DOCKER_HELP : ''}  <p>${lines.length} short lesson${lines.length === 1 ? '' : 's'}.</p>
+  <p id="progress" class="where"></p>
+  <ol class="lessons">
+${lines.map((line: PathLine) => `    ${entry(line, byNumber.get(line.n))}`).join('\n')}
+  </ol>
+</main>
+<script type="module" src="${SHORT_SCRIPT}"></script>
+</body>
+</html>
+`;
+  if (findSecrets(html, [], undefined, { first: true }).length) throw new Error('the page would hold what looks like a secret; teach lint names the file and line it comes from');
+  return html;
+}
+
+const messageOf = (caught: unknown): string => (caught instanceof Error ? caught.message : String(caught));
+
+// The workspace's course page against its files and the publish rows of its lessons. A generated page does not answer for a
+// lesson that was never published and that it does not link: its number may still be wrong while it is being built.
+export function courseState(workspace: string, vaultPath: VaultPath, publishing?: string): CourseState {
+  if (!hasShortCoursePage(workspace)) return { state: 'none', problem: null };
+  const source = readFileSync(join(workspace, COURSE_FILE), 'utf8').replaceAll('\r\n', '\n');
+  const tags = [...openingTags(source)];
+  const generated = tags.some(({ name, attrs, complete }) => complete && name === 'meta' && attrOf(attrs, 'name') === 'generator' && attrOf(attrs, 'content') === GENERATOR);
+  const linked = new Set(tags.filter(({ name }) => name === 'a').map(({ attrs }) => attrOf(attrs, 'href')));
+  try {
+    const pages = publications(workspace, vaultPath, publishing);
+    const html = courseHtml(workspace, generated ? pages.filter(({ page, state }) => state !== 'never' || linked.has(page)) : pages);
+    return { state: !generated ? 'by hand' : html === source ? 'current' : 'stale', problem: null };
+  } catch (caught) { return { state: generated ? 'stale' : 'by hand', problem: messageOf(caught) }; }
+}
+
+// Writes the course page, unless one written by hand stands there. Says what it did.
+export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?: string): 'by hand' | 'unchanged' | 'wrote' {
+  const folder = join(workspace, SHORT_DIR);
+  const file = join(workspace, COURSE_FILE);
+  assertInsideWorkspaceFolder(workspace, folder, file, { regular: true });
+  const { state } = courseState(workspace, vaultPath, publishing);
+  if (state === 'by hand') return state;
+  // Before the answer 'unchanged', since every built lesson counts here.
+  const html = courseHtml(workspace, publications(workspace, vaultPath, publishing));
+  if (state === 'current') return 'unchanged';
+  mkdirSync(folder, { recursive: true });
+  writeAtomic(file, html, { vaultPath: workspace });
+  return 'wrote';
+}
+
+// teach lint on the course page. A stale generated page is a finding: the comparison is exact and one command ends it. One
+// written by hand is a warning, and only where teach course could write another.
+export function courseFindings(workspace: string, vaultPath: VaultPath): CourseFinding[] {
+  let course: CourseState;
+  try { course = courseState(workspace, vaultPath); } catch { return []; /* the secret check names an unreadable file */ }
+  const { state, problem } = course;
+  if (state === 'stale') return [{ code: 'SHORT_COURSE_STALE', file: COURSE_FILE, message: `the page is not what teach course writes now from ${MISSION_FILE}, ${PATH_FILE} and the published lessons${problem === null ? '; run teach course' : `: ${displayPath(problem)}`}`, warning: false }];
+  if (state === 'by hand' && problem === null) return [{ code: 'WARN_SHORT_COURSE', file: COURSE_FILE, message: `the page is written by hand, so nothing keeps it in step with ${MISSION_FILE} and ${PATH_FILE}; to have it generated, move it out of ${SHORT_DIR}/ and run teach course`, warning: true }];
+  return [];
+}

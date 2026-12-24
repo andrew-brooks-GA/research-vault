@@ -9,6 +9,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
+import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { gateStatus } from '../bin/lib/gate.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
@@ -386,6 +387,18 @@ test('the reviewer vault view cleans the returned hit title and excerpt', async 
   other(fx, undefined, { title: 'Other‮󠁉 evidence' }, `${MARKER} before‮󠁉after\n`);
   const [{ title, text }] = JSON.parse(await vaultView(fx)).hits;
   assert.deepEqual({ title, text }, { title: 'Other evidence', text: `${MARKER} beforeafter` });
+});
+
+test('the reviewer vault view shows an excerpt as an entry of its own, whose text says that the rest is left out', async t => {
+  const fx = await plan(fixture(t));
+  const whole = '2025-12-01-other-source';
+  put(fx.vault, 'source', whole, { source_url: 'https://other.example.org/', source_type: 'docs' }, `# Whole\n\n${MARKER} stands here. ${'More of the same paragraph. '.repeat(10)}\n`);
+  const cut = captureExcerpt(fx.vault, whole, [`${MARKER} stands here. More of the same`], { title: 'A cut of it', pluginRoot: REPO_ROOT });
+  assert.ok('id' in cut, JSON.stringify(cut));
+  const { hits } = JSON.parse(await vaultView(fx));
+  assert.deepEqual(hits.map(({ title }) => title).sort(), ['2025-12-01-other-source', 'A cut of it']);
+  const { handle } = hits.find(({ title }) => title === 'A cut of it');
+  assert.ok(JSON.parse(await entryView(fx, { handle })).lines.some(({ text }) => text.startsWith('The rest of the document is left out.')));
 });
 
 test('the reviewer entry view cleans numbered lines of another entry', async t => {

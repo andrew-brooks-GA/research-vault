@@ -2,7 +2,7 @@
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseFrontmatter } from './frontmatter.ts';
 import { matchRows } from './manifest.ts';
 import type { buildManifest } from './manifest.ts';
@@ -24,10 +24,18 @@ import { readBrand, BRAND_DEFAULTS, contrast } from './brand.ts';
 import { buildRubric, decideCodeLines, rubricEvidence, taskHints } from './rubric.ts';
 import { readRequirements, missingTaskFiles, TASK_EVIDENCE_FILES, TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { errorCode, isRecord } from './unknowns.ts';
+import { builtPages, courseFindings, pageNumber } from './short-course.ts';
+import { bodyText } from './stored-body.ts';
+import { lintShortFolder, SHORT_DIR } from './short-lesson.ts';
+import { learnerChecks, learnerParts } from './short-advice.ts';
+import { ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
+import type { StoredTexts } from './short-lesson.ts';
+import { readEntry, TYPE_FOLDER } from './fsutil.ts';
+import { normalizeUrlSafe } from './ids.ts';
 
 export { lessonClass, readPath, CONNECT_LEAD, imageTarget, KNOWN_TOOLS_HEADING, missionKnownTools };
 
-export type Finding = { code: string; file: string; message: string; warning: boolean };
+export type Finding = { code: string; file: string; message: string; warning: boolean; ledgerError?: boolean };
 
 type Blocks = ReturnType<typeof parseBlocks>;
 type Block = NonNullable<ReturnType<Blocks['get']>>;
@@ -225,7 +233,7 @@ function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddF
 }
 
 // --- Scripts that are not the plugin's ---
-// With --terminal or --labs a script in a served page can use the shell and lab routes, so each
+// With --labs a script in a served page can use the lab routes, so each
 // one that is not the plugin's shipped file is named. A lesson may still carry its own scripts.
 const SHIPPED_TEACH_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'skills', 'research-teach');
 // The type values a browser runs: none, module, importmap and the JavaScript MIME types of the HTML standard.
@@ -240,7 +248,7 @@ const scriptAddress = (value: string): boolean => /^javascript:/i.test(value
   .replace(/&#(\d+);?/g, (_reference: string, digits: string) => String.fromCodePoint(Math.min(Number.parseInt(digits, DECIMAL_RADIX), MAX_CODE_POINT)))
   .replace(/&(?:Tab|NewLine);/g, '').replace(/&colon;/g, ':')
   .replace(/[\p{Cc} ]/gu, ''));
-const OWN_SCRIPT_TAIL = '; read it before you serve this page with --terminal or --labs';
+const OWN_SCRIPT_TAIL = '; read it before you serve this page with --labs';
 const OTHER_ADDRESS_RE = /^[a-z][a-z0-9+.-]*:|^\/\//i;
 
 function isShippedScript(ws: string, page: string, src: string): boolean {
@@ -941,21 +949,24 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
   return findings;
 }
 
-// Spec 17 D1, over PATH.md and its published lessons. `fringe`: every untaken line whose after: values
-// are all `floor` or a taken line's number, file order (the first is the default). `inner`: every taken
+// Spec 17 D1, over PATH.md and its built lessons: a line is taken when the page its lesson: names is in lessons/, or
+// short/ has a page with its number, whether or not that page has passed its checks.
+// `shortOnly`: lines are taken, all by pages of short/. `fringe`: every untaken line whose after: values are all `floor` or a taken line's number, file order (the first is the default). `inner`: every taken
 // line whose lesson is not a review and that no other such line names in after:, most recently built first.
 // Spec 22 D3: a `Project:` line counts as a review here, so a built project keeps the lines it names inner.
-export function pathFringe(workspace: string, lines: readonly PathLine[]): { fringe: PathLine[]; inner: PathLine[]; complete: boolean } {
-  const built = new Set(lines.filter((line) => builtLessonPath(workspace, line) !== null));
-  const taken = new Set([...built].map(({ n }) => String(n)));
+export function pathFringe(workspace: string, lines: readonly PathLine[]): { fringe: PathLine[]; inner: PathLine[]; complete: boolean; shortOnly: boolean } {
+  const shortIds = new Map(builtPages(workspace).map((page: string) => [pageNumber(page), lessonIdOf(page)]));
+  const long = new Set(lines.filter((line) => builtLessonPath(workspace, line) !== null));
+  const built = new Map(lines.flatMap((line): [PathLine, string][] => {
+    const id = long.has(line) ? line.lesson : shortIds.get(line.n);
+    return id ? [[line, id]] : [];
+  }));
+  const taken = new Set([...built.keys()].map(({ n }) => String(n)));
   const fringe = lines.filter((line) => !built.has(line) && line.after.every((prerequisite) => prerequisite === 'floor' || taken.has(prerequisite)));
-  const items = [...built].filter((line) => !isReviewLesson(line.lesson ?? '') && !isProject(line));
-  const needed = new Set(items.flatMap((pathLine: PathLine) => pathLine.after));
-  const inner = items.filter((pathLine: PathLine) => !needed.has(String(pathLine.n))).sort((left: PathLine, right: PathLine) => {
-    if (left.lesson === null || right.lesson === null) throw new Error('pathFringe: expected built lessons');
-    return left.lesson < right.lesson ? 1 : -1;
-  });
-  return { fringe, inner, complete: built.size === lines.length };
+  const items = [...built].filter(([line, id]) => !isReviewLesson(id) && !isProject(line));
+  const needed = new Set(items.flatMap(([line]) => line.after));
+  const inner = items.filter(([line]) => !needed.has(String(line.n))).sort(([, left], [, right]) => (left < right ? 1 : -1)).map(([line]) => line);
+  return { fringe, inner, complete: built.size === lines.length, shortOnly: built.size > 0 && long.size === 0 };
 }
 
 // Spec 17 D2. PATH_AFTER_FORWARD per after: value naming a missing, later or own line (a prerequisite has a
@@ -1252,7 +1263,7 @@ function lintBrand(ws: string, { brand, problems }: BrandResult): Finding[] {
 }
 
 export const COURSE_SECRET_PLACES = {
-  dirs: [...STATIC_DIRS, DRAFTS_DIR, 'labs', 'evidence', 'attempts', 'learning-records'],
+  dirs: [...STATIC_DIRS, DRAFTS_DIR, SHORT_DIR, 'labs', 'evidence', 'attempts', 'learning-records'],
   files: ['MISSION.md', 'GLOSSARY.md', 'NOTES.md', 'GATE-LOG.md', 'PATH.md', 'README.md'],
 };
 const COURSE_SECRET_MAX_MIB = 8;
@@ -1297,8 +1308,56 @@ export function courseSecretExamples(pages: Iterable<string>): Set<string> {
   return secretExamples(markedTexts());
 }
 
-function readLabManifest(ws: string): LabManifest {
-  try { return readLabs(ws); } catch (caught) { return caught instanceof Error ? caught : new Error('cannot read ' + LAB_MANIFEST); }
+function readLabManifest(ws: string, lintNames?: Record<string, { env: string[] }>): LabManifest {
+  try { return readLabs(ws, { lintNames }); } catch (caught) { return caught instanceof Error ? caught : new Error('cannot read ' + LAB_MANIFEST); }
+}
+
+// The stored texts a short page's advice is checked against. An entry that cannot be read holds nothing.
+export function storedTexts({ entries, vaultPath }: Pick<LintContext, 'entries' | 'vaultPath'>) {
+  const texts = (folder: string, ids: readonly string[], captures?: Map<string, unknown>) => ids.flatMap((id: string) => {
+    if (!vaultPath) return [];
+    try {
+      const { body, data } = readEntry(join(vaultPath, folder, `${id}.md`));
+      captures?.set(id, (data.verifications || []).find((item) => item.method === 'captured')?.date);
+      return [{ id, text: folder === TYPE_FOLDER.source ? bodyText(body) : body.replace(/^\s*# .*/, '') }];
+    } catch { return []; }
+  });
+  const idsOf = (type: string, holds: (entry: LintContext['entries'][number]) => boolean): string[] => entries.filter((entry) => entry.type === type && entry.status === 'active' && holds(entry)).map(({ id }) => id);
+  // Resolve only local file names. Never open the target of a stored URL.
+  const namesMission = (file: string) => {
+    const real = realpathSync.native(file);
+    const known = [file, real].flatMap((path) => [`file://${path}`, pathToFileURL(path).href]).map(normalizeUrlSafe);
+    return (address: unknown) => {
+      if (typeof address !== 'string' || !address.startsWith('file:///')) return false;
+      try {
+        if (realpathSync.native(fileURLToPath(address)) === real) return true;
+      } catch { /* A broken link or unescaped percent still gets the original comparison. */ }
+      return known.includes(address);
+    };
+  };
+  return {
+    experiments: (cites) => texts(TYPE_FOLDER.experiment, idsOf('experiment', ({ id }) => cites.includes(id))).map(({ text }) => text),
+    learner: (missionFile: string) => {
+      const matches = namesMission(missionFile);
+      const statementIds = idsOf('source', ({ source_url: address }) => matches(address));
+      const captures = new Map<string, unknown>(statementIds.map((id) => [id, undefined]));
+      const statements = texts(TYPE_FOLDER.source, statementIds, captures);
+      const mission = readFileSync(missionFile, 'utf8');
+      const root = vaultPath ? ledgerRoot(missionFile, vaultPath, { workspaceDir: dirname(missionFile) }) : null;
+      const file = root ? ledgerKey(root, missionFile) : null;
+      const sha256 = sha256Hex(learnerParts(mission));
+      const event = 'learner-confirmed';
+      let confirmed = false;
+      let ledgerCause: Error | undefined;
+      try {
+        confirmed = root !== null && ledgerRows(root).some((row) => row.event === event && row.file === file && row.sha256 === sha256);
+      } catch (error) {
+        ledgerCause = error instanceof Error ? error : new Error('cannot read the mission ledger');
+      }
+      return { captures, checks: learnerChecks(mission, statements, statementIds.length, confirmed),
+        ledgerError: ledgerCause !== undefined, ledgerCause, root, row: { event, file, sha256 } };
+    },
+  } satisfies StoredTexts;
 }
 
 export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspaceDir?: string | undefined }): Finding[] {
@@ -1321,7 +1380,8 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   }
   const readablePages = [...pages.values()].filter((page) => page !== undefined);
   const replayScan: ReplayScan = { files, examples: courseSecretExamples(readablePages), paths: new Set() };
-  const manifest = readLabManifest(workspaceDir);
+  const lintNames: Record<string, { env: string[] }> = {};
+  const manifest = readLabManifest(workspaceDir, lintNames);
   const workspaceContext = { ...ctx, workspaceDir, brand, manifest, replayScan };
   const draftDir = join(workspaceDir, DRAFTS_DIR);
   const drafts = listedPages(workspaceDir, draftDir, (file) => lessonPage(join(draftDir, file)) !== null);
@@ -1335,7 +1395,9 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   for (const folder of ['lessons', 'reference']) {
     for (const file of listDir(join(workspaceDir, folder), '.html')) findings.push(...lintLesson(join(workspaceDir, folder, file), workspaceContext));
   }
-  const values = manifest instanceof Error ? [] : labSecretValues(manifest.labs, ctx.env ?? {});
+  const values = labSecretValues(lintNames, ctx.env ?? {});
+  const shortDir = join(workspaceDir, SHORT_DIR);
+  findings.push(...lintShortFolder(workspaceDir, listedPages(workspaceDir, shortDir, (file) => file.endsWith('.html')), storedTexts(ctx), values), ...courseFindings(workspaceDir, ctx.vaultPath));
   for (const [file, size] of files) {
     if (overSecretCap(size)) {
       findings.push({ code: 'WARN_SECRET_FILE_TOO_LARGE', file, message: `over ${COURSE_SECRET_MAX_MIB} MiB and skipped by the secret check`, warning: true });
@@ -1343,6 +1405,10 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     }
     const body = pages.has(file) ? pages.get(file) : read(file);
     if (body === undefined) continue;
+    // A short page and the course page are served beside the lab routes too. lintLesson does this for the other pages.
+    if (dirname(file) === SHORT_DIR && file.endsWith('.html')) {
+      ownScriptFindings(body, workspaceDir, join(workspaceDir, file), (code, message) => findings.push({ code, file, message, warning: true }));
+    }
     const shapeText = replayScan.paths.has(file) ? null : body;
     let fromIndex = 0, line = 1;
     const hits = findSecrets(body, values, replayScan.examples, { shapeText }).sort((left, right) => left.index - right.index);

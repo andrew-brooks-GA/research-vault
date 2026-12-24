@@ -2,7 +2,7 @@ import { inTestWorker } from './helpers.mjs';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, existsSync, readFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, utimesSync, cpSync, realpathSync, readdirSync, symlinkSync, readlinkSync, statSync } from 'node:fs';
+import fs, { writeFileSync, appendFileSync, existsSync, readFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, utimesSync, cpSync, realpathSync, readdirSync, symlinkSync, readlinkSync, statSync } from 'node:fs';
 import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -169,7 +169,7 @@ test('ledgerKey is repo-relative with forward slashes', () => {
   mkdirSync(join(root, 'docs', 'drafts'), { recursive: true });
   assert.equal(ledgerKey(root, join(root, 'docs', 'drafts', 'a.md')), 'docs/drafts/a.md');
   assert.equal(ledgerKey(root, './docs/drafts/a.md'), 'docs/drafts/a.md');
-  assert.equal(ledgerKey(root, 'docs\\drafts\\a.md'), 'docs/drafts/a.md');
+  assert.equal(ledgerKey(root, 'docs\\drafts\\a.md'), sep === '/' ? 'docs\\drafts\\a.md' : 'docs/drafts/a.md');
 });
 
 test('evidenceFor resolves cited ids and URLs, flags stale and no-body, lists uncovered', () => {
@@ -424,10 +424,10 @@ function runCli(cwd, vault, ...args) {
 
 const gateCli = (cwd, vault, ...args) => runCli(cwd, vault, 'gate', ...args);
 
-// gate evidence output without its last line, `review hash: <hex>`. Output with no hash line comes back unchanged, so a
+// gate evidence output without its last line, `review hash: <hex>`, and the `dispatch hash:` line before it. Output with no hash line comes back unchanged, so a
 // comparison through this helper passes without one (the R-12 tests below pin that the line is present); a hash line
 // that is not last is left in, so an exact comparison fails.
-const listed = (out) => out.replace(/(^|\n)review hash: [0-9a-f]{64}\n$/, '$1');
+const listed = (out) => out.replace(/(^|\n)(?:dispatch hash: [0-9a-f]{64}\n)?review hash: [0-9a-f]{64}\n$/, '$1');
 
 function boundRepo(vault) {
   const root = tmpVault('rv-gate-cli-');
@@ -537,7 +537,7 @@ test('CLI gate record rejects a bad verdict with exit 2 and no ledger', () => {
   const root = boundRepo(vault);
   const r = gateCli(root, vault, 'record', 'docs/reply.md', 'pass');
   assert.equal(r.code, 2);
-  assert.match(r.err, /^usage: research-vault gate evidence <draft> \[--extra ids\] \[--changed\] \[--json\] \[--packet <dir> --run <key>\] \| changed <draft> \| record <file> <PASS\|FAIL-as-sent\|MERIT> \[note\] \[--expect <hash>\] \| rubric <lesson page> \| fit <lesson page> \| status <file> \[--check\] \| staged \[--check\]$/m);
+  assert.match(r.err, /^usage: research-vault gate evidence <draft> \[--extra ids\] \[--changed\] \[--json\] \[--packet <dir> --run <key>\] \| changed <draft> \| record <file> <PASS\|FAIL-as-sent\|MERIT> \[note\] \[--expect <hash>\] \| record <file> FAIL-as-sent \[note\] --reply <file> --dispatch <hash> \[--extra ids\] \| rubric <lesson page> \| fit <lesson page> \| status <file> \[--check\] \| staged \[--check\]$/m);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
   assert.equal(gateCli(root, vault, 'bogus').code, 2);
   assert.equal(gateCli(root, vault).code, 2);
@@ -1483,6 +1483,147 @@ test('an image the gate cannot read is a missing image: status names its img: un
   assert.deepEqual(missingGates(root, vault, {}, Date.now() - 60000).map((m) => m.file), ['ws/lessons/0001-x.html']);
 });
 
+// A short lesson page: two of its steps have the same heading, one defines a term and one holds a command.
+const SHORT_PAGE = '/repo/learn/short/0001-first.html';
+const shortStep = (kind, cite, heading, inner) => `<section data-step="${kind}" data-cite="${cite}">\n<h1>${heading}</h1>\n${inner}\n</section>\n`;
+const SHORT_STEPS = [
+  shortStep('open', '2026-01-01-fx-doc', 'Start here', '<p>One line.</p>'),
+  shortStep('idea', '2026-01-01-fx-experiment', '<code>ls -a</code> lists files', '<pre class="run">ls -a\n# not a heading\n</pre><p>It lists.</p>'),
+  shortStep('idea', '2026-01-01-fx-snippet', 'A pod holds containers', '<p>A <dfn>pod</dfn> is a group.</p><p>It runs.</p>'),
+  shortStep('turn', '2026-01-01-old', 'Your turn', '<p>What now?</p>'),
+  shortStep('close', '2026-01-01-fx-doc-nobody', 'Start here', '<p>Done.</p>'),
+];
+const shortPage = (steps = SHORT_STEPS) => `<!DOCTYPE html>\n<html><head><title>T</title></head><body><main>\n${steps.join('\n')}</main></body></html>\n`;
+const SHORT_UNITS = ['sec:start-here', 'sec:ls-a-lists-files', 'sec:a-pod-holds-containers', 'sec:your-turn', 'sec:start-here#', 'rest'];
+const reopened = (from, to) => {
+  assert.ok(shortPage().includes(from), 'the edit changed nothing');
+  const [before, after] = [shortPage(), shortPage().replace(from, to)].map((html) => unitHashes(html, null, SHORT_PAGE));
+  return Object.keys(after).filter((unit) => before[unit] !== after[unit]);
+};
+
+test('a short lesson page is one unit for each step, named by its heading, and one for the rest', () => {
+  assert.deepEqual(Object.keys(unitHashes(shortPage(), null, SHORT_PAGE)), SHORT_UNITS);
+});
+
+test('a short lesson page with a step that has no heading is one unit, also with a command line that starts with #', () => {
+  assert.deepEqual(Object.keys(unitHashes(shortPage().replace('<h1>Your turn</h1>', ''), null, SHORT_PAGE)), ['all']);
+});
+
+test('a changed sentence of a short page reopens its step alone', () => {
+  assert.deepEqual(reopened('It lists.', 'It lists them.'), ['sec:ls-a-lists-files']);
+});
+
+test('a changed data-cite of a short page reopens its step alone', () => {
+  assert.deepEqual(reopened('data-cite="2026-01-01-old"', 'data-cite="2026-01-01-fx-doc"'), ['sec:your-turn']);
+});
+
+test('a changed command of a short page reopens its step and the steps after it', () => {
+  assert.deepEqual(reopened('ls -a\n', 'ls -l\n'), SHORT_UNITS.slice(1, -1));
+});
+
+test('a changed definition in a short page reopens its step and the steps after it', () => {
+  assert.deepEqual(reopened('is a group', 'is a set'), SHORT_UNITS.slice(2, -1));
+});
+
+test('a changed comment inside a command of a short page reopens the steps after it, as the command it leaves changes', () => {
+  const [before, after] = ['a<!--x-->b', 'a        b'].map((command) => unitHashes(shortPage().replace('ls -a\n', command), null, SHORT_PAGE));
+  assert.notEqual(before['sec:your-turn'], after['sec:your-turn']);
+});
+
+test('a definition in a list item that holds a list reopens the steps after it', () => {
+  const [before, after] = ['one', 'two'].map((word) => unitHashes(shortPage().replace('<p>A <dfn>pod</dfn> is a group.</p>', `<ul><li>Outer<ul><li>x</li><li>A <dfn>pod</dfn> is ${word}.</li></ul></li></ul>`), null, SHORT_PAGE));
+  assert.notEqual(before['sec:your-turn'], after['sec:your-turn']);
+});
+
+test('two steps of a short page that change places are both reopened', () => {
+  const plain = ['One', 'Two', 'Three'].map((name) => shortStep('idea', 'x', name, '<p>t</p>'));
+  const [before, after] = [plain, [plain[1], plain[0], plain[2]]].map((steps) => unitHashes(shortPage(steps), null, SHORT_PAGE));
+  assert.deepEqual(Object.keys(after).filter((unit) => before[unit] !== after[unit]), ['sec:two', 'sec:one']);
+});
+
+test('text outside the steps of a short page reopens rest alone', () => {
+  assert.deepEqual(reopened('<title>T</title>', '<title>U</title>'), ['rest']);
+});
+
+// A bound repo with shortPage() at learn/short/0001-first.html; `edit` replaces text in it.
+function shortRepo(t) {
+  const vault = fixtureVault();
+  const root = boundRepo(vault);
+  t.after(() => { for (const dir of [vault, root]) rmSync(dir, { recursive: true, force: true }); });
+  mkdirSync(join(root, 'learn/short'), { recursive: true });
+  writeFileSync(join(root, 'learn/MISSION.md'), '# m\n');
+  const file = join(root, 'learn/short/0001-first.html');
+  writeFileSync(file, shortPage());
+  const edit = (from, to) => writeFileSync(file, readFileSync(file, 'utf8').replace(from, to));
+  const evidence = () => listed(gateCli(root, vault, 'evidence', file, '--changed').out);
+  return { root, vault, file, edit, evidence };
+}
+
+test('gate evidence --changed on a short page lists what the changed step cites and the step\'s lines', (t) => {
+  const { root, file, edit, evidence } = shortRepo(t);
+  recordVerdict(root, file, 'PASS');
+  edit('It lists.', 'It lists them.');
+  assert.equal(evidence(), '2026-01-01-fx-experiment [experiment, active]\nchanged units: sec:ls-a-lists-files\nunit sec:ls-a-lists-files learn/short/0001-first.html:8-13 prose\n');
+});
+
+test('the changed rest of a short page adds no evidence beside a changed step, and alone lists the whole page\'s', (t) => {
+  const { root, file, edit, evidence } = shortRepo(t);
+  recordVerdict(root, file, 'PASS');
+  edit('<title>T</title>', '<title>U</title>');
+  assert.deepEqual(evidence().split('\n').filter((line) => /^2026-/.test(line)).length, 5);
+  edit('It lists.', 'It lists them.');
+  assert.deepEqual(evidence().split('\n').filter((line) => /^2026-/.test(line)), ['2026-01-01-fx-experiment [experiment, active]']);
+});
+
+// A row as gate record wrote it while a short page was one unit.
+function passedWhole({ root, file }) {
+  const hash = contentHash(readFileSync(file));
+  writeFileSync(join(root, LEDGER_FILENAME), JSON.stringify({ ts: '2026-01-01T00:00:00Z', event: 'claims', file: 'learn/short/0001-first.html', sha256: hash, verdict: 'PASS', units: { all: hash }, reviewer: reviewerHash() }) + '\n');
+}
+
+test('a short page passed as one unit has nothing to review while its bytes are the same', (t) => {
+  const repo = shortRepo(t);
+  passedWhole(repo);
+  assert.equal(gateStatus(repo.root, repo.file).verdict, 'PASS');
+  assert.deepEqual(changedUnits(repo.root, repo.file), []);
+});
+
+test('a short page of blocks passed with the same bytes is reopened by a changed image', (t) => {
+  const { root, file } = shortRepo(t);
+  writeFileSync(file, '<p data-block="model"><img src="../assets/a.png" alt="A"></p>');
+  recordVerdict(root, file, 'PASS');
+  mkdirSync(join(root, 'learn/assets'));
+  writeFileSync(join(root, 'learn/assets/a.png'), 'png');
+  assert.deepEqual(changedUnits(root, file), ['img:../assets/a.png']);
+});
+
+test('a short page is not passed because its text was once passed as a block of another page', (t) => {
+  const { root, file } = shortRepo(t);
+  const inner = SHORT_STEPS.join('');
+  writeFileSync(file, `<main data-block="example">${inner}</main>`);
+  recordVerdict(root, file, 'PASS');
+  writeFileSync(file, inner);
+  assert.equal(gateStatus(root, file).verdict, null);
+});
+
+test('a short page passed as one unit has no verdict after an edit, and every unit is open', (t) => {
+  const repo = shortRepo(t);
+  passedWhole(repo);
+  repo.edit('It lists.', 'It lists them.');
+  assert.equal(gateStatus(repo.root, repo.file).verdict, null);
+  assert.deepEqual(changedUnits(repo.root, repo.file), SHORT_UNITS);
+});
+
+test('a short lesson page of a workspace is gated, and its course page is not', () => {
+  const { root, vault } = workspaceRepo();
+  const without = gatedFiles(root, vault, {});
+  mkdirSync(join(root, 'learn/k8s/short'));
+  const page = join(root, 'learn/k8s/short/0001-first.html');
+  writeFileSync(page, 'x');
+  writeFileSync(join(root, 'learn/k8s/short/index.html'), 'x');
+  assert.deepEqual(gatedFiles(root, vault, {}).sort(), [...without, page].sort());
+});
+
 test('a workspace README.md is gated: an edit after its verdict shows in gate changed and the Stop hook check; no README adds nothing (issue 66)', () => {
   const { root, vault } = workspaceRepo();
   const without = gatedFiles(root, vault, {});
@@ -2397,4 +2538,147 @@ test('unitHashes excludes a protocol-relative script URL that matches a local as
   const { root, file } = scriptDraft(t, ['//assets/a.js']);
   writeFileSync(join(root, 'assets/a.js'), 'one');
   assert.deepEqual(Object.keys(unitHashes(readFileSync(file), null, file)), ['note', 'rest']);
+});
+
+function ledgerPair(t) {
+  const root = tmpVault('rv-keys-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const literal = join(root, 'a\\b');
+  const nested = join(root, 'a', 'b');
+  mkdirSync(nested, { recursive: true });
+  if (existsSync(literal)) return t.skip('backslash separates folders here');
+  try { mkdirSync(literal); } catch (err) {
+    if (err.code !== 'EINVAL') throw err;
+    return t.skip('filesystem rejects a backslash in a folder name');
+  }
+  return { root, literal, nested };
+}
+
+test('ledger keys keep a claims verdict in the literal backslash folder', (t) => {
+  const pair = ledgerPair(t);
+  if (!pair) return;
+  const { root, literal, nested } = pair;
+  const file = join(literal, 'draft.md');
+  const other = join(nested, 'draft.md');
+  for (const path of [file, other]) writeFileSync(path, '# Same draft\n');
+  recordVerdict(root, file, 'PASS');
+  assert.equal(gateStatus(root, other).verdict, null);
+  assert.equal(gateStatus(root, file).verdict, 'PASS');
+});
+
+test('ledger keys keep a pending replay in the literal backslash folder', async (t) => {
+  const pair = ledgerPair(t);
+  if (!pair) return;
+  const { recordShort, storedRuns } = await import('../bin/lib/short-checks.ts');
+  const { root, literal, nested } = pair;
+  const page = workspace => {
+    const file = 'short/0001-page.html';
+    const abs = join(workspace, file);
+    mkdirSync(dirname(abs));
+    writeFileSync(abs, '<p>Same page</p>');
+    return { workspace, file, abs };
+  };
+  const first = page(literal);
+  const other = page(nested);
+  const run = { run: 'run', snippet: 'snippet', experiment: 'experiment' };
+  recordShort(first, root, { event: 'replay', verdict: 'PASS', blocks: 'blocks', network: false, pending: true, ...run }, new Date());
+  assert.deepEqual(storedRuns(other, root), []);
+  assert.deepEqual(storedRuns(first, root), [run]);
+});
+
+function oldClaims(file, body) {
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  return JSON.stringify({ ts: '2026-01-01T00:00:00Z', event: 'claims', file, sha256, verdict: 'PASS' }) + '\n';
+}
+
+test('ledger keys still match an ordinary hand-written claims row', (t) => {
+  const root = tmpVault('rv-old-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs'));
+  const file = join(root, 'docs', 'draft.md');
+  writeFileSync(file, '# Draft\n');
+  writeFileSync(join(root, LEDGER_FILENAME), oldClaims('docs/draft.md', '# Draft\n'));
+  assert.equal(gateStatus(root, file).verdict, 'PASS');
+});
+
+for (const place of ['inside', 'outside']) {
+  test(`ledger file refuses a symbolic link ${place} the root`, (t) => {
+    const { root, file } = draft();
+    const folder = place === 'inside' ? root : tmpVault('rv-outside-');
+    t.after(() => {
+      rmSync(root, { recursive: true, force: true });
+      if (folder !== root) rmSync(folder, { recursive: true, force: true });
+    });
+    const target = join(folder, 'source.md');
+    const bytes = Buffer.from(oldClaims('draft.md', 'draft body\n'));
+    writeFileSync(target, bytes);
+    const ledger = join(root, LEDGER_FILENAME);
+    try { symlinkSync(target, ledger, 'file'); } catch (err) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(err.code)) throw err;
+      return t.skip(`File symlink unavailable (${err.code})`);
+    }
+    const names = readdirSync(folder).sort();
+    const status = gateCli(root, root, 'status', file);
+    const record = gateCli(root, root, 'record', file, 'PASS');
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.deepEqual(readdirSync(folder).sort(), names);
+    assert.equal(readlinkSync(ledger), target);
+    for (const result of [status, record]) {
+      assert.deepEqual([result.code, result.out], [2, '']);
+      assert.ok(result.err.includes(LEDGER_FILENAME), result.err);
+      assert.match(result.err, /symbolic link.*replace it with a regular file/);
+    }
+  });
+}
+
+test('ledger file reports a symbolic link substituted at open', async (t) => {
+  if (!fs.constants.O_NOFOLLOW) return t.skip('O_NOFOLLOW unavailable');
+  const { appendLedgerRow } = await import('../bin/lib/gate.ts');
+  const { root, file } = draft();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ledger = join(root, LEDGER_FILENAME);
+  writeFileSync(ledger, '');
+  const names = readdirSync(root).sort();
+  const bytes = readFileSync(file);
+  const link = join(root, 'replacement');
+  symlinkSync(file, link);
+  const open = fs.openSync;
+  t.mock.method(fs, 'openSync', (path, ...args) => {
+    if (path === ledger) fs.renameSync(link, ledger);
+    return open(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => appendLedgerRow(root, { event: 'fit' }), {
+      message: `${ledger}: symbolic link, replace it with a regular file`,
+    });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    assert.deepEqual(readFileSync(file), bytes);
+    assert.deepEqual(readdirSync(root).sort(), names);
+    assert.equal(readlinkSync(ledger), file);
+  }
+});
+
+test('ledger file refuses a directory', (t) => {
+  const { root, file } = draft();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ledger = join(root, LEDGER_FILENAME);
+  mkdirSync(ledger);
+  const result = gateCli(root, root, 'record', file, 'PASS');
+  assert.deepEqual(readdirSync(ledger), []);
+  assert.equal(result.code, 2);
+  assert.ok(result.err.includes(LEDGER_FILENAME), result.err);
+  assert.match(result.err, /directory.*replace it with a regular file/);
+});
+
+test('ledger keys never fall back to a flattened old path', (t) => {
+  const pair = ledgerPair(t);
+  if (!pair) return;
+  const { root, literal, nested } = pair;
+  for (const folder of [literal, nested]) writeFileSync(join(folder, 'draft.md'), '# Same draft\n');
+  writeFileSync(join(root, LEDGER_FILENAME), oldClaims('a/b/draft.md', '# Same draft\n'));
+  assert.equal(gateStatus(root, join(nested, 'draft.md')).verdict, 'PASS');
+  assert.equal(gateStatus(root, join(literal, 'draft.md')).verdict, null);
 });

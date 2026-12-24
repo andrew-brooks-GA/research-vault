@@ -242,9 +242,9 @@ test('writeAttempt with a task object stores its fields after records, and the a
 });
 
 // Issue 79 D6: the one text every view prints for a task attempt.
-test('taskSummary: answered, certification, and the parts of a check that are not empty', () => {
+test('taskSummary: answered, a stored certification attempt, and the parts of a check that are not empty', () => {
   assert.equal(taskSummary({ answered: ['a-exists', 'b-text'], tested: [] }), 'answered a-exists, b-text');
-  assert.equal(taskSummary({ certification: 'c-20261118-120000', passed: ['a', 'b'], failed: ['c'], unreached: ['d'], tested: [] }), 'certification 2 of 4');
+  assert.equal(taskSummary({ certification: 'c-20261118-120000', passed: ['a', 'b'], failed: ['c'], unreached: ['d'], tested: [] }), 'ok a, b; failed c; not reached d');
   assert.equal(taskSummary({ passed: ['a', 'b'], failed: [], unreached: [], tested: [] }), 'ok a, b');
   assert.equal(taskSummary({ passed: [], failed: ['a'], unreached: ['b', 'c'], tested: [] }), 'failed a; not reached b, c');
   assert.equal(taskSummary({ passed: ['a'], failed: ['b'], unreached: ['c'], tested: [] }), 'ok a; failed b; not reached c');
@@ -283,9 +283,9 @@ test('fixRecordFrontmatter migrates LR-NNNN supersession and is idempotent', () 
   assert.equal(changed, 0);
 });
 
-test('teachIndex derives evidence, lastAttempt, reviewDue and reviewFailed', () => {
+test('teachIndex derives evidence, lastAttempt and reviewFailed', () => {
   const dir = ws();
-  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n\nWin.\n\n## Success Looks Like\n\n- Explain TLS\n* Route SNI\n1. Debug a cert\n\nprose\n\n## Other\n\n- not a criterion\n\n## Constraints\n- Reminders: every 21 days\n');
+  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n\nWin.\n\n## Success Looks Like\n\n- Explain TLS\n* Route SNI\n1. Debug a cert\n\nprose\n\n## Other\n\n- not a criterion\n');
   const lr = join(dir, 'learning-records');
   mkdirSync(lr, { recursive: true });
   const rec = (id, date, extra = '') => writeFileSync(join(lr, `${id}.md`),
@@ -305,7 +305,7 @@ test('teachIndex derives evidence, lastAttempt, reviewDue and reviewFailed', () 
   writeFileSync(join(dir, 'lessons', '0003-broken.html'), '<html><h1>Broken <em>one</em></h1><script type="application/json" data-quiz>{nope</script></html>');
   writeFileSync(join(dir, 'lessons', 'notes.html'), '<html></html>');
 
-  // 0005 last tested 30 days ago (older than the spacing cutoff), all right; 0002 and 0003 tested yesterday, 0003 wrong.
+  // 0005 last tested 30 days ago, all right; 0002 and 0003 tested yesterday, 0003 wrong.
   const older = writeAttempt(dir, { lesson: '0004-review-older', answers: [0], now: new Date(NOW - 30 * DAY) }, schema);
   const recent = writeAttempt(dir, { lesson: '0002-review-mixed', answers: [0, 1], now: new Date(NOW - 1 * DAY) }, schema);
   mkdirSync(join(dir, 'attempts'), { recursive: true });
@@ -335,47 +335,30 @@ test('teachIndex derives evidence, lastAttempt, reviewDue and reviewFailed', () 
   assert.deepEqual(by['0005-old-reviewed-long-ago'].lastAttempt, { id: older.id, date: iso(new Date(NOW - 30 * DAY)), score: 1, total: 1, wrongHere: false, kind: 'quiz' });
   assert.deepEqual(ix.attempts.map((a) => a.id), [older.id, recent.id]);
 
-  const due = ix.records.filter((r) => r.reviewDue).map((r) => r.id);
   const failed = ix.records.filter((r) => r.reviewFailed).map((r) => r.id);
-  console.log(`reviewDue: ${due.length} [${due}]; reviewFailed: ${failed.length} [${failed}]`);
-  assert.deepEqual(due, ['0001-old-unreviewed', '0005-old-reviewed-long-ago']);
+  console.log(`reviewFailed: ${failed.length} [${failed}]`);
   assert.deepEqual(failed, ['0003-failed']);
   for (const r of ix.records) for (const f of STORED_DERIVED) if (f !== 'evidence') assert.ok(!(f in r), `${r.id} carries ${f}`);
 });
 
-// Issue 79 D1: the three preference bullets under ## Constraints.
+// Issue 79 D1: the Hints: bullet under ## Constraints.
 const prefsOf = (constraints, extra = '') => {
   const dir = ws();
   writeFileSync(join(dir, 'MISSION.md'), `# Mission\n\n## Success looks like\n- One\n${extra}\n## Constraints\n- Ten minutes a session\n${constraints}`);
   return missionPrefs(dir);
 };
 
-test('missionPrefs reads the Hints, Path reviews and Reminders bullets (issue 79 D1)', () => {
-  assert.deepEqual(prefsOf(''), { hints: 'always', pathReviews: false, reminders: null, unset: ['hints', 'path reviews', 'reminders'], invalid: [] });
-  assert.deepEqual(missionPrefs(ws()), { hints: 'always', pathReviews: false, reminders: null, unset: ['hints', 'path reviews', 'reminders'], invalid: [] });
-  assert.deepEqual(prefsOf('- Hints: on request\n- Path reviews: yes\n- Reminders: every 14 days\n'),
-    { hints: 'on request', pathReviews: true, reminders: 14, unset: [], invalid: [] });
-  assert.equal(prefsOf('- Reminders: every 1 day\n').reminders, 1);
-  assert.equal(prefsOf('- Reminders:    none   \n').reminders, null);
-  assert.deepEqual(prefsOf('- Reminders:    none   \n').unset, ['hints', 'path reviews']);
-  for (const [bullet, name] of [['- hints: Always\n', 'hints'], ['- Reminders: every 0 days\n', 'reminders'], ['- Reminders: weekly\n', 'reminders']]) {
-    const p = prefsOf(bullet);
-    assert.equal(p.invalid.length, 1, bullet);
-    assert.ok(p.unset.includes(name), bullet);
-    assert.equal(p.hints, 'always', bullet);
-    assert.equal(p.reminders, null, bullet);
-  }
+test('missionPrefs reads the Hints bullet (issue 79 D1)', () => {
+  const none = { hints: 'always', unset: true, invalid: [] };
+  assert.deepEqual(prefsOf(''), none);
+  assert.deepEqual(missionPrefs(ws()), none);
+  assert.deepEqual(prefsOf('- Hints:   on request   \n'), { hints: 'on request', unset: false, invalid: [] });
+  const bad = prefsOf('- hints: Always\n');
+  assert.deepEqual([bad.hints, bad.unset, bad.invalid.length], ['always', true, 1]);
   const twice = prefsOf('- Hints: on request\n- Hints: always\n');
-  assert.equal(twice.invalid.length, 1);
-  assert.equal(twice.hints, 'on request');
-  assert.ok(!twice.unset.includes('hints'));
-  // A bullet with one of the names under another heading is not read.
-  const tooMany = prefsOf('- Reminders: every 3651 days\n');
-  assert.equal(tooMany.invalid.length, 1);
-  assert.ok(tooMany.unset.includes('reminders'));
-  assert.equal(tooMany.reminders, null);
-  const elsewhere = prefsOf('', '\n## Out of scope\n- Hints: on request\n- Reminders: every 7 days\n');
-  assert.deepEqual(elsewhere, { hints: 'always', pathReviews: false, reminders: null, unset: ['hints', 'path reviews', 'reminders'], invalid: [] });
+  assert.deepEqual([twice.hints, twice.unset, twice.invalid.length], ['on request', false, 1]);
+  // A bullet with the name under another heading is not read.
+  assert.deepEqual(prefsOf('', '\n## Out of scope\n- Hints: on request\n'), none);
 });
 
 test('isReadingCourse recognizes Depth: reading under Constraints', (t) => {
@@ -411,29 +394,6 @@ test('isReadingCourse ignores Depth: reading outside Constraints', (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Hints: always\n## Out of scope\n- Depth: reading\n');
   assert.equal(isReadingCourse(dir), false);
-});
-
-test('teachIndex: a record 30 days old with no attempt is review-due only with reminders of 30 days or fewer (issue 79 D2)', () => {
-  const due = (constraints, age = 30) => {
-    const dir = ws();
-    writeFileSync(join(dir, 'MISSION.md'), `# Mission\n\n## Success looks like\n- One\n\n## Constraints\n${constraints}`);
-    mkdirSync(join(dir, 'learning-records'), { recursive: true });
-    writeFileSync(join(dir, 'learning-records', '0001-old.md'),
-      `---\ntitle: old\ntype: learning-record\ndate: ${iso(new Date(NOW - age * DAY))}\nstatus: active\nkind: understanding\n---\n# old\n`);
-    const ix = teachIndex(dir, { now: NOW });
-    return ix.records[0].reviewDue;
-  };
-  assert.equal(due(''), false);
-  assert.equal(due('- Reminders: weekly\n'), false);
-  assert.equal(due('- Reminders: every 45 days\n'), false);
-  assert.equal(due('- Reminders: every 21 days\n'), true);
-  assert.equal(due('- Reminders: every 7 days\n'), true);
-  // The cutoff boundary: 8 days old is due with every 7 days, exactly 7 days old is not.
-  assert.equal(due('- Reminders: every 7 days\n', 8), true);
-  assert.equal(due('- Reminders: every 7 days\n', 7), false);
-  const dir = ws();
-  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n\n## Constraints\n- Reminders: every 7 days\n');
-  assert.deepEqual(teachIndex(dir, { now: NOW }).prefs, missionPrefs(dir));
 });
 
 test('fixRecordFrontmatter migrates frontmatter that has only the old Status line', () => {
@@ -511,7 +471,7 @@ test('teachIndex uses the record filename when frontmatter has a different id', 
   const rows = teachIndex(dir, { now: NOW }).records;
   assert.deepEqual(rows, [{
     id: '0001-note', type: 'learning-record', title: 'Note', date: '2026-10-26', status: 'active', kind: 'understanding',
-    evidence: [], lastAttempt: null, reviewDue: false, reviewFailed: false, answered: false,
+    evidence: [], lastAttempt: null, reviewFailed: false, answered: false,
   }]);
   assert.equal(Object.keys(rows[0])[0], 'id');
 });

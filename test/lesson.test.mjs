@@ -696,6 +696,18 @@ test('a parked lesson still resolves the lesson field of records and attempts', 
   assert.ok(!codes(lintStore(dir, ctxFor(dir))).includes('DANGLING_REF'), 'a parked lesson resolves');
 });
 
+test('pathFringe counts a line as built when short/ has a lesson page with its number', (t) => {
+  const ws = mkdtempSync(join(tmpdir(), 'rv-fringe-short-'));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  mkdirSync(join(ws, 'short'));
+  for (const name of ['MISSION.md', 'short/index.html', 'short/0001-a.html', 'short/0002-b.html', 'short/0004.html']) writeFileSync(join(ws, name), '');
+  const lines = [['floor'], ['1'], ['2'], ['1']].map((after, i) => ({ n: i + 1, title: `L${i + 1}`, terms: [], tool: null, after, lesson: null }));
+  const { fringe, inner, complete } = pathFringe(ws, lines);
+  assert.deepEqual(fringe.map(({ n }) => n), [3, 4]);
+  assert.deepEqual(inner.map(({ n }) => n), [2]);
+  assert.equal(complete, false);
+});
+
 // Spec 17 D1 and D2, over inline paths; the probe workspaces of 2026-11-01-probe-teach-next-teach-lint-at.
 test('pathFringe offers every ready line and the built non-review lines nothing depends on; lintPath names forward, missing, own and cyclic after:', (t) => {
   const ws = mkdtempSync(join(tmpdir(), 'rv-fringe-'));
@@ -1784,9 +1796,9 @@ test('pathCandidates merges uncited and linked reasons for an entry', () => {
   assert.deepEqual(result.noLine[0].reasons, ['uncited', 'linked']);
 });
 
-// A script in a served page can use the terminal and lab routes, so lint names every one that is not the plugin's.
+// A script in a served page can use the lab routes, so lint names every one that is not the plugin's.
 const ownScript = (dir, rel = 'lessons/0001-good.html') => lintFile(dir, rel).filter((finding) => finding.code === 'WARN_LESSON_OWN_SCRIPT').map((finding) => finding.message);
-const OWN_SCRIPT_TAIL = '; read it before you serve this page with --terminal or --labs';
+const OWN_SCRIPT_TAIL = '; read it before you serve this page with --labs';
 const addToPage = (dir, markup, rel = 'lessons/0001-good.html') => {
   const page = readFileSync(join(dir, rel), 'utf8');
   assert.ok(page.includes('</body>'));
@@ -1806,7 +1818,7 @@ test('teach lint warns on a quiz.js in the workspace that is not the plugin\'s s
 
 test('teach lint warns on an inline script and on a script loaded from another address', () => {
   const dir = copyFixture();
-  addToPage(dir, '<script>fetch("/term/stream")</script>\n<script type="module" src="https://x.example/a.js"></script>');
+  addToPage(dir, '<script>fetch("/lab/run")</script>\n<script type="module" src="https://x.example/a.js"></script>');
   assert.deepEqual(ownScript(dir), [
     `an inline script${OWN_SCRIPT_TAIL}`,
     `script https://x.example/a.js is loaded from another address${OWN_SCRIPT_TAIL}`,

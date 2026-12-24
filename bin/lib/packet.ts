@@ -51,7 +51,7 @@ function makePacketFolder(folder: string, remember: (path: string, remove: Remov
 // stands, so no excerpt is cut around another draft's quotes or an older text. A round on a packet
 // can fail a draft and cannot pass one: an excerpt cannot show that a page lacks something. The
 // reviewer's file is not touched: the packet is a vault-shaped directory given to it as the vault.
-export function buildPacket(vaultPath: string, entries: readonly { id: string }[], dir: string, runKey: unknown, pluginRoot: string, now?: unknown): { dir: string; entries: number; excerpted: number } {
+export function buildPacket(vaultPath: string, entries: readonly { id: string }[], dir: string, runKey: unknown, pluginRoot: string, now?: unknown, beforePublish: () => void = () => {}): { dir: string; entries: number; excerpted: number } {
   if (!RUN_KEY.test(String(runKey))) throw new Error('--packet needs --run <key>: run- and six or more letters or digits');
   const out = resolve(dir);
   if (mayBeInside(vaultPath, out)) throw new Error('--packet: the directory must be outside the vault');
@@ -62,6 +62,7 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     const entry = readEntry(abs);
     if (!want.has(entry.id)) continue;
     // The packet keeps the vault's layout, so a type with no entry folder (`constructor` too, S-13) refuses it before any write.
+    if (entry.data.excerpt_of) throw new Error(`no packet: ${entry.id} is an excerpt, which is for a round on the whole vault`);
     const type = String(entry.data.type);
     if (!hasTypeFolder(type)) throw new Error(`no packet: ${entry.id} has type ${screenText(entry.data.type)}, which is no entry type`);
     const item: PacketItem = { abs, e: entry, typeFolder: TYPE_FOLDER[type], lines: null };
@@ -114,6 +115,8 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
       remember(to, unlinkSync);
       excerpted++;
     }
+    // What must hold before the packet can be used; when it throws, the copies are removed below.
+    beforePublish();
     // The atomic writer owns its temporary files. Manifest publication is the final write.
     writeFolderManifest(out, buildManifest(out, now));
   } catch (err) {

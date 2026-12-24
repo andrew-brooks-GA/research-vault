@@ -30,6 +30,7 @@ const RUBRIC = {
   constraint: { absence: false, text: (answer: string) => `The page respects this, in the learner's words: ${answer}` },
 };
 
+// 'path reviews' and 'reminders' were preferences that older missions still hold: no line for a reader.
 const SKIP_CONSTRAINTS = new Set(['depth', 'hints', 'path reviews', 'reminders', 'draft', 'task environment']);
 const OUT_OF_SCOPE_HEADING = /^#{1,6}\s+out of scope\b/i;
 
@@ -59,7 +60,7 @@ export function buildRubric(ws: string, line: PathLine, files = line.lesson ? ru
     add('task-first', answer, RUBRIC.taskFirst);
   }
   const prefs = missionPrefs(ws);
-  if (prefs.hints === 'always' && !prefs.unset.includes('hints') && missingEvidence(files).length === 0) {
+  if (prefs.hints === 'always' && !prefs.unset && missingEvidence(files).length === 0) {
     const hint = constraints.find((bullet) => missionBulletKey(bullet) === 'hints');
     if (hint !== undefined) add('hints', hint, RUBRIC.hints);
   }

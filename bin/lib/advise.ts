@@ -19,7 +19,7 @@ type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
 type Schema = ReturnType<typeof loadSchema>;
 type StaleEvidenceReason = 'superseded' | 'stale';
-type SupersedeRow = Pick<ManifestEntry, 'id' | 'type' | 'status' | 'source_url'> & {
+type SupersedeRow = Pick<ManifestEntry, 'id' | 'type' | 'status' | 'source_url' | 'excerpt_of'> & {
   subject: { version?: unknown; name?: unknown } | null;
 };
 type TopicUsage = { queried: number; noMatch: number };
@@ -46,7 +46,7 @@ function listUnverifiedSources(vaultPath: string) {
   for (const abs of walkEntries(vaultPath)) {
     try {
       const { id, data } = readEntry(abs);
-      if (isUnverifiedSource(data)) out.push(id);
+      if (isUnverifiedSource(data) && !data.excerpt_of) out.push(id);
     } catch { /* parse errors surface via lint */ }
   }
   return out;
@@ -121,7 +121,7 @@ function listOpenQuestions(manifest: Manifest, now: Date) {
 // name. Siblings at different versions are the succession the verify skill prescribes.
 // ponytail: O(n²) pair scan; index rows by url and subject name if a vault grows past tens of thousands.
 function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
-  const live = manifest.entries.filter(entry => entry.status !== 'superseded');
+  const live = manifest.entries.filter(entry => entry.status !== 'superseded' && !entry.excerpt_of);
   const out: { older: string; newer: string; by: 'source_url-unversioned' | 'source_url' | 'subject' }[] = [];
   for (const [i, older] of live.entries()) for (const newer of live.slice(i + 1)) {
     if (older.type !== newer.type) continue;
@@ -139,7 +139,7 @@ function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
 // same host with more than half of the longer path's segments shared, or titles sharing at least
 // two terms and more than half of the longer title's terms. Equal URLs belong to supersedeSuspects.
 function listNearDuplicates(manifest: Manifest) {
-  const live = manifest.entries.filter(entry => entry.type === 'source' && entry.status !== 'superseded').map(source => {
+  const live = manifest.entries.filter(entry => entry.type === 'source' && entry.status !== 'superseded' && !entry.excerpt_of).map(source => {
     let url: URL | null = null;
     try { url = new URL(String(source.source_url)); } catch { /* unparsable: no url signal */ }
     return { id: source.id, source_url: source.source_url, host: url?.host, segs: url ? url.pathname.split('/').filter(Boolean) : [], terms: termsOf(source.title) };
@@ -222,7 +222,7 @@ export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: s
       const back = Object.hasOwn(manifest.backlinks, orphanCandidate.id) ? manifest.backlinks[orphanCandidate.id] : undefined;
       return !(back !== undefined && back.length) && !outgoing.has(orphanCandidate.id);
     }).map(orphan => orphan.id),
-    sourcesWithoutNotes: manifest.entries.filter(sourceCandidate => sourceCandidate.type === 'source' && !noteSources.has(sourceCandidate.id)).map(sourceWithoutNotes => sourceWithoutNotes.id),
+    sourcesWithoutNotes: manifest.entries.filter(sourceCandidate => sourceCandidate.type === 'source' && !sourceCandidate.excerpt_of && !noteSources.has(sourceCandidate.id)).map(sourceWithoutNotes => sourceWithoutNotes.id),
     unverifiedSources: listUnverifiedSources(vaultPath),
     missingSummaries: manifest.entries.filter(summaryCandidate => (summaryCandidate.type === 'note' || summaryCandidate.type === 'synthesis') && !(summaryCandidate.summary && summaryCandidate.summary.trim())).map(unsummarizedEntry => unsummarizedEntry.id),
     stubBodies: listStubBodies(vaultPath),

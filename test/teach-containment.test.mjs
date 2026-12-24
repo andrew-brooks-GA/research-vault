@@ -30,7 +30,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const SCHEMA = loadTeachSchema(ROOT);
 const MARKER = 'S-06 outside marker';
 const REFUSAL = 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written\n';
-const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | readme [workspace] | replay <short page> [--network] [--store] | serve [--labs] [workspace] | status <short page>\n';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-containment-')));
@@ -360,24 +360,23 @@ test('progress ignores outside attempts and learning-records folders', async (t)
   writeFileSync(join(outside, 'a-20260101-120000-0001.md'), '---\nlesson: 0001-refused-attempt\ntotal: 2\nwrong: []\ndate: 2026-01-01\n---\n');
   writeFileSync(join(outside, '0001-refused-record.md'), '---\nstatus: active\nkind: fact\ndate: 2026-01-01\n---\n');
   for (const folder of ['attempts', 'learning-records']) link(t, outside, join(ws, folder), 'dir');
-  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n\n## Constraints\n\n- Reminders: every 1 day\n');
   const progress = JSON.parse((await fetchPath(await listen(t, ws), '/progress.json')).text);
-  assert.deepEqual([progress.attempts, progress.lessons, progress.records.active, progress.reviewDue], [0, [], 0, []]);
+  assert.deepEqual([progress.attempts, progress.lessons, progress.records.active], [0, [], 0]);
 });
 
 test('progress ignores and teach export and serve refuse an outside MISSION.md link', async (t) => {
   const f = fixture(t);
   const mission = join(f.ws, 'MISSION.md');
   const source = join(f.outside, 'MISSION.md');
-  writeFileSync(source, `# Mission\n\n## Constraints\n\n- Reminders: every 1 day\n\n## Success looks like\n\n- ${MARKER}\n`);
+  writeFileSync(source, `# Mission\n\n## Constraints\n\n- Hints: on request\n\n## Success looks like\n\n- ${MARKER}\n`);
   rmSync(mission);
   if (!link(t, source, mission)) return;
 
   const r = await fetchPath(await listen(t, f.ws), '/progress.json');
   assert.equal(r.status, 200);
-  assert.equal(JSON.parse(r.text).reviewDue, null);
   assert.ok(!r.text.includes(MARKER));
-  assert.deepEqual(teach.teachIndex(f.ws, { now: new Date() }).criteria, []);
+  const { criteria, prefs } = teach.teachIndex(f.ws, { now: new Date() });
+  assert.deepEqual([criteria, prefs.hints], [[], 'always']);
 
   for (const [verb, result] of [['export', exportCli(f)], ['serve', teachCli(f, 'serve', '--vault', f.vault)]]) {
     assert.equal(result.status, 2, verb);
@@ -496,55 +495,6 @@ test('the lab pin check refuses lessons in a linked lessons directory', (t) => {
   rmdirSync(dir);
   link(t, outside, dir, 'dir');
   assert.deepEqual(labRefusal(ws, 'run', id, testEnv()), [409, "no lesson stores this lab's current pin"]);
-});
-
-test('the terminal wrapper refuses lessons in a linked lessons directory', async (t) => {
-  const { ws, outside } = fixture(t);
-  const dir = join(ws, 'lessons');
-  const name = '0001-fixture.html';
-  mkdirSync(dir);
-  writeFileSync(join(dir, name), '<title>Fixture</title>');
-  writeFileSync(join(outside, name), '<title>Fixture</title>');
-  const token = 'a'.repeat(64);
-  const port = await listen(t, ws, { terminal: true, openToken: token });
-  const base = `http://127.0.0.1:${port}`;
-  const opened = await fetch(`${base}/labs/open?t=${token}`, { redirect: 'manual' });
-  assert.equal(opened.status, 303);
-  const headers = { Cookie: opened.headers.get('set-cookie').split(';')[0] };
-  const url = `${base}/term/lessons/${name}`;
-  const valid = await fetch(url, { headers });
-  assert.equal(valid.status, 200);
-  assert.match(await valid.text(), /<iframe src="\/lessons\/0001-fixture\.html"/);
-  rmSync(join(dir, name));
-  rmdirSync(dir);
-  link(t, outside, dir, 'dir');
-  const refused = await fetch(url, { headers });
-  assert.equal(refused.status, 404);
-  assert.equal(await refused.text(), 'not found\n');
-});
-
-test('the terminal lesson lookup refuses filesystem errors', (t) => {
-  const { ws } = fixture(t);
-  const id = '0001-fixture';
-  const dir = join(ws, 'lessons');
-  const file = join(dir, `${id}.html`);
-  mkdirSync(dir);
-  writeFileSync(file, 'Fixture');
-  for (const method of ['statSync', 'openSync']) {
-    const original = fs[method];
-    const failing = t.mock.method(fs, method, (path, ...args) => {
-      if (path === file) throw Object.assign(new Error('Fixture access denied'), { code: 'EACCES' });
-      return original(path, ...args);
-    });
-    syncBuiltinESMExports();
-    try {
-      assert.equal(teach.terminalLessonPage(ws, id), null);
-      assert.equal(failing.mock.callCount(), 1);
-    } finally {
-      failing.mock.restore();
-      syncBuiltinESMExports();
-    }
-  }
 });
 
 test('vault resolution skips an outside workspace binding and uses the parent binding', (t) => {
