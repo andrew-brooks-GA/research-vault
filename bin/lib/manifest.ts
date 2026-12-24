@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
 import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { excerptProblem } from './excerpt.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
@@ -43,6 +44,8 @@ type ManifestEntry = MatchRow & {
   related: readonly string[];
   contributing_ids: readonly string[];
   sources: readonly string[];
+  excerpt_of?: string;
+  excerpt_problem?: string;
 };
 
 type ManifestEdge = { from: string; rel: string; to: string };
@@ -98,7 +101,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
       id, type: data.type, title: data.title,
       summary: data.summary != null ? textValue(data.summary) : null,
       domain: data.domain || [], topics: data.topics || [],
-      source_url: normalizeUrlSafe(data.source_url),
+      source_url: data.excerpt_of ? null : normalizeUrlSafe(data.source_url),
       content_hash: data.content_hash || null,
       volatility: data.volatility || null, last_verified: last,
       status: data.status || 'active',
@@ -109,6 +112,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
       authority_basis: data.authority_basis || null, superseded_by: data.superseded_by || null,
       related: data.related || [], contributing_ids: data.contributing_ids || [],
       sources: data.sources || [],
+      ...(data.excerpt_of && { excerpt_of: data.excerpt_of }),
     });
     // Scalar fields (source_id, prompt_id) are wrapped so they are not iterated char by char.
     for (const rel of EDGE_FIELDS) for (const to of [data[rel] ?? []].flat()) {
@@ -119,6 +123,16 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
       edgeKeys.add(key);
       edges.push({ from: id, rel, to });
     }
+  }
+  // An excerpt (excerpt.ts) has no address in the graph, so an address finds the whole document as it did before one was
+  // cut; it is as fresh as its parent, and says here when it no longer stands.
+  for (const excerpt of entries) {
+    if (!excerpt.excerpt_of) continue;
+    const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
+    excerpt.volatility = parent?.volatility ?? null;
+    excerpt.last_verified = parent?.last_verified ?? null;
+    const problem = excerptProblem(vaultPath, excerpt.id);
+    if (problem) excerpt.excerpt_problem = problem;
   }
   entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => leftEntry.id.localeCompare(rightEntry.id));
   edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => leftEdge.from.localeCompare(rightEdge.from) || leftEdge.rel.localeCompare(rightEdge.rel) || leftEdge.to.localeCompare(rightEdge.to));

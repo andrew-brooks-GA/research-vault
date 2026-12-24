@@ -19,3 +19,13 @@ export function literalMarkdown(text: string, trim = true): string {
 export function sourceHeading(title: string): string {
   return `# ${literalMarkdown(title.replace(TITLE_CONTROLS, ' '), false)}\n`;
 }
+
+export const MIN_BODY_CHARS = 200;
+
+// Body text after the first `# ` title line, trimmed.
+export function bodyText(body: string): string {
+  const title = /(?:^|\n)# /.exec(body);
+  if (!title) return body.trim();
+  const end = body.indexOf('\n', title.index + title[0].length);
+  return end < 0 ? '' : body.slice(end + 1).trim();
+}

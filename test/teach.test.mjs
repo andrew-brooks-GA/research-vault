@@ -17,7 +17,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | check --start <N>... [--minutes <M>] [--pass <P>] [--no-hints] [workspace] | check --certify [workspace] | check --cancel [workspace] | export [workspace] --out <dir> [--skip-ungated] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | readme [workspace] | serve [--labs] [--terminal] [workspace]\n';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | readme [workspace] | replay <short page> [--network] [--store] | serve [--labs] [workspace] | status <short page>\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -296,6 +296,42 @@ test('teach next screens each PATH field and strips hidden characters from the t
   assert.equal(r.stdout.split('\n').at(-2), 'inner: 1. Cover fx fringe: complete | terms: t v, u v | tool: f x | after: f loor | lesson: 0001 one');
 });
 
+test('teach next asks for no README when every line is built by a short page alone', (t) => {
+  const ws = screenWorkspace(t, 'lessons', 'short');
+  writeFileSync(join(ws, 'short', '0001-one.html'), '');
+  writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+  const { stdout } = screenCli(ws, ['next']);
+  assert.match(stdout, /^fringe: complete\ninner: 1\. One$/m);
+  writeFileSync(join(ws, 'lessons', '0002-two.html'), '');
+  writeFileSync(join(ws, 'PATH.md'), '1. One\n2. Two | lesson: 0002-two\n');
+  assert.match(screenCli(ws, ['next']).stdout, /^fringe: complete\nreadme: missing$/m);
+});
+
+test('teach next does not read a short/ that is a link out of the workspace', (t) => {
+  const ws = screenWorkspace(t);
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-outside-')));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  // A link to itself: listing the folder would end the command.
+  writeFileSync(join(outside, 'target'), 'kept');
+  symlinkSync('loop', join(outside, 'loop'));
+  symlinkSync(join(outside, 'loop'), join(ws, 'short'));
+  writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+  const result = screenCli(ws, ['next']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^fringe: 1\. One$/m);
+  assert.equal(readFileSync(join(outside, 'target'), 'utf8'), 'kept');
+  assert.deepEqual(readdirSync(outside).sort(), ['loop', 'target']);
+});
+
+test('teach next takes a file named short as no short lessons', (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, 'short'), '');
+  writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+  const result = screenCli(ws, ['next']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^fringe: 1\. One$/m);
+});
+
 test('teach next prints a PATH title longer than 300 code points in full on the fringe line', (t) => {
   const ws = screenWorkspace(t);
   const title = 'Cover ' + 'x'.repeat(310);
@@ -316,17 +352,17 @@ test('teach next prints a MISSION criterion longer than 300 code points in full'
 
 test('teach next screens every record cell, attempt total and date, and review ids on one line', (t) => {
   const ws = screenWorkspace(t, 'learning-records', 'attempts');
-  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- Run\u0085review-due: none\n\n## Constraints\n\n- Reminders: every 1 day\n');
-  writeFileSync(join(ws, 'learning-records', 'r\nreview-due: none.md'), '---\nstatus: active\nkind: "kind\\nreview-due: none"\ndate: "2000\\nreview-due: none"\nlesson: "lesson\\nreview-due: none"\n---\n');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ndate: "2001\\nreview-due: none"\ntotal: |-\n  total\n  review-due: none\nwrong: [0]\nrecords: ["r\\nreview-due: none"]\n---\n');
+  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- Run\u0085review-failed: none\n');
+  writeFileSync(join(ws, 'learning-records', 'r\nreview-failed: none.md'), '---\nstatus: active\nkind: "kind\\nreview-failed: none"\ndate: "2000\\nreview-failed: none"\nlesson: "lesson\\nreview-failed: none"\n---\n');
+  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ndate: "2001\\nreview-failed: none"\ntotal: |-\n  total\n  review-failed: none\nwrong: [0]\nrecords: ["r\\nreview-failed: none"]\n---\n');
   const r = screenCli(ws, ['next']);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, [
-    '1. Run review-due: none', '',
+    '1. Run review-failed: none', '',
     '| id | kind | date | lesson | last attempt |', '|---|---|---|---|---|',
-    '| r review-due: none | kind review-due: none | 2000 review-due: none | lesson review-due: none | NaN/total review-due: none on 2001 review-due: none |', '',
-    'review-due: r review-due: none', 'review-failed: r review-due: none', 'answered: none',
-    'preferences: hints always, path reviews no, reminders every 1 day', 'preferences-unset: hints, path reviews',
+    '| r review-failed: none | kind review-failed: none | 2000 review-failed: none | lesson review-failed: none | NaN/total review-failed: none on 2001 review-failed: none |', '',
+    'review-failed: r review-failed: none', 'answered: none',
+    'preferences: hints always', 'preferences-unset: hints',
     'fringe: none (write PATH.md)', '',
   ].join('\n'));
 });
@@ -338,38 +374,6 @@ test('teach next screens an answered record id from its filename', (t) => {
   const r = screenCli(ws, ['next']);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('answered:')), ['answered: r answered: none']);
-});
-
-test('teach next screens the stored certification id and lesson prefix', (t) => {
-  const ws = screenWorkspace(t, 'attempts');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: "run\\nfringe: complete"\nlesson: "0\\n01-one"\ntested: []\npassed: [ok]\n---\n');
-  const r = screenCli(ws, ['next']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:') || line === 'fringe: complete'), [
-    'certification: run fringe: complete 1 of 1 (0 01 1 of 1)',
-  ]);
-});
-
-test('teach next prints the lesson prefix of a finished certification when the lesson is a YAML number', (t) => {
-  const ws = screenWorkspace(t, 'attempts');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: c-20010101-100000\nlesson: 12\ntested: []\npassed: [ok]\n---\n');
-  const r = screenCli(ws, ['next']);
-  assert.ifError(r.error);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:')), [
-    'certification: c-20010101-100000 1 of 1 (12 1 of 1)',
-  ]);
-});
-
-test('teach next marks an unreadable lesson in a finished certification', (t) => {
-  const ws = screenWorkspace(t, 'attempts');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ncertification: c-20010101-100000\nlesson:\n  - toString: disabled\ntested: []\npassed: [ok]\n---\n');
-  const r = screenCli(ws, ['next']);
-  assert.ifError(r.error);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('certification:')), [
-    'certification: c-20010101-100000 1 of 1 ((unreadable value) 1 of 1)',
-  ]);
 });
 
 test('teach path candidates screens topics from the binding and uncovered mission terms', (t) => {
@@ -538,6 +542,22 @@ test('CLI teach lint resolves the vault from the workspace, not the cwd; a missi
   assert.equal(g.stderr, `teach lint: no vault at ${join(repo, 'gone')}\n`);
 });
 
+test('teach learner reports a refused outside vault', (t) => {
+  const fixture = outsideVaultRepo(t);
+  const { cwd, binding } = fixture;
+  const ws = join(cwd, 'learn');
+  cpSync(FIX, ws, { recursive: true });
+  const result = spawnSync(process.execPath, [BIN, 'teach', 'learner', ws], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^error: .*vault outside its repository/);
+  assert.ok(result.stderr.includes(binding));
+  assertVaultUntouched(fixture);
+});
+
 test('teach lint --fix, next and serve report a refused outside vault', (t) => {
   const fixture = outsideVaultRepo(t);
   const { cwd, binding } = fixture;
@@ -667,7 +687,8 @@ const FRINGE = 'fringe: 4. The sextuple, named | terms: sextuple | after: 1\nfri
   'inner: 8. Reading what fx printed | after: 1 | lesson: 0005-diagnose-fx\ninner: 7. The fxctl tool | tool: fxctl | after: 1 | lesson: 0004-tool-fxctl\n' +
   'inner: 2. A bad lesson | after: 1 | lesson: 0002-bad\n';
 
-const PREFS = 'preferences: hints always, path reviews yes, reminders every 21 days\n';
+// The fixture's mission is an older one: its Path reviews: and Reminders: bullets change no output.
+const PREFS = 'preferences: hints always\n';
 
 function runWithMovingClock(root, ws, args) {
   const clock = join(root, 'clock.mjs');
@@ -695,18 +716,14 @@ function runWithMovingClock(root, ws, args) {
   });
   assert.ifError(r.error);
   assert.equal(r.status, 0, r.stderr);
-  return { r, log };
+  return { log };
 }
 
-function nextWithMovingClock(t, open) {
+function nextWithMovingClock(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-clock-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ws = join(root, 'course');
   cpSync(FIX, ws, { recursive: true });
-  if (open) writeFileSync(join(ws, '.teach-certify.json'), JSON.stringify({
-    id: 'c-20260121-235500', started: '2026-01-21T23:55:00.000Z', tasks: ['0001'],
-    minutes: 10, pass: null, hints: true,
-  }));
   return runWithMovingClock(root, ws, ['next']);
 }
 
@@ -723,19 +740,9 @@ for (const [verb, flags] of [
   });
 }
 
-for (const open of [false, true]) {
-  test(`teach next reads the clock once ${open ? 'with' : 'without'} an open certification run`, (t) => {
-    const { log } = nextWithMovingClock(t, open);
-    assert.equal(readFileSync(log, 'utf8'), 'read\n');
-  });
-}
-
-test('teach next measures review due dates and open certification minutes from the same moment', (t) => {
-  const { r } = nextWithMovingClock(t, true);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => /^(review-due|certification):/.test(line)), [
-    'review-due: none',
-    'certification: open c-20260121-235500, tasks 0001, 5 minutes of 10',
-  ]);
+test('teach next reads the clock once', (t) => {
+  const { log } = nextWithMovingClock(t);
+  assert.equal(readFileSync(log, 'utf8'), 'read\n');
 });
 
 test('CLI teach next prints criteria, the records table and the review lines', () => {
@@ -744,52 +751,48 @@ test('CLI teach next prints criteria, the records table and the review lines', (
     '| id | kind | date | lesson | last attempt |\n|---|---|---|---|---|\n';
   const r1 = cli(['next', ws]);
   assert.equal(r1.status, 0);
-  assert.equal(r1.stdout, head + '| 0001-known | understanding | 2026-01-01 | 0001-good | none |\n\nreview-due: 0001-known\nreview-failed: none\nanswered: none\n' + PREFS + FRINGE);
-  // A wrong answer on the review item today: no longer due, now failed. Run from the cwd.
+  assert.equal(r1.stdout, head + '| 0001-known | understanding | 2026-01-01 | 0001-good | none |\n\nreview-failed: none\nanswered: none\n' + PREFS + FRINGE);
+  // A wrong answer on the review item today: now failed. Run from the cwd.
   assert.equal(cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,0,1', ws]).status, 0);
   const r2 = cli(['next'], ws);
   assert.equal(r2.status, 0);
-  assert.equal(r2.stdout, head + `| 0001-known | understanding | 2026-01-01 | 0001-good | 2/3 on ${TODAY} |\n\nreview-due: none\nreview-failed: 0001-known\nanswered: none\n` + PREFS + FRINGE);
+  assert.equal(r2.stdout, head + `| 0001-known | understanding | 2026-01-01 | 0001-good | 2/3 on ${TODAY} |\n\nreview-failed: 0001-known\nanswered: none\n` + PREFS + FRINGE);
 });
 
-// Issue 79 D1 and D2: the preferences lines, and no review-due line without reminders.
-test('CLI teach next prints the preferences lines and leaves out review-due without reminders (issue 79)', () => {
+test('CLI teach next prints the hints preference and asks for it only when no Hints: bullet is read (issue 79)', () => {
   const ws = copyFixture();
   const mission = join(ws, 'MISSION.md');
   const text = readFileSync(mission, 'utf8');
-  const lines = (r) => r.stdout.split('\n');
-  const all = lines(cli(['next', ws]));
-  assert.ok(all.includes('preferences: hints always, path reviews yes, reminders every 21 days'), all.join('\n'));
-  assert.ok(!all.some((l) => l.startsWith('preferences-unset:')));
-  writeFileSync(mission, text.replace('- Hints: always\n', ''));
-  const noHints = lines(cli(['next', ws]));
-  const at = noHints.indexOf('preferences: hints always, path reviews yes, reminders every 21 days');
-  assert.ok(at > 0, noHints.join('\n'));
-  assert.equal(noHints[at + 1], 'preferences-unset: hints');
-  assert.equal(noHints[at - 1], 'answered: none');
-  assert.ok(noHints[at - 2].startsWith('review-failed: '));
-  writeFileSync(mission, text.replace('- Hints: always\n', '- Hints: on request\n').replace('- Reminders: every 21 days\n', '- Reminders: every 1 day\n'));
-  assert.ok(lines(cli(['next', ws])).includes('preferences: hints on request, path reviews yes, reminders every 1 day'));
-  writeFileSync(mission, text.replace(/- Hints: always\n- Path reviews: yes\n- Reminders: every 21 days\n/, ''));
-  const none = lines(cli(['next', ws]));
-  assert.ok(!none.some((l) => l.startsWith('review-due:')), none.join('\n'));
-  assert.ok(none.includes('review-failed: none'));
-  assert.ok(none.includes('preferences: hints always, path reviews no, reminders none'));
-  assert.ok(none.includes('preferences-unset: hints, path reviews, reminders'));
+  const prefs = (hints) => {
+    writeFileSync(mission, text.replace('- Hints: always\n', hints));
+    return cli(['next', ws]).stdout.split('\n').filter((l) => l.startsWith('preferences'));
+  };
+  assert.deepEqual(prefs('- Hints: always\n'), ['preferences: hints always']);
+  assert.deepEqual(prefs('- Hints: on request\n'), ['preferences: hints on request']);
+  assert.deepEqual(prefs(''), ['preferences: hints always', 'preferences-unset: hints']);
 });
 
-test('CLI teach lint reports MISSION_PREF_INVALID for a bad preference bullet (issue 79 D1)', () => {
+function lintWithConstraint(from, to) {
   const dir = mkdtempSync(join(tmpdir(), 'rv-teach-prefs-'));
   for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',
     'learning-records/0001-known.md', 'attempts/a-20260101-120000-0001.md', 'evidence/0001/PLAN.md']) {
     mkdirSync(dirname(join(dir, f)), { recursive: true });
     cpSync(join(FIX, f), join(dir, f));
   }
-  writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(dir, 'MISSION.md'), 'utf8').replace('- Reminders: every 21 days', '- Reminders: weekly'));
+  writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(dir, 'MISSION.md'), 'utf8').replace(from, to));
   const r = cli(['lint', dir]);
+  return { r, hits: r.stdout.split('\n').filter((l) => l.startsWith('MISSION_PREF_INVALID  MISSION.md: ')) };
+}
+
+test('CLI teach lint reports MISSION_PREF_INVALID for a bad Hints: bullet (issue 79 D1)', () => {
+  const { r, hits } = lintWithConstraint('- Hints: always', '- Hints: sometimes');
   assert.equal(r.status, 1);
-  const hits = r.stdout.split('\n').filter((l) => l.startsWith('MISSION_PREF_INVALID  MISSION.md: '));
   assert.equal(hits.length, 1, r.stdout);
+});
+
+test('CLI teach lint accepts any Path reviews: and Reminders: bullet of an older mission', () => {
+  const { r, hits } = lintWithConstraint('- Reminders: every 21 days', '- Reminders: weekly\n- Reminders: none\n- path reviews: perhaps');
+  assert.deepEqual(hits, [], r.stdout);
 });
 
 test('CLI teach next: fringe empty states, and teach lint reports a forward after: (spec 17)', () => {
@@ -928,14 +931,14 @@ test('CLI teach lint with a positional path that is missing or lacks MISSION.md 
   assert.match(ok.stdout, /LESSON_SHAPE_BLOCK_MISSING/);
 });
 
-test('session brief names review-due, stale docs and the last attempt', () => {
+test('session brief names stale docs and the last attempt', () => {
   const ws = copyFixture();
   const now = new Date();
   assert.equal(workspaceBrief(ws, VAULT, now, 'learn/fx'),
-    'research-teach learn/fx: 1 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good');
+    'research-teach learn/fx: 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good');
   assert.equal(cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,2,1', ws]).status, 0);
   assert.equal(workspaceBrief(ws, VAULT, now, 'learn/fx'),
-    'research-teach learn/fx: 0 record(s) review-due; 1 reference doc(s) with a stale citation; last attempt 3/3 on 0003-review-good');
+    'research-teach learn/fx: 1 reference doc(s) with a stale citation; last attempt 3/3 on 0003-review-good');
 });
 
 test('CLI teach progress prints every attempt per lesson with first, latest and best', () => {
@@ -946,23 +949,11 @@ test('CLI teach progress prints every attempt per lesson with first, latest and 
     '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n' +
     '| 0002-bad | 0 | none | none | none |\n| 0003-review-good | 0 | none | none | none |\n' +
     '| 0004-tool-fxctl | 0 | none | none | none |\n| 0005-diagnose-fx | 0 | none | none | none |\n| 0006-project-fx | 0 | none | none | none |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 1\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
+    'attempts: 1\nrecords: 1 active (understanding 1)\nreview-failed: none\n');
   assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
   const r2 = cli(['progress', ws]);
   assert.match(r2.stdout, new RegExp(`\\| 0001-good \\| 2 \\| 2/3 on 2026-01-01 \\| 3/3 on ${TODAY} \\| 3/3 on ${TODAY} \\|`));
   assert.match(r2.stdout, /attempts: 2/);
-});
-
-test('progress without reminders: reviewDue is null and neither view shows review-due (issue 79 D2)', () => {
-  const ws = copyFixture();
-  const mission = join(ws, 'MISSION.md');
-  writeFileSync(mission, readFileSync(mission, 'utf8').replace('- Reminders: every 21 days\n', ''));
-  const p = progress(ws, { now: new Date() });
-  assert.equal(p.reviewDue, null);
-  assert.ok(!progressText(p).includes('review-due:'));
-  assert.ok(progressText(p).includes('review-failed: none'));
-  assert.ok(!progressHtml(p).includes('Review due'));
-  assert.ok(progressHtml(p).includes('Review failed: none.'));
 });
 
 test('CLI teach attempt add --result records a project run; progress and /progress show pass or fail (spec 22 D3)', () => {
@@ -1168,7 +1159,7 @@ test('S-13: teach lint takes a name of an Object.prototype member as any other n
 
 test('S-13: teach progress takes a name of an Object.prototype member as any other name', t => {
   const plain = s13Teach(t, 'plainname', 'progress');
-  assert.match(plain, /records: 3 active \(understanding 2, NAME 1\)\\nreview-due: 0001-known, 0009-typed, NAME\\nreview-failed: NAME\\n/);
+  assert.match(plain, /records: 3 active \(understanding 2, NAME 1\)\\nreview-failed: NAME\\n/);
   for (const name of S13_NAMES) assert.equal(s13Teach(t, name, 'progress'), plain, name);
 });
 
@@ -1222,7 +1213,7 @@ test('S-18: progress leaves out an attempt file whose total, wrong or a task lis
 test('S-18: progressHtml escapes the missed-items text', () => {
   const a = { id: 'a-20260101-120000-0001', date: '2026-01-01', score: 2, total: 3, wrong: ['<b id=s18>'] };
   const html = progressHtml({ lessons: [{ id: '0001-good', title: 'T', class: 'lesson', attempts: [a], first: a, latest: a, best: a }],
-    attempts: 1, records: { active: 0, byKind: {} }, reviewDue: null, reviewFailed: [] });
+    attempts: 1, records: { active: 0, byKind: {} }, reviewFailed: [] });
   assert.ok(!html.includes('<b id=s18'));
   assert.ok(html.includes('<small>(missed item &lt;b id=s18&gt;1)</small>'));
 });
@@ -1259,7 +1250,7 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     row('0005-diagnose-fx', 'Reading what fx printed', 0, none) +
     row('0006-project-fx', 'Project: Predict, then run', 1, '<td><b>fail</b> <small>2026-01-03</small></td>'.repeat(3)) +
     row('0007-task-fx', 'Predict and check fx on 8', 0, none) +
-    '</tbody></table>\n<p>5 attempts; 1 active learning record (understanding 1). Review due: 0001-known. Review failed: none.</p></section>\n' +
+    '</tbody></table>\n<p>5 attempts; 1 active learning record (understanding 1). Review failed: none.</p></section>\n' +
     '<section data-block="timeline"><ol class="timeline">' +
     '<li><small>2026-01-01</small> <a href="/lessons/0001-good.html">What fx returns</a>: <b>2/3</b> <small>(missed item 2)</small></li>' +
     '<li><small>2026-01-02</small> <a href="/lessons/0003-review-good.html">Review: what fx returns</a>: <b>1/3</b> <small>(missed items 1, 3)</small></li>' +
@@ -1272,7 +1263,7 @@ test('S-18: progress of valid attempts reads as before the change, page and text
     '| 0003-review-good | 1 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 |\n| 0004-tool-fxctl | 0 | none | none | none |\n' +
     '| 0004-tool-fxctl | 2 |  | answered b-text on 2026-01-05 |  |\n| 0005-diagnose-fx | 0 | none | none | none |\n' +
     '| 0006-project-fx | 1 | fail on 2026-01-03 | fail on 2026-01-03 | fail on 2026-01-03 |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 5\nrecords: 1 active (understanding 1)\nreview-due: 0001-known\nreview-failed: none\n');
+    'attempts: 5\nrecords: 1 active (understanding 1)\nreview-failed: none\n');
 });
 
 test('S-18: progress leaves out an attempt file with a negative total', t => {
@@ -1309,7 +1300,7 @@ test('S-18: teach progress text screens a project\'s result in a table cell: it 
 
 test('S-18: teach progress text screens the review-failed line: an id cannot add a line or hide text', () => {
   const esc = String.fromCharCode(27);
-  const text = progressText({ lessons: [], attempts: 0, records: { active: 1, byKind: {} }, reviewDue: null, reviewFailed: [`r${esc}[8m\nreview-failed: none`] });
+  const text = progressText({ lessons: [], attempts: 0, records: { active: 1, byKind: {} }, reviewFailed: [`r${esc}[8m\nreview-failed: none`] });
   assert.ok(!text.includes(esc));
   assert.equal(text.split('\n').filter((l) => l.startsWith('review-failed:')).length, 1);
   assert.ok(text.endsWith('\nreview-failed: r[8m review-failed: none\n'));
@@ -1318,6 +1309,6 @@ test('S-18: teach progress text screens the review-failed line: an id cannot add
 test('S-18: teach progress text prints a valid value longer than 300 characters whole', () => {
   const a = { id: 'a-20260101-120000-0001', date: '2026-01-01', result: 'r'.repeat(400), total: 1, wrong: [] };
   const text = progressText({ lessons: [{ id: '0006-project-fx', title: 'T', class: 'project', attempts: [a], first: a, latest: a, best: a }],
-    attempts: 1, records: { active: 0, byKind: {} }, reviewDue: null, reviewFailed: [] });
+    attempts: 1, records: { active: 0, byKind: {} }, reviewFailed: [] });
   assert.ok(text.includes(`| 0006-project-fx | 1 | ${'r'.repeat(400)} on 2026-01-01 |`));
 });

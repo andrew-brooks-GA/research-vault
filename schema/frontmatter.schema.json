@@ -2,7 +2,7 @@
   "common": ["title","type","created","updated","domain","stage","topics","status","related","volatility","verifications","superseded_by"],
   "derived_forbidden": ["id","last_verified","folder"],
   "by_type": {
-    "source": ["source_type","source_url","source_author","source_date","captured_via","attachments","content_hash","subject","series","authority_tier","authority_basis","summary"],
+    "source": ["source_type","source_url","source_author","source_date","captured_via","attachments","content_hash","subject","series","authority_tier","authority_basis","summary","excerpt_of","excerpt_lines"],
     "note": ["summary","sources","confidence","subject","series"],
     "synthesis": ["summary","contributing_ids","question","synthesis_basis","confidence"],
     "snippet": ["language","usage_context","tested","source_id"],
@@ -20,11 +20,12 @@
   "verification_subfields": ["date","by_type","by_id","method","result","notes"],
   "edge_fields": {
     "backlink": ["related","contributing_ids","sources","source_id","prompt_id","contributing"],
-    "reference_only": ["superseded_by"],
+    "reference_only": ["superseded_by","excerpt_of"],
     "intended_targets": {
       "sources": "source", "contributing_ids": "note, source, experiment, question, snippet",
       "source_id": "source", "prompt_id": "snippet", "contributing": "any",
-      "related": "any", "superseded_by": "same type"
+      "related": "any", "superseded_by": "same type",
+      "excerpt_of": "source"
     }
   }
 }

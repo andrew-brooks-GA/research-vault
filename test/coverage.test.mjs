@@ -90,18 +90,6 @@ test('coverage preserves the runner status when no coverage data was written', {
   assert.doesNotMatch(result.stdout, /File \| Lines \| Branches \| Functions|TOTAL \(loaded code files\)/);
 });
 
-test('coverage excludes an unimported browser bundle from the full-run gate', { timeout: 30000 }, (t) => {
-  const cwd = fixture(t);
-  const excluded = 'skills/research-teach/terminal/xterm.mjs';
-  mkdirSync(join(cwd, 'skills/research-teach/terminal'), { recursive: true });
-  writeFileSync(join(cwd, excluded), 'export const browserBundle = true;\n');
-  git(cwd, 'add', '--', excluded);
-  writeFileSync(join(cwd, join(testDir, 'fixture.test.mjs')), imports(cwd, ['a.mjs', 'b.mjs']));
-  const result = run(cwd, 'coverage.mjs');
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /^Excluded: skills\/research-teach\/terminal\/xterm.mjs \(vendored browser terminal bundle\)$/m);
-});
-
 test('coverage skips the missing-file gate for a partial run', { timeout: 30000 }, (t) => {
   const result = run(fixture(t), 'coverage.mjs', [join(testDir, 'fixture.test.mjs')]);
   assert.equal(result.status, 0, result.stdout + result.stderr);

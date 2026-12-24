@@ -24,7 +24,7 @@ import type { TicketOptions } from './research-run.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
-import { takeWriterLock } from './writer-lock.ts';
+import { takeWriterLock, writerLockRefusal } from './writer-lock.ts';
 
 type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
   | Extract<FinalRow, { status: 'failed' }> | ({ i: number; status: 'pending' } & QuoteCounts);
@@ -133,6 +133,7 @@ export type StepOptions = TicketOptions & {
   transport?: Pick<Parameters<typeof fetchSource>[1], 'request' | 'lookup'>;
   fetchLimit?: number;
   timeLimitMs?: number;
+  lockWarning?: (line: string) => void;
   lockWaitMs?: number;
   lockPollMs?: number;
   monotonicNow?: () => number;
@@ -196,10 +197,13 @@ function writerSection({ vault, runKey }: Checked, options: StepOptions, monoton
       }
       if (acquired.stage !== 'mkdir' || errorCode(acquired.error) !== 'EEXIST') throw acquired.error;
       const left = until - monotonicNow();
-      if (left <= 0) throw LOCK_BUSY;
-      options.event?.('waiting-for-writer-lock');
-      await delay(Math.min(left, pollMs));
-      if (monotonicNow() >= until) throw LOCK_BUSY;
+      if (left > 0) {
+        options.event?.('waiting-for-writer-lock');
+        await delay(Math.min(left, pollMs));
+        if (monotonicNow() < until) continue;
+      }
+      options.lockWarning?.(writerLockRefusal(vault, acquired));
+      throw LOCK_BUSY;
     }
   };
 }
@@ -318,7 +322,8 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
     if (result === 'id-taken') result = capture(`${url.host}: ${page.title}`);
     if (typeof result === 'string') return result;
     if (result.dedup) {
-      if (result.dedup.ambiguous) return 'ambiguous';
+      // This step captures a pointer. Only a plain duplicate is safe to reuse.
+      if (result.dedup.kind !== 'duplicate') return 'ambiguous';
       source = { status: 'reused', sourceId: result.dedup.id };
     } else {
       ctx.options.event?.('after-capture-write');

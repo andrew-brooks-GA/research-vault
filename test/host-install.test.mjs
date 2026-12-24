@@ -37,11 +37,11 @@ function generatedMarkdown(t) {
   return [...installationFiles(project(t)).files].filter(([name]) => /^\.agents\/skills\/.*\.md$/.test(name));
 }
 
-function installedSkill(t, name) {
+function installedSkill(t, name, file = 'SKILL.md') {
   const root = project(t);
   manageCodex(root, 'install');
   const launcher = join(realpathSync(root), '.research-vault-host/codex/run.mjs').replaceAll("'", "'\\''");
-  const skill = readFileSync(join(root, `.agents/skills/${name}/SKILL.md`), 'utf8');
+  const skill = readFileSync(join(root, `.agents/skills/${name}/${file}`), 'utf8');
   return { skill, cli: `node '${launcher}'` };
 }
 
@@ -303,15 +303,15 @@ test('the generated Codex claims-gate CLI definition preserves the bound repo an
 });
 
 test('the generated Codex teach check wrapper runs the checked launcher', t => {
-  const { skill, cli } = installedSkill(t, 'research-teach');
+  const { skill, cli } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
   const wrapper = skill.match(/^cd .* teach check "\$@"$/m)?.[0];
-  assert.equal(wrapper, `cd "$(dirname "$0")" && exec ${cli} teach check "$@"`);
+  assert.equal(wrapper, `cd "$(dirname "\${0}")" && exec ${cli} teach check "$@"`);
 });
 
 test('the generated Codex teach serve start line runs the checked launcher', t => {
-  const { skill, cli } = installedSkill(t, 'research-teach');
-  const start = skill.match(/`([^`\n]* teach serve --terminal <workspace>)`/)?.[1];
-  assert.equal(start, `${cli} teach serve --terminal <workspace>`);
+  const { skill, cli } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
+  const start = skill.match(/`([^`\n]* teach serve <workspace>)`/)?.[1];
+  assert.equal(start, `${cli} teach serve <workspace>`);
 });
 
 test('Codex install is pinned, repeatable, works from nested directories, and preserves unowned files on uninstall', t => {
@@ -462,16 +462,17 @@ test('generated review commands honor installed model and effort choices', t => 
   assert.ok(!skill.includes('host review codex --role'));
 });
 
-for (const [role, name, dispatch] of [
-  ['claims-reviewer', 'research-claims-gate', '2. **Dispatch.** ONE subagent: '],
-  ['lesson-reader', 'research-teach', '`teach lint` must be clean first. Then the reader gate: dispatch ONE `research-vault-lesson-reader` agent ('],
+for (const [role, name, file, dispatch] of [
+  ['claims-reviewer', 'research-claims-gate', 'SKILL.md', '2. **Dispatch.** ONE subagent: '],
+  ['lesson-reader', 'research-teach', 'LONG-BUILD.md', '`teach lint` must be clean first. Then the reader gate: dispatch ONE `research-vault-lesson-reader` agent ('],
 ]) {
   test(`the generated Codex ${role} dispatch uses the checked launcher`, t => {
-    const { skill, cli } = installedSkill(t, name);
+    const { skill } = installedSkill(t, name, file);
     const line = skill.split('\n').find(line => line.startsWith(dispatch));
     const command = `host review codex --model gpt-6.1-sol --effort high --role ${role} --draft <path> --out <new-report.json>`;
     assert.ok(line?.startsWith(`${dispatch}fresh Codex CLI review using \`${command}\``), line);
-    assert.ok(skill.includes(`\n- CLI: \`${cli}\`.`), `CLI for ${role} must be ${cli}`);
+    const main = installedSkill(t, name);
+    assert.ok(main.skill.includes(`\n- CLI: \`${main.cli}\`.`), `CLI for ${role} must be ${main.cli}`);
   });
 }
 
@@ -517,7 +518,7 @@ test('the Codex adapter in every generated skill carries the fixed research warn
 
 test('the Codex research adapter directs the session to sequential unprotected steps with consent', t => {
   const { skill } = installedSkill(t, 'research-orchestrate');
-  assert.match(skill, /Show this warning before any unprotected web request and ask a user once whether to proceed\. The old flow fetches pages again for quote checks regardless of the page-text choice\. If they agree or no user is present, use the sequential steps in Unprotected mode\./);
+  assert.match(skill, /Show this warning before any unprotected web request and ask a user once whether to proceed\. The old flow's quote check fetches a page again when the vault holds no text for it or the stored text lacks a quote\. If they agree or no user is present, use the sequential steps in Unprotected mode\./);
 });
 
 test('the Codex page text question describes quote checks in the unprotected flow', t => {

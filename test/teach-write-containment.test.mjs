@@ -11,7 +11,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run as runTeach } from '../bin/commands/teach.ts';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
-import { cancelRun, endRun, ENDING_FILE, readRun, RUN_FILE, startRun } from '../bin/lib/task.ts';
 import { fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
@@ -29,9 +28,6 @@ const ATTEMPT_ERROR = folderError('attempts/');
 const RECORD_ERROR = folderError('learning-records/');
 const STATE_FILE = '.teach-serve.json';
 const STATE_ERROR = 'teach serve: .teach-serve.json: cannot use as a regular workspace state file\n';
-const runError = (name) => ({
-  code: VAULT_PATH_OUTSIDE, message: `${name}: cannot use as a regular workspace state file. Remove it by hand.`,
-});
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-write-')));
@@ -301,30 +297,6 @@ test('fixRecordFrontmatter refuses an outside learning-records folder', (t) => {
   const before = snapshot(outside);
   assert.throws(() => fixRecordFrontmatter(ws, file, NOW), { message: RECORD_ERROR });
   assert.deepEqual(snapshot(outside), before);
-});
-
-test('startRun refuses a run state linked outside the workspace', async (t) => {
-  const { ws, outside, marker } = fixture(t);
-  if (!link(t, marker, join(ws, RUN_FILE))) return;
-  taskFixture(ws);
-  const before = snapshot(outside);
-  await assert.rejects(startRun(ws, ['1'], RUN_OPTIONS, runIO()), runError(RUN_FILE));
-  assertLink(join(ws, RUN_FILE));
-  assert.deepEqual(snapshot(outside), before);
-});
-
-test('cancelRun refuses an outside attempts folder and keeps ending state', (t) => {
-  const { ws, outside } = fixture(t);
-  const ending = join(ws, ENDING_FILE);
-  const id = 'c-20261026-205700';
-  writeFileSync(ending, JSON.stringify({ id }));
-  writeFileSync(join(outside, ATTEMPT + '.md'), `---\ncertification: ${id}\n---\n`);
-  link(t, outside, join(ws, 'attempts'), 'dir');
-  const before = snapshot(outside);
-  const state = readFileSync(ending);
-  assert.throws(() => cancelRun(ws, { out: assert.fail, err: assert.fail }), { message: ATTEMPT_ERROR });
-  assert.deepEqual(snapshot(outside), before);
-  assert.deepEqual(readFileSync(ending), state);
 });
 
 test('attempt and serve state writes accept a linked workspace root', async (t) => {
@@ -625,20 +597,6 @@ for (const action of ['supersedeRecord', 'fixRecordFrontmatter']) {
   }
 }
 
-const RUN_ID = 'c-20261026-205700';
-const RUN = { id: RUN_ID, started: NOW.toISOString(), tasks: ['0001'], minutes: null, pass: null, hints: true };
-const RUN_OPTIONS = { minutes: null, pass: null, hints: true };
-const REQUIREMENTS = [{ id: 'one', text: 'One', records: [], read: '0001-one.html' }];
-const passed = () => ({ requirements: REQUIREMENTS, parsed: { passed: ['one'], failed: [], unreached: [] } });
-const runIO = (options = {}) => ({ now: () => NOW, out: assert.fail, err: assert.fail, setup: assert.fail, signals: process, ...options });
-
-function taskFixture(ws) {
-  const task = join(ws, 'evidence', '0001');
-  mkdirSync(task, { recursive: true });
-  writeFileSync(join(task, 'requirements.json'), JSON.stringify({ version: 1, requirements: REQUIREMENTS }));
-  for (const file of ['setup.sh', 'check.sh', 'solution.sh']) writeFileSync(join(task, file), '', { mode: 0o700 });
-}
-
 function afterFsCall(t, method, file, change) {
   const original = fs[method];
   let pending = true;
@@ -656,164 +614,6 @@ function afterFsCall(t, method, file, change) {
     syncBuiltinESMExports();
   });
 }
-
-test('startRun refuses a dangling run state link and leaves it in place', async (t) => {
-  const { ws, outside } = fixture(t);
-  const file = join(ws, RUN_FILE);
-  if (!link(t, join(outside, 'missing.json'), file)) return;
-  taskFixture(ws);
-  const before = snapshot(outside);
-  await assert.rejects(startRun(ws, ['1'], RUN_OPTIONS, runIO()), runError(RUN_FILE));
-  assertLink(file);
-  assert.deepEqual(snapshot(outside), before);
-});
-
-test('startRun and readRun refuse a linked ending state without reporting its contents', async (t) => {
-  const { ws, marker } = fixture(t);
-  const ending = join(ws, ENDING_FILE);
-  writeFileSync(marker, JSON.stringify(RUN));
-  if (!link(t, marker, ending)) return;
-  taskFixture(ws);
-  const before = readFileSync(marker);
-  await assert.rejects(startRun(ws, ['1'], RUN_OPTIONS, runIO()), runError(ENDING_FILE));
-  assert.throws(() => readRun(ws), runError(ENDING_FILE));
-  assertLink(ending);
-  assert.equal(existsSync(join(ws, RUN_FILE)), false);
-  assert.deepEqual(readFileSync(marker), before);
-});
-
-for (const name of [RUN_FILE, ENDING_FILE]) {
-  test(`cancelRun refuses a link at ${name} before reading the state`, (t) => {
-    const { root, ws, marker } = fixture(t);
-    const file = join(ws, name);
-    writeFileSync(marker, JSON.stringify(RUN));
-    if (!link(t, marker, file)) return;
-    const before = readFileSync(marker);
-    let read = false;
-    afterFsCall(t, 'readFileSync', file, () => { read = true; });
-    assert.throws(() => cancelRun(ws, runIO()), runError(name));
-    assert.equal(read, false);
-    refused(cli(root, 'check', '--cancel', ws), runError(name).message);
-    assertLink(file);
-    assert.deepEqual(readFileSync(marker), before);
-  });
-
-  test(`cancelRun refuses a link at ${name} immediately before removal`, (t) => {
-    const { ws, marker } = fixture(t);
-    const file = join(ws, name), staged = join(ws, 'state.link');
-    writeFileSync(file, JSON.stringify(RUN));
-    if (!link(t, marker, staged)) return;
-    afterFsCall(t, 'readFileSync', file, () => {
-      rmSync(file);
-      renameSync(staged, file);
-    });
-    assert.throws(() => cancelRun(ws, runIO()), runError(name));
-    assertLink(file);
-    assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
-  });
-}
-
-test('cancelRun refuses a linked attempt before reading it for a certification match', (t) => {
-  const { ws, marker } = fixture(t);
-  const dir = join(ws, 'attempts');
-  const ending = join(ws, ENDING_FILE);
-  const attempt = join(dir, ATTEMPT + '.md');
-  mkdirSync(dir);
-  writeFileSync(ending, JSON.stringify(RUN));
-  if (!link(t, marker, attempt)) return;
-  assert.throws(() => cancelRun(ws, runIO()), { message: folderError(`attempts/${ATTEMPT}.md`) });
-  assertLink(attempt);
-  assert.deepEqual(JSON.parse(readFileSync(ending, 'utf8')), RUN);
-  assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
-});
-
-for (const phase of ['before creation', 'after a failed setup', 'before reading after setup', 'before writing started']) {
-  test(`startRun refuses a link at the run state ${phase}`, async (t) => {
-    const { ws, outside } = fixture(t);
-    const file = join(ws, RUN_FILE), staged = join(ws, 'state.link');
-    const target = join(outside, 'other.json');
-    if (phase !== 'before creation') writeFileSync(target, JSON.stringify({ ...RUN, id: 'c-20000101-000000' }));
-    if (!link(t, target, staged)) return;
-    taskFixture(ws);
-    const before = snapshot(outside);
-    const substitute = () => {
-      rmSync(file, { force: true });
-      renameSync(staged, file);
-    };
-    const io = runIO({ out: () => {} });
-    if (phase === 'before creation') {
-      const write = fs.writeFileSync;
-      let wrote = false;
-      fs.writeFileSync = (path, ...args) => {
-        if (path === file) wrote = true;
-        return write(path, ...args);
-      };
-      syncBuiltinESMExports();
-      t.after(() => { fs.writeFileSync = write; syncBuiltinESMExports(); });
-      t.after(() => assert.equal(wrote, false));
-      io.now = () => { substitute(); return NOW; };
-    }
-    else if (phase === 'before writing started') {
-      let calls = 0;
-      io.now = () => { if (++calls === 2) substitute(); return NOW; };
-      io.setup = () => ({ code: 0 });
-    } else {
-      io.setup = () => { substitute(); return { code: phase === 'after a failed setup' ? 1 : 0 }; };
-    }
-    await assert.rejects(startRun(ws, ['1'], RUN_OPTIONS, io), runError(RUN_FILE));
-    assertLink(file);
-    assert.deepEqual(snapshot(outside), before);
-  });
-}
-
-test('endRun refuses a linked attempts folder before renaming the run state', async (t) => {
-  const { ws, outside } = fixture(t);
-  const file = join(ws, RUN_FILE);
-  const dir = join(ws, 'attempts');
-  writeFileSync(file, JSON.stringify(RUN));
-  link(t, outside, dir, 'dir');
-  const before = snapshot(outside);
-  await assert.rejects(endRun(ws, SCHEMA, runIO({ checker: passed })), { message: ATTEMPT_ERROR });
-  assertLink(dir);
-  assert.deepEqual(snapshot(outside), before);
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), RUN);
-  assert.equal(lstatSync(join(ws, ENDING_FILE), { throwIfNoEntry: false }), undefined);
-});
-
-for (const name of [RUN_FILE, ENDING_FILE]) {
-  test(`endRun refuses a link at ${name} immediately before renaming`, async (t) => {
-    const { ws, marker } = fixture(t);
-    const file = join(ws, RUN_FILE), ending = join(ws, ENDING_FILE), staged = join(ws, 'state.link');
-    const original = join(ws, 'original.json');
-    writeFileSync(file, JSON.stringify(RUN));
-    if (!link(t, marker, staged)) return;
-    const checker = () => {
-      if (name === RUN_FILE) renameSync(file, original);
-      renameSync(staged, join(ws, name));
-      return passed();
-    };
-    await assert.rejects(endRun(ws, SCHEMA, runIO({ checker })), runError(name));
-    assertLink(join(ws, name));
-    assert.deepEqual(JSON.parse(readFileSync(name === RUN_FILE ? original : file, 'utf8')), RUN);
-    assert.equal(existsSync(ending), name === ENDING_FILE);
-    assert.equal(existsSync(join(ws, 'attempts')), false);
-    assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
-  });
-}
-
-test('endRun refuses a substituted ending link before removing the ending state', async (t) => {
-  const { ws, marker } = fixture(t);
-  const ending = join(ws, ENDING_FILE), staged = join(ws, 'state.link');
-  writeFileSync(join(ws, RUN_FILE), JSON.stringify(RUN));
-  if (!link(t, marker, staged)) return;
-  afterFsCall(t, 'writeFileSync', join(ws, 'attempts', ATTEMPT + '.md'), () => {
-    rmSync(ending);
-    renameSync(staged, ending);
-  });
-  await assert.rejects(endRun(ws, SCHEMA, runIO({ checker: passed })), runError(ENDING_FILE));
-  assertLink(ending);
-  assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
-});
 
 test('fixRecordFrontmatter refuses a linked record before reading its type', (t) => {
   const { ws } = fixture(t);
@@ -897,20 +697,6 @@ test('supersedeRecord refuses a record destination redirected before its rewrite
   assert.deepEqual(readFileSync(target), before);
 });
 
-test('endRun refuses a linked attempt destination before renaming the run state', async (t) => {
-  const { ws, marker } = fixture(t);
-  const file = join(ws, RUN_FILE);
-  const dir = join(ws, 'attempts'), attempt = join(dir, ATTEMPT + '.md');
-  writeFileSync(file, JSON.stringify(RUN));
-  mkdirSync(dir);
-  if (!link(t, marker, attempt)) return;
-  await assert.rejects(endRun(ws, SCHEMA, runIO({ checker: passed })), { message: folderError(`attempts/${ATTEMPT}.md`) });
-  assertLink(attempt);
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), RUN);
-  assert.equal(lstatSync(join(ws, ENDING_FILE), { throwIfNoEntry: false }), undefined);
-  assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
-});
-
 test('writeAttempt refuses a linked destination immediately before creating the attempt', (t) => {
   const { ws, outside } = fixture(t);
   const dir = join(ws, 'attempts');
@@ -951,44 +737,6 @@ test('fixRecordFrontmatter refuses a record name held outside its workspace fold
   assertLink(outerName);
   assertLink(alias);
   assert.equal(readFileSync(record, 'utf8'), '# Legacy\n');
-});
-
-test('readRun refuses a certification state link even within the workspace', (t) => {
-  const { ws } = fixture(t);
-  const file = join(ws, RUN_FILE), target = join(ws, 'state.json');
-  writeFileSync(target, JSON.stringify(RUN));
-  if (!link(t, target, file)) return;
-  assert.throws(() => readRun(ws), runError(RUN_FILE));
-  assertLink(file);
-  assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')), RUN);
-});
-
-test('cancelRun refuses a redirected attempts folder before listing an empty set of attempts', (t) => {
-  const { ws, outside } = fixture(t);
-  const ending = join(ws, ENDING_FILE), dir = join(ws, 'attempts');
-  writeFileSync(ending, JSON.stringify(RUN));
-  link(t, outside, dir, 'dir');
-  assert.throws(() => cancelRun(ws, runIO()), { message: ATTEMPT_ERROR });
-  assertLink(dir);
-  assert.deepEqual(JSON.parse(readFileSync(ending, 'utf8')), RUN);
-});
-
-test('cancelRun refuses a linked attempt immediately before removal', (t) => {
-  const { ws, marker } = fixture(t);
-  const dir = join(ws, 'attempts'), ending = join(ws, ENDING_FILE);
-  const attempt = join(dir, 'a.md'), staged = join(ws, 'attempt.link');
-  mkdirSync(dir);
-  writeFileSync(ending, JSON.stringify(RUN));
-  writeFileSync(attempt, `---\ncertification: ${RUN_ID}\n---\n`);
-  if (!link(t, marker, staged)) return;
-  afterFsCall(t, 'readFileSync', attempt, () => {
-    rmSync(attempt);
-    renameSync(staged, attempt);
-  });
-  assert.throws(() => cancelRun(ws, runIO()), { message: folderError('attempts/a.md') });
-  assertLink(attempt);
-  assert.deepEqual(JSON.parse(readFileSync(ending, 'utf8')), RUN);
-  assert.equal(readFileSync(marker, 'utf8'), 'outside marker\n');
 });
 
 test('workspace folder assertion refuses a directory nested at a different workspace location', (t) => {

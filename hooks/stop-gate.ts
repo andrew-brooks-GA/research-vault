@@ -59,7 +59,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
     .filter((gatedFile: string) => changed(gatedFile) || [...referencedImages(gatedFile), ...referencedScripts(gatedFile), taskFile(gatedFile)].some((dep: string | null) => dep && changed(dep)));
   const out: MissingGate[] = [];
   for (const gatedFile of changedPages) {
-    const { verdict, sha256, units } = gateStatus(repoRoot, gatedFile);
+    const { verdict, sha256, units } = gateStatus(repoRoot, gatedFile, { vaultPath });
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.

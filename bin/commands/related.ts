@@ -1,5 +1,6 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sameWords } from '../lib/fsutil.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { traverse } from '../lib/graph.ts';
 import { loadSchema } from '../lib/schema.ts';
@@ -38,7 +39,7 @@ export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1
   const manifest = buildManifest(vaultPath, now);
   const rows = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
   if (id === undefined) throw new Error('related requires an entry id');
-  if (!rows.has(id)) throw new Error(`not found: ${id}`);
+  if (!rows.has(id)) throw new Error(`not found: ${id}${sameWords(vaultPath, id)}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
   const forward = [...new Set(manifest.edges.filter((edge: Edge) => edge.from === id).map((edge: Edge) => edge.to))].sort();
   const traversal = traverse(manifest, id, { depth, direction, rels });

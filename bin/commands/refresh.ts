@@ -5,7 +5,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { join } from 'node:path';
-import { readEntry, TYPE_FOLDER } from '../lib/fsutil.ts';
+import { readEntry, sameWords, TYPE_FOLDER } from '../lib/fsutil.ts';
 import { isStubBody } from '../lib/advise.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
@@ -55,7 +55,7 @@ function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
   const byId = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
   if (opts.id) {
     const selectedEntry = byId.get(opts.id);
-    if (!selectedEntry) throw new Error(`entry not found: ${opts.id}`);
+    if (!selectedEntry) throw new Error(`entry not found: ${opts.id}${sameWords(vaultPath, opts.id, 'source')}`);
     if (selectedEntry.type !== 'source' || !hasSourceUrl(selectedEntry)) throw new Error(`not a fetchable source: ${opts.id}`);
     return [selectedEntry];
   }

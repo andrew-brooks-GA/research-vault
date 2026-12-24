@@ -95,7 +95,7 @@ export function reviewRequest({ draft, role = 'claims-reviewer', vault, extra = 
       const rows = checkCitations(extractCitations(bytes.toString()), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), day);
       if (rows.some((citationRow: { status: string }) => citationRow.status !== 'ok')) throw new Error('citations are not clean; run check --check on the draft');
     }
-    const changed = changedUnits(root, file);
+    const changed = changedUnits(root, file, { vaultPath });
     if (!changed.length) throw new Error('no changed units; check the existing gate status instead');
     if (changed.some((unit: string) => !isPlainName(unit))) throw new Error('review draft has a changed unit whose name cannot be printed as it is; give it a plain name');
     units = changed;

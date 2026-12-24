@@ -31,17 +31,16 @@ const copyFixture = () => {
 const attempts = (ws) => readdirSync(join(ws, 'attempts')).length;
 
 for (const [mode, options, helpers] of [
-  ['without labs or terminal returns undefined helpers beside the server', {}, ['undefined', 'undefined', 'undefined', 'undefined']],
-  ['with labs returns lab helpers beside the server', { labs: true }, ['function', 'function', 'undefined', 'undefined']],
-  ['with terminal returns shell helpers beside the server', { terminal: true }, ['undefined', 'undefined', 'function', 'function']],
+  ['without labs returns undefined helpers beside the server', {}, ['undefined', 'undefined']],
+  ['with labs returns lab helpers beside the server', { labs: true }, ['function', 'function']],
 ]) {
   test(`createServer ${mode}`, { timeout: 5000 }, (t) => {
     const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-server-')));
     t.after(() => rmSync(ws, { recursive: true, force: true }));
     const result = createServer(ws, { schema: SCHEMA, openToken: 'a'.repeat(64), ...options });
-    const names = ['stopLabs', 'killLabs', 'stopShell', 'killShell'];
+    const names = ['stopLabs', 'killLabs'];
     assert.ok(result.server instanceof Server);
-    assert.deepEqual(Object.keys(result).sort(), ['killLabs', 'killShell', 'server', 'stopLabs', 'stopShell']);
+    assert.deepEqual(Object.keys(result).sort(), ['killLabs', 'server', 'stopLabs']);
     assert.deepEqual(names.map((name) => typeof result[name]), helpers);
     assert.deepEqual(names.filter((name) => Object.hasOwn(result.server, name)), []);
   });
@@ -336,15 +335,6 @@ function importWorkspace() {
   quizLesson(ws, '0002-two', [2, 2, 0]);
   return ws;
 }
-// Issue 79 D2: with no Reminders: bullet, /progress.json carries reviewDue null.
-test('GET /progress.json carries reviewDue null when the mission asks for no reminders (issue 79 D2)', async () => {
-  const { server, port } = await start(importWorkspace());
-  try {
-    const r = await req(port, { path: '/progress.json' });
-    assert.equal(r.status, 200);
-    assert.ok(r.text.includes('"reviewDue":null'), r.text);
-  } finally { server.close(); }
-});
 
 const AT = '2026-10-26T20:57:00.690Z';
 const importCli = (file, ws) => spawnSync(process.execPath, [BIN, 'teach', 'attempt', 'import', file, ws], { env: testEnv(), encoding: 'utf8' });
@@ -880,9 +870,9 @@ test('teach serve without --labs removes .teach-serve.json and exits 0 on SIGINT
   assert.deepEqual([code, signal, existsSync(file)], [0, null, false]);
 });
 
-// SECURITY.md, Lesson server, "Static reads from an allowlist": without --labs or --terminal, each listed route answers,
+// SECURITY.md, Lesson server, "Static reads from an allowlist": without --labs, each listed route answers,
 // and everything else is 404, labs/labs.json among them. Each request has a time limit of its own.
-test('the route list without --labs or --terminal: each listed route answers as SECURITY.md says, and unlisted paths are 404', { timeout: 60000 }, async (t) => {
+test('the route list without --labs: each listed route answers as SECURITY.md says, and unlisted paths are 404', { timeout: 60000 }, async (t) => {
   const ws = copyFixture();
   mkdirSync(join(ws, 'brand'));
   writeFileSync(join(ws, 'brand', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
@@ -958,4 +948,22 @@ test('S-18: GET /progress puts no markup from an attempt file\'s wrong list on t
   } finally {
     server.close();
   }
+});
+
+test('GET / over a folder that cannot be read answers 500 without its path, and the server goes on', { timeout: 10000, skip: process.getuid === undefined || process.getuid() === 0 }, async (t) => {
+  const ws = realpathSync(copyFixture());
+  mkdirSync(join(ws, 'short'));
+  writeFileSync(join(ws, 'short', 'index.html'), '<!DOCTYPE html><title>Course</title>');
+  mkdirSync(join(ws, 'drafts'), { recursive: true });
+  for (const folder of ['lessons', 'reference']) rmSync(join(ws, folder), { recursive: true, force: true });
+  chmodSync(join(ws, 'drafts'), 0);
+  t.after(() => { chmodSync(join(ws, 'drafts'), 0o700); rmSync(ws, { recursive: true, force: true }); });
+  const { server, port } = await start(ws);
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const signal = AbortSignal.timeout(5000);
+  const { status, text } = await req(port, { signal });
+  assert.deepEqual([status, text], [500, 'the server could not answer; a file or folder of the workspace may be unreadable\n']);
+  assert.equal((await req(port, { path: '/short/index.html', signal })).status, 200);
+  assert.equal((await req(port, { path: '/NOTES.md', signal })).status, 404);
+  assert.equal((await req(port, { headers: { Host: 'localhost' }, signal })).status, 403);
 });

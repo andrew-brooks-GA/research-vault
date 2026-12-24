@@ -5,9 +5,9 @@ import { buildManifest } from './manifest.ts';
 import { tryTextValue } from './escape.ts';
 import { isoDay, MS_PER_DAY } from './time.ts';
 
-type StalenessEntry = { volatility?: unknown; last_verified?: unknown };
+type StalenessEntry = { volatility?: unknown; last_verified?: unknown; excerpt_problem?: string | undefined };
 type StalenessSchema = { taxonomy: { volatility: Readonly<Record<string, { refresh_after_days: number }>> } };
-type StaleResult = { reason: 'always re-check' | 'never verified' } | { ageDays: number };
+type StaleResult = { reason: string } | { ageDays: number };
 type StaleRow = { id: string; volatility: unknown } & StaleResult;
 type StaleOptions = {
   pluginRoot?: string | undefined;
@@ -18,8 +18,10 @@ type StaleOptions = {
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
-// (with `reason` for always-re-check volatility or no confirming verification, `ageDays` otherwise).
+// (with `reason` for an excerpt that no longer stands, always-re-check volatility or no confirming verification,
+// `ageDays` otherwise).
 export function staleness(entry: StalenessEntry, schema: StalenessSchema, now: Date): StaleResult | false | null {
+  if (entry.excerpt_problem) return { reason: entry.excerpt_problem };
   const windows = schema.taxonomy.volatility;
   const { volatility } = entry;
   const key = typeof volatility === 'symbol' ? String(volatility) : tryTextValue(volatility);

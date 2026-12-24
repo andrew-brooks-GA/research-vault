@@ -24,6 +24,163 @@ import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { buildExport } from '../bin/lib/exportjsonl.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
+const statement = { type: 'source', title: 'Statement', url: 'https://example.org/mission', subjectName: 'Mission', subjectVersion: '1' };
+const missingHash = 'unhashed of 2026-01-01-statement (existing source has no content hash. Retry with --subject-name, a new --subject-version and a title giving an unused id)';
+
+for (const [name, oldText, newText, answer] of [
+  ['changed text without a stored hash', 'First', 'Second', missingHash],
+  ['matching hashes', 'First', 'First', 'duplicate of 2026-01-01-statement'],
+  ['pointer against a hashed entry', 'First', '', 'duplicate of 2026-01-01-statement'],
+  ['two pointers', '', '', 'duplicate of 2026-01-01-statement'],
+]) {
+  test(`capture comparison with ${name}`, { timeout: 30000 }, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    const old = captureEntry(dir, { ...statement, now: '2026-01-01', content: oldText, storeBody: true, ackDataEgress: true });
+    if (answer === missingHash) {
+      const text = readFileSync(old.path, 'utf8');
+      assert.match(text, /First/);
+      writeFileSync(old.path, text.replace(/^content_hash:.*\n/m, ''));
+    }
+    const before = snapshotTree(dir);
+    const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--type', 'source', '--title', 'Again',
+      '--url', statement.url, '--subject-name', 'Mission', '--subject-version', '1',
+      ...(newText ? ['--content', newText, '--store-body', '--ack-data-egress'] : [])],
+    { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.deepEqual(snapshotTree(dir), before);
+    assert.equal(result.status, 1, result.stderr);
+    if (answer === missingHash) assert.equal(result.stdout, answer + '\n');
+    else assert.ok(result.stdout.startsWith(answer + ' ('), result.stdout);
+  });
+}
+
+for (const [result, oldText, reason] of [
+  ['unhashed', '', 'existing source has no content hash. Retry with --subject-name, a new --subject-version and a title giving an unused id'],
+  ['duplicate', 'Second', 'existing entry with same url + version'],
+  ['ambiguous', 'First', 'content changed at same url+version — verify (edit / new version / supersede)'],
+]) {
+  test(`capture --json reports ${result} with the existing id and reason`, { timeout: 30000 }, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    captureEntry(dir, { ...statement, now: '2026-01-01', content: oldText });
+    const before = snapshotTree(dir);
+    const reply = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--json', '--type', 'source',
+      '--title', 'Again', '--url', statement.url, '--subject-name', 'Mission', '--subject-version', '1',
+      '--content', 'Second', '--store-body', '--ack-data-egress'],
+    { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(reply.error);
+    assert.deepEqual(snapshotTree(dir), before);
+    assert.equal(reply.status, 1, reply.stderr);
+    assert.deepEqual(JSON.parse(reply.stdout), { result, id: '2026-01-01-statement', reason });
+  });
+}
+
+for (const mode of ['single capture', 'JSON batch']) {
+  test(`${mode} reports changed text against the active source when a superseded hash matches`, { timeout: 30000 }, t => {
+    const dir = freshVault();
+    t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+    const active = '2026-01-01-active';
+    for (const [id, status, body, hash] of [
+      [active, 'active', 'new text', 'cb0208b0b1fa06bc59f85c8b2be1e45ff2ef6ddbf0cef02e9f276b8208ea48ab'],
+      ['2026-01-02-old', 'superseded', 'old text', 'c9fbd865f5b1419c9e65d4381bfee26fb252a303d4cdd689aed446bf252ca847'],
+    ]) {
+      writeFileSync(join(dir, 'sources', id + '.md'), `---
+type: source
+title: ${id}
+source_url: ${statement.url}
+subject:
+  name: Mission
+  version: "1"
+content_hash: sha256:${hash}
+status: ${status}
+${status === 'superseded' ? 'superseded_by: ' + active + '\n' : ''}---
+${body}
+`);
+    }
+    const plan = join(dirname(dir), 'plan.json');
+    writeFileSync(plan, JSON.stringify([{ ...statement, content: 'old text', storeBody: true }]));
+    const args = mode === 'JSON batch' ? ['--batch', plan] : ['--type', 'source', '--title', statement.title,
+      '--url', statement.url, '--subject-name', 'Mission', '--subject-version', '1', '--content', 'old text', '--store-body'];
+    const before = snapshotTree(dir);
+    const reply = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--ack-data-egress', ...args],
+      { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(reply.error);
+    assert.deepEqual(snapshotTree(dir), before);
+    assert.equal(reply.status, 1, reply.stderr);
+    if (mode === 'JSON batch') {
+      const result = JSON.parse(reply.stdout);
+      assert.deepEqual(result.skipped, []);
+      assert.equal(result.errors[0].index, 0);
+      assert.match(result.errors[0].error, /content changed .*2026-01-01-active/);
+    } else assert.match(reply.stdout, /^ambiguous of 2026-01-01-active /);
+  });
+}
+
+test('capture prefers an exact hash over an unhashed match in either order', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const source = { source_url: statement.url, subject: { name: 'Mission', version: '1' } };
+  const legacy = { ...source, id: 'legacy' };
+  const exact = { ...source, id: 'exact', content_hash: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' };
+  const before = snapshotTree(dir);
+  for (const manifestEntries of [[legacy, exact], [exact, legacy]]) {
+    const { dedup } = prepareEntry(dir, { ...statement, content: 'abc', storeBody: true, ackDataEgress: true }, { manifestEntries });
+    assert.deepEqual(snapshotTree(dir), before);
+    assert.equal(dedup.kind, 'duplicate');
+    assert.equal(dedup.id, 'exact');
+  }
+});
+
+const planError = 'unhashed of 2026-01-01-statement (existing source has no content hash. Edit the JSON item: set subjectName, an unused subjectVersion and a title giving an unused id)';
+
+test('capture --batch retries an unhashed item with the advised JSON fields', { timeout: 30000 }, t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  captureEntry(dir, { ...statement, now: '2026-01-01' });
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([{ ...statement, storeBody: true, content: 'Second' }]));
+  const before = snapshotTree(dir);
+  const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--batch', plan, '--ack-data-egress'],
+    { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.deepEqual(snapshotTree(dir), before);
+  assert.deepEqual(JSON.parse(result.stdout), { errors: [{ index: 0, error: planError }], created: [], skipped: [] });
+  assert.equal(result.status, 1);
+  const [item] = JSON.parse(readFileSync(plan, 'utf8'));
+  writeFileSync(plan, JSON.stringify([{ ...item, subjectName: 'Mission', subjectVersion: '2', title: 'Revised' }]));
+  const retry = runBatch(dir, plan, { now: '2026-01-01', ackDataEgress: true });
+  assert.deepEqual(retry.errors, []);
+  assert.equal(retry.created[0].id, '2026-01-01-revised');
+  const entry = readEntry(retry.created[0].path);
+  assert.equal(entry.data.subject.version, '2');
+  assert.match(entry.body, /Second/);
+});
+
+test('capture --batch reports a missing hash after losing publication', async t => {
+  const { default: fs } = await import('node:fs');
+  const dir = freshVault();
+  t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
+  const plan = join(dirname(dir), 'plan.json');
+  writeFileSync(plan, JSON.stringify([{ ...statement, storeBody: true, content: 'Second' }]));
+  const open = fs.openSync;
+  let before;
+  t.mock.method(fs, 'openSync', (name, flags, ...rest) => {
+    if (!before && String(name).includes('.rv-atomic-') && flags === 'wx') {
+      before = [];
+      handWrite(dir, 'sources', 'source', '2026-01-01-statement', {
+        source_url: statement.url, subject: { name: 'Mission', version: '1' },
+      });
+      before = snapshotTree(dir);
+    }
+    return open(name, flags, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const result = runBatch(dir, plan, { now: '2026-01-01', ackDataEgress: true });
+  assert.deepEqual(snapshotTree(dir), before);
+  assert.deepEqual(result, { errors: [{ index: 0, error: planError }], created: [], skipped: [] });
+});
 
 // Hand-write an entry to disk (mimicking a non-tooling writer that bypasses fail-fast
 // capture) so the detective floor can be exercised on bad controlled values.
@@ -303,7 +460,7 @@ test('tripwire: same url+version but different content surfaces ambiguity', () =
   captureEntry(dir, { type: 'source', title: 'V1', url: 'https://t.example.com/p', content: 'AAA', now: '2026-05-27', pluginRoot: REPO_ROOT });
   const r2 = captureEntry(dir, { type: 'source', title: 'V2', url: 'https://t.example.com/p', content: 'BBB', now: '2026-05-27', pluginRoot: REPO_ROOT });
   assert.ok(r2.dedup);
-  assert.equal(r2.dedup.ambiguous, true);
+  assert.equal(r2.dedup.kind, 'ambiguous');
   assert.match(r2.dedup.reason, /content/);
 });
 
@@ -312,7 +469,7 @@ test('exact duplicate: same url+version+content is a plain (non-ambiguous) dup',
   captureEntry(dir, { type: 'source', title: 'V1', url: 'https://e2.example.com/p', content: 'SAME', now: '2026-05-27', pluginRoot: REPO_ROOT });
   const r2 = captureEntry(dir, { type: 'source', title: 'V1b', url: 'https://e2.example.com/p', content: 'SAME', now: '2026-05-27', pluginRoot: REPO_ROOT });
   assert.ok(r2.dedup);
-  assert.ok(!r2.dedup.ambiguous);
+  assert.equal(r2.dedup.kind, 'duplicate');
 });
 
 test('captures source with authority_tier and authority_basis, lint-clean', () => {
@@ -421,7 +578,7 @@ test('capture refuses a colliding id and leaves the first entry intact', () => {
   assert.equal(r1.dedup, null);
   const before = readFileSync(r1.path);
   const r2 = captureEntry(dir, opts);
-  assert.ok(r2.dedup && r2.dedup.ambiguous === false, 'second capture of same id must refuse');
+  assert.ok(r2.dedup && r2.dedup.kind === 'duplicate', 'second capture of same id must refuse');
   assert.match(r2.dedup.reason, /already exists/);
   assert.ok(readFileSync(r1.path).equals(before), 'first entry must be byte-identical');
   assert.ok(!lintAndReport(dir, { check: true }).violations.some(v => v.code === 'MANIFEST_STALE'), 'manifest not clobbered by the refusal');
@@ -432,7 +589,7 @@ test('dedup: same url + integer subject.version dedups on recapture', () => {
   captureEntry(dir, { type: 'source', title: 'v20', url: 'https://int.example.com/d', subjectName: 'thing', subjectVersion: '20', series: 'thing-rel', now: '2026-05-27', pluginRoot: REPO_ROOT });
   const r2 = captureEntry(dir, { type: 'source', title: 'v20 again', url: 'https://int.example.com/d', subjectName: 'thing', subjectVersion: '20', series: 'thing-rel', now: '2026-05-27', pluginRoot: REPO_ROOT });
   assert.ok(r2.dedup, 'integer version must still dedup (string/number mismatch fixed)');
-  assert.equal(r2.dedup.ambiguous, false);
+  assert.equal(r2.dedup.kind, 'duplicate');
 });
 
 test('content-file hashes raw bytes (non-UTF-8) and matches what refresh computes', async () => {

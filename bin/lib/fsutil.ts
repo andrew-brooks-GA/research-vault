@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync, lstatSync, renameSync, linkSync, unlinkSync, openSync, closeSync, copyFileSync, constants } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join, sep, relative } from 'node:path';
+import { basename, dirname, join, sep, relative } from 'node:path';
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
 import { assertInsideVault, isInside, escapePathControls } from './containment.ts';
 import { errorCode } from './unknowns.ts';
@@ -45,6 +45,18 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
     }
   }
   return files;
+}
+
+// For the refusal of an id that no entry has: the entries, of one type when it is given, whose id differs from it in the date
+// only, as text to end the message with; empty when there is none. An id made late in the day west of Greenwich can have the next day's date.
+const DATED_ID = /^\d{4}-\d{2}-\d{2}-(?<words>.+)$/;
+export function sameWords(vaultPath: string, id: string, type?: keyof typeof TYPE_FOLDER): string {
+  const words = DATED_ID.exec(id)?.groups?.words;
+  const found = words === undefined ? [] : walkEntries(vaultPath)
+    .filter((path: string) => type === undefined || basename(dirname(path)) === TYPE_FOLDER[type])
+    .map((path: string) => basename(path, '.md'))
+    .filter((other: string) => other !== id && DATED_ID.exec(other)?.groups?.words === words);
+  return found.length ? `; the vault has ${found.map(escapePathControls).join(', ')} (capture dates an id by the UTC day, which can be the day after or before the local one)` : '';
 }
 
 // Pass folderChecked only for paths returned by walkEntries in the same synchronous call.

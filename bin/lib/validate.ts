@@ -17,6 +17,8 @@ export type ShapedFields = Fields & {
   prompt_id?: string | undefined;
   superseded_by?: string | undefined;
   source_url?: string | undefined;
+  excerpt_of?: string | undefined;
+  excerpt_lines?: readonly unknown[] | '' | undefined;
   subject?: object | '' | undefined;
 };
 
@@ -56,7 +58,7 @@ export function fieldShapeErrors(data: Fields): string[] {
   const errors: string[] = [];
   const add = (field: string, shape: string) => errors.push(`${field} must be ${shape}`);
   const map = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  for (const field of ['domain', 'topics', 'related', 'sources', 'contributing_ids', 'contributing', 'attachments', 'verifications']) {
+  for (const field of ['domain', 'topics', 'related', 'sources', 'contributing_ids', 'contributing', 'attachments', 'verifications', 'excerpt_lines']) {
     if (data[field] === undefined || data[field] === '') continue;
     if (!Array.isArray(data[field])) { add(field, 'a list'); continue; }
     for (const [i, value] of data[field].entries()) {
@@ -66,7 +68,7 @@ export function fieldShapeErrors(data: Fields): string[] {
       } else if (field === 'verifications' && !map(value)) add(at, 'a map');
     }
   }
-  for (const field of ['source_id', 'prompt_id', 'superseded_by', 'source_url']) {
+  for (const field of ['source_id', 'prompt_id', 'superseded_by', 'source_url', 'excerpt_of']) {
     const value = data[field];
     if (value === undefined || value === '') continue;
     if (typeof value !== 'string') add(field, 'a string');

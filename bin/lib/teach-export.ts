@@ -1,14 +1,14 @@
 // research-teach export: build and write a static copy of the workspace.
 
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, rmSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapePathControls, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
-import { LESSON_ID_RE, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
+import { LESSON_ID_RE, attrOf, openingTags, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
@@ -16,6 +16,9 @@ import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
 import type { labRunner } from './labs.ts';
+import { publication, shortRefusal, shortSubject } from './short-checks.ts';
+import { courseState, isShortCourse } from './short-course.ts';
+import { hasShortCoursePage, overShortMax, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
 import { readBrand, withBrand } from './brand.ts';
 import { screenName, screenText } from './screen.ts';
 import { escapeHtml, escapeRegExp } from './escape.ts';
@@ -29,7 +32,7 @@ const README_HOW_TO_TAKE_INDEX = 2;
 const EXECUTABLE_MODE = 0o755;
 
 type ExportPageOptions = { key: string; index: DividedIndex; brand?: Brand | undefined; year?: number | undefined };
-type SourceEntry = Pick<ReturnType<typeof buildManifest>['entries'][number], 'id' | 'title' | 'summary' | 'source_url'>;
+type SourceEntry = Pick<ReturnType<typeof buildManifest>['entries'][number], 'id' | 'title' | 'summary' | 'source_url' | 'excerpt_of'>;
 export type RunnerOptions = Parameters<typeof labRunner>[1];
 export type ServedBody = NonNullable<ReturnType<typeof serveFile>['body']>;
 type ExportOptions = { vaultPath: string; entries: readonly SourceEntry[]; skipUngated?: boolean | undefined; env?: RunnerOptions['env'] | undefined; now?: Date | undefined };
@@ -48,6 +51,26 @@ export const EXPORT_TEXT: { followup: string; connect: string; howToTake: string
   howToTake: `${LESSON_ORDER} Your quiz answers are kept in this browser; use Export my results on the Progress page and send the file to your instructor.`,
 };
 export const MENTION_RE: RegExp = /\bin (?:the|your) terminal\b|\bteach serve\b|\bClaude Code\b/i;
+// A short page's terminal is the learner's own, so only the other two are looked for there.
+const PLUGIN_MENTION_RE = /\bteach serve\b|\bClaude Code\b/i;
+
+// The plugin's copy of a page script, readable as a classic script.
+const classicSource = (file: string) => readFileSync(join(PLUGIN_ASSETS, file), 'utf8').replace(/^export /gm, '');
+
+// A page of short/ in the copy: as it was checked, but for the tag of the format's script, since a file:// page cannot
+// load a module, and a link to a page the copy leaves out, which becomes plain text.
+function shortExportPage(html: string, leftOut: ReadonlySet<string>): string {
+  let out = '', from = 0;
+  for (const { name, attrs, offset, end } of openingTags(html)) {
+    const address = attrOf(attrs, name === 'script' ? 'src' : 'href') ?? '';
+    const tag = name === 'script' && address === SHORT_SCRIPT ? `<script defer src="${SHORT_SCRIPT}">`
+      : name === 'a' && leftOut.has(posix.normalize(address.replace(/[?#].*/s, ''))) ? '<a>' : null;
+    if (tag === null) continue;
+    out += html.slice(from, offset) + tag;
+    from = end;
+  }
+  return out + html.slice(from);
+}
 
 // D2: the quiz.js tag made a deferred classic script, on a lesson the bar built here (D3), data-export and
 // data-lesson on <body>, D7's two sentences replaced (not on sources.html), then every root-absolute href and src
@@ -91,13 +114,24 @@ export function localProgressHtml(): string {
 `;
 }
 
+// index.html of the copy of a course of short lessons only: it leads to the course page, which stays in short/ for the
+// reason teach serve gives at /.
+const COURSE_START = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Course</title><meta http-equiv="refresh" content="0; url=${SHORT_DIR}/${SHORT_COURSE_PAGE}"></head>
+<body><p><a href="${SHORT_DIR}/${SHORT_COURSE_PAGE}">Open the course</a></p></body></html>
+`;
+
 // D5: one <li id> per cited entry, in id order: its title (linked only to an http: or https: source_url), the
 // date its id begins with and its summary, all escaped.
+// An excerpt has the address of the source it is cut from.
+const addressOf = (entry: SourceEntry, byId: ReadonlyMap<string, SourceEntry>): unknown => (entry.excerpt_of ? byId.get(entry.excerpt_of) : entry)?.source_url;
+
 function sourcesHtml(ids: readonly string[], byId: ReadonlyMap<string, SourceEntry>) {
   const li = (id: string) => {
     const entry = byId.get(id);
     if (!entry) throw new Error('sourcesHtml: expected a cited entry');
-    const url = typeof entry.source_url === 'string' ? entry.source_url : '';
+    const address = addressOf(entry, byId);
+    const url = typeof address === 'string' ? address : '';
     const title = escapeHtml(String(entry.title ?? id));
     const date = /^\d{4}-\d{2}-\d{2}/.exec(id)?.[0];
     return `<li id="${escapeHtml(id)}">${/^https?:/i.test(url) && linkable(url) ? `<a href="${escapeHtml(url)}">${title}</a>` : title}` +
@@ -209,6 +243,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const scriptPaths = new Set(Object.values(manifest ?? {}).flatMap(labScripts)
     .map(({ script }) => script).filter((script) => script.startsWith('lessons/files/')));
   const paths = STATIC_DIRS.flatMap((folder) => walk(ws, join(ws, folder), folder, refused, scriptPaths));
+  const shortPaths = walk(ws, join(ws, SHORT_DIR), SHORT_DIR, refused, new Set());
   for (const name of ['PATH.md', 'README.md', 'GLOSSARY.md']) {
     const file = join(ws, name);
     try {
@@ -232,10 +267,33 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
       else pages.push(filePath);
     }
   }
+  // The short lesson pages by path, with why each refused one is refused. Nothing else under short/ but the course page goes out.
+  const shortPages = new Map<string, string>();
+  const shortRefused = new Map<string, string>();
+  const coursePage = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
+  // Beside a generated course page the copy holds the lessons that page links. One written by hand is copied as it is.
+  let courseIs: ReturnType<typeof courseState>['state'] = 'none';
+  try { courseIs = courseState(ws, vaultPath).state; } catch { refused.push(coursePage); }
+  const generated = courseIs === 'current' || courseIs === 'stale';
+  for (const filePath of shortPaths) {
+    const file = join(ws, filePath);
+    const subject = shortSubject(file);
+    const isCourse = filePath === coursePage && hasShortCoursePage(ws);
+    // A page of a workspace nested under short/ is not this course's.
+    if (!isCourse && subject?.file !== filePath) { notGated.push(filePath); continue; }
+    let content;
+    try { content = readFileSync(file); } catch { refused.push(filePath); continue; }
+    if (!subject) { shortPages.set(filePath, content.toString('utf8')); continue; }
+    const refusal = shortRefusal(subject, vaultPath, content)
+      ?? (generated && publication(subject, vaultPath, content) !== 'current' ? 'its present content is not published (teach publish)' : null);
+    if (refusal) { ungated.push(filePath); shortRefused.set(filePath, refusal); }
+    // A refused page is read on for the other refusals, but not one that is too large to parse.
+    if (!refusal || !skipUngated && !overShortMax(content)) shortPages.set(filePath, content.toString('utf8'));
+  }
   let readme = readmeText(ws);
   if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
   if (skipUngated && ungated.includes('README.md')) readme = null;
-  if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md')); // checked too, so one run lists every refusal
+  if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md' && !shortRefused.has(ungatedPath))); // checked too, so one run lists every refusal
   const kept = new Set(pages);
   const full = readLessonIndex(ws, (pagePath) => {
     try { return readFileSync(join(ws, pagePath), 'utf8'); } catch { refused.push(pagePath); return undefined; }
@@ -275,18 +333,26 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     files.set(pagePath, exportPage(inlined, pagePath, ctx));
   }
   if (readme !== null) readme = exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
-  files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
-  // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
-  for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
-  files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));
-  files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', ctx));
-  files.set('assets/quiz.js', readFileSync(join(PLUGIN_ASSETS, 'quiz.js'), 'utf8').replace(/^export /gm, ''));
+  // A course of short lessons only gets no page, style or script of the long format.
+  const isShort = isShortCourse(ws);
+  if (isShort) files.set('index.html', COURSE_START);
+  else {
+    files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
+    // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
+    for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
+    files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));
+    files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', ctx));
+    files.set('assets/quiz.js', classicSource('quiz.js'));
+  }
   for (const rawPath of raw) {
     const { body } = serveFile(ws, urlOf(rawPath));
     if (body === undefined) refused.push(rawPath);
     else files.set(rawPath, body);
   }
-  if (![...files.keys()].some((exportPath) => exportPath.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
+  if (shortPages.size) files.set('assets/short.js', classicSource('short.js'));
+  const leftOut = new Set(skipUngated ? [...shortRefused.keys()].map((path) => posix.basename(path)) : []);
+  for (const [path, body] of shortPages) files.set(path, shortExportPage(body, leftOut));
+  if (!isShort && ![...files.keys()].some((exportPath) => exportPath.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
   let glossaryBody;
   if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok) {
     glossaryBody = serveFile(ws, '/GLOSSARY.md').body;
@@ -315,8 +381,10 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     files.set(path, script.bytes);
     if (script.ownerExecutable) executable.add(path);
   }
-  const ids = uniq(html.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
-  files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
+  // A short page names its sources itself: its data-cite is for the claims gate, and sources.html does not list it.
+  const cited = html.filter(([pagePath]) => !shortPages.has(pagePath));
+  const ids = uniq(cited.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
+  if (!isShort) files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
   const examples = courseSecretExamples(pages.flatMap((path) => {
     const page = replayPages.get(path) ?? files.get(path);
     return typeof page === 'string' ? [page] : [];
@@ -339,11 +407,11 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   const quoteCourse = hitsByFile.size === 0;
   const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${safe(kind)}`));
-  const unknown = html.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) =>
+  const unknown = cited.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) =>
     `unknown-source ${nameOf(pagePath)}: ${quoteCourse ? screenText(safe(id)) : 'citation has no matching vault entry'}`));
   const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
   const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary]
-    .flatMap(([scannedPath, prose]) => mentions(prose).map((sentence) =>
+    .flatMap(([scannedPath, prose]) => mentions(prose).filter((sentence) => !shortPages.has(scannedPath) || PLUGIN_MENTION_RE.test(sentence)).map((sentence) =>
       `mention ${nameOf(scannedPath)}: ${quoteCourse ? screenText(safe(sentence), WORKSPACE_TEXT_MAX) : 'mentions the terminal, teach serve or Claude Code'}`));
   // Two paths that differ only by case would be one file on a case-insensitive disk.
   const byCase = new Map<string, string>();
@@ -358,14 +426,15 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   const scriptLines = [...scriptRefusals].map(([path, problem]) => `lab-script ${nameOf(path)}: ${safe(problem)}; run teach lint`);
   const labLines = invalidManifest ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [...pinRefusals, ...scriptLines];
   const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine];
+  const courseLine = courseIs === 'stale' ? [`course ${coursePage}: not what teach course writes now; run teach lint`] : [];
+  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : shortRefused.has(ungatedPath) ? `: ${shortRefused.get(ungatedPath)}` : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine, ...courseLine];
   const error = !skipUngated && ungated.length
-    ? `teach export: ${ungated.length} page(s) have ${misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length) return { code: EXIT_FAIL, lines, error };
+    ? `teach export: ${ungated.length} page(s) have ${shortRefused.size ? 'a check that does not hold (listed above)' : misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
+  if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length || courseLine.length) return { code: EXIT_FAIL, lines, error };
   for (const id of ids) {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
-    const url = entry.source_url;
+    const url = addressOf(entry, byId);
     lines.push(`source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`);
   }
   return { code: 0, lines, files, executable };

@@ -528,14 +528,29 @@ test('a writer lock held during capture returns pending lock-busy and the next c
   const fx = await fixture(t);
   await handIn(fx);
   const before = entries(fx);
+  const warnings = [];
+  let held;
   const answer = await ask(fx, {
+    lockWarning: line => warnings.push(line),
     lockWaitMs: 1, lockPollMs: 0,
-    captureEvent(point) { if (point === 'before-lock') mkdirSync(fx.lock); },
-    event(point) { if (point === 'waiting-for-writer-lock') rmSync(fx.lock, { recursive: true }); },
+    captureEvent(point) {
+      if (point !== 'before-lock') return;
+      mkdirSync(fx.lock);
+      writeFileSync(join(fx.lock, 'owner.json'), JSON.stringify({
+        operationId: 'other', pid: process.pid, vault: fx.vault, started: '2026-01-01T00:00:00Z',
+      }));
+      held = snapshot(fx.lock);
+    },
+    event(point) {
+      if (point !== 'waiting-for-writer-lock') return;
+      assert.deepEqual(snapshot(fx.lock), held);
+      rmSync(fx.lock, { recursive: true });
+    },
   });
   assert.equal(answer.status, 'lock-busy');
   assert.deepEqual(answer.plan, plan('pending'));
   quiet(answer);
+  assert.match(warnings[0], /--ack-no-writers/);
   assert.equal(existsSync(join(fx.folder, RESULT)), false);
   assert.equal(existsSync(receipt(fx)), false);
   assert.deepEqual(entries(fx), before);
@@ -1169,9 +1184,13 @@ for (const [name, setup, expected, prepare] of [
     const fx = await outputFixture(t, setup, prepare);
     const nodeArgs = name === 'incomplete' ? ['--import', 'data:text/javascript,' + encodeURIComponent(failPublication())] : [];
     const step = (exit, stepStatus) => {
+      const before = stepStatus === 'lock-busy' ? snapshot(fx.vault) : undefined;
       const { status, stderr, stdout } = cliStep(fx, nodeArgs);
       assert.equal(status, exit, stderr);
-      assert.equal(stderr, '');
+      if (before) {
+        assert.deepEqual(snapshot(fx.vault), before);
+        assert.match(stderr, /writer lock.*--remove-writer-lock.*--ack-no-writers/);
+      } else assert.equal(stderr, '');
       quiet(stdout);
       const answer = JSON.parse(stdout);
       assert.equal(answer.status, stepStatus);

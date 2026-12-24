@@ -5,16 +5,11 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGit } from '../bin/lib/git.ts';
 
-const excluded = new Map([
-  // Vendored browser bundles: exercise through the browser, not Node's test loader.
-  ['skills/research-teach/terminal/xterm.mjs', 'vendored browser terminal bundle'],
-  ['skills/research-teach/terminal/addon-fit.mjs', 'vendored browser terminal sizing addon'],
-]);
 // Node's default coverage exclusions drop test-like names (*.test.mjs,
 // test-*.mjs and files under test/). Empty files also have no lcov record.
 // Such code files would be reported as loaded by no test; none are tracked today.
 const files = runGit(['ls-files', '-z', '--', 'bin/', 'hooks/', 'mcp/', 'scripts/', 'skills/'])
-  .split('\0').filter((file) => /\.(?:mjs|js|ts)$/.test(file) && !file.endsWith('.d.ts') && !excluded.has(file)).sort();
+  .split('\0').filter((file) => /\.(?:mjs|js|ts)$/.test(file) && !file.endsWith('.d.ts')).sort();
 const input = process.argv.slice(2);
 // Filters and other runner options can also narrow discovery; only a default run
 // can establish that the complete suite loads every file.
@@ -54,7 +49,6 @@ try {
     else for (const key of Object.keys(totals)) totals[key] += row[key] ?? 0;
   }
   print('TOTAL (loaded code files)', totals);
-  for (const [file, reason] of excluded) console.log(`Excluded: ${file} (${reason})`);
   if (partial) console.log('Not-loaded check skipped: partial run.');
   else if (result.status === 0 && missing.length) {
     console.error(`Loaded by no test:\n${missing.join('\n')}`);

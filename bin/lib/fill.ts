@@ -1,19 +1,18 @@
 import { join, basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync, readFileSync } from 'node:fs';
-import { readEntry, writeEntry, TYPE_FOLDER } from './fsutil.ts';
+import { readFileSync } from 'node:fs';
+import { sourceFile } from './excerpt.ts';
+import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.ts';
-import { fencedBlock, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
+import { bodyText, fencedBlock, MIN_BODY_CHARS, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
 import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
-import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
 
 type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'hash'> & {
@@ -46,13 +45,6 @@ export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stabl
 const FILE_TYPES = /\.(html?|txt|md)$/i;
 const isFill = (row: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${row.notes || ''}`);
 
-// The hash an entry carried before the fill that `row` records; a saved-file fill never touched it.
-function hashBefore(data: ShapedFields, row: Readonly<Record<string, unknown>>) {
-  const was = /^filled: [^,]*, \d+ bytes of text, content_hash was ([^,\s]+)/.exec(`${row.notes}`)?.[1];
-  if (was === 'none') delete data.content_hash;
-  else if (was) data.content_hash = was;
-}
-
 export function prepareFillText(body: Buffer, path: string, cleanText?: FillOptions['cleanText']) {
   const extracted = extractText(body, path);
   const text = withoutCarriageReturns((extracted === null ? '' : cleanText ? cleanText(extracted) : extracted).trim());
@@ -64,15 +56,33 @@ export function prepareFillText(body: Buffer, path: string, cleanText?: FillOpti
 export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOptions = {}): Promise<FillResult> {
   const clock = new Date();
   buildManifest(vaultPath, clock);
-  const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
   const refused = (reason: unknown): { id: unknown; result: 'refused'; reason: unknown } => ({ id, result: 'refused', reason });
   // The id comes from the command line and is joined into a path: an entry id and nothing else.
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(String(id)) || !existsSync(path)) return refused('not a source entry of this vault');
+  const path = sourceFile(vaultPath, String(id));
+  if (!path) return refused(`not a source entry of this vault${sameWords(vaultPath, String(id), 'source')}`);
   const entry = readEntry(path);
   if (entry.data.type !== 'source') return refused('not a source entry of this vault');
   if (entry.data.status !== 'active') return refused('not active');
+  if (entry.data.excerpt_of) return refused('an excerpt; fill the source it is cut from');
   const now = opts.now || isoDay(clock);
   const rows = entry.data.verifications || [];
+  // Legacy saved fills left the hash alone. Only consecutive file rows can lead back to a fetched fill.
+  function hashBefore(row: Readonly<Record<string, unknown>>) {
+    for (let i = rows.lastIndexOf(row); i >= 0; i--) {
+      const notes = String(rows[i]?.notes);
+      const file = notes.startsWith('filled-from-file:');
+      const marker = file
+        ? /, \d+ bytes of text, (?:kept content_hash, )?content_hash (absent|literal none|was [^,\s]+)$/.exec(notes)?.[1]
+        : /^filled: [^,]*, \d+ bytes of text, content_hash (absent|literal none|was [^,\s]+)(?:,|$)/.exec(notes)?.[1];
+      if (file && !marker) continue;
+      if (marker === 'absent' || marker === 'was none') return undefined;
+      if (marker === 'literal none') return 'none';
+      if (marker) return marker.slice('was '.length);
+      break;
+    }
+    return entry.data.content_hash;
+  }
+
   const lastFill = rows.findLast(verification => isFill(verification) || (typeof verification.notes === 'string' && verification.notes.startsWith('discarded:')));
   const row = (method: 'human-spot-check' | 'refetched-source', notes: string) => ({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method, result: 'inconclusive', notes });
   const write = (body: string, added: ReturnType<typeof row>) => {
@@ -83,16 +93,22 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
 
   if (opts.discard) {
     if (!lastFill || !isFill(lastFill)) return refused('no fill wrote this body');
-    hashBefore(entry.data, lastFill);
+    const original = hashBefore(lastFill);
+    if (original) entry.data.content_hash = original;
+    else delete entry.data.content_hash;
     write('', row('human-spot-check', `discarded: ${now}, the text of the fill of ${lastFill.date}`));
     return { id, result: 'discarded' };
   }
   const contentFile = opts.contentFile;
+  let original = entry.data.content_hash;
+  let fileSetHash = false;
   if (bodyText(entry.body).length >= MIN_BODY_CHARS) {
     if (!opts.replace) return { id, result: 'kept' };
     const newest = rows.at(-1);
     if (!newest || !isFill(newest)) return refused('--replace: the newest verification row is not a fill\'s');
-    if (!contentFile) hashBefore(entry.data, newest); // a saved-file fill leaves content_hash as it is
+    original = hashBefore(newest);
+    const notes = String(newest.notes);
+    fileSetHash = notes.startsWith('filled-from-file:') && notes.endsWith(' bytes of text, content_hash absent');
   }
   if (!opts.ackDataEgress) throw new Error('--fill requires --ack-data-egress (storing source text is a data-egress / copyright surface)');
 
@@ -102,12 +118,18 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   const block = blocked(sourceUrl) || blocked(rawFileUrl(sourceUrl));
   if (block) return block;
 
+  const baseline = !original ? 'content_hash absent' : original === 'none' ? 'content_hash literal none' : `content_hash was ${original}`;
   let text, added, fetchedFrom: string | undefined;
   if (contentFile) {
     if (!FILE_TYPES.test(contentFile)) return refused('--content-file takes a .html, .htm, .txt or .md file');
     const bytes = readFileSync(contentFile);
     text = prepareFillText(bytes, contentFile);
-    added = (byteCount: number) => row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${sha256Tagged(bytes)}, ${byteCount} bytes of text`);
+    added = (byteCount: number) => {
+      const digest = sha256Tagged(bytes);
+      const kept = entry.data.content_hash && !fileSetHash ? 'kept content_hash, ' : '';
+      if (!kept) entry.data.content_hash = digest;
+      return row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${digest}, ${byteCount} bytes of text, ${kept}${baseline}`);
+    };
   } else {
     if (sourceUrl === undefined) return refused('no fetchable source_url');
     let parsedUrl;
@@ -135,8 +157,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
       if (finalBlock) return finalBlock;
     }
     text = opts.preparedText ?? prepareFillText(response.body, new URL(read).pathname, opts.cleanText);
-    const was = entry.data.content_hash || 'none';
-    added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, content_hash was ${was}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
+    added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, ${baseline}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
   }
   if (text.text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };
   const { textBytes } = text;

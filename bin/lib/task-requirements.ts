@@ -11,7 +11,7 @@ const CHECK_TIMEOUT_DEFAULT_S = 60;
 const CHECK_TIMEOUT_MAX_S = 600;
 const REQUIREMENT_TEXT_MAX = 300;
 
-export const TASK_SCRIPTS = ['setup.sh', 'check.sh', 'solution.sh'];
+const TASK_SCRIPTS = ['setup.sh', 'check.sh', 'solution.sh'];
 export const TASK_REQUIREMENTS_FILE = 'requirements.json';
 export const TASK_EVIDENCE_FILES = [...TASK_SCRIPTS, TASK_REQUIREMENTS_FILE];
 

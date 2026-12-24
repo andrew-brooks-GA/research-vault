@@ -15,7 +15,7 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
-import { captureOperationsFolder, takeWriterLock } from './writer-lock.ts';
+import { captureOperationsFolder, takeWriterLock, writerLockRefusal } from './writer-lock.ts';
 import { JSON_INDENT } from './units.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
@@ -134,7 +134,7 @@ function render(vault: string, item: PlanInput, date: unknown, opts: OperationOp
 // A source entry at the planned source's URL and version, and whether it may stand for the planned one. prepare() reuses
 // a source by these rules, and a replay checks a reused source again by them (issue 72 item 5).
 function sameSource(candidate: SourceCandidate, planned: RenderedEntry, plannedUrl?: string | null): boolean {
-  if (candidate.data.type !== 'source' || candidate.data.source_url === undefined) return false;
+  if (candidate.data.type !== 'source' || candidate.data.source_url === undefined || candidate.data.excerpt_of) return false;
   let existingUrl;
   try { existingUrl = normalizeUrl(candidate.data.source_url); } catch { return false; }
   const subject = candidate.data.subject;
@@ -240,9 +240,8 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     const acquired = takeWriterLock(vault, key, clock);
     const { lock } = acquired;
     if (acquired.stage === 'mkdir') {
-      // Issue 72 item 3: a lock with no owner.json names no process.
-      const how = acquired.ownerless ? 'it holds no owner.json, so it names no process: confirm that no --operation-id capture is running' : 'inspect owner.json and confirm the original process is gone';
-      errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: `exclusive writer lock unavailable: ${lock}; ${how} before explicitly removing this lock` }); return output();
+      errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: writerLockRefusal(vault, acquired) });
+      return output();
     }
     if (acquired.stage !== undefined) {
       errors.push(fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error)); return output();

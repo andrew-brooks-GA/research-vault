@@ -317,7 +317,7 @@ test('fill stores 200 characters and records the byte count after removing a car
   assert.deepEqual([result, entry.body, entry.data.verifications.at(-1).notes], [
     { id: ID, result: 'filled', textBytes: 300 },
     '# Page\n```\n' + 'x'.repeat(100) + 'é'.repeat(100) + '\n```\n',
-    'filled: 2026-06-12, 300 bytes of text, content_hash was none',
+    'filled: 2026-06-12, 300 bytes of text, content_hash absent',
   ]);
 });
 

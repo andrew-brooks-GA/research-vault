@@ -964,11 +964,13 @@ test('the step leaves a contended lock untouched and completes after its owner r
   mkdirSync(fx.lock, { recursive: true });
   writeFileSync(join(fx.lock, 'owner.json'), MARKER);
   const before = snapshot(fx.vault, true);
-  assert.deepEqual(await step(fx, fake, { lockWaitMs: 4, lockPollMs: 1 }), {
+  const warnings = [];
+  assert.deepEqual(await step(fx, fake, { lockWarning: line => warnings.push(line), lockWaitMs: 4, lockPollMs: 1 }), {
     status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW,
   });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.deepEqual(fake.asked, []);
+  assert.match(warnings[0], /inspect owner\.json/);
   rmSync(fx.lock, { recursive: true });
   assert.equal((await step(fx, fake)).status, 'complete');
 });

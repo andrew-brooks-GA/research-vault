@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Go · lesson 1</title>
+<link rel="stylesheet" href="../assets/short.css">
+</head>
+<body>
+<main>
+
+<section data-step="open" data-cite="2026-01-01-example-source">
+  <h1>Run a Go program two ways</h1>
+  <p>Your ticket says the Python script becomes a Go tool. You will run one small program with <code>go run</code>, then with <code>go build</code>, and see how they differ.</p>
+  <p>With Docker installed, open a shell with Go.</p>
+  <pre class="run" data-silent>docker run --rm -it golang:1.25 bash</pre>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1>A Go program is one file to start with</h1>
+  <p>Check the Go version.</p>
+  <pre class="run">go version</pre>
+  <pre class="out">go version go1.25.14 linux/amd64</pre>
+  <p>Paste this. It moves you into a new empty folder and writes one file, <code>hello.go</code>. It prints nothing.</p>
+  <pre class="run" data-silent>dir=$(mktemp -d) &amp;&amp; cd "$dir" &amp;&amp;
+cat &gt; hello.go &lt;&lt;'EOF'
+package main
+
+import "fmt"
+
+func main() {
+    fmt.Println("Hello from Go.")
+}
+EOF</pre>
+  <p>A Go program starts in <code>package main</code>, at the function <code>main</code>. When <code>main</code> returns, the program ends.</p>
+  <details class="reset">
+    <summary>Something went wrong later? Start over</summary>
+    <p>If you are still in the shell, type <code>exit</code>. Open it again with the first command, paste the <code>go version</code> block and the block above, and go on from there.</p>
+  </details>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1><code>go run</code> runs it and leaves no file</h1>
+  <pre class="run">go run hello.go</pre>
+  <pre class="out">Hello from Go.</pre>
+  <p><code>go run</code> compiles the file and runs it straight away. Now look at the folder:</p>
+  <pre class="run">ls</pre>
+  <pre class="out">hello.go</pre>
+  <p>Nothing new. <code>go run</code> leaves no program file.</p>
+</section>
+
+<section data-step="idea" data-cite="2026-01-01-example-source">
+  <h1><code>go build</code> leaves a program you start yourself</h1>
+  <pre class="run">go build hello.go
+ls</pre>
+  <pre class="out">hello  hello.go</pre>
+  <p><code>go build</code> prints nothing when it works. It leaves a program file, <code>hello</code>. Start it yourself:</p>
+  <pre class="run">./hello</pre>
+  <pre class="out">Hello from Go.</pre>
+</section>
+
+<section data-step="turn" data-cite="2026-01-01-example-source">
+  <h1>Change the source: what prints now?</h1>
+  <p>Change the greeting in the source file:</p>
+  <pre class="run" data-silent>sed -i 's/Hello from Go./Hello again./' hello.go</pre>
+  <p>Before you run anything, decide: what will each of these print?</p>
+  <pre class="run">./hello
+go run hello.go</pre>
+  <details>
+    <summary>Show what happens</summary>
+    <pre class="out">Hello from Go.
+Hello again.</pre>
+    <p><code>./hello</code> is the file you built before the change, so it still has the old greeting. <code>go run</code> always builds from the current source.</p>
+  </details>
+  <p><b>Now, without opening the answer:</b> make <code>./hello</code> print <code>Hello again.</code></p>
+  <details>
+    <summary>Show me</summary>
+    <pre class="run">go build hello.go
+./hello</pre>
+    <pre class="out">Hello again.</pre>
+  </details>
+</section>
+
+<section data-step="close" data-cite="2026-01-01-example-source">
+  <h1>Which one the ticket needs</h1>
+  <p><code>go run</code> compiles and runs in one step and leaves no program file. Use it while you edit and try.</p>
+  <p><code>go build</code> makes a program file that stays as it was built. That is what your team will run from the terminal, so the ticket ends with a build.</p>
+  <p>Type <code>exit</code> to leave the shell.</p>
+  <details>
+    <summary>Sources</summary>
+    <p>Output on this page was recorded from Go 1.25.14 on Linux.</p>
+    <p><a href="https://pkg.go.dev/cmd/go">The go command</a>: <code>go run</code> and <code>go build</code>.<br>
+    <a href="https://go.dev/ref/spec">The Go specification</a>: package <code>main</code> and function <code>main</code>.</p>
+  </details>
+  <nav class="onward"><a href="index.html">All lessons</a></nav>
+</section>
+
+</main>
+<script type="module" src="../assets/short.js"></script>
+</body>
+</html>

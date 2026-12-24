@@ -32,9 +32,12 @@ async function step(args: ReturnType<typeof parseArgs>, runKey: string | undefin
     const raw = textFlag(args, 'give-up');
     const giveUp = raw?.split(',').map(value => DIGITS.test(value) ? Number(value) : NaN);
     const flag = textFlag(args, 'vault');
+    let warning: string | undefined;
+    const lockWarning = (line: string) => { warning ??= line; };
     const { runResearchStep } = await import('../lib/research-step.ts');
     const answer = runKey === undefined || !valid ? { refusal: 'bad-arguments' }
-      : await runResearchStep(readStepTicket(), giveUp, { expectedRunKey: runKey, ...(flag !== undefined ? { flag } : {}) });
+      : await runResearchStep(readStepTicket(), giveUp, { lockWarning, expectedRunKey: runKey, ...(flag !== undefined ? { flag } : {}) });
+    if (warning) process.stderr.write(warning + '\n');
     if ('refusal' in answer) {
       process.stdout.write(`refused: ${answer.refusal}\n`);
       return EXIT_ERROR;

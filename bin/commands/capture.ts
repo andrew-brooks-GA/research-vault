@@ -5,15 +5,17 @@ import { assertInsideVault, displayPath } from '../lib/containment.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { writeEntry } from '../lib/fsutil.ts';
-import { resolveVault, reportFallback } from '../lib/resolve.ts';
+import { hasVaultContent, resolveVault, reportFallback } from '../lib/resolve.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { captureEntry, prepareEntry } from '../lib/capture-entry.ts';
+import { removeWriterLock } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
+import { captureExcerpt } from '../lib/excerpt-capture.ts';
 import { fillSource } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
@@ -49,6 +51,7 @@ type BatchResult = {
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep ordinary diagnostics and URLs longer than the default screen limit in full.
 const DISPLAY_LINE_MAX = 4096;
+const EXCERPT_ALONE = ['batch', 'fill', 'operation-id', 'type', 'url', 'content', 'content-file'];
 
 const errorMessage = (error: unknown) => isRecord(error) ? error.message : undefined;
 
@@ -123,7 +126,7 @@ export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: Ingest
       }
     }
   }
-  return runSpecs(vaultPath, specs, cliOpts, errors);
+  return runSpecs(vaultPath, specs, cliOpts, ingestRetry, errors);
 }
 
 export function runBatch(vaultPath: VaultRoot, planPath: string, cliOpts: BatchOptions = {}): BatchResult {
@@ -132,11 +135,20 @@ export function runBatch(vaultPath: VaultRoot, planPath: string, cliOpts: BatchO
   catch (error) { return { errors: [{ index: -1, error: `cannot read plan: ${errorMessage(error)}` }], created: [], skipped: [] }; }
   if (!Array.isArray(plan) || plan.length === 0)
     return { errors: [{ index: -1, error: 'plan must be a non-empty JSON array' }], created: [], skipped: [] };
-  return runSpecs(vaultPath, plan, cliOpts);
+  return runSpecs(vaultPath, plan, cliOpts, planRetry);
+}
+
+type Dedup = NonNullable<ReturnType<typeof prepareEntry>['dedup']>;
+
+const planRetry = 'Edit the JSON item: set subjectName, an unused subjectVersion and a title giving an unused id';
+const ingestRetry = `Use single capture with --type source --url <url> --content-file <file holding the page's text> --store-body --ack-data-egress --subject-name <name> --subject-version <unused version> --title <title giving an unused id>`;
+
+function batchConflict({ kind, id, reason }: Dedup, retry: string): string {
+  return kind === 'unhashed' ? `${kind} of ${id} (existing source has no content hash. ${retry})` : `${reason} (existing: ${id})`;
 }
 
 // Validate every spec, then write; `cliOpts.continue` writes the specs that validated when others failed.
-function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: BatchOptions, errors: BatchError[] = []): BatchResult {
+function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: BatchOptions, retry: string, errors: BatchError[] = []): BatchResult {
   const context = cliOpts.clock === undefined ? {} : { now: cliOpts.clock };
   const manifestEntries = buildManifest(vaultPath, context.now).entries;
   const skipped: BatchResult['skipped'] = [], pending: (Prepared & { index: number; spec: Record<string, unknown> })[] = [];
@@ -145,7 +157,7 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       if (!isRecord(spec)) throw new Error('item must be a JSON object');
       const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), { ...context, manifestEntries, pending });
       if (prep.dedup) {
-        if (prep.dedup.ambiguous) errors.push({ index, error: `${prep.dedup.reason} (existing: ${prep.dedup.id})` });
+        if (prep.dedup.kind !== 'duplicate') errors.push({ index, error: batchConflict(prep.dedup, retry) });
         else skipped.push({ index, id: prep.dedup.id, reason: prep.dedup.reason });
         return;
       }
@@ -174,7 +186,7 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
         try {
           const raced = prepareEntry(vaultPath, { ...specToOpts(prep.spec, cliOpts), now: prep.data.created }, context);
           if (!raced.dedup) throw writeError;
-          if (raced.dedup.ambiguous) throw new Error(`${raced.dedup.reason} (existing: ${raced.dedup.id})`);
+          if (raced.dedup.kind !== 'duplicate') throw new Error(batchConflict(raced.dedup, retry));
           skipped.push({ index: prep.index, id: raced.dedup.id, reason: raced.dedup.reason });
         } catch (error) {
           errors.push({ index: prep.index, error: errorMessage(error) });
@@ -185,7 +197,7 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       created.push({ id: prep.id, path: prep.path });
     }
   } catch (publishError) {
-    return { errors: [{ index: -1, error: `write failed at ${failing ? failing.path : '?'}: ${errorMessage(publishError)}` }], created, skipped };
+    errors.push({ index: -1, error: `write failed at ${failing ? failing.path : '?'}: ${errorMessage(publishError)}` });
   } finally {
     if (created.length) writeManifest(vaultPath, buildManifest(vaultPath, context.now));
   }
@@ -205,7 +217,40 @@ function captureDefaults(cwd: string): Record<string, unknown> {
   }
 }
 
+// Before every other form of the command, so that none of them runs when flags of two are given.
+function runExcerpt(args: ReturnType<typeof parseArgs>): number {
+  const excerpt = textFlag(args, 'excerpt'), passages = textFlag(args, 'passages'), title = textFlag(args, 'title');
+  if (!excerpt || !passages || !title || EXCERPT_ALONE.some((flag: string) => Object.hasOwn(args, flag))) {
+    process.stderr.write('usage: research-vault capture --excerpt <source id> --passages <file.json> --title <title> [--summary <text>]\n');
+    return EXIT_ERROR;
+  }
+  const resolved = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
+  reportFallback(resolved);
+  const cut = captureExcerpt(resolved.path, excerpt, parseJson(readFileSync(passages, 'utf8')), { title, summary: textFlag(args, 'summary'), pluginRoot: PLUGIN_ROOT });
+  if ('refused' in cut) {
+    process.stderr.write(cut.refused.map((reason: string) => `capture: ${reason}\n`).join('') + 'capture: nothing written\n');
+    return EXIT_FAIL;
+  }
+  process.stdout.write(`created ${displayPath(cut.path)}\nlines ${cut.lines.join(', ')} of ${cut.parent}: ${cut.cutBytes} of ${cut.storedBytes} bytes\n`);
+  return EXIT_OK;
+}
+
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
+  if (args['remove-writer-lock'] || args['ack-no-writers']) {
+    const vault = textFlag(args, 'vault');
+    if (!vault || !args['remove-writer-lock'] || args._.length !== 1 ||
+      Object.keys(args).some(key => !['_', 'vault', 'remove-writer-lock', 'ack-no-writers'].includes(key))) {
+      process.stderr.write('usage: research-vault capture --remove-writer-lock --vault <path> [--ack-no-writers]\n');
+      return EXIT_ERROR;
+    }
+    const selected = resolveVault({ flag: vault });
+    const problem = hasVaultContent(selected.path)
+      ? removeWriterLock(selected.path, !!args['ack-no-writers'])
+      : 'target is not an existing vault';
+    if (problem) process.stderr.write(problem + '\n');
+    return problem ? EXIT_FAIL : EXIT_OK;
+  }
+  if ('excerpt' in args || 'passages' in args) return runExcerpt(args);
   if (Object.hasOwn(args, 'operation-id')) {
     const operationId = textFlag(args, 'operation-id');
     const batch = textFlag(args, 'batch');
@@ -234,8 +279,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: textFlag(args, 'content-file'),
       byId: textFlag(args, 'by-id'), allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
-    // The text line's reason and fetched URL pass screenText (S-11). --json is data.
-    process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${fillOutcome.reason ? `  (${screenText(fillOutcome.reason)})` : ''}${fillOutcome.fetchedFrom ? `  (read from ${screenText(fillOutcome.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
+    // The text line's reason and fetched URL pass screenText (S-11). --json is data. A refusal can name several entries.
+    const reasonMax = fillOutcome.result === 'refused' ? DISPLAY_LINE_MAX : undefined;
+    process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${fillOutcome.reason ? `  (${screenText(fillOutcome.reason, reasonMax)})` : ''}${fillOutcome.fetchedFrom ? `  (read from ${screenText(fillOutcome.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
     return ['filled', 'kept', 'discarded'].includes(fillOutcome.result) ? EXIT_OK : EXIT_FAIL;
   }
   const clock = new Date();
@@ -271,9 +317,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     now,
   }, { now: clock });
   if (captureOutcome.dedup) {
-    const how = captureOutcome.dedup.ambiguous ? 'ambiguous' : 'duplicate';
+    const { kind, id, reason } = captureOutcome.dedup;
+    const advice = kind === 'unhashed' ? '' : '; run verify instead.';
     // The existing entry's id comes from its file name and passes screenText (S-11).
-    process.stdout.write(`${how} of ${screenText(captureOutcome.dedup.id)} (${captureOutcome.dedup.reason}); run verify instead.\n`);
+    process.stdout.write(args.json ? JSON.stringify({ result: kind, id, reason }) + '\n' : `${kind} of ${screenText(id)} (${reason})${advice}\n`);
     return EXIT_FAIL;
   }
   process.stdout.write(`created ${displayPath(captureOutcome.path)}\n`);

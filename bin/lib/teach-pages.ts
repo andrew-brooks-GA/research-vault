@@ -6,6 +6,7 @@ import { isInside } from './containment.ts';
 import { navHtml } from './serve-file.ts';
 import { readPath, isProject, lessonClass, lessonShape, README_SECTIONS, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { HEADING_RE, TABLE_SEP_RE } from './gate.ts';
+import { hasShortCoursePage, SHORT_COURSE_PAGE, SHORT_DIR } from './short-lesson.ts';
 import { readLabs, lessonLab } from './labs.ts';
 import { brandUrl } from './brand.ts';
 import type { readBrand } from './brand.ts';
@@ -65,7 +66,7 @@ export function progressText(view: ProgressView<ScoreView>): string {
   const lines = ['| lesson | attempts | first | latest | best |', '|---|---|---|---|---|'];
   for (const lesson of view.lessons) lines.push(`| ${showText(lesson.id)} | ${lesson.attempts.length} | ${showText(fmtCell(lesson, lesson.first))} | ${showText(fmtCell(lesson, lesson.latest))} | ${showText(fmtCell(lesson, lesson.best))} |`);
   lines.push('', `attempts: ${view.attempts}`, `records: ${view.records.active} active (${showText(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')) || 'none'})`,
-    ...(view.reviewDue ? [`review-due: ${showText(view.reviewDue.join(', ')) || 'none'}`] : []), `review-failed: ${showText(view.reviewFailed.join(', ')) || 'none'}`);
+    `review-failed: ${showText(view.reviewFailed.join(', ')) || 'none'}`);
   return lines.join('\n') + '\n';
 }
 
@@ -79,7 +80,7 @@ export function progressHtml(view: ProgressView<TimelineAttempt>): string {
 <html lang="en"><head><meta charset="utf-8"><title>Progress</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}<h1>Progress</h1>
 <section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>${rows}</tbody></table>
-<p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')))})` : ''}.${view.reviewDue ? ` Review due: ${escapeHtml(String(view.reviewDue.join(', ') || 'none'))}.` : ''} Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
+<p>${view.attempts} attempt${view.attempts === 1 ? '' : 's'}; ${view.records.active} active learning record${view.records.active === 1 ? '' : 's'}${Object.keys(view.records.byKind).length ? ` (${escapeHtml(String(Object.entries(view.records.byKind).map(([kind, count]) => `${kind} ${count}`).join(', ')))})` : ''}. Review failed: ${escapeHtml(String(view.reviewFailed.join(', ') || 'none'))}.</p></section>
 <section data-block="timeline"><ol class="timeline">${timeline || '<li>No attempts yet.</li>'}</ol></section>
 </body></html>
 `;
@@ -246,7 +247,7 @@ export function dividerHtml(index: DividedIndex, dividerNumber: number, brand: B
 </body></html>
 `;
 }
-// Spec 51 D5: with index.pages, each heading links to its divider page.
+// Spec 51 D5: with index.pages, each heading links to its divider page. A workspace with a short course page gets a link to it.
 export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readmeText(ws) }: IndexOptions = {}): string {
   const { lessons, reference } = index;
   const readmeHtml = readme === null ? '' : `<section data-block="readme">${markdownHtml(readme)}</section>\n`;
@@ -256,7 +257,7 @@ export function indexHtml(ws: string, { index = lessonIndex(ws), readme = readme
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lessons</title><link rel="stylesheet" href="/assets/lesson.css"></head>
 <body>${navHtml()}${readmeHtml}<h1>Lessons</h1>
-<p class="reading-link"><a href="/assets/reading.html">How to read a lesson</a></p>
+<p class="reading-link"><a href="/assets/reading.html">How to read a lesson</a></p>${hasShortCoursePage(ws) ? `\n<p><a href="/${SHORT_DIR}/${SHORT_COURSE_PAGE}">Short lessons</a></p>` : ''}
 <section data-block="index">${lessonHtml || '<ol class="lesson-index"></ol>'}</section>
 ${reference.length ? `<section data-block="reference-index"><ul class="lesson-index">${reference.map(indexItem).join('')}</ul></section>` : ''}
 </body></html>

@@ -8,6 +8,7 @@ export type GitOptions = {
   cwd?: string;
   processCwd?: string;
   timeout?: number;
+  maxBuffer?: number;
   stderr?: GitStderr;
   encoding?: GitEncoding | undefined;
 };
@@ -20,6 +21,7 @@ export type GitInvocation = {
     stdio: ['ignore', 'pipe', GitStderr];
     shell: false;
     timeout: number;
+    maxBuffer?: number;
     killSignal: 'SIGKILL';
     env: NodeJS.ProcessEnv & { GIT_NO_LAZY_FETCH: '1' };
   };
@@ -32,7 +34,7 @@ export type GitInvocation = {
 // GIT_NO_LAZY_FETCH 2.45+, and hook.<event>.enabled 2.55+.
 export const GIT_TIMEOUT_MS = 3000;
 
-export function gitInvocation(args: readonly string[], { cwd, processCwd, timeout = GIT_TIMEOUT_MS, stderr = 'ignore', encoding = 'utf8' }: GitOptions = {}): GitInvocation {
+export function gitInvocation(args: readonly string[], { cwd, processCwd, timeout = GIT_TIMEOUT_MS, maxBuffer, stderr = 'ignore', encoding = 'utf8' }: GitOptions = {}): GitInvocation {
   return {
     args: [
       '--no-optional-locks',
@@ -42,7 +44,7 @@ export function gitInvocation(args: readonly string[], { cwd, processCwd, timeou
       ...(cwd === undefined ? [] : ['-C', cwd]),
       ...args,
     ],
-    options: { cwd: processCwd, encoding, stdio: ['ignore', 'pipe', stderr], shell: false, timeout, killSignal: 'SIGKILL', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } },
+    options: { cwd: processCwd, encoding, stdio: ['ignore', 'pipe', stderr], shell: false, timeout, ...(maxBuffer !== undefined && { maxBuffer }), killSignal: 'SIGKILL', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } },
   };
 }
 

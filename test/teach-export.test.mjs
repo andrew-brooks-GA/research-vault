@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
 import { recordVerdict } from '../bin/lib/gate.ts';
+import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
@@ -1166,4 +1167,17 @@ test('R10 export refuses a residual edit and writes nothing', () => {
   const result = cli(ws, '--out', out);
   assert.equal(result.status, 1, result.stdout);
   assert.deepEqual(tree(out), []);
+});
+
+test('sources.html links an excerpt to the address of the source it is cut from', () => {
+  let id;
+  const { vault, ws } = exportRepo({ cite: '2026-03-03-long-cut', edit: (_ws, vault) => {
+    const text = 'A long page that says a good deal about one function and its error. '.repeat(6).trim();
+    put(vault, 'source', '2026-01-01-long', { source_type: 'docs', source_url: 'https://example.org/long' }, `# long\n\`\`\`\n${text}\n\`\`\`\n`);
+    ({ id } = captureExcerpt(vault, '2026-01-01-long', [text.slice(0, 67)], { title: 'Long cut', now: new Date('2026-03-03'), pluginRoot: ROOT }));
+  } });
+  assert.equal(id, '2026-03-03-long-cut');
+  const result = exportWorkspace(ws, { vaultPath: vault, entries: buildManifest(vault).entries, env: {} });
+  assert.ok(result.lines.includes(`source ${id} https://example.org/long`), result.lines.join('\n'));
+  assert.match(String(result.files.get('sources.html')), /<li id="2026-03-03-long-cut"><a href="https:\/\/example\.org\/long">Long cut<\/a>/);
 });
