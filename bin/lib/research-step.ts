@@ -13,7 +13,7 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
-import { advancePublication, publicationState, publicationWork } from './research-publication.ts';
+import { advancePublication, publicationState } from './research-publication.ts';
 import type { PublicationAnswer } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -482,7 +482,7 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>)
   const read: RunJsonReader = hashes ? boundReader(run, hashes).read : readRunJson;
   // After the plan a version-2 run has a review and a publication state of its own (spec 58 D1), and its work is
   // decided by its files: a verdict with no record, or an empty record with no result.
-  const after = { run: candidateRun, state: () => publicationState(candidateRun), work: () => publicationWork(candidateRun) };
+  const after = { run: candidateRun, state: () => publicationState(candidateRun) };
   return { read, planOf: (done: boolean) => candidatePlanState(candidateRun, done), reviewOf: () => NO_REVIEW, changed, after };
 }
 
@@ -504,10 +504,16 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { read, planOf, reviewOf, after } = flow;
   const work = async (): Promise<StepAnswer> => {
   const readSlots = () => readResearchSlots(run, record, read);
-  const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>): StepAnswer =>
-    after && plan.status === 'complete' ? { ...stepAnswer(status, rows, plan, NO_REVIEW), ...after.state() } : stepAnswer(status, rows, plan, reviewOf(plan));
-  // Whether the run still has work after its plan. A version-2 candidate that waits for its reviewer has none.
-  const unfinished = (current: StepAnswer) => after ? current.plan.status === 'complete' && after.work() : current.review.status === 'pending';
+  // A version-2 answer always carries its review and publication state, and whether work is left comes from the same
+  // reading of the run's files as that state. A candidate that waits for its reviewer is no work.
+  let work = false;
+  const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>): StepAnswer => {
+    if (!after) return stepAnswer(status, rows, plan, reviewOf(plan));
+    const state = after.state();
+    work = plan.status === 'complete' && state.work;
+    return { ...stepAnswer(status, rows, plan, NO_REVIEW), ...state.answer };
+  };
+  const unfinished = (current: StepAnswer) => after ? work : current.review.status === 'pending';
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();
     const rows = rowsFor(run, pagesFor(slots), read);
@@ -578,7 +584,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
         if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
       }
       if (after) {
-        if (plan.status === 'complete' && after.work()) {
+        if (plan.status === 'complete' && after.state().work) {
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
           await advancePublication({ ...after.run, locked: ctx.locked, options,
             open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined });
@@ -673,8 +679,9 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const sourcesFinished = slots.every(Boolean) && finished(rows);
   const plan = planOf(sourcesFinished);
   const review = reviewOf(plan);
-  const published = flow.after && plan.status === 'complete' ? flow.after.state() : {};
-  const waiting = flow.after ? plan.status === 'complete' && flow.after.work() : review.status === 'pending';
+  const state = flow.after?.state();
+  const published = state?.answer ?? {};
+  const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
   const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
   // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
   const saved = flow.changed ? undefined : completePlan(run, plan);

@@ -116,13 +116,13 @@ function read(ctx: CandidateRun) {
   return { answer: repair('state-io') };
 }
 
-export const publicationState = (ctx: CandidateRun): PublicationAnswer => read(ctx).answer;
-
-// Whether a ticketed step has something to do after the plan: a verdict with no record, or an empty record with no
-// result. A candidate that waits for its reviewer is not work, and neither is a stored repair.
-export function publicationWork(ctx: CandidateRun): boolean {
+// The state and, from the same reading of the files, whether a ticketed step has something to do after the plan:
+// a verdict with no record, or an empty record with no result. A candidate that waits for its reviewer is not work,
+// and neither is a stored repair.
+export function publicationState(ctx: CandidateRun): { answer: PublicationAnswer; work: boolean } {
   const state = read(ctx);
-  return state.select !== undefined || (state.record !== undefined && state.record.rows.length === 0 && state.answer.publication.status === 'pending');
+  const work = state.select !== undefined || (state.record !== undefined && state.record.rows.length === 0 && state.answer.publication.status === 'pending');
+  return { answer: state.answer, work };
 }
 
 type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean;

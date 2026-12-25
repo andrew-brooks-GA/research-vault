@@ -213,6 +213,13 @@ test('selection: with the first question and the first note left out, the first 
     [{ id: 'n2', position: 2, index: 2, captureIndex: 0 }, { id: 'n3', position: 3, index: 3, captureIndex: 1 }]);
 });
 
+test('a version-2 run answers its review and publication state from the start, before any proposal', async t => {
+  const fx = await withSources(t);
+  const none = { review: { status: 'none', findings: [] }, publication: { status: 'none' }, outcome: undefined, decisions: undefined };
+  assert.deepEqual(after(await step(fx)), none);
+  assert.deepEqual(after(await researchReport(fx.runKey, fx.options)), none);
+});
+
 test('waiting for the reviewer costs nothing: three steps on a candidate with no verdict give one answer and leave the run folder\'s names as they were', async t => {
   const fx = await complete(t);
   const before = names(fx);
@@ -261,8 +268,11 @@ test('an empty selection writes the record and the result nothing-selected, writ
 test('an empty selection stopped after its record gets its result from the next step', async t => {
   const fx = await decided(t, nothingSupported);
   await stopAt(fx, 'after-record');
+  assert.deepEqual(saved(fx, 'publication.json').rows, []);
+  const record = readFileSync(file(fx, 'publication.json'));
   assert.equal(existsSync(file(fx, 'publication-result.json')), false);
   assert.equal((await step(fx)).publication.status, 'nothing-selected');
+  assert.deepEqual(readFileSync(file(fx, 'publication.json')), record);
 });
 
 test('an empty selection still checks: a source edited after the verdict gives input-changed, another entry at a withheld id gives destination-changed, and neither is a terminal result', async t => {
