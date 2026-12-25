@@ -542,6 +542,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
   ['bin/lib/research-proposal.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests read the candidate by name', 'candidate-1.json'],
   ['bin/lib/research-evidence.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests find the coverage records by the start of their name', 'coverage-'],
+  ['bin/lib/research-evidence.ts', 'bin/lib/research-verdict.ts', 'the hand-in reads the coverage records the views write, by the start of their name', 'coverage-'],
+  ['bin/lib/research-evidence.ts', 'test/research-verdict.test.mjs', 'the verdict tests damage and add coverage records by name', 'coverage-'],
+  ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],
+  ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
+    ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-fill-write', 'after-fill-write'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-quotes-write', 'after-quotes-write'],
