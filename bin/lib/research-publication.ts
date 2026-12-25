@@ -11,7 +11,7 @@ import { assertInsideWorkspaceFolder } from './containment.ts';
 import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
 import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
 import { sha256Hex } from './hash.ts';
-import { isEntryId } from './ids.ts';
+import { ID_RE } from './citations.ts';
 import { boundSource, checkDestinations, handleBytes, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
@@ -25,7 +25,8 @@ import { isoDay } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
-import { againstShape, DECISIONS } from './research-verdict.ts';
+import { FINDING_CODES } from './research-review.ts';
+import { againstShape, DECISIONS, REASONS } from './research-verdict.ts';
 import type { Against, NamedEntry } from './research-verdict.ts';
 import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
 
@@ -45,6 +46,8 @@ export const OUTCOMES: readonly ['answered', 'notes', 'questions-only', 'nothing
 export const DEGRADED: readonly ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'] =
   ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'];
 const PLAN_FILE = 'publication-plan.json'; // the selected specs, as the capture operation reads them
+// A whole file name that is a dated entry id. A looser name can be a sentence, and the report goes to the session.
+const DATED_ENTRY_ID = new RegExp(`^${ID_RE.source}$`);
 type PublicationCode = typeof PUBLICATION_CODES[number];
 export type PublicationAnswer = {
   review: { status: typeof REVIEW_STATES[number]; findings: [] };
@@ -75,7 +78,8 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 
 // The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
 // for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
-// The reviewer's note is not read here: no answer of this file carries it.
+// The reviewer's note is not read here: no answer of this file carries it. The file can be edited by hand, so a
+// finding with an unknown code is left out, and so is a reason that is not in the list.
 type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
 type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
 export function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
@@ -99,9 +103,10 @@ export function storedVerdict(run: string, candidate: Candidate, hash: string): 
   const entries = new Set(candidate.entries.map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
   const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap((row): Finding[] => {
-    if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string') return [];
+    if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string'
+        || !FINDING_CODES.includes(row.code)) return [];
     const against = againstShape(row.against);
-    return [{ kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' ? { reason: row.reason } : {}),
+    return [{ kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
       ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) }];
   });
   const named = (Array.isArray(saved.entries) ? Array.from<unknown>(saved.entries) : []).flatMap((row): NamedEntry[] =>
@@ -381,7 +386,7 @@ function publicAgainst(vault: string, against: Against, pages: Review['rows'], e
   if ('entry' in against) {
     const named = entries.find(entry => entry.handle === against.entry);
     const id = named?.name.replace(/\.md$/, '');
-    const known = named !== undefined && isEntryId(id) && ENTRY_FOLDERS.includes(named.folder);
+    const known = named !== undefined && id !== undefined && DATED_ENTRY_ID.test(id) && ENTRY_FOLDERS.includes(named.folder);
     const bytes = named && handleBytes(vault, named);
     return { entry: known ? id : 'unavailable', line: against.line, ...(bytes && sha256Hex(bytes) === named.sha256 ? {} : { changed: true }) };
   }
