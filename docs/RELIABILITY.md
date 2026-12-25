@@ -43,7 +43,7 @@ The controller's completion checks come after persistence, in the session: confi
 
 The research step writes source entries, the capture plan and its entries, and any passing ledger row under the run's claim and the vault's writer lock. After `more` or `lock-busy`, a later step call can continue from saved page state, the saved plan and its capture receipt. Once there is no pending work, a valid step call returns the saved outcome without taking the writer lock or consulting a lease. A process killed while holding the writer lock leaves it behind. See [Writer lock](#writer-lock) for recovery.
 
-After setup, `sources-stopped`, `no-pages`, `plan-stopped` and `review-stopped` tell the session to report the state and cancel the run. The skill requires a new `research start` for another protected run. The run's files stay under `<vault>/.research-tasks/<run key>/`.
+After setup, on `sources-stopped`, `no-pages`, `plan-stopped` or `review-stopped` the skill tells the session to run `research report` first. With no verdict stored (`publication.status` `none`) it then cancels the run with `research cancel --unless-verdict` and reports the state. With a verdict stored it never cancels: when the report's `publication.status` is `unselected`, `pending` or `needs-repair` it runs `research recover`, and when it is `complete` or `nothing-selected` it closes out from the report. The skill requires a new `research start` for another protected run. The run's files stay under `<vault>/.research-tasks/<run key>/`.
 
 ## Validation limits
 <!-- evidence: 2026-11-17-capture-operation-lines-research-vault-issue 2026-11-17-skill-lines-research-vault-issue-77 2026-11-17-probe-capture-verify-capture-operation-gate -->
