@@ -610,7 +610,9 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const status = sourcesFinished && plan.status !== 'pending' && review.status !== 'pending' ? 'complete' : 'unfinished';
   const saved = completePlan(run, plan);
   const entries = saved?.entries ?? [];
-  return { runKey, ...stepAnswer(status, rows, plan, review), entries: {
+  // A version-1 verdict is one verdict for the whole run, and the report says so.
+  const verdictScope = record.schemaVersion === 1 ? { verdictScope: 'run' } : {};
+  return { runKey, ...verdictScope, ...stepAnswer(status, rows, plan, review), entries: {
     sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),

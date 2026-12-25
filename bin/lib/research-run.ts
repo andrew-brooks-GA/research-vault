@@ -19,7 +19,12 @@ const RUN_KEY = /^run-[a-z0-9]{12}$/;
 const TICKET_SHAPE = /(run-[a-z0-9]{12})\.(s|j|v|r([1-8]))\.[A-Za-z0-9_-]{43}/;
 const TICKET = new RegExp('^' + TICKET_SHAPE.source + '$');
 const HASH = /^[a-fA-F0-9]{64}$/;
-const SCHEMA_VERSION = 1;
+// Version 1 writes its entries before the review. Version 2 (spec 58 part one) reviews a candidate first.
+const WRITE_FIRST_VERSION = 1;
+const REVIEW_FIRST_VERSION = 2;
+export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION;
+const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION];
+const DEFAULT_VERSION: RunVersion = WRITE_FIRST_VERSION;
 const RUN_KEY_BYTES = 6;
 const TICKET_BYTES = 32;
 const QUESTION_LENGTH_MAX = 2000;
@@ -67,7 +72,7 @@ type WriteRunBytes = (fd: number, bytes: string) => void;
 type RunChoices = { question: string; slots: number; storeText: boolean; liveCheck: boolean };
 type TicketHash = { ticketSha256: string };
 type RunRecord = Omit<RunChoices, 'slots'> & {
-  schemaVersion: typeof SCHEMA_VERSION; vault: string; created: string; expires: string;
+  schemaVersion: RunVersion; vault: string; created: string; expires: string;
   slots: TicketHash[]; step: TicketHash; judge: TicketHash; reviewer: TicketHash;
 };
 export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
@@ -207,12 +212,13 @@ function readRunFile(vault: string, run: string): RunRecord {
   if (!isRecord(data) || !hasKeys(data, 'schemaVersion', 'vault', 'created', 'expires', 'question',
     'storeText', 'liveCheck', 'slots', 'step', 'judge', 'reviewer')) throw new Error('invalid research run');
   const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer } = data;
-  if (schemaVersion !== SCHEMA_VERSION || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
+  const version = SCHEMA_VERSIONS.find(known => known === schemaVersion);
+  if (version === undefined || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
       || Date.parse(expires) - Date.parse(created) !== RUN_MINUTES * MS_PER_MINUTE
       || !isQuestion(question) || typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean'
       || !Array.isArray(slots) || !isIntegerInRange(slots.length, 1, SLOTS_MAX)
       || !slots.every(isTicketHash) || !isTicketHash(step) || !isTicketHash(judge) || !isTicketHash(reviewer)) throw new Error('invalid research run');
-  return { schemaVersion, vault, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer };
+  return { schemaVersion: version, vault, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer };
 }
 
 export function readRun(vault: string, runKey: string): RunRecord {
@@ -221,7 +227,7 @@ export function readRun(vault: string, runKey: string): RunRecord {
 }
 
 export function createRun(vault: string, choices: RunChoices, now = new Date(), runKeyBytes = randomBytes(RUN_KEY_BYTES),
-  { writeRecord }: { writeRecord?: WriteRunBytes } = {}) {
+  { writeRecord, version = DEFAULT_VERSION }: { writeRecord?: WriteRunBytes; version?: RunVersion } = {}) {
   const { question, slots, storeText, liveCheck } = choices;
   if (!isQuestion(question)) throw new Error('--question must be 1 to 2000 characters without control characters');
   if (hasProhibitedFrontmatter(question)) throw new Error('--question contains a prohibited frontmatter form');
@@ -238,7 +244,7 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j'), reviewer: issue('v') };
   const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
   const record: RunRecord = {
-    schemaVersion: SCHEMA_VERSION, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
+    schemaVersion: version, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
     slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge), reviewer: hash(tickets.reviewer),
   };
   const tasks = dirname(run);
@@ -267,7 +273,7 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
     }
     throw error;
   }
-  return { runKey, tickets, expires };
+  return { runKey, tickets, expires, version };
 }
 
 export function cancelRun(vault: string, runKey: string): void {

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, the version-2 run record (spec 58 part one, step 2):** a run record may carry `schemaVersion` 2, which marks a run of the review-first flow; `research start` still writes version 1 and now prints `version` beside the run key. `research report` on a version-1 run gains `verdictScope: "run"`: its verdict is one verdict for the whole run. New `bin/lib/research-state.ts` reads a version-2 run's files of the new flow and gives `state-io`, without throwing, for one that is missing where a later file needs it, unreadable, not JSON, of the wrong kind or a link. Nothing writes those files yet.
 - **Protected research, preparation (spec 58 part one, step 1):** `bin/lib/capture-operation.ts` exports `prepareResearchEntries`, which renders a research plan's questions, notes and synthesis with the renderer the capture operation publishes with and returns each entry's id, path, bytes and SHA-256 and whether a file already holds exactly those bytes. It takes no lock, saves no receipt and writes nothing; it refuses a source, a `contentFile` and two entries with one id. Nothing calls it yet, and no command changes.
 
 ## [0.18.0] - 2026-12-24

@@ -107,7 +107,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
   assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, version: 1, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
@@ -328,7 +328,7 @@ test('hand_in refuses a ticket after research cancel and leaves the run unchange
 
 for (const [name, alter] of [
   ['an unknown field', record => { record.extra = true; }],
-  ['an unknown schema version', record => { record.schemaVersion = 2; }],
+  ['an unknown schema version', record => { record.schemaVersion = 3; }],
   ['a different vault path', (record, fx) => { record.vault = fx.cwd; }],
   ['a missing field', record => { delete record.question; }],
   ['a field of the wrong type', record => { record.liveCheck = 'no'; }],
