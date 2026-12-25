@@ -471,6 +471,8 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const checked = checkRunTicket(ticket, 'read_evidence', options);
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record, vault } = checked;
+  // The correction round's evidence has no meaning yet (spec 59 stage 3, steps 2 and 3).
+  if (checked.kind === 'j2' || checked.kind === 'v2') return { refusal: 'not-ready' };
   const reviewing = checked.kind === 'v';
   const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
   if (newView && !reviewing) return { refusal: 'bad-arguments' };

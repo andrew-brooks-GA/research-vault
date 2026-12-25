@@ -18,7 +18,7 @@ const RUN_RECORD = 'run.json';
 // The step ticket refusals include `wrong-tool`, `cancelled`, `expired` and `bad-arguments`.
 const RUN_CANCELLED = 'cancelled'; // research cancel writes an empty `cancelled` marker.
 const RUN_KEY = /^run-[a-z0-9]{12}$/;
-const TICKET_SHAPE = /(run-[a-z0-9]{12})\.(s|j|v|r([1-8]))\.[A-Za-z0-9_-]{43}/;
+const TICKET_SHAPE = /(run-[a-z0-9]{12})\.(s|j2?|v2?|r([1-8]))\.[A-Za-z0-9_-]{43}/;
 const TICKET = new RegExp('^' + TICKET_SHAPE.source + '$');
 const HASH = /^[a-fA-F0-9]{64}$/;
 // Version 1 writes its entries before the review. Version 2 (spec 58 part one) reviews a candidate first.
@@ -26,11 +26,16 @@ const WRITE_FIRST_VERSION = 1;
 // Version 3 (spec 59 stage 1) does the same, and its reviewer gives a reason with each finding.
 const REVIEW_FIRST_VERSION = 2;
 const REASONS_VERSION = 3;
-export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION | typeof REASONS_VERSION;
-const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION, REASONS_VERSION];
-const DEFAULT_VERSION: RunVersion = REASONS_VERSION;
+// Version 4 (spec 59 stage 3) also has a ticket for a second judge and one for a second reviewer.
+const CORRECTION_VERSION = 4;
+export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION | typeof REASONS_VERSION | typeof CORRECTION_VERSION;
+const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION, REASONS_VERSION, CORRECTION_VERSION];
+const DEFAULT_VERSION: RunVersion = CORRECTION_VERSION;
 export const isReviewFirst = (version: RunVersion): boolean => version >= REVIEW_FIRST_VERSION;
 export const givesReasons = (version: RunVersion): boolean => version >= REASONS_VERSION;
+export const hasCorrectionRound = (version: RunVersion): boolean => version >= CORRECTION_VERSION;
+const RECORD_KEYS = ['schemaVersion', 'vault', 'created', 'expires', 'question', 'storeText', 'liveCheck', 'slots', 'step', 'judge', 'reviewer'];
+const CORRECTION_KEYS = ['judge2', 'reviewer2'];
 const RUN_KEY_BYTES = 6;
 const TICKET_BYTES = 32;
 const QUESTION_LENGTH_MAX = 2000;
@@ -80,6 +85,7 @@ type TicketHash = { ticketSha256: string };
 type RunRecord = Omit<RunChoices, 'slots'> & {
   schemaVersion: RunVersion; vault: string; created: string; expires: string;
   slots: TicketHash[]; step: TicketHash; judge: TicketHash; reviewer: TicketHash;
+  judge2?: TicketHash; reviewer2?: TicketHash;
 };
 export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
 type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
@@ -215,16 +221,19 @@ export function createRunFile(run: string, name: string, data: unknown, write: W
 function readRunFile(vault: string, run: string): RunRecord {
   const { path } = runFile(run, RUN_RECORD);
   const data = parseJson(readFileSync(path, 'utf8'));
-  if (!isRecord(data) || !hasKeys(data, 'schemaVersion', 'vault', 'created', 'expires', 'question',
-    'storeText', 'liveCheck', 'slots', 'step', 'judge', 'reviewer')) throw new Error('invalid research run');
-  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer } = data;
+  if (!isRecord(data)) throw new Error('invalid research run');
+  const { schemaVersion, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer, judge2, reviewer2 } = data;
   const version = SCHEMA_VERSIONS.find(known => known === schemaVersion);
-  if (version === undefined || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
+  if (version === undefined || !hasKeys(data, ...RECORD_KEYS, ...(hasCorrectionRound(version) ? CORRECTION_KEYS : []))
+      || data.vault !== vault || !isIsoTime(created) || !isIsoTime(expires)
       || Date.parse(expires) - Date.parse(created) !== RUN_MINUTES * MS_PER_MINUTE
       || !isQuestion(question) || typeof storeText !== 'boolean' || typeof liveCheck !== 'boolean'
       || !Array.isArray(slots) || !isIntegerInRange(slots.length, 1, SLOTS_MAX)
       || !slots.every(isTicketHash) || !isTicketHash(step) || !isTicketHash(judge) || !isTicketHash(reviewer)) throw new Error('invalid research run');
-  return { schemaVersion: version, vault, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer };
+  const record = { schemaVersion: version, vault, created, expires, question, storeText, liveCheck, slots, step, judge, reviewer };
+  if (!hasCorrectionRound(version)) return record;
+  if (!isTicketHash(judge2) || !isTicketHash(reviewer2)) throw new Error('invalid research run');
+  return { ...record, judge2, reviewer2 };
 }
 
 export function readRun(vault: string, runKey: string): RunRecord {
@@ -248,10 +257,12 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   const expires = new Date(now.getTime() + RUN_MINUTES * MS_PER_MINUTE).toISOString();
   const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
   const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j'), reviewer: issue('v') };
+  const correction = hasCorrectionRound(version) ? { judge2: issue('j2'), reviewer2: issue('v2') } : undefined;
   const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
   const record: RunRecord = {
     schemaVersion: version, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
     slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge), reviewer: hash(tickets.reviewer),
+    ...(correction && { judge2: hash(correction.judge2), reviewer2: hash(correction.reviewer2) }),
   };
   const tasks = dirname(run);
   let madeTasks = false;
@@ -279,7 +290,7 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
     }
     throw error;
   }
-  return { runKey, tickets, expires, version };
+  return { runKey, tickets: { ...tickets, ...correction }, expires, version };
 }
 
 // The marker is made under the vault's writer lock (spec 58 part one, plan step 3), so that a cancel and a section
@@ -315,6 +326,7 @@ export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'r
   const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
   if (!runKey || !kind || (options.expectedRunKey !== undefined && options.expectedRunKey !== runKey)) return { reason: 'bad-ticket' };
   const slot = Number(digit);
+  const judgesOrReviews = kind !== 's' && digit === undefined; // j, j2, v and v2
   let run: string | undefined;
   let record: RunRecord;
   let vault: VaultRoot;
@@ -324,7 +336,7 @@ export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'r
     record = readRunFile(vault, run);
   } catch (error) {
     // Evidence and judge hand-ins treat incomplete run JSON as a missing record.
-    const hideIncompleteRun = run !== undefined && (tool === 'read_evidence' || (tool === 'hand_in' && (kind === 'j' || kind === 'v')));
+    const hideIncompleteRun = run !== undefined && (tool === 'read_evidence' || (tool === 'hand_in' && judgesOrReviews));
     if (error instanceof SyntaxError && !hideIncompleteRun) throw error;
     return { reason: 'bad-ticket' };
   }
@@ -332,10 +344,12 @@ export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'r
   if (kind === 's') issued = record.step;
   if (kind === 'j') issued = record.judge;
   if (kind === 'v') issued = record.reviewer;
+  if (kind === 'j2') issued = record.judge2;
+  if (kind === 'v2') issued = record.reviewer2;
   if (!issued || !timingSafeEqual(Buffer.from(sha256Hex(ticket), 'hex'), Buffer.from(issued.ticketSha256, 'hex'))) {
     return { reason: 'bad-ticket' };
   }
-  if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && kind !== 'j' && kind !== 'v')
+  if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && !judgesOrReviews)
       || (tool === 'hand_in' && kind === 's')) return { reason: 'wrong-tool' };
   // A cancel cannot stop a hand_in that passed its check before the marker was made.
   if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };

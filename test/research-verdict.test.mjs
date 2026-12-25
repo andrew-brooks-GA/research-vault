@@ -182,6 +182,22 @@ test('a verdict built only from what Desk returned is accepted and stored once, 
     resultSha256: sha256(JSON.stringify(stored.result)), result });
 });
 
+// Spec 59 stage 3, step 1: each hand-in is one that the first judge's or the first reviewer's ticket would have stored.
+test('a judge2 ticket hands in a proposal on a version-4 run that awaits one: not-ready, and no proposal is stored', async t => {
+  const fx = await withSources(t, { version: 4 });
+  const before = snapshot(fx.vault);
+  assert.deepEqual((await deskCall(fx, 'hand_in', { ticket: fx.tickets.judge2, result: proposal() })).result, refusal('not-ready'));
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+test('a reviewer2 ticket hands in a verdict on a version-4 run that awaits one: not-ready, and no verdict is stored', async t => {
+  const fx = await complete(t, { version: 4 });
+  const result = await reviewed(fx);
+  const before = snapshot(fx.vault);
+  assert.deepEqual((await deskCall(fx, 'hand_in', { ticket: fx.tickets.reviewer2, result })).result, refusal('not-ready'));
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
 test('an identical replay is accepted, also with its fields and decisions in another order, and a different verdict is already-used', async t => {
   const fx = await complete(t);
   const result = await reviewed(fx);

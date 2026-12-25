@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, tickets for a correction round (spec 59 stage 3, step 1):** `research start` now makes runs with `schemaVersion` 4 and prints `version: 4`, with two more tickets, `tickets.judge2` and `tickets.reviewer2` (kinds `j2` and `v2`), whose hashes the run record stores. Nothing uses them yet: Desk refuses `hand_in` and `read_evidence` with either as `not-ready`, and `run_step` as `wrong-tool`. Handed-in text that holds one is refused as it is for the other tickets. A version-4 run otherwise goes as a version-3 run does, and a run of version 1, 2 or 3 in flight keeps its record and its contract.
+
 ## [0.21.0] - 2026-12-25
 
 - **Protected research, a page's authority in the list view (spec 59 stage 2, step 1):** `read_evidence` with `view: 'list'` gives `authorityBasis` for each page that did not fail, to the judge and to the reviewer. It is the `authority_basis` of the page's source entry when the view is built, so a reused source and a `same-document` page give the entry's own value and not what the reader handed in. A value that is missing or not in the taxonomy is given as `unknown`. The value is not bound to the candidate. A proposal may hold 16 added quotes, where it could hold 8.

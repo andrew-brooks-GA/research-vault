@@ -40,9 +40,9 @@ function fixture(t, { missingVault = false } = {}) {
   return { cwd, vault, env: { RESEARCH_VAULT_PATH: vault }, now: NOW };
 }
 
-function runFixture(t, now = NOW) {
+function runFixture(t, now = NOW, options = {}) {
   const fx = { ...fixture(t), now };
-  const run = createRun(fx.vault, CHOICES, now);
+  const run = createRun(fx.vault, CHOICES, now, undefined, options);
   const folder = join(fx.vault, '.research-tasks', run.runKey);
   return { ...fx, ...run, folder, record: join(folder, 'run.json'), slot: join(folder, 'slot-1.json') };
 }
@@ -107,7 +107,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
   assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, version: 3, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer, judge2: tickets.judge2, reviewer2: tickets.reviewer2 }, expires, version: 4, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
@@ -115,12 +115,13 @@ test('research start prints one ticket object and writes the exact hash-only six
   assert.ok(Date.parse(created) <= Date.now() + CHILD_TIMEOUT_MS);
   assert.equal(expires, new Date(Date.parse(created) + HOURS_MS).toISOString());
   assert.deepEqual(JSON.parse(raw), {
-    schemaVersion: 3, vault: realVault, created: new Date(created).toISOString(), expires,
+    schemaVersion: 4, vault: realVault, created: new Date(created).toISOString(), expires,
     question: 'Why?', storeText: true, liveCheck: false,
     slots: tickets.readers.map(ticket => ({ ticketSha256: sha(ticket) })), step: { ticketSha256: sha(tickets.step) },
     judge: { ticketSha256: sha(tickets.judge) }, reviewer: { ticketSha256: sha(tickets.reviewer) },
+    judge2: { ticketSha256: sha(tickets.judge2) }, reviewer2: { ticketSha256: sha(tickets.reviewer2) },
   });
-  for (const ticket of [...tickets.readers, tickets.step, tickets.judge, tickets.reviewer]) assert.ok(!raw.includes(ticket));
+  for (const ticket of [...tickets.readers, tickets.step, tickets.judge, tickets.reviewer, tickets.judge2, tickets.reviewer2]) assert.ok(!raw.includes(ticket));
   assert.equal(existsSync(fx.vault), false);
   assert.deepEqual(readdirSync(realVault, { recursive: true }).sort(), [
     '.research-tasks', join('.research-tasks', runKey), join('.research-tasks', runKey, 'run.json'),
@@ -328,7 +329,7 @@ test('hand_in refuses a ticket after research cancel and leaves the run unchange
 
 for (const [name, alter] of [
   ['an unknown field', record => { record.extra = true; }],
-  ['an unknown schema version', record => { record.schemaVersion = 4; }],
+  ['an unknown schema version', record => { record.schemaVersion = 5; }],
   ['a different vault path', (record, fx) => { record.vault = fx.cwd; }],
   ['a missing field', record => { delete record.question; }],
   ['a field of the wrong type', record => { record.liveCheck = 'no'; }],
@@ -345,6 +346,66 @@ for (const [name, alter] of [
     writeFileSync(fx.record, JSON.stringify(record));
     assert.throws(() => readRun(fx.vault, fx.runKey), /invalid research run/);
     await rejectsHandIn(fx, 'bad-ticket');
+  });
+}
+
+// The correction round's tickets (spec 59 stage 3, step 1): judge2 of kind j2 and reviewer2 of kind v2, on a run of version 4.
+test('research start prints a judge2 and a reviewer2 ticket and stores their hashes in the run record', { timeout: CHILD_TIMEOUT_MS }, t => {
+  const fx = fixture(t);
+  const { status, stdout, stderr } = child(fx, CLI, ['research', 'start', ...START]);
+  assert.equal(status, 0, stderr);
+  const { runKey, tickets, version } = JSON.parse(stdout);
+  assert.equal(version, 4);
+  assert.match(tickets.judge2, new RegExp(`^${runKey}\\.j2\\.[A-Za-z0-9_-]{43}$`));
+  assert.match(tickets.reviewer2, new RegExp(`^${runKey}\\.v2\\.[A-Za-z0-9_-]{43}$`));
+  const { judge2, reviewer2 } = JSON.parse(readFileSync(join(fx.vault, '.research-tasks', runKey, 'run.json'), 'utf8'));
+  assert.deepEqual({ judge2, reviewer2 }, { judge2: { ticketSha256: sha(tickets.judge2) }, reviewer2: { ticketSha256: sha(tickets.reviewer2) } });
+});
+
+for (const [name, version, alter] of [
+  ['a version-3 record with a judge2 key', 3, record => { record.judge2 = record.judge; }],
+  ['a version-4 record without judge2', 4, record => { delete record.judge2; }],
+  ['a version-4 record without reviewer2', 4, record => { delete record.reviewer2; }],
+  ['a version-4 record whose judge2 is no ticket hash', 4, record => { record.judge2 = { ticketSha256: 'g'.repeat(64) }; }],
+]) {
+  test(`${name} is refused as an invalid run, and a hand-in on it stores nothing`, async t => {
+    const fx = runFixture(t, NOW, { version });
+    const record = JSON.parse(readFileSync(fx.record, 'utf8'));
+    assert.equal(readRun(fx.vault, fx.runKey).schemaVersion, version);
+    alter(record);
+    writeFileSync(fx.record, JSON.stringify(record));
+    assert.throws(() => readRun(fx.vault, fx.runKey), /invalid research run/);
+    await rejectsHandIn(fx, 'bad-ticket');
+  });
+}
+
+for (const role of ['judge2', 'reviewer2']) {
+  test(`run_step refuses a ${role} ticket with wrong-tool and changes no file`, async t => {
+    const fx = runFixture(t);
+    const before = snapshot(fx.vault);
+    assert.deepEqual(await call(fx, 'run_step', { ticket: fx.tickets[role] }), refused('wrong-tool'));
+    assert.deepEqual(snapshot(fx.vault), before);
+  });
+
+  test(`read_evidence answers not-ready to a ${role} ticket and changes no file`, async t => {
+    const fx = runFixture(t);
+    const before = snapshot(fx.vault);
+    assert.deepEqual(await call(fx, 'read_evidence', { ticket: fx.tickets[role], view: 'list' }), refused('not-ready'));
+    assert.deepEqual(snapshot(fx.vault), before);
+  });
+
+  test(`a reader's hand-in whose claim holds a ${role} ticket is refused and stores nothing`, async t => {
+    const fx = runFixture(t);
+    await rejectsHandIn(fx, 'bad-result bad-text', { pages: [page({ claims: [{ claim: 'Use ' + fx.tickets[role], quote: 'A quote' }] })] });
+  });
+}
+
+for (const [role, kind] of [['judge', 'j2'], ['reviewer', 'v2']]) {
+  test(`a ${kind} ticket made from a version-3 run's ${role} ticket is bad-ticket, and nothing is stored`, async t => {
+    const fx = runFixture(t, NOW, { version: 3 });
+    const { tickets } = fx;
+    assert.deepEqual(Object.keys(tickets), ['readers', 'step', 'judge', 'reviewer']);
+    await rejectsHandIn(fx, 'bad-ticket', EMPTY, tickets[role].replace(/\.[jv]\./, `.${kind}.`));
   });
 }
 

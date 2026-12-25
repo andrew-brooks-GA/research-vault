@@ -247,6 +247,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'test/research-review.test.mjs', 'the tests pin the fourth ticket and its stored hash', 'tickets.reviewer'],
   ['bin/lib/research-run.ts', 'bin/lib/desk.ts', 'the v role sends its hand-in to the verdict handler', "'v'"],
   ['bin/lib/research-run.ts', 'bin/lib/research-evidence.ts', 'the v role reads reviewer evidence', "'v'"],
+  ...["'j2'", "'v2'"].flatMap(literal => ['bin/lib/desk.ts', 'bin/lib/research-evidence.ts'].map<Coupling>(endpoint =>
+    ['bin/lib/research-run.ts', endpoint, 'the correction round roles are told apart by their ticket kind', literal])),
+  ...['judge2', 'reviewer2'].map<Coupling>(literal =>
+    ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the tests pin the correction tickets and their stored hashes', literal]),
   ['bin/lib/desk.ts', 'bin/lib/research-evidence.ts', 'the input schema and evidence parser share the reviewer views and arguments',
     /(?=[\s\S]*['"]draft['"])(?=[\s\S]*['"]vault['"])[\s\S]*['"]entry['"]/],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the schema guard pins the new evidence views',
