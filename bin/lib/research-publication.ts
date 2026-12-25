@@ -15,7 +15,14 @@ import { boundSource, checkDestinations, reviewCandidate } from './research-cand
 import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
 import type { EntryKind, LintRow } from './research-plan-stage.ts';
-import { createRunFile, isPlainObject, readRunJson, replaceRunJson, runFile } from './research-run.ts';
+import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
+import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
+import { createRunFile, isPlainObject, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
+import type { TicketOptions } from './research-run.ts';
+import { realVaultPath, resolveVault } from './resolve.ts';
+import { isoDay } from './time.ts';
+import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
+import type { LockWait } from './writer-lock.ts';
 import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
 import { DECISIONS } from './research-verdict.ts';
 import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
@@ -90,8 +97,10 @@ function storedVerdict(run: string, candidate: Candidate, hash: string): StoredV
   return { decisions, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
 }
 
+const REVIEW_FIRST_VERSION = 2;
+
 // Whether a selected entry is in the vault now with the bytes that were reviewed.
-function written(vault: string, row: SelectedRow): boolean {
+function isWritten(vault: string, row: SelectedRow): boolean {
   const folder = join(vault, TYPE_FOLDER[row.kind]);
   const path = join(vault, row.path);
   try {
@@ -105,7 +114,7 @@ const ledgerNote = (runKey: string, instructions: number) => `research run ${run
 // What a finished publication delivers now, from what is in the vault now. `complete` is a record of what happened
 // and is never taken back; an entry deleted or edited since lowers the outcome or leaves none.
 function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly SelectedRow[], verdict: StoredVerdict): Pick<PublicationAnswer, 'outcome' | 'degraded'> {
-  const present = rows.filter(row => written(ctx.vault, row));
+  const present = rows.filter(row => isWritten(ctx.vault, row));
   const synthesis = present.find(row => row.kind === 'synthesis');
   if (!synthesis) {
     if (present.some(row => row.kind === 'note')) return { outcome: 'notes' };
@@ -116,9 +125,12 @@ function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly Selec
   if (named.some(id => !present.some(row => row.id === id))) return { degraded: 'named-entry-changed' };
   if (candidate.contributing.some(id => !own.has(id) && boundSource(ctx.vault, candidate, id) === 'changed')) return { degraded: 'source-changed' };
   const path = join(ctx.vault, synthesis.path);
-  const root = ledgerRoot(path, ctx.vault);
-  if (!root || !hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { degraded: 'ledger-missing' };
-  return { outcome: 'answered' };
+  // A ledger that cannot be read gives no row.
+  try {
+    const root = ledgerRoot(path, ctx.vault);
+    if (root && hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { outcome: 'answered' };
+  } catch { /* no readable row */ }
+  return { degraded: 'ledger-missing' };
 }
 
 type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[] };
@@ -161,7 +173,7 @@ function read(ctx: CandidateRun): Reading {
   if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, ...selected };
   if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), ...selected };
   if (stored?.publication === 'complete' && rows.length > 0) {
-    return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, candidate, rows, verdict), decisions: counts } satisfies PublicationAnswer };
+    return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, candidate, rows, verdict), decisions: counts } satisfies PublicationAnswer, ...selected };
   }
   if (stored?.publication === 'nothing-selected' && rows.length === 0) {
     return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer };
@@ -219,7 +231,7 @@ function captureCode(codes: readonly string[]): PublicationCode {
 // The synthesis's `PASS` row in the claims ledger, written once for this run and this reviewer. Nothing is appended
 // when the row is there already, or when the file is not the reviewed bytes.
 function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict): PublicationCode | undefined {
-  if (!written(ctx.vault, row)) return 'input-changed';
+  if (!isWritten(ctx.vault, row)) return 'input-changed';
   const path = join(ctx.vault, row.path);
   const root = ledgerRoot(path, ctx.vault);
   if (!root) return 'ledger-io';
@@ -265,9 +277,79 @@ export async function publishSelection(ctx: StepContext, retry = false): Promise
   ctx.options.event?.('after-capture');
   const synthesis = record.rows.find(row => row.kind === 'synthesis');
   if (synthesis) {
-    const code = await ctx.locked(() => ledgerRow(ctx, synthesis, verdict));
+    // The row says the synthesis and what it names are in the vault as reviewed: every selected file is looked at
+    // first, since a capture that finished earlier is not asked again what is on disk.
+    const code = await ctx.locked(() => record.rows.some(row => !isWritten(ctx.vault, row)) ? 'input-changed' : ledgerRow(ctx, synthesis, verdict));
     if (code) return repair(code);
     ctx.options.event?.('after-ledger-row');
   }
   return store({ publication: 'complete', lint: lintCreated(ctx.vault, operation.created, ctx.created) });
+}
+
+const CLAIM_LOST = new Error('research recovery claim lost');
+type RecoveryOptions = TicketOptions & { lockWaitMs?: number; lockPollMs?: number; event?: (point: PublicationPoint | 'waiting-for-writer-lock') => void };
+// What `research recover` answers: codes, counts and the ids of the entries that are written. No text of an entry.
+export type RecoveryAnswer = Partial<PublicationAnswer> & { code?: 'no-run' | 'old-run' | 'nothing-to-recover' | 'lock-busy' | 'cancelled' | 'expired'; written?: string[] };
+
+// Finishes a version-2 run's publication with no ticket: after a verdict is stored, whatever stopped the Workflow.
+// It makes the record when none exists and the run is neither cancelled nor expired, publishes a record's rows, and
+// tries a stored repair again. It takes the run's claim, so it and a step do not work at once.
+export async function recoverPublication(runKey: string, options: RecoveryOptions = {}): Promise<RecoveryAnswer> {
+  let vault, run, record;
+  try {
+    vault = realVaultPath(resolveVault(options).path);
+    run = runFolder(vault, runKey);
+    record = readRun(vault, runKey);
+  } catch { return { code: 'no-run' }; }
+  if (record.schemaVersion !== REVIEW_FIRST_VERSION) return { code: 'old-run' };
+  const created = new Date(record.created);
+  const ctx: CandidateRun = { run, vault, runKey, record, now: isoDay(created) };
+  const clock = () => (options.now ?? new Date()).getTime();
+  const answer = (code?: RecoveryAnswer['code']): RecoveryAnswer => {
+    const state = read(ctx);
+    const written = state.record?.rows.filter(row => isWritten(vault, row)).map(row => row.id);
+    return { ...state.answer, ...(code ? { code } : {}), ...(written ? { written } : {}) };
+  };
+  const first = read(ctx);
+  const { status } = first.answer.publication;
+  if (first.answer.review.status !== 'decided') return answer('nothing-to-recover');
+  if (status === 'complete' || status === 'nothing-selected') return answer();
+  // A verdict with no record is not published once the run is cancelled or past its expiry.
+  const closed = (): 'cancelled' | 'expired' | undefined => runFile(run, 'cancelled').entry ? 'cancelled' : clock() > Date.parse(record.expires) ? 'expired' : undefined;
+  const stopped = first.select ? closed() : undefined;
+  if (stopped) return answer(stopped);
+  const wait: LockWait = { ...(options.now ? { now: options.now } : {}), ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }),
+    ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }), waiting: () => options.event?.('waiting-for-writer-lock') };
+  const section = <Value>(work: () => Value | Promise<Value>) => withWriterLock(vault, runKey + '-recover', wait, work);
+  let claim: { slot: ClaimSlot; lease: RecoveryLease } | undefined;
+  try {
+    claim = await section(() => {
+      const slot = nextClaim(run, clock(), Number.MAX_SAFE_INTEGER);
+      if (!slot) return undefined;
+      const lease = { issued: clock(), expires: clock() + CLAIM_LENGTH_MS };
+      return createLease(run, slot, lease) ? { slot, lease } : undefined;
+    });
+  } catch (error) {
+    if (error !== LOCK_BUSY) throw error;
+  }
+  if (!claim) return answer('lock-busy');
+  const { slot, lease } = claim;
+  const holds = () => holdsLease(run, slot, lease, clock());
+  const locked = <Value>(work: () => Value | Promise<Value>) => section(() => {
+    if (!holds()) throw CLAIM_LOST;
+    return work();
+  });
+  let busy = false;
+  try {
+    const publisher = { ...ctx, locked, open: () => closed() === undefined, created, options };
+    await advancePublication(publisher);
+    busy = await publishSelection(publisher, true) === 'lock-busy';
+  } catch (error) {
+    if (error !== LOCK_BUSY && error !== CLAIM_LOST) throw error;
+    busy = true;
+  } finally {
+    try { await section(() => { if (holds()) releaseLease(run, slot); }); }
+    catch (error) { if (error !== LOCK_BUSY) throw error; }
+  }
+  return answer(busy ? 'lock-busy' : undefined);
 }

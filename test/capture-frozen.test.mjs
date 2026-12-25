@@ -42,7 +42,8 @@ test('a frozen operation writes the entries when what it renders is what was rev
 
 for (const [what, change] of [
   ['another fingerprint for one entry', rows => { rows[1].fingerprint = 'sha256:' + 'a'.repeat(64); }],
-  ['another id and path for one entry', rows => { rows[1].id = '2026-11-13-other'; rows[1].path = 'questions/2026-11-13-other.md'; }],
+  ['another id for one entry, its path left', rows => { rows[1].id = '2026-11-13-other'; }],
+  ['another path for one entry, its id left', rows => { rows[1].path = 'questions/2026-11-13-other.md'; }],
   ['one entry fewer than the plan renders', rows => { rows.pop(); }],
 ]) {
   test(`a frozen operation whose rows have ${what} is INPUT_CHANGED and writes nothing, not even a receipt`, t => {
@@ -63,10 +64,17 @@ test('a frozen operation that is resumed checks its receipt against the reviewed
   let published = 0;
   captureOperation(fx.vault, fx.path, 'frozen_key', { now: NOW, frozen: rows, event: name => { if (name === 'published' && ++published === 1) throw new Error('stopped'); } });
   assert.equal(existsSync(join(fx.vault, rows[1].path)), false);
+  // The first run got as far as one entry and a receipt that is not complete: the next call resumes it.
+  assert.equal(tagged(readFileSync(join(fx.vault, rows[0].path))), rows[0].fingerprint);
+  const receipt = join(fx.vault, '.capture-operations', 'frozen_key.json');
+  assert.notEqual(JSON.parse(readFileSync(receipt, 'utf8')).phase, 'complete');
+  const kept = readFileSync(receipt);
   const other = structuredClone(rows);
   other[1].fingerprint = 'sha256:' + 'a'.repeat(64);
   assert.deepEqual(fx.run(other).errors.map(({ code }) => code), ['INPUT_CHANGED']);
   assert.equal(existsSync(join(fx.vault, rows[1].path)), false);
+  assert.deepEqual(readFileSync(receipt), kept);
+  assert.equal(tagged(readFileSync(join(fx.vault, rows[0].path))), rows[0].fingerprint);
   assert.deepEqual(fx.run(rows).errors, []);
   assert.equal(tagged(readFileSync(join(fx.vault, rows[1].path))), rows[1].fingerprint);
 });

@@ -30,7 +30,7 @@ const TABLES: Record<string, OptionNames> = {
   obsidian: ['out', ''],
   refresh: ['id', 'dry-run json'],
   related: ['depth direction format rel', ''],
-  research: ['question slots store-text live-check give-up', ''],
+  research: ['question slots store-text live-check give-up', 'unless-verdict'],
   search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
   teach: ['answered answers body-file by kind lesson needle out reason result title topic',
     'confirm dry-run fix hints labs network prose skip-ungated store'],

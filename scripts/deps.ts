@@ -156,7 +156,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/args.ts', 'bin/commands/research.ts', 'the research options table and command name all four start flags',
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ['bin/commands/research.ts', 'docs/REFERENCE.md', 'the help row and usage name the research forms and flags',
-    /research start --question <text> --slots <n> --store-text <yes\\?\|no> --live-check <yes\\?\|no>[\s\S]*research cancel <run key> \[--vault <path>\]/],
+    /research start --question <text> --slots <n> --store-text <yes\\?\|no> --live-check <yes\\?\|no>[\s\S]*research cancel <run key> \[--unless-verdict\] \[--vault <path>\][\s\S]*research recover <run key> \[--vault <path>\]/],
   ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the reference row names the research start flags',
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ...['skills/research-orchestrate/workflow', 'skills/research-orchestrate/SKILL.md', 'commands/research.md'].map<Coupling>(file =>
@@ -558,6 +558,12 @@ export const COUPLINGS: Coupling[] = [
   ...['answered', 'questions-only', 'named-entry-changed', 'ledger-missing', 'no-entry-left', 'artifact-io'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'test/research-publish.test.mjs', 'the publishing tests compare outcomes and codes', literal]),
   ['bin/lib/gate.ts', 'test/research-publish.test.mjs', 'the publishing tests read the claims ledger by name', '.research-vault-ledger.jsonl'],
+  ...['nothing-to-recover', 'old-run', 'no-run'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-recover.test.mjs', 'the recovery tests compare the codes of an answer', literal]),
+  ...['--unless-verdict', 'research recover <run key>'].map<Coupling>(literal =>
+    ['bin/commands/research.ts', 'test/research-recover.test.mjs', 'the recovery tests run the command and read its usage', literal]),
+  ['bin/lib/research-run.ts', 'test/research-recover.test.mjs', 'the recovery tests expect the answer of a conditional cancel', 'verdict-stored'],
+  ['bin/lib/research-claim.ts', 'test/research-recover.test.mjs', 'the recovery tests write a held lease by name', 'step-lease-'],
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],

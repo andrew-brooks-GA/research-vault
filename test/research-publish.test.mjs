@@ -3,7 +3,7 @@
 // the one of test/research-candidate.test.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -281,6 +281,24 @@ test('a write that fails after the first entry leaves that entry written and the
   assert.equal(readFileSync(join(fx.vault, PATHS.question), 'utf8'), reviewedText(fx, PATHS.question));
 });
 
+test('a named note deleted between the entries and the ledger row stops the publication: no PASS row is made', async t => {
+  const fx = await decided(t);
+  await stopAt(fx, 'after-capture');
+  unlinkSync(join(fx.vault, PATHS.other));
+  const answer = await step(fx);
+  assert.deepEqual(answer.publication, { status: 'needs-repair', code: 'input-changed' });
+  assert.deepEqual(ledger(fx), []);
+});
+
+test('a ledger that cannot be read leaves a finished run complete, with no outcome and ledger-missing', async t => {
+  const fx = await decided(t);
+  await step(fx);
+  renameSync(join(fx.vault, LEDGER), join(fx.root, 'moved-ledger.jsonl'));
+  symlinkSync(join(fx.root, 'moved-ledger.jsonl'), join(fx.vault, LEDGER));
+  const report = await researchReport(fx.runKey, fx.options);
+  assert.deepEqual([report.publication, report.outcome, report.degraded], [{ status: 'complete' }, undefined, 'ledger-missing']);
+});
+
 test('after a finished publication the outcome follows what is in the vault: a named note deleted, the ledger row gone, the synthesis deleted, everything deleted', async t => {
   const fx = await decided(t);
   await step(fx);
@@ -307,7 +325,10 @@ test('an entry that already exists with the reviewed bytes is left as it is and 
   const fx = await decided(t, verdict => flag(verdict, 2, 22));
   mkdirSync(join(fx.vault, 'notes'));
   writeFileSync(join(fx.vault, PATHS.note), reviewedText(fx, PATHS.note));
+  const before = statSync(join(fx.vault, PATHS.note), { bigint: true });
   const answer = await step(fx);
   assert.deepEqual([answer.publication.status, answer.outcome], ['complete', 'notes']);
+  const kept = statSync(join(fx.vault, PATHS.note), { bigint: true });
+  assert.deepEqual([kept.ino, kept.mtimeNs], [before.ino, before.mtimeNs], 'the file is the one that was there');
   assert.deepEqual(entryFiles(fx), [PATHS.note, PATHS.question].sort());
 });
