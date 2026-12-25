@@ -576,6 +576,15 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the second reviewer\'s call count by name', 'review-evidence-count-2.json'],
   ['bin/lib/research-verdict.ts', 'test/research-correction.test.mjs', 'the tests compare the refusal of a decision on a kept entry', 'kept-entry'],
   ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the number of verdicts a publication rests on', 'rounds'],
+  ...['judge2', 'reviewer2'].map<Coupling>(ticket =>
+    ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the script gives a correction round\'s agent the ticket that start prints under this name', ticket]),
+  ...['keep', 'replaces', 'no-proposal-left'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the correcting judge\'s instruction describes the form of a correction and its refusals', literal]),
+  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the correcting judge\'s instruction names what stands for a vault entry in the correction view', 'vault-entry'],
+  ['bin/lib/research-correction.ts', 'skills/research-orchestrate/protected-workflow', 'the correction round\'s instructions name the refusal after a publication record', 'closed'],
+  ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the second reviewer\'s instruction names the refusal of a decision on a kept entry', 'kept-entry'],
+  ...['rounds', 'earlier', 'skipped-late'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'skills/research-orchestrate/SKILL.md', 'the close-out reads the round\'s fields and values of the report', literal]),
   ...['firstVerdict', "'replaced'", "'dropped'", 'after-ledger-row'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'test/research-correction.test.mjs', 'the tests compare the record of a second round and what became of a first finding\'s entry, and stop at a named point', literal]),
   ['bin/lib/research-withheld.ts', 'test/research-correction.test.mjs', 'the tests compare the heading of the first round\'s flagged entries', 'first round: the entries its review flagged'],
