@@ -45,15 +45,15 @@ const snapshot = root => readdirSync(root, { recursive: true }).sort().map(name 
   return lstatSync(path).isFile() ? [name, readFileSync(path).toString('hex')] : [name];
 });
 
-// A version-3 run whose plan is a candidate that waits for its reviewer.
-async function candidate(t, judged = proposal()) {
+// A run, of version 3 unless told otherwise, whose plan is a candidate that waits for its reviewer.
+async function candidate(t, judged = proposal(), version = 3) {
   const root = realpathSync(tmpVault('rv-withheld-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = join(root, 'vault');
   mkdirSync(vault);
   put(vault, 'source', FIRST, { source_url: FIRST_URL, source_type: 'article', domain: ['security'], topics: ['http'] },
     `# Stored source\n\n${QUOTE}\n\n${'Additional details are available in the stored text. '.repeat(6)}\n`);
-  const issued = createRun(vault, { question: 'What does this source establish?', slots: 1, storeText: false, liveCheck: true }, NOW, undefined, { version: 3 });
+  const issued = createRun(vault, { question: 'What does this source establish?', slots: 1, storeText: false, liveCheck: true }, NOW, undefined, { version });
   const transport = { lookup: async () => { throw new Error('unexpected lookup'); }, request: () => { throw new Error('unexpected request'); } };
   const fx = { ...issued, vault, folder: join(vault, '.research-tasks', issued.runKey), options: { flag: vault, now: NOW, transport, monotonicNow: () => 0, lockWaitMs: 0 } };
   const pages = [{ url: FIRST_URL, title: 'First guide', claims: [{ claim: 'The reference supports this example.', quote: QUOTE }], domain: 'security', topics: 'http',
@@ -210,4 +210,34 @@ test('wrong arguments to research withheld print one fixed refusal', async t => 
     const child = spawnSync(process.execPath, [CLI, 'research', 'withheld', ...words, '--vault', fx.vault], { encoding: 'utf8', timeout: CHILD_LIMIT_MS, env: testEnv() });
     assert.deepEqual([child.status, child.stdout, child.stderr], [2, 'refused: bad-arguments\n', ''], words.join(' '));
   }
+});
+
+// Spec 60: a version-5 run whose synthesis is decided `supported-except`, with too little time left for a correction round.
+async function inPart(t, change) {
+  const judged = proposal();
+  judged.synthesis = { ...judged.synthesis, answer: [{ p: 'A paragraph that stays', refs: [] }, { p: 'A disputed zqpart paragraph', refs: ['c0'] }], evidence: [{ quote: 'c0' }] };
+  const fx = await candidate(t, judged, 5);
+  const draft = JSON.parse(readFileSync(join(fx.folder, 'candidate-1.json'), 'utf8')).entries[3].text.split('\n');
+  await decide(fx, result => { result.decisions[3].decision = 'supported-except'; change(result, start => draft.findIndex(line => line.startsWith(start)) + 1); });
+  await step(fx, { now: new Date(NOW.getTime() + 241 * 60_000) });
+  return fx;
+}
+
+test('for a synthesis written in part withheld prints each part taken out, with its lines of the draft and its findings, and neither the rest nor nothing withheld', async t => {
+  let quoted, disputed;
+  const fx = await inPart(t, (result, lineOf) => {
+    [quoted, disputed] = [lineOf(QUOTE), lineOf('A disputed')];
+    const finding = { kind: 'synthesis', index: 1, code: 'exceeds-evidence' };
+    result.findings.push({ ...finding, line: quoted, reason: 'count' }, { ...finding, line: disputed, reason: 'wider-scope', note: 'The word zqnote is disputed.' });
+  });
+  assert.equal(show(fx).text, ['== synthesis 1: supported-except, with these parts taken out ==',
+    `${disputed} | A disputed zqpart paragraph (sources: ${FIRST})`, '   > finding: exceeds-evidence, reason wider-scope', '   > note: The word zqnote is disputed.', '',
+    `${quoted - 1} | \`\`\`text`, `${quoted} | ${QUOTE}`, '   > finding: exceeds-evidence, reason count', `${quoted + 1} | \`\`\``, `${quoted + 2} | Source: ${FIRST}`, '', ''].join('\n'));
+});
+
+test('for a synthesis written in part withheld prints the ids of the entries it no longer names', async t => {
+  const fx = await inPart(t, result => flag(result));
+  const { text } = show(fx);
+  assert.deepEqual(headings(text), ['== note 2: flagged ==', '== synthesis 1: supported-except, with these parts taken out ==']);
+  assert.ok(text.endsWith('taken out ==\nentries it no longer names: 2026-01-02-further-detail\n\n'), text);
 });

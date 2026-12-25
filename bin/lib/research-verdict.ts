@@ -28,10 +28,12 @@ import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 
 // The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, that of a run whose
-// findings give reasons, and that of the correction round's reviewer.
+// findings give reasons, and that of the correction round's reviewer; then those of a version-5 run's two reviewers.
 const DECISIONS_INSTRUCTIONS = 1;
 const REASONS_INSTRUCTIONS = 3;
 const SECOND_INSTRUCTIONS = 4;
+const IN_PART_INSTRUCTIONS = 5;
+const SECOND_IN_PART_INSTRUCTIONS = 6;
 export const DECISIONS: readonly ['supported', 'flagged', 'not-reviewed', 'supported-except'] = ['supported', 'flagged', 'not-reviewed', 'supported-except'];
 export const REASONS: readonly string[] = ['no-support', 'dropped-qualification', 'wider-scope', 'single-account', 'wrong-speaker', 'wrong-version',
   'count', 'cause', 'ranking', 'says-otherwise', 'absence', 'unreadable', 'other'];
@@ -246,7 +248,9 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   if (!reviewer) return 'reviewer-missing';
   // Renamed into place: a failed write leaves no verdict.
   const reasons = givesReasons(record.schemaVersion);
-  const instructions = round === CORRECTION_ROUND ? SECOND_INSTRUCTIONS : reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS;
+  const inPart = supportsInPart(record.schemaVersion);
+  const instructions = round === CORRECTION_ROUND ? (inPart ? SECOND_IN_PART_INSTRUCTIONS : SECOND_INSTRUCTIONS)
+    : inPart ? IN_PART_INSTRUCTIONS : reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS;
   try {
     replaceRunJson(run, verdictFile(round), { candidate: hash, reviewer, instructions, resultSha256, result: verdict,
       ...(reasons ? { entries: named } : {}) });

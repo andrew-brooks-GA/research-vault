@@ -2,9 +2,12 @@
 // Spec 59 D2: `research withheld`. A person at a terminal reads the entries of a run that its review did not select,
 // each with the reviewer's decision, its text with whole-file line numbers, and the findings on a flagged line with
 // the reviewer's note. After a correction round these are the second candidate's, and then come the entries the first
-// review flagged with what became of each. What is withheld follows from the selection, never from which files exist today. It takes no
+// review flagged with what became of each, a synthesis it supported except for something among them. Of a synthesis
+// selected in part it prints what was taken out, and not the rest. What is withheld follows from the selection, never from which files exist today. It takes no
 // lock, needs no ticket and writes nothing, and it works after a cancel and after the expiry.
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { reviewCandidate } from './research-candidate.ts';
+import type { ReviewedCandidate } from './research-candidate.ts';
 import { becameOf, isRecordOf, recordRound, roundSelection } from './research-publication.ts';
 import type { RoundSelection } from './research-publication.ts';
 import { CORRECTION_ROUND } from './research-proposal.ts';
@@ -56,15 +59,27 @@ function findingLines(run: string, round: Round, { pages, verdict: { entries: na
   return under;
 }
 
+type Under = ReadonlyMap<string, readonly string[]>;
+// The lines of an entry that `shown` takes, by their numbers in its file, each with the findings on it.
+function numberedLines({ kind, index, text }: Entry, under: Under, shown: (line: number) => boolean = () => true): string[] {
+  const entryLines = fileLines(text);
+  const width = String(entryLines.length).length;
+  return entryLines.flatMap((line, at) => shown(at + 1) ? [`${String(at + 1).padStart(width)} | ${line}`,
+    ...(under.get(`${kind} ${index} ${at + 1}`) ?? []).map(said => `${' '.repeat(width)} > ${said}`)] : []);
+}
+
 // Entries of one round, each under a heading that says what `about` says of it, with that round's findings.
-function entryText(entries: readonly Entry[], under: ReadonlyMap<string, readonly string[]>, about: (entry: Entry) => string): string[] {
-  return entries.flatMap(entry => {
-    const { kind, index, text } = entry;
-    const entryLines = fileLines(text);
-    const width = String(entryLines.length).length;
-    return [`== ${kind} ${index}: ${about(entry)} ==`, ...entryLines.flatMap((line, at) => [`${String(at + 1).padStart(width)} | ${line}`,
-      ...(under.get(`${kind} ${index} ${at + 1}`) ?? []).map(said => `${' '.repeat(width)} > ${said}`)]), ''];
-  });
+const entryText = (entries: readonly Entry[], under: Under, about: (entry: Entry) => string): string[] =>
+  entries.flatMap(entry => [`== ${entry.kind} ${entry.index}: ${about(entry)} ==`, ...numberedLines(entry, under), '']);
+
+// What a synthesis selected in part lost: the reviewed draft's lines of each unit that was taken out, in the draft's
+// order, and the ids of the entries it no longer names. Nothing for any other synthesis.
+function removedText({ candidate, synthesis }: RoundSelection, lineUnits: ReviewedCandidate['units'], under: Under): string[] {
+  if (synthesis.state !== 'partial') return [];
+  const left = candidate.entries.filter(entry => synthesis.left.some(({ kind, index }) => kind === entry.kind && index === entry.index));
+  return candidate.entries.filter(entry => entry.kind === 'synthesis').flatMap(entry => [`== synthesis ${entry.index}: supported-except, with these parts taken out ==`,
+    ...[...synthesis.units].sort((one, other) => one - other).flatMap(unit => [...numberedLines(entry, under, line => lineUnits.get(line) === unit), '']),
+    ...(left.length ? [`entries it no longer names: ${left.map(({ id }) => id).join(', ')}`, ''] : [])]);
 }
 
 export function withheldText(runKey: string, { isTTY, ...options }: TicketOptions & { isTTY: boolean }): { refusal: Refusal } | { text: string } {
@@ -83,20 +98,23 @@ export function withheldText(runKey: string, { isTTY, ...options }: TicketOption
     const shown = round === CORRECTION_ROUND ? roundSelection(ctx, round) : first;
     // A record names the selection. One that names anything else was edited.
     if (typeof shown === 'string' || (saved !== undefined && !isRecordOf(saved, runKey, shown, first))) return { refusal: 'state-io' };
+    const review = reviewCandidate(ctx, round);
+    if (typeof review === 'string') return { refusal: 'state-io' };
     const decisionIn = ({ verdict }: RoundSelection, { kind, index }: Entry) => verdict.decisions.find(row => row.kind === kind && row.index === index)?.decision;
     const selected = new Set(shown.rows.map(row => row.id));
     const withheld = shown.candidate.entries.filter(entry => !selected.has(entry.id));
     const lines = saved === undefined ? ['unpublished: this run has a verdict and no publication record', ''] : [];
-    if (!withheld.length) lines.push('nothing withheld', ...(shown === first ? [] : ['']));
-    lines.push(...entryText(withheld, findingLines(run, round, shown), entry => {
+    if (!withheld.length && shown.synthesis.state !== 'partial') lines.push('nothing withheld', ...(shown === first ? [] : ['']));
+    const under = findingLines(run, round, shown);
+    lines.push(...entryText(withheld, under, entry => {
       const decision = decisionIn(shown, entry);
       return decision === 'supported' ? 'supported, held back for what it names' : `${decision}`;
-    }));
+    }), ...removedText(shown, review.units, under));
     if (shown !== first) {
       lines.push('first round: the entries its review flagged, and what became of each', '');
-      lines.push(...entryText(first.candidate.entries.filter(entry => decisionIn(first, entry) === 'flagged'), findingLines(run, 1, first), entry => {
+      lines.push(...entryText(first.candidate.entries.filter(entry => ['flagged', 'supported-except'].includes(`${decisionIn(first, entry)}`)), findingLines(run, 1, first), entry => {
         const fate = becameOf(shown.candidate, entry);
-        return `flagged, ${fate.became === 'replaced' ? `replaced by ${fate.by.kind} ${fate.by.index}` : fate.became}`;
+        return `${decisionIn(first, entry)}, ${fate.became === 'replaced' ? `replaced by ${fate.by.kind} ${fate.by.index}` : fate.became}`;
       }));
     }
     return { text: lines.map(line => printable(line) + '\n').join('') };

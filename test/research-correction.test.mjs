@@ -1114,3 +1114,18 @@ test('recovery of a round abandoned with a correction handed in publishes the fi
   assert.equal(bytesOf(fx, SYNTHESIS), without(fx, `${DISPUTED} (sources: ${FIRST})\n\n`, ONE));
   roundOne(fx);
 });
+
+// Spec 60, build step 5: what a person and the record are told of it.
+test('withheld after two rounds lists a first synthesis decided supported-except with its findings and what became of it', async t => {
+  const fx = await correctedInPart(t);
+  await step(fx);
+  const { text } = withheldText(fx.runKey, { flag: fx.vault, isTTY: true });
+  assert.deepEqual(text.split('\n').filter(line => /^(== |first round|nothing)/.test(line)), ['nothing withheld',
+    'first round: the entries its review flagged, and what became of each', '== synthesis 1: supported-except, replaced by synthesis 1 ==']);
+  assert.match(text, /\| A disputed paragraph[^\n]*\n +> finding: exceeds-evidence, reason wider-scope\n/);
+});
+
+test('the verdicts of a version-5 run are stored with the numbers of its two reviewers\' instructions', async t => {
+  const fx = await correctedInPart(t);
+  assert.deepEqual(['verdict.json', 'verdict-2.json'].map(name => saved(fx, name).instructions), [5, 6]);
+});
