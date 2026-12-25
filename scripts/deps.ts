@@ -545,6 +545,12 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-evidence.ts', 'bin/lib/research-verdict.ts', 'the hand-in reads the coverage records the views write, by the start of their name', 'coverage-'],
   ['bin/lib/research-evidence.ts', 'test/research-verdict.test.mjs', 'the verdict tests damage and add coverage records by name', 'coverage-'],
   ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],
+  ['bin/lib/research-state.ts', 'bin/lib/research-run.ts', 'the conditional cancel looks for the stored verdict by name', 'verdict.json'],
+  ...['publication.json', 'publication-result.json', 'verdict.json'].map<Coupling>(literal =>
+    ['bin/lib/research-state.ts', 'test/research-publication.test.mjs', 'the publication tests read and replace the run\'s files by name', literal]),
+  ...['nothing-selected', 'unselected', 'destination-changed'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-publication.test.mjs', 'the publication tests compare the states and codes of an answer', literal]),
+  ['bin/lib/research-step.ts', 'test/research-publication.test.mjs', 'the publication tests stop the step after the record', 'after-record'],
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],

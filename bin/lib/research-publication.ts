@@ -1,0 +1,154 @@
+// The Codex host payload includes bin/lib/research-publication.ts.
+// Spec 58 part one, plan step 7: what follows a verdict on a version-2 run. The selection is computed from the
+// candidate and the verdict: a supported note or question is selected, and a synthesis when it is supported and
+// every note and question it names is selected. It is saved as publication.json before anything is written, under
+// the writer lock and after a check there that the run is neither cancelled nor expired. An empty selection ends
+// the run `nothing-selected`. Publishing a selection that has rows comes with the capture's step.
+import { readFileSync } from 'node:fs';
+import { sha256Hex } from './hash.ts';
+import { boundSource, checkDestinations, reviewCandidate } from './research-candidate.ts';
+import type { Candidate, CandidateRun } from './research-candidate.ts';
+import { isDraftKind } from './research-plan-stage.ts';
+import type { EntryKind } from './research-plan-stage.ts';
+import { isPlainObject, readRunJson, replaceRunJson, runFile } from './research-run.ts';
+import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
+import { DECISIONS } from './research-verdict.ts';
+import { isIntegerInRange, parseJson } from './unknowns.ts';
+
+type Decision = { kind: EntryKind; index: number; decision: typeof DECISIONS[number] };
+// A selected entry. Three coordinates are kept apart: `position` among all the candidate's entries (zero-based),
+// `kind` and `index` as the reviewer names it (one-based within the kind), and `captureIndex` among the selected
+// rows (zero-based), which is its place in the capture's receipt.
+export type SelectedRow = { position: number; kind: EntryKind; index: number; captureIndex: number; id: string; path: string; sha256: string };
+export type Counts = { supported: number; flagged: number; notReviewed: number; withheld: number };
+export const REVIEW_STATES: readonly ['none', 'pending', 'decided', 'needs-repair'] = ['none', 'pending', 'decided', 'needs-repair'];
+export const PUBLICATION_STATES: readonly ['none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'] =
+  ['none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'];
+export const PUBLICATION_CODES: readonly ['state-io', 'input-changed', 'destination-changed'] = ['state-io', 'input-changed', 'destination-changed'];
+type PublicationCode = typeof PUBLICATION_CODES[number];
+export type PublicationAnswer = {
+  review: { status: typeof REVIEW_STATES[number]; findings: [] };
+  publication: { status: typeof PUBLICATION_STATES[number]; code?: PublicationCode };
+  outcome?: 'nothing-selected';
+  // How the reviewer decided the entries: supported, flagged, not reviewed, and supported but withheld for what they name.
+  decisions?: Counts;
+};
+
+const key = (row: { kind: EntryKind; index: number }) => `${row.kind} ${row.index}`;
+
+export function selection(candidate: Candidate, decisions: readonly Decision[]): { rows: SelectedRow[]; counts: Counts } {
+  const decided = new Map(decisions.map(row => [key(row), row.decision]));
+  const supported = candidate.entries.filter(entry => decided.get(key(entry)) === 'supported');
+  const kept = new Set(supported.filter(entry => entry.kind !== 'synthesis').map(entry => entry.id));
+  // A source in the contributing list needs no decision: only the run's own notes and questions are looked for.
+  const own = new Set(candidate.entries.map(entry => entry.id));
+  const whole = candidate.contributing.every(id => !own.has(id) || kept.has(id));
+  const rows: SelectedRow[] = [];
+  for (const [position, entry] of candidate.entries.entries()) {
+    if (decided.get(key(entry)) !== 'supported' || (entry.kind === 'synthesis' && !whole)) continue;
+    rows.push({ position, kind: entry.kind, index: entry.index, captureIndex: rows.length, id: entry.id, path: entry.path, sha256: entry.sha256 });
+  }
+  const count = (decision: Decision['decision']) => decisions.filter(row => row.decision === decision).length;
+  return { rows, counts: { supported: supported.length, flagged: count('flagged'), notReviewed: count('not-reviewed'), withheld: supported.length - rows.length } };
+}
+
+// The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
+// for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
+function storedVerdict(run: string, candidate: Candidate, hash: string): { decisions: Decision[]; sha256: string } | 'invalid' | undefined {
+  let bytes;
+  try {
+    const { path, entry } = runFile(run, VERDICT_FILE);
+    if (!entry) return undefined;
+    bytes = readFileSync(path);
+  } catch { return 'invalid'; }
+  let saved;
+  try { saved = parseJson(bytes.toString('utf8')); } catch { return 'invalid'; }
+  if (!isPlainObject(saved) || saved.candidate !== hash || !isPlainObject(saved.result) || !Array.isArray(saved.result.decisions)
+      || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result))) return 'invalid';
+  const decisions: Decision[] = [];
+  for (const row of Array.from<unknown>(saved.result.decisions)) {
+    const decision = isPlainObject(row) ? DECISIONS.find(value => value === row.decision) : undefined;
+    if (!isPlainObject(row) || !isDraftKind(row.kind) || !isIntegerInRange(row.index, 1, Number.MAX_SAFE_INTEGER) || !decision) return 'invalid';
+    decisions.push({ kind: row.kind, index: row.index, decision });
+  }
+  const entries = new Set(candidate.entries.map(key));
+  if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
+  return { decisions, sha256: sha256Hex(bytes) };
+}
+
+type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[] };
+const sameRows = (left: unknown, right: readonly SelectedRow[]): boolean => JSON.stringify(left) === JSON.stringify(right);
+
+// Where a version-2 run is after its plan: read from the run's files, with no lock and no write. `record` is given
+// when a valid publication record exists; `select` when a valid verdict waits for one.
+function read(ctx: CandidateRun) {
+  const none: PublicationAnswer = { review: { status: 'none', findings: [] }, publication: { status: 'none' } };
+  const review = reviewCandidate(ctx);
+  if (typeof review === 'string') return { answer: none };
+  const { candidate, hash } = review;
+  const verdict = storedVerdict(ctx.run, candidate, hash);
+  if (verdict === undefined) return { answer: { ...none, review: { status: 'pending', findings: [] } } satisfies PublicationAnswer };
+  if (verdict === 'invalid') return { answer: { ...none, review: { status: 'needs-repair', findings: [] } } satisfies PublicationAnswer };
+  const decided: PublicationAnswer['review'] = { status: 'decided', findings: [] };
+  const { rows, counts } = selection(candidate, verdict.decisions);
+  const repair = (code: PublicationCode): PublicationAnswer => ({ review: decided, publication: { status: 'needs-repair', code }, decisions: counts });
+  let saved, result;
+  try {
+    saved = readRunJson(ctx.run, PUBLICATION_FILE);
+    result = readRunJson(ctx.run, PUBLICATION_RESULT_FILE);
+  } catch { return { answer: repair('state-io') }; }
+  const stored = isPlainObject(result) ? result : undefined;
+  const code = PUBLICATION_CODES.find(known => known === stored?.code);
+  if (saved === undefined) {
+    // A result with no record is the repair a step stored when it refused before making one.
+    if (result === undefined) return { answer: { review: decided, publication: { status: 'unselected' }, decisions: counts } satisfies PublicationAnswer, select: { candidate, hash, verdict, rows } };
+    return { answer: repair(stored?.publication === 'needs-repair' && code ? code : 'state-io') };
+  }
+  // The record must be the selection computed again, for this candidate and this verdict.
+  if (!isPlainObject(saved) || saved.operationId !== publicationOperationId(ctx.runKey) || saved.candidate !== hash
+      || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io') };
+  const record: PublicationRecord = { operationId: saved.operationId, candidate: hash, verdict: verdict.sha256, rows };
+  if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, record, candidate };
+  if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), record, candidate };
+  if (stored?.publication === 'nothing-selected' && rows.length === 0) {
+    return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer };
+  }
+  return { answer: repair('state-io') };
+}
+
+export const publicationState = (ctx: CandidateRun): PublicationAnswer => read(ctx).answer;
+
+// Whether a ticketed step has something to do after the plan: a verdict with no record, or an empty record with no
+// result. A candidate that waits for its reviewer is not work, and neither is a stored repair.
+export function publicationWork(ctx: CandidateRun): boolean {
+  const state = read(ctx);
+  return state.select !== undefined || (state.record !== undefined && state.record.rows.length === 0 && state.answer.publication.status === 'pending');
+}
+
+type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean;
+  options: { event?: (point: 'in-record-lock' | 'after-record') => void } };
+
+// One step of publication, under the writer lock and the claim. The record is made only after a check under the
+// lock that the run is neither cancelled nor expired: a marker made first means no record.
+export async function advancePublication(ctx: StepContext): Promise<void> {
+  const made = await ctx.locked(() => {
+    if (!ctx.open()) return false;
+    ctx.options.event?.('in-record-lock');
+    const { select } = read(ctx);
+    if (!select) return false;
+    const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: select.hash, verdict: select.verdict.sha256, rows: select.rows };
+    replaceRunJson(ctx.run, PUBLICATION_FILE, record);
+    return true;
+  });
+  if (made) ctx.options.event?.('after-record');
+  await ctx.locked(() => {
+    const state = read(ctx);
+    if (!state.record || state.record.rows.length || state.answer.publication.status !== 'pending' || !state.candidate) return;
+    // An empty selection writes nothing, and still checks what a publication checks before it finishes.
+    const { candidate } = state;
+    const changed = candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed');
+    const taken = checkDestinations(ctx.vault, candidate, new Set()) !== undefined;
+    replaceRunJson(ctx.run, PUBLICATION_RESULT_FILE, changed ? { publication: 'needs-repair', code: 'input-changed', lint: [] }
+      : taken ? { publication: 'needs-repair', code: 'destination-changed', lint: [] } : { publication: 'nothing-selected', lint: [] });
+  });
+}

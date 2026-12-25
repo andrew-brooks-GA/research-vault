@@ -281,17 +281,21 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
 // The marker is made under the vault's writer lock (spec 58 part one, plan step 3), so that a cancel and a section
 // that checks for the marker under the same lock happen one after the other. A lock held past the wait throws
 // the writer lock's LOCK_BUSY and makes no marker. The lock's owner record names <run key>-cancel.
-export async function cancelRun(vault: string, runKey: string, wait: LockWait = {}): Promise<void> {
+// With `unlessVerdict` (spec 58 D4) no marker is made when a verdict is stored, and the answer says so: a cancel made
+// on a report that showed no verdict must not strand one that was accepted meanwhile.
+export async function cancelRun(vault: string, runKey: string, wait: LockWait = {}, { unlessVerdict = false } = {}): Promise<'verdict-stored' | undefined> {
   const realVault = realpathSync.native(vault);
   const run = runFolder(realVault, runKey);
   readRunFile(realVault, run);
-  await withWriterLock(realVault, runKey + '-cancel', wait, () => {
+  return withWriterLock(realVault, runKey + '-cancel', wait, () => {
+    if (unlessVerdict && runFile(run, 'verdict.json').entry) return 'verdict-stored';
     const { path, entry } = runFile(run, RUN_CANCELLED);
-    if (entry) return;
+    if (entry) return undefined;
     let fd: number;
     try { fd = openSync(path, 'wx', PRIVATE_MODE); }
-    catch (error) { if (errorCode(error) === 'EEXIST') return; throw error; }
+    catch (error) { if (errorCode(error) === 'EEXIST') return undefined; throw error; }
     closeSync(fd);
+    return undefined;
   });
 }
 
