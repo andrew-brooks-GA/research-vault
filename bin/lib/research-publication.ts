@@ -8,23 +8,25 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
-import { TYPE_FOLDER } from './fsutil.ts';
+import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
 import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
 import { sha256Hex } from './hash.ts';
-import { boundSource, checkDestinations, reviewCandidate } from './research-candidate.ts';
+import { isEntryId } from './ids.ts';
+import { boundSource, checkDestinations, handleBytes, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
 import type { EntryKind, LintRow } from './research-plan-stage.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
-import { createRunFile, isPlainObject, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
+import { createRunFile, givesReasons, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
-import { DECISIONS } from './research-verdict.ts';
+import { againstShape, DECISIONS } from './research-verdict.ts';
+import type { Against, NamedEntry } from './research-verdict.ts';
 import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
 
 type Decision = { kind: EntryKind; index: number; decision: typeof DECISIONS[number] };
@@ -73,8 +75,9 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 
 // The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
 // for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
-type Finding = { kind: EntryKind; index: number; line: number; code: string };
-type StoredVerdict = { decisions: Decision[]; findings: Finding[]; sha256: string; reviewer: string; instructions: number };
+// The reviewer's note is not read here: no answer of this file carries it.
+type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
+type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
 function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
@@ -95,13 +98,17 @@ function storedVerdict(run: string, candidate: Candidate, hash: string): StoredV
   }
   const entries = new Set(candidate.entries.map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
-  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap((row): Finding[] =>
-    isPlainObject(row) && isDraftKind(row.kind) && typeof row.index === 'number' && typeof row.line === 'number' && typeof row.code === 'string'
-      ? [{ kind: row.kind, index: row.index, line: row.line, code: row.code }] : []);
-  return { decisions, findings, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
+  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap((row): Finding[] => {
+    if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string') return [];
+    const against = againstShape(row.against);
+    return [{ kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' ? { reason: row.reason } : {}),
+      ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) }];
+  });
+  const named = (Array.isArray(saved.entries) ? Array.from<unknown>(saved.entries) : []).flatMap((row): NamedEntry[] =>
+    isPlainObject(row) && typeof row.handle === 'string' && typeof row.folder === 'string' && typeof row.name === 'string' && typeof row.sha256 === 'string'
+      ? [{ handle: row.handle, folder: row.folder, name: row.name, sha256: row.sha256 }] : []);
+  return { decisions, findings, entries: named, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
 }
-
-const REVIEW_FIRST_VERSION = 2;
 
 // Whether a selected entry is in the vault now with the bytes that were reviewed.
 function isWritten(vault: string, row: SelectedRow): boolean {
@@ -145,7 +152,7 @@ const sameRows = (left: unknown, right: readonly SelectedRow[]): boolean => JSON
 type Review = Exclude<ReturnType<typeof reviewCandidate>, string>;
 type Reading = { answer: PublicationAnswer;
   select?: { candidate: Candidate; hash: string; verdict: StoredVerdict; rows: SelectedRow[] };
-  record?: PublicationRecord; candidate?: Candidate; verdict?: StoredVerdict; specs?: Review['specs'] };
+  record?: PublicationRecord; candidate?: Candidate; verdict?: StoredVerdict; specs?: Review['specs']; pages?: Review['rows'] };
 function read(ctx: CandidateRun): Reading {
   const none: PublicationAnswer = { review: { status: 'none', findings: [] }, publication: { status: 'none' } };
   const review = reviewCandidate(ctx);
@@ -173,7 +180,7 @@ function read(ctx: CandidateRun): Reading {
   if (!isPlainObject(saved) || saved.operationId !== publicationOperationId(ctx.runKey) || saved.candidate !== hash
       || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io') };
   const record: PublicationRecord = { operationId: saved.operationId, candidate: hash, verdict: verdict.sha256, rows };
-  const selected = { record, candidate, verdict, specs: review.specs };
+  const selected = { record, candidate, verdict, specs: review.specs, pages: review.rows };
   if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, ...selected };
   if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), ...selected };
   if (stored?.publication === 'complete' && rows.length > 0) {
@@ -191,7 +198,7 @@ function read(ctx: CandidateRun): Reading {
 export function publicationState(ctx: CandidateRun) {
   const state = read(ctx);
   const work = state.select !== undefined || (state.record !== undefined && state.answer.publication.status === 'pending');
-  return { answer: state.answer, work, entries: entriesOf(state) };
+  return { answer: state.answer, work, entries: entriesOf(ctx, state) };
 }
 
 export type PublicationPoint = 'in-record-lock' | 'after-record' | 'after-capture' | 'after-ledger-row' | 'after-result';
@@ -307,7 +314,7 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
     run = runFolder(vault, runKey);
     record = readRun(vault, runKey);
   } catch { return { code: 'no-run' }; }
-  if (record.schemaVersion !== REVIEW_FIRST_VERSION) return { code: 'old-run' };
+  if (!isReviewFirst(record.schemaVersion)) return { code: 'old-run' };
   const created = new Date(record.created);
   const ctx: CandidateRun = { run, vault, runKey, record, now: isoDay(created) };
   const clock = () => (options.now ?? new Date()).getTime();
@@ -369,15 +376,40 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
   return answer(busy ? 'lock-busy' : undefined);
 }
 
+// What a finding was set against, for the report: numbers and one id, of a source or an entry that is in the vault.
+function publicAgainst(vault: string, against: Against, pages: Review['rows'], entries: readonly NamedEntry[]) {
+  if ('entry' in against) {
+    const named = entries.find(entry => entry.handle === against.entry);
+    const id = named?.name.replace(/\.md$/, '');
+    const known = named !== undefined && isEntryId(id) && ENTRY_FOLDERS.includes(named.folder);
+    const bytes = named && handleBytes(vault, named);
+    return { entry: known ? id : 'unavailable', line: against.line, ...(bytes && sha256Hex(bytes) === named.sha256 ? {} : { changed: true }) };
+  }
+  const row = pages[against.page];
+  const source = row && row.status !== 'failed' ? row.sourceId : 'unavailable';
+  return 'line' in against ? { source, line: against.line } : { source, claim: against.claim };
+}
+
+// A finding as the report gives it. Every field is named here, and the reviewer's note is not one of them: a stored
+// finding is never copied whole. A finding is on a flagged entry, and a flagged entry is never written.
+function publicFinding(vault: string, finding: Finding, pages: Review['rows'], entries: readonly NamedEntry[]) {
+  const { kind, index, line, code, reason, group, against } = finding;
+  return { kind, index, line, code, written: false, ...(reason === undefined ? {} : { reason }), ...(group === undefined ? {} : { group }),
+    ...(against ? { against: publicAgainst(vault, against, pages, entries) } : {}) };
+}
+
 // What the report shows of a run that has a publication record: the selected rows, the entries that were withheld
-// (by kind and index, never by id or text) and the reviewer's findings. A finding is on a flagged entry, and a
-// flagged entry is never written.
-function entriesOf(state: Reading) {
-  if (!state.record || !state.candidate || !state.verdict) return undefined;
+// (by kind and index, never by id or text) and the reviewer's findings. For a version-3 run, also the number of
+// statements they are about: each group is one, and so is each finding with no group.
+function entriesOf(ctx: CandidateRun, state: Reading) {
+  if (!state.record || !state.candidate || !state.verdict || !state.pages) return undefined;
+  const { pages, verdict: { findings, entries } } = state;
   const selected = new Set(state.record.rows.map(row => row.id));
   return {
     rows: state.record.rows,
     withheld: state.candidate.entries.filter(entry => !selected.has(entry.id)).map(({ kind, index }) => ({ kind, index })),
-    findings: state.verdict.findings.map(finding => ({ ...finding, written: false })),
+    findings: findings.map(finding => publicFinding(ctx.vault, finding, pages, entries)),
+    ...(givesReasons(ctx.record.schemaVersion)
+      ? { statements: new Set(findings.flatMap(({ group }) => group ?? [])).size + findings.filter(({ group }) => group === undefined).length } : {}),
   };
 }

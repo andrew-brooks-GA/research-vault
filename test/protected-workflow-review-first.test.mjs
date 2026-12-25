@@ -113,3 +113,20 @@ test('a version-2 run stops calling the clerk at its step limit while the public
   assert.equal(result.code, 'review-stopped');
   assert.equal(events.filter(tag => tag === 'Review').length, 12);
 });
+
+test('a version-3 run gives the reviewer the fields of a finding, every reason, and what against, group and note are; a version-2 run is told none of it', async () => {
+  const published = { ...after({ status: 'complete' }), outcome: 'notes' };
+  const { result, calls } = await run({ Review: [published] }, { version: 3 });
+  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+  const [instruction, old] = [reviewerPrompt({ calls }), reviewerPrompt(await run({ Review: [published] }, { version: 2 }))];
+  const added = ['{kind, index, line, code, reason}', '{page, line}', '{page, claim}', '{entry, line}', 'the same group', 'from 1 to 50', 'at most 300 code points',
+    'one finding for each place', 'in your own words', 'Copy no text of a page into it',
+    ...['no-support', 'dropped-qualification', 'wider-scope', 'single-account', 'wrong-speaker', 'wrong-version', 'count', 'cause', 'ranking', 'says-otherwise',
+      'absence', 'unreadable', 'other'].map(reason => `\n- ${reason}: `)];
+  for (const words of added) {
+    assert.ok(instruction.includes(words), words);
+    assert.equal(old.includes(words), false, words);
+  }
+  assert.ok(old.includes('each exactly {kind, index, line, code}, each on an entry you flagged'));
+  for (const words of ['{candidate, decisions, findings}', 'refused: lock-busy', 'not-reviewed:']) assert.ok(instruction.includes(words), words);
+});

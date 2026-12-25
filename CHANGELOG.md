@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, a finding says why (spec 59 stage 1, step 1):** `research start` now makes runs with `schemaVersion` 3 and prints `version: 3`. In such a run each of the reviewer's findings carries a `reason` from a fixed list of thirteen, and may carry `against` (the page and line, page and claim, or vault entry and line it was set against), `group` (one number for one statement found in several places) and `note` (one line in the reviewer's own words). `against` is required for `contradicted-listed` and `contradicted-vault`, and what it names must exist; new refusals are `bad-verdict` with `bad-against`, `missing-against`, `bad-group` and `bad-note`. `research report` gives each finding's `reason`, `group` and `against` (a source or entry id and a number, with `changed: true` for a vault entry that changed since the review) and `statements`, the number of statements the findings are about. The note stays in the run's `verdict.json`: no step answer, Workflow result, report or `research recover` answer carries it. A version-2 run in flight keeps its contract, and its report is as it was.
+
 ## [0.19.1] - 2026-12-25
 
 - **Fix, `teach lint` and a learning record of a short lesson:** a record written with `teach record add --lesson <id>` for a lesson in `short/` made `teach lint` report `DANGLING_REF` (`lesson -> missing id`) and exit 1: the check looked for the page in `lessons/` and `parked/` only. It now finds a page in `short/` too.

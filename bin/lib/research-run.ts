@@ -23,10 +23,14 @@ const TICKET = new RegExp('^' + TICKET_SHAPE.source + '$');
 const HASH = /^[a-fA-F0-9]{64}$/;
 // Version 1 writes its entries before the review. Version 2 (spec 58 part one) reviews a candidate first.
 const WRITE_FIRST_VERSION = 1;
+// Version 3 (spec 59 stage 1) does the same, and its reviewer gives a reason with each finding.
 const REVIEW_FIRST_VERSION = 2;
-export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION;
-const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION];
-const DEFAULT_VERSION: RunVersion = REVIEW_FIRST_VERSION;
+const REASONS_VERSION = 3;
+export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION | typeof REASONS_VERSION;
+const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION, REASONS_VERSION];
+const DEFAULT_VERSION: RunVersion = REASONS_VERSION;
+export const isReviewFirst = (version: RunVersion): boolean => version >= REVIEW_FIRST_VERSION;
+export const givesReasons = (version: RunVersion): boolean => version >= REASONS_VERSION;
 const RUN_KEY_BYTES = 6;
 const TICKET_BYTES = 32;
 const QUESTION_LENGTH_MAX = 2000;

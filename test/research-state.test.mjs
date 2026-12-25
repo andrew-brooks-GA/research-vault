@@ -70,19 +70,19 @@ test('createRun writes a version-2 record when asked, and readRun reads it', t =
   assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 2);
 });
 
-test('createRun writes a version-2 record when no version is asked for, and a version-1 record when it is', t => {
+test('createRun writes a version-3 record when no version is asked for, and a version-1 record when it is', t => {
   const fx = fixture(t);
-  assert.equal(fx.created.version, 2);
-  assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 2);
+  assert.equal(fx.created.version, 3);
+  assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 3);
   const old = fixture(t, { version: 1 });
   assert.equal(old.created.version, 1);
   assert.equal(readRun(old.vault, RUN_KEY).schemaVersion, 1);
 });
 
-test('readRun refuses a record of version 3', t => {
+test('readRun refuses a record of version 4', t => {
   const fx = fixture(t, { version: 2 });
   const path = join(fx.run, 'run.json');
-  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), schemaVersion: 3 }));
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), schemaVersion: 4 }));
   assert.throws(() => readRun(fx.vault, RUN_KEY), /invalid research run/);
 });
 

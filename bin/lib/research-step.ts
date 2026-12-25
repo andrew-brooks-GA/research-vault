@@ -21,7 +21,7 @@ import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearc
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
 import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
-import { checkRunTicket, createRunFile, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
+import { checkRunTicket, createRunFile, isReviewFirst, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
 import type { RunJsonReader, TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
@@ -129,7 +129,6 @@ const CLAIM_LOST = new Error('research step claim lost');
 const DEFER_FETCH = new Error('deferred fetch');
 // A version-2 run met an entry that is not a plain source where a page's source should be (plan step 4).
 const NOT_RUN_SOURCE = new Error('not a source of the run');
-const REVIEW_FIRST_VERSION = 2;
 const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
 type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
   | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-page-quotes-file' | 'after-review-row'
@@ -246,7 +245,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
   }
 
   const entryPath = (sourceId: string) => join(vault, TYPE_FOLDER.source, `${sourceId}.md`);
-  const reviewFirst = record.schemaVersion === REVIEW_FIRST_VERSION;
+  const reviewFirst = isReviewFirst(record.schemaVersion);
   // A version-2 run reads a source, at each use, as a regular file of the real sources folder whose type is
   // `source` and that is no excerpt (plan review nine, finding 162). Version 1 reads it as before.
   const entry = (sourceId: string) => {
@@ -467,7 +466,7 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
 // bound to that file's hashes.
 function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>) {
   const { run, vault, runKey, record } = checked;
-  if (record.schemaVersion !== REVIEW_FIRST_VERSION) {
+  if (!isReviewFirst(record.schemaVersion)) {
     const read: RunJsonReader = readRunJson;
     return { read, planOf: (done: boolean) => planState(run, done),
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined, after: undefined };
@@ -689,7 +688,8 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
   const saved = flow.changed ? undefined : completePlan(run, plan);
   // A version-2 run lists and shows the selected entries that are in the vault with their reviewed bytes. A withheld
-  // entry is named by kind and index only, and a finding by kind, index, line and code.
+  // entry is named by kind and index only, and a finding by the fields `publicFinding` names. A version-3 report
+  // also counts the statements the findings are about.
   // They come from the same reading of the run's files as the state above.
   const publication = state?.entries;
   const selected: PlanEntry[] = (publication?.rows ?? []).map(({ kind, id, sha256 }) => ({ kind, id, sha256, created: true }));
@@ -708,5 +708,6 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
     reused: [...new Set(entries.filter(row => !row.created).map(row => row.id))],
   }, ...(saved ? { view: reportView(vault, saved) } : {}),
   ...(publication ? { withheld: publication.withheld, findings: publication.findings,
+    ...(publication.statements === undefined ? {} : { statements: publication.statements }),
     view: reportView(vault, { entries: shown, contributing: shown.map(entry => entry.id) }) } : {}) };
 }

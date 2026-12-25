@@ -5,13 +5,13 @@
 // Every run file is read once through a bound reader and answered from those bytes. While no candidate exists a
 // fault is stored as the plan result; once one exists a fault is only answered, so that a run whose files are put
 // right can still get its one legal result, `complete` with the candidate's hash.
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { prepareResearchEntries } from './capture-operation.ts';
 import type { ResearchFault } from './capture-operation.ts';
-import { assertInsideWorkspaceFolder } from './containment.ts';
+import { assertInsideVault, assertInsideWorkspaceFolder } from './containment.ts';
 import { parseFrontmatter } from './frontmatter.ts';
-import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
+import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
 import { entryIdOrNull, makeId } from './ids.ts';
 import { sourceIdentity } from './quotes.ts';
@@ -22,11 +22,11 @@ import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-s
 import { addedSource, buildResearchPlan, planBody, planQuotes } from './research-plan.ts';
 import { planResultFile, proposalFile, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
-import { createRunFile, hasProhibitedFrontmatter, isPlainObject, runFile, slotFileName } from './research-run.ts';
-import type { RunJsonReader } from './research-run.ts';
+import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, slotFileName } from './research-run.ts';
+import type { RunJsonReader, RunVersion } from './research-run.ts';
 import { candidateFile, candidatePlanFile, inputsFile, readRunState } from './research-state.ts';
 import type { RunState } from './research-state.ts';
-import { isIntegerInRange, parseJson } from './unknowns.ts';
+import { isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 export const ADDED_LINES_MAX = 50; // first 50 matching line numbers of an added quote
 const FIRST_SLOT = 1;
@@ -48,7 +48,7 @@ export type CandidateFault = 'state-io' | 'input-changed';
 type StoredResult = { status: 'refused' | 'needs-repair'; items: Item[] };
 export type CandidateRun = {
   run: string; vault: PlanContext['vault']; runKey: string; now: string;
-  record: { question: string; slots: readonly unknown[] };
+  record: { schemaVersion: RunVersion; question: string; slots: readonly unknown[] };
 };
 type StageContext = PlanContext & CandidateRun;
 
@@ -515,6 +515,32 @@ export function boundRunFile(run: string, candidate: Candidate, name: string): {
   if (!Object.hasOwn(candidate.binding.files, name)) return 'changed';
   try { return { value: boundReader(run, candidate.binding.files).read(run, name) }; }
   catch { return 'changed'; }
+}
+
+// The entries of the vault that the `vault` view gave this reviewer: handle e<n> is the nth of them.
+export const HANDLE_FILE = 'review-handles.json';
+export const HANDLE = /^e([1-9][0-9]*)$/;
+export type HandleEntry = { folder: string; name: string };
+export function readHandles(run: string): HandleEntry[] {
+  const saved = readRunJson(run, HANDLE_FILE);
+  if (saved === undefined) return [];
+  if (!Array.isArray(saved)) throw new Error('invalid research entry handles');
+  return Array.from(saved, (item: unknown) => {
+    if (!isRecord(item) || typeof item.folder !== 'string' || !ENTRY_FOLDERS.includes(item.folder)
+        || typeof item.name !== 'string' || !item.name.endsWith('.md') || /[\\/]/.test(item.name)) {
+      throw new Error('invalid research entry handle');
+    }
+    return { folder: item.folder, name: item.name };
+  });
+}
+
+// The bytes a handle's file holds now, or `undefined` when it is gone or cannot be read in the vault.
+export function handleBytes(vault: string, { folder, name }: HandleEntry): Buffer | undefined {
+  const path = join(vault, folder, name);
+  try {
+    assertInsideVault(vault, path);
+    return statSync(path).isFile() ? readFileSync(path) : undefined;
+  } catch { return undefined; }
 }
 
 // `destination-changed` when an entry other than the candidate's bytes is at a candidate id that no receipt

@@ -102,7 +102,7 @@ const repairPlan = code => planOf('needs-repair', [{ kind: 'plan', index: 0, cod
 
 // A version-2 run whose one reader handed in two pages: the first with a claim on a source that holds text, the
 // second with no claim on a source that holds none. The sources are finished; no proposal is handed in yet.
-async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extra } = {}) {
+async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extra, version = 2 } = {}) {
   const root = realpathSync(tmpVault('rv-candidate-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = join(root, 'vault');
@@ -113,7 +113,7 @@ async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extr
   // The added quote is already recorded on its source, so the plan stage changes no file of the vault.
   if (recorded) await checkQuotes(vault, FIRST, [{ n: 1, quote: ADDED }], { byId: 'research-orchestrate', runKey: RUN_KEY, now: DAY });
   const issued = createRun(vault, { question: 'What do these sources establish?', slots: 1, storeText: false, liveCheck: true }, NOW,
-    Buffer.from('abcdef012345', 'hex'), { version: 2 });
+    Buffer.from('abcdef012345', 'hex'), { version });
   const transport = { lookup: async () => { throw new Error('unexpected lookup'); }, request: () => { throw new Error('unexpected request'); } };
   const fx = { ...issued, root, vault, folder: join(vault, '.research-tasks', issued.runKey),
     options: { flag: vault, now: NOW, transport, monotonicNow: () => 0, lockWaitMs: 0 } };
@@ -139,7 +139,7 @@ async function stoppedAt(t, point, options) {
 }
 async function complete(t, options) {
   const fx = await withSources(t, options);
-  await handIn(fx);
+  await handIn(fx, options?.judged);
   assert.deepEqual((await step(fx)).plan, planOf('complete'));
   return fx;
 }
@@ -302,5 +302,111 @@ test('a cancel that arrives while the hand-in waits for the writer lock refuses 
   } });
   assert.equal(waited > 0, true, 'the hand-in waited for the lock');
   assert.deepEqual(answer, refusal('cancelled'));
+  assert.equal(existsSync(file(fx, 'verdict.json')), false);
+});
+
+// A version-3 run (spec 59 stage 1). Its reader handed in three pages: the first with a claim whose quote is found and
+// one whose quote is not, the second with no stored text, and the third at an address the step refuses.
+const REASONED = { version: 3,
+  pages: [page(FIRST_URL, 'First guide', [{ claim: 'The reference supports this example.', quote: QUOTE },
+    { claim: 'The reference covers a second example.', quote: 'This whole sentence stands nowhere in the stored page.' }]),
+  page(SECOND_URL, 'Another guide'), page('https://127.0.0.1/guide.html', 'A refused address')],
+  judged: { ...proposal(), claims: [{ n: 0, verdict: 'verified' }, { n: 1, verdict: 'dropped', reason: 'not-found' }] } };
+// Flags the second note with one finding: a version-3 finding with these fields in place of, or beside, the usual ones.
+const because = (result, fields) => {
+  result.decisions[2].decision = 'flagged';
+  result.findings.push({ kind: 'note', index: 2, line: 22, code: 'unsupported', reason: 'no-support', ...fields });
+};
+
+for (const [what, fields, reason] of [
+  ['a reason outside the list', { reason: 'too-long' }, 'invalid-value'],
+  ['group 0', { group: 0 }, 'bad-group'],
+  ['group 51', { group: 51 }, 'bad-group'],
+  ['a note of two lines', { note: 'The word every is disputed.\nSo is the word all.' }, 'bad-note'],
+  ['a note of 301 code points', { note: 'a'.repeat(301) }, 'bad-note'],
+  ['a note that holds a link', { note: 'See https://example.org for the words.' }, 'bad-note'],
+  ['code contradicted-listed and no against', { code: 'contradicted-listed' }, 'missing-against'],
+  ['code contradicted-listed set against a vault entry', { code: 'contradicted-listed', against: { entry: 'e1', line: 1 } }, 'missing-against'],
+  ['code contradicted-vault set against a page', { code: 'contradicted-vault', against: { page: 0, line: 3 } }, 'missing-against'],
+  ['an against of no known form', { against: { page: 0, line: 3, claim: 0 } }, 'bad-against'],
+  ['an against on a page that failed', { against: { page: 2, line: 1 } }, 'bad-against'],
+  ['an against on a page the run does not have', { against: { page: 3, line: 1 } }, 'bad-against'],
+  ['an against on a line of a page with no stored text', { against: { page: 1, line: 1 } }, 'bad-against'],
+  ['an against on a claim whose quote was not found', { against: { page: 0, claim: 1 } }, 'bad-against'],
+  ['an against on a claim of another page', { against: { page: 1, claim: 0 } }, 'bad-against'],
+  ['code contradicted-vault and a handle that no call of this reviewer was given', { code: 'contradicted-vault', against: { entry: 'e1', line: 1 } }, 'bad-against'],
+]) {
+  test(`a version-3 finding with ${what} is refused with ${reason}, and no verdict is stored`, async t => {
+    const fx = await complete(t, REASONED);
+    // An entry the vault holds and no `vault` call has returned.
+    put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+    const result = await reviewed(fx, verdict => because(verdict, fields));
+    const before = snapshot(fx.folder);
+    assert.deepEqual(await handInVerdict(fx, result), refusal(`bad-verdict ${reason}`));
+    assert.equal(existsSync(file(fx, 'verdict.json')), false);
+    assert.deepEqual(snapshot(fx.folder), before);
+  });
+}
+
+test('a version-3 finding without a reason is refused with missing-field, and no verdict is stored', async t => {
+  const fx = await complete(t, REASONED);
+  const result = await reviewed(fx, verdict => { because(verdict, {}); delete verdict.findings[0].reason; });
+  assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict missing-field'));
+  assert.equal(existsSync(file(fx, 'verdict.json')), false);
+});
+
+test('a version-3 finding set against a line past the stored text is refused, and one set against its last line is accepted', async t => {
+  const fx = await complete(t, REASONED);
+  // The last line is the one the reviewer's own text view counts.
+  const { total } = await view(fx, { view: 'text', page: 0 });
+  const result = await reviewed(fx, verdict => because(verdict, { against: { page: 0, line: total + 1 } }));
+  assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict bad-against'));
+  assert.equal(existsSync(file(fx, 'verdict.json')), false);
+  result.findings[0].against.line = total;
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+});
+
+test('a version-3 finding set against a line past the end of a vault entry is refused, and no verdict is stored', async t => {
+  const fx = await complete(t, REASONED);
+  put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+  const { hits: [{ handle }] } = await view(fx, { view: 'vault', words: ['unrelatedMarker'] });
+  const { total } = await view(fx, { view: 'entry', handle });
+  const result = await reviewed(fx, verdict => because(verdict, { code: 'contradicted-vault', against: { entry: handle, line: total + 1 } }));
+  assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict bad-against'));
+  assert.equal(existsSync(file(fx, 'verdict.json')), false);
+});
+
+test('a version-3 verdict stores each form of against as handed in, the note, instructions 2 and the hash of the vault entry named', async t => {
+  const fx = await complete(t, REASONED);
+  put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+  const { hits: [{ handle, n }] } = await view(fx, { view: 'vault', words: ['unrelatedMarker'] });
+  const result = await reviewed(fx, verdict => {
+    because(verdict, { code: 'contradicted-listed', reason: 'says-otherwise', against: { page: 0, line: 3 }, group: 50, note: 'The word every is disputed.' });
+    because(verdict, { code: 'contradicted-listed', reason: 'wider-scope', against: { page: 0, claim: 0 } });
+    because(verdict, { code: 'contradicted-vault', against: { entry: handle, line: n } });
+  });
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  const stored = saved(fx, 'verdict.json');
+  assert.deepEqual([stored.result, stored.instructions], [result, 2]);
+  assert.deepEqual(stored.entries, [{ handle, folder: 'snippets', name: '2025-11-01-elsewhere.md',
+    sha256: sha256(readFileSync(join(fx.vault, 'snippets', '2025-11-01-elsewhere.md'))) }]);
+});
+
+test('an identical version-3 hand-in is accepted twice and stored once, also when the vault entry it names changed in between', async t => {
+  const fx = await complete(t, REASONED);
+  put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+  const { hits: [{ handle, n }] } = await view(fx, { view: 'vault', words: ['unrelatedMarker'] });
+  const result = await reviewed(fx, verdict => because(verdict, { code: 'contradicted-vault', against: { entry: handle, line: n }, note: 'The word every is disputed.' }));
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  const before = snapshot(fx.folder);
+  writeFileSync(join(fx.vault, 'snippets', '2025-11-01-elsewhere.md'), 'Replaced.\n');
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  assert.deepEqual(snapshot(fx.folder), before);
+});
+
+test('on a version-2 run a finding with a reason is refused with unknown-field, and no verdict is stored', async t => {
+  const fx = await complete(t);
+  const result = await reviewed(fx, verdict => because(verdict, {}));
+  assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict unknown-field'));
   assert.equal(existsSync(file(fx, 'verdict.json')), false);
 });

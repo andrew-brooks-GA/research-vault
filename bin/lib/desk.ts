@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import type { EvidenceOptions } from './research-evidence.ts';
-import { checkHandInTicket, checkResult, isPlainObject, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
+import { checkHandInTicket, checkResult, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
@@ -40,8 +40,6 @@ function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
   return typeof name === 'string' && Object.hasOwn(TOOL_SCHEMAS, name);
 }
 
-const REVIEW_FIRST_VERSION = 2;
-
 function refused(reason: string): ToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
@@ -74,8 +72,8 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return handInAnswer(handInProposal(ticket, args.result));
   }
   if (ticket.kind === 'v') {
-    // A version-2 run's verdict decides each entry of a candidate (spec 58 part one); version 1's is for the whole run.
-    if (ticket.record.schemaVersion === REVIEW_FIRST_VERSION) {
+    // The verdict of a run of version 2 or more decides each entry of a candidate (spec 58 part one); version 1's is for the whole run.
+    if (isReviewFirst(ticket.record.schemaVersion)) {
       const { handInCandidateVerdict } = await import('./research-verdict.ts');
       return handInAnswer(await handInCandidateVerdict(args.ticket, ticket, args.result, options));
     }

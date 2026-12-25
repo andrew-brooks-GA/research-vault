@@ -2,17 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { assertInsideVault, assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
-import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
+import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
-import { boundRunFile, boundSource, reviewCandidate } from './research-candidate.ts';
+import { boundRunFile, boundSource, HANDLE, HANDLE_FILE, readHandles, reviewCandidate } from './research-candidate.ts';
 import { isoDay } from './time.ts';
 import { parseJson } from './unknowns.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { checkedEntry, draftEntries, fileLines } from './research-review.ts';
-import { checkRunTicket, readRunJson, replaceRunJson } from './research-run.ts';
+import { checkRunTicket, isReviewFirst, readRunJson, replaceRunJson } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { QUOTE_LINES_MAX, quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
 import type { ResearchPage } from './research-pages.ts';
@@ -20,8 +20,6 @@ import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
 const REVIEW_COUNT_FILE = 'review-evidence-count.json';
-const HANDLE_FILE = 'review-handles.json';
-const HANDLE = /^e([1-9][0-9]*)$/;
 const VAULT_HITS_MAX = 30;
 const TITLE_MAX = 300;
 const CALL_LIMIT = 300; // 300 evidence calls
@@ -280,20 +278,6 @@ function fileView(text: string, from: number, limit: number, header: Item): stri
     (items, next) => ({ ...header, from, lines: items, total: lines.length, next }));
 }
 
-type HandleEntry = { folder: string; name: string };
-function readHandles(run: string): HandleEntry[] {
-  const saved = readRunJson(run, HANDLE_FILE);
-  if (saved === undefined) return [];
-  if (!Array.isArray(saved)) throw new Error('invalid research entry handles');
-  return Array.from(saved, (item: unknown) => {
-    if (!isRecord(item) || typeof item.folder !== 'string' || !ENTRY_FOLDERS.includes(item.folder)
-        || typeof item.name !== 'string' || !item.name.endsWith('.md') || /[\\/]/.test(item.name)) {
-      throw new Error('invalid research entry handle');
-    }
-    return { folder: item.folder, name: item.name };
-  });
-}
-
 function otherEntry(vault: string, path: string) {
   try {
     assertInsideVault(vault, path);
@@ -470,8 +454,6 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   return { text: answer.text };
 }
 
-const REVIEW_FIRST_VERSION = 2;
-
 export function readEvidence(ticket: string, args: Record<string, unknown>, options: EvidenceOptions = {}) {
   const input = readArguments(args);
   if (!input) return { refusal: 'bad-arguments' };
@@ -481,7 +463,7 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const reviewing = checked.kind === 'v';
   const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
   if (newView && !reviewing) return { refusal: 'bad-arguments' };
-  if (reviewing && record.schemaVersion === REVIEW_FIRST_VERSION) return reviewFirstEvidence(checked, input, options);
+  if (reviewing && isReviewFirst(record.schemaVersion)) return reviewFirstEvidence(checked, input, options);
   const entries = reviewing ? completePlan(run)?.entries : [];
   if (!entries) return { refusal: 'not-ready' };
   const counter = reviewing ? REVIEW_COUNT_FILE : EVIDENCE_COUNT_FILE;

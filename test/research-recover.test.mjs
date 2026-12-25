@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -108,7 +108,7 @@ const repairPlan = code => planOf('needs-repair', [{ kind: 'plan', index: 0, cod
 
 // A version-2 run whose one reader handed in two pages: the first with a claim on a source that holds text, the
 // second with no claim on a source that holds none. The sources are finished; no proposal is handed in yet.
-async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extra } = {}) {
+async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extra, version = 2 } = {}) {
   const root = realpathSync(tmpVault('rv-candidate-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = join(root, 'vault');
@@ -119,7 +119,7 @@ async function fixture(t, { recorded = true, firstBody = FIRST_BODY, pages, extr
   // The added quote is already recorded on its source, so the plan stage changes no file of the vault.
   if (recorded) await checkQuotes(vault, FIRST, [{ n: 1, quote: ADDED }], { byId: 'research-orchestrate', runKey: RUN_KEY, now: DAY });
   const issued = createRun(vault, { question: 'What do these sources establish?', slots: 1, storeText: false, liveCheck: true }, NOW,
-    Buffer.from('abcdef012345', 'hex'), { version: 2 });
+    Buffer.from('abcdef012345', 'hex'), { version });
   const transport = { lookup: async () => { throw new Error('unexpected lookup'); }, request: () => { throw new Error('unexpected request'); } };
   const fx = { ...issued, root, vault, folder: join(vault, '.research-tasks', issued.runKey),
     options: { flag: vault, now: NOW, transport, monotonicNow: () => 0, lockWaitMs: 0 } };
@@ -145,7 +145,7 @@ async function stoppedAt(t, point, options) {
 }
 async function complete(t, options) {
   const fx = await withSources(t, options);
-  await handIn(fx);
+  await handIn(fx, options?.judged);
   assert.deepEqual((await step(fx)).plan, planOf('complete'));
   return fx;
 }
@@ -337,4 +337,59 @@ test('a recovery lease is exactly one claim long, so a later recovery reads it',
   const leases = names(fx).filter(name => name.startsWith('step-lease-')).map(name => saved(fx, name)).filter(lease => typeof lease === 'object');
   assert.deepEqual(leases.map(lease => lease.expires - lease.issued), [600000]);
   assert.equal((await recover(fx)).publication.status, 'needs-repair', 'the next recovery reads that lease and goes on');
+});
+
+// Runs the Workflow script itself with every agent answered here: the clerk gives the step answers of a real run.
+async function workflowResult(fx, answers) {
+  const AsyncFunction = (async () => {}).constructor;
+  const script = readFileSync(join(REPO_ROOT, 'skills', 'research-orchestrate', 'protected-workflow'), 'utf8').replace(/^export /, '');
+  const program = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', script);
+  const agent = async (task, { label, phase }) => label === 'clerk' ? { result: 'answer', answer: answers[phase] } : { status: 'handed-in' };
+  return program(agent, tasks => Promise.all(tasks.map(work => work())), null, () => {}, () => {}, { question: 'Why?', runKey: fx.runKey, tickets: fx.tickets,
+    lanes: ['official documentation'], pagesPerLane: 2, values: {}, version: fx.version });
+}
+
+test('the session\'s channels carry nothing of a withheld entry, a note or a vault file\'s name: step answers, Workflow result, report and recover', async t => {
+  const MARKERS = /zqtitle|zqbody|zqnote|zqname/i;
+  const judged = proposal();
+  judged.notes[1].title = 'Zqtitle detail';
+  judged.notes[1].blocks[0].p = 'The page adds a zqbody detail.';
+  const fx = await withSources(t, { version: 3 });
+  const sources = await step(fx);
+  await handIn(fx, judged);
+  const planned = await step(fx);
+  put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+  renameSync(join(fx.vault, 'snippets', '2025-11-01-elsewhere.md'), join(fx.vault, 'snippets', 'zqname\u0007.md'));
+  const { hits: [{ handle, n }] } = await view(fx, { view: 'vault', words: ['unrelatedMarker'] });
+  const result = await reviewed(fx, verdict => {
+    verdict.decisions[2].decision = 'flagged';
+    verdict.findings.push({ kind: 'note', index: 2, line: 22, code: 'contradicted-vault', reason: 'says-otherwise',
+      against: { entry: handle, line: n }, group: 1, note: 'The words zqnote are disputed.' });
+  });
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  // All four markers are in the run's files, so an answer that copied one would show it.
+  const kept = JSON.stringify([saved(fx, 'candidate-1.json'), saved(fx, 'verdict.json')]);
+  for (const marker of ['Zqtitle', 'zqbody', 'zqnote', 'zqname']) assert.ok(kept.includes(marker), marker);
+
+  // The child runs on the real clock, by which this run is past its expiry: recover makes no record and says so.
+  const refused = cli(fx, 'recover', fx.runKey);
+  assert.equal(JSON.parse(refused.stdout).code, 'expired');
+  const wrong = cli(fx, 'recover', fx.runKey, 'another-word');
+  assert.equal(wrong.stdout, 'refused: bad-arguments\n');
+  await stopAt(fx, 'after-record');
+  const pending = await researchReport(fx.runKey, fx.options);
+  const recovered = cli(fx, 'recover', fx.runKey);
+  assert.deepEqual(JSON.parse(recovered.stdout).publication, { status: 'complete' });
+  const published = await step(fx);
+  assert.deepEqual([published.publication, published.review], [{ status: 'complete' }, DECIDED]);
+  const workflow = await workflowResult(fx, { Check: { ...sources, status: 'waiting' }, Sources: sources, Plan: planned, Review: published });
+  assert.deepEqual([workflow.code, workflow.step], ['complete', published]);
+  const reported = cli(fx, 'report', fx.runKey);
+  assert.equal(JSON.parse(reported.stdout).findings.length, 1);
+
+  for (const [channel, value] of Object.entries({ sources, planned, published, workflow, pending,
+    report: [reported.stdout, reported.stderr], recovered: [recovered.stdout, recovered.stderr],
+    expired: [refused.stdout, refused.stderr], wrong: [wrong.stdout, wrong.stderr] })) {
+    assert.doesNotMatch(JSON.stringify(value), MARKERS, channel);
+  }
 });

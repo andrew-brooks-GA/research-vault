@@ -98,14 +98,14 @@ function array(value: unknown, max: number, min = 0): readonly unknown[] {
   return value;
 }
 
-function text(value: unknown, key: TextField, runKey: string): string {
+function text(value: unknown, key: TextField, runKey: string, limit: number = textLimits[key]): string {
   const original = string(value);
   const oneLine = key !== 'code';
   const cleaned = cleanHiddenCharacters(original);
   const clean = oneLine ? cleaned : cleaned.replace(/\r/g, '');
   if (!isWellFormedText(original) || (oneLine ? SINGLE_LINE_FORBIDDEN : MULTILINE_FORBIDDEN).test(original)) return bad('bad-text');
   if ((key === 'quote' || key === 'code') && YAML_NONCHARACTER.test(original)) return bad('bad-text');
-  if (codePointLength(clean) > textLimits[key]) return bad('too-long');
+  if (codePointLength(clean) > limit) return bad('too-long');
   if (containsTicket(clean)) return bad('forbidden-text');
   const frontmatter = key === 'title' || key === 'summary' || key === 'question';
   if (frontmatter && hasYamlScalarForm(clean)) return bad('forbidden-text');
@@ -113,6 +113,15 @@ function text(value: unknown, key: TextField, runKey: string): string {
   if (!VISIBLE_TEXT.test(clean)) return bad('empty');
   if (oneLine && key !== 'quote' && (hasProhibitedProse(clean, runKey) || (frontmatter && FRONTMATTER_START.test(clean.trim())))) return bad('forbidden-text');
   return clean;
+}
+
+// Text of another hand-in under the rules of a paragraph, with a limit of its own: cleaned, or `undefined` when refused.
+export function paragraphText(value: unknown, runKey: string, limit: number): string | undefined {
+  try { return text(value, 'p', runKey, limit); }
+  catch (error) {
+    if (error instanceof Error && error.cause === SHAPE) return undefined;
+    throw error;
+  }
 }
 
 function claimVerdict(value: unknown, expected: number, found: boolean, runKey: string) {

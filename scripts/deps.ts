@@ -187,6 +187,8 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
   ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
+  ...['dropped-qualification', 'single-account', 'says-otherwise', '300 code points', 'from 1 to 50'].map<Coupling>(literal =>
+    ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction copies REASONS and the limits of a group and a note', literal]),
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema uses the lint code pattern and its fixed failure code', 'lint-failed'],
   ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_STATUSES', 'passed'],
   ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_REPAIR_CODES', 'reviewer-missing'],
@@ -248,8 +250,8 @@ export const COUPLINGS: Coupling[] = [
     /(?=[\s\S]*['"]draft['"])(?=[\s\S]*['"]vault['"])[\s\S]*['"]entry['"]/],
   ...['review.json', 'review-result.json'].flatMap(literal => ['docs/REFERENCE.md', 'test/research-review.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/research-review.ts', endpoint, 'the review stores a hand-in or final result under this name', literal])),
-  ...['review-evidence-count.json', 'review-handles.json'].map<Coupling>(literal =>
-    ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'reviewer evidence stores separate counters and issued handles', literal]),
+  ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'reviewer evidence stores separate counters', 'review-evidence-count.json'],
+  ['bin/lib/research-candidate.ts', 'docs/REFERENCE.md', 'reviewer evidence stores the issued handles', 'review-handles.json'],
   ...['bad-verdict', 'finding-count', 'bad-entry', 'bad-line', 'input-changed', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted']
     .map<Coupling>(literal => ['bin/lib/research-review.ts', 'docs/REFERENCE.md', 'the review exposes a fixed refusal or finding code', literal]),
   ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'plan entry hashes are taken from the capture receipt fingerprints', 'fingerprint'],

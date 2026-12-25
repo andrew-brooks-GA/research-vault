@@ -4,9 +4,11 @@ export const meta = {
   phases: [{ title: 'Check' }, { title: 'Read' }, { title: 'Sources' }, { title: 'Judge' }, { title: 'Plan' }, { title: 'Review' }],
 }
 const { question, runKey, tickets, lanes, pagesPerLane, values, version } = args
-// A run of version 2 is reviewed before anything is written: the reviewer decides each entry, and the clerk then
+// A run of version 2 or more is reviewed before anything is written: the reviewer decides each entry, and the clerk then
 // writes what the review supports. `research start` prints the version; a run with none is a version-1 run.
-const reviewFirst = version === 2
+const reviewFirst = version >= 2
+// From version 3 a finding also says why.
+const givesReasons = version >= 3
 const MAX_STEPS = 12
 const MAX_PROPOSALS = 3
 const choice = (...values) => ({ type: 'string', enum: values })
@@ -138,6 +140,25 @@ unsupported means no listed evidence supports the claim. exceeds-evidence means 
 Return only {status: "handed-in"} on acceptance or {status: "could-not-hand-in"} otherwise.`,
   { model: 'opus', agentType: 'research-vault:run-reviewer', phase: 'Review', label: 'reviewer', schema: handedIn })
 
+const findingFields = givesReasons ? '{kind, index, line, code, reason} with against, group and note where they apply and no other field' : 'exactly {kind, index, line, code}'
+const findingReasons = givesReasons ? `
+reason says what kind of objection you have. It is one of these, where the line:
+- no-support: states something no listed evidence carries
+- dropped-qualification: leaves out an exception or a condition that the evidence states
+- wider-scope: speaks of more versions, platforms, projects or cases than the evidence does
+- single-account: gives one person's account as what generally happens
+- wrong-speaker: attributes words or a view to the wrong person or page
+- wrong-version: gives a version or a date the evidence does not
+- count: gives a number or a quantity the evidence does not
+- cause: gives a cause or an explanation the evidence does not
+- ranking: ranks or compares where the evidence does not
+- says-otherwise: is contradicted by the evidence
+- absence: says that the evidence lacks something which it holds, or which cannot be shown missing
+- unreadable: could not be checked, for example a shortened line
+- other: none of these
+against points to the evidence you set the line against. It is exactly one of {page, line}, a zero-based page and a one-based line of its stored text as text numbers it; {page, claim}, a zero-based page and the run-wide n of a claim on it whose quote was found; or {entry, line}, a handle vault returned to you and a one-based line of that entry. A finding of code contradicted-listed must have one of the two page forms, and one of code contradicted-vault must have the entry form. For any other code against is optional and means the nearest evidence.
+When one statement stands in several places, give one finding for each place and give them all the same group, a whole number from 1 to 50. Use another number for another statement, and leave group out for a statement that stands in one place.
+note is optional: one line of at most 300 code points, in your own words, that says which words of the line you dispute. Copy no text of a page into it. Write plain text that starts with a word: no links, web or email addresses, markup, backticks, entry IDs, run key or ticket.` : ''
 const entryReviewer = () => agent(`Use this ticket for read_evidence and hand_in.
 ticket: "${tickets.reviewer}"
 The question this run answers: ${JSON.stringify(question)}
@@ -149,8 +170,8 @@ Decide each entry:
 - supported: every factual statement in it is supported by the run's evidence, and it can be read on its own, without a qualification or a definition that only another entry gives. For a question, the factual premises in its title, question text and body are supported; that the question is open needs no support. For a synthesis, in addition, the notes and questions it leans on are the ones its contributing_ids names.
 - flagged: something in it is not supported. Give at least one finding for it.
 - not-reviewed: you did not check it. Use this, or flagged with a finding of code other, for an entry with a line you could not read whole.
-Hand in one result {candidate, decisions, findings}, within 262144 UTF-8 bytes. candidate is the hash from the draft listing. decisions has exactly one {kind, index, decision} for every entry of the listing. findings has 0 to 50 items, each exactly {kind, index, line, code}, each on an entry you flagged. kind is question, note or synthesis; index is one-based within that kind and line is the one-based draft line.
-unsupported means no listed evidence supports the claim. exceeds-evidence means the evidence says less or supports only weaker wording. contradicted-listed means the run's evidence says otherwise. contradicted-vault means an omitted vault entry contradicts the claim. misquoted means quoted words are inaccurate or attributed to the wrong source. other means a factual review finding outside those categories.
+Hand in one result {candidate, decisions, findings}, within 262144 UTF-8 bytes. candidate is the hash from the draft listing. decisions has exactly one {kind, index, decision} for every entry of the listing. findings has 0 to 50 items, each ${findingFields}, each on an entry you flagged. kind is question, note or synthesis; index is one-based within that kind and line is the one-based draft line.
+unsupported means no listed evidence supports the claim. exceeds-evidence means the evidence says less or supports only weaker wording. contradicted-listed means the run's evidence says otherwise. contradicted-vault means an omitted vault entry contradicts the claim. misquoted means quoted words are inaccurate or attributed to the wrong source. other means a factual review finding outside those categories.${findingReasons}
 If hand_in answers refused: lock-busy, hand in the same result again. If it answers bad-verdict not-covered, read the lines you have not read and hand in again, or decide that entry not-reviewed. For a refusal that begins bad-verdict, read the reason, correct the result and hand in again.
 Return only {status: "handed-in"} on acceptance or {status: "could-not-hand-in"} otherwise.`,
   { model: 'opus', agentType: 'research-vault:run-reviewer', phase: 'Review', label: 'reviewer', schema: handedIn })
