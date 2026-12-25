@@ -1,6 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { prepareEntry, publishPreparedEntry } from './capture-entry.ts';
 import { checkFetchPolicy } from './fetch-policy.ts';
 import { fetchSource } from './fetchsource.ts';
@@ -22,9 +21,10 @@ import type { ReviewAnswer } from './research-review.ts';
 import { checkRunTicket, createRunFile, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
-import { isoDay, MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
+import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
-import { takeWriterLock, writerLockRefusal } from './writer-lock.ts';
+import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
+import { LOCK_BUSY, LOCK_POLL_MS, LOCK_WAIT_MS, withWriterLock as waitForWriterLock } from './writer-lock.ts';
 
 type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
   | Extract<FinalRow, { status: 'failed' }> | ({ i: number; status: 'pending' } & QuoteCounts);
@@ -118,15 +118,11 @@ function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefin
 
 const REQUEST_LIMIT = 64; // A run can charge 64 fetches.
 const CALL_LIMIT_SECONDS = 240; // A call starts no new page after 240 seconds.
-const LOCK_WAIT_SECONDS = 5; // Wait up to 5 seconds each time.
-const LOCK_POLL_MS = 100; // Poll every 100 milliseconds.
-const CLAIM_LIMIT_MINUTES = 10; // A claim expires after 10 minutes.
 const MIN_GIVE_UP_SLOT = 1;
 const BY_ID = 'research-orchestrate';
-const LOCK_BUSY = new Error('lock-busy');
 const CLAIM_LOST = new Error('research step claim lost');
 const DEFER_FETCH = new Error('deferred fetch');
-type Point = 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
+type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
   | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-review-row' | PlanPoint;
 export type StepOptions = TicketOptions & {
   expectedRunKey?: string;
@@ -166,46 +162,16 @@ function captureFailure(error: unknown): FailureCode {
 
 type Checked = Extract<ReturnType<typeof checkRunTicket>, { run: string }>;
 
-const CLAIM_LENGTH_MS = CLAIM_LIMIT_MINUTES * MS_PER_MINUTE;
-const claimFile = (i: number) => `step-lease-${i}.json`;
-
-function nextClaim(run: string, now: number, latestExpiry: number) {
-  for (let i = 0; ; i++) {
-    const file = claimFile(i);
-    const release = `step-release-${i}.json`;
-    // Reading release first avoids mistaking a just-published pair for an orphan release.
-    const released = readRunJson(run, release);
-    const expires = readRunJson(run, file);
-    if (released !== undefined && (released !== true || expires === undefined)) throw new Error('invalid research step release');
-    if (expires === undefined) return { file, release, successor: claimFile(i + 1) };
-    if (!isIntegerInRange(expires, 0, latestExpiry)) throw new Error('invalid research step lease');
-    if (!released && now < expires) return;
-  }
-}
-
 function writerSection({ vault, runKey }: Checked, options: StepOptions, monotonicNow: () => number) {
-  const waitMs = lowered(options.lockWaitMs, LOCK_WAIT_SECONDS * MS_PER_SECOND);
-  const pollMs = lowered(options.lockPollMs, LOCK_POLL_MS);
-  return async function withWriterLock<Result>(work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> {
-    const until = monotonicNow() + waitMs;
-    for (;;) {
-      // The step's own writer sections record <run key>-sources in owner.json.
-      const acquired = takeWriterLock(vault, runKey + '-sources', options.now ?? new Date(), beforeOwner);
-      if (acquired.stage === undefined) {
-        try { return await work(); }
-        finally { acquired.release(); }
-      }
-      if (acquired.stage !== 'mkdir' || errorCode(acquired.error) !== 'EEXIST') throw acquired.error;
-      const left = until - monotonicNow();
-      if (left > 0) {
-        options.event?.('waiting-for-writer-lock');
-        await delay(Math.min(left, pollMs));
-        if (monotonicNow() < until) continue;
-      }
-      options.lockWarning?.(writerLockRefusal(vault, acquired));
-      throw LOCK_BUSY;
-    }
+  const wait = {
+    ...(options.now ? { now: options.now } : {}), monotonicNow,
+    waitMs: lowered(options.lockWaitMs, LOCK_WAIT_MS), pollMs: lowered(options.lockPollMs, LOCK_POLL_MS),
+    waiting: () => options.event?.('waiting-for-writer-lock'),
+    ...(options.lockWarning ? { lockWarning: options.lockWarning } : {}),
   };
+  // The step's own writer sections record <run key>-sources in owner.json.
+  return <Result>(work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> =>
+    waitForWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
 }
 
 function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void) {
@@ -479,17 +445,25 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     return answer(status, rows, planState(run, !slots.some(slot => !slot) && finished(rows)));
   };
 
-  const initialSlots = readSlots();
-  const initial = readFinishedResearch(run, initialSlots);
-  const plan = planState(run, initial?.finishedRows !== undefined);
-  if (initial?.finishedRows && plan.status !== 'pending') {
-    const current = answer('complete', initial.finishedRows, plan);
-    if (current.review.status !== 'pending') return current;
-  }
+  // What there is to do, read from the run's files. A finished run is answered from them with no lease read.
+  const decide = () => {
+    const slots = readSlots();
+    const research = readFinishedResearch(run, slots);
+    const plan = planState(run, research?.finishedRows !== undefined);
+    const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', research.finishedRows, plan) : undefined;
+    return { slots, research, plan, finishedAnswer: current && current.review.status !== 'pending' ? current : undefined };
+  };
+  const first = decide();
+  if (first.finishedAnswer) return first.finishedAnswer;
 
+  // The claim is chosen, and then the work is decided on again: a caller that only decided first could take a free
+  // lease for work another caller finished meanwhile. The lease chosen here is checked again under the writer lock.
   const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
   const candidate = nextClaim(run, claimClock(), latestExpiry);
   if (!candidate) return currentAnswer('lock-busy');
+  options.event?.('after-claim-choice');
+  const { slots: initialSlots, research: initial, plan, finishedAnswer } = decide();
+  if (finishedAnswer) return finishedAnswer;
   if (!initial && !giveUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planState(run, false));
   if (initial && monotonicNow() >= deadline) return answer('more', initial.rows, plan);
 
@@ -499,16 +473,13 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     // Successive claims use different names. An expired owner cannot release a later claim.
     const claim = await withWriterLock(() => {
       const expires = Math.min(claimClock() + CLAIM_LENGTH_MS, latestExpiry);
-      if (!createRunFile(run, candidate.file, expires)) throw LOCK_BUSY;
-      return { ...candidate, expires };
+      if (!createLease(run, candidate, expires)) throw LOCK_BUSY;
+      return { slot: candidate, expires };
     }, () => {
       // The exclusive directory is held. A losing taker leaves neither owner metadata nor a lease.
       if (nextClaim(run, claimClock(), latestExpiry)?.file !== candidate.file) throw LOCK_BUSY;
     });
-    const holdsClaim = () => claimClock() < claim.expires
-      && readRunJson(run, claim.file) === claim.expires
-      && readRunJson(run, claim.release) === undefined
-      && readRunJson(run, claim.successor) === undefined;
+    const holdsClaim = () => holdsLease(run, claim.slot, claim.expires, claimClock());
     const assertClaim = () => { if (!holdsClaim()) throw CLAIM_LOST; };
     const ctx = stepContext(checked, options, withWriterLock, assertClaim);
     try {
@@ -545,7 +516,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       if (holdsClaim()) {
         try {
           await withWriterLock(() => {
-            if (holdsClaim()) createRunFile(run, claim.release, true);
+            if (holdsClaim()) releaseLease(run, claim.slot);
           }, assertClaim);
         } catch (error) {
           if (error !== LOCK_BUSY && error !== CLAIM_LOST) throw error;

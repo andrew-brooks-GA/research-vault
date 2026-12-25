@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, readdirSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { assertInsideVault } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
 import { shellQuote } from './host-install.ts';
@@ -230,4 +231,39 @@ export function writerLockRefusal(vault: string, failure: LockFailure): string {
 
 export function removeWriterLock(vault: string, acknowledged: boolean) {
   return checkLock(vault, true, acknowledged);
+}
+
+const MS_PER_SECOND = 1000;
+const LOCK_WAIT_SECONDS = 5; // Wait up to 5 seconds each time.
+export const LOCK_WAIT_MS = LOCK_WAIT_SECONDS * MS_PER_SECOND;
+export const LOCK_POLL_MS = 100; // Poll every 100 milliseconds.
+export const LOCK_BUSY = new Error('lock-busy');
+
+export type LockWait = {
+  now?: Date; waitMs?: number; pollMs?: number; monotonicNow?: () => number;
+  waiting?: () => void; lockWarning?: (line: string) => void;
+};
+
+// Takes the vault's writer lock for `work`, waiting and polling while another writer holds it. Past the wait it
+// hands the lock's refusal line to `lockWarning` and throws LOCK_BUSY. The step, and `research cancel`, share it.
+export async function withWriterLock<Result>(vault: string, operationId: string, wait: LockWait,
+  work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> {
+  const monotonicNow = wait.monotonicNow ?? (() => performance.now());
+  const until = monotonicNow() + (wait.waitMs ?? LOCK_WAIT_MS);
+  for (;;) {
+    const acquired = takeWriterLock(vault, operationId, wait.now ?? new Date(), beforeOwner);
+    if (acquired.stage === undefined) {
+      try { return await work(); }
+      finally { acquired.release(); }
+    }
+    if (acquired.stage !== 'mkdir' || errorCode(acquired.error) !== 'EEXIST') throw acquired.error;
+    const left = until - monotonicNow();
+    if (left > 0) {
+      wait.waiting?.();
+      await delay(Math.min(left, wait.pollMs ?? LOCK_POLL_MS));
+      if (monotonicNow() < until) continue;
+    }
+    wait.lockWarning?.(writerLockRefusal(vault, acquired));
+    throw LOCK_BUSY;
+  }
 }

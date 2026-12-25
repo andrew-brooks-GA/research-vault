@@ -2,6 +2,7 @@ import { readSync } from 'node:fs';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { cancelRun, createRun, ensurePlainRunFolder } from '../lib/research-run.ts';
+import { LOCK_BUSY } from '../lib/writer-lock.ts';
 import { EXIT_ERROR, EXIT_FAIL, EXIT_OK } from '../lib/exit-codes.ts';
 import { displayPath } from '../lib/containment.ts';
 import { resolveVault } from '../lib/resolve.ts';
@@ -92,7 +93,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   } else if (action === 'cancel' && runKey !== undefined && !extra.length
     && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
-    cancelRun(vault, runKey);
+    try { await cancelRun(vault, runKey); }
+    catch (error) {
+      if (error !== LOCK_BUSY) throw error;
+      process.stdout.write('refused: lock-busy\n');
+      return EXIT_ERROR;
+    }
   } else if (action === 'folder' && runKey !== undefined && !extra.length && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
     process.stdout.write(displayPath(ensurePlainRunFolder(vault, runKey)) + '\n');

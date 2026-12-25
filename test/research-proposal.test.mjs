@@ -195,12 +195,12 @@ for (const [name, reason, options] of [
   ['a judge secret from another run refuses hand-in', 'bad-ticket', fx =>
     ({ ticket: fx.runKey + run(fx.vault).tickets.judge.slice(fx.runKey.length) })],
   ['a wrong judge secret refuses hand-in', 'bad-ticket', fx => ({ ticket: wrongSecret(fx.tickets.judge) })],
-  ['a cancelled judge ticket refuses hand-in', 'cancelled', fx => { cancelRun(fx.vault, fx.runKey); return {}; }],
+  ['a cancelled judge ticket refuses hand-in', 'cancelled', async fx => { await cancelRun(fx.vault, fx.runKey); return {}; }],
   ['an expired judge ticket refuses hand-in', 'expired', () => ({ now: EXPIRED })],
 ]) {
   test(name, async t => {
     const fx = await finishedFixture(t);
-    const opts = options(fx);
+    const opts = await options(fx);
     await reject(fx, reason, () => handIn(fx, proposal(), opts));
   });
 }

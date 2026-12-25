@@ -233,7 +233,7 @@ for (const [tool, action] of reviewActions) {
   });
   test(`reviewer ${tool} is refused after cancellation`, async t => {
     const fx = await plan(fixture(t));
-    cancelRun(fx.vault, fx.runKey);
+    await cancelRun(fx.vault, fx.runKey);
     await refuses(fx, () => action(fx), 'cancelled');
   });
   test(`reviewer ${tool} is refused at expiry`, async t => {
@@ -1112,9 +1112,9 @@ test('report refuses a valid record copied from another vault', boundCommand, t 
   assert.deepEqual(snapshot(fx.root), before);
 });
 
-test('report remains available for a cancelled run', boundCommand, t => {
+test('report remains available for a cancelled run', boundCommand, async t => {
   const fx = fixture(t);
-  cancelRun(fx.vault, fx.runKey);
+  await cancelRun(fx.vault, fx.runKey);
   assert.equal(reportJson(fx).runKey, fx.runKey);
 });
 

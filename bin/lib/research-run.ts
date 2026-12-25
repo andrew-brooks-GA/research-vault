@@ -10,6 +10,8 @@ import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
+import { withWriterLock } from './writer-lock.ts';
+import type { LockWait } from './writer-lock.ts';
 
 export const RUN_FOLDER = '.research-tasks';
 const RUN_RECORD = 'run.json';
@@ -276,16 +278,21 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   return { runKey, tickets, expires, version };
 }
 
-export function cancelRun(vault: string, runKey: string): void {
+// The marker is made under the vault's writer lock (spec 58 part one, plan step 3), so that a cancel and a section
+// that checks for the marker under the same lock happen one after the other. A lock held past the wait throws
+// the writer lock's LOCK_BUSY and makes no marker. The lock's owner record names <run key>-cancel.
+export async function cancelRun(vault: string, runKey: string, wait: LockWait = {}): Promise<void> {
   const realVault = realpathSync.native(vault);
   const run = runFolder(realVault, runKey);
   readRunFile(realVault, run);
-  const { path, entry } = runFile(run, RUN_CANCELLED);
-  if (entry) return;
-  let fd: number;
-  try { fd = openSync(path, 'wx', PRIVATE_MODE); }
-  catch (error) { if (errorCode(error) === 'EEXIST') return; throw error; }
-  closeSync(fd);
+  await withWriterLock(realVault, runKey + '-cancel', wait, () => {
+    const { path, entry } = runFile(run, RUN_CANCELLED);
+    if (entry) return;
+    let fd: number;
+    try { fd = openSync(path, 'wx', PRIVATE_MODE); }
+    catch (error) { if (errorCode(error) === 'EEXIST') return; throw error; }
+    closeSync(fd);
+  });
 }
 
 export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {

@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { fillSource } from '../bin/lib/fill.ts';
@@ -1254,13 +1254,13 @@ for (const [name, ticket, options, reason] of [
   ['an invalid ticket', () => MARKER, () => ({}), 'bad-ticket'],
   ['the reader ticket', fx => fx.tickets.readers[0], () => ({}), 'wrong-tool'],
   ['an expired ticket', fx => fx.tickets.step, () => ({ now: new Date('2026-01-02T09:04:00.000Z') }), 'expired'],
-  ['a cancelled ticket', fx => fx.tickets.step, fx => { cancelRun(fx.vault, fx.runKey); return {}; }, 'cancelled'],
+  ['a cancelled ticket', fx => fx.tickets.step, async fx => { await cancelRun(fx.vault, fx.runKey); return {}; }, 'cancelled'],
 ]) {
   test(`the desk step refuses ${name} with a rejected log row and unchanged vault and run files`, async t => {
     const fx = fixture(t);
     await handIn(fx, [page()]);
     fx.env.RESEARCH_VAULT_DESK_LOG = join(fx.cwd, 'desk.jsonl');
-    const overrides = options(fx);
+    const overrides = await options(fx);
     const before = snapshot(fx.vault, true);
     const runBefore = snapshot(fx.folder, true);
     const fake = transport();
@@ -1608,3 +1608,44 @@ for (const [code, setup, extra] of [
     assert.equal(existsSync(fx.lock), false);
   });
 }
+
+// Spec 58 part one, plan step 3: the work is decided on again after the lease is chosen.
+function treeBytes(root) {
+  const files = new Map();
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) files.set(join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name)));
+  }
+  return files;
+}
+function restoreTree(root, files) {
+  for (const path of treeBytes(root).keys()) if (!files.has(path)) rmSync(path);
+  for (const [path, bytes] of files) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+  }
+}
+const hexTree = root => [...treeBytes(root)].map(([path, bytes]) => [path, bytes.toString('hex')]).sort();
+
+test('a step that chose its lease before another step finished the work takes no claim of its own', async t => {
+  const fx = fixture(t);
+  await handIn(fx, [page()]);
+  const clock = { monotonicNow: () => 0 };
+  const untouched = treeBytes(fx.vault);
+  // What a whole step by another caller leaves: its answer, and every file of the vault and the run folder.
+  const finishedAnswer = await step(fx, transport(), clock);
+  assert.equal(finishedAnswer.status, 'complete');
+  const finished = treeBytes(fx.vault);
+  assert.ok([...finished.keys()].some(path => path.endsWith('step-release-0.json')), 'the other step took and released lease 0');
+  restoreTree(fx.vault, untouched);
+
+  const fake = transport();
+  let choices = 0;
+  const late = await step(fx, fake, { ...clock, event: point => {
+    // The late step has seen work and chosen lease 0. The other step now runs from start to end.
+    if (point === 'after-claim-choice' && ++choices === 1) restoreTree(fx.vault, finished);
+  } });
+  assert.equal(choices, 1);
+  assert.deepEqual(late, finishedAnswer);
+  assert.deepEqual(hexTree(fx.vault), [...finished].map(([path, bytes]) => [path, bytes.toString('hex')]).sort());
+  assert.deepEqual(fake.asked, []);
+});

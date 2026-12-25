@@ -185,12 +185,12 @@ for (const [name, tool, extra, ticket, reason] of [
 
 for (const [name, expected, ticket, options] of [
   ['a well-formed judge ticket with the wrong secret', 'bad-ticket', fx => wrongSecret(fx.tickets.judge)],
-  ['a cancelled judge ticket', 'cancelled', fx => { cancelRun(fx.vault, fx.runKey); return fx.tickets.judge; }],
+  ['a cancelled judge ticket', 'cancelled', async fx => { await cancelRun(fx.vault, fx.runKey); return fx.tickets.judge; }],
   ['an expired judge ticket', 'expired', fx => fx.tickets.judge, { now: EXPIRED }],
 ]) {
   test(`judge hand-in refuses ${name} with ${expected}`, async t => {
     const fx = fixture(t);
-    const args = { ticket: ticket(fx), result: { pages: [] } };
+    const args = { ticket: await ticket(fx), result: { pages: [] } };
     await reject(fx, expected, () => call(fx, 'hand_in', args, options));
   });
 }
@@ -240,7 +240,7 @@ for (const [tool, args] of [
 test('evidence refuses a cancelled judge ticket', async t => {
   const fx = fixture(t);
   await finish(fx);
-  cancelRun(fx.vault, fx.runKey);
+  await cancelRun(fx.vault, fx.runKey);
   await reject(fx, 'cancelled', () => evidence(fx, { view: 'list' }));
 });
 

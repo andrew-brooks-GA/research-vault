@@ -251,7 +251,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'plan entry hashes are taken from the capture receipt fingerprints', 'fingerprint'],
   ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the completed result stores capture hashes and contributing IDs', 'contributing'],
   ['bin/lib/research-step.ts', 'test/research-review.test.mjs', 'the retry test interrupts after the ledger append', 'after-review-row'],
-  ['bin/lib/research-step.ts', 'test/research-review.test.mjs', 'the report test identifies the live claim and its release marker',
+  ['bin/lib/research-claim.ts', 'test/research-review.test.mjs', 'the report test identifies the live claim and its release marker',
     /(?=[\s\S]*step-lease-)[\s\S]*step-release-/],
   ['bin/lib/writer-lock.ts', 'test/research-review.test.mjs', 'the report fixture tests the run claim without the writer lock', 'writer.lock'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'report uses the unfinished status while the step has work', 'unfinished'],
@@ -344,9 +344,14 @@ export const COUPLINGS: Coupling[] = [
   ]),
   ...['ambiguous'].map<Coupling>(code =>
     ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference states the sources-step result contract', code]),
-  ...['progress-', 'step-lease-', 'step-release-'].flatMap<Coupling>(prefix => [
+  ...['progress-'].flatMap<Coupling>(prefix => [
     ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the run files the step writes', prefix],
     ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests pin the name of the run file', prefix],
+  ]),
+  ...['step-lease-', 'step-release-'].flatMap<Coupling>(prefix => [
+    ['bin/lib/research-claim.ts', 'docs/REFERENCE.md', 'the reference names the claim files the step writes', prefix],
+    ['bin/lib/research-claim.ts', 'test/research-step.test.mjs', 'the tests pin the name of the claim file', prefix],
+    ['bin/lib/research-claim.ts', 'test/research-claim.test.mjs', 'the claim tests write leases and releases by name', prefix],
   ]),
   ...['kept', 'version-floating', 'no-text', 'too-large'].map<Coupling>(literal =>
     ['bin/lib/research-pages.ts', 'docs/REFERENCE.md', 'the page row accepts this sources-step fill code', literal]),
@@ -467,7 +472,7 @@ export const COUPLINGS: Coupling[] = [
   ...['quote-matched', "'inconclusive'"].map<Coupling>(literal =>
     ['bin/lib/quotes.ts', 'test/research-plan-stage.test.mjs', 'added quotes inherit the stored quote verification row', literal]),
   ...['step-lease-', 'step-release-'].map<Coupling>(literal =>
-    ['bin/lib/research-step.ts', 'test/research-plan-stage.test.mjs', 'the plan uses the original step claim files', literal]),
+    ['bin/lib/research-claim.ts', 'test/research-plan-stage.test.mjs', 'the plan uses the original step claim files', literal]),
   ...['page-', 'quotes-', 'same-document'].map<Coupling>(literal =>
     ['bin/lib/research-pages.ts', 'test/research-plan-stage.test.mjs', 'the plan uses stored page rows and quote evidence', literal]),
   ['bin/lib/writer-lock.ts', 'test/research-plan-stage.test.mjs', 'the plan retry tests hold the vault writer lock', 'writer.lock'],
@@ -503,13 +508,14 @@ export const COUPLINGS: Coupling[] = [
     .map<Coupling>(literal => ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'frontmatter text refuses the specified words and number alphabet', literal]),
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'start refuses invalid frontmatter before writing a run', 'contains a prohibited frontmatter form'],
   ['bin/commands/research.ts', 'CHANGELOG.md', 'the research step processes judge proposals', 'research step'],
-  ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
+  ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code policy-refused', 'policy-refused'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the run fetch limit', 'charge 64 fetches'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the step time limit', 'starts no new page after 240 seconds'],
-  ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the writer lock poll interval', 'every 100 milliseconds'],
-  ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the run claim lifetime', 'A claim expires after 10 minutes'],
+  ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock poll interval', 'every 100 milliseconds'],
+  ['bin/lib/research-claim.ts', 'docs/REFERENCE.md', 'the reference names the run claim lifetime', 'A claim expires after 10 minutes'],
+  ['bin/lib/research-claim.ts', 'test/research-claim.test.mjs', 'the claim tests use the claim lifetime', 'A claim expires after 10 minutes'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the step lock records the sources operation ID', '<run key>-sources'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the research command reference names the verification row by_id',
     "'research-orchestrate'"],
@@ -642,7 +648,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fsutil.ts', 'test/research-evidence.test.mjs', 'the read allowlist permits the temporary counter file', '.rv-atomic-'],
   ...['.capture-operations', 'writer.lock', 'owner.json'].map<Coupling>(literal =>
     ['bin/lib/writer-lock.ts', 'test/research-evidence.test.mjs', 'the evidence tests hold the vault writer lock', literal]),
-  ['bin/lib/research-step.ts', 'test/research-evidence.test.mjs', 'the evidence test sets up a held lease', 'step-lease-'],
+  ['bin/lib/research-claim.ts', 'test/research-evidence.test.mjs', 'the evidence test sets up a held lease', 'step-lease-'],
   ['bin/lib/research-pages.ts', 'test/research-pages.test.mjs', 'the differential test preserves the original page normalization and same-document selection', 'page.maybeSameAs = '],
   ['bin/lib/ssrfguard.ts', 'test/research-step.test.mjs', 'the evidence test pins the saved address refusal',
     'refused private/non-public address '],
