@@ -183,6 +183,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_KINDS', "'added'"],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies DRAFT_KINDS', "'synthesis'"],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
+  ...['unselected', 'destination-changed', 'questions-only', 'named-entry-changed'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
+  ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
+    ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema uses the lint code pattern and its fixed failure code', 'lint-failed'],
   ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_STATUSES', 'passed'],
   ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_REPAIR_CODES', 'reviewer-missing'],
