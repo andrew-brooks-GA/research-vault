@@ -257,7 +257,9 @@ test('recover answers and changes no file for a run with no verdict, a version-1
   const waiting = await complete(t);
   const before = snapshot(waiting.vault);
   assert.deepEqual(await recover(waiting), { review: { status: 'pending', findings: [] }, publication: { status: 'none' }, code: 'nothing-to-recover' });
+  assert.deepEqual(snapshot(waiting.vault), before);
   assert.deepEqual(await recover({ ...waiting, runKey: 'run-000000000000' }), { code: 'no-run' });
+  assert.deepEqual(snapshot(waiting.vault), before);
   const old = createRun(waiting.vault, { question: 'An older run?', slots: 1, storeText: false, liveCheck: false }, NOW, Buffer.from('0123456789ab', 'hex'));
   const withOld = snapshot(waiting.vault);
   assert.deepEqual(await recover({ ...waiting, runKey: old.runKey }), { code: 'old-run' });
@@ -285,9 +287,49 @@ test('the command research recover prints one line of JSON and nothing else, and
   assert.equal(existsSync(file(fx, 'cancelled')), false);
   const done = cli(fx, 'recover', fx.runKey);
   assert.deepEqual([done.status, done.stderr], [0, '']);
-  assert.deepEqual(JSON.parse(done.stdout), { review: DECIDED, publication: { status: 'complete' }, outcome: 'answered', decisions: FOUR, written: ALL });
-  assert.equal(done.stdout.trimEnd().includes('\n'), false);
-  const usage = cli(fx, 'recover');
+  assert.equal(done.stdout, JSON.stringify({ review: DECIDED, publication: { status: 'complete' }, outcome: 'answered', decisions: FOUR, written: ALL }) + '\n');
+  const usage = cli(fx, 'folder');
   assert.match(usage.stderr, /research cancel <run key> \[--unless-verdict\]/);
   assert.match(usage.stderr, /research recover <run key>/);
+});
+
+test('wrong arguments to research recover print one fixed refusal and touch no vault, and --unless-verdict is refused by every action but cancel', async t => {
+  const fx = await decided(t);
+  await stopAt(fx, 'after-record');
+  const before = snapshot(fx.vault);
+  for (const words of [['recover'], ['recover', fx.runKey, 'another-word'], ['recover', fx.runKey, '--zqxmarker7'], ['recover', fx.runKey, '--question', 'why'],
+    ['recover', fx.runKey, '--unless-verdict']]) {
+    const refused = cli(fx, ...words);
+    assert.deepEqual([refused.status, refused.stdout, refused.stderr], [2, 'refused: bad-arguments\n', ''], words.join(' '));
+  }
+  const empty = spawnSync(process.execPath, [CLI, 'research', 'recover', fx.runKey, '--vault', ''], { encoding: 'utf8', timeout: CHILD_LIMIT_MS, env: testEnv() });
+  assert.deepEqual([empty.status, empty.stdout, empty.stderr], [2, 'refused: bad-arguments\n', '']);
+  const report = cli(fx, 'report', fx.runKey, '--unless-verdict');
+  assert.deepEqual([report.status, report.stdout], [2, 'refused: bad-arguments\n']);
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+test('recover finishes an empty selection whose check was refused, once the source is put back', async t => {
+  const fx = await decided(t, verdict => { for (const row of verdict.decisions) row.decision = 'not-reviewed'; });
+  const source = readFileSync(sourcePath(fx, SECOND));
+  editSource(fx, SECOND, '# Second source', '# Second source\n\nA later line.');
+  assert.deepEqual((await step(fx)).publication, { status: 'needs-repair', code: 'input-changed' });
+  writeFileSync(sourcePath(fx, SECOND), source);
+  const answer = await recover(fx);
+  assert.deepEqual([answer.publication, answer.outcome, answer.written], [{ status: 'nothing-selected' }, 'nothing-selected', []]);
+});
+
+test('a recovery lease is exactly one claim long, so a later recovery reads it', async t => {
+  const fx = await decided(t);
+  put(fx.vault, 'snippet', OTHER_NOTE);
+  // A clock that moves a millisecond every time it is read.
+  let reads = 0;
+  const ticking = () => new Date(NOW.getTime() + reads++);
+  const module = await import('../bin/lib/research-publication.ts');
+  const options = { flag: fx.vault, lockWaitMs: 0 };
+  Object.defineProperty(options, 'now', { get: ticking, enumerable: true });
+  await module.recoverPublication(fx.runKey, options);
+  const leases = names(fx).filter(name => name.startsWith('step-lease-')).map(name => saved(fx, name)).filter(lease => typeof lease === 'object');
+  assert.deepEqual(leases.map(lease => lease.expires - lease.issued), [600000]);
+  assert.equal((await recover(fx)).publication.status, 'needs-repair', 'the next recovery reads that lease and goes on');
 });

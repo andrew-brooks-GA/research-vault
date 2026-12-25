@@ -58,7 +58,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const storeText = textFlag(args, 'store-text');
   const liveCheck = textFlag(args, 'live-check');
   const giveUp = textFlag(args, 'give-up');
-  const withoutStartFlags = question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined;
+  // --unless-verdict belongs to `cancel` alone: with any other action it is a bad argument, as an unknown option is.
+  const unlessVerdict = args['unless-verdict'] === true;
+  const withoutStartFlags = question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined
+    && (action === 'cancel' || !unlessVerdict);
   if (action === 'report') {
     if (runKey === undefined || extra.length || !withoutStartFlags || giveUp !== undefined || args.vault === '') {
       process.stdout.write('refused: bad-arguments\n');
@@ -81,6 +84,24 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (action === 'step') return step(args, runKey, !extra.length && withoutStartFlags);
   if (giveUp !== undefined) throw new Error('unknown option --give-up');
+  if (action === 'recover') {
+    // One line of codes, counts and ids, or one fixed refusal; nothing else on either stream, and no vault is
+    // touched for arguments that are not exactly a run key and an optional vault.
+    if (runKey === undefined || extra.length || !withoutStartFlags || args.vault === '') {
+      process.stdout.write('refused: bad-arguments\n');
+      return EXIT_ERROR;
+    }
+    try {
+      const { recoverPublication } = await import('../lib/research-publication.ts');
+      const flag = textFlag(args, 'vault');
+      process.stdout.write(JSON.stringify(await recoverPublication(runKey, flag === undefined ? {} : { flag })) + '\n');
+      return EXIT_OK;
+    } catch {
+      process.stderr.write('internal error\n');
+      return EXIT_ERROR;
+    }
+  }
+  if (unlessVerdict && action !== 'cancel') throw new Error('unknown option --unless-verdict');
   if (action === 'start' && runKey === undefined) {
     if (question === undefined) throw new Error('--question is required');
     if (slots === undefined || !DIGITS.test(slots)) throw new Error('--slots must be an integer from 1 to 8');
@@ -95,23 +116,13 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vault } = resolveVault({ flag: args.vault });
     // With --unless-verdict no marker is made when a verdict is stored, and the command says so.
     let kept;
-    try { kept = await cancelRun(vault, runKey, {}, { unlessVerdict: args['unless-verdict'] === true }); }
+    try { kept = await cancelRun(vault, runKey, {}, { unlessVerdict }); }
     catch (error) {
       if (error !== LOCK_BUSY) throw error;
       process.stdout.write('refused: lock-busy\n');
       return EXIT_ERROR;
     }
     if (kept) process.stdout.write(kept + '\n');
-  } else if (action === 'recover' && runKey !== undefined && !extra.length && withoutStartFlags) {
-    // One line of codes, counts and ids; nothing else on either stream.
-    try {
-      const { recoverPublication } = await import('../lib/research-publication.ts');
-      const flag = textFlag(args, 'vault');
-      process.stdout.write(JSON.stringify(await recoverPublication(runKey, flag === undefined ? {} : { flag })) + '\n');
-    } catch {
-      process.stderr.write('internal error\n');
-      return EXIT_ERROR;
-    }
   } else if (action === 'folder' && runKey !== undefined && !extra.length && withoutStartFlags) {
     const { path: vault } = resolveVault({ flag: args.vault });
     process.stdout.write(displayPath(ensurePlainRunFolder(vault, runKey)) + '\n');

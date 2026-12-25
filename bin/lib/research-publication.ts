@@ -180,7 +180,7 @@ function read(ctx: CandidateRun): Reading {
     return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, candidate, rows, verdict), decisions: counts } satisfies PublicationAnswer, ...selected };
   }
   if (stored?.publication === 'nothing-selected' && rows.length === 0) {
-    return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer };
+    return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer, ...selected };
   }
   return { answer: repair('state-io') };
 }
@@ -200,7 +200,7 @@ type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<
 
 // One step of publication, under the writer lock and the claim. The record is made only after a check under the
 // lock that the run is neither cancelled nor expired: a marker made first means no record.
-export async function advancePublication(ctx: StepContext): Promise<void> {
+export async function advancePublication(ctx: StepContext, retry = false): Promise<void> {
   const made = await ctx.locked(() => {
     if (!ctx.open()) return false;
     ctx.options.event?.('in-record-lock');
@@ -213,7 +213,8 @@ export async function advancePublication(ctx: StepContext): Promise<void> {
   if (made) ctx.options.event?.('after-record');
   await ctx.locked(() => {
     const state = read(ctx);
-    if (!state.record || state.record.rows.length || state.answer.publication.status !== 'pending' || !state.candidate) return;
+    const { status } = state.answer.publication;
+    if (!state.record || state.record.rows.length || !state.candidate || (status !== 'pending' && !(retry && status === 'needs-repair'))) return;
     // An empty selection writes nothing, and still checks what a publication checks before it finishes.
     const { candidate } = state;
     const changed = candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed');
@@ -326,16 +327,25 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
     ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }), waiting: () => options.event?.('waiting-for-writer-lock') };
   const section = <Value>(work: () => Value | Promise<Value>) => withWriterLock(vault, runKey + '-recover', wait, work);
   let claim: { slot: ClaimSlot; lease: RecoveryLease } | undefined;
+  let finished = false;
   try {
     claim = await section(() => {
+      // Decided again under the lock: a step may have finished the work, or a cancel arrived, while this call waited.
+      const now = read(ctx);
+      const { status: current } = now.answer.publication;
+      if (current === 'complete' || current === 'nothing-selected') { finished = true; return undefined; }
+      if (now.select && closed()) { finished = true; return undefined; }
       const slot = nextClaim(run, clock(), Number.MAX_SAFE_INTEGER);
       if (!slot) return undefined;
-      const lease = { issued: clock(), expires: clock() + CLAIM_LENGTH_MS };
+      // One reading of the clock for both ends: a lease longer than a claim by a millisecond is no lease to any reader.
+      const issued = clock();
+      const lease = { issued, expires: issued + CLAIM_LENGTH_MS };
       return createLease(run, slot, lease) ? { slot, lease } : undefined;
     });
   } catch (error) {
     if (error !== LOCK_BUSY) throw error;
   }
+  if (finished) return answer(read(ctx).select ? closed() : undefined);
   if (!claim) return answer('lock-busy');
   const { slot, lease } = claim;
   const holds = () => holdsLease(run, slot, lease, clock());
@@ -346,7 +356,7 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
   let busy = false;
   try {
     const publisher = { ...ctx, locked, open: () => closed() === undefined, created, options };
-    await advancePublication(publisher);
+    await advancePublication(publisher, true);
     busy = await publishSelection(publisher, true) === 'lock-busy';
   } catch (error) {
     if (error !== LOCK_BUSY && error !== CLAIM_LOST) throw error;
