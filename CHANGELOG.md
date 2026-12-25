@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Docs, what the second judge is told (`SECURITY.md`):** the sentence on a finding that names another vault entry now says that only the finding hides which entry it is: the first reviewer's note beside it is free text and can name the entry by its title or repeat its words. No code changed.
+
 ## [0.22.0] - 2026-12-25
 
 - **Docs, the correction round (spec 59 stage 3):** the `research` row of `docs/REFERENCE.md` describes version-4 runs, the two tickets, the `correction` values, the second judge's view and hand-in, the second reviewer's, the record's `round`, recovery closing a round, and the report's `rounds` and `earlier`. `docs/RELIABILITY.md` now says what the skill says after a stop: report first, cancel only with no verdict stored, recover otherwise.
