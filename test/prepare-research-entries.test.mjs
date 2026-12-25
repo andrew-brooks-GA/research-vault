@@ -200,7 +200,7 @@ test('prepareResearchEntries compares an existing file by its raw bytes, not by 
   const before = everyFile(vault);
   const prepared = await prepare(vault, [spec], { now: NOW });
   assert.deepEqual(prepared.entries, []);
-  assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${planned.id}` }]);
+  assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${planned.id}`, kind: 'destination' }]);
   assert.deepEqual(everyFile(vault), before);
 });
 
@@ -210,7 +210,7 @@ test('prepareResearchEntries reports a different entry at a planned id as a dest
   put(vault, 'question', expected.id);
   const before = everyFile(vault);
   const prepared = await prepare(vault, [SECOND_NOTE], { now: NOW });
-  assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${expected.id}` }]);
+  assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${expected.id}`, kind: 'destination' }]);
   assert.deepEqual(prepared.entries, []);
   assert.deepEqual(everyFile(vault), before);
 });
@@ -262,7 +262,7 @@ test('prepareResearchEntries reports a reference that names no entry, as the ope
   assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(prepared.entries, []);
   assert.deepEqual(prepared.errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false,
-    error: 'unresolved reference: 2026-11-12-no-such-source; use actual reused IDs when replanning' }]);
+    error: 'unresolved reference: 2026-11-12-no-such-source; use actual reused IDs when replanning', kind: 'unresolved-reference' }]);
 });
 
 test('prepareResearchEntries resolves a reference to an entry planned before it and not to one planned after', async t => {
@@ -306,7 +306,7 @@ for (const [layout, build] of [
     const before = everyFile(root);
     const prepared = await prepare(vault, [SECOND_NOTE], { now: NOW });
     assert.deepEqual(prepared.entries, []);
-    assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${expected.id}` }]);
+    assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${expected.id}`, kind: 'destination' }]);
     assert.deepEqual(everyFile(root), before);
   });
 }

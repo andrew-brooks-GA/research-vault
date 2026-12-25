@@ -190,42 +190,78 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
 }
 const RESEARCH_KINDS: readonly string[] = ['question', 'note', 'synthesis'];
 export type PreparedResearchEntry = { index: number; id: string; path: string; bytes: Buffer; sha256: string; exists: boolean };
-type ResearchPreparation = { entries: PreparedResearchEntry[]; schemaDigest: string; errors: Fault[] };
+// Where a preparation fault comes from, set where it is raised: the caller maps a fault by this and not by its message.
+export type ResearchFaultKind = 'destination' | 'unresolved-reference' | 'ambiguous-reference' | 'invalid-value' | 'input' | 'vault-read';
+export type ResearchFault = Fault & { kind: ResearchFaultKind };
+type ResearchPreparation = { entries: PreparedResearchEntry[]; schemaDigest: string; errors: ResearchFault[] };
+type PlannedResearchEntry = { index: number; planned: RenderedEntry; bytes: Buffer; present: boolean };
+const byIndex = (left: ResearchFault, right: ResearchFault): number => Number('index' in left && left.index) - Number('index' in right && right.index);
+const conflict = (id: string): Error => Object.assign(new Error(`destination conflict: ${id}`), { code: 'DESTINATION_CONFLICT' });
 // Spec 58 part one, plan step 1: what a protected run's questions, notes and synthesis would be written as, with
 // the render() the operation publishes with. It takes no lock, saves no receipt and writes nothing. It prepares
 // no source: source reuse can choose another entry than the one rendered, and a research plan writes none.
+// The order matters (plan review nine, finding 155): every spec is rendered; each destination is then judged by
+// lstat and its raw bytes, with nothing parsed; and only when no destination is in conflict is the vault walked,
+// so the walk never opens a destination that is a folder, a FIFO or a link.
 export function prepareResearchEntries(vaultPath: VaultRoot, specs: readonly unknown[], opts: OperationOptions & { now: string }): ResearchPreparation {
   const clock = new Date();
   const vault = fs.realpathSync(vaultPath);
   const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
-  const existing = readAllEntries(vault);
-  const availableIds = existing.map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id);
-  const entries: PreparedResearchEntry[] = [], errors: Fault[] = [];
+  const errors: ResearchFault[] = [], rendered: PlannedResearchEntry[] = [];
+  const fail = (kind: ResearchFaultKind, index: number, failure: unknown): void => {
+    errors.push({ ...fault(errorCode(failure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', index, failure), kind });
+  };
   for (const [index, spec] of specs.entries()) {
     try {
       if (!isRecord(spec)) throw new Error('entry must be an object');
       if (!RESEARCH_KINDS.some((kind: string) => kind === spec.type)) throw new Error('a research entry is a question, a note or a synthesis');
       if (spec.contentFile !== undefined) throw new Error('a research entry takes no contentFile');
       const planned = render(vault, { spec, bytes: null }, opts.now, opts, clock);
-      if (entries.some((earlier: PreparedResearchEntry) => earlier.id === planned.id)) throw new Error(`two entries of the plan have the id ${planned.id}`);
-      const bytes = Buffer.from(planned.text);
-      const holders = existing.filter((entry: ReturnType<typeof readAllEntries>[number]) => entry.id === planned.id);
-      // The destination is a regular file in a real folder or it is free: a link there, or a folder that is a link,
-      // is another entry's place even when the walk passed it by or what it leads to holds the planned bytes.
-      const folder = fs.lstatSync(dirname(planned.path), { throwIfNoEntry: false }), destination = fs.lstatSync(planned.path, { throwIfNoEntry: false });
-      const regular = (!folder || folder.isDirectory()) && (!destination || destination.isFile());
-      // Raw bytes, not decoded text: two files can decode to one string and differ on disk.
-      const exists = regular && destination !== undefined && holders.length === 1
-        && holders.every((holder: ReturnType<typeof readAllEntries>[number]) => holder.path === planned.path && fs.readFileSync(holder.path).equals(bytes));
-      if (!regular || ((holders.length || destination) && !exists)) throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
-      assertReferences(planned, availableIds);
-      entries.push({ index, id: planned.id, path: relative(vault, planned.path).split(sep).join('/'), bytes, sha256: sha256Hex(bytes), exists });
-      if (!exists) availableIds.push(planned.id);
-    } catch (preparationFailure) {
-      errors.push(fault(errorCode(preparationFailure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', index, preparationFailure));
+      if (rendered.some((earlier: PlannedResearchEntry) => earlier.planned.id === planned.id)) throw new Error(`two entries of the plan have the id ${planned.id}`);
+      rendered.push({ index, planned, bytes: Buffer.from(planned.text), present: false });
+    } catch (renderFailure) {
+      const message = renderFailure instanceof Error ? renderFailure.message : '';
+      fail(message.startsWith('unknown ') && message.includes(' (allowed: ') ? 'invalid-value' : 'input', index, renderFailure);
     }
   }
-  return { entries, schemaDigest, errors };
+  // The destination is a regular file in a real folder or it is free: a link there, or a folder that is a link,
+  // is another entry's place even when what it leads to holds the planned bytes.
+  // Raw bytes, not decoded text: two files can decode to one string and differ on disk.
+  let occupied = false;
+  for (const item of rendered) {
+    const { planned, bytes } = item;
+    try {
+      const folder = fs.lstatSync(dirname(planned.path), { throwIfNoEntry: false }), destination = fs.lstatSync(planned.path, { throwIfNoEntry: false });
+      if ((folder && !folder.isDirectory()) || (destination && !destination.isFile())) throw conflict(planned.id);
+      item.present = destination !== undefined;
+      if (item.present && !fs.readFileSync(planned.path).equals(bytes)) throw conflict(planned.id);
+    } catch (destinationFailure) {
+      occupied = true;
+      fail('destination', item.index, errorCode(destinationFailure) === 'DESTINATION_CONFLICT' ? destinationFailure : conflict(planned.id));
+    }
+  }
+  if (occupied) return { entries: [], schemaDigest, errors: errors.sort(byIndex) };
+  let existing: ReturnType<typeof readAllEntries>;
+  try { existing = readAllEntries(vault); }
+  catch (walkFailure) {
+    for (const item of rendered) fail('vault-read', item.index, walkFailure);
+    return { entries: [], schemaDigest, errors };
+  }
+  const availableIds = existing.map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id);
+  const entries: PreparedResearchEntry[] = [];
+  for (const { index, planned, bytes, present } of rendered) {
+    const holders = existing.filter((entry: ReturnType<typeof readAllEntries>[number]) => entry.id === planned.id);
+    const exists = present && holders.length === 1 && holders.every((holder: ReturnType<typeof readAllEntries>[number]) => holder.path === planned.path);
+    if ((holders.length || present) && !exists) { fail('destination', index, conflict(planned.id)); continue; }
+    try { assertReferences(planned, availableIds); }
+    catch (referenceFailure) {
+      fail(errorCode(referenceFailure) === 'DESTINATION_CONFLICT' ? 'ambiguous-reference' : 'unresolved-reference', index, referenceFailure);
+      continue;
+    }
+    entries.push({ index, id: planned.id, path: relative(vault, planned.path).split(sep).join('/'), bytes, sha256: sha256Hex(bytes), exists });
+    if (!exists) availableIds.push(planned.id);
+  }
+  return { entries, schemaDigest, errors: errors.sort(byIndex) };
 }
 function validReceipt(receipt: unknown, key: string, vault: string, count: number): asserts receipt is Receipt {
   if (!isRecord(receipt) || receipt.schemaVersion !== 1 || receipt.operationId !== key || receipt.vault !== vault || !/^\d{4}-\d{2}-\d{2}$/.test(String(receipt.created)) ||
