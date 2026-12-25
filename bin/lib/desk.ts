@@ -67,8 +67,10 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   }
   const ticket = checkHandInTicket(args.ticket, options);
   if (ticket.reason !== undefined) return refused(ticket.reason);
-  // The second reviewer's hand-in has no meaning yet (spec 59 stage 3, step 3).
-  if (ticket.kind === 'v2') return refused('not-ready');
+  if (ticket.kind === 'v2') {
+    const { handInSecondVerdict } = await import('./research-correction.ts');
+    return handInAnswer(await handInSecondVerdict(args.ticket, ticket, args.result, options));
+  }
   if (ticket.kind === 'j2') {
     const { handInCorrection } = await import('./research-correction.ts');
     return handInAnswer(await handInCorrection(args.ticket, ticket, args.result, options));

@@ -1,8 +1,8 @@
 // Spec 59 stage 3, step 2: when a correction round is due, the correction a second judge hands in, its preparation in
-// slots 4 and 5, and the view that judge reads. Every run folder is built by the calls that build a real one.
+// slots 4 and 5, and the view that judge reads. Step 3: what the second reviewer reads and the verdict it hands in. Every run folder is built by the calls that build a real one.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -364,4 +364,217 @@ test('a version-3 run with a flagged note and a withheld synthesis publishes at 
   assert.deepEqual([answer.publication.status, answer.outcome, 'correction' in answer], ['complete', 'notes', false]);
   assert.deepEqual(Object.keys(saved(fx, 'publication.json')), ['operationId', 'candidate', 'verdict', 'rows']);
   assert.equal('correction' in await report(fx), false);
+});
+
+// The second reviewer (spec 59 stage 3, step 3). The second candidate holds the kept note 1, the corrected note 2, which
+// has the id the first one had, and the new synthesis.
+async function prepared(fx) {
+  assert.deepEqual(await correct(fx), ACCEPTED);
+  assert.equal((await step(fx)).correction, 'candidate');
+  return fx;
+}
+const second = async t => prepared(await due(t));
+const SECOND_DECISIONS = [{ kind: 'note', index: 2, decision: 'supported' }, { kind: 'synthesis', index: 1, decision: 'supported' }];
+const readWhole = async (fx, entries) => {
+  for (const { kind, index } of entries) assert.equal((await view(fx, fx.tickets.reviewer2, { view: 'draft', kind, index, lines: 200 })).next, undefined);
+};
+const secondVerdict = fx => ({ candidate: sha256(readFileSync(file(fx, 'candidate-4.json'))), decisions: structuredClone(SECOND_DECISIONS), findings: [] });
+const reviewAgain = (fx, result = secondVerdict(fx), options) => deskCall(fx, 'hand_in', { ticket: fx.tickets.reviewer2, result }, options);
+// A second verdict that is refused leaves the first one as it was, and none of its own.
+async function refusedVerdict(fx, result, reason, options) {
+  const before = readFileSync(file(fx, 'verdict.json'));
+  assert.deepEqual(await reviewAgain(fx, result, options), refusal(reason));
+  assert.equal(has(fx, 'verdict-2.json'), false);
+  assert.deepEqual(readFileSync(file(fx, 'verdict.json')), before);
+}
+
+test('the second reviewer\'s draft listing marks the kept entries, which can be read, and the first reviewer\'s is still the first candidate\'s', async t => {
+  const fx = await second(t);
+  const { candidate: hash, entries } = await view(fx, fx.tickets.reviewer2, { view: 'draft' });
+  assert.equal(hash, sha256(readFileSync(file(fx, 'candidate-4.json'))));
+  assert.deepEqual(entries.map(row => [row.kind, row.index, row.kept]), [['note', 1, true], ['note', 2, undefined], ['synthesis', 1, undefined]]);
+  const kept = await view(fx, fx.tickets.reviewer2, { view: 'draft', kind: 'note', index: 1, lines: 200 });
+  assert.deepEqual([kept.candidate, kept.total, kept.lines[0]], [hash, entries[0].lines, { n: 1, text: '---' }]);
+  const first = await view(fx, fx.tickets.reviewer, { view: 'draft' });
+  assert.equal(first.candidate, sha256(readFileSync(file(fx, 'candidate-1.json'))));
+  assert.deepEqual(first.entries.map(row => [row.kind, row.index, 'kept' in row]), [['question', 1, false], ['note', 1, false], ['note', 2, false], ['synthesis', 1, false]]);
+});
+
+test('the second reviewer\'s page view shows the added quotes of both rounds', async t => {
+  const fx = await second(t);
+  const { claims } = await view(fx, fx.tickets.reviewer2, { view: 'page', page: 0 });
+  assert.deepEqual(claims.slice(1).map(row => [row.added, row.quote, row.found]), [[0, ADDED, true], [1, LATER, true]]);
+});
+
+test('a second reviewer reads nothing until a second candidate is ready', async t => {
+  const fx = await due(t);
+  const ask = () => view(fx, fx.tickets.reviewer2, { view: 'draft' });
+  assert.deepEqual(await ask(), { refusal: 'refused: not-ready' });
+  await prepared(fx);
+  assert.equal((await ask()).view, 'draft');
+});
+
+test('the second reviewer\'s calls are counted apart from the first reviewer\'s', async t => {
+  const fx = await second(t);
+  const before = readFileSync(file(fx, 'review-evidence-count.json'));
+  await view(fx, fx.tickets.reviewer2, { view: 'draft' });
+  assert.equal((await view(fx, fx.tickets.reviewer2, { view: 'list' })).view, 'list');
+  assert.equal(saved(fx, 'review-evidence-count-2.json'), 2);
+  assert.deepEqual(readFileSync(file(fx, 'review-evidence-count.json')), before);
+  assert.deepEqual((await deskCall(fx, 'read_evidence', { ticket: fx.tickets.reviewer2, view: 'list' }, { evidenceCallLimit: 2 })), refusal('call-limit'));
+});
+
+test('no view gives the second reviewer the first verdict\'s findings or note', async t => {
+  const fx = await candidate(t);
+  await decide(fx, result => flagNote(result, { note: NOTE_MARK }));
+  await prepared(fx);
+  const ticket = fx.tickets.reviewer2;
+  const { entries } = await view(fx, ticket, { view: 'draft' });
+  const asked = [{ view: 'draft' }, ...entries.map(({ kind, index }) => ({ view: 'draft', kind, index, lines: 200 })), { view: 'list' },
+    { view: 'page', page: 0 }, { view: 'text', page: 0 }, { view: 'search', words: ['privateResearchMarker'] }, { view: 'vault', words: ['privateResearchMarker'] }];
+  const said = [];
+  for (const args of asked) {
+    const answer = await view(fx, ticket, args);
+    assert.equal(answer.view, args.view);
+    said.push(JSON.stringify(answer));
+  }
+  for (const secret of [NOTE_MARK, 'exceeds-evidence', 'wider-scope', 'flagged', '"findings"']) assert.ok(!said.join('\n').includes(secret), secret);
+  assert.deepEqual(await view(fx, ticket, { view: 'correction' }), { refusal: 'refused: bad-arguments' });
+});
+
+test('a second verdict is stored as verdict-2.json, the round is decided, and the first verdict keeps its bytes', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS);
+  const before = readFileSync(file(fx, 'verdict.json'));
+  const result = secondVerdict(fx);
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  const { reviewer, resultSha256, ...rest } = saved(fx, 'verdict-2.json');
+  assert.deepEqual(rest, { candidate: result.candidate, instructions: 4, result, entries: [] });
+  assert.equal(reviewer, saved(fx, 'verdict.json').reviewer);
+  assert.equal(resultSha256, sha256(JSON.stringify(result)));
+  assert.deepEqual(readFileSync(file(fx, 'verdict.json')), before);
+  assert.equal((await report(fx)).correction, 'decided');
+});
+
+test('the same second verdict again is accepted and another is already-used', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS);
+  assert.deepEqual(await reviewAgain(fx), ACCEPTED);
+  const before = snapshot(fx.folder);
+  assert.deepEqual(await reviewAgain(fx), ACCEPTED);
+  const other = secondVerdict(fx);
+  other.decisions[1].decision = 'not-reviewed';
+  assert.deepEqual(await reviewAgain(fx, other), refusal('already-used'));
+  assert.deepEqual(snapshot(fx.folder), before);
+});
+
+test('a decision, or a finding, of the second reviewer on a kept entry is refused with kept-entry', async t => {
+  const fx = await second(t);
+  await readWhole(fx, [{ kind: 'note', index: 1 }, ...SECOND_DECISIONS]);
+  const decided = secondVerdict(fx);
+  decided.decisions.unshift({ kind: 'note', index: 1, decision: 'supported' });
+  await refusedVerdict(fx, decided, 'bad-verdict kept-entry');
+  const found = secondVerdict(fx);
+  found.findings.push({ kind: 'note', index: 1, line: 1, code: 'exceeds-evidence', reason: 'wider-scope' });
+  await refusedVerdict(fx, found, 'bad-verdict kept-entry');
+});
+
+test('supported for a corrected entry the second reviewer did not read whole is refused, though the first reviewer read every line', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS.slice(1));
+  await refusedVerdict(fx, secondVerdict(fx), 'bad-verdict not-covered');
+});
+
+test('a replacement with its first id and another body, and the synthesis that names it, are the second reviewer\'s to decide', async t => {
+  const fx = await second(t);
+  const [before, after] = ['candidate-1.json', 'candidate-4.json'].map(name => saved(fx, name).entries.find(row => row.kind === 'note' && row.index === 2));
+  assert.equal(after.id, before.id);
+  assert.notEqual(after.text, before.text);
+  await readWhole(fx, SECOND_DECISIONS);
+  for (const left of [0, 1]) {
+    const short = secondVerdict(fx);
+    short.decisions.splice(left, 1);
+    await refusedVerdict(fx, short, 'bad-verdict bad-decision');
+  }
+  assert.deepEqual(await reviewAgain(fx), ACCEPTED);
+});
+
+test('a handle given to the first reviewer is refused for the second, whose own handle is taken', async t => {
+  const fx = await candidate(t);
+  put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
+  const search = ticket => view(fx, ticket, { view: 'vault', words: ['unrelatedMarker'] });
+  const { hits: [{ handle, n }] } = await search(fx.tickets.reviewer);
+  await prepared(await decide(fx));
+  await readWhole(fx, SECOND_DECISIONS);
+  const result = secondVerdict(fx);
+  flagNote(result, { code: 'contradicted-vault', reason: 'says-otherwise', against: { entry: handle, line: n } });
+  assert.deepEqual(await view(fx, fx.tickets.reviewer2, { view: 'entry', handle }), { refusal: 'refused: bad-arguments' });
+  await refusedVerdict(fx, result, 'bad-verdict bad-against');
+  assert.equal((await search(fx.tickets.reviewer2)).hits[0].handle, handle);
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  assert.deepEqual(saved(fx, 'verdict-2.json').entries.map(row => [row.handle, row.name]), [[handle, '2025-11-01-elsewhere.md']]);
+});
+
+test('a second verdict handed in after recovery made the publication record is refused closed and stores nothing', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS);
+  assert.equal((await recover(fx)).publication.status, 'complete');
+  const before = snapshot(fx.vault);
+  await refusedVerdict(fx, secondVerdict(fx), 'closed');
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+test('a second verdict is refused not-ready before a second candidate is ready, and taken after', async t => {
+  const fx = await due(t);
+  const early = { candidate: sha256(readFileSync(file(fx, 'candidate-1.json'))), decisions: structuredClone(SECOND_DECISIONS), findings: [] };
+  await refusedVerdict(fx, early, 'not-ready');
+  assert.deepEqual(await correct(fx), ACCEPTED);
+  await refusedVerdict(fx, early, 'not-ready');
+  await step(fx);
+  await readWhole(fx, SECOND_DECISIONS);
+  assert.deepEqual(await reviewAgain(fx), ACCEPTED);
+});
+
+test('a second verdict is refused not-ready when the first one was edited, and taken when it is put back', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS);
+  const first = readFileSync(file(fx, 'verdict.json'), 'utf8');
+  writeFileSync(file(fx, 'verdict.json'), first.replace('"flagged"', '"supported"'));
+  await refusedVerdict(fx, secondVerdict(fx), 'not-ready');
+  writeFileSync(file(fx, 'verdict.json'), first);
+  assert.deepEqual(await reviewAgain(fx), ACCEPTED);
+});
+
+test('a cancel that arrives while a second verdict waits for the writer lock refuses it', async t => {
+  const fx = await second(t);
+  await readWhole(fx, SECOND_DECISIONS);
+  const lock = join(fx.vault, '.capture-operations', 'writer.lock');
+  mkdirSync(lock);
+  let waited = 0;
+  // The marker is made after the first ticket check, and the lock let go.
+  await refusedVerdict(fx, secondVerdict(fx), 'cancelled', { lockWaitMs: 5000, lockPollMs: 10, monotonicNow: undefined, event: point => {
+    if (point !== 'waiting-for-writer-lock' || waited++) return;
+    writeFileSync(file(fx, 'cancelled'), '');
+    rmdirSync(lock);
+  } });
+  assert.ok(waited > 0);
+});
+
+test('the stored second verdict is read back with its decisions, and is invalid with one for a kept entry or for another candidate', async t => {
+  const { storedVerdict } = await import('../bin/lib/research-publication.ts');
+  const fx = await second(t);
+  const candidate = saved(fx, 'candidate-4.json');
+  const result = secondVerdict(fx);
+  const read = () => storedVerdict(fx.folder, candidate, result.candidate, 2);
+  assert.equal(read(), undefined);
+  await readWhole(fx, SECOND_DECISIONS);
+  flagNote(result, { note: NOTE_MARK });
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  const stored = saved(fx, 'verdict-2.json');
+  assert.deepEqual(read(), { decisions: result.decisions, entries: [], sha256: sha256(readFileSync(file(fx, 'verdict-2.json'))), reviewer: stored.reviewer, instructions: 4,
+    findings: [{ kind: 'note', index: 2, line: DETAIL_LINE, code: 'exceeds-evidence', reason: 'wider-scope' }] });
+  assert.equal(storedVerdict(fx.folder, candidate, sha256(readFileSync(file(fx, 'candidate-1.json'))), 2), 'invalid');
+  const edited = { ...result, decisions: [{ kind: 'note', index: 1, decision: 'supported' }, ...result.decisions] };
+  writeFileSync(file(fx, 'verdict-2.json'), JSON.stringify({ ...stored, resultSha256: sha256(JSON.stringify(edited)), result: edited }));
+  assert.equal(read(), 'invalid');
 });

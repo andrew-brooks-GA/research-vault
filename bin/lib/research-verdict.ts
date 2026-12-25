@@ -3,29 +3,32 @@
 // candidate: `supported`, `flagged` or `not-reviewed`. It is stored once, as verdict.json, under the vault's writer
 // lock, after the ticket is checked again there, so a cancel or an expiry that arrived while the call waited
 // refuses it. A refusal changes no file. A version-3 run's findings also say why (spec 59 D1): a reason, and
-// optionally what evidence the line was set against, a group and a note.
+// optionally what evidence the line was set against, a group and a note. The correction round's reviewer hands in a
+// verdict on the second candidate, stored as verdict-2.json: it decides each entry that was not kept.
 import { readdirSync } from 'node:fs';
 import { bodyText, MIN_BODY_CHARS, runReviewerHash } from './gate.ts';
 import { sha256Hex } from './hash.ts';
-import { boundRunFile, boundSource, checkDestinations, HANDLE, handleBytes, readHandles, reviewCandidate } from './research-candidate.ts';
+import { boundRunFile, boundSource, checkDestinations, HANDLE, handleBytes, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, HandleEntry } from './research-candidate.ts';
 import { quotesFile } from './research-pages.ts';
 import { DRAFT_KINDS, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind } from './research-plan-stage.ts';
-import { paragraphText } from './research-proposal.ts';
+import { CORRECTION_ROUND, paragraphText } from './research-proposal.ts';
+import type { Round } from './research-proposal.ts';
 import { FINDING_CODES, fileLines } from './research-review.ts';
-import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge } from './research-run.ts';
+import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
-import { VERDICT_FILE } from './research-state.ts';
+import { PUBLICATION_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { isoDay } from './time.ts';
 import { isIntegerInRange } from './unknowns.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 
-// The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, and that of a run
-// whose findings give reasons.
+// The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, that of a run whose
+// findings give reasons, and that of the correction round's reviewer.
 const DECISIONS_INSTRUCTIONS = 1;
 const REASONS_INSTRUCTIONS = 3;
+const SECOND_INSTRUCTIONS = 4;
 export const DECISIONS: readonly ['supported', 'flagged', 'not-reviewed'] = ['supported', 'flagged', 'not-reviewed'];
 export const REASONS: readonly string[] = ['no-support', 'dropped-qualification', 'wider-scope', 'single-account', 'wrong-speaker', 'wrong-version',
   'count', 'cause', 'ranking', 'says-otherwise', 'absence', 'unreadable', 'other'];
@@ -126,8 +129,10 @@ function coveredLines(run: string, candidate: string): Map<string, Set<number>> 
   return covered;
 }
 
-function storedVerdict(run: string): string | undefined {
-  const saved = readRunJson(run, VERDICT_FILE);
+export const verdictFile = (round: Round): string => round === 1 ? VERDICT_FILE : SECOND_VERDICT_FILE;
+
+function storedVerdict(run: string, round: Round): string | undefined {
+  const saved = readRunJson(run, verdictFile(round));
   if (saved === undefined) return undefined;
   if (!isPlainObject(saved) || typeof saved.resultSha256 !== 'string') throw new Error('invalid stored verdict');
   return saved.resultSha256;
@@ -153,7 +158,7 @@ function namesPage(run: string, vault: string, candidate: Candidate, { pages, ro
 
 // The entries the findings name by handle, each once, as they are in the vault now; `undefined` when what some finding
 // is set against does not exist.
-function namedEntries(run: string, vault: string, review: Review, findings: readonly Finding[]): NamedEntry[] | undefined {
+function namedEntries(run: string, vault: string, review: Review, findings: readonly Finding[], round: Round): NamedEntry[] | undefined {
   const named = new Map<string, NamedEntry & { lines: number }>();
   for (const { against } of findings) {
     if (!against) continue;
@@ -164,7 +169,7 @@ function namedEntries(run: string, vault: string, review: Review, findings: read
     const { entry: handle, line } = against;
     let entry = named.get(handle);
     if (!entry) {
-      const given = readHandles(run)[Number(HANDLE.exec(handle)?.[1]) - 1];
+      const given = readHandles(run, round)[Number(HANDLE.exec(handle)?.[1]) - 1];
       const bytes = given && handleBytes(vault, given);
       if (!bytes) return undefined;
       entry = { handle, ...given, sha256: sha256Hex(bytes), lines: fileLines(bytes.toString('utf8')).length };
@@ -175,15 +180,24 @@ function namedEntries(run: string, vault: string, review: Review, findings: read
   return [...named.values()].map(({ handle, folder, name, sha256 }) => ({ handle, folder, name, sha256 }));
 }
 
+// Which round's candidate a verdict is on, and what is asked under the lock before a new one is checked: a refusal, or
+// `undefined`.
+export type VerdictRound = { round: Round; ready: () => string | undefined };
+const FIRST_VERDICT: VerdictRound = { round: 1, ready: () => undefined };
+
 // Everything that is decided under the lock, in order. The first refusal ends it.
-function store(ticket: string, checked: Ticket, verdict: Verdict, options: VerdictOptions): string {
+function store(ticket: string, checked: Ticket, verdict: Verdict, options: VerdictOptions, { round, ready }: VerdictRound): string {
   const again = checkHandInTicket(ticket, options);
   if (again.reason !== undefined) return again.reason;
   const { run, vault, runKey, record } = checked;
+  // A publication record closes the correction round, for the same verdict again too.
+  if (round === CORRECTION_ROUND && runFile(run, PUBLICATION_FILE).entry) return 'closed';
   const resultSha256 = sha256Hex(JSON.stringify(verdict));
-  const existing = storedVerdict(run);
+  const existing = storedVerdict(run, round);
   if (existing !== undefined) return existing === resultSha256 ? 'accepted' : 'already-used';
-  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) });
+  const refusal = ready();
+  if (refusal !== undefined) return refusal;
+  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) }, round);
   if (typeof review === 'string') return review;
   const { candidate, hash } = review;
   if (verdict.candidate !== hash) return 'bad-verdict other-candidate';
@@ -191,7 +205,9 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   const key = (row: { kind: EntryKind; index: number }) => `${row.kind} ${row.index}`;
   const known = new Map(entries.map(entry => [key(entry), entry]));
   if (verdict.decisions.some(row => !known.has(key(row)))) return 'bad-verdict bad-entry';
-  if (verdict.decisions.length !== entries.length || new Set(verdict.decisions.map(key)).size !== entries.length) return 'bad-verdict bad-decision';
+  if ([...verdict.decisions, ...verdict.findings].some(row => isKept(candidate, row))) return 'bad-verdict kept-entry';
+  const total = entries.filter(entry => !isKept(candidate, entry)).length;
+  if (verdict.decisions.length !== total || new Set(verdict.decisions.map(key)).size !== total) return 'bad-verdict bad-decision';
   const decided = new Map(verdict.decisions.map(row => [key(row), row.decision]));
   const found = new Set<string>();
   for (const finding of verdict.findings) {
@@ -207,20 +223,21 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   for (const row of verdict.decisions.filter(decision => decision.decision === 'supported')) {
     const entry = known.get(key(row));
     const lines = covered.get(key(row));
-    const total = entry ? fileLines(entry.text).length : 0;
-    for (let line = 1; line <= total; line++) if (!lines?.has(line)) return 'bad-verdict not-covered';
+    const last = entry ? fileLines(entry.text).length : 0;
+    for (let line = 1; line <= last; line++) if (!lines?.has(line)) return 'bad-verdict not-covered';
   }
   if (candidate.binding.sources.some(source => boundSource(vault, candidate, source.id) === 'changed')
       || checkDestinations(vault, candidate, new Set()) !== undefined) return 'changed';
-  const named = namedEntries(run, vault, review, verdict.findings);
+  const named = namedEntries(run, vault, review, verdict.findings, round);
   if (!named) return 'bad-verdict bad-against';
   const reviewer = runReviewerHash();
   if (!reviewer) return 'reviewer-missing';
   // Renamed into place: a failed write leaves no verdict.
   const reasons = givesReasons(record.schemaVersion);
+  const instructions = round === CORRECTION_ROUND ? SECOND_INSTRUCTIONS : reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS;
   try {
-    replaceRunJson(run, VERDICT_FILE, { candidate: hash, reviewer, instructions: reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS,
-      resultSha256, result: verdict, ...(reasons ? { entries: named } : {}) });
+    replaceRunJson(run, verdictFile(round), { candidate: hash, reviewer, instructions, resultSha256, result: verdict,
+      ...(reasons ? { entries: named } : {}) });
   }
   catch { return 'error'; }
   return 'accepted';
@@ -240,7 +257,8 @@ export async function handInUnderLock(checked: Ticket, owner: string, options: V
   }
 }
 
-export async function handInCandidateVerdict(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<string> {
+export async function handInCandidateVerdict(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {},
+  round: VerdictRound = FIRST_VERDICT): Promise<string> {
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
   let verdict: Verdict;
   try { verdict = verdictShape(input, checked.runKey, givesReasons(checked.record.schemaVersion)); }
@@ -248,5 +266,5 @@ export async function handInCandidateVerdict(ticket: string, checked: Ticket, in
     if (error instanceof Error && error.cause === SHAPE) return `bad-verdict ${error.message}`;
     throw error;
   }
-  return handInUnderLock(checked, 'verdict', options, () => store(ticket, checked, verdict, options));
+  return handInUnderLock(checked, 'verdict', options, () => store(ticket, checked, verdict, options, round));
 }

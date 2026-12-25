@@ -6,9 +6,11 @@ import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
-import { boundRunFile, boundSource, HANDLE, HANDLE_FILE, readHandles, reviewCandidate } from './research-candidate.ts';
+import { boundRunFile, boundSource, HANDLE, handleFile, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
 import { isoDay } from './time.ts';
 import { parseJson } from './unknowns.ts';
+import { CORRECTION_ROUND } from './research-proposal.ts';
+import type { Round } from './research-proposal.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { checkedEntry, draftEntries, fileLines } from './research-review.ts';
@@ -23,6 +25,7 @@ import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
 const REVIEW_COUNT_FILE = 'review-evidence-count.json';
+const SECOND_REVIEW_COUNT_FILE = 'review-evidence-count-2.json'; // of the correction round's reviewer
 const CORRECTION_COUNT_FILE = 'correction-evidence-count.json'; // of the correcting judge
 const PLUGIN_ROOT = join(import.meta.dirname, '..', '..');
 const VAULT_HITS_MAX = 30;
@@ -335,8 +338,8 @@ function matchingLine(raw: string, body: string, terms: RegExp[]) {
     ?? titleLine;
 }
 
-function vaultSearch(run: string, vault: string, words: string[], excluded: Set<string>): string {
-  const handles = readHandles(run);
+function vaultSearch(run: string, vault: string, words: string[], excluded: Set<string>, round: Round): string {
+  const handles = readHandles(run, round);
   const priorCount = handles.length;
   const terms = searchTerms(words);
   const hits: Item[] = [];
@@ -362,16 +365,16 @@ function vaultSearch(run: string, vault: string, words: string[], excluded: Set<
     hits.push(hit);
     seen.add(read.canonical);
   }
-  if (handles.length > priorCount) replaceRunJson(run, HANDLE_FILE, handles);
+  if (handles.length > priorCount) replaceRunJson(run, handleFile(round), handles);
   return JSON.stringify({ view: 'vault', hits, more });
 }
 
 // The `vault` and `entry` views: entries of the vault other than the run's own, which `excluded` names.
-function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { view: 'vault' | 'entry' }>, excluded: Set<string>) {
+function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { view: 'vault' | 'entry' }>, excluded: Set<string>, round: Round = 1) {
   const { view } = input;
-  if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded) };
+  if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded, round) };
   const ordinal = Number(HANDLE.exec(input.handle)?.[1]);
-  const handle = readHandles(run)[ordinal - 1];
+  const handle = readHandles(run, round)[ordinal - 1];
   const read = handle && otherEntry(vault, join(vault, handle.folder, handle.name));
   if (!read || excluded.has(read.entry.id) || excluded.has(basename(read.canonical, '.md'))) return { refusal: 'bad-arguments' };
   return { text: fileView(read.entry.raw, input.from, input.lines, { view, handle: input.handle }) };
@@ -449,7 +452,8 @@ function correctionEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, 
 }
 
 // The draft of a version-2 run is its candidate: the entries as they would be written, read from the candidate file
-// with no entry in the vault. Every answer carries the candidate's hash, and the listing each entry's planned id.
+// with no entry in the vault. Every answer carries the candidate's hash, and the listing each entry's planned id. The
+// listing of a correction's candidate marks the entries that were kept, which its reviewer reads and does not decide.
 function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candidate, hash }: ReviewRead) {
   const { view } = input;
   if (input.kind === undefined) {
@@ -458,7 +462,7 @@ function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candid
       const entry = entries[i];
       if (!entry) throw new Error('missing research candidate entry');
       return { kind: entry.kind, index: entry.index, id: entry.id, title: candidateTitle(entry.text),
-        lines: fileLines(entry.text).length };
+        lines: fileLines(entry.text).length, ...(isKept(candidate, entry) ? { kept: true } : {}) };
     }, (items, next) => ({ view, candidate: hash, entries: items, next })) };
   }
   const entry = candidate.entries.find(row => row.kind === input.kind && row.index === input.index);
@@ -473,12 +477,15 @@ function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candid
 
 // A reviewer's call on a version-2 run. Sources and run files are read through the candidate's binding, and one
 // that changed refuses the call. A numbered draft read leaves a coverage record, written after the call is counted;
-// when the count or the record cannot be written the call is refused and no answer is returned.
+// when the count or the record cannot be written the call is refused and no answer is returned. The second reviewer
+// (spec 59 D7) reads the correction's candidate, with handles and a count of its own, and nothing of the first verdict.
 function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: EvidenceInput | ReviewInput, options: EvidenceOptions) {
   const { run, vault, runKey, record } = checked;
-  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) });
+  const round = checked.kind === 'v2' ? CORRECTION_ROUND : 1;
+  const counter = round === 1 ? REVIEW_COUNT_FILE : SECOND_REVIEW_COUNT_FILE;
+  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) }, round);
   if (typeof review === 'string') return { refusal: review };
-  const used = usedCalls(run, REVIEW_COUNT_FILE);
+  const used = usedCalls(run, counter);
   if (used >= callLimit(options)) return { refusal: 'call-limit' };
   const { candidate, pages, rows } = review;
   const evidence: Evidence = {
@@ -504,7 +511,7 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   try {
     if (input.view === 'draft') answer = candidateDraft(input, review);
     else if (input.view === 'vault' || input.view === 'entry') {
-      answer = otherEntries(run, vault, input, new Set([...candidate.entries.map(entry => entry.id), ...candidate.binding.sources.map(source => source.id)]));
+      answer = otherEntries(run, vault, input, new Set([...candidate.entries.map(entry => entry.id), ...candidate.binding.sources.map(source => source.id)]), round);
     } else {
       if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };
       // The page view gives saved quotes and reads no body: the page's source is checked here, as the other views check it.
@@ -518,7 +525,7 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   }
   if (answer.refusal !== undefined || answer.text === undefined) return { refusal: answer.refusal ?? 'error' };
   try {
-    replaceRunJson(run, REVIEW_COUNT_FILE, used + 1);
+    replaceRunJson(run, counter, used + 1);
     // The record is renamed into place, so one that can be read is the record of an answer that was built.
     if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, answer.coverage);
   } catch { return { refusal: 'error' }; }
@@ -531,11 +538,9 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const checked = checkRunTicket(ticket, 'read_evidence', options);
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record, vault } = checked;
-  // The second reviewer's evidence has no meaning yet (spec 59 stage 3, step 3).
-  if (checked.kind === 'v2') return { refusal: 'not-ready' };
   const correcting = checked.kind === 'j2';
   if (input.view === 'correction') return correcting ? correctionEvidence(checked, input, options) : { refusal: 'bad-arguments' };
-  const reviewing = checked.kind === 'v';
+  const reviewing = checked.kind === 'v' || checked.kind === 'v2';
   const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
   if (newView && !reviewing) return { refusal: 'bad-arguments' };
   if (reviewing && isReviewFirst(record.schemaVersion)) return reviewFirstEvidence(checked, input, options);

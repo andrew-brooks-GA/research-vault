@@ -576,6 +576,11 @@ export function reviewCandidate(ctx: CandidateRun, round: Round = 1) {
   return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs };
 }
 
+// Whether an entry is one a correction kept from the first round: the first reviewer supported it, and the second
+// decides nothing on it. No entry of a first round's candidate is.
+export const isKept = (candidate: Candidate, entry: EntryRef): boolean =>
+  candidate.correction?.origins.some(row => row.origin === 'kept' && place(row) === place(entry)) ?? false;
+
 // Three reads for the later steps. Each reads a file once and answers from the bytes it read.
 
 // A bound source: its body and frontmatter from one read, or `changed` when it is no longer the source that was bound.
@@ -593,12 +598,12 @@ export function boundRunFile(run: string, candidate: Candidate, name: string): {
   catch { return 'changed'; }
 }
 
-// The entries of the vault that the `vault` view gave this reviewer: handle e<n> is the nth of them.
-export const HANDLE_FILE = 'review-handles.json';
+// The entries of the vault that the `vault` view gave the reviewer of a round: handle e<n> is the nth of them.
+export const handleFile = (round: Round): string => round === 1 ? 'review-handles.json' : 'review-handles-2.json';
 export const HANDLE = /^e([1-9][0-9]*)$/;
 export type HandleEntry = { folder: string; name: string };
-export function readHandles(run: string): HandleEntry[] {
-  const saved = readRunJson(run, HANDLE_FILE);
+export function readHandles(run: string, round: Round = 1): HandleEntry[] {
+  const saved = readRunJson(run, handleFile(round));
   if (saved === undefined) return [];
   if (!Array.isArray(saved)) throw new Error('invalid research entry handles');
   return Array.from(saved, (item: unknown) => {

@@ -12,11 +12,12 @@ import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
 import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { ID_RE } from './citations.ts';
-import { boundSource, candidatePlanState, checkDestinations, handleBytes, reviewCandidate } from './research-candidate.ts';
+import { boundSource, candidatePlanState, checkDestinations, handleBytes, isKept, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
 import type { EntryKind, LintRow, PlanAnswer } from './research-plan-stage.ts';
 import { CORRECTION_ROUND, roundSlots } from './research-proposal.ts';
+import type { Round } from './research-proposal.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
 import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
@@ -25,9 +26,9 @@ import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
-import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
+import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, SECOND_VERDICT_FILE } from './research-state.ts';
 import { FINDING_CODES } from './research-review.ts';
-import { againstShape, DECISIONS, REASONS } from './research-verdict.ts';
+import { againstShape, DECISIONS, REASONS, verdictFile } from './research-verdict.ts';
 import type { Against, NamedEntry } from './research-verdict.ts';
 import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
 
@@ -83,8 +84,8 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
   return { rows, counts: { supported: supported.length, flagged: count('flagged'), notReviewed: count('not-reviewed'), withheld: supported.length - rows.length } };
 }
 
-// The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
-// for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
+// The stored verdict of a round, read once: its decisions when the file is the verdict of this candidate, with one
+// decision for each entry that was not kept, and the SHA-256 of the file's bytes. The first round has no kept entry. `undefined` when there is none; `invalid` otherwise.
 // The reviewer's note is not read here: no answer of this file carries it. The file can be edited by hand, so a
 // finding with an unknown code is left out, and so is a reason that is not in the list.
 type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
@@ -95,11 +96,11 @@ export function storedFinding(row: unknown): Finding | undefined {
   return { kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
     ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) };
 }
-type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
-export function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
+export type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
+export function storedVerdict(run: string, candidate: Candidate, hash: string, round: Round = 1): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
-    const { path, entry } = runFile(run, VERDICT_FILE);
+    const { path, entry } = runFile(run, verdictFile(round));
     if (!entry) return undefined;
     bytes = readFileSync(path);
   } catch { return 'invalid'; }
@@ -114,7 +115,7 @@ export function storedVerdict(run: string, candidate: Candidate, hash: string): 
     if (!isPlainObject(row) || !isDraftKind(row.kind) || !isIntegerInRange(row.index, 1, Number.MAX_SAFE_INTEGER) || !decision) return 'invalid';
     decisions.push({ kind: row.kind, index: row.index, decision });
   }
-  const entries = new Set(candidate.entries.map(key));
+  const entries = new Set(candidate.entries.filter(entry => !isKept(candidate, entry)).map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
   const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap(row => storedFinding(row) ?? []);
   const named = (Array.isArray(saved.entries) ? Array.from<unknown>(saved.entries) : []).flatMap((row): NamedEntry[] =>

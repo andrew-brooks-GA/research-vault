@@ -571,6 +571,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the correcting judge\'s call count by name', 'correction-evidence-count.json'],
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests pin what stands for a vault entry in the correction view', "'vault-entry'"],
   ['bin/lib/desk.ts', 'bin/lib/research-evidence.ts', 'the input schema and evidence parser share the correcting judge\'s view', "'correction'"],
+  ['bin/lib/research-publication.ts', 'bin/lib/research-correction.ts', 'the hand-in takes a second verdict at this value of `correction`', "'candidate'"],
+  ['bin/lib/research-state.ts', 'test/research-correction.test.mjs', 'the tests read the stored second verdict by name', 'verdict-2.json'],
+  ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the second reviewer\'s call count by name', 'review-evidence-count-2.json'],
+  ['bin/lib/research-verdict.ts', 'test/research-correction.test.mjs', 'the tests compare the refusal of a decision on a kept entry', 'kept-entry'],
   ...['publication.json', 'publication-result.json', 'verdict.json'].map<Coupling>(literal =>
     ['bin/lib/research-state.ts', 'test/research-publication.test.mjs', 'the publication tests read and replace the run\'s files by name', literal]),
   ...['nothing-selected', 'unselected', 'destination-changed'].map<Coupling>(literal =>
