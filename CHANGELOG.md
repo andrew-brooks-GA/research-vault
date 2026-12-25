@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-25
+
 - **Protected research, a page's authority in the list view (spec 59 stage 2, step 1):** `read_evidence` with `view: 'list'` gives `authorityBasis` for each page that did not fail, to the judge and to the reviewer. It is the `authority_basis` of the page's source entry when the view is built, so a reused source and a `same-document` page give the entry's own value and not what the reader handed in. A value that is missing or not in the taxonomy is given as `unknown`. The value is not bound to the candidate. A proposal may hold 16 added quotes, where it could hold 8.
 - **Protected research, rules for the draft (spec 59 stage 2, step 2):** the judge's instruction gains five rules: attribution stands where the statement stands; that people run into a problem needs two people's own accounts; a fact read in stored text goes in as an added quote; no statement that no quote, page or source says something; qualifications stay in the title, summary and recommendation, with an observation, its explanation and the recommendation kept apart. The sentence that told it to say when no checked quote says something is removed, and it may add up to 16 quotes. The reviewer of a version-3 run is given the same rules, flags a problem that rests on fewer than two accounts as `single-account`, and is told not to flag an entry for how its statements are divided; both are told that `authorityBasis` is a label a reader may have chosen and that a page of users' posts counts as community-report whatever its label. The reviewer's verdict stores `instructions` 3. A version-2 run's reviewer instruction is unchanged.
 

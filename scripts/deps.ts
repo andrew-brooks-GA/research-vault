@@ -1218,7 +1218,7 @@ export const COUPLINGS: Coupling[] = [
   ['hooks/hooks.json', 'SECURITY.md', 'the timeout of the post-edit and Stop hooks', /"timeout": 30\b|timeout of 30 seconds/],
   ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'the plugin name'],
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
-  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.20\.0",|      - run: git clone --depth 1 --branch v0\.20\.0 \S+ \S+)$/m],
+  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.21\.0",|      - run: git clone --depth 1 --branch v0\.21\.0 \S+ \S+)$/m],
   ['docs/REFERENCE.md', 'docs/ADOPTING.md', 'the adopter guide repeats the seven qualified Claude Code wrapper names', /(?:\/research-vault:`: `|`(\/research-vault:))research-init`.*`\1research-search`.*`\1research-related`.*`\1research-lint`.*`\1research-compile`.*`\1research-obsidian`.*`\1research`/],
   ['skills/research-authoring/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs check and capture', /`check`, `capture`.*have no wrapper.*`node` launcher.*`research-authoring`|\.mjs" capture --type[\s\S]*?\.mjs" check "<file/],
   ['skills/research-claims-gate/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs gate', /`gate`, have no wrapper.*`node` launcher.*`research-claims-gate`|Run `gate evidence <draft>/],
