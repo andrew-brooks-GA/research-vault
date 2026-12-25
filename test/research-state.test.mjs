@@ -2,6 +2,7 @@
 // run's files of the review-first flow. The files are written by hand here: the steps that make them come later.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,11 @@ const RUN_KEY_BYTES = Buffer.from('abcdef012345', 'hex');
 const RUN_KEY = 'run-abcdef012345';
 const RECEIPT = `${RUN_KEY}-publication.json`;
 const HASH = 'a'.repeat(64);
+// A state file as the reader returns it: the bytes it read and their SHA-256, computed here from the literal.
+const rawOf = value => {
+  const bytes = Buffer.from(JSON.stringify(value) + '\n');
+  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
+};
 
 function fixture(t, options) {
   const root = mkdtempSync(join(tmpdir(), 'rv-state-'));
@@ -79,7 +85,7 @@ test('readRun refuses a record of version 3', t => {
 
 test('readRunState of a run with none of the flow\'s files gives the first slot and nothing else', async t => {
   const fx = fixture(t, { version: 2 });
-  assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { slot: 1 });
+  assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { slot: 1, raw: {} });
 });
 
 test('readRunState returns every file of a finished flow as it was written, and writes nothing', async t => {
@@ -87,7 +93,8 @@ test('readRunState returns every file of a finished flow as it was written, and 
   writeFlow(fx);
   const before = snapshot(fx.root);
   assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), {
-    slot: 1, inputs: { proposal: HASH }, plan: [{ type: 'note', title: 'A note' }], candidate: { entries: [] },
+    slot: 1, raw: { inputs: rawOf(FILES.inputs[1]), plan: rawOf(FILES.plan[1]), candidate: rawOf(FILES.candidate[1]) },
+    inputs: { proposal: HASH }, candidate: { entries: [] },
     planResult: { status: 'complete', candidate: HASH }, verdict: { candidate: HASH }, record: { rows: [{ id: 'one' }] },
     receipt: { phase: 'complete' }, ledgerNote: { run: RUN_KEY }, result: { publication: 'complete' },
   });
@@ -98,10 +105,33 @@ test('readRunState reads the newest proposal slot that has a file of the flow', 
   const fx = fixture(t, { version: 2 });
   put(fx.run, 'proposal-1.json', { claims: [] });
   put(fx.run, 'inputs-1.json', { proposal: HASH });
+  put(fx.run, 'plan-result-1.json', { status: 'refused', items: [] });
   put(fx.run, 'proposal-2.json', { claims: [] });
   put(fx.run, 'inputs-2.json', { proposal: 'b'.repeat(64) });
-  assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { slot: 2, inputs: { proposal: 'b'.repeat(64) } });
+  assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY),
+    { slot: 2, raw: { inputs: rawOf({ proposal: 'b'.repeat(64) }) }, inputs: { proposal: 'b'.repeat(64) } });
 });
+
+// [what the run folder holds, the file the fault names]
+for (const [layout, names, named] of [
+  ['a plan result alone in a later slot', ['proposal-1.json', 'plan-result-2.json'], 'plan-result-1.json'],
+  ['a refused plan result with no proposal in its slot', ['refused-1'], 'plan-result-1.json'],
+  ['a second proposal after a slot that was not refused', ['proposal-1.json', 'proposal-2.json'], 'plan-result-1.json'],
+  ['a second proposal after a slot whose plan is complete', ['proposal-1.json', 'plan-result-1.json', 'proposal-2.json'], 'plan-result-1.json'],
+  ['a second proposal after a candidate', ['proposal-1.json', 'inputs-1.json', 'plan-1.json', 'candidate-1.json', 'refused-1', 'proposal-2.json'], 'candidate-1.json'],
+  ['a slot left out', ['proposal-1.json', 'refused-1', 'proposal-3.json'], 'proposal-2.json'],
+]) {
+  test(`readRunState gives state-io for ${layout}, and changes no file`, async t => {
+    const fx = fixture(t, { version: 2 });
+    for (const name of names) {
+      if (name === 'refused-1') put(fx.run, 'plan-result-1.json', { status: 'refused', items: [] });
+      else put(fx.run, name, name.startsWith('plan-result') ? { status: 'complete', candidate: HASH } : name.startsWith('plan-') ? [] : {});
+    }
+    const before = snapshot(fx.root);
+    assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { fault: 'state-io', file: named });
+    assert.deepEqual(snapshot(fx.root), before);
+  });
+}
 
 for (const key of ['candidate', 'verdict', 'record', 'result', 'receipt']) {
   const [name] = FILES[key];
@@ -110,7 +140,9 @@ for (const key of ['candidate', 'verdict', 'record', 'result', 'receipt']) {
       const fx = fixture(t, { version: 2 });
       writeFlow(fx);
       put(folderOf(fx, key), name, bytes);
+      const before = snapshot(fx.root);
       assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { fault: 'state-io', file: name });
+      assert.deepEqual(snapshot(fx.root), before);
     });
   }
   test(`readRunState gives state-io for a ${key} file that is a link, and leaves the file it points to alone`, async t => {
@@ -126,11 +158,13 @@ for (const key of ['candidate', 'verdict', 'record', 'result', 'receipt']) {
   });
 }
 
-test('readRunState gives state-io for a stored plan that is not a list', async t => {
+// The plan's bytes are for the candidate stage to judge, after it compared their hash (plan step 4).
+test('readRunState does not parse the stored plan: bytes that are not JSON come back as they are, with their hash', async t => {
   const fx = fixture(t, { version: 2 });
-  writeFlow(fx, 'plan');
-  put(fx.run, 'plan-1.json', { type: 'note' });
-  assert.deepEqual(await readState(fx.vault, fx.run, RUN_KEY), { fault: 'state-io', file: 'plan-1.json' });
+  writeFlow(fx, 'candidate');
+  put(fx.run, 'plan-1.json', '{"type":');
+  const state = await readState(fx.vault, fx.run, RUN_KEY);
+  assert.deepEqual(state.raw.plan, { bytes: Buffer.from('{"type":'), sha256: createHash('sha256').update('{"type":').digest('hex') });
 });
 
 // Each file needs the files written before it. [the file present, the file removed, the file the fault names]
@@ -149,8 +183,10 @@ for (const [present, removed, named] of [
     const fx = fixture(t, { version: 2 });
     writeFlow(fx, present);
     unlinkSync(join(folderOf(fx, removed), FILES[removed][0]));
+    const before = snapshot(fx.root);
     const state = await readState(fx.vault, fx.run, RUN_KEY);
     assert.equal(state.fault, 'state-io');
+    assert.deepEqual(snapshot(fx.root), before);
     // With several files after the missing one, the fault names the first that needs it, in the order read.
     if (present !== 'result') assert.equal(state.file, named);
   });
@@ -160,7 +196,8 @@ test('readRunState accepts an interruption: a candidate with no plan result yet'
   const fx = fixture(t, { version: 2 });
   writeFlow(fx, 'candidate');
   const state = await readState(fx.vault, fx.run, RUN_KEY);
-  assert.deepEqual(Object.keys(state).sort(), ['candidate', 'inputs', 'plan', 'slot']);
+  assert.deepEqual(Object.keys(state).sort(), ['candidate', 'inputs', 'raw', 'slot']);
+  assert.deepEqual(Object.keys(state.raw).sort(), ['candidate', 'inputs', 'plan']);
 });
 
 test('readRunState gives state-io for a complete result with no publication record', async t => {

@@ -3,9 +3,13 @@
 // It reads and never writes. A file that must be there and is missing, unreadable, not JSON or of the wrong
 // kind is the fault `state-io`; it is never thrown. The steps that write each file add the checks of its
 // contents (hashes that must agree, the rows of a record): here are the files and which needs which.
+// The inputs, the plan and the candidate come back with the bytes that were read and their SHA-256, and the plan is
+// not parsed here: a caller compares a recorded hash with those bytes before it trusts a value (plan review nine,
+// finding 159).
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInsideVault } from './containment.ts';
+import { sha256Hex } from './hash.ts';
 import { planResultFile, proposalFile, PROPOSAL_LIMITS } from './research-proposal.ts';
 import { isPlainObject, runFile } from './research-run.ts';
 import { parseJson } from './unknowns.ts';
@@ -24,9 +28,11 @@ const TERMINAL_PUBLICATIONS: readonly string[] = ['complete', 'nothing-selected'
 const FIRST_SLOT = 1;
 
 type StateObject = Record<string, unknown>;
+export type StateFile = { bytes: Buffer; sha256: string };
 export type RunState = {
   slot: number;
-  inputs?: StateObject; plan?: unknown[]; candidate?: StateObject; planResult?: StateObject;
+  raw: { inputs?: StateFile; plan?: StateFile; candidate?: StateFile };
+  inputs?: StateObject; candidate?: StateObject; planResult?: StateObject;
   verdict?: StateObject; record?: StateObject; receipt?: StateObject; ledgerNote?: StateObject; result?: StateObject;
 };
 export type StateFault = { fault: 'state-io'; file: string };
@@ -34,12 +40,18 @@ export type StateFault = { fault: 'state-io'; file: string };
 const FAULT = Symbol('research state fault');
 const stateFault = (file: string): never => { throw Object.assign(new Error('research state fault'), { cause: FAULT, file }); };
 
-function readBytes(file: string, read: () => Buffer | undefined): unknown {
+function rawFile(file: string, read: () => Buffer | undefined): StateFile | undefined {
   let bytes;
   try { bytes = read(); } catch { return stateFault(file); }
-  if (bytes === undefined) return undefined;
-  try { return parseJson(bytes.toString('utf8')); } catch { return stateFault(file); }
+  return bytes === undefined ? undefined : { bytes, sha256: sha256Hex(bytes) };
 }
+
+function parsed(file: string, raw: StateFile | undefined): unknown {
+  if (raw === undefined) return undefined;
+  try { return parseJson(raw.bytes.toString('utf8')); } catch { return stateFault(file); }
+}
+
+const readBytes = (file: string, read: () => Buffer | undefined): unknown => parsed(file, rawFile(file, read));
 
 function runBytes(run: string, name: string): Buffer | undefined {
   const { path, entry } = runFile(run, name);
@@ -78,19 +90,28 @@ function read(vault: string, run: string, runKey: string): RunState {
   const record = objectOf(PUBLICATION_FILE, readBytes(PUBLICATION_FILE, () => runBytes(run, PUBLICATION_FILE)));
   const verdict = objectOf(VERDICT_FILE, readBytes(VERDICT_FILE, () => runBytes(run, VERDICT_FILE)));
 
+  // Every numbered file of the flow counts when the newest slot is looked for, and every slot below it must be a
+  // refused proposal with no candidate: a candidate closes the sequence of proposals (plan review nine, finding 156).
   let slot = PROPOSAL_LIMITS.slots;
-  const started = (candidate: number) => [candidateFile, candidatePlanFile, inputsFile, proposalFile].some(name => exists(run, name(candidate)));
+  const started = (candidate: number) => [planResultFile, candidateFile, candidatePlanFile, inputsFile, proposalFile].some(name => exists(run, name(candidate)));
   while (slot > FIRST_SLOT && !started(slot)) slot--;
+  for (let earlier = FIRST_SLOT; earlier < slot; earlier++) {
+    if (!exists(run, proposalFile(earlier))) stateFault(proposalFile(earlier));
+    if (exists(run, candidateFile(earlier))) stateFault(candidateFile(earlier));
+    const refused = objectOf(planResultFile(earlier), readBytes(planResultFile(earlier), () => runBytes(run, planResultFile(earlier))));
+    if (refused?.status !== 'refused') stateFault(planResultFile(earlier));
+  }
   const planResult = objectOf(planResultFile(slot), readBytes(planResultFile(slot), () => runBytes(run, planResultFile(slot))));
-  const candidate = objectOf(candidateFile(slot), readBytes(candidateFile(slot), () => runBytes(run, candidateFile(slot))));
-  const storedPlan = readBytes(candidatePlanFile(slot), () => runBytes(run, candidatePlanFile(slot)));
-  if (storedPlan !== undefined && !Array.isArray(storedPlan)) stateFault(candidatePlanFile(slot));
-  const plan: unknown[] | undefined = Array.isArray(storedPlan) ? storedPlan : undefined;
-  const inputs = objectOf(inputsFile(slot), readBytes(inputsFile(slot), () => runBytes(run, inputsFile(slot))));
+  const rawCandidate = rawFile(candidateFile(slot), () => runBytes(run, candidateFile(slot)));
+  const candidate = objectOf(candidateFile(slot), parsed(candidateFile(slot), rawCandidate));
+  const plan = rawFile(candidatePlanFile(slot), () => runBytes(run, candidatePlanFile(slot)));
+  const rawInputs = rawFile(inputsFile(slot), () => runBytes(run, inputsFile(slot)));
+  const inputs = objectOf(inputsFile(slot), parsed(inputsFile(slot), rawInputs));
 
   if (inputs && !exists(run, proposalFile(slot))) stateFault(inputsFile(slot));
   if (plan) needs(candidatePlanFile(slot), inputs);
   if (candidate) needs(candidateFile(slot), inputs, plan);
+  if (planResult && !exists(run, proposalFile(slot))) stateFault(planResultFile(slot));
   if (planResult && typeof planResult.candidate === 'string') needs(planResultFile(slot), candidate);
   if (verdict) needs(VERDICT_FILE, candidate, planResult);
   if (record) needs(PUBLICATION_FILE, candidate, verdict);
@@ -99,7 +120,8 @@ function read(vault: string, run: string, runKey: string): RunState {
   // A `needs-repair` result can stand with no record: a step that refused before making one stores it.
   if (result && TERMINAL_PUBLICATIONS.some(status => status === result.publication)) needs(PUBLICATION_RESULT_FILE, record);
 
-  return { slot, ...(inputs ? { inputs } : {}), ...(plan ? { plan } : {}), ...(candidate ? { candidate } : {}),
+  const raw = { ...(rawInputs ? { inputs: rawInputs } : {}), ...(plan ? { plan } : {}), ...(rawCandidate ? { candidate: rawCandidate } : {}) };
+  return { slot, raw, ...(inputs ? { inputs } : {}), ...(candidate ? { candidate } : {}),
     ...(planResult ? { planResult } : {}), ...(verdict ? { verdict } : {}), ...(record ? { record } : {}),
     ...(receipt ? { receipt } : {}), ...(ledgerNote ? { ledgerNote } : {}), ...(result ? { result } : {}) };
 }
