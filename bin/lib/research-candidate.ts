@@ -20,8 +20,9 @@ import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from '.
 import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
 import { addedSource, buildResearchPlan, planBody, planQuotes } from './research-plan.ts';
-import { planResultFile, proposalFile, readPlanProposal } from './research-proposal.ts';
-import type { Proposal, ProposalSources } from './research-proposal.ts';
+import { correctedProposal, correctionOrigins, CORRECTION_ROUND, planResultFile, proposalFile, readCorrection, readPlanProposal, roundOf,
+  roundSlots } from './research-proposal.ts';
+import type { EntryRef, Origin, Proposal, ProposalSources, Round } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, slotFileName } from './research-run.ts';
 import type { RunJsonReader, RunVersion } from './research-run.ts';
 import { candidateFile, candidatePlanFile, inputsFile, readRunState } from './research-state.ts';
@@ -29,7 +30,6 @@ import type { RunState } from './research-state.ts';
 import { isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 
 export const ADDED_LINES_MAX = 50; // first 50 matching line numbers of an added quote
-const FIRST_SLOT = 1;
 const HASH = /^[a-f0-9]{64}$/;
 const SCHEMA_DIGEST = /^sha256:[a-f0-9]{64}$/;
 
@@ -43,17 +43,21 @@ type CandidateEntry = { kind: EntryKind; index: number; id: string; path: string
 export type Candidate = {
   entries: CandidateEntry[]; contributing: string[]; schemaDigest: string; plan: string; inputs: string;
   binding: { sources: BoundSource[]; files: Hashes };
+  // Of the correction round's candidate only: the SHA-256 of the first candidate it was prepared against, and what each
+  // entry is, in the order of `entries`.
+  correction?: { first: string; origins: Origin[] };
 };
 export type CandidateFault = 'state-io' | 'input-changed';
 type StoredResult = { status: 'refused' | 'needs-repair'; items: Item[] };
 export type CandidateRun = {
   run: string; vault: PlanContext['vault']; runKey: string; now: string;
-  record: { schemaVersion: RunVersion; question: string; slots: readonly unknown[] };
+  record: { schemaVersion: RunVersion; question: string; slots: readonly unknown[]; expires: string };
 };
 type StageContext = PlanContext & CandidateRun;
 
 const repair = (code: string): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
 const refused = (items: Item[]): StoredResult => ({ status: 'refused', items });
+const SOURCE_CHANGED: Item = { kind: 'plan', index: 0, code: 'changed' }; // a bound source changed between the rounds
 const answer = (status: PlanAnswer['status'], proposal: number, items: Item[] = []): PlanAnswer =>
   ({ status, proposal, created: 0, reused: 0, items, lint: [] });
 const faultAnswer = (proposal: number, code: CandidateFault): PlanAnswer => answer('needs-repair', proposal, repair(code).items);
@@ -94,9 +98,10 @@ function finishedResearch(ctx: CandidateRun, read: RunJsonReader): ProposalSourc
 }
 
 // The run files an inputs file must name, derived from the run and not from the file: the proposal, every slot,
-// every page, and the quotes of every page that did not fail (a page with no claims included).
-function boundNames(ctx: CandidateRun, slot: number, finished: ProposalSources): string[] {
-  return [proposalFile(slot), ...ctx.record.slots.map((_, i) => slotFileName(i + 1)),
+// every page, and the quotes of every page that did not fail (a page with no claims included). A correction inherits
+// from the first round's proposal, so it names that one too.
+function boundNames(ctx: CandidateRun, slot: number, finished: ProposalSources, first?: FirstRound): string[] {
+  return [proposalFile(slot), ...(first ? [proposalFile(first.slot)] : []), ...ctx.record.slots.map((_, i) => slotFileName(i + 1)),
     ...finished.finishedRows.flatMap(row => row.status === 'failed' ? [pageFile(row.i)] : [pageFile(row.i), quotesFile(row.i)])].sort();
 }
 
@@ -186,7 +191,9 @@ function inputsOf(value: unknown): Inputs | undefined {
 }
 
 function candidateOf(value: unknown): Candidate | undefined {
-  if (!isPlainObject(value) || !exactKeys(value, 'entries', 'contributing', 'schemaDigest', 'plan', 'inputs', 'binding')) return undefined;
+  // `correction` is compared whole with what the proposals give, by the caller.
+  if (!isPlainObject(value) || !exactKeys(value, 'entries', 'contributing', 'schemaDigest', 'plan', 'inputs', 'binding',
+    ...(Object.hasOwn(value, 'correction') ? ['correction'] : []))) return undefined;
   const { contributing, schemaDigest, plan, inputs, binding } = value;
   if (!Array.isArray(value.entries) || !strings(contributing) || typeof schemaDigest !== 'string' || !SCHEMA_DIGEST.test(schemaDigest)
       || typeof plan !== 'string' || !HASH.test(plan) || typeof inputs !== 'string' || !HASH.test(inputs)
@@ -247,10 +254,51 @@ function candidateAgrees(candidate: Candidate, specs: readonly BuiltSpec[], inpu
   return counts.synthesis === 1 || sameList(candidate.contributing, []);
 }
 
+// The first round as the correction round builds on it: its candidate, proposal and saved sources, checked as any
+// reader of the first round checks them. `undefined` for a slot of the first round.
+type FirstRound = Exclude<ReturnType<typeof reviewCandidate>, string>;
+const firstRound = (ctx: CandidateRun, slot: number): FirstRound | string | undefined =>
+  roundOf(slot) === CORRECTION_ROUND ? reviewCandidate(ctx) : undefined;
+
+type Decisions = readonly (EntryRef & { decision: string })[];
+const place = ({ kind, index }: EntryRef): string => `${kind} ${index}`;
+const itemOf = ({ kind, index }: EntryRef, code: string): Item => ({ kind, index: index - 1, code });
+const placesDecided = (decisions: Decisions, decision: string) => new Set(decisions.filter(row => row.decision === decision).map(place));
+
+// What a correction may not do with the first round's entries (spec 59 D6): keep one the first reviewer did not support,
+// one that does not exist or one of another kind, or replace one that does not exist, is kept, or is replaced already.
+function originItems(origins: readonly Origin[], decisions: Decisions): Item[] {
+  const known = new Set(decisions.map(place));
+  const supported = placesDecided(decisions, 'supported');
+  // The new synthesis replaces the first one.
+  const taken = new Set(['synthesis 1', ...origins.flatMap(row => row.origin === 'kept' ? [place(row.from)] : [])]);
+  return origins.flatMap((row): Item[] => {
+    if (row.origin === 'new' || row.kind === 'synthesis') return [];
+    const from = place(row.from);
+    if (row.origin === 'kept') return row.from.kind === row.kind && supported.has(from) ? [] : [itemOf(row, 'bad-keep')];
+    if (!known.has(from) || taken.has(from)) return [itemOf(row, 'bad-replaces')];
+    taken.add(from);
+    return [];
+  });
+}
+
+// Against the rendered bytes: a kept entry has the first candidate's, and no other entry has those of a flagged one.
+function renderedItems(entries: readonly CandidateEntry[], origins: readonly Origin[], first: FirstRound, decisions: Decisions): Item[] {
+  const flagged = placesDecided(decisions, 'flagged');
+  const before = new Map(first.candidate.entries.map(entry => [place(entry), entry.sha256]));
+  const refusedBytes = new Set([...flagged].map(at => before.get(at)));
+  return origins.flatMap((row, at): Item[] => {
+    const sha256 = entries[at]?.sha256;
+    if (row.origin === 'kept') return sha256 === before.get(place(row.from)) ? [] : [itemOf(row, 'bad-keep')];
+    return refusedBytes.has(sha256) ? [itemOf(row, 'unchanged')] : [];
+  });
+}
+
 type Examined =
   | { fault: CandidateFault; stored?: StoredResult }
   | { stored: StoredResult }
-  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; planBytes: Buffer; planStored: boolean; candidate?: Candidate; candidateHash?: string };
+  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; planBytes: Buffer; planStored: boolean; proposal: Proposal;
+    correction?: Candidate['correction']; candidate?: Candidate; candidateHash?: string };
 
 // Everything the run's files say about a slot that has an inputs file, read once and checked against each other.
 // It reads no source of the vault.
@@ -270,13 +318,20 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   }
   const inputs = inputsOf(state.inputs);
   if (!inputs) return inconsistent();
+  const first = firstRound(ctx, slot);
+  if (typeof first === 'string') return { fault: 'input-changed' };
   const { read } = boundReader(ctx.run, inputs.files);
   let finished: ProposalSources | undefined, proposal: Proposal | undefined, quotes;
+  let correction: Candidate['correction'];
   try {
     finished = finishedResearch(ctx, read);
-    if (!finished || !sameList(Object.keys(inputs.files).sort(), boundNames(ctx, slot, finished)) || !quotesAgree(ctx, finished, read)
+    if (!finished || !sameList(Object.keys(inputs.files).sort(), boundNames(ctx, slot, finished, first)) || !quotesAgree(ctx, finished, read)
         || !sameList(inputs.sources.map(source => source.id), sourceIds(finished))) return inconsistent();
-    proposal = readPlanProposal(ctx, slot, finished, read);
+    if (first) {
+      const corrected = readCorrection(ctx, slot, finished, first.proposal, read);
+      proposal = correctedProposal(first.proposal, corrected);
+      correction = { first: first.hash, origins: correctionOrigins(corrected) };
+    } else proposal = readPlanProposal(ctx, slot, finished, read);
     quotes = planQuotes(ctx.run, proposal, finished, read);
     const research = finished, addedQuotes = proposal.added;
     if (inputs.added.length !== addedQuotes.length || !inputs.added.every((saved, at) => {
@@ -288,7 +343,9 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   } catch (error) {
     return isBoundChange(error) ? changed() : inconsistent();
   }
-  const missed = inputs.added.flatMap((saved, index): Item[] => saved.found ? [] : [{ kind: 'added', index, code: 'quote-not-found' }]);
+  // An item names a quote by its place in the proposal that added it. An inherited one was found in the first round.
+  const inherited = first?.proposal.added.length ?? 0;
+  const missed = inputs.added.flatMap((saved, index): Item[] => saved.found ? [] : [{ kind: 'added', index: index - inherited, code: 'quote-not-found' }]);
   if (missed.length) return state.raw.plan || hasCandidate ? inconsistent() : { stored: refused(missed) };
   let built;
   try {
@@ -303,8 +360,10 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   const planBytes = Buffer.from(JSON.stringify(specs) + '\n');
   if (state.raw.plan ? !state.raw.plan.bytes.equals(planBytes) || built.mismatches.length > 0 : hasCandidate) return inconsistent();
   if (!state.raw.plan && built.mismatches.length) return { stored: refused(built.mismatches) };
-  if (candidate && !candidateAgrees(candidate, specs, inputs, ctx.now)) return { fault: 'state-io' };
-  return { inputs, finished, specs, planBytes, planStored: state.raw.plan !== undefined,
+  if (candidate && (!candidateAgrees(candidate, specs, inputs, ctx.now)
+      || JSON.stringify(state.candidate?.correction) !== JSON.stringify(correction))) return { fault: 'state-io' };
+  if (candidate && correction) candidate = { ...candidate, correction };
+  return { inputs, finished, specs, planBytes, planStored: state.raw.plan !== undefined, proposal, ...(correction ? { correction } : {}),
     ...(candidate && state.raw.candidate ? { candidate, candidateHash: state.raw.candidate.sha256 } : {}) };
 }
 
@@ -320,14 +379,21 @@ const tagList = (value: unknown): string[] => Array.isArray(value) ? value.filte
 
 // The inputs of a new slot. The proposal and the evidence are read once, the added quotes are checked, and the file
 // that is written holds the hashes of what was read. Nothing of a later step reads those files another way.
-async function makeInputs(ctx: StageContext, slot: number): Promise<{ wrote: true } | { stored: StoredResult }> {
+// A correction is given the first round's evidence: its files and sources as they were bound, and its added quotes.
+async function makeInputs(ctx: StageContext, slot: number, first: FirstRound | undefined, decisions: Decisions): Promise<{ wrote: true } | { stored: StoredResult }> {
   if (hasProhibitedFrontmatter(ctx.record.question)) return { stored: repair('invalid-value') };
-  const reader = boundReader(ctx.run);
+  if (first && sourcesChanged(ctx.vault, first.sources)) return { stored: refused([SOURCE_CHANGED]) };
+  const reader = boundReader(ctx.run, first?.candidate.binding.files);
   let finished, proposal;
   try {
     finished = finishedResearch(ctx, reader.read);
     if (!finished) return { stored: repair('input-changed') };
-    proposal = readPlanProposal(ctx, slot, finished, reader.read);
+    if (first) {
+      const corrected = readCorrection(ctx, slot, finished, first.proposal, reader.read);
+      const items = originItems(correctionOrigins(corrected), decisions);
+      if (items.length) return { stored: refused(items) };
+      proposal = correctedProposal(first.proposal, corrected);
+    } else proposal = readPlanProposal(ctx, slot, finished, reader.read);
     planQuotes(ctx.run, proposal, finished, reader.read);
     if (!quotesAgree(ctx, finished, reader.read)) return { stored: repair('input-changed') };
   } catch { return { stored: repair('bad-proposal-file') }; }
@@ -335,31 +401,32 @@ async function makeInputs(ctx: StageContext, slot: number): Promise<{ wrote: tru
   // An excerpt is not a run's source: looked for before any quote is checked against it.
   if (ids.some(id => !plainSource(ctx.vault, id))) return { stored: repair('input-changed') };
   let checks;
-  try { checks = await checkAddedQuotes(ctx, proposal, finished, true); }
+  const inherited = first?.added ?? [];
+  try { checks = await checkAddedQuotes(ctx, { ...proposal, added: proposal.added.slice(inherited.length) }, finished, true); }
   catch {
     ctx.assertClaim();
     return { stored: repair('error') };
   }
   ctx.assertClaim();
-  const sources: SavedSource[] = [];
-  for (const id of ids) {
+  const sources: SavedSource[] = first ? [...first.sources] : [];
+  if (!first) for (const id of ids) {
     const entry = plainSource(ctx.vault, id);
     if (!entry) return { stored: repair('input-changed') };
     sources.push({ id, ...sourceIdentity(entry), domain: tagList(entry.data.domain), topics: tagList(entry.data.topics) });
   }
-  const added = checks.map((check): SavedAdded => ({
+  const added = [...inherited, ...checks.map((check): SavedAdded => ({
     page: check.page, sourceId: check.sourceId, quote: check.quote, found: check.found,
     foundIn: check.found ? check.foundIn : null, lines: check.found ? check.lines.slice(0, ADDED_LINES_MAX) : [],
     occurrences: check.found ? check.occurrences : 0, context: check.found ? check.context : null, source: check.source,
-  }));
+  }))];
   // The identity the quote check read must be the identity saved for its source.
   if (added.some(row => {
     const source = sources.find(saved => saved.id === row.sourceId);
     return !source || (row.source !== null && !sameIdentity(row.source, source));
   })) return { stored: repair('input-changed') };
-  const read = reader.hashes();
+  const read: Hashes = { ...first?.candidate.binding.files, ...reader.hashes() };
   const files: Hashes = {};
-  for (const name of boundNames(ctx, slot, finished)) {
+  for (const name of boundNames(ctx, slot, finished, first)) {
     const hash = read[name];
     if (hash === undefined) return { stored: repair('bad-proposal-file') };
     files[name] = hash;
@@ -386,21 +453,23 @@ type Wrote = 'after-inputs-file' | 'after-plan-file' | 'after-candidate' | 'afte
 
 // One write of the stage, under the writer lock and the claim: the next file that is missing, or the plan result
 // that a fault before the candidate asks for. `done` when nothing is left to write, or when a fault is only answered.
-async function advance(ctx: StageContext, slot: number): Promise<Wrote> {
-  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+async function advance(ctx: StageContext, slot: number, decisions: Decisions): Promise<Wrote> {
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey, roundOf(slot));
   if ('fault' in state || state.slot !== slot || state.planResult) return 'done';
+  const first = firstRound(ctx, slot);
+  if (typeof first === 'string') return 'done';
   const store = (result: StoredResult | { status: 'complete'; candidate: string }): Wrote => {
     createRunFile(ctx.run, planResultFile(slot), result);
     return 'after-plan-result';
   };
   if (!state.raw.inputs) {
-    const made = await makeInputs(ctx, slot);
+    const made = await makeInputs(ctx, slot, first, decisions);
     return 'stored' in made ? store(made.stored) : 'after-inputs-file';
   }
   const examined = examine(ctx, slot, state);
   if ('stored' in examined && examined.stored) return store(examined.stored);
   if (!('inputs' in examined)) return 'done';
-  const { inputs, finished, specs, planBytes } = examined;
+  const { inputs, finished, specs, planBytes, correction } = examined;
   if (!examined.planStored) {
     createRunFile(ctx.run, candidatePlanFile(slot), specs);
     return 'after-plan-file';
@@ -412,7 +481,7 @@ async function advance(ctx: StageContext, slot: number): Promise<Wrote> {
   }
   const prepared = prepareResearchEntries(ctx.vault, specs, { now: ctx.now });
   if (prepared.errors.length) return store(preparationResult(prepared.errors, specs, sourceIds(finished)));
-  if (sourcesChanged(ctx.vault, sources)) return store(repair('input-changed'));
+  if (sourcesChanged(ctx.vault, sources)) return store(first ? refused([SOURCE_CHANGED]) : repair('input-changed'));
   const counts = { question: 0, note: 0, synthesis: 0 };
   const entries = prepared.entries.map((entry, at): CandidateEntry => {
     const spec = specs[at];
@@ -420,20 +489,26 @@ async function advance(ctx: StageContext, slot: number): Promise<Wrote> {
     return { kind: spec.type, index: ++counts[spec.type], id: entry.id, path: entry.path, text: entry.bytes.toString('utf8'),
       sha256: entry.sha256, exists: entry.exists };
   });
+  if (first && correction) {
+    const items = renderedItems(entries, correction.origins, first, decisions);
+    if (items.length) return store(refused(items));
+  }
   const synthesis = specs.find(spec => spec.type === 'synthesis');
   const candidate: Candidate = {
     entries, contributing: synthesis?.type === 'synthesis' ? synthesis.contributingIds : [], schemaDigest: prepared.schemaDigest,
     plan: sha256Hex(planBytes), inputs: state.raw.inputs.sha256, binding: { sources, files: inputs.files },
+    ...(correction ? { correction } : {}),
   };
   createRunFile(ctx.run, candidateFile(slot), candidate);
   return 'after-candidate';
 }
 
 // The plan stage of a version-2 run. Each file is written in a section of its own under the writer lock, and the
-// event that names it fires after the section, so a stop there leaves the file and nothing after it.
-export async function runCandidateStage(ctx: StageContext, slot: number): Promise<'complete'> {
+// event that names it fires after the section, so a stop there leaves the file and nothing after it. A correction's slot
+// is prepared against the first reviewer's `decisions`.
+export async function runCandidateStage(ctx: StageContext, slot: number, decisions: Decisions = []): Promise<'complete'> {
   for (;;) {
-    const wrote = await ctx.locked(() => advance(ctx, slot));
+    const wrote = await ctx.locked(() => advance(ctx, slot, decisions));
     if (wrote === 'done') return 'complete';
     ctx.options.event?.(wrote);
     if (wrote === 'after-plan-result') return 'complete';
@@ -455,10 +530,10 @@ function storedAnswer(result: Record<string, unknown>, proposal: number): PlanAn
 
 // The plan state of a version-2 run, computed with no lock from the run's files by the checks the stage makes. A
 // candidate that fails them is answered here, so the step takes no claim for a fault it could only answer.
-export function candidatePlanState(ctx: CandidateRun, sourcesFinished: boolean): PlanAnswer {
+export function candidatePlanState(ctx: CandidateRun, sourcesFinished: boolean, round: Round = 1): PlanAnswer {
   if (!sourcesFinished) return answer('none', 0);
-  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
-  if ('fault' in state) return faultAnswer(FIRST_SLOT, 'state-io');
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey, round);
+  if ('fault' in state) return faultAnswer(roundSlots(round).first, 'state-io');
   const { slot, planResult, candidate } = state;
   if (!runFile(ctx.run, proposalFile(slot)).entry) return answer('none', 0);
   if (!candidate) {
@@ -486,9 +561,10 @@ export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKe
 
 // What a reviewer of a version-2 run reads: the candidate with its hash, the saved added quotes and the page rows,
 // all from the run's files as the binding holds them. `not-ready` until a candidate has its plan result; `changed`
-// when a bound file or the candidate no longer checks out.
-export function reviewCandidate(ctx: CandidateRun) {
-  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+// when a bound file or the candidate no longer checks out. The first round's candidate is asked for unless `round` says
+// the correction's, whose `candidate.correction` says what each entry is.
+export function reviewCandidate(ctx: CandidateRun, round: Round = 1) {
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey, round);
   if ('fault' in state) return 'changed';
   if (!state.candidate || !state.planResult) return 'not-ready';
   if (state.planResult.status !== 'complete' || state.planResult.candidate !== state.raw.candidate?.sha256) return 'changed';
@@ -496,8 +572,8 @@ export function reviewCandidate(ctx: CandidateRun) {
   try { examined = examine(ctx, state.slot, state); }
   catch { return 'changed'; }
   if (!('inputs' in examined) || !examined.candidate || !examined.candidateHash) return 'changed';
-  const { candidate, candidateHash, specs, inputs: { added }, finished: { pages, finishedRows: rows } } = examined;
-  return { candidate, hash: candidateHash, added, pages, rows, specs };
+  const { candidate, candidateHash, specs, proposal, inputs: { added, sources }, finished: { pages, finishedRows: rows } } = examined;
+  return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs };
 }
 
 // Three reads for the later steps. Each reads a file once and answers from the bytes it read.

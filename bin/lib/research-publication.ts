@@ -12,19 +12,20 @@ import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
 import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { ID_RE } from './citations.ts';
-import { boundSource, checkDestinations, handleBytes, reviewCandidate } from './research-candidate.ts';
+import { boundSource, candidatePlanState, checkDestinations, handleBytes, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
-import type { EntryKind, LintRow } from './research-plan-stage.ts';
+import type { EntryKind, LintRow, PlanAnswer } from './research-plan-stage.ts';
+import { CORRECTION_ROUND, roundSlots } from './research-proposal.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
-import { createRunFile, givesReasons, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
+import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
-import { isoDay } from './time.ts';
+import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
-import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
+import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { FINDING_CODES } from './research-review.ts';
 import { againstShape, DECISIONS, REASONS } from './research-verdict.ts';
 import type { Against, NamedEntry } from './research-verdict.ts';
@@ -45,6 +46,11 @@ export const OUTCOMES: readonly ['answered', 'notes', 'questions-only', 'nothing
 // Why a finished publication has no outcome now: what was written then is not all there in its reviewed form.
 export const DEGRADED: readonly ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'] =
   ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'];
+// Where a version-4 run's correction round stands (spec 59 D7).
+export const CORRECTIONS: readonly ['none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'] =
+  ['none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'];
+export type Correction = typeof CORRECTIONS[number];
+const CORRECTION_MINUTES_MIN = 120; // what a run must have left for a round to start (spec 59 D5)
 const PLAN_FILE = 'publication-plan.json'; // the selected specs, as the capture operation reads them
 // A whole file name that is a dated entry id. A looser name can be a sentence, and the report goes to the session.
 const DATED_ENTRY_ID = new RegExp(`^${ID_RE.source}$`);
@@ -56,6 +62,7 @@ export type PublicationAnswer = {
   degraded?: typeof DEGRADED[number];
   // How the reviewer decided the entries: supported, flagged, not reviewed, and supported but withheld for what they name.
   decisions?: Counts;
+  correction?: Correction;
 };
 
 const key = (row: { kind: EntryKind; index: number }) => `${row.kind} ${row.index}`;
@@ -81,6 +88,13 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 // The reviewer's note is not read here: no answer of this file carries it. The file can be edited by hand, so a
 // finding with an unknown code is left out, and so is a reason that is not in the list.
 type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
+export function storedFinding(row: unknown): Finding | undefined {
+  if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string'
+      || !FINDING_CODES.includes(row.code)) return undefined;
+  const against = againstShape(row.against);
+  return { kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
+    ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) };
+}
 type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
 export function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
   let bytes;
@@ -102,13 +116,7 @@ export function storedVerdict(run: string, candidate: Candidate, hash: string): 
   }
   const entries = new Set(candidate.entries.map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
-  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap((row): Finding[] => {
-    if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string'
-        || !FINDING_CODES.includes(row.code)) return [];
-    const against = againstShape(row.against);
-    return [{ kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
-      ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) }];
-  });
+  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap(row => storedFinding(row) ?? []);
   const named = (Array.isArray(saved.entries) ? Array.from<unknown>(saved.entries) : []).flatMap((row): NamedEntry[] =>
     isPlainObject(row) && typeof row.handle === 'string' && typeof row.folder === 'string' && typeof row.name === 'string' && typeof row.sha256 === 'string'
       ? [{ handle: row.handle, folder: row.folder, name: row.name, sha256: row.sha256 }] : []);
@@ -149,13 +157,14 @@ function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly Selec
   return { degraded: 'ledger-missing' };
 }
 
-type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[] };
+type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[]; correction?: Correction };
 const sameRows = (left: unknown, right: readonly SelectedRow[]): boolean => JSON.stringify(left) === JSON.stringify(right);
 
 // Where a version-2 run is after its plan: read from the run's files, with no lock and no write. `record` is given
 // when a valid publication record exists; `select` when a valid verdict waits for one.
 type Review = Exclude<ReturnType<typeof reviewCandidate>, string>;
-type Reading = { answer: PublicationAnswer;
+// `correction` is what a record that exists says of the round, whether or not the record is valid.
+type Reading = { answer: PublicationAnswer; correction?: Correction;
   select?: { candidate: Candidate; hash: string; verdict: StoredVerdict; rows: SelectedRow[] };
   record?: PublicationRecord; candidate?: Candidate; verdict?: StoredVerdict; specs?: Review['specs']; pages?: Review['rows'] };
 function read(ctx: CandidateRun): Reading {
@@ -182,10 +191,11 @@ function read(ctx: CandidateRun): Reading {
     return { answer: repair(stored?.publication === 'needs-repair' && code ? code : 'state-io') };
   }
   // The record must be the selection computed again, for this candidate and this verdict.
+  const correction = CORRECTIONS.find(known => isPlainObject(saved) && known === saved.correction) ?? 'none';
   if (!isPlainObject(saved) || saved.operationId !== publicationOperationId(ctx.runKey) || saved.candidate !== hash
-      || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io') };
+      || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io'), correction };
   const record: PublicationRecord = { operationId: saved.operationId, candidate: hash, verdict: verdict.sha256, rows };
-  const selected = { record, candidate, verdict, specs: review.specs, pages: review.rows };
+  const selected = { record, correction, candidate, verdict, specs: review.specs, pages: review.rows };
   if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, ...selected };
   if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), ...selected };
   if (stored?.publication === 'complete' && rows.length > 0) {
@@ -194,31 +204,67 @@ function read(ctx: CandidateRun): Reading {
   if (stored?.publication === 'nothing-selected' && rows.length === 0) {
     return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer, ...selected };
   }
-  return { answer: repair('state-io') };
+  return { answer: repair('state-io'), correction };
 }
+
+type RoundState = { correction: Correction; plan?: PlanAnswer };
+// Where the correction round stands: from the first candidate and verdict (`state` is a reading of them), the
+// correction's proposals and plan results, the second candidate, whether a second verdict is stored, and the clock. The
+// time left decides only whether a round starts. With a record it is what the record says. `plan` is the plan of the
+// newest correction, while the round has one and there is no record. `undefined` for a run of version 1 to 3.
+function roundOfReading(ctx: CandidateRun, state: Reading, clock: Date): RoundState | undefined {
+  if (!hasCorrectionRound(ctx.record.schemaVersion)) return undefined;
+  if (state.correction) return { correction: state.correction };
+  if (!state.select) return { correction: 'none' };
+  const plan = candidatePlanState(ctx, true, CORRECTION_ROUND);
+  if (plan.status === 'pending') return { correction: 'pending', plan };
+  if (plan.status === 'complete') return { correction: runFile(ctx.run, SECOND_VERDICT_FILE).entry ? 'decided' : 'candidate', plan };
+  if (plan.status !== 'none') return { correction: plan.status === 'refused' && plan.proposal < roundSlots(CORRECTION_ROUND).last ? 'refused' : 'stopped', plan };
+  const { rows, verdict } = state.select;
+  if (rows.some(row => row.kind === 'synthesis') || !verdict.decisions.some(row => row.decision === 'flagged')) return { correction: 'none' };
+  return { correction: Date.parse(ctx.record.expires) - clock.getTime() >= CORRECTION_MINUTES_MIN * MS_PER_MINUTE ? 'due' : 'skipped-late' };
+}
+export const correctionState = (ctx: CandidateRun, clock: Date): RoundState | undefined => roundOfReading(ctx, read(ctx), clock);
+
+// Whether a step may make the publication record now. While a round is due or running it may not.
+// Step 4 of spec 59 stage 3 adds `decided` here, with the record of the second candidate; `stopped` is recovery's alone.
+const stepSelects = (correction: Correction | undefined): boolean =>
+  correction === undefined || correction === 'none' || correction === 'skipped-late';
 
 // The state and, from the same reading of the files, whether a ticketed step has something to do after the plan:
 // a verdict with no record, or a record with no result. A candidate that waits for its reviewer is not work, and
-// neither is a stored repair: only `research recover` tries a repair again.
-export function publicationState(ctx: CandidateRun) {
+// neither is a stored repair: only `research recover` tries a repair again. On a version-4 run a verdict with no record
+// is work only when no correction round is due or running, and a correction that is not prepared is work: `prepare`
+// is then its slot and the decisions it is prepared against.
+export function publicationState(ctx: CandidateRun, clock: Date) {
   const state = read(ctx);
-  const work = state.select !== undefined || (state.record !== undefined && state.answer.publication.status === 'pending');
-  return { answer: state.answer, work, entries: entriesOf(ctx, state) };
+  const round = roundOfReading(ctx, state, clock);
+  const prepare = round?.correction === 'pending' && round.plan && state.select
+    ? { slot: round.plan.proposal, decisions: state.select.verdict.decisions } : undefined;
+  const work = prepare !== undefined || (state.select !== undefined && stepSelects(round?.correction))
+    || (state.record !== undefined && state.answer.publication.status === 'pending');
+  const answer: PublicationAnswer = { ...state.answer, ...(round ? { correction: round.correction } : {}) };
+  return { answer, work, prepare, plan: round?.plan, entries: entriesOf(ctx, state) };
 }
 
 export type PublicationPoint = 'in-record-lock' | 'after-record' | 'after-capture' | 'after-ledger-row' | 'after-result';
-type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean; created: Date;
+type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean; clock: () => Date; created: Date;
   options: { event?: (point: PublicationPoint) => void; lockWarning?: (line: string) => void; captureEvent?: NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']> } };
 
 // One step of publication, under the writer lock and the claim. The record is made only after a check under the
-// lock that the run is neither cancelled nor expired: a marker made first means no record.
+// lock that the run is neither cancelled nor expired: a marker made first means no record. Whether a correction round is
+// due or running is looked at there too; with `retry`, which is `research recover`, the record closes the round.
 export async function advancePublication(ctx: StepContext, retry = false): Promise<void> {
   const made = await ctx.locked(() => {
     if (!ctx.open()) return false;
     ctx.options.event?.('in-record-lock');
-    const { select } = read(ctx);
+    const state = read(ctx);
+    const { select } = state;
     if (!select) return false;
-    const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: select.hash, verdict: select.verdict.sha256, rows: select.rows };
+    const correction = roundOfReading(ctx, state, ctx.clock())?.correction;
+    if (!retry && !stepSelects(correction)) return false;
+    const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: select.hash, verdict: select.verdict.sha256, rows: select.rows,
+      ...(correction === undefined ? {} : { correction }) };
     replaceRunJson(ctx.run, PUBLICATION_FILE, record);
     return true;
   });
@@ -368,7 +414,7 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
   });
   let busy = false;
   try {
-    const publisher = { ...ctx, locked, open: () => closed() === undefined, created, options };
+    const publisher = { ...ctx, locked, open: () => closed() === undefined, clock: () => new Date(clock()), created, options };
     await advancePublication(publisher, true);
     busy = await publishSelection(publisher, true) === 'lock-busy';
   } catch (error) {

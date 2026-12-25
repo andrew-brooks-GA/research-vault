@@ -226,6 +226,20 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   return 'accepted';
 }
 
+// Runs a hand-in's checks and its write under the vault's writer lock; the lock's owner record names <run key>-<owner>.
+export async function handInUnderLock(checked: Ticket, owner: string, options: VerdictOptions, work: () => string): Promise<string> {
+  const wait: LockWait = {
+    ...(options.now ? { now: options.now } : {}), ...(options.monotonicNow ? { monotonicNow: options.monotonicNow } : {}),
+    ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }), ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }),
+    waiting: () => options.event?.('waiting-for-writer-lock'),
+  };
+  try { return await withWriterLock(checked.vault, `${checked.runKey}-${owner}`, wait, work); }
+  catch (error) {
+    if (error === LOCK_BUSY) return 'lock-busy';
+    throw error;
+  }
+}
+
 export async function handInCandidateVerdict(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<string> {
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
   let verdict: Verdict;
@@ -234,14 +248,5 @@ export async function handInCandidateVerdict(ticket: string, checked: Ticket, in
     if (error instanceof Error && error.cause === SHAPE) return `bad-verdict ${error.message}`;
     throw error;
   }
-  const wait: LockWait = {
-    ...(options.now ? { now: options.now } : {}), ...(options.monotonicNow ? { monotonicNow: options.monotonicNow } : {}),
-    ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }), ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }),
-    waiting: () => options.event?.('waiting-for-writer-lock'),
-  };
-  try { return await withWriterLock(checked.vault, checked.runKey + '-verdict', wait, () => store(ticket, checked, verdict, options)); }
-  catch (error) {
-    if (error === LOCK_BUSY) return 'lock-busy';
-    throw error;
-  }
+  return handInUnderLock(checked, 'verdict', options, () => store(ticket, checked, verdict, options));
 }

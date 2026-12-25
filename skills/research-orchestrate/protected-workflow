@@ -32,7 +32,8 @@ const stepResult = object({
     items: array(object({
       kind: choice('added', 'question', 'note', 'synthesis', 'plan'), index: integer,
       code: choice('quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
-        'receipt-io', 'input-changed', 'manifest-io', 'artifact-io', 'incomplete', 'error', 'state-io'),
+        'receipt-io', 'input-changed', 'manifest-io', 'artifact-io', 'incomplete', 'error', 'state-io',
+        'changed', 'unchanged', 'bad-keep', 'bad-replaces'),
     })),
     lint: array(object({ code: { anyOf: [{ type: 'string', pattern: '^[A-Z][A-Z0-9_]{0,63}$' }, choice('lint-failed')] }, count: integer })),
   }),
@@ -51,6 +52,7 @@ const stepResult = object({
   outcome: choice('answered', 'notes', 'questions-only', 'nothing-selected'),
   degraded: choice('ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'),
   decisions: object({ supported: integer, flagged: integer, notReviewed: integer, withheld: integer }),
+  correction: choice('none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'),
 }, ['status', 'pages', 'counts', 'plan', 'review'])
 
 const clerkResult = object({ result: choice('answer', 'refused', 'error'), answer: stepResult }, ['result'])

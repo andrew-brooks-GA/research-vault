@@ -559,6 +559,18 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-evidence.ts', 'test/research-verdict.test.mjs', 'the verdict tests damage and add coverage records by name', 'coverage-'],
   ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],
   ['bin/lib/research-state.ts', 'bin/lib/research-run.ts', 'the conditional cancel looks for the stored verdict by name', 'verdict.json'],
+  ...['changed', 'unchanged', 'bad-keep', 'bad-replaces'].flatMap(code => [
+    ...['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/research-plan-stage.ts', endpoint, 'the clerk schema copies, and the tests compare, an item code of a correction\'s plan', `'${code}'`]),
+    ['bin/lib/research-plan-stage.ts', 'bin/lib/research-candidate.ts', 'the stage refuses a correction with a code the plan result accepts', `'${code}'`] satisfies Coupling,
+  ]),
+  ...["'skipped-late'", "'due'", "'refused'", "'candidate'", "'stopped'"].flatMap(value =>
+    ['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/research-publication.ts', endpoint, 'the clerk schema copies, and the tests compare, a value of `correction`', value])),
+  ['bin/lib/research-publication.ts', 'bin/lib/research-correction.ts', 'the hand-in takes a correction at these values of `correction`', /(?=[\s\S]*'due')(?=[\s\S]*'refused')[\s\S]*'pending'/],
+  ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the correcting judge\'s call count by name', 'correction-evidence-count.json'],
+  ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests pin what stands for a vault entry in the correction view', "'vault-entry'"],
+  ['bin/lib/desk.ts', 'bin/lib/research-evidence.ts', 'the input schema and evidence parser share the correcting judge\'s view', "'correction'"],
   ...['publication.json', 'publication-result.json', 'verdict.json'].map<Coupling>(literal =>
     ['bin/lib/research-state.ts', 'test/research-publication.test.mjs', 'the publication tests read and replace the run\'s files by name', literal]),
   ...['nothing-selected', 'unselected', 'destination-changed'].map<Coupling>(literal =>

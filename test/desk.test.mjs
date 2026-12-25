@@ -117,7 +117,7 @@ test('tools/list exposes exactly the three desk tools and their argument schemas
   assert.deepEqual(await handleDeskMessage(request('tools/list')), response(1, { tools: [
     { name: 'hand_in', inputSchema: { ...schema, required: ['ticket', 'result'], properties: { ticket, result: { type: 'object' } } } },
     { name: 'read_evidence', inputSchema: { ...schema, required: ['ticket', 'view'], properties: {
-      ticket, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry'] },
+      ticket, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry', 'correction'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
       words: { type: 'array', items: { type: 'string' } },
       kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' },

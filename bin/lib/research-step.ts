@@ -464,7 +464,7 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
 // version-2 run (spec 58 part one, plan step 4) takes its plan state from the candidate module, has no review until
 // the verdict's step, and, once the newest slot has an inputs file, reads its slots and page rows through a reader
 // bound to that file's hashes.
-function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>) {
+function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>, clock: () => Date) {
   const { run, vault, runKey, record } = checked;
   if (!isReviewFirst(record.schemaVersion)) {
     const read: RunJsonReader = readRunJson;
@@ -481,7 +481,7 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>)
   const read: RunJsonReader = hashes ? boundReader(run, hashes).read : readRunJson;
   // After the plan a version-2 run has a review and a publication state of its own (spec 58 D1), and its work is
   // decided by its files: a verdict with no record, or an empty record with no result.
-  const after = { run: candidateRun, state: () => publicationState(candidateRun) };
+  const after = { run: candidateRun, state: () => publicationState(candidateRun, clock()) };
   return { read, planOf: (done: boolean) => candidatePlanState(candidateRun, done), reviewOf: () => NO_REVIEW, changed, after };
 }
 
@@ -498,7 +498,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const givenUp = giveUp;
-  const flow = stepFlow(checked);
+  const wallClock = () => options.now ?? new Date();
+  const flow = stepFlow(checked, wallClock);
   if ('fault' in flow) return flow.fault;
   const { read, planOf, reviewOf, after } = flow;
   const work = async (): Promise<StepAnswer> => {
@@ -510,7 +511,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     if (!after) return stepAnswer(status, rows, plan, reviewOf(plan));
     const state = after.state();
     work = plan.status === 'complete' && state.work;
-    return { ...stepAnswer(status, rows, plan, NO_REVIEW), ...state.answer };
+    // While a correction round runs, the plan that is answered is the correction's.
+    return { ...stepAnswer(status, rows, state.plan ?? plan, NO_REVIEW), ...state.answer };
   };
   const unfinished = (current: StepAnswer) => after ? work : current.review.status === 'pending';
   const currentAnswer = (status: 'lock-busy' | 'more') => {
@@ -583,13 +585,17 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
         if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
       }
       if (after) {
-        if (plan.status === 'complete' && after.state().work) {
+        const { work: left, prepare } = after.state();
+        if (plan.status === 'complete' && left) {
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
-          const publisher = { ...after.run, locked: ctx.locked, options, created: ctx.created,
-            open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
-          await advancePublication(publisher);
-          if (monotonicNow() >= deadline) return answer('more', rows, plan);
-          if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', rows, plan);
+          if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.decisions);
+          else {
+            const publisher = { ...after.run, locked: ctx.locked, options, clock: wallClock, created: ctx.created,
+              open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
+            await advancePublication(publisher);
+            if (monotonicNow() >= deadline) return answer('more', rows, plan);
+            if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', rows, plan);
+          }
         }
       } else if (reviewOf(plan).status === 'pending') {
         if (monotonicNow() >= deadline) return answer('more', rows, plan);
@@ -667,7 +673,7 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
     record = readRun(vault, runKey);
   } catch { return { refusal: 'no-run' }; }
 
-  const flow = stepFlow({ run, vault, runKey, record });
+  const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());
   if ('fault' in flow) return { runKey, ...flow.fault, status: 'unfinished' };
   const { read, planOf, reviewOf } = flow;
   let slots, rows: (FinalRow | undefined)[];
@@ -700,7 +706,7 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const shown = state?.answer.publication.status === 'complete' ? selected : written;
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = record.schemaVersion === 1 ? { verdictScope: 'run' } : {};
-  return { runKey, ...verdictScope, ...stepAnswer(status, rows, plan, review), ...published, entries: {
+  return { runKey, ...verdictScope, ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, entries: {
     sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),

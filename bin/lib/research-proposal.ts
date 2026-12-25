@@ -15,6 +15,7 @@ const PLAN_RESULT_STATUSES: readonly ['complete', 'refused', 'needs-repair'] = [
 export const PROPOSAL_LIMITS = Object.freeze({
   bytes: 262144, // 262144 UTF-8 bytes
   slots: 3, // three proposals
+  correctionSlots: 2, // two correction proposals, in the slots after those
   // Code points, measured after cleaning.
   text: Object.freeze({
     title: 200, summary: 300, question: 600, claim: 600, p: 2000, quote: 1200, code: 4000,
@@ -41,6 +42,17 @@ export const PROPOSAL_LIMITS = Object.freeze({
   }),
   languages: Object.freeze('text plaintext js javascript ts typescript jsx tsx json jsonc yaml yml toml ini xml html css scss sh bash zsh shell console powershell python py ruby rb go rust rs java kotlin swift c cpp c++ csharp cs php sql diff markdown md dockerfile makefile lua r perl haskell elixir erlang scala zig graphql proto'.split(' ')),
 });
+
+// A run of version 4 can have a correction round (spec 59 stage 3). The first round's proposals are slots 1 to 3 and the
+// correction's are slots 4 and 5, with the same file names. A reader of the first round never opens a file of slot 4 or 5.
+export const CORRECTION_ROUND = 2;
+export type Round = 1 | typeof CORRECTION_ROUND;
+export const roundSlots = (round: Round): { first: number; last: number } => round === 1 ? { first: 1, last: PROPOSAL_LIMITS.slots }
+  : { first: PROPOSAL_LIMITS.slots + 1, last: PROPOSAL_LIMITS.slots + PROPOSAL_LIMITS.correctionSlots };
+export const roundOf = (slot: number): Round => slot > PROPOSAL_LIMITS.slots ? CORRECTION_ROUND : 1;
+export const DRAFT_KINDS: readonly ['question', 'note', 'synthesis'] = ['question', 'note', 'synthesis'];
+// An entry as a reviewer names it: its kind and its one-based index within the kind.
+export type EntryRef = { kind: typeof DRAFT_KINDS[number]; index: number };
 
 type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
 type Finished = NonNullable<ReturnType<typeof readFinishedResearch>>;
@@ -227,13 +239,13 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
   const titles = new Set<string>();
   let confidences: readonly string[] | undefined;
   const read = (item: Fields, key: TextField) => text(required(item, key), key, runKey);
-  function title(item: Fields) {
-    const value = read(item, 'title');
+  function takeTitle(value: string) {
     const slug = slugify(value, { hashEmpty: false });
     if (!slug || titles.has(slug)) return bad('duplicate-title');
     titles.add(slug);
     return value;
   }
+  const title = (item: Fields) => takeTitle(read(item, 'title'));
   function confidence(item: Fields) {
     const value = required(item, 'confidence');
     confidences ??= loadSchema(PLUGIN_ROOT, { vaultPath: vault }).taxonomy.confidence;
@@ -267,7 +279,7 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
     }
     return entry;
   }
-  return { note, question, synthesis };
+  return { note, question, synthesis, takeTitle };
 }
 
 function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages, readFile: RunJsonReader = readRunJson) {
@@ -285,6 +297,72 @@ function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finishe
 }
 
 export type Proposal = ReturnType<typeof rebuildProposal>;
+
+function entryRef(value: unknown): EntryRef {
+  const item = fields(value, 'kind', 'index');
+  const kind = DRAFT_KINDS.find(known => known === required(item, 'kind'));
+  const index = required(item, 'index');
+  if (!kind || !isIntegerInRange(index, 1, Number.MAX_SAFE_INTEGER)) return bad('invalid-value');
+  return { kind, index };
+}
+
+type Kept = { keep: EntryRef };
+type Corrected<Entry> = Entry & { replaces?: EntryRef };
+type Correction = Pick<Proposal, 'added' | 'synthesis'> & {
+  notes: (Kept | Corrected<Proposal['notes'][number]>)[]; questions: (Kept | Corrected<Proposal['questions'][number]>)[] };
+
+// A correction is a proposal without `claims`: the first proposal's claim verdicts and added quotes hold for it too, and
+// its own added quotes are numbered after those. A note or a question may name a first-round entry to keep in its
+// place, or say which one it replaces. Whether that entry exists and may be kept is the preparation's to see.
+function rebuildCorrection(input: unknown, checked: ProposalRun, pages: Pages, first: Proposal): Correction {
+  const { runKey, vault } = checked;
+  const item = fields(input, 'added', 'notes', 'questions', 'synthesis');
+  const added = Array.from(array(required(item, 'added'), counts.added - first.added.length), value => addedClaim(value, pages, runKey));
+  const valid = new Set(first.claims.filter(claim => claim.verdict !== 'dropped').map(claim => `c${claim.n}`));
+  for (let i = 0; i < first.added.length + added.length; i++) valid.add(`a${i}`);
+  const read = entryReaders(vault, runKey, valid);
+  function corrected<Entry>(value: unknown, entry: (value: unknown) => Entry): Kept | Corrected<Entry> {
+    const { keep, replaces, ...rest } = object(value);
+    if (keep !== undefined) {
+      const kept = entryRef(fields(value, 'keep').keep);
+      const { title } = (kept.kind === 'note' ? first.notes : kept.kind === 'question' ? first.questions : [])[kept.index - 1] ?? {};
+      if (title !== undefined) read.takeTitle(title);
+      return { keep: kept };
+    }
+    return { ...entry(rest), ...(replaces === undefined ? {} : { replaces: entryRef(replaces) }) };
+  }
+  const notes = Array.from(array(required(item, 'notes'), counts.notes), value => corrected(value, read.note));
+  const questions = Array.from(array(required(item, 'questions'), counts.questions), value => corrected(value, read.question));
+  const synthesis = read.synthesis(required(item, 'synthesis'), notes.length, questions.length);
+  return { added, notes, questions, synthesis };
+}
+
+// What each entry of a second candidate is, in the candidate's order: kept or corrected `from` a first-round entry, or
+// new. The synthesis is always written again, so it always replaces the first one.
+export type Origin = EntryRef & ({ origin: 'kept' | 'corrected'; from: EntryRef } | { origin: 'new' });
+export function correctionOrigins({ notes, questions }: Correction): Origin[] {
+  const originsOf = (kind: 'note' | 'question', items: readonly (Kept | { replaces?: EntryRef })[]) => items.map((item, i): Origin => {
+    const place = { kind, index: i + 1 };
+    if ('keep' in item) return { ...place, origin: 'kept', from: item.keep };
+    return item.replaces ? { ...place, origin: 'corrected', from: item.replaces } : { ...place, origin: 'new' };
+  });
+  return [...originsOf('question', questions), ...originsOf('note', notes),
+    { kind: 'synthesis', index: 1, origin: 'corrected', from: { kind: 'synthesis', index: 1 } }];
+}
+
+// The whole final set as one proposal: the first proposal's own entry stands in the place of each kept one.
+export function correctedProposal(first: Proposal, correction: Correction): Proposal {
+  function whole<Entry>(items: readonly (Kept | Entry & object)[], entries: readonly Entry[]): Entry[] {
+    return items.map(item => {
+      if (!('keep' in item)) return item;
+      const entry = entries[item.keep.index - 1];
+      if (entry === undefined) throw new Error('missing kept research entry');
+      return entry;
+    });
+  }
+  return { claims: first.claims, added: [...first.added, ...correction.added], notes: whole(correction.notes, first.notes),
+    questions: whole(correction.questions, first.questions), synthesis: correction.synthesis };
+}
 export type ProposalSources = Finished & { finishedRows: Pages };
 type ProposalRun = Pick<Checked, 'run' | 'runKey' | 'vault'>;
 
@@ -302,14 +380,22 @@ function checkEnvelope(saved: unknown) {
   return { resultSha256: saved.resultSha256, result: saved.result };
 }
 
-export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources, read: RunJsonReader = readRunJson): Proposal {
-  const { result } = checkEnvelope(read(checked.run, proposalFile(slot)));
+function storedResult(run: string, slot: number, read: RunJsonReader) {
+  const { result } = checkEnvelope(read(run, proposalFile(slot)));
   if (resultTooLarge(result, PROPOSAL_LIMITS.bytes, true)) throw new Error('stored proposal too large');
-  return rebuildProposal(result, checked, finished, finished.finishedRows, read);
+  return result;
 }
 
-function newestProposal(run: string) {
-  for (let slot = PROPOSAL_LIMITS.slots; slot >= 1; slot--) {
+export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources, read: RunJsonReader = readRunJson): Proposal {
+  return rebuildProposal(storedResult(checked.run, slot, read), checked, finished, finished.finishedRows, read);
+}
+
+export function readCorrection(checked: ProposalRun, slot: number, finished: ProposalSources, first: Proposal, read: RunJsonReader): Correction {
+  return rebuildCorrection(storedResult(checked.run, slot, read), checked, finished.finishedRows, first);
+}
+
+function newestProposal(run: string, { first, last }: ReturnType<typeof roundSlots>) {
+  for (let slot = last; slot >= first; slot--) {
     const saved = readRunJson(run, proposalFile(slot));
     if (saved === undefined) continue;
     return { slot, resultSha256: checkEnvelope(saved).resultSha256 };
@@ -326,33 +412,44 @@ function planStatus(run: string, slot: number): string | undefined {
   return saved.status;
 }
 
-function storeProposal(run: string, result: Proposal): string {
+function storeProposal(run: string, result: Proposal | Correction, round: Round): string {
+  const slots = roundSlots(round);
   const resultSha256 = sha256Hex(JSON.stringify(result));
   const saved = { kind: 'proposal', resultSha256, result };
   for (;;) {
-    const newest = newestProposal(run);
-    const slot = newest?.slot ?? 0;
+    const newest = newestProposal(run, slots);
+    const slot = newest?.slot ?? slots.first - 1;
     if (newest) {
       const status = planStatus(run, slot);
       if (status === undefined) return newest.resultSha256 === resultSha256 ? 'accepted' : 'already-used';
       // A candidate closes its slot whatever the plan result beside it says (plan review nine, finding 156).
       if (status !== 'refused' || runFile(run, candidateFile(slot)).entry) return 'slot-closed';
-      if (slot === PROPOSAL_LIMITS.slots) return 'no-proposal-left';
+      if (slot === slots.last) return 'no-proposal-left';
     }
     if (createRunFile(run, proposalFile(slot + 1), saved)) return 'accepted';
   }
 }
+
+const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correction): string => {
+  try { return storeProposal(run, rebuild(), round); }
+  catch (error) {
+    if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
+    throw error;
+  }
+};
 
 export function handInProposal(checked: Checked, input: unknown): string {
   const { run, record } = checked;
   const finished = readFinishedResearch(run, readResearchSlots(run, record));
   // An unfinished run gives refused: not-ready.
   if (!finished?.finishedRows) return 'not-ready';
+  const { finishedRows } = finished;
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
-  try {
-    return storeProposal(run, rebuildProposal(input, checked, finished, finished.finishedRows));
-  } catch (error) {
-    if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
-    throw error;
-  }
+  return storeShaped(run, 1, () => rebuildProposal(input, checked, finished, finishedRows));
+}
+
+// Stores a correction in the next slot of its round, against the first round's proposal and page rows. Whether a
+// correction may be handed in at all is the caller's to decide, under the writer lock.
+export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages }): string {
+  return storeShaped(checked.run, CORRECTION_ROUND, () => rebuildCorrection(input, checked, first.rows, first.proposal));
 }

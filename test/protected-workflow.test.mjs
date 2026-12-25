@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { FILLS, FAILURES, PAGE_STATUSES } from '../bin/lib/research-pages.ts';
 import { DRAFT_KINDS, ITEM_CODES, ITEM_KINDS, LINT_CODE, LINT_FAILED, PLAN_STATUSES } from '../bin/lib/research-plan-stage.ts';
 import { FINDING_CODES, REVIEW_REPAIR_CODES, REVIEW_STATUSES } from '../bin/lib/research-review.ts';
-import { DEGRADED, OUTCOMES, PUBLICATION_CODES, PUBLICATION_STATES, REVIEW_STATES } from '../bin/lib/research-publication.ts';
+import { CORRECTIONS, DEGRADED, OUTCOMES, PUBLICATION_CODES, PUBLICATION_STATES, REVIEW_STATES } from '../bin/lib/research-publication.ts';
 import { STEP_STATUSES } from '../bin/lib/research-step.ts';
 
 const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
@@ -419,6 +419,7 @@ for (const [name, select, expected] of [
   ['publication codes', schema => schema.publication.properties.code, PUBLICATION_CODES],
   ['outcomes', schema => schema.outcome, OUTCOMES],
   ['degraded codes', schema => schema.degraded, DEGRADED],
+  ['correction values', schema => schema.correction, CORRECTIONS],
   ['review repair codes', schema => schema.review.properties.code, REVIEW_REPAIR_CODES],
   ['review finding kinds', schema => schema.review.properties.findings.items.properties.kind, DRAFT_KINDS],
   ['review finding codes', schema => schema.review.properties.findings.items.properties.code, FINDING_CODES],

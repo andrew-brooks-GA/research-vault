@@ -12,15 +12,18 @@ import { parseJson } from './unknowns.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { checkedEntry, draftEntries, fileLines } from './research-review.ts';
-import { checkRunTicket, isReviewFirst, readRunJson, replaceRunJson } from './research-run.ts';
+import { checkRunTicket, isPlainObject, isReviewFirst, readRunJson, replaceRunJson } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { QUOTE_LINES_MAX, quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
 import type { ResearchPage } from './research-pages.ts';
+import { storedFinding, storedVerdict } from './research-publication.ts';
+import { VERDICT_FILE } from './research-state.ts';
 import { loadSchema } from './schema.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
 const REVIEW_COUNT_FILE = 'review-evidence-count.json';
+const CORRECTION_COUNT_FILE = 'correction-evidence-count.json'; // of the correcting judge
 const PLUGIN_ROOT = join(import.meta.dirname, '..', '..');
 const VAULT_HITS_MAX = 30;
 const TITLE_MAX = 300;
@@ -54,6 +57,12 @@ type ReviewInput =
   | { view: 'vault'; words: string[] }
   | { view: 'entry'; handle: string; from: number; lines: number };
 
+// The correcting judge's own view: the first round's entries, findings, claim verdicts and added quotes from `from`, or
+// one entry's lines.
+type CorrectionInput =
+  | { view: 'correction'; kind?: undefined; from: number }
+  | { view: 'correction'; kind: EntryKind; index: number; from: number; lines: number };
+
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const index = (value: unknown, min: number) => isIntegerInRange(value, min, Number.MAX_SAFE_INTEGER);
 const JSON_STRING_QUOTES = bytes('');
@@ -75,11 +84,14 @@ function validWords(words: unknown): words is string[] {
     && isIntegerInRange([...word].length, 1, WORD_LENGTH_MAX));
 }
 
-function readArguments(args: Record<string, unknown>): EvidenceInput | ReviewInput | undefined {
+function readArguments(args: Record<string, unknown>): EvidenceInput | ReviewInput | CorrectionInput | undefined {
   const { view, page, from, lines, words, kind, index: ordinal, handle } = args;
   const lineRange = (from === undefined || index(from, 1)) && (lines === undefined || isIntegerInRange(lines, 1, TEXT_LINES_MAX));
-  if (view === 'draft' && page === undefined && words === undefined && handle === undefined) {
-    if (kind === undefined && ordinal === undefined && from === undefined && lines === undefined) return { view };
+  if ((view === 'draft' || view === 'correction') && page === undefined && words === undefined && handle === undefined) {
+    if (kind === undefined && ordinal === undefined && lines === undefined) {
+      if (view === 'correction') return from === undefined || index(from, 0) ? { view, from: from ?? 0 } : undefined;
+      if (from === undefined) return { view };
+    }
     if (isDraftKind(kind) && index(ordinal, 1) && lineRange) {
       return { view, kind, index: ordinal, from: from ?? 1, lines: lines ?? TEXT_LINES_DEFAULT };
     }
@@ -111,6 +123,9 @@ function usedCalls(run: string, file: string): number {
   if (!index(used, 0)) throw new Error('invalid research evidence count');
   return used;
 }
+
+const callLimit = ({ evidenceCallLimit }: EvidenceOptions): number =>
+  isIntegerInRange(evidenceCallLimit, 0, CALL_LIMIT) ? evidenceCallLimit : CALL_LIMIT;
 
 // A page's source entry: its frontmatter, and its body when that holds enough text to read.
 type PageSource = { body: string | undefined; data: Record<string, unknown> };
@@ -385,6 +400,54 @@ function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: Pl
 
 type ReviewRead = Exclude<ReturnType<typeof reviewCandidate>, string>;
 
+function candidateTitle(text: string): string {
+  const { title } = parseFrontmatter(text).data;
+  return cleanHiddenCharacters(typeof title === 'string' ? title : '');
+}
+
+// What the correcting judge is shown of the first round (spec 59 D7). The listing gives, in one paging: each entry with
+// the first reviewer's decision; each finding with its note; each claim the first judge cut or dropped (any other was
+// verified); and the added quotes with the references that name them. The first two are the review; the last two are what
+// a correction inherits and may cite. This is the only view that gives the reviewer's note. The calls are counted with
+// the correcting judge's others.
+function correctionEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: CorrectionInput, options: EvidenceOptions) {
+  const { run, vault, runKey, record } = checked;
+  const used = usedCalls(run, CORRECTION_COUNT_FILE);
+  if (used >= callLimit(options)) return { refusal: 'call-limit' };
+  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) });
+  if (typeof review === 'string') return { refusal: review };
+  const { candidate, hash, proposal } = review;
+  const verdict = storedVerdict(run, candidate, hash);
+  if (verdict === undefined) return { refusal: 'not-ready' };
+  if (verdict === 'invalid') return { refusal: 'changed' };
+  const { view } = input;
+  const decisionOf = (kind: EntryKind, index: number) => verdict.decisions.find(row => row.kind === kind && row.index === index)?.decision;
+  if (input.kind !== undefined) {
+    const { kind, index } = input;
+    const entry = candidate.entries.find(row => row.kind === kind && row.index === index);
+    if (!entry) return { refusal: 'bad-arguments' };
+    replaceRunJson(run, CORRECTION_COUNT_FILE, used + 1);
+    return { text: fileView(entry.text, input.from, input.lines, { view, kind, index, decision: decisionOf(kind, index) }) };
+  }
+  const saved = readRunJson(run, VERDICT_FILE);
+  const findings: readonly unknown[] = isPlainObject(saved) && isPlainObject(saved.result) && Array.isArray(saved.result.findings) ? saved.result.findings : [];
+  const items: Item[] = [
+    ...candidate.entries.map(({ kind, index, text }) => ({ item: 'entry', kind, index, decision: decisionOf(kind, index), title: candidateTitle(text), lines: fileLines(text).length })),
+    ...findings.flatMap((row): Item[] => {
+      const finding = storedFinding(row);
+      if (!finding) return [];
+      const { against, ...rest } = finding;
+      // An entry of the vault contradicts the line: the judge is told that and is not shown which.
+      return [{ item: 'finding', ...rest, ...(against ? { against: 'entry' in against ? 'vault-entry' : against } : {}),
+        ...(isPlainObject(row) && typeof row.note === 'string' ? { note: cleanHiddenCharacters(row.note) } : {}) }];
+    }),
+    ...proposal.claims.filter(claim => claim.verdict !== 'verified').map(claim => ({ item: 'claim', ...claim })),
+    ...proposal.added.map(({ page, quote }, i) => ({ item: 'added', ref: `a${i}`, page, quote })),
+  ];
+  replaceRunJson(run, CORRECTION_COUNT_FILE, used + 1);
+  return { text: paginate(input.from, items.length, items.length, i => items[i] ?? {}, (shown, next) => ({ view, items: shown, total: items.length, next })) };
+}
+
 // The draft of a version-2 run is its candidate: the entries as they would be written, read from the candidate file
 // with no entry in the vault. Every answer carries the candidate's hash, and the listing each entry's planned id.
 function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candidate, hash }: ReviewRead) {
@@ -394,8 +457,7 @@ function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candid
     return { text: paginate(0, entries.length, entries.length, i => {
       const entry = entries[i];
       if (!entry) throw new Error('missing research candidate entry');
-      const { title } = parseFrontmatter(entry.text).data;
-      return { kind: entry.kind, index: entry.index, id: entry.id, title: cleanHiddenCharacters(typeof title === 'string' ? title : ''),
+      return { kind: entry.kind, index: entry.index, id: entry.id, title: candidateTitle(entry.text),
         lines: fileLines(entry.text).length };
     }, (items, next) => ({ view, candidate: hash, entries: items, next })) };
   }
@@ -416,10 +478,8 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   const { run, vault, runKey, record } = checked;
   const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) });
   if (typeof review === 'string') return { refusal: review };
-  const requestedLimit = options.evidenceCallLimit;
-  const limit = isIntegerInRange(requestedLimit, 0, CALL_LIMIT) ? requestedLimit : CALL_LIMIT;
   const used = usedCalls(run, REVIEW_COUNT_FILE);
-  if (used >= limit) return { refusal: 'call-limit' };
+  if (used >= callLimit(options)) return { refusal: 'call-limit' };
   const { candidate, pages, rows } = review;
   const evidence: Evidence = {
     source(row) {
@@ -471,19 +531,19 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const checked = checkRunTicket(ticket, 'read_evidence', options);
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record, vault } = checked;
-  // The correction round's evidence has no meaning yet (spec 59 stage 3, steps 2 and 3).
-  if (checked.kind === 'j2' || checked.kind === 'v2') return { refusal: 'not-ready' };
+  // The second reviewer's evidence has no meaning yet (spec 59 stage 3, step 3).
+  if (checked.kind === 'v2') return { refusal: 'not-ready' };
+  const correcting = checked.kind === 'j2';
+  if (input.view === 'correction') return correcting ? correctionEvidence(checked, input, options) : { refusal: 'bad-arguments' };
   const reviewing = checked.kind === 'v';
   const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
   if (newView && !reviewing) return { refusal: 'bad-arguments' };
   if (reviewing && isReviewFirst(record.schemaVersion)) return reviewFirstEvidence(checked, input, options);
   const entries = reviewing ? completePlan(run)?.entries : [];
   if (!entries) return { refusal: 'not-ready' };
-  const counter = reviewing ? REVIEW_COUNT_FILE : EVIDENCE_COUNT_FILE;
-  const requestedLimit = options.evidenceCallLimit;
-  const limit = isIntegerInRange(requestedLimit, 0, CALL_LIMIT) ? requestedLimit : CALL_LIMIT;
+  const counter = reviewing ? REVIEW_COUNT_FILE : correcting ? CORRECTION_COUNT_FILE : EVIDENCE_COUNT_FILE;
   const used = usedCalls(run, counter);
-  if (used >= limit) return { refusal: 'call-limit' };
+  if (used >= callLimit(options)) return { refusal: 'call-limit' };
   const finished = readFinishedResearch(run, readResearchSlots(run, record));
   // The evidence refusals include `expired`, `not-ready`, `call-limit`.
   if (!finished?.finishedRows) return { refusal: 'not-ready' };

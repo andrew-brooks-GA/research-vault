@@ -8,7 +8,7 @@ import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
 import type { BuiltPlan, SourceTags } from './research-plan.ts';
-import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
+import { DRAFT_KINDS, planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile } from './research-run.ts';
 import { isIntegerInRange, parseJson } from './unknowns.ts';
@@ -16,7 +16,7 @@ import { isIntegerInRange, parseJson } from './unknowns.ts';
 type Operation = ReturnType<typeof captureOperation>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
-export const DRAFT_KINDS: readonly ['question', 'note', 'synthesis'] = ['question', 'note', 'synthesis'];
+export { DRAFT_KINDS };
 export const ITEM_KINDS: readonly ['added', ...typeof DRAFT_KINDS, 'plan'] = ['added', ...DRAFT_KINDS, 'plan'];
 type ItemKind = typeof ITEM_KINDS[number];
 const REPAIR_CODES = {
@@ -25,6 +25,8 @@ const REPAIR_CODES = {
 export const ITEM_CODES = new Set([
   'quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
   ...Object.values(REPAIR_CODES), 'incomplete', 'error', 'state-io',
+  // Of a correction's plan only (spec 59 D6 and D7).
+  'changed', 'unchanged', 'bad-keep', 'bad-replaces',
 ]);
 export const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const LINT_FAILED = 'lint-failed';

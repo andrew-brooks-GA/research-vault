@@ -16,7 +16,7 @@ const TICKET_PROPERTIES = { ticket: { type: 'string' } };
 const TOOL_SCHEMAS = {
   hand_in: { properties: { ...TICKET_PROPERTIES, result: { type: 'object' } }, required: ['ticket', 'result'] },
   read_evidence: {
-    properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry'] },
+    properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry', 'correction'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
       words: { type: 'array', items: { type: 'string' } },
       kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' } },
@@ -67,8 +67,12 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
   }
   const ticket = checkHandInTicket(args.ticket, options);
   if (ticket.reason !== undefined) return refused(ticket.reason);
-  // The correction round's hand-ins have no meaning yet (spec 59 stage 3, steps 2 and 3).
-  if (ticket.kind === 'j2' || ticket.kind === 'v2') return refused('not-ready');
+  // The second reviewer's hand-in has no meaning yet (spec 59 stage 3, step 3).
+  if (ticket.kind === 'v2') return refused('not-ready');
+  if (ticket.kind === 'j2') {
+    const { handInCorrection } = await import('./research-correction.ts');
+    return handInAnswer(await handInCorrection(args.ticket, ticket, args.result, options));
+  }
   if (ticket.judge) {
     const { handInProposal } = await import('./research-proposal.ts');
     return handInAnswer(handInProposal(ticket, args.result));
