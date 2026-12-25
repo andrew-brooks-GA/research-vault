@@ -470,9 +470,12 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>)
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined };
   }
   const candidateRun = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };
-  const changed = () => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
-    items: [{ kind: 'plan', index: 0, code: 'input-changed' }], lint: [] }, NO_REVIEW);
+  const repair = (code: string) => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
+    items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
+  const changed = () => repair('input-changed');
   const hashes = boundStepHashes(candidateRun);
+  // A file the run's state needs is missing or unreadable: answered here, before a page is read or worked on.
+  if (hashes === 'state-io') return { fault: repair('state-io') };
   const read: RunJsonReader = hashes ? boundReader(run, hashes).read : readRunJson;
   return { read, planOf: (done: boolean) => candidatePlanState(candidateRun, done), reviewOf: () => NO_REVIEW, changed };
 }
@@ -488,6 +491,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const givenUp = giveUp;
   const flow = stepFlow(checked);
+  if ('fault' in flow) return flow.fault;
   const { read, planOf, reviewOf } = flow;
   const work = async (): Promise<ReturnType<typeof stepAnswer>> => {
   const readSlots = () => readResearchSlots(run, record, read);
@@ -639,6 +643,7 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   } catch { return { refusal: 'no-run' }; }
 
   const flow = stepFlow({ run, vault, runKey, record });
+  if ('fault' in flow) return { runKey, ...flow.fault, status: 'unfinished' };
   const { read, planOf, reviewOf } = flow;
   let slots, rows: (FinalRow | undefined)[];
   try {

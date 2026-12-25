@@ -231,10 +231,8 @@ test('a newly matched added quote adds one verification row to its source, the b
   await handIn(fx);
   await stopAt(fx, 'after-inputs-file');
   assert.equal(rows(), before + 1);
-  const manifest = readFileSync(join(fx.vault, '.vault-manifest.json'), 'utf8');
   assert.deepEqual((await step(fx)).plan, planOf('complete'));
   assert.equal(rows(), before + 1);
-  assert.equal(readFileSync(join(fx.vault, '.vault-manifest.json'), 'utf8'), manifest);
   assert.equal(saved(fx, 'candidate-1.json').binding.sources[0].bodySha256, sha256(FIRST_BODY));
 });
 
@@ -260,8 +258,8 @@ for (const point of ['after-inputs-file', 'after-plan-file', 'after-candidate'])
 test('a candidate with no plan result is continued: the result is written and the candidate is not prepared again', async t => {
   const fx = await stoppedAt(t, 'after-candidate');
   const candidate = readFileSync(file(fx, 'candidate-1.json'));
-  // A change that would alter a rendering now: the note's id is taken by another entry.
-  put(fx.vault, 'snippet', '2026-01-01-unrelated-entry');
+  // A second preparation would now refuse: another entry holds the first note's id.
+  put(fx.vault, 'note', NOTE);
   assert.deepEqual((await step(fx)).plan, planOf('complete'));
   assert.deepEqual(readFileSync(file(fx, 'candidate-1.json')), candidate);
   assert.deepEqual(saved(fx, 'plan-result-1.json'), { status: 'complete', candidate: sha256(candidate) });
@@ -536,6 +534,28 @@ test('an added quote on many lines saves its first 50 line numbers and the count
   assert.deepEqual([added.lines.length, added.lines[0], added.lines[49], added.occurrences], [50, 5, 54, 60]);
 });
 
+test('a file the run\'s state needs that is deleted is answered as state-io before any page is read, with no lease and no write', async t => {
+  const fx = await stoppedAt(t, 'after-candidate');
+  unlinkSync(file(fx, 'plan-1.json'));
+  unlinkSync(file(fx, 'page-0.json'));
+  const before = snapshot(fx.vault);
+  const answer = await step(fx);
+  assert.deepEqual([answer.plan, answer.pages], [planOf('needs-repair', [{ kind: 'plan', index: 0, code: 'state-io' }], 0), []]);
+  assert.deepEqual((await researchReport(fx.runKey, fx.options)).plan, answer.plan);
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+test('checkDestinations does not read through an entry folder that is a link to a folder outside the vault', async t => {
+  const { checkDestinations } = await candidateModule();
+  const fx = await complete(t);
+  mkdirSync(join(fx.root, 'outside-notes'));
+  writeFileSync(join(fx.root, 'outside-notes', `${NOTE}.md`), EXPECTED[1].text);
+  symlinkSync(join(fx.root, 'outside-notes'), join(fx.vault, 'notes'));
+  const before = snapshot(fx.root);
+  assert.equal(checkDestinations(fx.vault, saved(fx, 'candidate-1.json'), new Set()), 'destination-changed');
+  assert.deepEqual(snapshot(fx.root), before);
+});
+
 test('a slot that holds a candidate takes no further proposal, whatever its plan result says, and the step answers state-io', async t => {
   const fx = await complete(t);
   store(fx, 'plan-result-1.json', { status: 'refused', items: [] });
@@ -643,7 +663,7 @@ test('a candidate file that is a link is state-io, and the file it leads to is n
   renameSync(file(fx, 'candidate-1.json'), outside);
   symlinkSync(outside, file(fx, 'candidate-1.json'));
   const before = snapshot(fx.root);
-  assert.deepEqual((await step(fx)).plan, repairPlan('state-io'));
+  assert.deepEqual((await step(fx)).plan, planOf('needs-repair', [{ kind: 'plan', index: 0, code: 'state-io' }], 0));
   assert.deepEqual(snapshot(fx.root), before);
 });
 

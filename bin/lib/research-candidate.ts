@@ -478,9 +478,10 @@ export function candidatePlanState(ctx: CandidateRun, sourcesFinished: boolean):
 
 // The hashes a version-2 step reads its slots and page rows through: those of the newest slot's inputs file, when
 // there is one that can be read.
-export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKey'>): Hashes | undefined {
+// A fault of the run's state is given back as `state-io`: the step answers it before it reads or works on a page.
+export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKey'>): Hashes | 'state-io' | undefined {
   const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
-  return 'fault' in state ? undefined : inputsOf(state.inputs)?.files;
+  return 'fault' in state ? 'state-io' : inputsOf(state.inputs)?.files;
 }
 
 // Three reads for the later steps. Each reads a file once and answers from the bytes it read.
@@ -507,6 +508,9 @@ export function checkDestinations(vault: string, candidate: Candidate, confirmed
   const holders = walkEntries(vault);
   for (const entry of pending) {
     const path = join(vault, entry.path);
+    // A destination folder that is a link, or a path that leaves the vault, is not read through.
+    try { assertInsideWorkspaceFolder(vault, join(vault, TYPE_FOLDER[entry.kind]), path); }
+    catch { return 'destination-changed'; }
     const destination = lstatSync(path, { throwIfNoEntry: false });
     if (destination && (!destination.isFile() || sha256Hex(readFileSync(path)) !== entry.sha256)) return 'destination-changed';
     if (holders.some(holder => basename(holder) === `${entry.id}.md` && holder !== path)) return 'destination-changed';
