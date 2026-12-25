@@ -20,11 +20,11 @@ export const PROPOSAL_LIMITS = Object.freeze({
     title: 200, summary: 300, question: 600, claim: 600, p: 2000, quote: 1200, code: 4000,
     // title 200, summary 300, question 600, claim 600, p 2000, quote 1200, code 4000
   }),
-  // There are up to 8 added claims, up to 12 notes, up to 12 questions, up to 16 references.
+  // There are up to 16 added claims, up to 12 notes, up to 12 questions, up to 16 references.
   // 1 to 40 note blocks, 0 to 20 question blocks, 1 to 20 list items.
   // 1 to 20 answer blocks, 0 to 60 evidence blocks, 0 to 20 recommendation blocks.
   counts: Object.freeze({
-    added: 8, notes: 12, questions: 12, noteBlocks: 40, questionBlocks: 20,
+    added: 16, notes: 12, questions: 12, noteBlocks: 40, questionBlocks: 20,
     list: 20, refs: 16, answer: 20, evidence: 60, recommendation: 20,
   }),
   minimum: Object.freeze({ list: 1, noteBlocks: 1, answer: 1 }),

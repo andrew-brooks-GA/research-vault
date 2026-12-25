@@ -2,6 +2,7 @@
 // `version: 2`, and does what it did for any other run. The harness is the one of test/protected-workflow.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
@@ -129,4 +130,40 @@ test('a version-3 run gives the reviewer the fields of a finding, every reason, 
   }
   assert.ok(old.includes('each exactly {kind, index, line, code}, each on an entry you flagged'));
   for (const words of ['{candidate, decisions, findings}', 'refused: lock-busy', 'not-reviewed:']) assert.ok(instruction.includes(words), words);
+});
+
+// The rules of spec 59 D3, word for word as its stage 2 plan gives them.
+const RULES = [
+  "A title, a summary, a heading or a recommendation that rests on one person's post or on one article says so in its own words, for example that one forum poster reports it or that a practitioner article says it. Saying so only in the body is not enough.",
+  "The list view gives authorityBasis for each page that did not fail; treat unknown as community-report. Say that people run into a problem, on the strength of community-report pages, only when two people each describe meeting it themselves. One person posting twice is one account. Someone who repeats another person's report adds none. Agreement, advice and speculation are not accounts. Where it is not clear that two accounts come from two people, count them as one. Write one account as one person's account or file it as a question.",
+  "A fact you read in a page's stored text that no checked claim carries goes in as an added quote and is cited by its reference. Otherwise leave it out or file it as a question.",
+  'Do not write that no quote, page or source says something, in a note, a synthesis or a question. File a question that asks the open point; it may name the fact it asks about without stating it as so.',
+  'Keep a qualification in the title, the summary and the recommendation, not only in the body. Keep an observation, its explanation and the recommendation in separate statements. Make one factual statement to a paragraph or list item where practical. Read the sentences next to a quote before generalising from it.',
+];
+
+test('the judge is given each rule for the draft and the limit of 16 added quotes, and is not told to say what no quote says', async () => {
+  const { calls } = await run({ Review: [{ ...after({ status: 'complete' }), outcome: 'notes' }] }, { version: 3 });
+  const { task } = calls.find(call => call.tag === 'Judge');
+  for (const words of [...RULES, '- added: up to 16 objects', 'Say an offered quote did not match when it was unfound.']) assert.ok(task.includes(words), words);
+  assert.equal(task.includes('Say no checked quote says something'), false);
+});
+
+test('the reviewer of a version-3 run is given each rule for the draft and flags fewer than two accounts as single-account', async () => {
+  const instruction = reviewerPrompt(await run({ Review: [{ ...after({ status: 'complete' }), outcome: 'notes' }] }, { version: 3 }));
+  for (const words of [...RULES,
+    'Flag a statement that people run into a problem which rests on fewer than two such accounts with the reason single-account.']) {
+    assert.ok(instruction.includes(words), words);
+  }
+});
+
+test('the reviewer of a version-3 run is told not to flag how statements are divided, and the judge is not', async () => {
+  const words = 'Do not flag an entry for how its statements are divided into paragraphs or list items.';
+  const outcome = await run({ Review: [{ ...after({ status: 'complete' }), outcome: 'notes' }] }, { version: 3 });
+  assert.ok(reviewerPrompt(outcome).includes(words), words);
+  assert.equal(outcome.calls.find(call => call.tag === 'Judge').task.includes(words), false);
+});
+
+test('the reviewer of a version-2 run is given the instruction it had before the rules, to the byte', async () => {
+  const instruction = reviewerPrompt(await run({ Review: [{ ...after({ status: 'complete' }), outcome: 'notes' }] }, { version: 2 }));
+  assert.equal(createHash('sha256').update(instruction).digest('hex'), '246c1d3c14bbb52d0748e71ab5f602010fb5c7cd9bbfa3275c9c8ca16670d2ec');
 });

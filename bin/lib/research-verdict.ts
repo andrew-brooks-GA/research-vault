@@ -25,7 +25,7 @@ import type { LockWait } from './writer-lock.ts';
 // The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, and that of a run
 // whose findings give reasons.
 const DECISIONS_INSTRUCTIONS = 1;
-const REASONS_INSTRUCTIONS = 2;
+const REASONS_INSTRUCTIONS = 3;
 export const DECISIONS: readonly ['supported', 'flagged', 'not-reviewed'] = ['supported', 'flagged', 'not-reviewed'];
 export const REASONS: readonly string[] = ['no-support', 'dropped-qualification', 'wider-scope', 'single-account', 'wrong-speaker', 'wrong-version',
   'count', 'cause', 'ranking', 'says-otherwise', 'absence', 'unreadable', 'other'];

@@ -136,6 +136,7 @@ test('the judge ticket reads its completed run without a lease or a vault write'
   assert.deepEqual(answer(await evidence(fx, { view: 'list' })), {
     view: 'list', total: 1, pages: [{
       i: 0, title: 'Reference guide', url: URL, status: 'captured', fill: 'not-stored', claims: 0, quotesFound: 0, text: false,
+      authorityBasis: 'official-docs',
     }],
   });
   assert.deepEqual(state(fx.vault, except), before);
@@ -292,12 +293,48 @@ test('list returns the repaired addresses and final rows for captured, reused, f
     page({ url: MIRROR, title: 'Mirror', claims: [claim(QUOTE)] }),
   ]);
   assert.deepEqual(answer(await evidence(fx, { view: 'list' })), { view: 'list', total: 4, pages: [
-    { i: 0, title: 'Reference guide', url: URL, status: 'captured', fill: 'filled', claims: 1, quotesFound: 1, text: true },
-    { i: 1, title: 'Hand-in title', url: reusedURL, status: 'reused', fill: 'kept', claims: 0, quotesFound: 0, text: true },
+    { i: 0, title: 'Reference guide', url: URL, status: 'captured', fill: 'filled', claims: 1, quotesFound: 1, text: true, authorityBasis: 'official-docs' },
+    { i: 1, title: 'Hand-in title', url: reusedURL, status: 'reused', fill: 'kept', claims: 0, quotesFound: 0, text: true, authorityBasis: 'unknown' },
     { i: 2, title: 'Failed', url: FAIL, status: 'failed', code: 'policy-refused', claims: 1, quotesFound: 0, text: false },
-    { i: 3, title: 'Mirror', url: MIRROR, status: 'same-document', sameAs: 0, claims: 1, quotesFound: 1, text: true },
+    { i: 3, title: 'Mirror', url: MIRROR, status: 'same-document', sameAs: 0, claims: 1, quotesFound: 1, text: true, authorityBasis: 'official-docs' },
   ] });
 });
+
+const listed = async (fx, options) => answer(await evidence(fx, { view: 'list' }, options)).pages;
+
+test('list gives the judge the authorityBasis of a captured source, and no value for a failed page', async t => {
+  const fx = fixture(t);
+  await finish(fx, [page({ authorityBasis: 'spec' }), failed()]);
+  const [captured, failure] = await listed(fx);
+  assert.equal(captured.authorityBasis, 'spec');
+  assert.equal(failure.status, 'failed');
+  assert.equal(Object.hasOwn(failure, 'authorityBasis'), false);
+});
+
+test('list gives a same-document page the authorityBasis of the source it points to', async t => {
+  const fx = fixture(t, { storeText: true });
+  await finish(fx, [page({ authorityBasis: 'spec', claims: [claim(QUOTE)] }),
+    page({ url: MIRROR, authorityBasis: 'community-report', claims: [claim(QUOTE)] })]);
+  const [, mirror] = await listed(fx);
+  assert.deepEqual([mirror.status, mirror.authorityBasis], ['same-document', 'spec']);
+});
+
+test('list gives a reused source the authorityBasis of its entry, not the one the reader handed in', async t => {
+  const fx = fixture(t);
+  put(fx.vault, 'source', OLD, { source_url: URL, source_type: 'article', authority_basis: 'community-report' }, storedBody);
+  await finish(fx, [page({ authorityBasis: 'official-docs' })]);
+  const [reused] = await listed(fx);
+  assert.deepEqual([reused.status, reused.authorityBasis], ['reused', 'community-report']);
+});
+
+for (const [name, value] of [['no authority_basis', undefined], ['an authority_basis outside the taxonomy', 'hearsay'], ['a list as its authority_basis', ['spec']]]) {
+  test(`list gives unknown for a source entry with ${name}`, async t => {
+    const fx = fixture(t);
+    put(fx.vault, 'source', OLD, { source_url: URL, source_type: 'article', authority_basis: value }, storedBody);
+    await finish(fx);
+    assert.equal((await listed(fx))[0].authorityBasis, 'unknown');
+  });
+}
 
 test('a run takes the whole source at an address, and finds its text, with an excerpt of it in the vault', async t => {
   const fx = fixture(t);
@@ -801,12 +838,16 @@ async function allowlistFixture(t) {
   return fx;
 }
 
+const SCHEMAS = ['schema/taxonomy.json', 'schema/frontmatter.schema.json'].map(name => join(REPO_ROOT, name));
+
 async function assertEvidenceOpens(t, fx, dispatch, selection = []) {
   // Read the fixture's page-<i>.json rows to name the sources allowed alongside quotes-<i>.json.
   const ids = [json(fx, 'page-0.json').sourceId, json(fx, 'page-1.json').sourceId];
   const paths = [
     ...['run.json', 'slot-1.json', 'page-0.json', 'page-1.json', 'quotes-0.json', 'quotes-1.json', COUNTER].map(name => join(fx.folder, name)),
     ...ids.map(id => join(fx.vault, 'sources', id + '.md')),
+    // The list view checks authorityBasis against the plugin's own taxonomy.
+    ...SCHEMAS,
     ...selection,
   ];
   for (const args of VIEWS) {
@@ -827,7 +868,7 @@ async function assertEvidenceOpens(t, fx, dispatch, selection = []) {
   }
 }
 
-test('Desk with a vault flag opens only the run files and sources named by page rows', async t => {
+test('Desk with a vault flag opens only the run files, the bundled schemas and sources named by page rows', async t => {
   const fx = await allowlistFixture(t);
   await assertEvidenceOpens(t, fx, args => evidence(fx, args));
 });
@@ -841,7 +882,6 @@ test('Desk without a vault flag opens only evidence and named vault-selection fi
     RESEARCH_VAULT_PATH: join(fx.cwd, 'other-vault'), HOME: join(fx.cwd, 'home'),
     XDG_CONFIG_HOME: join(fx.cwd, 'config'), APPDATA: join(fx.cwd, 'appdata'),
   });
-  const schemas = ['schema/taxonomy.json', 'schema/frontmatter.schema.json'].map(name => join(REPO_ROOT, name));
   // An outside vault that matches no configured choice also reads the trust record.
   const binding = join(project, '.research-vault.json');
   const configFolder = dirname(configPath({ env, home: env.HOME, platform: process.platform }));
@@ -860,7 +900,7 @@ test('Desk without a vault flag opens only evidence and named vault-selection fi
     const reply = await handleDeskLine(JSON.stringify(message), { cwd, env, home: env.HOME, now: fx.now });
     assert.ok(!reply.includes(MARKER));
     return JSON.parse(reply).result;
-  }, [...schemas, binding, config, trust]);
+  }, [...SCHEMAS, binding, config, trust]);
 });
 
 test('every evidence view answers without accessing a held writer lock or another call’s lease', async t => {

@@ -279,6 +279,12 @@ test('list includes sourceId only with the reviewer ticket', async t => {
   assert.equal(Object.hasOwn(judge.pages[0], 'sourceId'), false);
 });
 
+test('list gives the reviewer of a version-1 run the authorityBasis of a captured source', async t => {
+  const fx = await plan(fixture(t));
+  const [captured] = JSON.parse(await evidence(fx, { view: 'list' })).pages;
+  assert.deepEqual([captured.status, captured.authorityBasis], ['captured', 'official-docs']);
+});
+
 function lines(path) {
   return readFileSync(path, 'utf8').trimEnd().split('\n');
 }

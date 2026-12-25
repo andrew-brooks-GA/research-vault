@@ -204,6 +204,25 @@ test('the page view lists the judge\'s added quotes after the reader\'s claims, 
   assert.deepEqual(view(fx, { view: 'page', page: 1 }), { view: 'page', i: 1, claims: [], total: 0 });
 });
 
+test('sixteen added quotes are prepared, and the reviewer\'s page view lists the sixteenth', async t => {
+  const quotes = Array.from({ length: 16 }, (_, i) => `Stored sentence number ${i + 1} supports a separate detail.`);
+  const fx = await withSources(t, { firstBody: FIRST_BODY + quotes.map(quote => `\n${quote}\n`).join('') });
+  const result = proposal();
+  result.added = quotes.map(quote => ({ page: 0, quote }));
+  result.notes[0].blocks = [{ quote: 'a15' }];
+  await handIn(fx, result);
+  assert.deepEqual((await step(fx)).plan, planOf('complete'));
+  const { claims, total } = view(fx, { view: 'page', page: 0 });
+  assert.equal(total, 17);
+  assert.deepEqual([claims[16].added, claims[16].quote, claims[16].found], [15, quotes[15], true]);
+});
+
+test('the reviewer\'s list gives each source entry\'s authorityBasis as it is now, and unknown for an entry with none', async t => {
+  const fx = await complete(t);
+  editSource(fx, FIRST, 'type: source\n', 'type: source\nauthority_basis: community-report\n');
+  assert.deepEqual(view(fx, { view: 'list' }).pages.map(listed => listed.authorityBasis), ['community-report', 'unknown']);
+});
+
 test('a candidate id and a run source are left out of the vault view, and another entry is found', async t => {
   const fx = await complete(t);
   put(fx.vault, 'snippet', '2025-11-01-privateresearchmarker-notes', {}, '# Notes\n\nA line about privateResearchMarker elsewhere.\n');

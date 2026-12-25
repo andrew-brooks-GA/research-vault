@@ -14,7 +14,7 @@ import { testEnv, tmpVault, watchFileOpens } from './helpers.mjs';
 
 // Contract limits in code points: title 200, summary 300, question 600, claim 600,
 // p 2000, quote 1200, code 4000.
-// There are up to 8 added claims, up to 12 notes, up to 12 questions, up to 16 references.
+// There are up to 16 added claims, up to 12 notes, up to 12 questions, up to 16 references.
 // There are 1 to 40 note blocks, 0 to 20 question blocks and 1 to 20 list items.
 // There are 1 to 20 answer blocks, 0 to 60 evidence blocks and 0 to 20 recommendation blocks.
 // The source step names its evidence files quotes-<i>.json.
@@ -364,7 +364,7 @@ test('a note title accepts 200 code points after removing U+202E from 201', asyn
 
 const copies = (count, entry) => Array.from({ length: count }, (_, i) => entry(i));
 for (const [name, path, max, item] of [
-  ['added', ['added'], 8, () => ({ page: 0, quote: FOUND })],
+  ['added', ['added'], 16, () => ({ page: 0, quote: FOUND })],
   ['notes', ['notes'], 12, i => note(`Detail ${i}`)],
   ['questions', ['questions'], 12, i => question(`Open ${i}`)],
   ['note blocks', ['notes', 0, 'blocks'], 40, () => paragraph()],

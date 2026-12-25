@@ -376,7 +376,7 @@ test('a version-3 finding set against a line past the end of a vault entry is re
   assert.equal(existsSync(file(fx, 'verdict.json')), false);
 });
 
-test('a version-3 verdict stores each form of against as handed in, the note, instructions 2 and the hash of the vault entry named', async t => {
+test('a version-3 verdict stores each form of against as handed in, the note, instructions 3 and the hash of the vault entry named', async t => {
   const fx = await complete(t, REASONED);
   put(fx.vault, 'snippet', '2025-11-01-elsewhere', {}, '# Elsewhere\n\nA line about unrelatedMarker.\n');
   const { hits: [{ handle, n }] } = await view(fx, { view: 'vault', words: ['unrelatedMarker'] });
@@ -387,7 +387,7 @@ test('a version-3 verdict stores each form of against as handed in, the note, in
   });
   assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
   const stored = saved(fx, 'verdict.json');
-  assert.deepEqual([stored.result, stored.instructions], [result, 2]);
+  assert.deepEqual([stored.result, stored.instructions], [result, 3]);
   assert.deepEqual(stored.entries, [{ handle, folder: 'snippets', name: '2025-11-01-elsewhere.md',
     sha256: sha256(readFileSync(join(fx.vault, 'snippets', '2025-11-01-elsewhere.md'))) }]);
 });

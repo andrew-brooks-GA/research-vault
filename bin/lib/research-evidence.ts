@@ -16,10 +16,12 @@ import { checkRunTicket, isReviewFirst, readRunJson, replaceRunJson } from './re
 import type { TicketOptions } from './research-run.ts';
 import { QUOTE_LINES_MAX, quotesFile, readFinishedResearch, readResearchSlots } from './research-step.ts';
 import type { ResearchPage } from './research-pages.ts';
+import { loadSchema } from './schema.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
 const REVIEW_COUNT_FILE = 'review-evidence-count.json';
+const PLUGIN_ROOT = join(import.meta.dirname, '..', '..');
 const VAULT_HITS_MAX = 30;
 const TITLE_MAX = 300;
 const CALL_LIMIT = 300; // 300 evidence calls
@@ -110,37 +112,45 @@ function usedCalls(run: string, file: string): number {
   return used;
 }
 
-function storedBody(vault: string, row: FinalRow): string | undefined {
+// A page's source entry: its frontmatter, and its body when that holds enough text to read.
+type PageSource = { body: string | undefined; data: Record<string, unknown> };
+const pageSource = ({ body, data }: { body: string; data: Record<string, unknown> }): PageSource =>
+  ({ body: bodyText(body).length >= MIN_BODY_CHARS ? body : undefined, data });
+
+function storedSource(vault: string, row: FinalRow): PageSource | undefined {
   if (row.status === 'failed') return;
   const folder = join(vault, TYPE_FOLDER.source);
   const path = join(folder, row.sourceId + '.md');
   try {
     assertInsideWorkspaceFolder(vault, folder, path, { regular: true });
     const entry = readEntry(path, { vaultPath: vault });
-    if (entry.data.type === 'source' && bodyText(entry.body).length >= MIN_BODY_CHARS) return entry.body;
+    if (entry.data.type === 'source') return pageSource(entry);
   } catch (error) {
     if (!(isRecord(error) && error.entryCode === 'ENTRY_PARSE') && !NO_READABLE_ENTRY.has(errorCode(error) ?? '')) throw error;
   }
   return undefined;
 }
 
-// Where the views take a page's stored text, its saved quotes and the judge's added quotes from. A version-1 run
+// Where the views take a page's source entry, its saved quotes and the judge's added quotes from. A version-1 run
 // and the judge read the vault and the run folder as they are; the reviewer of a version-2 run reads them through
 // the candidate's binding (spec 58 part one, plan step 5).
 type Evidence = {
-  body: (row: FinalRow) => string | undefined;
+  source: (row: FinalRow) => PageSource | undefined;
   quotes: (page: ResearchPage, row: FinalRow) => readonly unknown[] | undefined;
   added: (page: number) => Item[];
 };
 const CHANGED = Symbol('bound evidence changed');
 
-function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewing: boolean) {
+function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewing: boolean, bases: readonly string[]) {
+  const entry = evidence.source(row);
   const base = {
     i: page.i, title: cleanHiddenCharacters(page.title), url: cleanHiddenCharacters(page.url),
-    status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: evidence.body(row) !== undefined,
+    status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: entry?.body !== undefined,
   };
   if (row.status === 'failed') return { ...base, code: row.code };
-  const source = reviewing ? { sourceId: row.sourceId } : {};
+  // The entry's own value as it is now, not what the reader handed in; the candidate does not bind it (spec 59 D4).
+  const basis = entry?.data.authority_basis;
+  const source = { authorityBasis: typeof basis === 'string' && bases.includes(basis) ? basis : 'unknown', ...(reviewing ? { sourceId: row.sourceId } : {}) };
   if (row.status === 'same-document') return { ...base, ...source, sameAs: row.sameAs };
   return { ...base, ...source, fill: row.fill };
 }
@@ -252,7 +262,7 @@ function search(evidence: Evidence, rows: FinalRow[], page: number | undefined, 
   for (const row of page === undefined ? rows : rows.slice(page, page + 1)) {
     if (row.status === 'failed' || seen.has(row.sourceId)) continue;
     seen.add(row.sourceId);
-    const lines = evidence.body(row)?.split('\n') ?? [];
+    const lines = evidence.source(row)?.body?.split('\n') ?? [];
     for (const [i, line] of lines.entries()) {
       const clean = cleanHiddenCharacters(line);
       if (!terms.every(term => term.test(clean))) continue;
@@ -411,11 +421,11 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   if (used >= limit) return { refusal: 'call-limit' };
   const { candidate, pages, rows } = review;
   const evidence: Evidence = {
-    body(row) {
+    source(row) {
       if (row.status === 'failed') return undefined;
       const source = boundSource(vault, candidate, row.sourceId);
       if (source === 'changed') throw CHANGED;
-      return bodyText(source.body).length >= MIN_BODY_CHARS ? source.body : undefined;
+      return pageSource(source);
     },
     quotes(page, row) {
       if (row.status === 'failed') return undefined;
@@ -438,7 +448,7 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
       if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };
       // The page view gives saved quotes and reads no body: the page's source is checked here, as the other views check it.
       const row = input.view === 'page' ? rows[input.page] : undefined;
-      if (row) evidence.body(row);
+      if (row) evidence.source(row);
       answer = oldEvidence(evidence, input, pages, rows, true);
     }
   } catch (error) {
@@ -484,7 +494,7 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   // Overlapping calls can lose counts. No writer lock or run lease is taken.
   if (!reviewing) replaceRunJson(run, counter, used + 1);
 
-  const evidence: Evidence = { body: row => storedBody(vault, row), quotes: (page, row) => readPageQuotes(run, page, row), added: () => [] };
+  const evidence: Evidence = { source: row => storedSource(vault, row), quotes: (page, row) => readPageQuotes(run, page, row), added: () => [] };
   const answer = oldEvidence(evidence, input, pages, rows, reviewing);
   if (reviewing && answer.refusal === undefined) replaceRunJson(run, counter, used + 1);
   return answer;
@@ -493,11 +503,12 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
 function oldEvidence(evidence: Evidence, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean) {
   const { view } = input;
   if (view === 'list') {
+    const bases = loadSchema(PLUGIN_ROOT).taxonomy.authority_basis;
     return { text: paginate(input.from, pages.length, pages.length, i => {
       const page = pages[i];
       const row = rows[i];
       if (!page || !row) throw new Error('missing research evidence page');
-      return listItem(evidence, page, row, reviewing);
+      return listItem(evidence, page, row, reviewing, bases);
     },
       (items, next) => ({ view, pages: items, total: pages.length, next })) };
   }
@@ -518,7 +529,7 @@ function oldEvidence(evidence: Evidence, input: EvidenceInput, pages: ResearchPa
       (items, next) => ({ view, i, claims: items, total, next })) };
   }
   if (row.status === 'failed') return { refusal: 'no-source' };
-  const body = evidence.body(row);
+  const body = evidence.source(row)?.body;
   if (body === undefined) return { refusal: 'no-text' };
   const lines = body.split('\n');
   const end = Math.min(from + input.lines, lines.length + 1);

@@ -197,6 +197,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt describes the proposal shape, text rules and limits', 'other-section'],
   ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the judge and reviewer prompts use the evidence views and their paging arguments', 'next'],
   ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer maps draft citations to list rows by sourceId', 'sourceId'],
+  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the rule on accounts reads authorityBasis in the list view', 'authorityBasis'],
+  ['schema/taxonomy.json', 'skills/research-orchestrate/protected-workflow', 'the rule on accounts names an authority_basis value', 'community-report'],
+  ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt states the limit of added quotes', /up to 16 (?:added claims|objects)/],
   ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer reads the cut mark on numbered evidence', 'cut: true'],
   ['bin/lib/quotes.ts', 'skills/research-orchestrate/protected-workflow', 'the judge describes normalized quote length and adjacent-line matching', 'four words and twenty characters'],
   ['bin/lib/citations.ts', 'skills/research-orchestrate/protected-workflow', 'the judge describes the citation check excluding fenced code blocks', 'code blocks'],
@@ -610,7 +613,7 @@ export const COUPLINGS: Coupling[] = [
       'bad-text', 'forbidden-text', 'bad-verdict', 'bad-ref', 'bad-page', 'no-support', 'invalid-value', 'duplicate-title',
       'bad-position', 'already-used', 'no-proposal-left', 'slot-closed', 'three proposals', '262144 UTF-8 bytes',
       'title 200', 'summary 300', 'question 600', 'claim 600', 'p 2000', 'quote 1200', 'code 4000',
-      'up to 8 added claims', 'up to 12 notes', 'up to 12 questions', 'up to 16 references',
+      'up to 16 added claims', 'up to 12 notes', 'up to 12 questions', 'up to 16 references',
       '1 to 40 note blocks', '0 to 20 question blocks', '1 to 20 list items', '1 to 20 answer blocks',
       '0 to 60 evidence blocks', '0 to 20 recommendation blocks',
       'resultSha256', "'empty'", "'says-more'", 'interpretive', "kind: 'proposal'"]
