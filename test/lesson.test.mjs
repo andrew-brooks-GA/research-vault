@@ -687,6 +687,14 @@ test('LESSON_CITE_NUMBER: an authored [n] must be the id\'s position in the sour
   assert.ok(f.every((x) => x.warning === false));
 });
 
+test('a short lesson resolves the lesson field of a learning record', () => {
+  const dir = copyFixture();
+  renameSync(join(dir, 'lessons', '0001-good.html'), join(dir, 'lessons', '0001-gone.html'));
+  mkdirSync(join(dir, 'short'), { recursive: true });
+  renameSync(join(dir, 'lessons', '0001-gone.html'), join(dir, 'short', '0001-good.html'));
+  assert.deepEqual(lintStore(dir, ctxFor(dir)).filter((x) => x.code === 'DANGLING_REF'), []);
+});
+
 test('a parked lesson still resolves the lesson field of records and attempts', () => {
   const dir = copyFixture();
   renameSync(join(dir, 'lessons', '0001-good.html'), join(dir, 'lessons', '0001-gone.html'));

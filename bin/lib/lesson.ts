@@ -906,8 +906,9 @@ export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSch
   const ws = workspaceDir;
   const { teachSchema } = ctx;
   const findings: Finding[] = [];
-  // A parked lesson (parked/<id>.html) still resolves: its attempts and records keep their history.
-  const exists = { lessons: (id: string) => LESSON_ID_RE.test(id) && (existsSync(join(ws, 'lessons', `${id}.html`)) || existsSync(join(ws, 'parked', `${id}.html`))),
+  // A parked lesson (parked/<id>.html) still resolves: its attempts and records keep their history. So does a short
+  // lesson (short/<id>.html), which a learning record can name.
+  const exists = { lessons: (id: string) => LESSON_ID_RE.test(id) && ['lessons', 'parked', SHORT_DIR].some(folder => existsSync(join(ws, folder, `${id}.html`))),
     records: (id: string) => RECORD_ID_RE.test(id) && existsSync(join(ws, 'learning-records', `${id}.md`)) };
   const target = { superseded_by: exists.records, records: exists.records, lesson: exists.lessons };
   for (const folder of ['learning-records', 'attempts']) {

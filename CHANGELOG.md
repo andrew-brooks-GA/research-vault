@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fix, `teach lint` and a learning record of a short lesson:** a record written with `teach record add --lesson <id>` for a lesson in `short/` made `teach lint` report `DANGLING_REF` (`lesson -> missing id`) and exit 1: the check looked for the page in `lessons/` and `parked/` only. It now finds a page in `short/` too.
 - **Teach skill, the router reads short first:** the rules and workspace files that only a course of long lessons has (lint, the fit gate, the lesson reader and its rounds, reference docs and the README, attempts, `drafts/`, `lessons/`, `reference/`, `brand/`, the `check` wrapper, the task requirements file and the fit rubric) moved from `skills/research-teach/SKILL.md` to an Invariants block and a Files table at the head of `LONG-BUILD.md`. The router keeps one line that sends a session in a course of long lessons there, also after a compaction, and its workspace table now names `short/` and the short assets. To build a short lesson a session reads 6,763 words, where it read 7,089; to build a long one, 21,211, where it read 21,216. No command changes.
 ## [0.19.1] - 2026-12-25
 
