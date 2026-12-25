@@ -69,7 +69,8 @@ test('a version-2 run gives the reviewer the instruction that decides each entry
   const published = { ...after({ status: 'complete' }), outcome: 'notes' };
   const reviewFirst = reviewerPrompt(await run({ Review: [published] }, { version: 2 }));
   for (const words of [JSON.stringify(args.question), '{candidate, decisions, findings}', 'supported:', 'flagged:', 'not-reviewed:', 'it can be read on its own',
-    'the judge\'s added quotes', 'refused: lock-busy', 'bad-verdict not-covered', 'ticket: "reviewer-ticket"']) {
+    'the judge\'s added quotes', 'refused: lock-busy', 'bad-verdict not-covered', 'ticket: "reviewer-ticket"', 'refused: changed', 'refused: cancelled',
+    'Follow next as from until each list is complete', 'search takes 1 to 8 words', 'Narrow a search when it answers more']) {
     assert.ok(reviewFirst.includes(words), words);
   }
   assert.equal(reviewFirst.includes('{verdict, findings}'), false);

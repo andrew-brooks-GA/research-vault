@@ -281,6 +281,13 @@ test('a write that fails after the first entry leaves that entry written and the
   assert.equal(readFileSync(join(fx.vault, PATHS.question), 'utf8'), reviewedText(fx, PATHS.question));
 });
 
+test('a selected note deleted after the entries were written and before the result is stored leaves the publication in need of repair, with or without a synthesis', async t => {
+  const fx = await decided(t, verdict => flag(verdict, 2, 22));
+  await stopAt(fx, 'after-capture');
+  unlinkSync(join(fx.vault, PATHS.note));
+  assert.deepEqual((await step(fx)).publication, { status: 'needs-repair', code: 'input-changed' });
+});
+
 test('a named note deleted between the entries and the ledger row stops the publication: no PASS row is made', async t => {
   const fx = await decided(t);
   await stopAt(fx, 'after-capture');

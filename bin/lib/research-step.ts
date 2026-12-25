@@ -13,7 +13,7 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
-import { advancePublication, publicationEntries, publicationState, publishSelection } from './research-publication.ts';
+import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
 import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -690,7 +690,8 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const saved = flow.changed ? undefined : completePlan(run, plan);
   // A version-2 run lists and shows the selected entries that are in the vault with their reviewed bytes. A withheld
   // entry is named by kind and index only, and a finding by kind, index, line and code.
-  const publication = flow.after ? publicationEntries(flow.after.run) : undefined;
+  // They come from the same reading of the run's files as the state above.
+  const publication = state?.entries;
   const selected: PlanEntry[] = (publication?.rows ?? []).map(({ kind, id, sha256 }) => ({ kind, id, sha256, created: true }));
   const written = selected.filter(entry => checkedEntry(vault, entry) !== undefined);
   const entries = saved?.entries ?? written;

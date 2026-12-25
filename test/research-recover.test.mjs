@@ -298,7 +298,7 @@ test('wrong arguments to research recover print one fixed refusal and touch no v
   await stopAt(fx, 'after-record');
   const before = snapshot(fx.vault);
   for (const words of [['recover'], ['recover', fx.runKey, 'another-word'], ['recover', fx.runKey, '--zqxmarker7'], ['recover', fx.runKey, '--question', 'why'],
-    ['recover', fx.runKey, '--unless-verdict']]) {
+    ['recover', fx.runKey, '--unless-verdict'], ['recover', fx.runKey, '--give-up', '1'], ['step', fx.runKey, '--unless-verdict']]) {
     const refused = cli(fx, ...words);
     assert.deepEqual([refused.status, refused.stdout, refused.stderr], [2, 'refused: bad-arguments\n', ''], words.join(' '));
   }
@@ -306,6 +306,11 @@ test('wrong arguments to research recover print one fixed refusal and touch no v
   assert.deepEqual([empty.status, empty.stdout, empty.stderr], [2, 'refused: bad-arguments\n', '']);
   const report = cli(fx, 'report', fx.runKey, '--unless-verdict');
   assert.deepEqual([report.status, report.stdout], [2, 'refused: bad-arguments\n']);
+  for (const words of [['folder', 'run-plainfolder'], ['start', '--question', 'Why?', '--slots', '1', '--store-text', 'no', '--live-check', 'yes']]) {
+    const refused = cli(fx, ...words, '--unless-verdict');
+    assert.deepEqual([refused.status, refused.stdout], [2, ''], words[0]);
+    assert.match(refused.stderr, /unknown option --unless-verdict/);
+  }
   assert.deepEqual(snapshot(fx.vault), before);
 });
 

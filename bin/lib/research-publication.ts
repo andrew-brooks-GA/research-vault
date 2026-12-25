@@ -188,10 +188,10 @@ function read(ctx: CandidateRun): Reading {
 // The state and, from the same reading of the files, whether a ticketed step has something to do after the plan:
 // a verdict with no record, or a record with no result. A candidate that waits for its reviewer is not work, and
 // neither is a stored repair: only `research recover` tries a repair again.
-export function publicationState(ctx: CandidateRun): { answer: PublicationAnswer; work: boolean } {
+export function publicationState(ctx: CandidateRun) {
   const state = read(ctx);
   const work = state.select !== undefined || (state.record !== undefined && state.answer.publication.status === 'pending');
-  return { answer: state.answer, work };
+  return { answer: state.answer, work, entries: entriesOf(state) };
 }
 
 export type PublicationPoint = 'in-record-lock' | 'after-record' | 'after-capture' | 'after-ledger-row' | 'after-result';
@@ -280,10 +280,11 @@ export async function publishSelection(ctx: StepContext, retry = false): Promise
   }
   if (operation.errors.length || operation.operation?.phase !== 'complete') return repair(captureCode(operation.errors.map(fault => fault.code)));
   ctx.options.event?.('after-capture');
+  // Every selected file is looked at before the publication is called complete or a ledger row is made: a capture
+  // that finished earlier is not asked again what is on disk.
+  if (record.rows.some(row => !isWritten(ctx.vault, row))) return repair('input-changed');
   const synthesis = record.rows.find(row => row.kind === 'synthesis');
   if (synthesis) {
-    // The row says the synthesis and what it names are in the vault as reviewed: every selected file is looked at
-    // first, since a capture that finished earlier is not asked again what is on disk.
     const code = await ctx.locked(() => record.rows.some(row => !isWritten(ctx.vault, row)) ? 'input-changed' : ledgerRow(ctx, synthesis, verdict));
     if (code) return repair(code);
     ctx.options.event?.('after-ledger-row');
@@ -371,8 +372,7 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
 // What the report shows of a run that has a publication record: the selected rows, the entries that were withheld
 // (by kind and index, never by id or text) and the reviewer's findings. A finding is on a flagged entry, and a
 // flagged entry is never written.
-export function publicationEntries(ctx: CandidateRun) {
-  const state = read(ctx);
+function entriesOf(state: Reading) {
   if (!state.record || !state.candidate || !state.verdict) return undefined;
   const selected = new Set(state.record.rows.map(row => row.id));
   return {

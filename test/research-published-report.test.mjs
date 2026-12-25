@@ -205,7 +205,7 @@ test('the guarantee, in the report: the supported note\'s text, the outcome note
     notes: [{ id: NOTE, title: 'Reference finding', text: bodyOf(fx, PATHS.note) }],
     questions: [{ id: QUESTION, title: 'Open issue', question: 'Which examples are still unresolved?', text: bodyOf(fx, PATHS.question) }] });
   // Nothing of a withheld entry reaches the session: not its id, its title or a line of its text.
-  assert.doesNotMatch(JSON.stringify(answer), /further-detail|Further detail|page adds a detail|overall-finding|Overall finding/);
+  assert.doesNotMatch(JSON.stringify(answer), /further-detail|Further detail|page adds a detail|page adds detail|overall-finding|Overall finding|findings answer the question|supports the overall finding/);
 });
 
 test('the full pass, in the report: the synthesis, every note and the question with their text, and nothing withheld', async t => {
@@ -215,7 +215,17 @@ test('the full pass, in the report: the synthesis, every note and the question w
   assert.deepEqual([answer.outcome, answer.withheld, answer.findings], ['answered', [], []]);
   assert.deepEqual(answer.entries, { sources: [FIRST, SECOND], questions: [QUESTION], notes: [NOTE, OTHER_NOTE], synthesis: SYNTHESIS, reused: [] });
   assert.deepEqual(answer.view.synthesis, { id: SYNTHESIS, title: 'Overall finding', text: bodyOf(fx, PATHS.synthesis) });
-  assert.deepEqual(answer.view.notes.map(note => note.id), [NOTE, OTHER_NOTE]);
+  assert.deepEqual(answer.view.notes, [{ id: NOTE, title: 'Reference finding', text: bodyOf(fx, PATHS.note) }, { id: OTHER_NOTE, title: 'Further detail', text: bodyOf(fx, PATHS.other) }]);
+  assert.deepEqual(answer.view.questions, [{ id: QUESTION, title: 'Open issue', question: 'Which examples are still unresolved?', text: bodyOf(fx, PATHS.question) }]);
+});
+
+test('a written note that no written synthesis names is in the view with its text', async t => {
+  // The synthesis is not reviewed, so it is withheld; both notes are supported and written.
+  const fx = await decided(t, verdict => { verdict.decisions[3].decision = 'not-reviewed'; });
+  await step(fx);
+  const answer = await report(fx);
+  assert.deepEqual([answer.outcome, answer.view.synthesis], ['notes', null]);
+  assert.deepEqual(answer.view.notes, [{ id: NOTE, title: 'Reference finding', text: bodyOf(fx, PATHS.note) }, { id: OTHER_NOTE, title: 'Further detail', text: bodyOf(fx, PATHS.other) }]);
 });
 
 test('a written entry that was edited afterwards is listed as changed with none of its new text, and is not among the entries', async t => {

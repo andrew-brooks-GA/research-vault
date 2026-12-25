@@ -83,11 +83,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     }
   }
   if (action === 'step') return step(args, runKey, !extra.length && withoutStartFlags);
-  if (giveUp !== undefined) throw new Error('unknown option --give-up');
   if (action === 'recover') {
     // One line of codes, counts and ids, or one fixed refusal; nothing else on either stream, and no vault is
     // touched for arguments that are not exactly a run key and an optional vault.
-    if (runKey === undefined || extra.length || !withoutStartFlags || args.vault === '') {
+    if (runKey === undefined || extra.length || !withoutStartFlags || giveUp !== undefined || args.vault === '') {
       process.stdout.write('refused: bad-arguments\n');
       return EXIT_ERROR;
     }
@@ -101,6 +100,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_ERROR;
     }
   }
+  if (giveUp !== undefined) throw new Error('unknown option --give-up');
   if (unlessVerdict && action !== 'cancel') throw new Error('unknown option --unless-verdict');
   if (action === 'start' && runKey === undefined) {
     if (question === undefined) throw new Error('--question is required');
