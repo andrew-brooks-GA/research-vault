@@ -7,9 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
-import { runReviewerHash } from '../bin/lib/gate.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
-import { readEvidence } from '../bin/lib/research-evidence.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { runResearchStep } from '../bin/lib/research-step.ts';
 import { put, tmpVault } from './helpers.mjs';
@@ -147,9 +145,11 @@ async function complete(t, options) {
 }
 
 
-const view = (fx, args, ticket = fx.tickets.reviewer) => {
-  const answer = readEvidence(ticket, args, fx.options);
-  return answer.text === undefined ? answer : JSON.parse(answer.text);
+// Every read goes through Desk, as a reviewer's does.
+const view = async (fx, args, ticket = fx.tickets.reviewer) => {
+  const { result } = await deskCall(fx, 'read_evidence', { ticket, ...args });
+  const [{ text }] = result.content;
+  return result.isError ? { refusal: text.replace(/^refused: /, '') } : JSON.parse(text);
 };
 const coverage = fx => names(fx).filter(name => name.startsWith('coverage-')).map(name => saved(fx, name));
 const candidateHash = fx => sha256(readFileSync(file(fx, 'candidate-1.json')));
@@ -159,9 +159,9 @@ const KINDS = [['question', 1], ['note', 1], ['note', 2], ['synthesis', 1]];
 const refusal = reason => ({ content: [{ type: 'text', text: 'refused: ' + reason }], isError: true });
 const readWhole = (fx, kind, index) => view(fx, { view: 'draft', kind, index, lines: 200 });
 // A verdict built only from what Desk returned: the candidate's hash from the draft listing, every entry read whole.
-function reviewed(fx, change = () => {}) {
-  const { candidate, entries } = view(fx, { view: 'draft' });
-  for (const { kind, index } of entries) readWhole(fx, kind, index);
+async function reviewed(fx, change = () => {}) {
+  const { candidate, entries } = await view(fx, { view: 'draft' });
+  for (const { kind, index } of entries) await readWhole(fx, kind, index);
   const result = { candidate, decisions: entries.map(({ kind, index }) => ({ kind, index, decision: 'supported' })), findings: [] };
   change(result);
   return result;
@@ -173,17 +173,18 @@ const KINDS_AT = at => ({ kind: KINDS[at][0], index: KINDS[at][1] });
 
 test('a verdict built only from what Desk returned is accepted and stored once, with the candidate, the reviewer and the instruction number', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx, verdict => flag(verdict, 2, 22));
+  const result = await reviewed(fx, verdict => flag(verdict, 2, 22));
   assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
   const stored = saved(fx, 'verdict.json');
-  assert.deepEqual(stored, { candidate: candidateHash(fx), reviewer: runReviewerHash(), instructions: 1,
+  // The installed reviewer is the plugin's agents/run-reviewer.md; its hash is computed here from the file's bytes.
+  const reviewer = sha256(readFileSync(new URL('../agents/run-reviewer.md', import.meta.url)));
+  assert.deepEqual(stored, { candidate: candidateHash(fx), reviewer, instructions: 1,
     resultSha256: sha256(JSON.stringify(stored.result)), result });
-  assert.equal(typeof stored.reviewer, 'string');
 });
 
 test('an identical replay is accepted, also with its fields and decisions in another order, and a different verdict is already-used', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx);
+  const result = await reviewed(fx);
   assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
   const before = snapshot(fx.folder);
   assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
@@ -210,7 +211,7 @@ for (const [what, change, reason] of [
 ]) {
   test(`a hand-in with ${what} is refused, and the run folder is unchanged`, async t => {
     const fx = await complete(t);
-    const result = reviewed(fx, change);
+    const result = await reviewed(fx, change);
     const before = snapshot(fx.folder);
     assert.deepEqual(await handInVerdict(fx, result), refusal(reason));
     assert.deepEqual(snapshot(fx.folder), before);
@@ -219,38 +220,45 @@ for (const [what, change, reason] of [
 
 test('supported is refused for an entry that was never read, and for one read with a line skipped; flagged or not-reviewed needs no reading', async t => {
   const fx = await complete(t);
-  const { candidate, entries } = view(fx, { view: 'draft' });
+  const { candidate, entries } = await view(fx, { view: 'draft' });
   const decisions = entries.map(({ kind, index }) => ({ kind, index, decision: 'supported' }));
   // Three entries read whole; the second note not at all.
-  for (const [kind, index] of [KINDS[0], KINDS[1], KINDS[3]]) readWhole(fx, kind, index);
+  for (const [kind, index] of [KINDS[0], KINDS[1], KINDS[3]]) await readWhole(fx, kind, index);
   assert.deepEqual(await handInVerdict(fx, { candidate, decisions, findings: [] }), refusal('bad-verdict not-covered'));
   // Its lines 1 to 10 and 12 to 24: line 11 is skipped.
-  view(fx, { view: 'draft', kind: 'note', index: 2, from: 1, lines: 10 });
-  view(fx, { view: 'draft', kind: 'note', index: 2, from: 12, lines: 20 });
+  await view(fx, { view: 'draft', kind: 'note', index: 2, from: 1, lines: 10 });
+  await view(fx, { view: 'draft', kind: 'note', index: 2, from: 12, lines: 20 });
   assert.deepEqual(await handInVerdict(fx, { candidate, decisions, findings: [] }), refusal('bad-verdict not-covered'));
   assert.equal(existsSync(file(fx, 'verdict.json')), false);
+  // The same entry flagged, with a finding on one of its lines, is accepted unread.
   const unread = structuredClone(decisions);
-  unread[2].decision = 'not-reviewed';
-  assert.deepEqual(await handInVerdict(fx, { candidate, decisions: unread, findings: [] }), ACCEPTED);
+  unread[2].decision = 'flagged';
+  assert.deepEqual(await handInVerdict(fx, { candidate, decisions: unread, findings: [{ kind: 'note', index: 2, line: 11, code: 'other' }] }), ACCEPTED);
 });
 
-test('a coverage record that does not parse, or is for another candidate, covers nothing, and a valid one beside it still counts', async t => {
+test('an entry that was never read can be handed in as not-reviewed', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx);
-  const [record] = names(fx).filter(name => name.startsWith('coverage-'));
+  const { candidate, entries } = await view(fx, { view: 'draft' });
+  const decisions = entries.map(({ kind, index }) => ({ kind, index, decision: 'not-reviewed' }));
+  assert.deepEqual(await handInVerdict(fx, { candidate, decisions, findings: [] }), ACCEPTED);
+});
+
+test('a coverage record that does not parse, or is for another candidate, covers nothing, and a valid one beside them still counts', async t => {
+  const fx = await complete(t);
+  const result = await reviewed(fx);
   const question = names(fx).filter(name => name.startsWith('coverage-')).find(name => saved(fx, name).kind === 'question');
   const whole = saved(fx, question);
   writeFileSync(file(fx, question), '{"candidate":');
   store(fx, 'coverage-00000000-0000-4000-8000-000000000000.json', { ...whole, candidate: 'b'.repeat(64) });
   assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict not-covered'));
-  store(fx, question, whole);
+  // The two bad records stay where they are; a third, valid one is added beside them.
+  store(fx, 'coverage-11111111-1111-4111-8111-111111111111.json', whole);
   assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
-  assert.ok(record);
 });
 
 test('a source edited after the candidate was made refuses the hand-in with changed, and so does another entry at a candidate id', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx);
+  const result = await reviewed(fx);
   const source = readFileSync(sourcePath(fx, SECOND));
   editSource(fx, SECOND, '# Second source', '# Second source\n\nA later line.');
   assert.deepEqual(await handInVerdict(fx, result), refusal('changed'));
@@ -273,7 +281,7 @@ test('a candidate with no plan result yet answers the hand-in not-ready, and the
 const lock = fx => join(fx.vault, '.capture-operations', 'writer.lock');
 test('a hand-in behind a writer lock that stays held is refused with lock-busy and stores nothing, and is accepted after the lock is gone', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx);
+  const result = await reviewed(fx);
   mkdirSync(lock(fx));
   assert.deepEqual(await handInVerdict(fx, result), refusal('lock-busy'));
   assert.equal(existsSync(file(fx, 'verdict.json')), false);
@@ -283,7 +291,7 @@ test('a hand-in behind a writer lock that stays held is refused with lock-busy a
 
 test('a cancel that arrives while the hand-in waits for the writer lock refuses it with cancelled, and nothing is stored', async t => {
   const fx = await complete(t);
-  const result = reviewed(fx);
+  const result = await reviewed(fx);
   mkdirSync(lock(fx));
   let waited = 0;
   // The hand-in has passed its first ticket check when it starts to wait. The marker is made then, and the lock let go.
