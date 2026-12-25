@@ -84,6 +84,7 @@ export async function run(args: ReturnType<typeof parseArgs>, { stdin = process.
       }
     }
     if (config.gates.globs) valueLine('Gate globs: ', JSON.stringify(config.gates.globs));
+    if (config.gates.exclude) valueLine('Gate exclude: ', JSON.stringify(config.gates.exclude));
     if (args.show) {
       line(`Acknowledged: ${isBindingAcknowledged(hit.path, options) ? 'yes' : 'no'}`);
       return EXIT_OK;

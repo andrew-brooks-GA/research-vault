@@ -574,3 +574,16 @@ test('Stop reads the current time once when multiple drafts need evidence checks
   assert.equal(JSON.parse(result.stdout).decision, 'block');
   assert.equal(result.stderr, '1\n');
 });
+
+test('Stop does not name a changed file that gates.exclude takes out, and blocks for its sibling and for a workspace lesson and a linked code file beside it', { timeout: 25_000 }, () => {
+  const { root } = repo();
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['**/*.md'], exclude: ['learn/**'] }, code: { globs: ['learn/*.lua'] } }));
+  writeFileSync(join(root, 'learn', 'code.lua'), '-- 2026-01-01-fx-missing\nfunction f()\nend\n');
+  writeFileSync(join(root, 'learn', 'notes.md'), 'A claim.\n');
+  writeFileSync(join(root, 'guide.md'), 'A claim.\n');
+  const r = hook({ cwd: root, stop_hook_active: false });
+  assert.equal(r.code, 0, r.err);
+  const { decision, reason } = JSON.parse(r.out);
+  assert.equal(decision, 'block');
+  assert.deepEqual(reason.split('\n').slice(1).map((line) => line.split(':')[0]).sort(), ['- guide.md', '- learn/code.lua', '- learn/lessons/a.html', '- learn/lessons/b.html']);
+});

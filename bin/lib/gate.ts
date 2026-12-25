@@ -40,7 +40,7 @@ type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; va
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
-  gates?: { globs?: readonly string[] | null | undefined } | null | undefined;
+  gates?: { globs?: readonly string[] | null | undefined; exclude?: readonly string[] | null | undefined } | null | undefined;
   code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages'>> | null;
 };
 type CodeLanguage = ReturnType<typeof langFor>;
@@ -917,23 +917,28 @@ export const WORKSPACE_GATES: readonly string[] = [`${LESSONS_DIR}/*.html`, 'ref
 // path, with fixed help text (short-course.ts), so it is not gated.
 const WORKSPACE_GATE_FILES = [...WORKSPACE_GATES, `${DRAFTS_DIR}/*.html`, `${SHORT_DIR}/[0-9][0-9][0-9][0-9]-*.html`];
 
-// gatedFiles's rule for one file (absolute, under repoRoot) whose content `read()` returns, read only for a code.globs
-// match: what gate staged applies to the index. A path matches as expandFiles finds it on disk: relative to the root
+// A path matches as expandFiles finds it on disk: relative to the root
 // it is expanded at (a pattern's leading ./ dropped, an absolute pattern against the absolute path), with no folder
 // above it in SKIP_DIRS (expandFiles prunes those folders; a file of such a name it prunes for some patterns only, and
 // it matches here). A pattern with a .. segment matches the absolute path as resolved against the root, so one that
 // leaves the root gates nothing under it. On Node 26, path.matchesGlob and fs.globSync agree on * and **, which pass no dot name.
+function match(root: string, file: string, globs: readonly string[]): boolean {
+  const slash = (nativePath: string) => nativePath.split(sep).join('/');
+  const rel = slash(relative(root, file));
+  if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((folder: string) => SKIP_DIRS.has(folder))) return false;
+  return globs.some((glob: string) => (glob.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, glob)))
+    : isAbsolute(glob) ? matchesGlob(file, glob) : matchesGlob(rel, glob.replace(/^(\.\/)+/, ''))));
+}
+
+// gates.exclude takes a file out of gates.globs only: a workspace page and a code file with a link stay gated.
+const isExcluded = (repoRoot: string, file: string, cfg: GateConfig | null | undefined) => match(repoRoot, file, cfg?.gates?.exclude ?? []);
+
+// gatedFiles's rule for one file (absolute, under repoRoot) whose content `read()` returns, read only for a code.globs
+// match: what gate staged applies to the index.
 function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
   const workspaces = findWorkspaces(repoRoot, vaultPath);
-  const slash = (nativePath: string) => nativePath.split(sep).join('/');
-  const match = (root: string, file: string, globs: readonly string[]) => {
-    const rel = slash(relative(root, file));
-    if (/^\.\.(\/|$)/.test(rel) || rel.split('/').slice(0, -1).some((folder: string) => SKIP_DIRS.has(folder))) return false;
-    return globs.some((glob: string) => (glob.split('/').includes('..') ? matchesGlob(slash(file), slash(resolve(root, glob)))
-      : isAbsolute(glob) ? matchesGlob(file, glob) : matchesGlob(rel, glob.replace(/^(\.\/)+/, ''))));
-  };
   return (file: string, read: () => Buffer) => !isFitScratchPath(dirname(file)) && (
-    workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATE_FILES)) || match(repoRoot, file, cfg?.gates?.globs ?? [])
+    workspaces.some((ws: string) => match(ws, file, WORKSPACE_GATE_FILES)) || (match(repoRoot, file, cfg?.gates?.globs ?? []) && !isExcluded(repoRoot, file, cfg))
     || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
   );
 }
@@ -942,7 +947,7 @@ export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig
   const inside = insideFileFilter(repoRoot);
   const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATE_FILES, ws)).filter(inside);
   const globs = cfg?.gates?.globs ?? [];
-  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)).filter(inside));
+  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)).filter(inside).filter((file: string) => !isExcluded(repoRoot, file, cfg)));
   for (const codeFile of codeFiles(cfg, repoRoot).filter(inside)) {
     if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
   }
