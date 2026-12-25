@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-25
+
 - **Added (claims gate):** `gates.exclude` in `.research-vault.json`, an array of patterns in the form of `gates.globs`. A file that `gates.globs` matches is not gated when a `gates.exclude` pattern matches it, in `gate staged`, the Stop hook and the post-edit hook alike: `"gates": { "globs": ["docs/**/*.md"], "exclude": ["docs/specs/**"] }`. The files a teaching workspace gates by itself (lessons, drafts, short lesson pages, reference docs, `README.md`) and code files with a link stay gated. `trust` prints the list. A binding without it behaves as before.
+- **Security review:** the diff since v0.19.0 was reviewed for security by a reviewer who did not write it.
 
 ## [0.19.0] - 2026-12-25
 
