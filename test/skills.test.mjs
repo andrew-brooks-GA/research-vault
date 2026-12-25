@@ -193,7 +193,7 @@ test('the claims-gate skill holds the packet rules and the rule for edits after 
 // gate rules sit in a block that ends well before that. Offsets are bytes, not characters.
 test('the gate rules of research-teach and research-orchestrate sit in an Invariants block within the first 12,000 bytes', () => {
   for (const [skill, names] of [
-    ['research-teach', ['teach lint', 'lesson-reader', 'research-claims-gate', 'MERIT']],
+    ['research-teach', ['SHORT-FORMAT.md', 'teach status', 'research-claims-gate', 'LONG-BUILD.md', 'Read them again after a compaction']],
     ['research-orchestrate', ['research-claims-gate', 'Close out', 'MERIT', 'Write step', 'research report', 'research cancel', 'before any unprotected web request']],
   ]) {
     const bytes = readFileSync(join(ROOT, `skills/${skill}/SKILL.md`));

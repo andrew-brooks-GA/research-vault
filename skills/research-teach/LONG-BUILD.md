@@ -1,5 +1,32 @@
 # Build and publish a long lesson
 
+## Invariants
+
+With those of SKILL.md:
+
+- Get `teach lint` clean, pass the fit gate where it applies, and get `READS` from a fresh `research-vault:lesson-reader` or follow the third-round procedure in §5. Have `research-claims-gate` record `PASS` or `MERIT`, then run `teach publish` before opening the lesson (§5).
+- Dispatch the reader with a prompt that is exactly the lesson's absolute path and nothing else. On `REVISE`, fix the lesson, run `teach lint`, and dispatch a fresh reader (§5).
+- Reference docs and the workspace `README.md` go through lint, the fresh reader and the claims gate. After any revision, lint and gate again (§5).
+- Attempts are written by `teach serve`, `teach check`, `teach attempt add` or `teach attempt import`, never edited (§5, §6).
+- Record each fit and reader verdict and the third-round decision in `GATE-LOG.md` under the lesson's heading (§5).
+
+## Files
+
+Beside those of SKILL.md section 1; [LESSON-FORMAT.md](LESSON-FORMAT.md) is the format of a lesson.
+
+| File | Holds | Who owns it |
+|---|---|---|
+| `attempts/` | The learner's quiz scores, and what a check of a checked task found or which answer was given | learner state |
+| `drafts/NNNN-slug.html` | Lesson page under construction and review | build and gate |
+| `lessons/NNNN-slug.html` | One tightly scoped win each | view |
+| `reference/*.html` | Compressed essence, printable, revisited | view of vault notes |
+| `README.md` | Introduces the program to a learner who has not opened a lesson ([README-FORMAT.md](README-FORMAT.md)) | view |
+| `assets/` | `lesson.css`, `quiz.js` (copied from the skill) | view |
+| `brand/` | The organisation's look for every page ([BRAND-FORMAT.md](BRAND-FORMAT.md)) | view |
+| `evidence/NNNN/requirements.json` | A checked task's requirements ([LESSON-FORMAT.md](LESSON-FORMAT.md), Checked task) | view |
+| `check` | The wrapper that runs `teach check` from the workspace root (below); gitignored | scratch |
+| `.teach-fit/<fit hash>/rubric.md` | Fit reader rubric with learner interview answers. Keep `.teach-fit/` gitignored. | scratch |
+
 ## The check wrapper
 
 Each time you start work in a workspace, write the wrapper `check` at its root, so the learner runs a checked task's check as `./check N` there. It holds this machine's plugin path, so write it each time, set its executable bit, and keep it out of git. Write these two lines with the CLI path written out as an absolute path, as SKILL.md section 0 gives it, never as a variable: the learner runs the wrapper in a terminal of their own.

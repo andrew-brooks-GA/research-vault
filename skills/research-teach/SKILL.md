@@ -11,22 +11,20 @@ The pedagogy here is adapted from Matt Pocock's `teach` skill (mattpocock/skills
 
 Keep these after a compaction; the section named holds the detail.
 
-- A short page (`short/`) is outside the rules below about the reader and `teach publish`: [SHORT-FORMAT.md](SHORT-FORMAT.md) holds its checks, and `teach status <page>` says which hold and what comes next. The claims gate applies to it as to any lesson.
-- Get `teach lint` clean, pass the fit gate where it applies, and get `READS` from a fresh `research-vault:lesson-reader` or follow the third-round procedure in LONG-BUILD.md §5. Have `research-claims-gate` record `PASS` or `MERIT`, then run `teach publish` before opening the lesson (LONG-BUILD.md §5).
-- Dispatch the reader with a prompt that is exactly the lesson's absolute path and nothing else. On `REVISE`, fix the lesson, run `teach lint`, and dispatch a fresh reader (LONG-BUILD.md §5).
-- Reference docs and the workspace `README.md` go through lint, the fresh reader and the claims gate. After any revision, lint and gate again (LONG-BUILD.md §5).
+- A short page (`short/`): [SHORT-FORMAT.md](SHORT-FORMAT.md) holds its checks, and `teach status <page>` says which hold and what comes next. The `research-claims-gate` skill gates it as any lesson.
+- A course of long lessons: the Invariants that head [LONG-BUILD.md](LONG-BUILD.md) hold too. Read them again after a compaction.
 - Knowledge comes from the vault or the probe, never memory: search the vault before the web, and capture a page as a `source` before anything from it is taught or cited (PROBE-EVIDENCE.md).
 - Write `evidence/NNNN/PLAN.md` before the probe. Never edit a claim line; append a `## Revisions` section (PROBE-EVIDENCE.md).
 - Every behaviour claim is probed and kept as evidence: a program claim is run and the run captured as a `snippet` and an `experiment`, then `verify --method tool-probe`; a document claim cites its captured `source` and `note`. A run that exists only on disk is not evidence (PROBE-EVIDENCE.md).
-- The learner's records are written through the CLI: `teach record add`, and `teach record supersede` for a record that turns out wrong, never an edit. Attempts are written by `teach serve`, `teach check`, `teach attempt add` or `teach attempt import`, never edited (§1; LONG-BUILD.md §5, §6).
-- Record each reader verdict in `GATE-LOG.md` under the lesson's heading; the file is append-only (§1; LONG-BUILD.md §5).
+- The learner's records are written through the CLI: `teach record add`, and `teach record supersede` for a record that turns out wrong, never an edit (Learner records).
+- `GATE-LOG.md` is append-only.
 
 ## 0. Resolve paths once
 
 - CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Use the full CLI path with the plugin directory written out in every command and give that path to every subagent, because the plugin-root variable is unset in Bash for both the controller and its subagents.
 - Where a command in another file of this skill holds the plugin-root variable, write the plugin directory in its place.
 - The repo must be vault-bound (`.research-vault.json`). If it is not, run `init --project` first and set `defaults.topics` to the topic. `teach serve`, `teach export` and the completed-path README check in `teach next` skip a workspace binding linked outside the workspace and continue discovery above it; report a refused bound vault (exit 2); do not bypass it with `--vault` or set `RESEARCH_VAULT_PATH` on the user's behalf. A binding can name a vault outside its folder when acknowledged with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" trust` (`init --project` acknowledges the binding it writes), or when it matches the user's `RESEARCH_VAULT_PATH`, config pointer or OS default under the [binding rule](../../SECURITY.md#repository-bindings).
-- Format files for the workspace documents live next to this file: [MISSION-FORMAT.md](MISSION-FORMAT.md), [PATH-FORMAT.md](PATH-FORMAT.md), [LEARNING-RECORD-FORMAT.md](LEARNING-RECORD-FORMAT.md), [GLOSSARY-FORMAT.md](GLOSSARY-FORMAT.md), [LESSON-FORMAT.md](LESSON-FORMAT.md), [README-FORMAT.md](README-FORMAT.md), [AUTHOR-INTERVIEW.md](AUTHOR-INTERVIEW.md). The shared lesson components are in `assets/` next to this file.
+- Format files for the workspace documents live next to this file: [MISSION-FORMAT.md](MISSION-FORMAT.md), [PATH-FORMAT.md](PATH-FORMAT.md), [LEARNING-RECORD-FORMAT.md](LEARNING-RECORD-FORMAT.md), [GLOSSARY-FORMAT.md](GLOSSARY-FORMAT.md), [AUTHOR-INTERVIEW.md](AUTHOR-INTERVIEW.md).
 
 ## 1. The workspace
 
@@ -37,21 +35,15 @@ The directory `/research-teach` was run in. One mission per workspace.
 | `MISSION.md` | Why the learner wants this; grounds every decision | learner state |
 | `GLOSSARY.md` | Terms the learner can already use correctly | learner state |
 | `learning-records/NNNN-slug.md` | What the learner has demonstrated; sets the zone of proximal development. Frontmatter the teach schema validates; written by `teach record add` | learner state |
-| `attempts/` | What the learner scored on a quiz, and what a check of a checked task found when it differs from the last one, or which answer was given; written by `teach serve`, `teach check`, `teach attempt add` or `teach attempt import`, never edited | learner state |
 | `NOTES.md` | Preferences, a requested lesson format, chapter progress | learner state |
-| `GATE-LOG.md` | Fit verdicts, lesson reader verdicts and the third-round decision, claims-gate decisions, and the path-edges record of what was proposed and taken; append-only | gate record |
-| `drafts/NNNN-slug.html` | Lesson page under construction and review | build and gate |
-| `lessons/NNNN-slug.html` | One tightly scoped win each | view |
-| `reference/*.html` | Compressed essence, printable, revisited | view of vault notes |
-| `README.md` | Introduces the program to a learner who has not opened a lesson ([README-FORMAT.md](README-FORMAT.md)) | view |
-| `assets/` | `lesson.css`, `quiz.js` (copied from the skill), other reusable components | view |
-| `brand/` | The organisation's name, logo, colours, fonts and footer for every page: `brand.json` and the files it names ([BRAND-FORMAT.md](BRAND-FORMAT.md)) | view |
+| `GATE-LOG.md` | Reader verdicts, claims-gate decisions, and the path-edges record of what was proposed and taken; append-only | gate record |
+| `short/` | The lessons and the course page ([SHORT-FORMAT.md](SHORT-FORMAT.md)) | view |
+| `assets/` | `short.css`, `short.js` (copied from the skill) | view |
 | `evidence/NNNN/` | The plan for lesson NNNN, with the probe programs and `run.sh` when it has a probe; a working folder, not evidence until captured | scratch |
 | `evidence/NNNN/PLAN.md` | The plan written before the probe | scratch |
-| `evidence/NNNN/requirements.json` | A checked task's requirements, each with its id, text, records and page to read ([LESSON-FORMAT.md](LESSON-FORMAT.md), Checked task) | view |
-| `check` | In a course of long lessons, the wrapper that runs `teach check` from the workspace root; holds this machine's plugin path; gitignored | scratch |
 | `.teach-serve.json` | The running server's port and pid; gitignored | scratch |
-| `.teach-fit/<fit hash>/rubric.md` | Fit reader rubric with learner interview answers. Keep `.teach-fit/` gitignored. | scratch |
+
+[LONG-BUILD.md](LONG-BUILD.md) lists the further files of a course of long lessons.
 
 Keep `learning-records/` and `attempts/` as real folders at their own places in the workspace. Keep `.teach-serve.json` as a regular file when present. Report a state or attempt-destination refusal (exit 2; HTTP 500 for a refused server attempt); do not retry by following a link. The [security model](../../SECURITY.md#local-writers) describes these checks.
 

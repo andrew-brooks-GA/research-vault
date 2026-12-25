@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Teach skill, the router reads short first:** the rules and workspace files that only a course of long lessons has (lint, the fit gate, the lesson reader and its rounds, reference docs and the README, attempts, `drafts/`, `lessons/`, `reference/`, `brand/`, the `check` wrapper, the task requirements file and the fit rubric) moved from `skills/research-teach/SKILL.md` to an Invariants block and a Files table at the head of `LONG-BUILD.md`. The router keeps one line that sends a session in a course of long lessons there, also after a compaction, and its workspace table now names `short/` and the short assets. To build a short lesson a session reads 6,763 words, where it read 7,089; to build a long one, 21,211, where it read 21,216. No command changes.
 ## [0.19.1] - 2026-12-25
 
 - **Added (claims gate):** `gates.exclude` in `.research-vault.json`, an array of patterns in the form of `gates.globs`. A file that `gates.globs` matches is not gated when a `gates.exclude` pattern matches it, in `gate staged`, the Stop hook and the post-edit hook alike: `"gates": { "globs": ["docs/**/*.md"], "exclude": ["docs/specs/**"] }`. The files a teaching workspace gates by itself (lessons, drafts, short lesson pages, reference docs, `README.md`) and code files with a link stay gated. `trust` prints the list. A binding without it behaves as before.

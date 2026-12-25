@@ -996,7 +996,7 @@ export const COUPLINGS: Coupling[] = [
   ['skills/research-claims-gate/SKILL.md', 'test/host-install.test.mjs', 'the Codex copy replaces the claims reviewer at the dispatch step', '**Dispatch.** ONE subagent:'],
   ['skills/research-claims-gate/SKILL.md', 'test/host-install.test.mjs', 'the Codex CLI definition preserves the instructions that follow the Claude CLI path instruction', 'Run every command below from the bound repo root'],
   ['bin/lib/task.ts', 'skills/research-teach/LONG-BUILD.md', 'the check wrapper part writes the ./check wrapper that runs teach check', './check'],
-  ['bin/lib/host-install.ts', 'skills/research-teach/SKILL.md', 'the Codex copy renames the reader of the Invariants', 'research-vault:lesson-reader'],
+  ['bin/lib/host-install.ts', 'skills/research-teach/LONG-BUILD.md', 'the Codex copy renames the reader of the Invariants', 'research-vault:lesson-reader'],
   ['skills/research-teach/SKILL.md', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the steps send a session without a recorded confirmation to the interview item', /item 8 of that file|^8\. .*`teach learner <workspace>` to exit 0/m],
   ['skills/research-teach/SKILL.md', 'skills/research-teach/LONG-BUILD.md', 'the steps send the session to the export paragraph of section 5', 'learner without the plugin'],
   ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'the steps run the learner check before lesson 1', 'learner <workspace>'],
