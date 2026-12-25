@@ -107,7 +107,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   }
   assert.match(tickets.step, new RegExp(`^${runKey}\\.s\\.[A-Za-z0-9_-]{43}$`));
   assert.match(tickets.judge, new RegExp(`^${runKey}\\.j\\.[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, version: 1, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
+  assert.deepEqual(output, { runKey, tickets: { readers: tickets.readers, step: tickets.step, judge: tickets.judge, reviewer: tickets.reviewer }, expires, version: 2, values: { domain: PLUGIN_TAXONOMY.domain, authorityTier: PLUGIN_TAXONOMY.authority_tier, authorityBasis: PLUGIN_TAXONOMY.authority_basis } });
   assert.equal(stdout, JSON.stringify(output) + '\n');
   const raw = readFileSync(join(realVault, '.research-tasks', runKey, 'run.json'), 'utf8');
   const created = JSON.parse(raw).created;
@@ -115,7 +115,7 @@ test('research start prints one ticket object and writes the exact hash-only six
   assert.ok(Date.parse(created) <= Date.now() + CHILD_TIMEOUT_MS);
   assert.equal(expires, new Date(Date.parse(created) + HOURS_MS).toISOString());
   assert.deepEqual(JSON.parse(raw), {
-    schemaVersion: 1, vault: realVault, created: new Date(created).toISOString(), expires,
+    schemaVersion: 2, vault: realVault, created: new Date(created).toISOString(), expires,
     question: 'Why?', storeText: true, liveCheck: false,
     slots: tickets.readers.map(ticket => ({ ticketSha256: sha(ticket) })), step: { ticketSha256: sha(tickets.step) },
     judge: { ticketSha256: sha(tickets.judge) }, reviewer: { ticketSha256: sha(tickets.reviewer) },

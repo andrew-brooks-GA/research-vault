@@ -92,7 +92,7 @@ async function fixture(t, { now = NOW, quote = QUOTE, noClaims = false, noStored
     source_url: OTHER_URL, source_type: 'article', domain: ['systems-infrastructure', 'security'],
     topics: ['tls', 'delta-topic', 'epsilon-topic', 'zeta-topic', 'eta-topic'],
   }, `# Other stored source\n\n${QUOTE}\n\n${clutter}\n`);
-  const issued = createRun(vault, { question, slots: 1, storeText: false, liveCheck: true }, now, Buffer.from('abcdef012345', 'hex'));
+  const issued = createRun(vault, { question, slots: 1, storeText: false, liveCheck: true }, now, Buffer.from('abcdef012345', 'hex'), { version: 1 });
   const claims = noClaims ? [] : [hit(quote)];
   const pages = [page(SOURCE_URL, 'First guide', claims)];
   if (multiple) {

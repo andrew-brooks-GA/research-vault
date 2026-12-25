@@ -70,10 +70,13 @@ test('createRun writes a version-2 record when asked, and readRun reads it', t =
   assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 2);
 });
 
-test('createRun writes a version-1 record when no version is asked for', t => {
+test('createRun writes a version-2 record when no version is asked for, and a version-1 record when it is', t => {
   const fx = fixture(t);
-  assert.equal(fx.created.version, 1);
-  assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 1);
+  assert.equal(fx.created.version, 2);
+  assert.equal(readRun(fx.vault, RUN_KEY).schemaVersion, 2);
+  const old = fixture(t, { version: 1 });
+  assert.equal(old.created.version, 1);
+  assert.equal(readRun(old.vault, RUN_KEY).schemaVersion, 1);
 });
 
 test('readRun refuses a record of version 3', t => {

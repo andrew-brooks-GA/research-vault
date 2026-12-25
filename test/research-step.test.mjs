@@ -78,7 +78,7 @@ function fixture(t, { storeText = false, liveCheck = false, slots = 1, root, now
   const vault = join(cwd, 'vault');
   mkdirSync(vault, { recursive: true });
   const env = testEnv({ RESEARCH_VAULT_PATH: vault });
-  const run = createRun(vault, { question: 'What do the references say?', slots, storeText, liveCheck }, now, Buffer.from(key, 'hex'));
+  const run = createRun(vault, { question: 'What do the references say?', slots, storeText, liveCheck }, now, Buffer.from(key, 'hex'), { version: 1 });
   const folder = join(vault, '.research-tasks', run.runKey);
   const lock = join(vault, '.capture-operations', 'writer.lock');
   return { cwd, vault, env, now, folder, lock, ...run };

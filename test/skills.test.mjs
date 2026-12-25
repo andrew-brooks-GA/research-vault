@@ -394,7 +394,9 @@ for (const [name, pattern] of [
   ['protected start derives live checking from storage and defaults to no storage', /With `--store-text yes` pass `--live-check no`\. With `--store-text no` pass `--live-check yes`\. With no user use `--store-text no --live-check yes`/],
   ['the protected skill starts a run with the selected slots and text choices', /`research start --question <text> --slots <count of kinds> --store-text <yes\|no> --live-check <yes\|no>`/],
   ['the protected skill reports the completed or stopped run', /When the script returns a result, run `research report <run key>`/],
-  ['the protected skill cancels a stopped run', /report the code and the report's state, run `research cancel <run key>`, and stop/],
+  ['the protected skill cancels a stopped run only when no verdict is stored', /`publication\.status` is `none`: no verdict is stored\. Run `research cancel <run key> --unless-verdict`, report the stop code and the report's state, and stop/],
+  ['the protected skill passes the run\'s version to the script', /Supply `args` with the question, `runKey`, `tickets`, `version` and `values` from start/],
+  ['the protected skill recovers a run whose verdict is stored', /`publication\.status` is `unselected`, `pending` or `needs-repair`: run `research recover <run key>`, then `research report <run key>` again, and close out from that second report/],
   ['the protected skill keeps the server tools out of the session', /The session does not call the server's tools\./],
 ]) {
   test('source scan: ' + name, () => {
@@ -427,18 +429,22 @@ test('source scan: the unprotected consent question discloses when a quote check
 
 test('source scan: a stop after the readers start never enters unprotected mode', () => {
   const stops = orchestrateSection('3. If the protected run cannot start or stops');
-  assert.match(stops, /For any other stop code,.*and stop\. A stop after the readers start never leads to Unprotected mode\./);
+  assert.match(stops, /For any other stop code,.*A stop after the readers start never leads to Unprotected mode\./);
 });
 
 test('source scan: a missing Workflow result is reported before cancelling even when report fails', () => {
   const stops = orchestrateSection('3. If the protected run cannot start or stops');
-  assert.match(stops, /Workflow call throws or returns nothing, run `research report <run key>` and tell the user its state, or say that the report failed\. Then run `research cancel <run key>` even if the report failed, and stop/);
+  // A stop code, a throw and an empty return lead to one sequence: the report first, and no cancel after a failed report.
+  assert.match(stops, /For any other stop code, and when the Workflow call throws or returns nothing, run `research report <run key>` and act on what it shows/);
+  assert.match(stops, /The report fails: say so and stop\. Do not cancel: a failed report does not show that no verdict exists\./);
 });
 
-test('source scan: protected close-out requires a pass and synthesis text and explains a changed synthesis', () => {
+test('source scan: protected close-out closes a question only for an answered run with synthesis text, and explains a changed synthesis', () => {
   const close = orchestrateSection('4. Close out from the protected report');
-  assert.match(close, /close an older question[\s\S]*only when the review is `passed` and the report’s `view.synthesis` contains its `text`\./i);
-  assert.match(close, /If the review is `passed` and `view.synthesis` has `code: "changed"`, say that the recorded pass was for the earlier text\./);
+  assert.match(close, /close an older question[\s\S]*only when the outcome is `answered` and the report’s `view.synthesis` contains its `text`\./i);
+  assert.match(close, /If `view.synthesis` has `code: "changed"`, say that the review was of the earlier text\./);
+  assert.match(close, /Lead with the report's `outcome` and its `decisions`/);
+  assert.match(close, /With no `outcome` and a `degraded` value[\s\S]*do not present the synthesis as reviewed-clean/);
 });
 
 for (const file of ['skills/research-orchestrate/SKILL.md', 'commands/research.md']) {

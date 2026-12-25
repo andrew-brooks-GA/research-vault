@@ -260,7 +260,7 @@ test('recover answers and changes no file for a run with no verdict, a version-1
   assert.deepEqual(snapshot(waiting.vault), before);
   assert.deepEqual(await recover({ ...waiting, runKey: 'run-000000000000' }), { code: 'no-run' });
   assert.deepEqual(snapshot(waiting.vault), before);
-  const old = createRun(waiting.vault, { question: 'An older run?', slots: 1, storeText: false, liveCheck: false }, NOW, Buffer.from('0123456789ab', 'hex'));
+  const old = createRun(waiting.vault, { question: 'An older run?', slots: 1, storeText: false, liveCheck: false }, NOW, Buffer.from('0123456789ab', 'hex'), { version: 1 });
   const withOld = snapshot(waiting.vault);
   assert.deepEqual(await recover({ ...waiting, runKey: old.runKey }), { code: 'old-run' });
   assert.deepEqual(snapshot(waiting.vault), withOld);

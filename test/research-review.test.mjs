@@ -66,7 +66,8 @@ const fixtureTransport = (body = Buffer.from(PAGE_TEXT.map(line => `<p>${line}</
 const transport = fixtureTransport();
 
 function start(vault, now = new Date()) {
-  const issued = createRun(vault, choices, now);
+  // These tests pin the write-first flow: a version-1 run.
+  const issued = createRun(vault, choices, now, undefined, { version: 1 });
   const day = now.toISOString().slice(0, 10);
   const ids = { source: day + '-evidence-reference', question: day + '-open-issue',
     note: day + '-listed-finding', unlisted: day + '-unlisted-finding', synthesis: day + '-overall-finding' };
@@ -1261,6 +1262,8 @@ test('research search view returns stored text and fence hits at their body line
   }
 });
 
+// The run is started by the command, so it is a version-2 run: the reviewer reads the candidate, decides each entry,
+// and the next step writes what was supported.
 test('a protected store-text run carries a fenced source through judge, plan, review and report', boundCommand, async t => {
   const fx = fixture(t);
   const started = command(fx, ['research', 'start', '--question', choices.question, '--slots', '1',
@@ -1286,13 +1289,16 @@ test('a protected store-text run carries a fenced source through judge, plan, re
   result.notes[0].blocks.push({ quote: 'a0' });
   assert.equal(await handIn(fx, result, tickets.judge), ACCEPTED);
   const staged = await step(fx);
-  assert.equal(await handIn(fx), ACCEPTED);
+  const listing = JSON.parse(await evidence(fx, { view: 'draft' }, tickets.reviewer));
+  for (const { kind, index } of listing.entries) await evidence(fx, { view: 'draft', kind, index, lines: 200 }, tickets.reviewer);
+  const decisions = listing.entries.map(({ kind, index }) => ({ kind, index, decision: 'supported' }));
+  assert.equal(await handIn(fx, { candidate: listing.candidate, decisions, findings: [] }, tickets.reviewer), ACCEPTED);
   const reviewed = await step(fx);
   const final = reportJson(fx);
   const entry = readEntry(join(fx.vault, 'sources', final.entries.sources[0] + '.md'));
   assert.deepEqual({
     body: entry.body, addedQuoteAt: /^.{8} L(\d+)@/.exec(entry.data.verifications.at(-1).notes)?.[1],
-    plan: staged.plan.status, review: reviewed.review.status, report: final.review.status,
-    reportedQuote: final.view.notes[0].text.includes(extra),
-  }, { body: expected, addedQuoteAt: '3', plan: 'complete', review: 'passed', report: 'passed', reportedQuote: true });
+    plan: staged.plan.status, review: reviewed.review.status, publication: reviewed.publication.status, report: final.review.status,
+    outcome: final.outcome, reportedQuote: final.view.notes[0].text.includes(extra),
+  }, { body: expected, addedQuoteAt: '3', plan: 'complete', review: 'decided', publication: 'complete', report: 'decided', outcome: 'answered', reportedQuote: true });
 });
