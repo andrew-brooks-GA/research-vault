@@ -10,7 +10,7 @@ import { basename, join } from 'node:path';
 import { prepareResearchEntries } from './capture-operation.ts';
 import type { ResearchFault } from './capture-operation.ts';
 import { assertInsideVault, assertInsideWorkspaceFolder } from './containment.ts';
-import { parseFrontmatter } from './frontmatter.ts';
+import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
 import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
 import { entryIdOrNull, makeId } from './ids.ts';
@@ -19,10 +19,10 @@ import type { SourceIdentity } from './quotes.ts';
 import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
 import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
-import { addedSource, buildResearchPlan, planBody, planQuotes } from './research-plan.ts';
+import { addedSource, buildResearchPlan, planBody, planQuotes, withoutUnits } from './research-plan.ts';
 import type { BuiltPlan } from './research-plan.ts';
 import { correctedProposal, correctionOrigins, CORRECTION_ROUND, planResultFile, proposalFile, readCorrection, readPlanProposal, roundOf,
-  roundSlots } from './research-proposal.ts';
+  roundSlots, synthesisHasSupport } from './research-proposal.ts';
 import type { EntryRef, Origin, Proposal, ProposalSources, Round } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, slotFileName } from './research-run.ts';
 import type { RunJsonReader, RunVersion } from './research-run.ts';
@@ -297,8 +297,14 @@ function renderedItems(entries: readonly CandidateEntry[], origins: readonly Ori
 type Examined =
   | { fault: CandidateFault; stored?: StoredResult }
   | { stored: StoredResult }
-  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; units: BuiltPlan['units']; planBytes: Buffer; planStored: boolean; proposal: Proposal;
+  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; units: BuiltPlan['units']; quotes: ReturnType<typeof planQuotes>; planBytes: Buffer; planStored: boolean; proposal: Proposal;
     correction?: Candidate['correction']; candidate?: Candidate; candidateHash?: string };
+
+const savedTags = (sources: readonly SavedSource[]) => (id: string) => {
+  const saved = sources.find(source => source.id === id);
+  if (!saved) throw new Error('missing saved source tags');
+  return { domain: saved.domain, topics: saved.topics };
+};
 
 // Everything the run's files say about a slot that has an inputs file, read once and checked against each other.
 // It reads no source of the vault.
@@ -349,12 +355,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   if (missed.length) return state.raw.plan || hasCandidate ? inconsistent() : { stored: refused(missed) };
   let built;
   try {
-    built = buildResearchPlan({ now: ctx.now, runKey: ctx.runKey, question: ctx.record.question, proposal, quotes,
-      sourceTags(id) {
-        const saved = inputs.sources.find(source => source.id === id);
-        if (!saved) throw new Error('missing saved source tags');
-        return { domain: saved.domain, topics: saved.topics };
-      } });
+    built = buildResearchPlan({ now: ctx.now, runKey: ctx.runKey, question: ctx.record.question, proposal, quotes, sourceTags: savedTags(inputs.sources) });
   } catch { return inconsistent(); }
   const specs = built.items.map(item => item.spec);
   const planBytes = Buffer.from(JSON.stringify(specs) + '\n');
@@ -363,7 +364,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   if (candidate && (!candidateAgrees(candidate, specs, inputs, ctx.now)
       || JSON.stringify(state.candidate?.correction) !== JSON.stringify(correction))) return { fault: 'state-io' };
   if (candidate && correction) candidate = { ...candidate, correction };
-  return { inputs, finished, specs, units: built.units, planBytes, planStored: state.raw.plan !== undefined, proposal, ...(correction ? { correction } : {}),
+  return { inputs, finished, specs, units: built.units, quotes, planBytes, planStored: state.raw.plan !== undefined, proposal, ...(correction ? { correction } : {}),
     ...(candidate && state.raw.candidate ? { candidate, candidateHash: state.raw.candidate.sha256 } : {}) };
 }
 
@@ -581,8 +582,39 @@ export function reviewCandidate(ctx: CandidateRun, round: Round = 1) {
   try { examined = examine(ctx, state.slot, state); }
   catch { return 'changed'; }
   if (!('inputs' in examined) || !examined.candidate || !examined.candidateHash) return 'changed';
-  const { candidate, candidateHash, specs, units, proposal, inputs: { added, sources }, finished: { pages, finishedRows: rows } } = examined;
-  return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs, units: fileUnits(candidate, specs, units) };
+  const { candidate, candidateHash, specs, units, quotes, proposal, inputs: { added, sources }, finished: { pages, finishedRows: rows } } = examined;
+  return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs, units: fileUnits(candidate, specs, units), quotes };
+}
+export type ReviewedCandidate = Exclude<ReturnType<typeof reviewCandidate>, string>;
+
+// The reviewed synthesis rendered again without the units in `units` and the entries in `left`, and with the section
+// `removed` at its end (spec 60 D4): its spec and the SHA-256 of the file the capture makes of it. `undefined` when no
+// answer is left, or nothing it stands on. It reads nothing of the vault: the frontmatter is the reviewed draft's with the
+// lists that follow from the blocks made again, and a topic of the draft keeps the name the draft gives it.
+export function renderInPart(ctx: CandidateRun, { candidate, proposal, specs, quotes, sources }: ReviewedCandidate, units: ReadonlySet<number>,
+  left: readonly EntryRef[], removed: string): { spec: BuiltSpec; contributing: string[]; sha256: string } | undefined {
+  const at = specs.findIndex(spec => spec.type === 'synthesis');
+  const planned = specs[at], reviewed = candidate.entries[at];
+  if (!planned || !reviewed) return undefined;
+  const gone = new Set(left.map(place));
+  const whole = withoutUnits(proposal.synthesis, units);
+  const synthesis = { ...whole, notes: whole.notes.filter(index => !gone.has(`note ${index + 1}`)),
+    questions: whole.questions.filter(index => !gone.has(`question ${index + 1}`)) };
+  if (!synthesis.answer.length || !synthesisHasSupport(synthesis)) return undefined;
+  const tagsOf = savedTags(sources);
+  const { items, mismatches } = buildResearchPlan({ now: ctx.now, runKey: ctx.runKey, question: ctx.record.question, proposal: { ...proposal, synthesis }, quotes, removed,
+    sourceTags(id) {
+      const { domain, topics } = tagsOf(id);
+      return { domain, topics: topics.filter(topic => planned.topics.includes(topic)) };
+    } });
+  const spec = items[at]?.spec;
+  // A code block can hold an id whose citation was taken out: such a rendering is refused as a proposal's is.
+  if (spec?.type !== 'synthesis' || mismatches.length) return undefined;
+  const { data } = parseFrontmatter(reviewed.text);
+  const named = tagList(data.topics);
+  const file = serializeFrontmatter(Object.assign(data, { domain: tagList(spec.domain), topics: spec.topics.map(topic => named[planned.topics.indexOf(topic)]),
+    contributing_ids: spec.contributingIds }), planBody(spec.title, spec.body));
+  return { spec, contributing: spec.contributingIds, sha256: sha256Hex(Buffer.from(file)) };
 }
 
 // Whether an entry is one a correction kept from the first round: the first reviewer supported it, and the second
@@ -634,8 +666,10 @@ export function handleBytes(vault: string, { folder, name }: HandleEntry): Buffe
 }
 
 // `destination-changed` when an entry other than the candidate's bytes is at a candidate id that no receipt
-// confirms: at the candidate's own path, or under that id in another entry folder.
-export function checkDestinations(vault: string, candidate: Candidate, confirmed: ReadonlySet<string>): 'destination-changed' | undefined {
+// confirms: at the candidate's own path, or under that id in another entry folder. A selected row's own hash comes before
+// the candidate's: a synthesis published in part is not the reviewed draft.
+export function checkDestinations(vault: string, candidate: Candidate, confirmed: ReadonlySet<string>,
+  rows: readonly { id: string; sha256: string }[] = []): 'destination-changed' | undefined {
   const pending = candidate.entries.filter(entry => !confirmed.has(entry.id));
   const holders = walkEntries(vault);
   for (const entry of pending) {
@@ -644,7 +678,7 @@ export function checkDestinations(vault: string, candidate: Candidate, confirmed
     try { assertInsideWorkspaceFolder(vault, join(vault, TYPE_FOLDER[entry.kind]), path); }
     catch { return 'destination-changed'; }
     const destination = lstatSync(path, { throwIfNoEntry: false });
-    if (destination && (!destination.isFile() || sha256Hex(readFileSync(path)) !== entry.sha256)) return 'destination-changed';
+    if (destination && (!destination.isFile() || sha256Hex(readFileSync(path)) !== (rows.find(row => row.id === entry.id) ?? entry).sha256)) return 'destination-changed';
     if (holders.some(holder => basename(holder) === `${entry.id}.md` && holder !== path)) return 'destination-changed';
   }
   return undefined;

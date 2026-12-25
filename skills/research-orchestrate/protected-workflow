@@ -52,9 +52,10 @@ const stepResult = object({
     status: choice('none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'),
     code: choice('state-io', 'input-changed', 'destination-changed', 'receipt-io', 'artifact-io', 'manifest-io', 'ledger-io'),
   }, ['status']),
-  outcome: choice('answered', 'notes', 'questions-only', 'nothing-selected'),
+  outcome: choice('answered', 'answered-in-part', 'notes', 'questions-only', 'nothing-selected'),
   degraded: choice('ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'),
-  decisions: object({ supported: integer, flagged: integer, notReviewed: integer, withheld: integer }),
+  decisions: object({ supported: integer, flagged: integer, notReviewed: integer, withheld: integer, supportedExcept: integer }, ['supported', 'flagged', 'notReviewed', 'withheld']),
+  removed: object({ statements: integer, entries: integer }),
   correction: choice('none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'),
   rounds: integer,
 }, ['status', 'pages', 'counts', 'plan', 'review'])

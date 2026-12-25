@@ -223,6 +223,10 @@ function hasSupport(blocks: readonly Block[]): boolean {
     || ('list' in item && item.list.some(paragraph => paragraph.refs.length > 0)));
 }
 
+// What a synthesis stands on: a note of the run, or a block that cites a quote.
+export const synthesisHasSupport = ({ notes, answer, evidence, recommendation }: { notes: readonly number[] } & Record<'answer' | 'evidence' | 'recommendation', readonly Block[]>): boolean =>
+  notes.length > 0 || hasSupport(answer) || hasSupport(evidence) || hasSupport(recommendation);
+
 function positions(value: unknown, length: number): number[] {
   if (!Array.isArray(value)) return bad('wrong-type');
   const items: readonly unknown[] = value;
@@ -274,9 +278,7 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
       answer: blocks(item, 'answer', counts.answer, minimum.answer), evidence: blocks(item, 'evidence', counts.evidence),
       recommendation: blocks(item, 'recommendation', counts.recommendation),
     };
-    if (!entry.notes.length && !hasSupport(entry.answer) && !hasSupport(entry.evidence) && !hasSupport(entry.recommendation)) {
-      return bad('no-support');
-    }
+    if (!synthesisHasSupport(entry)) return bad('no-support');
     return entry;
   }
   return { note, question, synthesis, takeTitle };

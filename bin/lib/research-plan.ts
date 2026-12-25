@@ -32,6 +32,8 @@ type LineUnits = Map<number, number>;
 type BuildInput = {
   now: string; runKey: string; question: string; proposal: Proposal; quotes: ReadonlyMap<string, Quote>;
   sourceTags: (id: string) => SourceTags;
+  // Of a synthesis published in part only: its last section, which says what was taken out.
+  removed?: string;
 };
 
 export function addedSource(finished: ProposalSources, page: number): string {
@@ -119,6 +121,18 @@ function renderSections(sections: readonly (readonly [heading: string, blocks: B
   return { text: lines.join('\n'), units };
 }
 
+// A synthesis without the units whose numbers are given, counted as `renderSections` counts them. A list with no item left goes whole.
+export function withoutUnits(synthesis: Proposal['synthesis'], units: ReadonlySet<number>): Proposal['synthesis'] {
+  let unit = 0;
+  const stays = () => !units.has(unit++);
+  const left = (blocks: Block[]) => blocks.flatMap((value): Block[] => {
+    if (!('list' in value)) return stays() ? [value] : [];
+    const list = value.list.filter(stays);
+    return list.length ? [{ list }] : [];
+  });
+  return { ...synthesis, answer: left(synthesis.answer), evidence: left(synthesis.evidence), recommendation: left(synthesis.recommendation) };
+}
+
 function tags(ids: Iterable<string>, sourceTags: BuildInput['sourceTags']) {
   const domain = new Set<string>();
   const topics = new Set<string>();
@@ -135,7 +149,7 @@ function tags(ids: Iterable<string>, sourceTags: BuildInput['sourceTags']) {
   return { domain: domain.size ? [...domain] : ',', topics: keptTopics, byId: PLAN_BY_ID };
 }
 
-export function buildResearchPlan({ now, runKey, question, proposal, quotes, sourceTags }: BuildInput): BuiltPlan {
+export function buildResearchPlan({ now, runKey, question, proposal, quotes, sourceTags, removed }: BuildInput): BuiltPlan {
   const items: PlanEntry[] = [];
   const mismatches: BuiltPlan['mismatches'] = [];
   function add(spec: Spec, index: number, ids: Iterable<string>): string {
@@ -177,7 +191,9 @@ export function buildResearchPlan({ now, runKey, question, proposal, quotes, sou
     ...(entry.evidence.length ? [['## What the pages say', entry.evidence] as const] : []),
     ...(entry.recommendation.length ? [['## Recommendation', entry.recommendation] as const] : []),
   ], render.block);
-  const body = [text, '## Entries of this run', listed.map(id => '- ' + id).join('\n')].join('\n\n');
+  // A whole synthesis has the list of entries even when it is empty: runs in flight are compared with these bytes.
+  const list = removed === undefined || listed.length ? ['## Entries of this run', listed.map(id => '- ' + id).join('\n')] : [];
+  const body = [text, ...list, ...(removed === undefined ? [] : [removed])].join('\n\n');
   const sources = [...render.sources];
   const contributingIds = [...new Set([...listed, ...sources])];
   add({ type: 'synthesis', title: entry.title, summary: entry.summary, confidence: entry.confidence, synthesisBasis: entry.basis,
