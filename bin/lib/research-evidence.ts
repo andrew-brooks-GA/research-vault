@@ -452,6 +452,9 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
       answer = otherEntries(run, vault, input, new Set([...candidate.entries.map(entry => entry.id), ...candidate.binding.sources.map(source => source.id)]));
     } else {
       if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };
+      // The page view gives saved quotes and reads no body: the page's source is checked here, as the other views check it.
+      const row = input.view === 'page' ? rows[input.page] : undefined;
+      if (row) evidence.body(row);
       answer = oldEvidence(evidence, input, pages, rows, true);
     }
   } catch (error) {

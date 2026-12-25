@@ -157,7 +157,9 @@ test('a reviewer is answered not-ready until the candidate has its plan result, 
   const fx = await stoppedAt(t, 'after-candidate');
   assert.deepEqual(view(fx, { view: 'draft' }), { refusal: 'not-ready' });
   assert.deepEqual(view(fx, { view: 'list' }), { refusal: 'not-ready' });
-  assert.equal(view(fx, { view: 'list' }, fx.tickets.judge).total, 2);
+  const judged = view(fx, { view: 'list' }, fx.tickets.judge);
+  assert.equal(judged.total, 2);
+  assert.deepEqual(judged.pages.map(listed => Object.hasOwn(listed, 'sourceId')), [false, false], 'the judge is given no source id');
   await step(fx);
   assert.equal(view(fx, { view: 'draft' }).entries.length, 4);
 });
@@ -211,15 +213,20 @@ test('a candidate id and a run source are left out of the vault view, and anothe
   assert.deepEqual(hits.map(hit => hit.type), ['snippet']);
 });
 
-test('a bound source whose body changed refuses the text, list and search views with changed, and they answer again once it is put back', async t => {
+test('a bound source whose body changed refuses the text, list, search and page views with changed, and they answer again once it is put back', async t => {
   const fx = await complete(t);
   const before = readFileSync(sourcePath(fx, FIRST));
   editSource(fx, FIRST, CLUTTER, CLUTTER + 'One more sentence. ');
-  for (const args of [{ view: 'text', page: 0 }, { view: 'list' }, { view: 'search', words: ['stored'] }]) {
+  for (const args of [{ view: 'text', page: 0 }, { view: 'list' }, { view: 'search', words: ['stored'] }, { view: 'page', page: 0 }]) {
     assert.deepEqual(view(fx, args), { refusal: 'changed' }, args.view);
   }
+  // The page of the other source is not refused for it.
+  assert.equal(view(fx, { view: 'page', page: 1 }).total, 0);
   writeFileSync(sourcePath(fx, FIRST), before);
   assert.equal(view(fx, { view: 'text', page: 0 }).lines[2].text, QUOTE);
+  assert.equal(view(fx, { view: 'list' }).pages[0].sourceId, FIRST);
+  assert.equal(view(fx, { view: 'search', words: ['stored'] }).hits.length > 0, true);
+  assert.equal(view(fx, { view: 'page', page: 0 }).total, 2);
 });
 
 test('an excerpt in place of a bound source refuses the reviewer\'s text view with changed', async t => {
@@ -232,7 +239,8 @@ test('a bound quotes file that changed refuses every reviewer view with changed,
   const fx = await complete(t);
   rewrite(fx, 'quotes-0.json', quotes => { quotes[0].context = 'Another context.'; });
   const before = snapshot(fx.folder);
-  for (const args of [{ view: 'page', page: 0 }, { view: 'draft' }, { view: 'draft', kind: 'note', index: 1 }]) {
+  for (const args of [{ view: 'page', page: 0 }, { view: 'draft' }, { view: 'draft', kind: 'note', index: 1 }, { view: 'list' },
+    { view: 'text', page: 0 }, { view: 'search', words: ['stored'] }, { view: 'vault', words: ['stored'] }]) {
     assert.deepEqual(view(fx, args), { refusal: 'changed' }, JSON.stringify(args));
   }
   assert.deepEqual(snapshot(fx.folder), before, 'a refused call writes nothing');
