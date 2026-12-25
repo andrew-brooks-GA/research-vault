@@ -235,7 +235,10 @@ test('prepareResearchEntries refuses a spec with a contentFile and never opens t
   }
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  // The vault only: the snapshot reads files too, and the named file must stay out of the recorder's list.
+  const before = everyFile(vault);
   const prepared = await prepare(vault, [{ ...SECOND_NOTE, contentFile: named }], { now: NOW });
+  assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(prepared.entries, []);
   assert.deepEqual(prepared.errors.map(({ code, index }) => ({ code, index })), [{ code: 'INPUT_INVALID', index: 0 }]);
   // The recording works: the vault's own source entry was read through the same two functions.
@@ -245,14 +248,18 @@ test('prepareResearchEntries refuses a spec with a contentFile and never opens t
 
 test('prepareResearchEntries refuses the second of two specs that render to one id', async t => {
   const { vault } = vaultWithSource(t);
+  const before = everyFile(vault);
   const prepared = await prepare(vault, [SECOND_NOTE, { ...SECOND_NOTE, body: 'Another body.' }], { now: NOW });
+  assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(prepared.entries.map(entry => entry.index), [0]);
   assert.deepEqual(prepared.errors.map(({ code, index }) => ({ code, index })), [{ code: 'INPUT_INVALID', index: 1 }]);
 });
 
 test('prepareResearchEntries reports a reference that names no entry, as the operation does', async t => {
   const { vault } = vaultWithSource(t);
+  const before = everyFile(vault);
   const prepared = await prepare(vault, [{ ...SECOND_NOTE, sources: ['2026-11-12-no-such-source'] }], { now: NOW });
+  assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(prepared.entries, []);
   assert.deepEqual(prepared.errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false,
     error: 'unresolved reference: 2026-11-12-no-such-source; use actual reused IDs when replanning' }]);
@@ -260,7 +267,9 @@ test('prepareResearchEntries reports a reference that names no entry, as the ope
 
 test('prepareResearchEntries resolves a reference to an entry planned before it and not to one planned after', async t => {
   const { vault } = vaultWithSource(t);
+  const before = everyFile(vault);
   const backwards = await prepare(vault, [SYNTHESIS, QUESTION, FIRST_NOTE, SECOND_NOTE], { now: NOW });
+  assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(backwards.errors.map(({ code, index }) => ({ code, index })), [{ code: 'INPUT_INVALID', index: 0 }]);
   assert.deepEqual(backwards.entries.map(entry => entry.index), [1, 2, 3]);
 });
@@ -271,3 +280,33 @@ test('prepareResearchEntries returns the schema digest in the form the operation
   const { operation } = publish(root, vault, PLAN);
   assert.equal(schemaDigest, operation.schemaDigest);
 });
+
+// A path check builds the real layout and compares the outside location before and after (AGENTS.md).
+for (const [layout, build] of [
+  ['a link to a file inside the vault that holds the planned bytes', (root, vault, expected) => {
+    fs.mkdirSync(join(vault, 'notes'));
+    fs.mkdirSync(join(vault, 'meta'));
+    fs.writeFileSync(join(vault, 'meta', 'kept-copy.md'), expected.text);
+    fs.symlinkSync(join(vault, 'meta', 'kept-copy.md'), join(vault, expected.path));
+  }],
+  ['a link to a file outside the vault that holds the planned bytes', (root, vault, expected) => {
+    fs.mkdirSync(join(vault, 'notes'));
+    fs.writeFileSync(join(root, 'outside.md'), expected.text);
+    fs.symlinkSync(join(root, 'outside.md'), join(vault, expected.path));
+  }],
+  ['in a folder that is a link to a folder outside the vault', (root, vault) => {
+    fs.mkdirSync(join(root, 'outside-notes'));
+    fs.symlinkSync(join(root, 'outside-notes'), join(vault, 'notes'));
+  }],
+]) {
+  test(`prepareResearchEntries reports a destination that is ${layout} as a conflict, and reads it as no existing entry`, async t => {
+    const { root, vault } = vaultWithSource(t);
+    const expected = EXPECTED[SECOND_NOTE_POSITION];
+    build(root, vault, expected);
+    const before = everyFile(root);
+    const prepared = await prepare(vault, [SECOND_NOTE], { now: NOW });
+    assert.deepEqual(prepared.entries, []);
+    assert.deepEqual(prepared.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `destination conflict: ${expected.id}` }]);
+    assert.deepEqual(everyFile(root), before);
+  });
+}

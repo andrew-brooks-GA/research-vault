@@ -210,9 +210,14 @@ export function prepareResearchEntries(vaultPath: VaultRoot, specs: readonly unk
       if (entries.some((earlier: PreparedResearchEntry) => earlier.id === planned.id)) throw new Error(`two entries of the plan have the id ${planned.id}`);
       const bytes = Buffer.from(planned.text);
       const holders = existing.filter((entry: ReturnType<typeof readAllEntries>[number]) => entry.id === planned.id);
+      // The destination is a regular file in a real folder or it is free: a link there, or a folder that is a link,
+      // is another entry's place even when the walk passed it by or what it leads to holds the planned bytes.
+      const folder = fs.lstatSync(dirname(planned.path), { throwIfNoEntry: false }), destination = fs.lstatSync(planned.path, { throwIfNoEntry: false });
+      const regular = (!folder || folder.isDirectory()) && (!destination || destination.isFile());
       // Raw bytes, not decoded text: two files can decode to one string and differ on disk.
-      const exists = holders.length === 1 && holders.every((holder: ReturnType<typeof readAllEntries>[number]) => holder.path === planned.path && fs.readFileSync(holder.path).equals(bytes));
-      if (holders.length && !exists) throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
+      const exists = regular && destination !== undefined && holders.length === 1
+        && holders.every((holder: ReturnType<typeof readAllEntries>[number]) => holder.path === planned.path && fs.readFileSync(holder.path).equals(bytes));
+      if (!regular || ((holders.length || destination) && !exists)) throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
       assertReferences(planned, availableIds);
       entries.push({ index, id: planned.id, path: relative(vault, planned.path).split(sep).join('/'), bytes, sha256: sha256Hex(bytes), exists });
       if (!exists) availableIds.push(planned.id);
