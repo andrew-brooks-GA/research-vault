@@ -24,7 +24,11 @@ type Spec = Base & (
   { type: 'synthesis'; summary: string; confidence: string; synthesisBasis: string; question: string; contributingIds: string[] }
 );
 type PlanEntry = { spec: Spec; index: number };
-export type BuiltPlan = { items: PlanEntry[]; mismatches: { kind: EntryKind; index: number; code: 'citation-mismatch' }[] };
+export type BuiltPlan = { items: PlanEntry[]; mismatches: { kind: EntryKind; index: number; code: 'citation-mismatch' }[];
+  units: LineUnits };
+// For each line of a synthesis's body, from 1, that belongs to a unit: the unit's number. The units are counted from 0
+// through the sections in their order: a paragraph, one item of a list, a code block or a quotation is one.
+type LineUnits = Map<number, number>;
 type BuildInput = {
   now: string; runKey: string; question: string; proposal: Proposal; quotes: ReadonlyMap<string, Quote>;
   sourceTags: (id: string) => SourceTags;
@@ -84,15 +88,35 @@ function renderBlocks(quotes: BuildInput['quotes']) {
     const ids = [...new Set(refs.map(ref => reference(ref).sourceId))];
     return literalMarkdown(p) + (ids.length ? ` (sources: ${ids.join(', ')})` : '');
   }
-  function block(value: Block): string {
-    if ('p' in value) return paragraph(value);
-    if ('list' in value) return value.list.map(item => '- ' + paragraph(item)).join('\n');
-    if ('code' in value) return fencedBlock(value.code, value.language);
+  // The text of each unit of a block: the items of a list, or the one unit any other block is.
+  function block(value: Block): string[] {
+    if ('p' in value) return [paragraph(value)];
+    if ('list' in value) return value.list.map(item => '- ' + paragraph(item));
+    if ('code' in value) return [fencedBlock(value.code, value.language)];
     const { claim, quote, sourceId } = reference(value.quote);
     const wording = claim === undefined ? '' : literalMarkdown(claim) + '\n\n';
-    return `${wording}${fencedBlock(quote, 'text')}\n${QUOTE_SOURCE}${sourceId}`;
+    return [`${wording}${fencedBlock(quote, 'text')}\n${QUOTE_SOURCE}${sourceId}`];
   }
-  return { sources, blocks: (values: Block[]) => values.map(block).join('\n\n') };
+  return { sources, block, blocks: (values: Block[]) => values.map(value => block(value).join('\n')).join('\n\n') };
+}
+
+// The sections of a synthesis that hold blocks, and the unit each line belongs to, from one walk over the blocks.
+function renderSections(sections: readonly (readonly [heading: string, blocks: Block[]])[], block: ReturnType<typeof renderBlocks>['block']) {
+  const lines: string[] = [];
+  const units: LineUnits = new Map();
+  let unit = 0;
+  for (const [heading, blocks] of sections) {
+    if (lines.length) lines.push('');
+    lines.push(heading);
+    for (const value of blocks) {
+      lines.push('');
+      for (const text of block(value)) {
+        for (const line of text.split('\n')) units.set(lines.push(line), unit);
+        unit++;
+      }
+    }
+  }
+  return { text: lines.join('\n'), units };
 }
 
 function tags(ids: Iterable<string>, sourceTags: BuildInput['sourceTags']) {
@@ -148,13 +172,15 @@ export function buildResearchPlan({ now, runKey, question, proposal, quotes, sou
   }
   const listed = [...entry.notes.map(index => entryId(notes, index)), ...entry.questions.map(index => entryId(questions, index))];
   const render = renderBlocks(quotes);
-  const sections = ['## Answer', render.blocks(entry.answer)];
-  if (entry.evidence.length) sections.push('## What the pages say', render.blocks(entry.evidence));
-  if (entry.recommendation.length) sections.push('## Recommendation', render.blocks(entry.recommendation));
-  sections.push('## Entries of this run', listed.map(id => '- ' + id).join('\n'));
+  const { text, units } = renderSections([
+    ['## Answer', entry.answer],
+    ...(entry.evidence.length ? [['## What the pages say', entry.evidence] as const] : []),
+    ...(entry.recommendation.length ? [['## Recommendation', entry.recommendation] as const] : []),
+  ], render.block);
+  const body = [text, '## Entries of this run', listed.map(id => '- ' + id).join('\n')].join('\n\n');
   const sources = [...render.sources];
   const contributingIds = [...new Set([...listed, ...sources])];
   add({ type: 'synthesis', title: entry.title, summary: entry.summary, confidence: entry.confidence, synthesisBasis: entry.basis,
-    question, contributingIds, body: sections.join('\n\n'), ...tags(sources, sourceTags) }, 0, contributingIds);
-  return { items, mismatches };
+    question, contributingIds, body, ...tags(sources, sourceTags) }, 0, contributingIds);
+  return { items, mismatches, units };
 }

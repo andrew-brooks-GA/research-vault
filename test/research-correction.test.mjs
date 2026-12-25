@@ -839,3 +839,29 @@ test('a version-4 run with no round due records round 1, and a record without a 
   const shown = await report(fx);
   assert.deepEqual([...outcomeOf(shown), 'earlier' in shown], ['complete', 'answered', 1, 'none', false]);
 });
+
+// Spec 60, build step 1: a version-5 run.
+test('on a version-5 run the second reviewer can support a synthesis that names a kept note, which has no second decision', async t => {
+  const fx = await prepared(await decide(await candidate(t, { version: 5 }), result => {
+    flagNote(result);
+    result.decisions.find(row => row.kind === 'synthesis').decision = 'flagged';
+    result.findings.push({ kind: 'synthesis', index: 1, line: 1, code: 'exceeds-evidence', reason: 'wider-scope' });
+  }));
+  await readWhole(fx, SECOND_DECISIONS);
+  const result = secondVerdict(fx);
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  assert.deepEqual(saved(fx, 'verdict-2.json').result, result);
+});
+
+test('a synthesis decided supported-except is not published, and the run\'s supported notes are', async t => {
+  const fx = await candidate(t, { version: 5 });
+  await decide(fx, result => {
+    result.decisions.find(row => row.kind === 'synthesis').decision = 'supported-except';
+    const lines = saved(fx, 'candidate-1.json').entries.at(-1).text.split('\n');
+    result.findings.push({ kind: 'synthesis', index: 1, line: lines.indexOf('The findings answer the question\\.') + 1, code: 'exceeds-evidence', reason: 'wider-scope' });
+  });
+  const answer = await step(fx);
+  assert.deepEqual([answer.publication.status, answer.outcome], ['complete', 'notes']);
+  assert.equal(readdirSync(join(fx.vault, 'notes')).length, 2);
+  assert.equal(existsSync(join(fx.vault, 'synthesis', '2026-01-02-overall-finding.md')), false);
+});

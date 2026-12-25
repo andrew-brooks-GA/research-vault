@@ -20,6 +20,7 @@ import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from '.
 import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
 import { addedSource, buildResearchPlan, planBody, planQuotes } from './research-plan.ts';
+import type { BuiltPlan } from './research-plan.ts';
 import { correctedProposal, correctionOrigins, CORRECTION_ROUND, planResultFile, proposalFile, readCorrection, readPlanProposal, roundOf,
   roundSlots } from './research-proposal.ts';
 import type { EntryRef, Origin, Proposal, ProposalSources, Round } from './research-proposal.ts';
@@ -296,7 +297,7 @@ function renderedItems(entries: readonly CandidateEntry[], origins: readonly Ori
 type Examined =
   | { fault: CandidateFault; stored?: StoredResult }
   | { stored: StoredResult }
-  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; planBytes: Buffer; planStored: boolean; proposal: Proposal;
+  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; units: BuiltPlan['units']; planBytes: Buffer; planStored: boolean; proposal: Proposal;
     correction?: Candidate['correction']; candidate?: Candidate; candidateHash?: string };
 
 // Everything the run's files say about a slot that has an inputs file, read once and checked against each other.
@@ -362,7 +363,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   if (candidate && (!candidateAgrees(candidate, specs, inputs, ctx.now)
       || JSON.stringify(state.candidate?.correction) !== JSON.stringify(correction))) return { fault: 'state-io' };
   if (candidate && correction) candidate = { ...candidate, correction };
-  return { inputs, finished, specs, planBytes, planStored: state.raw.plan !== undefined, proposal, ...(correction ? { correction } : {}),
+  return { inputs, finished, specs, units: built.units, planBytes, planStored: state.raw.plan !== undefined, proposal, ...(correction ? { correction } : {}),
     ...(candidate && state.raw.candidate ? { candidate, candidateHash: state.raw.candidate.sha256 } : {}) };
 }
 
@@ -558,6 +559,15 @@ export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKe
   return 'fault' in state ? 'state-io' : inputsOf(state.inputs)?.files;
 }
 
+// The unit of each line of the synthesis's file, by the line number a reviewer sees. `candidateAgrees` has found the
+// spec's body at the end of the file, so the lines before it are counted in the file itself.
+function fileUnits(candidate: Candidate, specs: readonly BuiltSpec[], units: BuiltPlan['units']): BuiltPlan['units'] {
+  const at = specs.findIndex(spec => spec.type === 'synthesis');
+  const file = candidate.entries[at]?.text ?? '';
+  const before = file.slice(0, file.lastIndexOf(specs[at]?.body.trim() ?? '')).split('\n').length - 1;
+  return new Map([...units].map(([line, unit]) => [before + line, unit]));
+}
+
 // What a reviewer of a version-2 run reads: the candidate with its hash, the saved added quotes and the page rows,
 // all from the run's files as the binding holds them. `not-ready` until a candidate has its plan result; `changed`
 // when a bound file or the candidate no longer checks out. The first round's candidate is asked for unless `round` says
@@ -571,8 +581,8 @@ export function reviewCandidate(ctx: CandidateRun, round: Round = 1) {
   try { examined = examine(ctx, state.slot, state); }
   catch { return 'changed'; }
   if (!('inputs' in examined) || !examined.candidate || !examined.candidateHash) return 'changed';
-  const { candidate, candidateHash, specs, proposal, inputs: { added, sources }, finished: { pages, finishedRows: rows } } = examined;
-  return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs };
+  const { candidate, candidateHash, specs, units, proposal, inputs: { added, sources }, finished: { pages, finishedRows: rows } } = examined;
+  return { slot: state.slot, candidate, hash: candidateHash, proposal, added, sources, pages, rows, specs, units: fileUnits(candidate, specs, units) };
 }
 
 // Whether an entry is one a correction kept from the first round: the first reviewer supported it, and the second

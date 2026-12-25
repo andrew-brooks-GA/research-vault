@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, a decision for a synthesis that is supported in part (spec 60, step 1):** `research start` now makes runs with `schemaVersion` 5 and prints `version: 5`. In such a run the reviewer may decide the synthesis `supported-except`: every line was read, and each finding is on a paragraph, a list item, a code block or a quotation, or the synthesis names a note or question that is not supported. A finding on any other line is refused with `bad-verdict bad-line`, and `supported` on a synthesis that names an unsupported note or question with `bad-verdict bad-decision`. Nothing is published in part yet: a synthesis decided `supported-except` is withheld as a flagged one is. A run of version 1 to 4 in flight keeps its contract.
+
 ## [0.23.0] - 2026-12-26
 
 - **Security review:** the diff from v0.22.1 to commit 98243fe of `bin`, `hooks`, `scripts`, `agents`, `skills` and the CI workflow was reviewed for security by a reviewer who did not write it; tests and docs were outside its scope, its report lists, by name or by group, the files it read only by their changed lines, and the diff of `scripts/deps.ts` was not read to its end. The report ends "no blocking finding". Its findings F1 and F3 are the subjects of the two "Staged gate" entries of this section, which were made after the review and not read by it. For its finding F2, two known-limit sentences of `SECURITY.md` are extended: the one on what `gate staged` runs, by the version patterns and by the tracked files read when a versions file is staged, and the one on rows written by hand, by their `pins` field.
