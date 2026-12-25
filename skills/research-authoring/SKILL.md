@@ -29,7 +29,7 @@ Capture fills `domain`/`topics` from the `.research-vault.json` `defaults` when 
 ## 3. Verify after authoring
 Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check "<file-or-reference-glob>"` to confirm the new citation reports `ok`, not `uncovered` or `stale`. `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --check` exits 1 when any row is `stale`, `uncovered` or `unattached` or a glob matches no file, so a consuming repo can gate CI on it.
 
-If the document matches `gates.globs`, run the `research-claims-gate` skill before it is shown or sent.
+If the document matches `gates.globs` and no `gates.exclude` pattern, run the `research-claims-gate` skill before it is shown or sent.
 
 ## Code
 

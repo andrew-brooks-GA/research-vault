@@ -647,3 +647,23 @@ test('PostToolUse writes the first clock reading’s day to the manifest', (t) =
   const manifest = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
   assert.equal(manifest.generated, '2026-07-20');
 });
+
+test('PostToolUse gives no citation advice and logs no citation for a file that gates.exclude takes out', { timeout: 60_000 }, () => {
+  const { root, vault } = repo();
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['**/*.md'], exclude: ['other/**'] } }));
+  const edit = (file) => spawnSync(process.execPath, [HOOK], { env: testEnv(), cwd: root, input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: join(root, file) }, cwd: root }), encoding: 'utf8', timeout: 20_000 });
+  const excluded = edit('other/b.md');
+  assert.deepEqual([excluded.status, excluded.stdout, excluded.stderr], [0, '', '']);
+  assert.deepEqual([...readUsage(vault)], []);
+  const sibling = edit('docs/a.md');
+  assert.equal(sibling.status, 0, sibling.stderr);
+  assert.match(JSON.parse(sibling.stdout).hookSpecificOutput.additionalContext, /^research-vault: UNCOVERED https:\/\/e\.com\/missing in docs\/a\.md$/m);
+});
+
+test('PostToolUse still gives citation advice for a file that gates.exclude takes out and references.globs matches', { timeout: 60_000 }, () => {
+  const { root } = repo();
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', references: { globs: ['other/*.md'] }, gates: { globs: ['**/*.md'], exclude: ['other/**'] } }));
+  const r = spawnSync(process.execPath, [HOOK], { env: testEnv(), cwd: root, input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: join(root, 'other/b.md') }, cwd: root }), encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /^research-vault: UNCOVERED https:\/\/e\.com\/missing in other\/b\.md$/m);
+});

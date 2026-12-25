@@ -260,6 +260,8 @@ for (const [name, raw, message] of [
   ['number usage', '{"usage":7}', 'invalid .research-vault.json: usage must be an object'],
   ['a number in references.globs', '{"references":{"globs":[7]}}', 'invalid .research-vault.json: references.globs must be an array of strings'],
   ['an object in gates.globs', '{"gates":{"globs":[{}]}}', 'invalid .research-vault.json: gates.globs must be an array of strings'],
+  ['a number in gates.exclude', '{"gates":{"exclude":[7]}}', 'invalid .research-vault.json: gates.exclude must be an array of strings'],
+  ['a string for gates.exclude', '{"gates":{"exclude":"docs/**"}}', 'invalid .research-vault.json: gates.exclude must be an array of strings'],
   ['an object in defaults.topics', '{"defaults":{"topics":[{"toString":null}]}}', 'invalid .research-vault.json: defaults.topics must be an array of strings'],
   ['an object instead of defaults.domain', '{"defaults":{"domain":{"toString":null}}}', 'invalid .research-vault.json: defaults.domain must be a string'],
   ['an object instead of defaults.volatility', '{"defaults":{"volatility":{"toString":null}}}', 'invalid .research-vault.json: defaults.volatility must be a string'],

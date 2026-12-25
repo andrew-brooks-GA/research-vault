@@ -955,3 +955,71 @@ test('gate staged does not wait on a gated page that is a link to a FIFO', { ...
   const r = cli('--check');
   assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'outer.md: PASS\n', '']);
 });
+
+// A bound repository that gates docs/ except docs/specs/: `stage` writes and stages a file.
+function excluding(t, binding = {}) {
+  const ctx = bound(t, { vault: 'research', gates: { globs: ['docs/**/*.md'], exclude: ['docs/specs/**'] }, ...binding });
+  const stage = (file, text) => {
+    mkdirSync(dirname(join(ctx.root, file)), { recursive: true });
+    writeFileSync(join(ctx.root, file), text);
+    ctx.git('add', file);
+  };
+  return { ...ctx, stage };
+}
+
+test('gate staged does not gate a file that gates.globs and gates.exclude both match', { timeout: 60_000 }, (t) => {
+  const { cli, stage } = excluding(t);
+  stage('docs/specs/deep/plan.md', 'A claim.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'staged gated files: none\n', '']);
+});
+
+test('gate staged still gates a sibling that no gates.exclude pattern matches', { timeout: 60_000 }, (t) => {
+  const { cli, stage } = excluding(t);
+  stage('docs/guide.md', 'A claim.\n');
+  stage('docs/specs/plan.md', 'A claim.\n');
+  stage('docs/specs-old/plan.md', 'A claim.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'docs/guide.md: none\ndocs/specs-old/plan.md: none\n', '']);
+});
+
+test('gate staged still gates a workspace lesson under a folder that gates.exclude names', { timeout: 60_000 }, (t) => {
+  const { cli, stage } = excluding(t);
+  stage('docs/specs/course/MISSION.md', '# Mission\n');
+  stage('docs/specs/course/lessons/0001-a.html', '<p>A claim.</p>\n');
+  stage('docs/specs/course/notes.md', 'A claim.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'docs/specs/course/lessons/0001-a.html: none\n', '']);
+});
+
+test('gate staged still gates a code file with a link under a folder that gates.exclude names', { timeout: 60_000 }, (t) => {
+  const { cli, stage } = excluding(t, { code: { globs: ['docs/**/*.lua'] } });
+  stage('docs/specs/a.lua', '-- 2026-01-01-fx-missing\nfunction f()\nend\n');
+  stage('docs/specs/plan.md', 'A claim.\n');
+  const r = cli('--check');
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /^docs\/specs\/a\.lua: none[^\n]*\n$/);
+});
+
+test('a verdict recorded before a file is excluded counts again when the exclusion is taken out', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage } = excluding(t);
+  stage('docs/specs/plan.md', 'A claim.\n');
+  recordVerdict(root, join(root, 'docs/specs/plan.md'), 'PASS');
+  const ledger = readFileSync(join(root, LEDGER));
+  const excluded = cli('--check');
+  assert.deepEqual([excluded.status, excluded.stdout, excluded.stderr], [0, 'staged gated files: none\n', '']);
+  assert.deepEqual(readFileSync(join(root, LEDGER)), ledger);
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['docs/**/*.md'] } }));
+  const included = cli('--check');
+  assert.deepEqual([included.status, included.stdout, included.stderr], [0, 'docs/specs/plan.md: PASS\n', '']);
+});
+
+test('gate staged matches the gates.exclude of a nested binding at its own folder, and not above it', { timeout: 60_000 }, (t) => {
+  const { root, cli, stage } = nestedBinding(t);
+  writeFileSync(join(root, 'nested', '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['**/*.md'], exclude: ['specs/**'] } }));
+  stage('nested/guide.md', 'A claim.\n');
+  stage('nested/specs/plan.md', 'A claim.\n');
+  stage('specs/plan.md', 'A claim.\n');
+  const r = cli('--check');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/guide.md: none\nspecs/plan.md: none\n', '']);
+});

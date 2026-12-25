@@ -28,7 +28,7 @@ type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config']
 type CitationConfig = {
   vault?: ProjectConfig['vault'];
   references?: { globs?: readonly string[] | undefined };
-  gates?: { globs?: readonly string[] | undefined };
+  gates?: { globs?: readonly string[] | undefined; exclude?: readonly string[] | undefined };
   code?: NonNullable<ProjectConfig['code']>;
 };
 
@@ -138,7 +138,7 @@ export function main(): void {
           const repoRoot = dirname(hit.path);
           const { path: repoVault } = resolveVault({ cwd: repoRoot });
           const { config } = hit;
-          const cfg = { ...config, references: { globs: checkedGlobs(config.references.globs) }, gates: { globs: checkedGlobs(config.gates.globs) } };
+          const cfg = { ...config, references: { globs: checkedGlobs(config.references.globs) }, gates: { globs: checkedGlobs(config.gates.globs), exclude: checkedGlobs(config.gates.exclude) } };
           ctx = citationWarnings(editedPath, repoRoot, repoVault, cfg, isoDay(now), now);
         }
       }

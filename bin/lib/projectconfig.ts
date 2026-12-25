@@ -292,6 +292,9 @@ export function parseProjectConfig(raw: string, schema: ConfigSchema): ProjectCo
   if (gates.globs !== undefined && !isStringArray(gates.globs)) {
     throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: gates.globs must be an array of strings`);
   }
+  if (gates.exclude !== undefined && !isStringArray(gates.exclude)) {
+    throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: gates.exclude must be an array of strings`);
+  }
   const capture = objectSection(data.capture, 'capture');
   if (capture.enabled !== undefined && typeof capture.enabled !== 'boolean') {
     throw new Error(`invalid ${PROJECT_CONFIG_FILENAME}: capture.enabled must be a boolean`);

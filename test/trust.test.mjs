@@ -713,6 +713,12 @@ test('gate globs are displayed explicitly', t => {
   assert.match(r.stdout, /^Gate globs: \["src\/\*\*","docs\/\*\*"\]$/m);
 });
 
+test('gate exclusions are displayed explicitly', t => {
+  const f = fixture(t); writeFileSync(f.binding, '{"gates":{"globs":["docs/**"],"exclude":["docs/specs/**"]}}');
+  const r = f.cli('--show'); assert.equal(r.status, 0);
+  assert.match(r.stdout, /^Gate exclude: \["docs\/specs\/\*\*"\]$/m);
+});
+
 test('show through a linked folder prints the real binding identity', t => {
   const f = fixture(t), alias = join(f.root, 'alias');
   if (!link(t, f.repo, alias, 'dir')) return;
