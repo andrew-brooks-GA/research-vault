@@ -8,7 +8,7 @@ import { serializeFrontmatter } from './frontmatter.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { normalizeUrl, verKey } from './ids.ts';
-import { sha256Tagged } from './hash.ts';
+import { sha256Hex, sha256Tagged } from './hash.ts';
 import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
 import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -145,6 +145,14 @@ function readAllEntries(vault: string) {
   return walkEntries(vault).map((path: string) => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path, 'utf8') }));
 }
 type AvailableEntry = ReturnType<typeof readAllEntries>[number] | RenderedEntry;
+// Every reference of a planned entry names exactly one entry among those on disk and those planned before it.
+function assertReferences(planned: RenderedEntry, availableIds: readonly string[]): void {
+  for (const ref of entryReferences(planned.data)) {
+    const found = availableIds.filter((availableId: string) => availableId === ref).length;
+    if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
+    if (found > 1) throw Object.assign(new Error(`ambiguous reference: ${ref}; use actual reused IDs when replanning`), { code: 'DESTINATION_CONFLICT' });
+  }
+}
 function prepare(vault: string, inputs: PlanInput[], date: string, opts: OperationOptions, clock: Date): { results: ReceiptRow[]; rendered: RenderedEntry[] } {
   const existing = readAllEntries(vault), available: AvailableEntry[] = [...existing], results: ReceiptRow[] = [], rendered: RenderedEntry[] = [], failures: IndexedFailure[] = [];
   for (const [index, item] of inputs.entries()) {
@@ -164,12 +172,7 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
         reused = first;
       }
       const chosen = reused || planned;
-      const refs = entryReferences(planned.data);
-      for (const ref of refs) {
-        const found = available.filter((referenceTarget: AvailableEntry) => referenceTarget.id === ref).length;
-        if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
-        if (found > 1) throw Object.assign(new Error(`ambiguous reference: ${ref}; use actual reused IDs when replanning`), { code: 'DESTINATION_CONFLICT' });
-      }
+      assertReferences(planned, available.map((referenceTarget: AvailableEntry) => referenceTarget.id));
       // Issue 72 item 4: the receipt's path uses '/' on every platform, the form validReceipt accepts.
       const rel = relative(vault, chosen.path).split(sep).join('/');
       const prior = reused && results.find((receiptRow: ReceiptRow) => receiptRow.path === rel);
@@ -184,6 +187,40 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
   }
   if (failures.length) throw { failures, results };
   return { results, rendered };
+}
+const RESEARCH_KINDS: readonly string[] = ['question', 'note', 'synthesis'];
+export type PreparedResearchEntry = { index: number; id: string; path: string; bytes: Buffer; sha256: string; exists: boolean };
+type ResearchPreparation = { entries: PreparedResearchEntry[]; schemaDigest: string; errors: Fault[] };
+// Spec 58 part one, plan step 1: what a protected run's questions, notes and synthesis would be written as, with
+// the render() the operation publishes with. It takes no lock, saves no receipt and writes nothing. It prepares
+// no source: source reuse can choose another entry than the one rendered, and a research plan writes none.
+export function prepareResearchEntries(vaultPath: VaultRoot, specs: readonly unknown[], opts: OperationOptions & { now: string }): ResearchPreparation {
+  const clock = new Date();
+  const vault = fs.realpathSync(vaultPath);
+  const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
+  const existing = readAllEntries(vault);
+  const availableIds = existing.map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id);
+  const entries: PreparedResearchEntry[] = [], errors: Fault[] = [];
+  for (const [index, spec] of specs.entries()) {
+    try {
+      if (!isRecord(spec)) throw new Error('entry must be an object');
+      if (!RESEARCH_KINDS.some((kind: string) => kind === spec.type)) throw new Error('a research entry is a question, a note or a synthesis');
+      if (spec.contentFile !== undefined) throw new Error('a research entry takes no contentFile');
+      const planned = render(vault, { spec, bytes: null }, opts.now, opts, clock);
+      if (entries.some((earlier: PreparedResearchEntry) => earlier.id === planned.id)) throw new Error(`two entries of the plan have the id ${planned.id}`);
+      const bytes = Buffer.from(planned.text);
+      const holders = existing.filter((entry: ReturnType<typeof readAllEntries>[number]) => entry.id === planned.id);
+      // Raw bytes, not decoded text: two files can decode to one string and differ on disk.
+      const exists = holders.length === 1 && holders.every((holder: ReturnType<typeof readAllEntries>[number]) => holder.path === planned.path && fs.readFileSync(holder.path).equals(bytes));
+      if (holders.length && !exists) throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
+      assertReferences(planned, availableIds);
+      entries.push({ index, id: planned.id, path: relative(vault, planned.path).split(sep).join('/'), bytes, sha256: sha256Hex(bytes), exists });
+      if (!exists) availableIds.push(planned.id);
+    } catch (preparationFailure) {
+      errors.push(fault(errorCode(preparationFailure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', index, preparationFailure));
+    }
+  }
+  return { entries, schemaDigest, errors };
 }
 function validReceipt(receipt: unknown, key: string, vault: string, count: number): asserts receipt is Receipt {
   if (!isRecord(receipt) || receipt.schemaVersion !== 1 || receipt.operationId !== key || receipt.vault !== vault || !/^\d{4}-\d{2}-\d{2}$/.test(String(receipt.created)) ||
