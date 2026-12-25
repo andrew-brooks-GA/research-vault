@@ -14,6 +14,7 @@ import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
+import { verKey } from './ids.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
@@ -28,11 +29,20 @@ type QuoteOptions = {
   pluginRoot?: string | undefined;
   runKey?: unknown;
   preparedPage?: LivePage;
+  // The protected run's candidate stage asks for the identity of the source each quote was searched in (spec 58
+  // part one, plan step 4). Without it the result is what `verify --quotes` prints.
+  withSource?: boolean;
 };
 type Match = { lines: number[]; end: number; context: string };
 type LivePage = { matches: Map<string, Match> } | { error: string };
 type Verification = Exclude<ShapedFields['verifications'], '' | undefined>[number];
-type QuoteResult = { n?: unknown } & (
+export type SourceIdentity = { sourceUrl: string | null; subjectVersion: string | null; bodySha256: string };
+// What a protected run binds a source by: its address, its subject version and the SHA-256 of its body.
+export function sourceIdentity(entry: { data: { source_url?: string | undefined; subject?: object | '' | undefined }; body: string }): SourceIdentity {
+  const { source_url: sourceUrl, subject } = entry.data;
+  return { sourceUrl: sourceUrl ?? null, subjectVersion: verKey(subject && 'version' in subject ? subject.version : undefined), bodySha256: sha256Hex(entry.body) };
+}
+type QuoteResult = { n?: unknown; source?: SourceIdentity } & (
   | { found: false; refused?: true; reason: string }
   | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; rowAdded: boolean; context: string }
 );
@@ -127,6 +137,11 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   const matchBody = stored ? matchText(entry.body.split('\n')) : undefined;
   const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
+  const source = opts.withSource ? { source: sourceIdentity(entry) } : {};
+  // With the identity asked for, a source with no stored text is an answer and not a throw: each quote is not found.
+  if (!stored && !fetch && opts.withSource && Array.isArray(quotes)) {
+    return Array.from(quotes, (item: unknown): QuoteResult => ({ ...(item && typeof item === 'object' && 'n' in item ? { n: item.n } : {}), found: false, reason: 'this source holds no stored text', ...source }));
+  }
   if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
   const items: readonly unknown[] = quotes;
@@ -167,7 +182,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   const out: QuoteResult[] = [];
   for (const item of items) {
     const quote = quoteText(item);
-    const base = item && typeof item === 'object' && 'n' in item ? { n: item.n } : {};
+    const base = { ...(item && typeof item === 'object' && 'n' in item ? { n: item.n } : {}), ...source };
     const short = quoteRefusal(quote);
     if (short) { out.push({ ...base, found: false, refused: true, reason: short }); continue; }
     let hit = matchBody?.(quote);

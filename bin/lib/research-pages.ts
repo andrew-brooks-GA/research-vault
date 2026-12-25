@@ -1,7 +1,7 @@
 import { FLOATING } from './fill.ts';
 import { entryIdOrNull } from './ids.ts';
 import { readRunJson, readSlot } from './research-run.ts';
-import type { checkResult } from './research-run.ts';
+import type { checkResult, RunJsonReader } from './research-run.ts';
 import { isRecord } from './unknowns.ts';
 
 type HandIn = NonNullable<ReturnType<typeof checkResult>['result']>;
@@ -89,8 +89,8 @@ const failureCode = (input: unknown): input is FailureCode => typeof input === '
 export const pageFile = (i: number) => `page-${i}.json`; // page-<i>.json
 export const quotesFile = (i: number) => `quotes-${i}.json`; // quotes-<i>.json
 
-export function readPageRow(run: string, i: number): FinalRow | undefined {
-  const row = readRunJson(run, pageFile(i));
+export function readPageRow(run: string, i: number, read: RunJsonReader = readRunJson): FinalRow | undefined {
+  const row = read(run, pageFile(i));
   if (row === undefined) return;
   if (isRecord(row) && row.i === i && count(row.quotesChecked) && count(row.quotesFound)) {
     const base = { i, quotesChecked: row.quotesChecked, quotesFound: row.quotesFound };
@@ -102,25 +102,25 @@ export function readPageRow(run: string, i: number): FinalRow | undefined {
   throw new Error('invalid research page row');
 }
 
-export function readResearchSlots(run: string, record: { slots: readonly unknown[] }) {
-  return record.slots.map((_, i) => readSlot(run, i + 1));
+export function readResearchSlots(run: string, record: { slots: readonly unknown[] }, read?: RunJsonReader) {
+  return record.slots.map((_, i) => readSlot(run, i + 1, read));
 }
 
 export function pagesFor(slots: ReturnType<typeof readResearchSlots>) {
   return researchPages(slots.flatMap(slot => slot?.result ? [slot.result] : []));
 }
 
-export function rowsFor(run: string, pages: ResearchPage[]) {
-  return pages.map(({ i }) => readPageRow(run, i));
+export function rowsFor(run: string, pages: ResearchPage[], read?: RunJsonReader) {
+  return pages.map(({ i }) => readPageRow(run, i, read));
 }
 
 export function finished(rows: (FinalRow | undefined)[]): rows is FinalRow[] {
   return rows.every(row => row !== undefined);
 }
 
-export function readFinishedResearch(run: string, slots: ReturnType<typeof readResearchSlots>) {
+export function readFinishedResearch(run: string, slots: ReturnType<typeof readResearchSlots>, read?: RunJsonReader) {
   if (slots.some(slot => !slot)) return;
   const pages = pagesFor(slots);
-  const rows = rowsFor(run, pages);
+  const rows = rowsFor(run, pages, read);
   return { pages, rows, finishedRows: finished(rows) ? rows : undefined };
 }

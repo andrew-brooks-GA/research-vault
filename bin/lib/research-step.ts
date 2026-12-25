@@ -11,6 +11,7 @@ import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
+import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -19,7 +20,8 @@ import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source
 import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
 import { checkRunTicket, createRunFile, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
-import type { TicketOptions } from './research-run.ts';
+import type { RunJsonReader, TicketOptions } from './research-run.ts';
+import { assertInsideWorkspaceFolder } from './containment.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
@@ -71,8 +73,9 @@ function saveProgress(run: string, i: number, progress: Progress): void {
   replaceRunJson(run, progressFile(i), progress);
 }
 
-function publishPage(run: string, row: FinalRow, quotes?: Evidence[]): void {
+function publishPage(run: string, row: FinalRow, quotes?: Evidence[], between?: () => void): void {
   if (quotes) replaceRunJson(run, quotesFile(row.i), quotes);
+  between?.();
   createRunFile(run, pageFile(row.i), row);
 }
 
@@ -122,8 +125,12 @@ const MIN_GIVE_UP_SLOT = 1;
 const BY_ID = 'research-orchestrate';
 const CLAIM_LOST = new Error('research step claim lost');
 const DEFER_FETCH = new Error('deferred fetch');
+// A version-2 run met an entry that is not a plain source where a page's source should be (plan step 4).
+const NOT_RUN_SOURCE = new Error('not a source of the run');
+const REVIEW_FIRST_VERSION = 2;
+const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
 type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
-  | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-review-row' | PlanPoint;
+  | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-page-quotes-file' | 'after-review-row' | PlanPoint;
 export type StepOptions = TicketOptions & {
   expectedRunKey?: string;
   transport?: Pick<Parameters<typeof fetchSource>[1], 'request' | 'lookup'>;
@@ -236,9 +243,21 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
   }
 
   const entryPath = (sourceId: string) => join(vault, TYPE_FOLDER.source, `${sourceId}.md`);
-  const entry = (sourceId: string) => readEntry(entryPath(sourceId), { vaultPath: vault });
+  const reviewFirst = record.schemaVersion === REVIEW_FIRST_VERSION;
+  // A version-2 run reads a source, at each use, as a regular file of the real sources folder whose type is
+  // `source` and that is no excerpt (plan review nine, finding 162). Version 1 reads it as before.
+  const entry = (sourceId: string) => {
+    if (!reviewFirst) return readEntry(entryPath(sourceId), { vaultPath: vault });
+    let source;
+    try {
+      assertInsideWorkspaceFolder(vault, join(vault, TYPE_FOLDER.source), entryPath(sourceId), { regular: true });
+      source = readEntry(entryPath(sourceId), { vaultPath: vault });
+    } catch { throw NOT_RUN_SOURCE; }
+    if (source.data.type !== 'source' || source.data.excerpt_of) throw NOT_RUN_SOURCE;
+    return source;
+  };
   const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
-  return { ...checked, options, created, now, assertClaim, locked, withFetch, entryPath, entry, repairManifest };
+  return { ...checked, options, created, now, assertClaim, locked, withFetch, entryPath, entry, repairManifest, reviewFirst };
 }
 
 type Context = ReturnType<typeof stepContext>;
@@ -255,6 +274,7 @@ function capturedAt(ctx: Context, id: string, page: ResearchPage): boolean {
 function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
   const { run, vault } = ctx;
   const progress = readProgress(run, page.i);
+  // A saved source is read, and for a version-2 run checked, where the fill and the quote check next use it.
   if (progress.source) return progress.source;
   const intent = progress.captureIntent;
   let source: Source;
@@ -354,6 +374,8 @@ async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string,
     checked = await checkQuotes(vault, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
+    // The quote check's own refusal of an excerpt is the same fault for a version-2 run.
+    if (ctx.reviewFirst && error.message.includes(' is an excerpt; check quotes against ')) throw NOT_RUN_SOURCE;
     if (error.message.startsWith('not a source entry of this vault: ')) {
       if (progress.fill) {
         ctx.assertClaim();
@@ -381,6 +403,7 @@ async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string,
 async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source, url: string, sameAs?: number): Promise<void> {
   const { run } = ctx;
   const { i } = page;
+  const between = () => ctx.options.event?.('after-page-quotes-file');
   await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (fetch, _outcome, preparedPage) => {
     if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
     return quoteEvidence(ctx, page, source.sourceId, url, fetch, preparedPage);
@@ -389,13 +412,13 @@ async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source,
     const counts = quoteCounts(evidence);
     if (sameAs !== undefined) {
       if (counts.quotesFound + counts.quotesFound > counts.quotesChecked) {
-        publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts }, evidence);
+        publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts }, evidence, between);
       } else saveProgress(run, i, { ...readProgress(run, i), compared: true });
       return;
     }
     const fill = readProgress(run, i).fill;
     if (!fill) throw new Error('missing research fill result');
-    publishPage(run, { i, ...source, fill, ...counts }, evidence);
+    publishPage(run, { i, ...source, fill, ...counts }, evidence, between);
   }, reply => prepareLiveQuotes(reply.body, new URL(reply.url).pathname, page.claims));
 }
 
@@ -413,18 +436,45 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
   if (earlier?.status === 'captured' || earlier?.status === 'reused') {
     const original = pages[earlier.i];
     if (!original) throw new Error('missing earlier research page');
-    await checkPageQuotes(ctx, page, earlier, original.url, earlier.i);
+    // An earlier page's source that is no longer a plain source is not compared with: the page is captured on its own.
+    try { await checkPageQuotes(ctx, page, earlier, original.url, earlier.i); }
+    catch (error) { if (error !== NOT_RUN_SOURCE) throw error; }
   }
-  const source = await ctx.locked(() => {
-    if (readPageRow(run, i)) return;
-    const result = capturePage(ctx, page, url);
-    if (typeof result !== 'string') return result;
-    publishPage(run, failure(i, result));
-    return undefined;
-  });
-  if (!source) return;
-  await fillPage(ctx, page, source);
-  await checkPageQuotes(ctx, page, source, page.url);
+  try {
+    const source = await ctx.locked(() => {
+      if (readPageRow(run, i)) return;
+      const result = capturePage(ctx, page, url);
+      if (typeof result !== 'string') return result;
+      publishPage(run, failure(i, result));
+      return undefined;
+    });
+    if (!source) return;
+    await fillPage(ctx, page, source);
+    await checkPageQuotes(ctx, page, source, page.url);
+  } catch (error) {
+    if (error !== NOT_RUN_SOURCE) throw error;
+    // The page's own source is not a plain source: the page fails.
+    await ctx.locked(() => { if (!readPageRow(run, i)) publishPage(run, failure(i, 'error')); });
+  }
+}
+
+// How a step reads a run's files and takes its plan and review state. A version-1 run uses today's readers. A
+// version-2 run (spec 58 part one, plan step 4) takes its plan state from the candidate module, has no review until
+// the verdict's step, and, once the newest slot has an inputs file, reads its slots and page rows through a reader
+// bound to that file's hashes.
+function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>) {
+  const { run, vault, runKey, record } = checked;
+  if (record.schemaVersion !== REVIEW_FIRST_VERSION) {
+    const read: RunJsonReader = readRunJson;
+    return { read, planOf: (done: boolean) => planState(run, done),
+      reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined };
+  }
+  const candidateRun = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };
+  const changed = () => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
+    items: [{ kind: 'plan', index: 0, code: 'input-changed' }], lint: [] }, NO_REVIEW);
+  const hashes = boundStepHashes(candidateRun);
+  const read: RunJsonReader = hashes ? boundReader(run, hashes).read : readRunJson;
+  return { read, planOf: (done: boolean) => candidatePlanState(candidateRun, done), reviewOf: () => NO_REVIEW, changed };
 }
 
 export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<ReturnType<typeof stepAnswer> | { refusal: string }> {
@@ -436,20 +486,24 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   if (checked.reason !== undefined) return { refusal: checked.reason };
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
-  const readSlots = () => readResearchSlots(run, record);
+  const givenUp = giveUp;
+  const flow = stepFlow(checked);
+  const { read, planOf, reviewOf } = flow;
+  const work = async (): Promise<ReturnType<typeof stepAnswer>> => {
+  const readSlots = () => readResearchSlots(run, record, read);
   const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>) =>
-    stepAnswer(status, rows, plan, reviewState(run, plan.status === 'complete'));
+    stepAnswer(status, rows, plan, reviewOf(plan));
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();
-    const rows = rowsFor(run, pagesFor(slots));
-    return answer(status, rows, planState(run, !slots.some(slot => !slot) && finished(rows)));
+    const rows = rowsFor(run, pagesFor(slots), read);
+    return answer(status, rows, planOf(!slots.some(slot => !slot) && finished(rows)));
   };
 
   // What there is to do, read from the run's files. A finished run is answered from them with no lease read.
   const decide = () => {
     const slots = readSlots();
-    const research = readFinishedResearch(run, slots);
-    const plan = planState(run, research?.finishedRows !== undefined);
+    const research = readFinishedResearch(run, slots, read);
+    const plan = planOf(research?.finishedRows !== undefined);
     const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', research.finishedRows, plan) : undefined;
     return { slots, research, plan, finishedAnswer: current && current.review.status !== 'pending' ? current : undefined };
   };
@@ -464,7 +518,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   options.event?.('after-claim-choice');
   const { slots: initialSlots, research: initial, plan, finishedAnswer } = decide();
   if (finishedAnswer) return finishedAnswer;
-  if (!initial && !giveUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planState(run, false));
+  if (!initial && !givenUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planOf(false));
   if (initial && monotonicNow() >= deadline) return answer('more', initial.rows, plan);
 
   const withWriterLock = writerSection(checked, options, monotonicNow);
@@ -483,30 +537,32 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     const assertClaim = () => { if (!holdsClaim()) throw CLAIM_LOST; };
     const ctx = stepContext(checked, options, withWriterLock, assertClaim);
     try {
-      if (giveUp.length) await ctx.locked(() => {
-        for (const slot of giveUp) {
+      if (givenUp.length) await ctx.locked(() => {
+        for (const slot of givenUp) {
           assertClaim();
           if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
         }
       });
       const slots = readSlots();
-      if (slots.some(slot => !slot)) return answer('waiting', [], planState(run, false));
+      if (slots.some(slot => !slot)) return answer('waiting', [], planOf(false));
       const pages = pagesFor(slots);
-      const rows = rowsFor(run, pages);
+      const rows = rowsFor(run, pages, read);
       for (const page of pages) {
         if (rows[page.i]) continue;
-        if (monotonicNow() >= deadline) return answer('more', rows, planState(run, false));
+        if (monotonicNow() >= deadline) return answer('more', rows, planOf(false));
         await processPage(ctx, page, pages, rows);
         rows[page.i] = readPageRow(run, page.i);
       }
-      let plan = planState(run, true);
+      let plan = planOf(true);
       if (plan.status === 'pending') {
         if (!finished(rows) || monotonicNow() >= deadline) return answer('more', rows, plan);
-        const status = await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
-        plan = planState(run, true);
+        // A version-2 run makes a candidate and writes no entry; version 1 writes its entries here.
+        const status = ctx.reviewFirst ? await runCandidateStage(ctx, plan.proposal)
+          : await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
+        plan = planOf(true);
         if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
       }
-      if (reviewState(run, plan.status === 'complete').status === 'pending') {
+      if (reviewOf(plan).status === 'pending') {
         if (monotonicNow() >= deadline) return answer('more', rows, plan);
         await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
       }
@@ -528,6 +584,15 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     if (error === LOCK_BUSY || error === CLAIM_LOST) {
       return currentAnswer(error === LOCK_BUSY ? 'lock-busy' : 'more');
     }
+    throw error;
+  }
+  };
+  try {
+    return await work();
+  } catch (error) {
+    // A bound run file of a version-2 run changed: the plan is answered as needing repair, and no page row is given,
+    // since a page row can be among the files that changed.
+    if (flow.changed && isBoundChange(error)) return flow.changed();
     throw error;
   }
 }
@@ -573,13 +638,22 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
     record = readRun(vault, runKey);
   } catch { return { refusal: 'no-run' }; }
 
-  const slots = readResearchSlots(run, record);
-  const rows = slots.every(Boolean) ? rowsFor(run, pagesFor(slots)) : [];
+  const flow = stepFlow({ run, vault, runKey, record });
+  const { read, planOf, reviewOf } = flow;
+  let slots, rows: (FinalRow | undefined)[];
+  try {
+    slots = readResearchSlots(run, record, read);
+    rows = slots.every(Boolean) ? rowsFor(run, pagesFor(slots), read) : [];
+  } catch (error) {
+    if (flow.changed && isBoundChange(error)) return { runKey, ...flow.changed(), status: 'unfinished' };
+    throw error;
+  }
   const sourcesFinished = slots.every(Boolean) && finished(rows);
-  const plan = planState(run, sourcesFinished);
-  const review = reviewState(run, plan.status === 'complete');
+  const plan = planOf(sourcesFinished);
+  const review = reviewOf(plan);
   const status = sourcesFinished && plan.status !== 'pending' && review.status !== 'pending' ? 'complete' : 'unfinished';
-  const saved = completePlan(run, plan);
+  // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
+  const saved = flow.changed ? undefined : completePlan(run, plan);
   const entries = saved?.entries ?? [];
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = record.schemaVersion === 1 ? { verdictScope: 'run' } : {};

@@ -454,10 +454,13 @@ export function slotFileName(slot: number): string {
   return `slot-${slot}.json`;
 }
 
-export function readSlot(run: string, slot: number) {
-  const { path, entry } = runFile(run, slotFileName(slot));
-  if (!entry) return;
-  const data = parseJson(readFileSync(path, 'utf8'));
+// How a run's JSON file is read by name. The candidate stage (spec 58 part one, plan step 4) hands in a reader that
+// reads each file once and answers from those bytes; without one a file is read where it is asked for.
+export type RunJsonReader = (run: string, name: string) => unknown;
+
+export function readSlot(run: string, slot: number, read: RunJsonReader = readRunJson) {
+  const data = read(run, slotFileName(slot));
+  if (data === undefined) return;
   if (isRecord(data)) {
     if (data.kind === 'given-up' && hasKeys(data, 'kind')) return { kind: 'given-up' };
     if (data.kind === 'hand-in' && hasKeys(data, 'kind', 'resultSha256', 'result') && isHash(data.resultSha256)) {

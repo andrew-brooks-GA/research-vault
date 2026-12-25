@@ -4,8 +4,8 @@ import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
 import { codePointLength, containsTicket, createRunFile, FRONTMATTER_START, hasProhibitedProse, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
-  readRunJson, resultTooLarge, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
-import type { checkHandInTicket } from './research-run.ts';
+  readRunJson, resultTooLarge, runFile, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
+import type { checkHandInTicket, RunJsonReader } from './research-run.ts';
 import { quotesFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
 import { loadSchema } from './schema.ts';
 import { isIntegerInRange } from './unknowns.ts';
@@ -130,13 +130,13 @@ function claimVerdict(value: unknown, expected: number, found: boolean, runKey: 
   return { n: claimNumber, verdict, ...wording, reason };
 }
 
-function readClaims(input: unknown, run: string, runKey: string, { pages, finishedRows }: Finished) {
+function readClaims(input: unknown, run: string, runKey: string, { pages, finishedRows }: Finished, read: RunJsonReader) {
   if (!Array.isArray(input)) return bad('wrong-type');
   const values: readonly unknown[] = input;
   const claims = [];
   for (const page of pages) {
     if (!page.claims.length) continue;
-    const saved = finishedRows?.[page.i]?.status === 'failed' ? undefined : readRunJson(run, quotesFile(page.i));
+    const saved = finishedRows?.[page.i]?.status === 'failed' ? undefined : read(run, quotesFile(page.i));
     if (saved !== undefined && (!Array.isArray(saved) || saved.length !== page.claims.length)) {
       throw new Error('invalid research quotes for proposal');
     }
@@ -261,10 +261,10 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
   return { note, question, synthesis };
 }
 
-function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages) {
+function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages, readFile: RunJsonReader = readRunJson) {
   const { run, runKey, vault } = checked;
   const item = fields(input, 'claims', 'added', 'notes', 'questions', 'synthesis');
-  const claims = readClaims(required(item, 'claims'), run, runKey, finished);
+  const claims = readClaims(required(item, 'claims'), run, runKey, finished, readFile);
   const added = Array.from(array(required(item, 'added'), counts.added), value => addedClaim(value, pages, runKey));
   const valid = new Set(claims.filter(claim => claim.verdict !== 'dropped').map(claim => `c${claim.n}`));
   for (const i of added.keys()) valid.add(`a${i}`);
@@ -280,6 +280,8 @@ export type ProposalSources = Finished & { finishedRows: Pages };
 type ProposalRun = Pick<Checked, 'run' | 'runKey' | 'vault'>;
 
 export const proposalFile = (slot: number) => `proposal-${slot}.json`; // proposal-<k>.json (first: proposal-1.json)
+// A version-2 run's candidate (spec 58 part one, plan step 4). A slot that holds one takes no further proposal.
+export const candidateFile = (slot: number) => `candidate-${slot}.json`; // candidate-<k>.json (first: candidate-1.json)
 export const planResultFile = (slot: number) => `plan-result-${slot}.json`; // plan-result-<k>.json (first: plan-result-1.json)
 
 function checkEnvelope(saved: unknown) {
@@ -291,10 +293,10 @@ function checkEnvelope(saved: unknown) {
   return { resultSha256: saved.resultSha256, result: saved.result };
 }
 
-export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources): Proposal {
-  const { result } = checkEnvelope(readRunJson(checked.run, proposalFile(slot)));
+export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources, read: RunJsonReader = readRunJson): Proposal {
+  const { result } = checkEnvelope(read(checked.run, proposalFile(slot)));
   if (resultTooLarge(result, PROPOSAL_LIMITS.bytes, true)) throw new Error('stored proposal too large');
-  return rebuildProposal(result, checked, finished, finished.finishedRows);
+  return rebuildProposal(result, checked, finished, finished.finishedRows, read);
 }
 
 function newestProposal(run: string) {
@@ -324,7 +326,8 @@ function storeProposal(run: string, result: Proposal): string {
     if (newest) {
       const status = planStatus(run, slot);
       if (status === undefined) return newest.resultSha256 === resultSha256 ? 'accepted' : 'already-used';
-      if (status !== 'refused') return 'slot-closed';
+      // A candidate closes its slot whatever the plan result beside it says (plan review nine, finding 156).
+      if (status !== 'refused' || runFile(run, candidateFile(slot)).entry) return 'slot-closed';
       if (slot === PROPOSAL_LIMITS.slots) return 'no-proposal-left';
     }
     if (createRunFile(run, proposalFile(slot + 1), saved)) return 'accepted';

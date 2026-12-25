@@ -1,0 +1,515 @@
+// The Codex host payload includes bin/lib/research-candidate.ts.
+// Spec 58 part one, plan step 4: the plan stage of a version-2 run. It writes four run files, each created once:
+// inputs-<k>.json (what the plan is built from), plan-<k>.json (the specs), candidate-<k>.json (the entries as they
+// would be written, and what they are bound to) and plan-result-<k>.json. It writes no question, note or synthesis.
+// Every run file is read once through a bound reader and answered from those bytes. While no candidate exists a
+// fault is stored as the plan result; once one exists a fault is only answered, so that a run whose files are put
+// right can still get its one legal result, `complete` with the candidate's hash.
+import { lstatSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { prepareResearchEntries } from './capture-operation.ts';
+import type { ResearchFault } from './capture-operation.ts';
+import { assertInsideWorkspaceFolder } from './containment.ts';
+import { parseFrontmatter } from './frontmatter.ts';
+import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
+import { sha256Hex } from './hash.ts';
+import { entryIdOrNull, makeId } from './ids.ts';
+import { sourceIdentity } from './quotes.ts';
+import type { SourceIdentity } from './quotes.ts';
+import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
+import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
+import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
+import { addedSource, buildResearchPlan, planBody, planQuotes } from './research-plan.ts';
+import { planResultFile, proposalFile, readPlanProposal } from './research-proposal.ts';
+import type { Proposal, ProposalSources } from './research-proposal.ts';
+import { createRunFile, hasProhibitedFrontmatter, isPlainObject, runFile, slotFileName } from './research-run.ts';
+import type { RunJsonReader } from './research-run.ts';
+import { candidateFile, candidatePlanFile, inputsFile, readRunState } from './research-state.ts';
+import type { RunState } from './research-state.ts';
+import { isIntegerInRange, parseJson } from './unknowns.ts';
+
+export const ADDED_LINES_MAX = 50; // first 50 matching line numbers of an added quote
+const FIRST_SLOT = 1;
+const HASH = /^[a-f0-9]{64}$/;
+const SCHEMA_DIGEST = /^sha256:[a-f0-9]{64}$/;
+
+type Hashes = Record<string, string>;
+type BoundSource = SourceIdentity & { id: string };
+type SavedSource = BoundSource & { domain: string[]; topics: string[] };
+type SavedAdded = { page: number; sourceId: string; quote: string; found: boolean; foundIn: 'body' | 'page' | null;
+  lines: number[]; occurrences: number; context: string | null; source: SourceIdentity | null };
+type Inputs = { files: Hashes; added: SavedAdded[]; sources: SavedSource[] };
+type CandidateEntry = { kind: EntryKind; index: number; id: string; path: string; text: string; sha256: string; exists: boolean };
+export type Candidate = {
+  entries: CandidateEntry[]; contributing: string[]; schemaDigest: string; plan: string; inputs: string;
+  binding: { sources: BoundSource[]; files: Hashes };
+};
+export type CandidateFault = 'state-io' | 'input-changed';
+type StoredResult = { status: 'refused' | 'needs-repair'; items: Item[] };
+export type CandidateRun = {
+  run: string; vault: PlanContext['vault']; runKey: string; now: string;
+  record: { question: string; slots: readonly unknown[] };
+};
+type StageContext = PlanContext & CandidateRun;
+
+const repair = (code: string): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
+const refused = (items: Item[]): StoredResult => ({ status: 'refused', items });
+const answer = (status: PlanAnswer['status'], proposal: number, items: Item[] = []): PlanAnswer =>
+  ({ status, proposal, created: 0, reused: 0, items, lint: [] });
+const faultAnswer = (proposal: number, code: CandidateFault): PlanAnswer => answer('needs-repair', proposal, repair(code).items);
+
+// A bound run file whose bytes are not the recorded ones. The step turns it into the answer `input-changed`.
+const CHANGED = Symbol('bound run file changed');
+export const isBoundChange = (error: unknown): boolean => error instanceof Error && error.cause === CHANGED;
+const boundChange = (name: string): never => { throw new Error(`bound run file changed: ${name}`, { cause: CHANGED }); };
+
+// Reads each run file once, keeps the SHA-256 of the bytes, and answers every later request for the name from
+// them. With a table of recorded hashes, a named file whose bytes have another hash is refused before it is parsed.
+export function boundReader(run: string, recorded?: Readonly<Hashes>): { read: RunJsonReader; hashes: () => Hashes } {
+  const seen = new Map<string, { sha256: string; value: unknown } | undefined>();
+  const read: RunJsonReader = (folder, name) => {
+    if (folder !== run) throw new Error('a bound reader reads one run folder');
+    if (!seen.has(name)) {
+      const expected = recorded && Object.hasOwn(recorded, name) ? recorded[name] : undefined;
+      let bytes: Buffer | undefined;
+      try {
+        const { path, entry } = runFile(run, name);
+        bytes = entry ? readFileSync(path) : undefined;
+      } catch (error) {
+        if (expected === undefined) throw error;
+        return boundChange(name);
+      }
+      const sha256 = bytes === undefined ? undefined : sha256Hex(bytes);
+      if (expected !== undefined && sha256 !== expected) return boundChange(name);
+      seen.set(name, bytes === undefined || sha256 === undefined ? undefined : { sha256, value: parseJson(bytes.toString('utf8')) });
+    }
+    return seen.get(name)?.value;
+  };
+  return { read, hashes: () => Object.fromEntries([...seen].flatMap(([name, file]) => file ? [[name, file.sha256]] : [])) };
+}
+
+function finishedResearch(ctx: CandidateRun, read: RunJsonReader): ProposalSources | undefined {
+  const research = readFinishedResearch(ctx.run, readResearchSlots(ctx.run, ctx.record, read), read);
+  return research?.finishedRows ? { ...research, finishedRows: research.finishedRows } : undefined;
+}
+
+// The run files an inputs file must name, derived from the run and not from the file: the proposal, every slot,
+// every page, and the quotes of every page that did not fail (a page with no claims included).
+function boundNames(ctx: CandidateRun, slot: number, finished: ProposalSources): string[] {
+  return [proposalFile(slot), ...ctx.record.slots.map((_, i) => slotFileName(i + 1)),
+    ...finished.finishedRows.flatMap(row => row.status === 'failed' ? [pageFile(row.i)] : [pageFile(row.i), quotesFile(row.i)])].sort();
+}
+
+// The sources of the page rows that did not fail, `same-document` rows included, each once, in row order.
+function sourceIds(finished: ProposalSources): string[] {
+  return [...new Set(finished.finishedRows.flatMap(row => row.status === 'failed' ? [] : [row.sourceId]))];
+}
+
+// Each saved quote of a page carries the number and the text of the reader's claim at its place.
+function quotesAgree(ctx: CandidateRun, finished: ProposalSources, read: RunJsonReader): boolean {
+  return finished.finishedRows.every(row => {
+    if (row.status === 'failed') return true;
+    const saved = read(ctx.run, quotesFile(row.i));
+    const claims = finished.pages[row.i]?.claims;
+    if (!Array.isArray(saved) || !claims || saved.length !== claims.length) return false;
+    const quotes: readonly unknown[] = saved;
+    return claims.every((claim, at) => {
+      const quote = quotes[at];
+      return isPlainObject(quote) && quote.n === claim.n && quote.quote === claim.quote;
+    });
+  });
+}
+
+// A source of a run: a regular file in the real sources folder whose type is `source` and that is no excerpt.
+function plainSource(vault: string, id: string) {
+  const folder = join(vault, TYPE_FOLDER.source);
+  const path = join(folder, id + '.md');
+  try {
+    assertInsideWorkspaceFolder(vault, folder, path, { regular: true });
+    const entry = readEntry(path, { vaultPath: vault });
+    return entry.data.type === 'source' && !entry.data.excerpt_of ? entry : undefined;
+  } catch { return undefined; }
+}
+
+const sameIdentity = (left: SourceIdentity, right: SourceIdentity): boolean =>
+  left.sourceUrl === right.sourceUrl && left.subjectVersion === right.subjectVersion && left.bodySha256 === right.bodySha256;
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+const text = (value: unknown): value is string | null => value === null || typeof value === 'string';
+const exactKeys = (value: Record<string, unknown>, ...keys: string[]): boolean =>
+  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+
+function hashesOf(value: unknown): Hashes | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const out: Hashes = {};
+  for (const [name, hash] of Object.entries(value)) {
+    if (typeof hash !== 'string' || !HASH.test(hash)) return undefined;
+    out[name] = hash;
+  }
+  return out;
+}
+
+function identityOf(value: unknown): SourceIdentity | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const { sourceUrl, subjectVersion, bodySha256 } = value;
+  return text(sourceUrl) && text(subjectVersion) && typeof bodySha256 === 'string' && HASH.test(bodySha256)
+    ? { sourceUrl, subjectVersion, bodySha256 } : undefined;
+}
+
+function boundSourceOf(value: unknown): BoundSource | undefined {
+  const identity = identityOf(value);
+  return identity && isPlainObject(value) && typeof value.id === 'string' && entryIdOrNull(value.id) !== null ? { id: value.id, ...identity } : undefined;
+}
+
+function inputsOf(value: unknown): Inputs | undefined {
+  if (!isPlainObject(value) || !exactKeys(value, 'files', 'added', 'sources') || !Array.isArray(value.added) || !Array.isArray(value.sources)) return undefined;
+  const files = hashesOf(value.files);
+  if (!files) return undefined;
+  const added: SavedAdded[] = [], sources: SavedSource[] = [];
+  for (const row of Array.from<unknown>(value.added)) {
+    if (!isPlainObject(row) || !exactKeys(row, 'page', 'sourceId', 'quote', 'found', 'foundIn', 'lines', 'occurrences', 'context', 'source')) return undefined;
+    const { page, sourceId, quote, found, foundIn, lines, occurrences, context } = row;
+    const source = row.source === null ? null : identityOf(row.source);
+    if (!isIntegerInRange(page, 0, Number.MAX_SAFE_INTEGER) || typeof sourceId !== 'string' || typeof quote !== 'string' || typeof found !== 'boolean'
+        || (foundIn !== null && foundIn !== 'body' && foundIn !== 'page') || !Array.isArray(lines) || lines.length > ADDED_LINES_MAX
+        || !isIntegerInRange(occurrences, 0, Number.MAX_SAFE_INTEGER) || !text(context) || source === undefined) return undefined;
+    const numbers: unknown[] = lines;
+    if (!numbers.every((line): line is number => isIntegerInRange(line, 1, Number.MAX_SAFE_INTEGER))) return undefined;
+    added.push({ page, sourceId, quote, found, foundIn, lines: numbers, occurrences, context, source });
+  }
+  for (const row of Array.from<unknown>(value.sources)) {
+    const bound = boundSourceOf(row);
+    if (!bound || !isPlainObject(row) || !exactKeys(row, 'id', 'sourceUrl', 'subjectVersion', 'bodySha256', 'domain', 'topics')
+        || !strings(row.domain) || !strings(row.topics)) return undefined;
+    sources.push({ ...bound, domain: row.domain, topics: row.topics });
+  }
+  return { files, added, sources };
+}
+
+function candidateOf(value: unknown): Candidate | undefined {
+  if (!isPlainObject(value) || !exactKeys(value, 'entries', 'contributing', 'schemaDigest', 'plan', 'inputs', 'binding')) return undefined;
+  const { contributing, schemaDigest, plan, inputs, binding } = value;
+  if (!Array.isArray(value.entries) || !strings(contributing) || typeof schemaDigest !== 'string' || !SCHEMA_DIGEST.test(schemaDigest)
+      || typeof plan !== 'string' || !HASH.test(plan) || typeof inputs !== 'string' || !HASH.test(inputs)
+      || !isPlainObject(binding) || !exactKeys(binding, 'sources', 'files') || !Array.isArray(binding.sources)) return undefined;
+  const files = hashesOf(binding.files);
+  if (!files) return undefined;
+  const entries: CandidateEntry[] = [], sources: BoundSource[] = [];
+  for (const row of Array.from<unknown>(value.entries)) {
+    if (!isPlainObject(row) || !exactKeys(row, 'kind', 'index', 'id', 'path', 'text', 'sha256', 'exists')) return undefined;
+    const { kind, index, id, path, sha256, exists } = row;
+    if ((kind !== 'question' && kind !== 'note' && kind !== 'synthesis') || !isIntegerInRange(index, 1, Number.MAX_SAFE_INTEGER)
+        || typeof id !== 'string' || typeof path !== 'string' || typeof row.text !== 'string' || typeof sha256 !== 'string'
+        || typeof exists !== 'boolean') return undefined;
+    entries.push({ kind, index, id, path, text: row.text, sha256, exists });
+  }
+  for (const row of Array.from<unknown>(binding.sources)) {
+    const bound = boundSourceOf(row);
+    if (!bound || !isPlainObject(row) || !exactKeys(row, 'id', 'sourceUrl', 'subjectVersion', 'bodySha256')) return undefined;
+    sources.push(bound);
+  }
+  return { entries, contributing, schemaDigest, plan, inputs, binding: { sources, files } };
+}
+
+const sameList = (left: readonly unknown[], right: readonly unknown[]): boolean =>
+  left.length === right.length && left.every((item, at) => item === right[at]);
+const sameHashes = (left: Hashes, right: Hashes): boolean =>
+  sameList(Object.keys(left).sort(), Object.keys(right).sort()) && Object.keys(left).every(name => left[name] === right[name]);
+const bound = ({ id, sourceUrl, subjectVersion, bodySha256 }: BoundSource): BoundSource => ({ id, sourceUrl, subjectVersion, bodySha256 });
+
+type BuiltSpec = ReturnType<typeof buildResearchPlan>['items'][number]['spec'];
+
+// Whether a candidate agrees with itself, with the stored plan and with the saved inputs. Its recorded hashes of
+// those two files are compared by the caller first, on the bytes.
+function candidateAgrees(candidate: Candidate, specs: readonly BuiltSpec[], inputs: Inputs, now: string): boolean {
+  if (!sameHashes(candidate.binding.files, inputs.files)) return false;
+  if (candidate.binding.sources.length !== inputs.sources.length
+      || !candidate.binding.sources.every((source, at) => {
+        const saved = inputs.sources[at];
+        return saved !== undefined && source.id === saved.id && sameIdentity(source, saved);
+      })) return false;
+  if (candidate.entries.length !== specs.length) return false;
+  const counts = { question: 0, note: 0, synthesis: 0 };
+  for (const [at, spec] of specs.entries()) {
+    const entry = candidate.entries[at];
+    if (!entry) return false;
+    const id = makeId(now, spec.title);
+    if (entry.kind !== spec.type || entry.index !== ++counts[spec.type] || entry.id !== id
+        || entry.path !== `${TYPE_FOLDER[spec.type]}/${id}.md` || sha256Hex(Buffer.from(entry.text)) !== entry.sha256) return false;
+    let stored;
+    try { stored = parseFrontmatter(entry.text); } catch { return false; }
+    // The body is compared with what the spec gives, with no rendering: the section of a synthesis that names the
+    // run's entries is body text, and the frontmatter's list is read for itself.
+    if (stored.body !== planBody(spec.title, spec.body)) return false;
+    if (spec.type !== 'synthesis') continue;
+    const named = stored.data.contributing_ids;
+    if (!strings(named) || !sameList(named, spec.contributingIds) || !sameList(candidate.contributing, spec.contributingIds)) return false;
+  }
+  return counts.synthesis === 1 || sameList(candidate.contributing, []);
+}
+
+type Examined =
+  | { fault: CandidateFault; stored?: StoredResult }
+  | { stored: StoredResult }
+  | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; planBytes: Buffer; planStored: boolean; candidate?: Candidate; candidateHash?: string };
+
+// Everything the run's files say about a slot that has an inputs file, read once and checked against each other.
+// It reads no source of the vault.
+function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
+  const rawInputs = state.raw.inputs;
+  if (!rawInputs) throw new Error('missing research inputs');
+  const hasCandidate = state.candidate !== undefined;
+  // Before a candidate exists every fault is stored as `input-changed`. After one, a bound file with other bytes is
+  // `input-changed` and a file that disagrees with itself or with another is `state-io`; neither is stored.
+  const changed = (): Examined => hasCandidate ? { fault: 'input-changed' } : { fault: 'input-changed', stored: repair('input-changed') };
+  const inconsistent = (): Examined => hasCandidate ? { fault: 'state-io' } : changed();
+  let candidate: Candidate | undefined;
+  if (hasCandidate) {
+    candidate = candidateOf(state.candidate);
+    if (!candidate) return { fault: 'state-io' };
+    if (candidate.plan !== state.raw.plan?.sha256 || candidate.inputs !== rawInputs.sha256) return { fault: 'input-changed' };
+  }
+  const inputs = inputsOf(state.inputs);
+  if (!inputs) return inconsistent();
+  const { read } = boundReader(ctx.run, inputs.files);
+  let finished: ProposalSources | undefined, proposal: Proposal | undefined, quotes;
+  try {
+    finished = finishedResearch(ctx, read);
+    if (!finished || !sameList(Object.keys(inputs.files).sort(), boundNames(ctx, slot, finished)) || !quotesAgree(ctx, finished, read)
+        || !sameList(inputs.sources.map(source => source.id), sourceIds(finished))) return inconsistent();
+    proposal = readPlanProposal(ctx, slot, finished, read);
+    quotes = planQuotes(ctx.run, proposal, finished, read);
+    const research = finished, addedQuotes = proposal.added;
+    if (inputs.added.length !== addedQuotes.length || !inputs.added.every((saved, at) => {
+      const added = addedQuotes[at];
+      const source = inputs.sources.find(row => row.id === saved.sourceId);
+      return added !== undefined && source !== undefined && saved.page === added.page && saved.quote === added.quote
+        && saved.sourceId === addedSource(research, added.page) && (saved.source === null || sameIdentity(saved.source, source));
+    })) return inconsistent();
+  } catch (error) {
+    return isBoundChange(error) ? changed() : inconsistent();
+  }
+  const missed = inputs.added.flatMap((saved, index): Item[] => saved.found ? [] : [{ kind: 'added', index, code: 'quote-not-found' }]);
+  if (missed.length) return state.raw.plan || hasCandidate ? inconsistent() : { stored: refused(missed) };
+  let built;
+  try {
+    built = buildResearchPlan({ now: ctx.now, runKey: ctx.runKey, question: ctx.record.question, proposal, quotes,
+      sourceTags(id) {
+        const saved = inputs.sources.find(source => source.id === id);
+        if (!saved) throw new Error('missing saved source tags');
+        return { domain: saved.domain, topics: saved.topics };
+      } });
+  } catch { return inconsistent(); }
+  const specs = built.items.map(item => item.spec);
+  const planBytes = Buffer.from(JSON.stringify(specs) + '\n');
+  if (state.raw.plan ? !state.raw.plan.bytes.equals(planBytes) || built.mismatches.length > 0 : hasCandidate) return inconsistent();
+  if (!state.raw.plan && built.mismatches.length) return { stored: refused(built.mismatches) };
+  if (candidate && !candidateAgrees(candidate, specs, inputs, ctx.now)) return { fault: 'state-io' };
+  return { inputs, finished, specs, planBytes, planStored: state.raw.plan !== undefined,
+    ...(candidate && state.raw.candidate ? { candidate, candidateHash: state.raw.candidate.sha256 } : {}) };
+}
+
+// Whether any bound source is no longer the source that was bound: gone, an excerpt, or with another identity.
+function sourcesChanged(vault: string, sources: readonly BoundSource[]): boolean {
+  return sources.some(source => {
+    const entry = plainSource(vault, source.id);
+    return !entry || !sameIdentity(sourceIdentity(entry), source);
+  });
+}
+
+const tagList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+// The inputs of a new slot. The proposal and the evidence are read once, the added quotes are checked, and the file
+// that is written holds the hashes of what was read. Nothing of a later step reads those files another way.
+async function makeInputs(ctx: StageContext, slot: number): Promise<{ wrote: true } | { stored: StoredResult }> {
+  if (hasProhibitedFrontmatter(ctx.record.question)) return { stored: repair('invalid-value') };
+  const reader = boundReader(ctx.run);
+  let finished, proposal;
+  try {
+    finished = finishedResearch(ctx, reader.read);
+    if (!finished) return { stored: repair('input-changed') };
+    proposal = readPlanProposal(ctx, slot, finished, reader.read);
+    planQuotes(ctx.run, proposal, finished, reader.read);
+    if (!quotesAgree(ctx, finished, reader.read)) return { stored: repair('input-changed') };
+  } catch { return { stored: repair('bad-proposal-file') }; }
+  const ids = sourceIds(finished);
+  // An excerpt is not a run's source: looked for before any quote is checked against it.
+  if (ids.some(id => !plainSource(ctx.vault, id))) return { stored: repair('input-changed') };
+  let checks;
+  try { checks = await checkAddedQuotes(ctx, proposal, finished, true); }
+  catch {
+    ctx.assertClaim();
+    return { stored: repair('error') };
+  }
+  ctx.assertClaim();
+  const sources: SavedSource[] = [];
+  for (const id of ids) {
+    const entry = plainSource(ctx.vault, id);
+    if (!entry) return { stored: repair('input-changed') };
+    sources.push({ id, ...sourceIdentity(entry), domain: tagList(entry.data.domain), topics: tagList(entry.data.topics) });
+  }
+  const added = checks.map((check): SavedAdded => ({
+    page: check.page, sourceId: check.sourceId, quote: check.quote, found: check.found,
+    foundIn: check.found ? check.foundIn : null, lines: check.found ? check.lines.slice(0, ADDED_LINES_MAX) : [],
+    occurrences: check.found ? check.occurrences : 0, context: check.found ? check.context : null, source: check.source,
+  }));
+  // The identity the quote check read must be the identity saved for its source.
+  if (added.some(row => {
+    const source = sources.find(saved => saved.id === row.sourceId);
+    return !source || (row.source !== null && !sameIdentity(row.source, source));
+  })) return { stored: repair('input-changed') };
+  const read = reader.hashes();
+  const files: Hashes = {};
+  for (const name of boundNames(ctx, slot, finished)) {
+    const hash = read[name];
+    if (hash === undefined) return { stored: repair('bad-proposal-file') };
+    files[name] = hash;
+  }
+  const inputs: Inputs = { files, added, sources };
+  createRunFile(ctx.run, inputsFile(slot), inputs);
+  return { wrote: true };
+}
+
+// The plan result for the faults of a preparation, by the kind each fault carries. The same fresh and resumed.
+function preparationResult(errors: readonly ResearchFault[], specs: readonly BuiltSpec[], runSources: readonly string[]): StoredResult {
+  const reference = (fault: ResearchFault) => fault.kind === 'unresolved-reference' || fault.kind === 'ambiguous-reference';
+  if (errors.some(fault => reference(fault) && fault.reference !== undefined && runSources.includes(fault.reference))) return repair('input-changed');
+  if (errors.some(fault => fault.kind === 'vault-read')) return repair('error');
+  return refused(errors.flatMap((fault): Item[] => {
+    const spec = 'index' in fault ? specs[fault.index] : undefined;
+    if (!spec || !('index' in fault)) return [];
+    const index = specs.slice(0, fault.index).filter(earlier => earlier.type === spec.type).length;
+    return [{ kind: spec.type, index, code: fault.kind === 'destination' ? 'id-taken' : fault.kind === 'invalid-value' ? 'invalid-value' : 'error' }];
+  }));
+}
+
+type Wrote = 'after-inputs-file' | 'after-plan-file' | 'after-candidate' | 'after-plan-result' | 'done';
+
+// One write of the stage, under the writer lock and the claim: the next file that is missing, or the plan result
+// that a fault before the candidate asks for. `done` when nothing is left to write, or when a fault is only answered.
+async function advance(ctx: StageContext, slot: number): Promise<Wrote> {
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+  if ('fault' in state || state.slot !== slot || state.planResult) return 'done';
+  const store = (result: StoredResult | { status: 'complete'; candidate: string }): Wrote => {
+    createRunFile(ctx.run, planResultFile(slot), result);
+    return 'after-plan-result';
+  };
+  if (!state.raw.inputs) {
+    const made = await makeInputs(ctx, slot);
+    return 'stored' in made ? store(made.stored) : 'after-inputs-file';
+  }
+  const examined = examine(ctx, slot, state);
+  if ('stored' in examined && examined.stored) return store(examined.stored);
+  if (!('inputs' in examined)) return 'done';
+  const { inputs, finished, specs, planBytes } = examined;
+  if (!examined.planStored) {
+    createRunFile(ctx.run, candidatePlanFile(slot), specs);
+    return 'after-plan-file';
+  }
+  const sources = inputs.sources.map(bound);
+  if (examined.candidate && examined.candidateHash) {
+    // A candidate that waits for its result: the sources are read once more, and a change is answered, not stored.
+    return sourcesChanged(ctx.vault, sources) ? 'done' : store({ status: 'complete', candidate: examined.candidateHash });
+  }
+  const prepared = prepareResearchEntries(ctx.vault, specs, { now: ctx.now });
+  if (prepared.errors.length) return store(preparationResult(prepared.errors, specs, sourceIds(finished)));
+  if (sourcesChanged(ctx.vault, sources)) return store(repair('input-changed'));
+  const counts = { question: 0, note: 0, synthesis: 0 };
+  const entries = prepared.entries.map((entry, at): CandidateEntry => {
+    const spec = specs[at];
+    if (!spec || entry.index !== at) throw new Error('missing research candidate entry');
+    return { kind: spec.type, index: ++counts[spec.type], id: entry.id, path: entry.path, text: entry.bytes.toString('utf8'),
+      sha256: entry.sha256, exists: entry.exists };
+  });
+  const synthesis = specs.find(spec => spec.type === 'synthesis');
+  const candidate: Candidate = {
+    entries, contributing: synthesis?.type === 'synthesis' ? synthesis.contributingIds : [], schemaDigest: prepared.schemaDigest,
+    plan: sha256Hex(planBytes), inputs: state.raw.inputs.sha256, binding: { sources, files: inputs.files },
+  };
+  createRunFile(ctx.run, candidateFile(slot), candidate);
+  return 'after-candidate';
+}
+
+// The plan stage of a version-2 run. Each file is written in a section of its own under the writer lock, and the
+// event that names it fires after the section, so a stop there leaves the file and nothing after it.
+export async function runCandidateStage(ctx: StageContext, slot: number): Promise<'complete'> {
+  for (;;) {
+    const wrote = await ctx.locked(() => advance(ctx, slot));
+    if (wrote === 'done') return 'complete';
+    ctx.options.event?.(wrote);
+    if (wrote === 'after-plan-result') return 'complete';
+  }
+}
+
+function storedAnswer(result: Record<string, unknown>, proposal: number): PlanAnswer | undefined {
+  const { status, items } = result;
+  if (!exactKeys(result, 'status', 'items') || (status !== 'refused' && status !== 'needs-repair') || !Array.isArray(items)) return undefined;
+  const rows: Item[] = [];
+  for (const row of Array.from<unknown>(items)) {
+    if (!isPlainObject(row) || !exactKeys(row, 'kind', 'index', 'code')) return undefined;
+    const kind = ITEM_KINDS.find(known => known === row.kind);
+    if (!kind || !isIntegerInRange(row.index, 0, Number.MAX_SAFE_INTEGER) || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) return undefined;
+    rows.push({ kind, index: row.index, code: row.code });
+  }
+  return answer(status, proposal, rows);
+}
+
+// The plan state of a version-2 run, computed with no lock from the run's files by the checks the stage makes. A
+// candidate that fails them is answered here, so the step takes no claim for a fault it could only answer.
+export function candidatePlanState(ctx: CandidateRun, sourcesFinished: boolean): PlanAnswer {
+  if (!sourcesFinished) return answer('none', 0);
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+  if ('fault' in state) return faultAnswer(FIRST_SLOT, 'state-io');
+  const { slot, planResult, candidate } = state;
+  if (!runFile(ctx.run, proposalFile(slot)).entry) return answer('none', 0);
+  if (!candidate) {
+    if (!planResult) return answer('pending', slot);
+    return storedAnswer(planResult, slot) ?? faultAnswer(slot, 'state-io');
+  }
+  if (planResult && (!exactKeys(planResult, 'status', 'candidate') || planResult.status !== 'complete'
+      || planResult.candidate !== state.raw.candidate?.sha256)) return faultAnswer(slot, 'state-io');
+  let examined;
+  try { examined = examine(ctx, slot, state); }
+  catch { return faultAnswer(slot, 'state-io'); }
+  if ('fault' in examined) return faultAnswer(slot, examined.fault);
+  if (!('inputs' in examined)) return faultAnswer(slot, 'state-io');
+  if (planResult) return answer('complete', slot);
+  return sourcesChanged(ctx.vault, examined.inputs.sources.map(bound)) ? faultAnswer(slot, 'input-changed') : answer('pending', slot);
+}
+
+// The hashes a version-2 step reads its slots and page rows through: those of the newest slot's inputs file, when
+// there is one that can be read.
+export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKey'>): Hashes | undefined {
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+  return 'fault' in state ? undefined : inputsOf(state.inputs)?.files;
+}
+
+// Three reads for the later steps. Each reads a file once and answers from the bytes it read.
+
+// A bound source: its body and frontmatter from one read, or `changed` when it is no longer the source that was bound.
+export function boundSource(vault: string, candidate: Candidate, sourceId: string) {
+  const recorded = candidate.binding.sources.find(source => source.id === sourceId);
+  const entry = recorded ? plainSource(vault, sourceId) : undefined;
+  if (!recorded || !entry || !sameIdentity(sourceIdentity(entry), recorded)) return 'changed';
+  return { body: entry.body, data: entry.data };
+}
+
+// A bound run file: the value parsed from the bytes that have the recorded hash, or `changed`.
+export function boundRunFile(run: string, candidate: Candidate, name: string): { value: unknown } | 'changed' {
+  if (!Object.hasOwn(candidate.binding.files, name)) return 'changed';
+  try { return { value: boundReader(run, candidate.binding.files).read(run, name) }; }
+  catch { return 'changed'; }
+}
+
+// `destination-changed` when an entry other than the candidate's bytes is at a candidate id that no receipt
+// confirms: at the candidate's own path, or under that id in another entry folder.
+export function checkDestinations(vault: string, candidate: Candidate, confirmed: ReadonlySet<string>): 'destination-changed' | undefined {
+  const pending = candidate.entries.filter(entry => !confirmed.has(entry.id));
+  const holders = walkEntries(vault);
+  for (const entry of pending) {
+    const path = join(vault, entry.path);
+    const destination = lstatSync(path, { throwIfNoEntry: false });
+    if (destination && (!destination.isFile() || sha256Hex(readFileSync(path)) !== entry.sha256)) return 'destination-changed';
+    if (holders.some(holder => basename(holder) === `${entry.id}.md` && holder !== path)) return 'destination-changed';
+  }
+  return undefined;
+}

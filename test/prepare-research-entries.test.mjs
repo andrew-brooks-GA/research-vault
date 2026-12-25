@@ -262,7 +262,7 @@ test('prepareResearchEntries reports a reference that names no entry, as the ope
   assert.deepEqual(everyFile(vault), before);
   assert.deepEqual(prepared.entries, []);
   assert.deepEqual(prepared.errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false,
-    error: 'unresolved reference: 2026-11-12-no-such-source; use actual reused IDs when replanning', kind: 'unresolved-reference' }]);
+    error: 'unresolved reference: 2026-11-12-no-such-source; use actual reused IDs when replanning', kind: 'unresolved-reference', reference: '2026-11-12-no-such-source' }]);
 });
 
 test('prepareResearchEntries resolves a reference to an entry planned before it and not to one planned after', async t => {

@@ -10,14 +10,14 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInsideVault } from './containment.ts';
 import { sha256Hex } from './hash.ts';
-import { planResultFile, proposalFile, PROPOSAL_LIMITS } from './research-proposal.ts';
+import { candidateFile, planResultFile, proposalFile, PROPOSAL_LIMITS } from './research-proposal.ts';
+export { candidateFile };
 import { isPlainObject, runFile } from './research-run.ts';
 import { parseJson } from './unknowns.ts';
 import { captureOperationsFolder } from './writer-lock.ts';
 
 export const inputsFile = (slot: number) => `inputs-${slot}.json`; // inputs-<k>.json (first: inputs-1.json)
-export const candidatePlanFile = (slot: number) => `plan-${slot}.json`; // plan-<k>.json, as the version-1 plan stage names it
-export const candidateFile = (slot: number) => `candidate-${slot}.json`; // candidate-<k>.json (first: candidate-1.json)
+export const candidatePlanFile = (slot: number) => `plan-${slot}.json`; // plan-<k>.json (first: plan-1.json), as the version-1 plan stage names it
 export const VERDICT_FILE = 'verdict.json';
 export const PUBLICATION_FILE = 'publication.json';
 export const LEDGER_NOTE_FILE = 'ledger-row.json';

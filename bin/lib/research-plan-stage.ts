@@ -5,6 +5,7 @@ import { captureOperation } from './capture-operation.ts';
 import { entryIdOrNull } from './ids.ts';
 import { lintAndReport } from './lintrules.ts';
 import { checkQuotes } from './quotes.ts';
+import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
 import type { BuiltPlan, SourceTags } from './research-plan.ts';
 import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
@@ -23,14 +24,14 @@ const REPAIR_CODES = {
 };
 export const ITEM_CODES = new Set([
   'quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
-  ...Object.values(REPAIR_CODES), 'incomplete', 'error',
+  ...Object.values(REPAIR_CODES), 'incomplete', 'error', 'state-io',
 ]);
 export const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const LINT_FAILED = 'lint-failed';
 const nonnegative = (value: unknown): value is number => isIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);
 const itemKind = (value: unknown): value is ItemKind =>
   ITEM_KINDS.some(kind => value === kind);
-type Item = { kind: ItemKind; index: number; code: string };
+export type Item = { kind: ItemKind; index: number; code: string };
 type LintRow = { code: string; count: number };
 type ResultStatus = typeof PROPOSAL_LIMITS.statuses[number];
 export const PLAN_STATUSES: readonly ['none', 'pending', ...typeof PROPOSAL_LIMITS.statuses] =
@@ -45,9 +46,9 @@ type Result = {
   hashes?: PlanEntry[];
   contributing?: string[];
 };
-export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-result';
+export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-result' | 'after-inputs-file' | 'after-candidate';
 export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
-type PlanContext = {
+export type PlanContext = {
   run: string; vault: Parameters<typeof captureOperation>[0]; runKey: string; now: string;
   record: { question: string }; options: { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
   assertClaim: () => void;
@@ -67,13 +68,17 @@ const KIND_FIELDS = {
 };
 
 type PlanLayout = { kinds: EntryKind[]; contributing: string[] };
+export type StoredSpec = Record<string, unknown> & { type: EntryKind };
 
-function storedPlanLayout(path: string): PlanLayout | undefined {
-  const bytes = readFileSync(path);
+const storedPlanLayout = (path: string): PlanLayout | undefined => planLayout(readFileSync(path));
+
+// The validator of a stored plan's bytes. A version-2 reader hands in the bytes it hashed and opens no file twice.
+export function planLayout(bytes: Buffer): (PlanLayout & { specs: StoredSpec[] }) | undefined {
   let specs;
   try { specs = parseJson(bytes.toString('utf8')); } catch { return; }
   if (!Array.isArray(specs) || !specs.length || !bytes.equals(Buffer.from(JSON.stringify(specs) + '\n'))) return;
   const kinds: EntryKind[] = [];
+  const stored: StoredSpec[] = [];
   let contributing: string[] = [];
   for (const spec of specs) {
     if (!isPlainObject(spec)) return;
@@ -88,8 +93,9 @@ function storedPlanLayout(path: string): PlanLayout | undefined {
       contributing = ids;
     }
     kinds.push(type);
+    stored.push({ ...spec, type });
   }
-  return { kinds, contributing };
+  return { kinds, contributing, specs: stored };
 }
 function publicResult(value: unknown, proposal: number): PlanAnswer {
   if (!isPlainObject(value) || !Array.isArray(value.created) || !Array.isArray(value.reused)
@@ -112,7 +118,7 @@ function publicResult(value: unknown, proposal: number): PlanAnswer {
   return { status, proposal, created: value.created.length, reused: value.reused.length, items, lint };
 }
 
-type PlanAnswer = {
+export type PlanAnswer = {
   status: typeof PLAN_STATUSES[number]; proposal: number; created: number; reused: number; items: Item[]; lint: LintRow[];
 };
 
@@ -154,21 +160,36 @@ function emptyResult(status: Exclude<ResultStatus, 'complete'>, items: Item[]): 
 
 const repair = (code: string) => emptyResult('needs-repair', [{ kind: 'plan', index: 0, code }]);
 
-async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
-  const items: Item[] = [];
+export type AddedCheck = { page: number; sourceId: string; quote: string; source: SourceIdentity | null } & (
+  | { found: false } | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; context: string });
+
+// Each added quote of a proposal, checked against the source its page maps to. With `withSource` each answer carries
+// the identity of the source as the check read it (the candidate stage of a version-2 run saves it).
+export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'vault' | 'runKey' | 'now'>, proposal: Proposal,
+  finished: ProposalSources, withSource = false): Promise<AddedCheck[]> {
+  const checks: AddedCheck[] = [];
   for (const [index, { page, quote }] of proposal.added.entries()) {
     ctx.assertClaim();
     const sourceId = addedSource(finished, page);
     let found;
     try {
       [found] = await checkQuotes(ctx.vault, sourceId, [{ n: proposal.claims.length + index, quote }],
-        { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now });
+        { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, ...(withSource ? { withSource } : {}) });
     } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
     }
-    if (!found?.found) items.push({ kind: 'added', index, code: 'quote-not-found' });
+    const base = { page, sourceId, quote, source: found?.source ?? null };
+    if (found?.found) {
+      const { foundIn, lines, occurrences, context } = found;
+      checks.push({ ...base, found: true, foundIn, lines, occurrences, context });
+    } else checks.push({ ...base, found: false });
   }
-  return items;
+  return checks;
+}
+
+async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
+  const checks = await checkAddedQuotes(ctx, proposal, finished);
+  return checks.flatMap((check, index): Item[] => check.found ? [] : [{ kind: 'added', index, code: 'quote-not-found' }]);
 }
 
 type Prepared = { result: Result } | ({ path: string } & PlanLayout &

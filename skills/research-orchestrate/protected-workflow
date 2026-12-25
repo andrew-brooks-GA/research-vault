@@ -27,7 +27,7 @@ const stepResult = object({
     items: array(object({
       kind: choice('added', 'question', 'note', 'synthesis', 'plan'), index: integer,
       code: choice('quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
-        'receipt-io', 'input-changed', 'manifest-io', 'artifact-io', 'incomplete', 'error'),
+        'receipt-io', 'input-changed', 'manifest-io', 'artifact-io', 'incomplete', 'error', 'state-io'),
     })),
     lint: array(object({ code: { anyOf: [{ type: 'string', pattern: '^[A-Z][A-Z0-9_]{0,63}$' }, choice('lint-failed')] }, count: integer })),
   }),

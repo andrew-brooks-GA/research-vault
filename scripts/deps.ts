@@ -523,6 +523,23 @@ export const COUPLINGS: Coupling[] = [
   ...['after-claim-read', 'before-write-lock', 'waiting-for-writer-lock'].map<Coupling>(point =>
     ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the tests use the lock and claim event points', point]),
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-capture-write', 'after-capture-write'],
+  ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the late-observer test holds the step after it chose its lease', 'after-claim-choice'],
+  ['bin/lib/research-step.ts', 'test/research-review.test.mjs', 'the report tests list the field of a version-1 report', 'verdictScope'],
+  ...['inputs-1.json', 'verdict.json', 'publication.json', 'ledger-row.json', 'publication-result.json'].map<Coupling>(literal =>
+    ['bin/lib/research-state.ts', 'test/research-state.test.mjs', 'the state tests write the flow\'s files by name', literal]),
+  ['bin/lib/research-proposal.ts', 'test/research-state.test.mjs', 'the state tests write a candidate by name', 'candidate-1.json'],
+  ...['inputs-1.json', 'plan-1.json'].map<Coupling>(literal =>
+    ['bin/lib/research-state.ts', 'test/research-candidate.test.mjs', 'the candidate tests read and replace the stage\'s files by name', literal]),
+  ...['candidate-1.json', 'plan-result-1.json'].map<Coupling>(literal =>
+    ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the candidate tests read and replace the stage\'s files by name', literal]),
+  ...['after-inputs-file', 'after-plan-file', 'after-candidate'].map<Coupling>(literal =>
+    ['bin/lib/research-plan-stage.ts', 'test/research-candidate.test.mjs', 'the candidate tests stop the stage at a named event', literal]),
+  ...['after-capture-write', 'after-page-quotes-file'].map<Coupling>(literal =>
+    ['bin/lib/research-step.ts', 'test/research-candidate.test.mjs', 'the candidate tests stop the source stage at a named event', literal]),
+  ['bin/lib/research-candidate.ts', 'test/research-candidate.test.mjs', 'the test of a repeated added quote expects the cap on saved line numbers', 'first 50'],
+  ...['state-io', 'input-changed', 'id-taken', 'quote-not-found'].map<Coupling>(literal =>
+    ['bin/lib/research-plan-stage.ts', 'test/research-candidate.test.mjs', 'the candidate tests compare plan item codes', literal]),
+  ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-fill-write', 'after-fill-write'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-quotes-write', 'after-quotes-write'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin research-orchestrate', 'research-orchestrate'],

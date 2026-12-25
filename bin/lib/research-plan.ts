@@ -3,6 +3,7 @@ import { extractCitations } from './citations.ts';
 import { makeId } from './ids.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { isSafeListValue, readRunJson } from './research-run.ts';
+import type { RunJsonReader } from './research-run.ts';
 import { quotesFile } from './research-pages.ts';
 import { isRecord } from './unknowns.ts';
 import { fencedBlock as buildFence, literalMarkdown } from './stored-body.ts';
@@ -35,11 +36,11 @@ export function addedSource(finished: ProposalSources, page: number): string {
   return row.sourceId;
 }
 
-export function planQuotes(run: string, proposal: Proposal, finished: ProposalSources): Map<string, Quote> {
+export function planQuotes(run: string, proposal: Proposal, finished: ProposalSources, read: RunJsonReader = readRunJson): Map<string, Quote> {
   const quotes = new Map<string, Quote>();
   for (const page of finished.pages) {
     if (page.claims.every(({ n }) => proposal.claims[n]?.verdict === 'dropped')) continue;
-    const saved = readRunJson(run, quotesFile(page.i));
+    const saved = read(run, quotesFile(page.i));
     if (!Array.isArray(saved)) throw new Error('missing plan quote evidence');
     const sourceId = addedSource(finished, page.i);
     for (const [index, { n }] of page.claims.entries()) {

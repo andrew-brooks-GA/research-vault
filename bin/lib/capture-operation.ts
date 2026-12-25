@@ -149,8 +149,8 @@ type AvailableEntry = ReturnType<typeof readAllEntries>[number] | RenderedEntry;
 function assertReferences(planned: RenderedEntry, availableIds: readonly string[]): void {
   for (const ref of entryReferences(planned.data)) {
     const found = availableIds.filter((availableId: string) => availableId === ref).length;
-    if (found === 0) throw new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`);
-    if (found > 1) throw Object.assign(new Error(`ambiguous reference: ${ref}; use actual reused IDs when replanning`), { code: 'DESTINATION_CONFLICT' });
+    if (found === 0) throw Object.assign(new Error(`unresolved reference: ${ref}; use actual reused IDs when replanning`), { reference: ref });
+    if (found > 1) throw Object.assign(new Error(`ambiguous reference: ${ref}; use actual reused IDs when replanning`), { code: 'DESTINATION_CONFLICT', reference: ref });
   }
 }
 function prepare(vault: string, inputs: PlanInput[], date: string, opts: OperationOptions, clock: Date): { results: ReceiptRow[]; rendered: RenderedEntry[] } {
@@ -192,7 +192,8 @@ const RESEARCH_KINDS: readonly string[] = ['question', 'note', 'synthesis'];
 export type PreparedResearchEntry = { index: number; id: string; path: string; bytes: Buffer; sha256: string; exists: boolean };
 // Where a preparation fault comes from, set where it is raised: the caller maps a fault by this and not by its message.
 export type ResearchFaultKind = 'destination' | 'unresolved-reference' | 'ambiguous-reference' | 'invalid-value' | 'input' | 'vault-read';
-export type ResearchFault = Fault & { kind: ResearchFaultKind };
+// A reference fault also names the id it could not resolve.
+export type ResearchFault = Fault & { kind: ResearchFaultKind; reference?: string };
 type ResearchPreparation = { entries: PreparedResearchEntry[]; schemaDigest: string; errors: ResearchFault[] };
 type PlannedResearchEntry = { index: number; planned: RenderedEntry; bytes: Buffer; present: boolean };
 const byIndex = (left: ResearchFault, right: ResearchFault): number => Number('index' in left && left.index) - Number('index' in right && right.index);
@@ -256,6 +257,8 @@ export function prepareResearchEntries(vaultPath: VaultRoot, specs: readonly unk
     try { assertReferences(planned, availableIds); }
     catch (referenceFailure) {
       fail(errorCode(referenceFailure) === 'DESTINATION_CONFLICT' ? 'ambiguous-reference' : 'unresolved-reference', index, referenceFailure);
+      const last = errors.at(-1);
+      if (last && isRecord(referenceFailure) && typeof referenceFailure.reference === 'string') last.reference = referenceFailure.reference;
       continue;
     }
     entries.push({ index, id: planned.id, path: relative(vault, planned.path).split(sep).join('/'), bytes, sha256: sha256Hex(bytes), exists });
