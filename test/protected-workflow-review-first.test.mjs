@@ -132,10 +132,10 @@ test('a version-3 run gives the reviewer the fields of a finding, every reason, 
   for (const words of ['{candidate, decisions, findings}', 'refused: lock-busy', 'not-reviewed:']) assert.ok(instruction.includes(words), words);
 });
 
-// The rules of spec 59 D3, word for word as its stage 2 plan gives them.
+// The rules of spec 59 D3, word for word as its stage 2 plan gives them, with a sentence on the label added to the second.
 const RULES = [
   "A title, a summary, a heading or a recommendation that rests on one person's post or on one article says so in its own words, for example that one forum poster reports it or that a practitioner article says it. Saying so only in the body is not enough.",
-  "The list view gives authorityBasis for each page that did not fail; treat unknown as community-report. Say that people run into a problem, on the strength of community-report pages, only when two people each describe meeting it themselves. One person posting twice is one account. Someone who repeats another person's report adds none. Agreement, advice and speculation are not accounts. Where it is not clear that two accounts come from two people, count them as one. Write one account as one person's account or file it as a question.",
+  "The list view gives authorityBasis for each page that did not fail; treat unknown as community-report. authorityBasis is a label a reader may have chosen; a page of users' posts counts as community-report whatever its label. Say that people run into a problem, on the strength of community-report pages, only when two people each describe meeting it themselves. One person posting twice is one account. Someone who repeats another person's report adds none. Agreement, advice and speculation are not accounts. Where it is not clear that two accounts come from two people, count them as one. Write one account as one person's account or file it as a question.",
   "A fact you read in a page's stored text that no checked claim carries goes in as an added quote and is cited by its reference. Otherwise leave it out or file it as a question.",
   'Do not write that no quote, page or source says something, in a note, a synthesis or a question. File a question that asks the open point; it may name the fact it asks about without stating it as so.',
   'Keep a qualification in the title, the summary and the recommendation, not only in the body. Keep an observation, its explanation and the recommendation in separate statements. Make one factual statement to a paragraph or list item where practical. Read the sentences next to a quote before generalising from it.',
@@ -154,6 +154,13 @@ test('the reviewer of a version-3 run is given each rule for the draft and flags
     'Flag a statement that people run into a problem which rests on fewer than two such accounts with the reason single-account.']) {
     assert.ok(instruction.includes(words), words);
   }
+});
+
+test('the judge and the reviewer of a version-3 run are told that a page of users\' posts is a community report whatever its label', async () => {
+  const words = "authorityBasis is a label a reader may have chosen; a page of users' posts counts as community-report whatever its label.";
+  const outcome = await run({ Review: [{ ...after({ status: 'complete' }), outcome: 'notes' }] }, { version: 3 });
+  assert.ok(outcome.calls.find(call => call.tag === 'Judge').task.includes(words), `judge: ${words}`);
+  assert.ok(reviewerPrompt(outcome).includes(words), `reviewer: ${words}`);
 });
 
 test('the reviewer of a version-3 run is told not to flag how statements are divided, and the judge is not', async () => {

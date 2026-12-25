@@ -148,7 +148,8 @@ function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewi
     status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: entry?.body !== undefined,
   };
   if (row.status === 'failed') return { ...base, code: row.code };
-  // The entry's own value as it is now, not what the reader handed in; the candidate does not bind it (spec 59 D4).
+  // The source entry's value as it is now: for a reused source the entry's own, for a newly captured page the value its reader handed in.
+  // The candidate does not bind it (spec 59 D4).
   const basis = entry?.data.authority_basis;
   const source = { authorityBasis: typeof basis === 'string' && bases.includes(basis) ? basis : 'unknown', ...(reviewing ? { sourceId: row.sourceId } : {}) };
   if (row.status === 'same-document') return { ...base, ...source, sameAs: row.sameAs };
