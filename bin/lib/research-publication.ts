@@ -78,7 +78,7 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 // The reviewer's note is not read here: no answer of this file carries it.
 type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
 type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
-function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
+export function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
     const { path, entry } = runFile(run, VERDICT_FILE);

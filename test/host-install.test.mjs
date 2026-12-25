@@ -76,13 +76,13 @@ test('source scan: the Codex copy contains the paths named by skills, commands a
   assert.equal(files.has('.codex/agents/research-vault-run-reviewer.toml'), false);
   assert.ok(files.has(`${payload}/docs/REFERENCE.md`), 'command help needs docs/REFERENCE.md');
   const researchFiles = [...files.keys()].filter(name =>
-    name === `${payload}/bin/commands/desk.ts` || /\/bin\/(?:commands\/research|lib\/(?:fetch-policy|hidden-characters|research-(?:candidate|claim|evidence|pages|plan|plan-stage|proposal|publication|review|run|state|step|verdict)|writer-lock))\.ts$/.test(name));
+    name === `${payload}/bin/commands/desk.ts` || /\/bin\/(?:commands\/research|lib\/(?:fetch-policy|hidden-characters|research-(?:candidate|claim|evidence|pages|plan|plan-stage|proposal|publication|review|run|state|step|verdict|withheld)|writer-lock))\.ts$/.test(name));
   assert.deepEqual(researchFiles.sort(), [
     'bin/commands/research.ts', 'bin/lib/fetch-policy.ts', 'bin/lib/hidden-characters.ts',
     'bin/lib/research-candidate.ts', 'bin/lib/research-claim.ts',
     'bin/lib/research-evidence.ts', 'bin/lib/research-pages.ts', 'bin/lib/research-plan-stage.ts',
     'bin/lib/research-plan.ts', 'bin/lib/research-proposal.ts', 'bin/lib/research-publication.ts', 'bin/lib/research-review.ts',
-    'bin/lib/research-run.ts', 'bin/lib/research-state.ts', 'bin/lib/research-step.ts', 'bin/lib/research-verdict.ts',
+    'bin/lib/research-run.ts', 'bin/lib/research-state.ts', 'bin/lib/research-step.ts', 'bin/lib/research-verdict.ts', 'bin/lib/research-withheld.ts',
     'bin/lib/writer-lock.ts',
   ].map(name => `${payload}/${name}`));
   for (const source of ctx.files.filter(name => /^(skills|commands)\//.test(name))) {

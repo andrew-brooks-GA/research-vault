@@ -100,6 +100,23 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_ERROR;
     }
   }
+  if (action === 'withheld') {
+    // For a person at a terminal: with any other standard output, one fixed line and no text of an entry.
+    if (runKey === undefined || extra.length || !withoutStartFlags || giveUp !== undefined || args.vault === '') {
+      process.stdout.write('refused: bad-arguments\n');
+      return EXIT_ERROR;
+    }
+    try {
+      const { withheldText } = await import('../lib/research-withheld.ts');
+      const flag = textFlag(args, 'vault');
+      const answer = withheldText(runKey, { isTTY: process.stdout.isTTY, ...(flag === undefined ? {} : { flag }) });
+      process.stdout.write('refusal' in answer ? `refused: ${answer.refusal}\n` : answer.text);
+      return 'refusal' in answer ? EXIT_ERROR : EXIT_OK;
+    } catch {
+      process.stderr.write('internal error\n');
+      return EXIT_ERROR;
+    }
+  }
   if (giveUp !== undefined) throw new Error('unknown option --give-up');
   if (unlessVerdict && action !== 'cancel') throw new Error('unknown option --unless-verdict');
   if (action === 'start' && runKey === undefined) {
@@ -127,7 +144,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vault } = resolveVault({ flag: args.vault });
     process.stdout.write(displayPath(ensurePlainRunFolder(vault, runKey)) + '\n');
   } else {
-    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--unless-verdict] [--vault <path>] | research recover <run key> [--vault <path>] | research folder <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
+    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--unless-verdict] [--vault <path>] | research recover <run key> [--vault <path>] | research withheld <run key> [--vault <path>] | research folder <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
   }
   return EXIT_OK;
 }
