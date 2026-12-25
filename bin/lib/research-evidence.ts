@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { assertInsideVault, assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
+import { parseFrontmatter } from './frontmatter.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import { boundRunFile, boundSource, reviewCandidate } from './research-candidate.ts';
+import { isoDay } from './time.ts';
+import { parseJson } from './unknowns.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { checkedEntry, draftEntries, fileLines } from './research-review.ts';
@@ -121,10 +126,20 @@ function storedBody(vault: string, row: FinalRow): string | undefined {
   return undefined;
 }
 
-function listItem(vault: string, page: ResearchPage, row: FinalRow, reviewing: boolean) {
+// Where the views take a page's stored text, its saved quotes and the judge's added quotes from. A version-1 run
+// and the judge read the vault and the run folder as they are; the reviewer of a version-2 run reads them through
+// the candidate's binding (spec 58 part one, plan step 5).
+type Evidence = {
+  body: (row: FinalRow) => string | undefined;
+  quotes: (page: ResearchPage, row: FinalRow) => readonly unknown[] | undefined;
+  added: (page: number) => Item[];
+};
+const CHANGED = Symbol('bound evidence changed');
+
+function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewing: boolean) {
   const base = {
     i: page.i, title: cleanHiddenCharacters(page.title), url: cleanHiddenCharacters(page.url),
-    status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: storedBody(vault, row) !== undefined,
+    status: row.status, claims: page.claims.length, quotesFound: row.quotesFound, text: evidence.body(row) !== undefined,
   };
   if (row.status === 'failed') return { ...base, code: row.code };
   const source = reviewing ? { sourceId: row.sourceId } : {};
@@ -232,14 +247,14 @@ function searchTerms(words: string[]): RegExp[] {
   return words.map(word => new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu'));
 }
 
-function search(vault: string, rows: FinalRow[], page: number | undefined, words: string[]): string {
+function search(evidence: Evidence, rows: FinalRow[], page: number | undefined, words: string[]): string {
   const hits: Item[] = [];
   const seen = new Set<string>();
   const terms = searchTerms(words);
   for (const row of page === undefined ? rows : rows.slice(page, page + 1)) {
     if (row.status === 'failed' || seen.has(row.sourceId)) continue;
     seen.add(row.sourceId);
-    const lines = storedBody(vault, row)?.split('\n') ?? [];
+    const lines = evidence.body(row)?.split('\n') ?? [];
     for (const [i, line] of lines.entries()) {
       const clean = cleanHiddenCharacters(line);
       if (!terms.every(term => term.test(clean))) continue;
@@ -341,17 +356,21 @@ function vaultSearch(run: string, vault: string, words: string[], excluded: Set<
   return JSON.stringify({ view: 'vault', hits, more });
 }
 
+// The `vault` and `entry` views: entries of the vault other than the run's own, which `excluded` names.
+function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { view: 'vault' | 'entry' }>, excluded: Set<string>) {
+  const { view } = input;
+  if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded) };
+  const ordinal = Number(HANDLE.exec(input.handle)?.[1]);
+  const handle = readHandles(run)[ordinal - 1];
+  const read = handle && otherEntry(vault, join(vault, handle.folder, handle.name));
+  if (!read || excluded.has(read.entry.id) || excluded.has(basename(read.canonical, '.md'))) return { refusal: 'bad-arguments' };
+  return { text: fileView(read.entry.raw, input.from, input.lines, { view, handle: input.handle }) };
+}
+
 function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: PlanEntry[], rows: FinalRow[]) {
   const { view } = input;
   const excluded = new Set([...plan.map(entry => entry.id), ...rows.flatMap(row => row.status === 'failed' ? [] : [row.sourceId])]);
-  if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded) };
-  if (view === 'entry') {
-    const ordinal = Number(HANDLE.exec(input.handle)?.[1]);
-    const handle = readHandles(run)[ordinal - 1];
-    const read = handle && otherEntry(vault, join(vault, handle.folder, handle.name));
-    if (!read || excluded.has(read.entry.id) || excluded.has(basename(read.canonical, '.md'))) return { refusal: 'bad-arguments' };
-    return { text: fileView(read.entry.raw, input.from, input.lines, { view, handle: input.handle }) };
-  }
+  if (input.view === 'vault' || input.view === 'entry') return otherEntries(run, vault, input, excluded);
   const draft = draftEntries(plan);
   if (input.kind === undefined) {
     return { text: paginate(0, draft.length, draft.length, i => {
@@ -369,6 +388,87 @@ function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: Pl
   return { text: fileView(checked.text, input.from, input.lines, { view, kind: input.kind, index: input.index }) };
 }
 
+type ReviewRead = Exclude<ReturnType<typeof reviewCandidate>, string>;
+
+// The draft of a version-2 run is its candidate: the entries as they would be written, read from the candidate file
+// with no entry in the vault. Every answer carries the candidate's hash, and the listing each entry's planned id.
+function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candidate, hash }: ReviewRead) {
+  const { view } = input;
+  if (input.kind === undefined) {
+    const { entries } = candidate;
+    return { text: paginate(0, entries.length, entries.length, i => {
+      const entry = entries[i];
+      if (!entry) throw new Error('missing research candidate entry');
+      const { title } = parseFrontmatter(entry.text).data;
+      return { kind: entry.kind, index: entry.index, id: entry.id, title: cleanHiddenCharacters(typeof title === 'string' ? title : ''),
+        lines: fileLines(entry.text).length };
+    }, (items, next) => ({ view, candidate: hash, entries: items, next })) };
+  }
+  const entry = candidate.entries.find(row => row.kind === input.kind && row.index === input.index);
+  if (!entry) return { refusal: 'bad-arguments' };
+  const text = fileView(entry.text, input.from, input.lines, { view, kind: input.kind, index: input.index, candidate: hash });
+  // What this answer returned whole: the lines that were not shortened, by the line limit or by the answer's size.
+  const returned = parseJson(text);
+  const lines = isRecord(returned) && Array.isArray(returned.lines) ? Array.from<unknown>(returned.lines) : [];
+  const whole = lines.flatMap(line => isRecord(line) && line.cut !== true && typeof line.n === 'number' ? [line.n] : []);
+  return { text, coverage: { candidate: hash, kind: input.kind, index: input.index, lines: whole } };
+}
+
+// A reviewer's call on a version-2 run. Sources and run files are read through the candidate's binding, and one
+// that changed refuses the call. A numbered draft read leaves a coverage record, written after the call is counted;
+// when the count or the record cannot be written the call is refused and no answer is returned.
+function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: EvidenceInput | ReviewInput, options: EvidenceOptions) {
+  const { run, vault, runKey, record } = checked;
+  const review = reviewCandidate({ run, vault, runKey, record, now: isoDay(new Date(record.created)) });
+  if (typeof review === 'string') return { refusal: review };
+  const requestedLimit = options.evidenceCallLimit;
+  const limit = isIntegerInRange(requestedLimit, 0, CALL_LIMIT) ? requestedLimit : CALL_LIMIT;
+  const used = usedCalls(run, REVIEW_COUNT_FILE);
+  if (used >= limit) return { refusal: 'call-limit' };
+  const { candidate, pages, rows } = review;
+  const evidence: Evidence = {
+    body(row) {
+      if (row.status === 'failed') return undefined;
+      const source = boundSource(vault, candidate, row.sourceId);
+      if (source === 'changed') throw CHANGED;
+      return bodyText(source.body).length >= MIN_BODY_CHARS ? source.body : undefined;
+    },
+    quotes(page, row) {
+      if (row.status === 'failed') return undefined;
+      const saved = boundRunFile(run, candidate, quotesFile(page.i));
+      if (saved === 'changed' || !Array.isArray(saved.value) || saved.value.length !== page.claims.length) throw CHANGED;
+      const results: readonly unknown[] = saved.value;
+      return results;
+    },
+    added: page => review.added.flatMap((quote, index): Item[] => quote.page !== page ? [] : [{
+      added: index, quote: cleanHiddenCharacters(quote.quote), found: quote.found,
+      ...(quote.found ? { foundIn: quote.foundIn, lines: quote.lines, occurrences: quote.occurrences, context: cleanHiddenCharacters(quote.context ?? '') } : {}),
+    }]),
+  };
+  let answer: { text?: string; refusal?: string; coverage?: Item };
+  try {
+    if (input.view === 'draft') answer = candidateDraft(input, review);
+    else if (input.view === 'vault' || input.view === 'entry') {
+      answer = otherEntries(run, vault, input, new Set([...candidate.entries.map(entry => entry.id), ...candidate.binding.sources.map(source => source.id)]));
+    } else {
+      if (input.page !== undefined && input.page >= pages.length) return { refusal: 'bad-arguments' };
+      answer = oldEvidence(evidence, input, pages, rows, true);
+    }
+  } catch (error) {
+    if (error === CHANGED) return { refusal: 'changed' };
+    throw error;
+  }
+  if (answer.refusal !== undefined || answer.text === undefined) return { refusal: answer.refusal ?? 'error' };
+  try {
+    replaceRunJson(run, REVIEW_COUNT_FILE, used + 1);
+    // The record is renamed into place, so one that can be read is the record of an answer that was built.
+    if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, answer.coverage);
+  } catch { return { refusal: 'error' }; }
+  return { text: answer.text };
+}
+
+const REVIEW_FIRST_VERSION = 2;
+
 export function readEvidence(ticket: string, args: Record<string, unknown>, options: EvidenceOptions = {}) {
   const input = readArguments(args);
   if (!input) return { refusal: 'bad-arguments' };
@@ -378,6 +478,7 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   const reviewing = checked.kind === 'v';
   const newView = input.view === 'draft' || input.view === 'vault' || input.view === 'entry';
   if (newView && !reviewing) return { refusal: 'bad-arguments' };
+  if (reviewing && record.schemaVersion === REVIEW_FIRST_VERSION) return reviewFirstEvidence(checked, input, options);
   const entries = reviewing ? completePlan(run)?.entries : [];
   if (!entries) return { refusal: 'not-ready' };
   const counter = reviewing ? REVIEW_COUNT_FILE : EVIDENCE_COUNT_FILE;
@@ -398,23 +499,24 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   // Overlapping calls can lose counts. No writer lock or run lease is taken.
   if (!reviewing) replaceRunJson(run, counter, used + 1);
 
-  const answer = oldEvidence(vault, run, input, pages, rows, reviewing);
+  const evidence: Evidence = { body: row => storedBody(vault, row), quotes: (page, row) => readPageQuotes(run, page, row), added: () => [] };
+  const answer = oldEvidence(evidence, input, pages, rows, reviewing);
   if (reviewing && answer.refusal === undefined) replaceRunJson(run, counter, used + 1);
   return answer;
 }
 
-function oldEvidence(vault: string, run: string, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean) {
+function oldEvidence(evidence: Evidence, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean) {
   const { view } = input;
   if (view === 'list') {
     return { text: paginate(input.from, pages.length, pages.length, i => {
       const page = pages[i];
       const row = rows[i];
       if (!page || !row) throw new Error('missing research evidence page');
-      return listItem(vault, page, row, reviewing);
+      return listItem(evidence, page, row, reviewing);
     },
       (items, next) => ({ view, pages: items, total: pages.length, next })) };
   }
-  if (view === 'search') return { text: search(vault, rows, input.page, input.words) };
+  if (view === 'search') return { text: search(evidence, rows, input.page, input.words) };
 
   const i = input.page;
   const { from } = input;
@@ -422,13 +524,16 @@ function oldEvidence(vault: string, run: string, input: EvidenceInput, pages: Re
   const page = pages[i];
   if (!row || !page) throw new Error('missing research evidence page');
   if (view === 'page') {
-    const total = page.claims.length;
-    const saved = from < total ? readPageQuotes(run, page, row) : undefined;
-    return { text: paginate(from, total, total, i => pageClaim(page, saved, i),
+    // The judge's added quotes on the page follow the reader's claims, in the same paging.
+    const claims = page.claims.length;
+    const added = evidence.added(i);
+    const total = claims + added.length;
+    const saved = from < claims ? evidence.quotes(page, row) : undefined;
+    return { text: paginate(from, total, total, at => at < claims ? pageClaim(page, saved, at) : added[at - claims] ?? {},
       (items, next) => ({ view, i, claims: items, total, next })) };
   }
   if (row.status === 'failed') return { refusal: 'no-source' };
-  const body = storedBody(vault, row);
+  const body = evidence.body(row);
   if (body === undefined) return { refusal: 'no-text' };
   const lines = body.split('\n');
   const end = Math.min(from + input.lines, lines.length + 1);

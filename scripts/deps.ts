@@ -540,6 +540,9 @@ export const COUPLINGS: Coupling[] = [
   ...['state-io', 'input-changed', 'id-taken', 'quote-not-found'].map<Coupling>(literal =>
     ['bin/lib/research-plan-stage.ts', 'test/research-candidate.test.mjs', 'the candidate tests compare plan item codes', literal]),
   ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
+  ['bin/lib/research-proposal.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests read the candidate by name', 'candidate-1.json'],
+  ['bin/lib/research-evidence.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests find the coverage records by the start of their name', 'coverage-'],
+  ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-fill-write', 'after-fill-write'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin after-quotes-write', 'after-quotes-write'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'the step tests pin research-orchestrate', 'research-orchestrate'],

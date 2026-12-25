@@ -484,6 +484,22 @@ export function boundStepHashes(ctx: Pick<CandidateRun, 'vault' | 'run' | 'runKe
   return 'fault' in state ? 'state-io' : inputsOf(state.inputs)?.files;
 }
 
+// What a reviewer of a version-2 run reads: the candidate with its hash, the saved added quotes and the page rows,
+// all from the run's files as the binding holds them. `not-ready` until a candidate has its plan result; `changed`
+// when a bound file or the candidate no longer checks out.
+export function reviewCandidate(ctx: CandidateRun) {
+  const state = readRunState(ctx.vault, ctx.run, ctx.runKey);
+  if ('fault' in state) return 'changed';
+  if (!state.candidate || !state.planResult) return 'not-ready';
+  if (state.planResult.status !== 'complete' || state.planResult.candidate !== state.raw.candidate?.sha256) return 'changed';
+  let examined;
+  try { examined = examine(ctx, state.slot, state); }
+  catch { return 'changed'; }
+  if (!('inputs' in examined) || !examined.candidate || !examined.candidateHash) return 'changed';
+  const { candidate, candidateHash, inputs: { added }, finished: { pages, finishedRows: rows } } = examined;
+  return { candidate, hash: candidateHash, added, pages, rows };
+}
+
 // Three reads for the later steps. Each reads a file once and answers from the bytes it read.
 
 // A bound source: its body and frontmatter from one read, or `changed` when it is no longer the source that was bound.
