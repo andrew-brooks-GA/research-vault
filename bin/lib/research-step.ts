@@ -13,7 +13,7 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
-import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
+import { advancePublication, publicationEntries, publicationState, publishSelection } from './research-publication.ts';
 import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -688,7 +688,15 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
   // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
   const saved = flow.changed ? undefined : completePlan(run, plan);
-  const entries = saved?.entries ?? [];
+  // A version-2 run lists and shows the selected entries that are in the vault with their reviewed bytes. A withheld
+  // entry is named by kind and index only, and a finding by kind, index, line and code.
+  const publication = flow.after ? publicationEntries(flow.after.run) : undefined;
+  const selected: PlanEntry[] = (publication?.rows ?? []).map(({ kind, id, sha256 }) => ({ kind, id, sha256, created: true }));
+  const written = selected.filter(entry => checkedEntry(vault, entry) !== undefined);
+  const entries = saved?.entries ?? written;
+  // Once the publication is complete a selected entry that is not there as reviewed is shown as changed; before
+  // that, one that is not written yet is not shown.
+  const shown = state?.answer.publication.status === 'complete' ? selected : written;
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = record.schemaVersion === 1 ? { verdictScope: 'run' } : {};
   return { runKey, ...verdictScope, ...stepAnswer(status, rows, plan, review), ...published, entries: {
@@ -697,5 +705,7 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),
     synthesis: entries.find(row => row.kind === 'synthesis')?.id ?? null,
     reused: [...new Set(entries.filter(row => !row.created).map(row => row.id))],
-  }, ...(saved ? { view: reportView(vault, saved) } : {}) };
+  }, ...(saved ? { view: reportView(vault, saved) } : {}),
+  ...(publication ? { withheld: publication.withheld, findings: publication.findings,
+    view: reportView(vault, { entries: shown, contributing: shown.map(entry => entry.id) }) } : {}) };
 }

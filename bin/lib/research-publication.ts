@@ -73,7 +73,8 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 
 // The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
 // for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
-type StoredVerdict = { decisions: Decision[]; sha256: string; reviewer: string; instructions: number };
+type Finding = { kind: EntryKind; index: number; line: number; code: string };
+type StoredVerdict = { decisions: Decision[]; findings: Finding[]; sha256: string; reviewer: string; instructions: number };
 function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
@@ -94,7 +95,10 @@ function storedVerdict(run: string, candidate: Candidate, hash: string): StoredV
   }
   const entries = new Set(candidate.entries.map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
-  return { decisions, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
+  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap((row): Finding[] =>
+    isPlainObject(row) && isDraftKind(row.kind) && typeof row.index === 'number' && typeof row.line === 'number' && typeof row.code === 'string'
+      ? [{ kind: row.kind, index: row.index, line: row.line, code: row.code }] : []);
+  return { decisions, findings, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
 }
 
 const REVIEW_FIRST_VERSION = 2;
@@ -352,4 +356,18 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
     catch (error) { if (error !== LOCK_BUSY) throw error; }
   }
   return answer(busy ? 'lock-busy' : undefined);
+}
+
+// What the report shows of a run that has a publication record: the selected rows, the entries that were withheld
+// (by kind and index, never by id or text) and the reviewer's findings. A finding is on a flagged entry, and a
+// flagged entry is never written.
+export function publicationEntries(ctx: CandidateRun) {
+  const state = read(ctx);
+  if (!state.record || !state.candidate || !state.verdict) return undefined;
+  const selected = new Set(state.record.rows.map(row => row.id));
+  return {
+    rows: state.record.rows,
+    withheld: state.candidate.entries.filter(entry => !selected.has(entry.id)).map(({ kind, index }) => ({ kind, index })),
+    findings: state.verdict.findings.map(finding => ({ ...finding, written: false })),
+  };
 }

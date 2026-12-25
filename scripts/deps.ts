@@ -563,6 +563,8 @@ export const COUPLINGS: Coupling[] = [
   ...['--unless-verdict', 'research recover <run key>'].map<Coupling>(literal =>
     ['bin/commands/research.ts', 'test/research-recover.test.mjs', 'the recovery tests run the command and read its usage', literal]),
   ['bin/lib/research-run.ts', 'test/research-recover.test.mjs', 'the recovery tests expect the answer of a conditional cancel', 'verdict-stored'],
+  ...['withheld', 'findings'].map<Coupling>(literal =>
+    ['bin/lib/research-step.ts', 'test/research-published-report.test.mjs', 'the report tests read the fields of a version-2 report', literal]),
   ['bin/lib/research-claim.ts', 'test/research-recover.test.mjs', 'the recovery tests write a held lease by name', 'step-lease-'],
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
