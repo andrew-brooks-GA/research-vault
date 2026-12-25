@@ -7,7 +7,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { put } from './helpers.mjs';
+import { put, testEnv } from './helpers.mjs';
 import { prepareResearchEntries } from '../bin/lib/capture-operation.ts';
 
 const NOW = '2026-11-13';
@@ -68,13 +68,13 @@ test('a file at a planned path whose frontmatter does not parse is a destination
 // that never comes, and a synchronous read cannot be timed out from inside the process.
 test('a FIFO at a planned path is a destination conflict, and the call returns', t => {
   const { root, vault } = vaultWithSource(t);
-  execFileSync('mkfifo', [join(vault, NOTE_PATH)]);
+  execFileSync('mkfifo', [join(vault, NOTE_PATH)], { env: testEnv() });
   const before = everyFile(root);
   const module = fileURLToPath(new URL('../bin/lib/capture-operation.ts', import.meta.url));
   const script = `import { prepareResearchEntries } from ${JSON.stringify(module)};
     const prepared = prepareResearchEntries(${JSON.stringify(vault)}, [${JSON.stringify(NOTE)}], { now: ${JSON.stringify(NOW)} });
     console.log(JSON.stringify(prepared.errors));`;
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_LIMIT_MS });
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_LIMIT_MS, env: testEnv() });
   assert.equal(child.error, undefined, 'the child returned within its time limit');
   assert.equal(child.status, 0, child.stderr);
   assert.deepEqual(JSON.parse(child.stdout), [CONFLICT]);
