@@ -261,6 +261,7 @@ const firstRound = (ctx: CandidateRun, slot: number): FirstRound | string | unde
   roundOf(slot) === CORRECTION_ROUND ? reviewCandidate(ctx) : undefined;
 
 type Decisions = readonly (EntryRef & { decision: string })[];
+type FirstVerdict = { decisions: Decisions; findings: readonly EntryRef[] };
 const place = ({ kind, index }: EntryRef): string => `${kind} ${index}`;
 const itemOf = ({ kind, index }: EntryRef, code: string): Item => ({ kind, index: index - 1, code });
 const placesDecided = (decisions: Decisions, decision: string) => new Set(decisions.filter(row => row.decision === decision).map(place));
@@ -282,11 +283,11 @@ function originItems(origins: readonly Origin[], decisions: Decisions): Item[] {
   });
 }
 
-// Against the rendered bytes: a kept entry has the first candidate's, and no other entry has those of a flagged one.
-function renderedItems(entries: readonly CandidateEntry[], origins: readonly Origin[], first: FirstRound, decisions: Decisions): Item[] {
-  const flagged = placesDecided(decisions, 'flagged');
+// Against the rendered bytes: a kept entry has the first candidate's, and no other entry has those of one with a finding,
+// which every flagged entry has. A synthesis supported except for an entry it names can have none, and may come again.
+function renderedItems(entries: readonly CandidateEntry[], origins: readonly Origin[], first: FirstRound, findings: FirstVerdict['findings']): Item[] {
   const before = new Map(first.candidate.entries.map(entry => [place(entry), entry.sha256]));
-  const refusedBytes = new Set([...flagged].map(at => before.get(at)));
+  const refusedBytes = new Set(findings.map(finding => before.get(place(finding))));
   return origins.flatMap((row, at): Item[] => {
     const sha256 = entries[at]?.sha256;
     if (row.origin === 'kept') return sha256 === before.get(place(row.from)) ? [] : [itemOf(row, 'bad-keep')];
@@ -454,7 +455,7 @@ type Wrote = 'after-inputs-file' | 'after-plan-file' | 'after-candidate' | 'afte
 
 // One write of the stage, under the writer lock and the claim: the next file that is missing, or the plan result
 // that a fault before the candidate asks for. `done` when nothing is left to write, or when a fault is only answered.
-async function advance(ctx: StageContext, slot: number, decisions: Decisions): Promise<Wrote> {
+async function advance(ctx: StageContext, slot: number, { decisions, findings }: FirstVerdict): Promise<Wrote> {
   const state = readRunState(ctx.vault, ctx.run, ctx.runKey, roundOf(slot));
   if ('fault' in state || state.slot !== slot || state.planResult) return 'done';
   const first = firstRound(ctx, slot);
@@ -491,7 +492,7 @@ async function advance(ctx: StageContext, slot: number, decisions: Decisions): P
       sha256: entry.sha256, exists: entry.exists };
   });
   if (first && correction) {
-    const items = renderedItems(entries, correction.origins, first, decisions);
+    const items = renderedItems(entries, correction.origins, first, findings);
     if (items.length) return store(refused(items));
   }
   const synthesis = specs.find(spec => spec.type === 'synthesis');
@@ -506,10 +507,10 @@ async function advance(ctx: StageContext, slot: number, decisions: Decisions): P
 
 // The plan stage of a version-2 run. Each file is written in a section of its own under the writer lock, and the
 // event that names it fires after the section, so a stop there leaves the file and nothing after it. A correction's slot
-// is prepared against the first reviewer's `decisions`.
-export async function runCandidateStage(ctx: StageContext, slot: number, decisions: Decisions = []): Promise<'complete'> {
+// is prepared against the first reviewer's `verdict`.
+export async function runCandidateStage(ctx: StageContext, slot: number, verdict: FirstVerdict = { decisions: [], findings: [] }): Promise<'complete'> {
   for (;;) {
-    const wrote = await ctx.locked(() => advance(ctx, slot, decisions));
+    const wrote = await ctx.locked(() => advance(ctx, slot, verdict));
     if (wrote === 'done') return 'complete';
     ctx.options.event?.(wrote);
     if (wrote === 'after-plan-result') return 'complete';

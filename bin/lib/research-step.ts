@@ -595,7 +595,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
         const { work: left, prepare } = after.state();
         if (plan.status === 'complete' && left) {
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
-          if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.decisions);
+          if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.verdict);
           else {
             const publisher = { ...after.run, locked: ctx.locked, options, clock: wallClock, created: ctx.created,
               open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };

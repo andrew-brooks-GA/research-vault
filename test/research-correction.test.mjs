@@ -873,9 +873,15 @@ const except = (fx, result, starts, fields = {}) => {
     result.findings.push({ kind: 'synthesis', index: 1, line: at + 1, code: 'exceeds-evidence', reason: 'wider-scope', ...fields });
   }
 };
-async function reviewedInPart(t, starts, { synthesis, also = () => {}, ...options } = {}) {
+async function disputedInPart(t, starts, { synthesis, also = () => {}, ...options } = {}) {
   const fx = await candidate(t, { version: 5, proposals: [inPart(synthesis)], ...options });
   return decide(fx, result => { except(fx, result, starts); also(result, fx); });
+}
+// The same run once too little of its time is left for a correction round, so that the first selection is published.
+async function reviewedInPart(t, starts, change) {
+  const fx = await disputedInPart(t, starts, change);
+  fx.options.now = minutesIn(241);
+  return fx;
 }
 // The draft without `text`, which stands in it once, and with the section at its end.
 const without = (fx, text, section) => {
@@ -1035,4 +1041,76 @@ test('a second round\'s synthesis is published in part from the second candidate
   assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'answered-in-part', 2, 'decided']);
   assert.deepEqual([entryFiles(fx), ledger(fx)], [[KEPT, SYNTHESIS], []]);
   assert.ok(bytesOf(fx, SYNTHESIS).endsWith(`\n## Entries of this run\n\n- 2026-01-02-reference-finding\n${REMOVED}- Entries of this run left out: 1\n`));
+});
+
+// Spec 60, build step 4: the correction round of a version-5 run.
+test('on a version-5 run a synthesis decided supported-except leaves the round due though every other entry is supported, and the step writes nothing', async t => {
+  const fx = await disputedInPart(t, [DISPUTED]);
+  assert.deepEqual(outcomeOf(await step(fx)), ['unselected', undefined, undefined, 'due']);
+  assert.deepEqual([entryFiles(fx), has(fx, 'publication.json')], [[], false]);
+});
+
+test('on a version-5 run an entry that was not reviewed leaves the round due', async t => {
+  const fx = await decide(await candidate(t, { version: 5 }), result => { result.decisions.find(row => row.kind === 'synthesis').decision = 'not-reviewed'; });
+  assert.deepEqual(outcomeOf(await step(fx)), ['unselected', undefined, undefined, 'due']);
+});
+
+// A correction that keeps every note and question and gives the synthesis `answer`, or without it the blocks it had.
+const rewritten = answer => ({ added: [], questions: [{ keep: { kind: 'question', index: 1 } }], notes: [1, 2].map(index => ({ keep: { kind: 'note', index } })),
+  synthesis: { ...inPart().synthesis, ...(answer ? { answer } : {}) } });
+// The round after a disputed paragraph, with its second verdict stored: the synthesis is supported, unless changed.
+async function correctedInPart(t, change = () => {}) {
+  const fx = await disputedInPart(t, [DISPUTED]);
+  assert.deepEqual(await correct(fx, rewritten([{ p: 'A corrected paragraph', refs: ['c0'] }, PLAIN])), ACCEPTED);
+  assert.equal((await step(fx)).correction, 'candidate');
+  const decisions = [{ kind: 'synthesis', index: 1, decision: 'supported' }];
+  await readWhole(fx, decisions);
+  const result = { ...secondVerdict(fx), decisions };
+  change(result);
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  return fx;
+}
+
+test('a corrected synthesis with the bytes of one decided supported-except with a finding is refused with unchanged', async t => {
+  await refusedPlan(await disputedInPart(t, [DISPUTED]), rewritten(), [{ kind: 'synthesis', index: 0, code: 'unchanged' }]);
+});
+
+test('a synthesis decided supported-except with no finding is taken again with its first bytes once the flagged note it names is corrected under its title, and is published whole', async t => {
+  const fx = await decide(await candidate(t, { version: 5 }), result => {
+    flagNote(result);
+    result.decisions.find(row => row.kind === 'synthesis').decision = 'supported-except';
+  });
+  assert.deepEqual(await correct(fx, { ...correction(), questions: [{ keep: { kind: 'question', index: 1 } }], synthesis: proposal().synthesis }), ACCEPTED);
+  const { correction: state, plan } = await step(fx);
+  assert.deepEqual([state, plan.status, plan.items], ['candidate', 'complete', []]);
+  await decideAgain(fx);
+  assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'answered', 2, 'decided']);
+  assert.equal(bytesOf(fx, SYNTHESIS), draftOf(fx));
+  assert.deepEqual(ledger(fx).map(row => row.verdict), ['PASS']);
+});
+
+test('a corrected synthesis that the second reviewer supports whole gives answered and one PASS row', async t => {
+  const fx = await correctedInPart(t);
+  assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'answered', 2, 'decided']);
+  assert.equal(bytesOf(fx, SYNTHESIS), textIn(fx, 'candidate-4.json', SYNTHESIS));
+  assert.deepEqual(ledger(fx).map(row => row.verdict), ['PASS']);
+});
+
+test('a decided second round is published though its synthesis is withheld and the first could be published in part', async t => {
+  const fx = await correctedInPart(t, result => {
+    result.decisions[0].decision = 'flagged';
+    result.findings.push({ kind: 'synthesis', index: 1, line: 1, code: 'other', reason: 'other' });
+  });
+  const answer = await step(fx);
+  assert.deepEqual([...outcomeOf(answer), answer.removed], ['complete', 'notes', 2, 'decided', undefined]);
+  assert.deepEqual([entryFiles(fx), ledger(fx)], [[KEPT, CORRECTED, QUESTION].sort(), []]);
+});
+
+test('recovery of a round abandoned with a correction handed in publishes the first synthesis in part', async t => {
+  const fx = await disputedInPart(t, [DISPUTED]);
+  assert.deepEqual(await correct(fx, rewritten([PLAIN])), ACCEPTED);
+  const answer = await recover(fx);
+  assert.deepEqual([answer.publication.status, answer.outcome, answer.rounds], ['complete', 'answered-in-part', 1]);
+  assert.equal(bytesOf(fx, SYNTHESIS), without(fx, `${DISPUTED} (sources: ${FIRST})\n\n`, ONE));
+  roundOne(fx);
 });

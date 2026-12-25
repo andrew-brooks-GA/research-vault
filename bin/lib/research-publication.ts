@@ -306,8 +306,11 @@ function roundOfReading(ctx: CandidateRun, state: Reading, clock: Date): RoundSt
     return typeof second === 'string' ? { correction: second === 'pending' ? 'candidate' : 'stopped', plan } : { correction: 'decided', plan, second };
   }
   if (plan.status !== 'none') return { correction: plan.status === 'refused' && plan.proposal < roundSlots(CORRECTION_ROUND).last ? 'refused' : 'stopped', plan };
-  const { rows, verdict } = state.select;
-  if (rows.some(row => row.kind === 'synthesis') || !verdict.decisions.some(row => row.decision === 'flagged')) return { correction: 'none' };
+  const { rows, verdict: { decisions } } = state.select;
+  // From version 5 anything short of `supported` calls for a round, also when the synthesis could be published in part.
+  const wanted = supportsInPart(ctx.record.schemaVersion) ? decisions.some(row => row.decision !== 'supported')
+    : !rows.some(row => row.kind === 'synthesis') && decisions.some(row => row.decision === 'flagged');
+  if (!wanted) return { correction: 'none' };
   return { correction: Date.parse(ctx.record.expires) - clock.getTime() >= CORRECTION_MINUTES_MIN * MS_PER_MINUTE ? 'due' : 'skipped-late' };
 }
 export const correctionState = (ctx: CandidateRun, clock: Date): RoundState | undefined => roundOfReading(ctx, read(ctx), clock);
@@ -321,12 +324,12 @@ const stepSelects = (correction: Correction | undefined): boolean =>
 // a verdict with no record, or a record with no result. A candidate that waits for its reviewer is not work, and
 // neither is a stored repair: only `research recover` tries a repair again. On a version-4 run a verdict with no record
 // is work only when no correction round is due or running, and a correction that is not prepared is work: `prepare`
-// is then its slot and the decisions it is prepared against.
+// is then its slot and the verdict it is prepared against.
 export function publicationState(ctx: CandidateRun, clock: Date) {
   const state = read(ctx);
   const round = roundOfReading(ctx, state, clock);
   const prepare = round?.correction === 'pending' && round.plan && state.select
-    ? { slot: round.plan.proposal, decisions: state.select.verdict.decisions } : undefined;
+    ? { slot: round.plan.proposal, verdict: state.select.verdict } : undefined;
   const work = prepare !== undefined || (state.select !== undefined && stepSelects(round?.correction))
     || (state.record !== undefined && state.answer.publication.status === 'pending');
   const answer: PublicationAnswer = { ...state.answer, ...(round ? { correction: round.correction } : {}) };
