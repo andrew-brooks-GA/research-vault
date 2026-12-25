@@ -575,6 +575,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'test/research-correction.test.mjs', 'the tests read the stored second verdict by name', 'verdict-2.json'],
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the second reviewer\'s call count by name', 'review-evidence-count-2.json'],
   ['bin/lib/research-verdict.ts', 'test/research-correction.test.mjs', 'the tests compare the refusal of a decision on a kept entry', 'kept-entry'],
+  ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the number of verdicts a publication rests on', 'rounds'],
+  ...['firstVerdict', "'replaced'", "'dropped'", 'after-ledger-row'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-correction.test.mjs', 'the tests compare the record of a second round and what became of a first finding\'s entry, and stop at a named point', literal]),
+  ['bin/lib/research-withheld.ts', 'test/research-correction.test.mjs', 'the tests compare the heading of the first round\'s flagged entries', 'first round: the entries its review flagged'],
   ...['publication.json', 'publication-result.json', 'verdict.json'].map<Coupling>(literal =>
     ['bin/lib/research-state.ts', 'test/research-publication.test.mjs', 'the publication tests read and replace the run\'s files by name', literal]),
   ...['nothing-selected', 'unselected', 'destination-changed'].map<Coupling>(literal =>

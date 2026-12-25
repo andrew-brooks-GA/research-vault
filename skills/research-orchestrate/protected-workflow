@@ -53,6 +53,7 @@ const stepResult = object({
   degraded: choice('ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'),
   decisions: object({ supported: integer, flagged: integer, notReviewed: integer, withheld: integer }),
   correction: choice('none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'),
+  rounds: integer,
 }, ['status', 'pages', 'counts', 'plan', 'review'])
 
 const clerkResult = object({ result: choice('answer', 'refused', 'error'), answer: stepResult }, ['result'])

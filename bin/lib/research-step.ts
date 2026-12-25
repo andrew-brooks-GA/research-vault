@@ -695,7 +695,7 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const saved = flow.changed ? undefined : completePlan(run, plan);
   // A version-2 run lists and shows the selected entries that are in the vault with their reviewed bytes. A withheld
   // entry is named by kind and index only, and a finding by the fields `publicFinding` names. A version-3 report
-  // also counts the statements the findings are about.
+  // also counts the statements the findings are about. After two rounds the first review's findings are apart, in `earlier`.
   // They come from the same reading of the run's files as the state above.
   const publication = state?.entries;
   const selected: PlanEntry[] = (publication?.rows ?? []).map(({ kind, id, sha256 }) => ({ kind, id, sha256, created: true }));
@@ -715,5 +715,6 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   }, ...(saved ? { view: reportView(vault, saved) } : {}),
   ...(publication ? { withheld: publication.withheld, findings: publication.findings,
     ...(publication.statements === undefined ? {} : { statements: publication.statements }),
+    ...(publication.earlier ? { earlier: publication.earlier } : {}),
     view: reportView(vault, { entries: shown, contributing: shown.map(entry => entry.id) }) } : {}) };
 }

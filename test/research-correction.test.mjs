@@ -1,17 +1,19 @@
 // Spec 59 stage 3, step 2: when a correction round is due, the correction a second judge hands in, its preparation in
-// slots 4 and 5, and the view that judge reads. Step 3: what the second reviewer reads and the verdict it hands in. Every run folder is built by the calls that build a real one.
+// slots 4 and 5, and the view that judge reads. Step 3: what the second reviewer reads and the verdict it hands in.
+// Step 4: publication after the round, recovery, the report and `research withheld`. Every run folder is built by the calls that build a real one.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
-import { createRun } from '../bin/lib/research-run.ts';
+import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { researchReport, runResearchStep } from '../bin/lib/research-step.ts';
 import { withheldText } from '../bin/lib/research-withheld.ts';
-import { put, tmpVault } from './helpers.mjs';
+import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
-const recover = async fx => (await import('../bin/lib/research-publication.ts')).recoverPublication(fx.runKey, fx.options);
+const recover = async (fx, options) => (await import('../bin/lib/research-publication.ts')).recoverPublication(fx.runKey, { ...fx.options, ...options });
 
 const NOW = new Date('2026-01-02T12:00:00Z');
 const minutesIn = minutes => new Date(NOW.getTime() + minutes * 60_000);
@@ -361,7 +363,7 @@ for (const [what, name] of [['proposal', 'proposal-4.json'], ['candidate', 'cand
 test('a version-3 run with a flagged note and a withheld synthesis publishes at once, and nothing of it names a correction', async t => {
   const fx = await due(t, { version: 3 });
   const answer = await step(fx);
-  assert.deepEqual([answer.publication.status, answer.outcome, 'correction' in answer], ['complete', 'notes', false]);
+  assert.deepEqual([answer.publication.status, answer.outcome, 'correction' in answer, 'rounds' in answer], ['complete', 'notes', false, false]);
   assert.deepEqual(Object.keys(saved(fx, 'publication.json')), ['operationId', 'candidate', 'verdict', 'rows']);
   assert.equal('correction' in await report(fx), false);
 });
@@ -577,4 +579,263 @@ test('the stored second verdict is read back with its decisions, and is invalid 
   const edited = { ...result, decisions: [{ kind: 'note', index: 1, decision: 'supported' }, ...result.decisions] };
   writeFileSync(file(fx, 'verdict-2.json'), JSON.stringify({ ...stored, resultSha256: sha256(JSON.stringify(edited)), result: edited }));
   assert.equal(read(), 'invalid');
+});
+
+// Publication after a round (spec 59 stage 3, step 4).
+const STOP = new Error('clean stop');
+const SECOND_MARK = 'zqsecondnote says the detail still reaches too far';
+const KEPT = 'notes/2026-01-02-reference-finding.md';
+const CORRECTED = 'notes/2026-01-02-further-detail.md';
+const SYNTHESIS = 'synthesis/2026-01-02-overall-finding.md';
+const QUESTION = 'questions/2026-01-02-open-issue.md';
+const LEDGER = '.research-vault-ledger.jsonl';
+const ledger = fx => existsSync(join(fx.vault, LEDGER)) ? readFileSync(join(fx.vault, LEDGER), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+const entryFiles = fx => ['notes', 'questions', 'synthesis'].flatMap(folder => existsSync(join(fx.vault, folder)) ? readdirSync(join(fx.vault, folder)).map(name => `${folder}/${name}`) : []).sort();
+const bytesOf = (fx, path) => readFileSync(join(fx.vault, path), 'utf8');
+const textIn = (fx, name, path) => saved(fx, name).entries.find(entry => entry.path === path).text;
+const stopAt = (fx, point) => assert.rejects(step(fx, { event: fired => { if (fired === point) throw STOP; } }), error => error === STOP);
+// The run with its second verdict stored: every entry that was not kept is read whole and supported, unless changed.
+async function decideAgain(fx, change = () => {}) {
+  await readWhole(fx, SECOND_DECISIONS);
+  const result = secondVerdict(fx);
+  change(result);
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  return fx;
+}
+const twice = async (t, change) => decideAgain(await second(t), change);
+const flagAll = result => {
+  flagNote(result, { note: SECOND_MARK });
+  result.decisions[1].decision = 'flagged';
+  result.findings.push({ kind: 'synthesis', index: 1, line: 1, code: 'other', reason: 'other' });
+};
+const outcomeOf = answer => [answer.publication.status, answer.outcome, answer.rounds, answer.correction];
+const roundOne = fx => {
+  const { round, firstVerdict, candidate: hash } = saved(fx, 'publication.json');
+  assert.deepEqual([round, firstVerdict, hash], [1, undefined, sha256(readFileSync(file(fx, 'candidate-1.json')))]);
+};
+
+test('the round delivers: the kept note has its first bytes, the corrected note and the synthesis the second candidate\'s, and the one PASS row the second reviewer\'s hash', async t => {
+  const fx = await due(t);
+  // The first verdict came from another version of the reviewer, as after an upgrade during the run.
+  const first = saved(fx, 'verdict.json');
+  writeFileSync(file(fx, 'verdict.json'), JSON.stringify({ ...first, reviewer: 'a'.repeat(64) }));
+  await decideAgain(await prepared(fx));
+  assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'answered', 2, 'decided']);
+  assert.deepEqual(entryFiles(fx), [CORRECTED, KEPT, SYNTHESIS].sort());
+  assert.equal(bytesOf(fx, KEPT), textIn(fx, 'candidate-1.json', KEPT));
+  assert.equal(bytesOf(fx, CORRECTED), textIn(fx, 'candidate-4.json', CORRECTED));
+  assert.notEqual(bytesOf(fx, CORRECTED), textIn(fx, 'candidate-1.json', CORRECTED));
+  assert.equal(bytesOf(fx, SYNTHESIS), textIn(fx, 'candidate-4.json', SYNTHESIS));
+  const { reviewer, instructions } = saved(fx, 'verdict-2.json');
+  assert.deepEqual(ledger(fx).map(row => [row.verdict, row.reviewer, row.note]), [['PASS', reviewer, `research run ${fx.runKey}, review instructions ${instructions}`]]);
+  const record = saved(fx, 'publication.json');
+  const hashes = ['candidate-4.json', 'verdict-2.json', 'verdict.json'].map(name => sha256(readFileSync(file(fx, name))));
+  assert.deepEqual([record.round, record.candidate, record.verdict, record.firstVerdict], [2, ...hashes]);
+});
+
+test('a second verdict that flags everything it decides leaves the kept note written and the outcome notes', async t => {
+  const fx = await twice(t, flagAll);
+  assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'notes', 2, 'decided']);
+  assert.deepEqual([entryFiles(fx), ledger(fx)], [[KEPT], []]);
+});
+
+for (const [what, reach, correctionValue] of [
+  ['only a correction\'s proposal', async fx => assert.deepEqual(await correct(fx), ACCEPTED), 'pending'],
+  ['a second candidate and no second verdict', prepared, 'candidate'],
+  ['a refused first correction', async fx => {
+    const wrong = correction();
+    wrong.notes[1] = { keep: { kind: 'note', index: 2 } };
+    await refusedPlan(fx, wrong, [{ kind: 'note', index: 1, code: 'bad-keep' }]);
+  }, 'refused'],
+]) {
+  test(`a run killed in the round with ${what}: recovery publishes the first selection, and rounds is 1`, async t => {
+    const fx = await due(t);
+    await reach(fx);
+    const answer = await recover(fx);
+    assert.deepEqual([answer.publication.status, answer.outcome, answer.rounds], ['complete', 'notes', 1]);
+    assert.deepEqual(outcomeOf(await report(fx)), ['complete', 'notes', 1, correctionValue]);
+    assert.deepEqual(entryFiles(fx), [KEPT, QUESTION]);
+    roundOne(fx);
+  });
+}
+
+test('a run killed after the second verdict and before the record: recovery publishes the second selection', async t => {
+  const fx = await twice(t);
+  const answer = await recover(fx);
+  assert.deepEqual([answer.publication.status, answer.outcome, answer.rounds], ['complete', 'answered', 2]);
+  assert.equal(bytesOf(fx, CORRECTED), textIn(fx, 'candidate-4.json', CORRECTED));
+});
+
+test('a second verdict that was edited: the step makes no record, and recovery publishes the first selection', async t => {
+  const fx = await twice(t);
+  writeFileSync(file(fx, 'verdict-2.json'), '{"candidate":');
+  const before = snapshot(fx.vault);
+  assert.deepEqual(outcomeOf(await step(fx)), ['unselected', undefined, undefined, 'stopped']);
+  assert.deepEqual(snapshot(fx.vault), before);
+  assert.deepEqual([(await recover(fx)).outcome, entryFiles(fx)], ['notes', [KEPT, QUESTION]]);
+  roundOne(fx);
+});
+
+for (const [what, quick] of [['recovery', 'recover'], ['the second verdict', 'verdict']]) {
+  test(`a recovery and a second verdict wait for the writer lock together and ${what} is first: it decides, and the files agree with it`, async t => {
+    const fx = await second(t);
+    await readWhole(fx, SECOND_DECISIONS);
+    const lock = join(fx.vault, '.capture-operations', 'writer.lock');
+    mkdirSync(lock);
+    const waiting = new Set();
+    // The lock is let go once both wait. The one that looks again soon takes it.
+    const options = who => ({ lockWaitMs: 20_000, lockPollMs: who === quick ? 5 : 1000, monotonicNow: undefined, event: point => {
+      if (point !== 'waiting-for-writer-lock' || waiting.has(who)) return;
+      waiting.add(who);
+      if (waiting.size === 2) rmdirSync(lock);
+    } });
+    const [recovered, handedIn] = await Promise.all([recover(fx, options('recover')), reviewAgain(fx, secondVerdict(fx), options('verdict'))]);
+    const verdictFirst = quick === 'verdict';
+    assert.deepEqual(handedIn, verdictFirst ? ACCEPTED : refusal('closed'));
+    assert.equal(has(fx, 'verdict-2.json'), verdictFirst);
+    assert.deepEqual([recovered.publication.status, recovered.outcome, recovered.rounds], verdictFirst ? ['complete', 'answered', 2] : ['complete', 'notes', 1]);
+    assert.equal(saved(fx, 'publication.json').round, verdictFirst ? 2 : 1);
+    assert.deepEqual(entryFiles(fx), verdictFirst ? [CORRECTED, KEPT, SYNTHESIS].sort() : [KEPT, QUESTION]);
+  });
+}
+
+test('a cancel during the round, before any record, publishes nothing', async t => {
+  const fx = await twice(t);
+  await cancelRun(fx.vault, fx.runKey);
+  const before = snapshot(fx.vault);
+  assert.deepEqual(await step(fx), { refusal: 'cancelled' });
+  const answer = await recover(fx);
+  assert.deepEqual([answer.code, answer.publication.status, answer.outcome, answer.rounds], ['cancelled', 'unselected', undefined, undefined]);
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+test('a cancel after the record of the second round does not stop the recovery', async t => {
+  const fx = await twice(t);
+  await stopAt(fx, 'after-record');
+  await cancelRun(fx.vault, fx.runKey);
+  const answer = await recover(fx);
+  assert.deepEqual([answer.publication.status, answer.outcome, answer.rounds], ['complete', 'answered', 2]);
+});
+
+test('a run that expires during the round publishes nothing, and the report shows no outcome', async t => {
+  const fx = await second(t);
+  const late = { now: minutesIn(361) };
+  const before = snapshot(fx.vault);
+  assert.equal((await recover(fx, late)).code, 'expired');
+  assert.deepEqual(await reviewAgain(fx, secondVerdict(fx), late), refusal('expired'));
+  assert.deepEqual(outcomeOf(await report(fx, late)), ['unselected', undefined, undefined, 'candidate']);
+  assert.deepEqual(snapshot(fx.vault), before);
+});
+
+for (const [what, name, damage] of [
+  ['candidate is gone', 'candidate-4.json', path => rmSync(path)],
+  ['second verdict is gone', 'verdict-2.json', path => rmSync(path)],
+  ['first verdict was edited', 'verdict.json', path => writeFileSync(path, readFileSync(path, 'utf8').replace('"flagged"', '"supported"'))],
+  ['first verdict is another one', 'verdict.json', path => writeFileSync(path, readFileSync(path, 'utf8').replace(/"reviewer":"[a-f0-9]+"/, `"reviewer":"${'a'.repeat(64)}"`))],
+]) {
+  test(`a record of the second round whose ${what} needs repair, and the first selection is not published`, async t => {
+    const fx = await twice(t);
+    await stopAt(fx, 'after-record');
+    damage(file(fx, name));
+    const before = snapshot(fx.folder).filter(([path]) => !path.startsWith('step-'));
+    for (const answer of [await step(fx), await recover(fx), await report(fx)]) {
+      assert.deepEqual([answer.publication, answer.outcome, answer.rounds], [{ status: 'needs-repair', code: 'state-io' }, undefined, 2]);
+    }
+    assert.deepEqual(withheldText(fx.runKey, { flag: fx.vault, isTTY: true }), { refusal: 'state-io' });
+    assert.deepEqual(entryFiles(fx), []);
+    assert.deepEqual(snapshot(fx.folder).filter(([path]) => !path.startsWith('step-')), before);
+  });
+}
+
+test('recovery run twice after the ledger row of a second round was appended adds no second row', async t => {
+  const fx = await twice(t);
+  await stopAt(fx, 'after-ledger-row');
+  assert.equal(ledger(fx).length, 1);
+  for (let i = 0; i < 2; i++) assert.equal((await recover(fx)).outcome, 'answered');
+  assert.equal(ledger(fx).length, 1);
+});
+
+// A first verdict that flags the question and the second note; a correction that drops the one and puts the other's
+// replacement first; and a second verdict that flags the replacement.
+async function reordered(t) {
+  const fx = await decide(await candidate(t), result => {
+    flagNote(result, { note: NOTE_MARK });
+    result.decisions[0].decision = 'flagged';
+    result.findings.push({ kind: 'question', index: 1, line: 1, code: 'other', reason: 'other' });
+  });
+  const swapped = correction();
+  swapped.notes.reverse();
+  assert.deepEqual(await correct(fx, swapped), ACCEPTED);
+  await step(fx);
+  const decisions = [{ kind: 'note', index: 1, decision: 'flagged' }, { kind: 'synthesis', index: 1, decision: 'supported' }];
+  await readWhole(fx, decisions);
+  const result = { ...secondVerdict(fx), decisions, findings: [{ kind: 'note', index: 1, line: DETAIL_LINE, code: 'exceeds-evidence', reason: 'count', note: SECOND_MARK }] };
+  assert.deepEqual(await reviewAgain(fx, result), ACCEPTED);
+  return fx;
+}
+
+test('the report after two rounds gives each first finding apart with what became of its entry, and counts only the second candidate\'s', async t => {
+  const fx = await reordered(t);
+  await step(fx);
+  const shown = await report(fx);
+  assert.deepEqual(outcomeOf(shown), ['complete', 'notes', 2, 'decided']);
+  assert.deepEqual(shown.earlier, [
+    { kind: 'note', index: 2, line: DETAIL_LINE, code: 'exceeds-evidence', written: false, reason: 'wider-scope', became: 'replaced', by: { kind: 'note', index: 1 } },
+    { kind: 'question', index: 1, line: 1, code: 'other', written: false, reason: 'other', became: 'dropped' }]);
+  assert.deepEqual(shown.findings, [{ kind: 'note', index: 1, line: DETAIL_LINE, code: 'exceeds-evidence', written: false, reason: 'count' }]);
+  assert.equal(shown.statements, 1);
+  assert.deepEqual(shown.decisions, { supported: 2, flagged: 1, notReviewed: 0, withheld: 1 });
+  assert.deepEqual(shown.withheld, [{ kind: 'note', index: 1 }, { kind: 'synthesis', index: 1 }]);
+  assert.deepEqual([shown.entries.notes, shown.entries.synthesis, shown.view.notes.map(note => note.title)], [['2026-01-02-reference-finding'], null, ['Reference finding']]);
+});
+
+test('withheld after two rounds prints the second candidate\'s unselected entries, then the first candidate\'s flagged ones with what became of each', async t => {
+  const fx = await reordered(t);
+  await step(fx);
+  const before = snapshot(fx.vault);
+  const { text } = withheldText(fx.runKey, { flag: fx.vault, isTTY: true });
+  assert.deepEqual(snapshot(fx.vault), before);
+  assert.deepEqual(text.split('\n').filter(line => /^(== |first round)/.test(line)), [
+    '== note 1: flagged ==', '== synthesis 1: supported, held back for what it names ==',
+    'first round: the entries its review flagged, and what became of each', '== question 1: flagged, dropped ==', '== note 2: flagged, replaced by note 1 ==']);
+  const [published, earlier] = text.split('first round: ');
+  assert.match(published, /^24 \| The page adds a detail for one case[^\n]*\n {3}> finding: exceeds-evidence, reason count\n {3}> note: zqsecondnote/m);
+  assert.match(earlier, /^24 \| The page adds a detail\\\.[^\n]*\n {3}> finding: exceeds-evidence, reason wider-scope\n {3}> note: zqprivatenote/m);
+  assert.ok(!published.includes(NOTE_MARK) && !earlier.includes(SECOND_MARK));
+});
+
+test('withheld of a run whose round was abandoned prints the first candidate\'s entries and no second section', async t => {
+  const fx = await second(t);
+  await recover(fx);
+  const { text } = withheldText(fx.runKey, { flag: fx.vault, isTTY: true });
+  assert.deepEqual(text.split('\n').filter(line => /^(== |first round|unpublished)/.test(line)), ['== note 2: flagged ==', '== synthesis 1: supported, held back for what it names ==']);
+});
+
+test('neither reviewer\'s note is in a step answer, a report or a recovery\'s output after two rounds', async t => {
+  const fx = await twice(t, flagAll);
+  assert.ok(saved(fx, 'verdict.json').result.findings[0].note === NOTE_MARK && saved(fx, 'verdict-2.json').result.findings[0].note === SECOND_MARK);
+  const said = [await report(fx)];
+  await stopAt(fx, 'after-record');
+  said.push(await report(fx));
+  // The child runs on the real clock: a record that exists is finished after the expiry.
+  const child = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'research', 'recover', fx.runKey, '--vault', fx.vault],
+    { encoding: 'utf8', timeout: 120_000, env: testEnv() });
+  assert.deepEqual([JSON.parse(child.stdout).outcome, JSON.parse(child.stdout).rounds], ['notes', 2]);
+  const answer = await step(fx);
+  assert.deepEqual([answer.review.findings, 'earlier' in answer], [[], false]);
+  const shown = await report(fx);
+  assert.equal(shown.earlier.length, 1);
+  said.push(child.stdout, child.stderr, answer, shown);
+  assert.doesNotMatch(JSON.stringify(said), /zqprivatenote|zqsecondnote/);
+});
+
+test('a version-4 run with no round due records round 1, and a record without a round is still read as complete', async t => {
+  const fx = await decide(await candidate(t), () => {});
+  assert.deepEqual(outcomeOf(await step(fx)), ['complete', 'answered', 1, 'none']);
+  roundOne(fx);
+  const { round, ...older } = saved(fx, 'publication.json');
+  assert.equal(round, 1);
+  writeFileSync(file(fx, 'publication.json'), JSON.stringify(older));
+  const shown = await report(fx);
+  assert.deepEqual([...outcomeOf(shown), 'earlier' in shown], ['complete', 'answered', 1, 'none', false]);
 });

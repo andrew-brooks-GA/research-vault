@@ -17,7 +17,7 @@ import type { Candidate, CandidateRun } from './research-candidate.ts';
 import { isDraftKind, lintCreated } from './research-plan-stage.ts';
 import type { EntryKind, LintRow, PlanAnswer } from './research-plan-stage.ts';
 import { CORRECTION_ROUND, roundSlots } from './research-proposal.ts';
-import type { Round } from './research-proposal.ts';
+import type { EntryRef, Round } from './research-proposal.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
 import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
@@ -26,7 +26,7 @@ import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
-import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, SECOND_VERDICT_FILE } from './research-state.ts';
+import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE } from './research-state.ts';
 import { FINDING_CODES } from './research-review.ts';
 import { againstShape, DECISIONS, REASONS, verdictFile } from './research-verdict.ts';
 import type { Against, NamedEntry } from './research-verdict.ts';
@@ -64,20 +64,24 @@ export type PublicationAnswer = {
   // How the reviewer decided the entries: supported, flagged, not reviewed, and supported but withheld for what they name.
   decisions?: Counts;
   correction?: Correction;
+  // Of a version-4 run with a publication record: the number of verdicts the publication rests on.
+  rounds?: Round;
 };
 
 const key = (row: { kind: EntryKind; index: number }) => `${row.kind} ${row.index}`;
 
 export function selection(candidate: Candidate, decisions: readonly Decision[]): { rows: SelectedRow[]; counts: Counts } {
   const decided = new Map(decisions.map(row => [key(row), row.decision]));
-  const supported = candidate.entries.filter(entry => decided.get(key(entry)) === 'supported');
+  // An entry a correction kept has no second decision: the first reviewer supported it.
+  const isSupported = (entry: EntryRef) => isKept(candidate, entry) || decided.get(key(entry)) === 'supported';
+  const supported = candidate.entries.filter(isSupported);
   const kept = new Set(supported.filter(entry => entry.kind !== 'synthesis').map(entry => entry.id));
   // A source in the contributing list needs no decision: only the run's own notes and questions are looked for.
   const own = new Set(candidate.entries.map(entry => entry.id));
   const whole = candidate.contributing.every(id => !own.has(id) || kept.has(id));
   const rows: SelectedRow[] = [];
   for (const [position, entry] of candidate.entries.entries()) {
-    if (decided.get(key(entry)) !== 'supported' || (entry.kind === 'synthesis' && !whole)) continue;
+    if (!isSupported(entry) || (entry.kind === 'synthesis' && !whole)) continue;
     rows.push({ position, kind: entry.kind, index: entry.index, captureIndex: rows.length, id: entry.id, path: entry.path, sha256: entry.sha256 });
   }
   const count = (decision: Decision['decision']) => decisions.filter(row => row.decision === decision).length;
@@ -138,7 +142,7 @@ const ledgerNote = (runKey: string, instructions: number) => `research run ${run
 
 // What a finished publication delivers now, from what is in the vault now. `complete` is a record of what happened
 // and is never taken back; an entry deleted or edited since lowers the outcome or leaves none.
-function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly SelectedRow[], verdict: StoredVerdict): Pick<PublicationAnswer, 'outcome' | 'degraded'> {
+function outcomeOf(ctx: CandidateRun, { candidate, rows, verdict }: RoundSelection): Pick<PublicationAnswer, 'outcome' | 'degraded'> {
   const present = rows.filter(row => isWritten(ctx.vault, row));
   const synthesis = present.find(row => row.kind === 'synthesis');
   if (!synthesis) {
@@ -158,68 +162,99 @@ function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly Selec
   return { degraded: 'ledger-missing' };
 }
 
-type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[]; correction?: Correction };
-const sameRows = (left: unknown, right: readonly SelectedRow[]): boolean => JSON.stringify(left) === JSON.stringify(right);
+// The record of a round-2 publication names the second candidate and the second verdict, and beside them the first
+// verdict. `round` stands in the records of version-4 runs; a record without it is a round-1 record.
+type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[]; correction?: Correction; round?: Round; firstVerdict?: string };
+export function recordRound(saved: unknown): Round | undefined {
+  if (!isPlainObject(saved)) return undefined;
+  if (saved.round === CORRECTION_ROUND) return CORRECTION_ROUND;
+  return saved.round === undefined || saved.round === 1 ? 1 : undefined;
+}
 
-// Where a version-2 run is after its plan: read from the run's files, with no lock and no write. `record` is given
-// when a valid publication record exists; `select` when a valid verdict waits for one.
+// A round's candidate and its verdict, with the selection they give. Without one: the candidate is not ready or does not
+// check out, or the verdict is not there or does not.
 type Review = Exclude<ReturnType<typeof reviewCandidate>, string>;
+export type RoundSelection = { candidate: Candidate; hash: string; verdict: StoredVerdict; rows: SelectedRow[]; counts: Counts; specs: Review['specs']; pages: Review['rows'] };
+export function roundSelection(ctx: CandidateRun, round: Round): RoundSelection | 'not-ready' | 'changed' | 'pending' | 'invalid' {
+  const review = reviewCandidate(ctx, round);
+  if (typeof review === 'string') return review;
+  const { candidate, hash, specs, rows: pages } = review;
+  const verdict = storedVerdict(ctx.run, candidate, hash, round);
+  if (verdict === undefined) return 'pending';
+  return verdict === 'invalid' ? verdict : { candidate, hash, verdict, ...selection(candidate, verdict.decisions), specs, pages };
+}
+
+// Whether a saved record is the selection computed again, for the candidate and the verdicts of its round.
+export const isRecordOf = (saved: unknown, runKey: string, published: RoundSelection, first: RoundSelection): boolean =>
+  isPlainObject(saved) && saved.operationId === publicationOperationId(runKey) && saved.candidate === published.hash
+  && saved.verdict === published.verdict.sha256 && JSON.stringify(saved.rows) === JSON.stringify(published.rows)
+  && recordRound(saved) === (published === first ? 1 : CORRECTION_ROUND) && saved.firstVerdict === (published === first ? undefined : first.verdict.sha256);
+
+// Where a version-2 run is after its plan: read from the run's files, with no lock and no write. `select` is given when
+// a valid first verdict waits for a record; `record` when a valid record exists, with the round it publishes, and
+// `first` beside it when that is the second.
 // `correction` is what a record that exists says of the round, whether or not the record is valid.
-type Reading = { answer: PublicationAnswer; correction?: Correction;
-  select?: { candidate: Candidate; hash: string; verdict: StoredVerdict; rows: SelectedRow[] };
-  record?: PublicationRecord; candidate?: Candidate; verdict?: StoredVerdict; specs?: Review['specs']; pages?: Review['rows'] };
+type Reading = { answer: PublicationAnswer; correction?: Correction; select?: RoundSelection;
+  record?: PublicationRecord; published?: RoundSelection; first?: RoundSelection };
+const UNDECIDED: Record<Extract<ReturnType<typeof roundSelection>, string>, 'none' | 'pending' | 'needs-repair'> =
+  { 'not-ready': 'none', changed: 'none', pending: 'pending', invalid: 'needs-repair' };
 function read(ctx: CandidateRun): Reading {
-  const none: PublicationAnswer = { review: { status: 'none', findings: [] }, publication: { status: 'none' } };
-  const review = reviewCandidate(ctx);
-  if (typeof review === 'string') return { answer: none };
-  const { candidate, hash } = review;
-  const verdict = storedVerdict(ctx.run, candidate, hash);
-  if (verdict === undefined) return { answer: { ...none, review: { status: 'pending', findings: [] } } satisfies PublicationAnswer };
-  if (verdict === 'invalid') return { answer: { ...none, review: { status: 'needs-repair', findings: [] } } satisfies PublicationAnswer };
-  const decided: PublicationAnswer['review'] = { status: 'decided', findings: [] };
-  const { rows, counts } = selection(candidate, verdict.decisions);
-  const repair = (code: PublicationCode): PublicationAnswer => ({ review: decided, publication: { status: 'needs-repair', code }, decisions: counts });
-  let saved, result;
+  let saved: unknown, result: unknown, unreadable = false;
   try {
     saved = readRunJson(ctx.run, PUBLICATION_FILE);
     result = readRunJson(ctx.run, PUBLICATION_RESULT_FILE);
-  } catch { return { answer: repair('state-io') }; }
+  } catch { unreadable = true; }
+  const round = recordRound(saved);
+  const first = roundSelection(ctx, 1);
+  // A record of the second round is never answered from the first: what it names is there and valid, or it needs repair.
+  if (typeof first === 'string' && round !== CORRECTION_ROUND) {
+    return { answer: { review: { status: UNDECIDED[first], findings: [] }, publication: { status: 'none' } } };
+  }
+  const published = round === CORRECTION_ROUND ? roundSelection(ctx, round) : first;
+  const decided: PublicationAnswer['review'] = { status: 'decided', findings: [] };
+  const known = { ...(typeof published === 'string' ? {} : { decisions: published.counts }),
+    ...(round !== undefined && hasCorrectionRound(ctx.record.schemaVersion) ? { rounds: round } : {}) };
+  const repair = (code: PublicationCode): PublicationAnswer => ({ review: decided, publication: { status: 'needs-repair', code }, ...known });
+  const said = saved === undefined ? {} : { correction: CORRECTIONS.find(value => isPlainObject(saved) && value === saved.correction) ?? 'none' };
+  if (unreadable || typeof first === 'string' || typeof published === 'string') return { answer: repair('state-io'), ...said };
   const stored = isPlainObject(result) ? result : undefined;
-  const code = PUBLICATION_CODES.find(known => known === stored?.code);
+  const code = PUBLICATION_CODES.find(value => value === stored?.code);
   if (saved === undefined) {
     // A result with no record is the repair a step stored when it refused before making one.
-    if (result === undefined) return { answer: { review: decided, publication: { status: 'unselected' }, decisions: counts } satisfies PublicationAnswer, select: { candidate, hash, verdict, rows } };
+    if (result === undefined) return { answer: { review: decided, publication: { status: 'unselected' }, ...known }, select: first };
     return { answer: repair(stored?.publication === 'needs-repair' && code ? code : 'state-io') };
   }
-  // The record must be the selection computed again, for this candidate and this verdict.
-  const correction = CORRECTIONS.find(known => isPlainObject(saved) && known === saved.correction) ?? 'none';
-  if (!isPlainObject(saved) || saved.operationId !== publicationOperationId(ctx.runKey) || saved.candidate !== hash
-      || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io'), correction };
-  const record: PublicationRecord = { operationId: saved.operationId, candidate: hash, verdict: verdict.sha256, rows };
-  const selected = { record, correction, candidate, verdict, specs: review.specs, pages: review.rows };
-  if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, ...selected };
+  if (!isRecordOf(saved, ctx.runKey, published, first)) return { answer: repair('state-io'), ...said };
+  const { rows } = published;
+  const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: published.hash, verdict: published.verdict.sha256, rows };
+  const selected = { ...said, record, published, ...(published === first ? {} : { first }) };
+  if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, ...known }, ...selected };
   if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), ...selected };
   if (stored?.publication === 'complete' && rows.length > 0) {
-    return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, candidate, rows, verdict), decisions: counts } satisfies PublicationAnswer, ...selected };
+    return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, published), ...known }, ...selected };
   }
   if (stored?.publication === 'nothing-selected' && rows.length === 0) {
-    return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer, ...selected };
+    return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', ...known }, ...selected };
   }
-  return { answer: repair('state-io'), correction };
+  return { answer: repair('state-io'), ...said };
 }
 
-type RoundState = { correction: Correction; plan?: PlanAnswer };
+type RoundState = { correction: Correction; plan?: PlanAnswer; second?: RoundSelection };
 // Where the correction round stands: from the first candidate and verdict (`state` is a reading of them), the
-// correction's proposals and plan results, the second candidate, whether a second verdict is stored, and the clock. The
-// time left decides only whether a round starts. With a record it is what the record says. `plan` is the plan of the
-// newest correction, while the round has one and there is no record. `undefined` for a run of version 1 to 3.
+// correction's proposals and plan results, the second candidate and verdict, and the clock. The time left decides only
+// whether a round starts. A second verdict that does not check out stops the round. With a record it is what the record
+// says. `plan` is the plan of the newest correction, while the round has one and there is no record; `second` is what a
+// decided round selects. `undefined` for a run of version 1 to 3.
 function roundOfReading(ctx: CandidateRun, state: Reading, clock: Date): RoundState | undefined {
   if (!hasCorrectionRound(ctx.record.schemaVersion)) return undefined;
   if (state.correction) return { correction: state.correction };
   if (!state.select) return { correction: 'none' };
   const plan = candidatePlanState(ctx, true, CORRECTION_ROUND);
   if (plan.status === 'pending') return { correction: 'pending', plan };
-  if (plan.status === 'complete') return { correction: runFile(ctx.run, SECOND_VERDICT_FILE).entry ? 'decided' : 'candidate', plan };
+  if (plan.status === 'complete') {
+    const second = roundSelection(ctx, CORRECTION_ROUND);
+    return typeof second === 'string' ? { correction: second === 'pending' ? 'candidate' : 'stopped', plan } : { correction: 'decided', plan, second };
+  }
   if (plan.status !== 'none') return { correction: plan.status === 'refused' && plan.proposal < roundSlots(CORRECTION_ROUND).last ? 'refused' : 'stopped', plan };
   const { rows, verdict } = state.select;
   if (rows.some(row => row.kind === 'synthesis') || !verdict.decisions.some(row => row.decision === 'flagged')) return { correction: 'none' };
@@ -228,9 +263,9 @@ function roundOfReading(ctx: CandidateRun, state: Reading, clock: Date): RoundSt
 export const correctionState = (ctx: CandidateRun, clock: Date): RoundState | undefined => roundOfReading(ctx, read(ctx), clock);
 
 // Whether a step may make the publication record now. While a round is due or running it may not.
-// Step 4 of spec 59 stage 3 adds `decided` here, with the record of the second candidate; `stopped` is recovery's alone.
+// `stopped` is recovery's alone.
 const stepSelects = (correction: Correction | undefined): boolean =>
-  correction === undefined || correction === 'none' || correction === 'skipped-late';
+  correction === undefined || correction === 'none' || correction === 'skipped-late' || correction === 'decided';
 
 // The state and, from the same reading of the files, whether a ticketed step has something to do after the plan:
 // a verdict with no record, or a record with no result. A candidate that waits for its reviewer is not work, and
@@ -254,7 +289,8 @@ type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<
 
 // One step of publication, under the writer lock and the claim. The record is made only after a check under the
 // lock that the run is neither cancelled nor expired: a marker made first means no record. Whether a correction round is
-// due or running is looked at there too; with `retry`, which is `research recover`, the record closes the round.
+// due or running is looked at there too; with `retry`, which is `research recover`, the record closes the round. A round
+// that is decided publishes the second candidate, and any other the first.
 export async function advancePublication(ctx: StepContext, retry = false): Promise<void> {
   const made = await ctx.locked(() => {
     if (!ctx.open()) return false;
@@ -262,10 +298,11 @@ export async function advancePublication(ctx: StepContext, retry = false): Promi
     const state = read(ctx);
     const { select } = state;
     if (!select) return false;
-    const correction = roundOfReading(ctx, state, ctx.clock())?.correction;
-    if (!retry && !stepSelects(correction)) return false;
-    const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: select.hash, verdict: select.verdict.sha256, rows: select.rows,
-      ...(correction === undefined ? {} : { correction }) };
+    const round = roundOfReading(ctx, state, ctx.clock());
+    if (!retry && !stepSelects(round?.correction)) return false;
+    const { hash, verdict, rows } = round?.second ?? select;
+    const record: PublicationRecord = { operationId: publicationOperationId(ctx.runKey), candidate: hash, verdict: verdict.sha256, rows,
+      ...(round ? { correction: round.correction, round: round.second ? CORRECTION_ROUND : 1 } : {}), ...(round?.second ? { firstVerdict: select.verdict.sha256 } : {}) };
     replaceRunJson(ctx.run, PUBLICATION_FILE, record);
     return true;
   });
@@ -273,9 +310,9 @@ export async function advancePublication(ctx: StepContext, retry = false): Promi
   await ctx.locked(() => {
     const state = read(ctx);
     const { status } = state.answer.publication;
-    if (!state.record || state.record.rows.length || !state.candidate || (status !== 'pending' && !(retry && status === 'needs-repair'))) return;
+    if (!state.record || state.record.rows.length || !state.published || (status !== 'pending' && !(retry && status === 'needs-repair'))) return;
     // An empty selection writes nothing, and still checks what a publication checks before it finishes.
-    const { candidate } = state;
+    const { candidate } = state.published;
     const changed = candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed');
     const taken = checkDestinations(ctx.vault, candidate, new Set()) !== undefined;
     replaceRunJson(ctx.run, PUBLICATION_RESULT_FILE, changed ? { publication: 'needs-repair', code: 'input-changed', lint: [] }
@@ -315,9 +352,9 @@ function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict):
 export async function publishSelection(ctx: StepContext, retry = false): Promise<'done' | 'lock-busy'> {
   const state = read(ctx);
   const status = state.answer.publication.status;
-  if (!state.record || !state.candidate || !state.verdict || !state.specs || !state.record.rows.length
+  if (!state.record || !state.published || !state.record.rows.length
       || (status !== 'pending' && !(retry && status === 'needs-repair'))) return 'done';
-  const { record, candidate, verdict, specs: planned } = state;
+  const { record, published: { candidate, verdict, specs: planned } } = state;
   const store = async (result: { publication: 'complete'; lint: LintRow[] } | { publication: 'needs-repair'; code: PublicationCode; lint: [] }): Promise<'done'> => {
     await ctx.locked(() => replaceRunJson(ctx.run, PUBLICATION_RESULT_FILE, result));
     ctx.options.event?.('after-result');
@@ -357,7 +394,8 @@ type RecoveryOptions = TicketOptions & { lockWaitMs?: number; lockPollMs?: numbe
 export type RecoveryAnswer = Partial<PublicationAnswer> & { code?: 'no-run' | 'old-run' | 'nothing-to-recover' | 'lock-busy' | 'cancelled' | 'expired'; written?: string[] };
 
 // Finishes a version-2 run's publication with no ticket: after a verdict is stored, whatever stopped the Workflow.
-// It makes the record when none exists and the run is neither cancelled nor expired, publishes a record's rows, and
+// It makes the record when none exists and the run is neither cancelled nor expired, from the second round when that is
+// decided and from the first when not, publishes a record's rows, and
 // tries a stored repair again. It takes the run's claim, so it and a step do not work at once.
 export async function recoverPublication(runKey: string, options: RecoveryOptions = {}): Promise<RecoveryAnswer> {
   let vault, run, record;
@@ -450,18 +488,28 @@ function publicFinding(vault: string, finding: Finding, pages: Review['rows'], e
     ...(against ? { against: publicAgainst(vault, against, pages, entries) } : {}) };
 }
 
+// What became of an entry the first review flagged: the entry of the second candidate that replaced it, or nothing did.
+type Became = { became: 'replaced'; by: EntryRef } | { became: 'dropped' };
+export function becameOf(second: Candidate, flagged: EntryRef): Became {
+  const by = second.correction?.origins.find(row => row.origin === 'corrected' && key(row.from) === key(flagged));
+  return by ? { became: 'replaced', by: { kind: by.kind, index: by.index } } : { became: 'dropped' };
+}
+
 // What the report shows of a run that has a publication record: the selected rows, the entries that were withheld
 // (by kind and index, never by id or text) and the reviewer's findings. For a version-3 run, also the number of
-// statements they are about: each group is one, and so is each finding with no group.
-function entriesOf(ctx: CandidateRun, state: Reading) {
-  if (!state.record || !state.candidate || !state.verdict || !state.pages) return undefined;
-  const { pages, verdict: { findings, entries } } = state;
-  const selected = new Set(state.record.rows.map(row => row.id));
+// statements they are about: each group is one, and so is each finding with no group. All of it is of the published
+// candidate; after two rounds the first review's findings stand apart, each with what became of its entry.
+function entriesOf(ctx: CandidateRun, { record, published, first }: Reading) {
+  if (!record || !published) return undefined;
+  const { candidate, pages, verdict: { findings, entries } } = published;
+  const selected = new Set(record.rows.map(row => row.id));
   return {
-    rows: state.record.rows,
-    withheld: state.candidate.entries.filter(entry => !selected.has(entry.id)).map(({ kind, index }) => ({ kind, index })),
+    rows: record.rows,
+    withheld: candidate.entries.filter(entry => !selected.has(entry.id)).map(({ kind, index }) => ({ kind, index })),
     findings: findings.map(finding => publicFinding(ctx.vault, finding, pages, entries)),
     ...(givesReasons(ctx.record.schemaVersion)
       ? { statements: new Set(findings.flatMap(({ group }) => group ?? [])).size + findings.filter(({ group }) => group === undefined).length } : {}),
+    ...(first ? { earlier: first.verdict.findings.map(finding =>
+      ({ ...publicFinding(ctx.vault, finding, first.pages, first.verdict.entries), ...becameOf(candidate, finding) })) } : {}),
   };
 }

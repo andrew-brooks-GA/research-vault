@@ -431,6 +431,7 @@ for (const [name, select, expected] of [
 }
 
 for (const [name, select, fields] of [
+  ['the answer', schema => schema, ['rounds']],
   ['pages[]', schema => schema.pages.items.properties, ['i', 'quotesChecked', 'quotesFound', 'sameAs']],
   ['counts', schema => schema.counts.properties,
     ['pages', 'captured', 'reused', 'sameDocument', 'failed', 'filled', 'quotesChecked', 'quotesFound']],
