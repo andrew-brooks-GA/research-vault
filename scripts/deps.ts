@@ -550,7 +550,14 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-state.ts', 'test/research-publication.test.mjs', 'the publication tests read and replace the run\'s files by name', literal]),
   ...['nothing-selected', 'unselected', 'destination-changed'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'test/research-publication.test.mjs', 'the publication tests compare the states and codes of an answer', literal]),
-  ['bin/lib/research-step.ts', 'test/research-publication.test.mjs', 'the publication tests stop the step after the record', 'after-record'],
+  ['bin/lib/research-publication.ts', 'test/research-publication.test.mjs', 'the publication tests stop the step after the record', 'after-record'],
+  ...['after-record', 'after-capture', 'after-ledger-row'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-publish.test.mjs', 'the publishing tests stop the step at a named point', literal]),
+  ...['publication-plan.json', 'research run '].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-publish.test.mjs', 'the publishing tests write the capture\'s plan by name and compare the ledger note', literal]),
+  ...['answered', 'questions-only', 'named-entry-changed', 'ledger-missing', 'no-entry-left', 'artifact-io'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-publish.test.mjs', 'the publishing tests compare outcomes and codes', literal]),
+  ['bin/lib/gate.ts', 'test/research-publish.test.mjs', 'the publishing tests read the claims ledger by name', '.research-vault-ledger.jsonl'],
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],

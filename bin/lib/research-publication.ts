@@ -4,16 +4,21 @@
 // every note and question it names is selected. It is saved as publication.json before anything is written, under
 // the writer lock and after a check there that the run is neither cancelled nor expired. An empty selection ends
 // the run `nothing-selected`. Publishing a selection that has rows comes with the capture's step.
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { captureOperation } from './capture-operation.ts';
+import { assertInsideWorkspaceFolder } from './containment.ts';
+import { TYPE_FOLDER } from './fsutil.ts';
+import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { boundSource, checkDestinations, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, CandidateRun } from './research-candidate.ts';
-import { isDraftKind } from './research-plan-stage.ts';
-import type { EntryKind } from './research-plan-stage.ts';
-import { isPlainObject, readRunJson, replaceRunJson, runFile } from './research-run.ts';
+import { isDraftKind, lintCreated } from './research-plan-stage.ts';
+import type { EntryKind, LintRow } from './research-plan-stage.ts';
+import { createRunFile, isPlainObject, readRunJson, replaceRunJson, runFile } from './research-run.ts';
 import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE, VERDICT_FILE } from './research-state.ts';
 import { DECISIONS } from './research-verdict.ts';
-import { isIntegerInRange, parseJson } from './unknowns.ts';
+import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
 
 type Decision = { kind: EntryKind; index: number; decision: typeof DECISIONS[number] };
 // A selected entry. Three coordinates are kept apart: `position` among all the candidate's entries (zero-based),
@@ -24,12 +29,19 @@ export type Counts = { supported: number; flagged: number; notReviewed: number; 
 export const REVIEW_STATES: readonly ['none', 'pending', 'decided', 'needs-repair'] = ['none', 'pending', 'decided', 'needs-repair'];
 export const PUBLICATION_STATES: readonly ['none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'] =
   ['none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'];
-export const PUBLICATION_CODES: readonly ['state-io', 'input-changed', 'destination-changed'] = ['state-io', 'input-changed', 'destination-changed'];
+export const PUBLICATION_CODES: readonly ['state-io', 'input-changed', 'destination-changed', 'receipt-io', 'artifact-io', 'manifest-io', 'ledger-io'] =
+  ['state-io', 'input-changed', 'destination-changed', 'receipt-io', 'artifact-io', 'manifest-io', 'ledger-io'];
+export const OUTCOMES: readonly ['answered', 'notes', 'questions-only', 'nothing-selected'] = ['answered', 'notes', 'questions-only', 'nothing-selected'];
+// Why a finished publication has no outcome now: what was written then is not all there in its reviewed form.
+export const DEGRADED: readonly ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'] =
+  ['ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'];
+const PLAN_FILE = 'publication-plan.json'; // the selected specs, as the capture operation reads them
 type PublicationCode = typeof PUBLICATION_CODES[number];
 export type PublicationAnswer = {
   review: { status: typeof REVIEW_STATES[number]; findings: [] };
   publication: { status: typeof PUBLICATION_STATES[number]; code?: PublicationCode };
-  outcome?: 'nothing-selected';
+  outcome?: typeof OUTCOMES[number];
+  degraded?: typeof DEGRADED[number];
   // How the reviewer decided the entries: supported, flagged, not reviewed, and supported but withheld for what they name.
   decisions?: Counts;
 };
@@ -54,7 +66,8 @@ export function selection(candidate: Candidate, decisions: readonly Decision[]):
 
 // The stored verdict, read once: its decisions when the file is the verdict of this candidate, with one decision
 // for each entry, and the SHA-256 of the file's bytes. `undefined` when there is none; `invalid` otherwise.
-function storedVerdict(run: string, candidate: Candidate, hash: string): { decisions: Decision[]; sha256: string } | 'invalid' | undefined {
+type StoredVerdict = { decisions: Decision[]; sha256: string; reviewer: string; instructions: number };
+function storedVerdict(run: string, candidate: Candidate, hash: string): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
     const { path, entry } = runFile(run, VERDICT_FILE);
@@ -64,7 +77,8 @@ function storedVerdict(run: string, candidate: Candidate, hash: string): { decis
   let saved;
   try { saved = parseJson(bytes.toString('utf8')); } catch { return 'invalid'; }
   if (!isPlainObject(saved) || saved.candidate !== hash || !isPlainObject(saved.result) || !Array.isArray(saved.result.decisions)
-      || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result))) return 'invalid';
+      || saved.resultSha256 !== sha256Hex(JSON.stringify(saved.result)) || typeof saved.reviewer !== 'string'
+      || !isIntegerInRange(saved.instructions, 1, Number.MAX_SAFE_INTEGER)) return 'invalid';
   const decisions: Decision[] = [];
   for (const row of Array.from<unknown>(saved.result.decisions)) {
     const decision = isPlainObject(row) ? DECISIONS.find(value => value === row.decision) : undefined;
@@ -73,7 +87,38 @@ function storedVerdict(run: string, candidate: Candidate, hash: string): { decis
   }
   const entries = new Set(candidate.entries.map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
-  return { decisions, sha256: sha256Hex(bytes) };
+  return { decisions, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
+}
+
+// Whether a selected entry is in the vault now with the bytes that were reviewed.
+function written(vault: string, row: SelectedRow): boolean {
+  const folder = join(vault, TYPE_FOLDER[row.kind]);
+  const path = join(vault, row.path);
+  try {
+    assertInsideWorkspaceFolder(vault, folder, path, { regular: true });
+    return lstatSync(path).isFile() && sha256Hex(readFileSync(path)) === row.sha256;
+  } catch { return false; }
+}
+
+const ledgerNote = (runKey: string, instructions: number) => `research run ${runKey}, review instructions ${instructions}`;
+
+// What a finished publication delivers now, from what is in the vault now. `complete` is a record of what happened
+// and is never taken back; an entry deleted or edited since lowers the outcome or leaves none.
+function outcomeOf(ctx: CandidateRun, candidate: Candidate, rows: readonly SelectedRow[], verdict: StoredVerdict): Pick<PublicationAnswer, 'outcome' | 'degraded'> {
+  const present = rows.filter(row => written(ctx.vault, row));
+  const synthesis = present.find(row => row.kind === 'synthesis');
+  if (!synthesis) {
+    if (present.some(row => row.kind === 'note')) return { outcome: 'notes' };
+    return present.length ? { outcome: 'questions-only' } : { degraded: 'no-entry-left' };
+  }
+  const own = new Set(candidate.entries.map(entry => entry.id));
+  const named = candidate.contributing.filter(id => own.has(id));
+  if (named.some(id => !present.some(row => row.id === id))) return { degraded: 'named-entry-changed' };
+  if (candidate.contributing.some(id => !own.has(id) && boundSource(ctx.vault, candidate, id) === 'changed')) return { degraded: 'source-changed' };
+  const path = join(ctx.vault, synthesis.path);
+  const root = ledgerRoot(path, ctx.vault);
+  if (!root || !hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { degraded: 'ledger-missing' };
+  return { outcome: 'answered' };
 }
 
 type PublicationRecord = { operationId: string; candidate: string; verdict: string; rows: SelectedRow[] };
@@ -81,7 +126,11 @@ const sameRows = (left: unknown, right: readonly SelectedRow[]): boolean => JSON
 
 // Where a version-2 run is after its plan: read from the run's files, with no lock and no write. `record` is given
 // when a valid publication record exists; `select` when a valid verdict waits for one.
-function read(ctx: CandidateRun) {
+type Review = Exclude<ReturnType<typeof reviewCandidate>, string>;
+type Reading = { answer: PublicationAnswer;
+  select?: { candidate: Candidate; hash: string; verdict: StoredVerdict; rows: SelectedRow[] };
+  record?: PublicationRecord; candidate?: Candidate; verdict?: StoredVerdict; specs?: Review['specs'] };
+function read(ctx: CandidateRun): Reading {
   const none: PublicationAnswer = { review: { status: 'none', findings: [] }, publication: { status: 'none' } };
   const review = reviewCandidate(ctx);
   if (typeof review === 'string') return { answer: none };
@@ -108,8 +157,12 @@ function read(ctx: CandidateRun) {
   if (!isPlainObject(saved) || saved.operationId !== publicationOperationId(ctx.runKey) || saved.candidate !== hash
       || saved.verdict !== verdict.sha256 || !sameRows(saved.rows, rows)) return { answer: repair('state-io') };
   const record: PublicationRecord = { operationId: saved.operationId, candidate: hash, verdict: verdict.sha256, rows };
-  if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, record, candidate };
-  if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), record, candidate };
+  const selected = { record, candidate, verdict, specs: review.specs };
+  if (result === undefined) return { answer: { review: decided, publication: { status: 'pending' }, decisions: counts } satisfies PublicationAnswer, ...selected };
+  if (stored?.publication === 'needs-repair' && code) return { answer: repair(code), ...selected };
+  if (stored?.publication === 'complete' && rows.length > 0) {
+    return { answer: { review: decided, publication: { status: 'complete' }, ...outcomeOf(ctx, candidate, rows, verdict), decisions: counts } satisfies PublicationAnswer };
+  }
   if (stored?.publication === 'nothing-selected' && rows.length === 0) {
     return { answer: { review: decided, publication: { status: 'nothing-selected' }, outcome: 'nothing-selected', decisions: counts } satisfies PublicationAnswer };
   }
@@ -117,16 +170,17 @@ function read(ctx: CandidateRun) {
 }
 
 // The state and, from the same reading of the files, whether a ticketed step has something to do after the plan:
-// a verdict with no record, or an empty record with no result. A candidate that waits for its reviewer is not work,
-// and neither is a stored repair.
+// a verdict with no record, or a record with no result. A candidate that waits for its reviewer is not work, and
+// neither is a stored repair: only `research recover` tries a repair again.
 export function publicationState(ctx: CandidateRun): { answer: PublicationAnswer; work: boolean } {
   const state = read(ctx);
-  const work = state.select !== undefined || (state.record !== undefined && state.record.rows.length === 0 && state.answer.publication.status === 'pending');
+  const work = state.select !== undefined || (state.record !== undefined && state.answer.publication.status === 'pending');
   return { answer: state.answer, work };
 }
 
-type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean;
-  options: { event?: (point: 'in-record-lock' | 'after-record') => void } };
+export type PublicationPoint = 'in-record-lock' | 'after-record' | 'after-capture' | 'after-ledger-row' | 'after-result';
+type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean; created: Date;
+  options: { event?: (point: PublicationPoint) => void; lockWarning?: (line: string) => void; captureEvent?: NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']> } };
 
 // One step of publication, under the writer lock and the claim. The record is made only after a check under the
 // lock that the run is neither cancelled nor expired: a marker made first means no record.
@@ -151,4 +205,69 @@ export async function advancePublication(ctx: StepContext): Promise<void> {
     replaceRunJson(ctx.run, PUBLICATION_RESULT_FILE, changed ? { publication: 'needs-repair', code: 'input-changed', lint: [] }
       : taken ? { publication: 'needs-repair', code: 'destination-changed', lint: [] } : { publication: 'nothing-selected', lint: [] });
   });
+}
+
+// The code for what a capture that did not finish reported, the most telling first.
+function captureCode(codes: readonly string[]): PublicationCode {
+  if (codes.includes('INPUT_CHANGED') || codes.includes('INPUT_INVALID')) return 'input-changed';
+  if (codes.includes('DESTINATION_CONFLICT')) return 'destination-changed';
+  if (codes.includes('ARTIFACT_IO')) return 'artifact-io';
+  if (codes.includes('MANIFEST_IO')) return 'manifest-io';
+  return 'receipt-io';
+}
+
+// The synthesis's `PASS` row in the claims ledger, written once for this run and this reviewer. Nothing is appended
+// when the row is there already, or when the file is not the reviewed bytes.
+function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict): PublicationCode | undefined {
+  if (!written(ctx.vault, row)) return 'input-changed';
+  const path = join(ctx.vault, row.path);
+  const root = ledgerRoot(path, ctx.vault);
+  if (!root) return 'ledger-io';
+  try {
+    if (hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
+    const state = draftState(root, path);
+    if (state.sha256 !== row.sha256) return 'input-changed';
+    recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
+  } catch (error) { return errorCode(error) === 'DRAFT_CHANGED' ? 'input-changed' : 'ledger-io'; }
+  return undefined;
+}
+
+// Writes the selected entries of a record that has rows, then the synthesis's ledger row, then the result. The
+// capture runs outside the locked sections, under the run's claim, and takes the writer lock itself; it is handed the
+// reviewed ids, paths and fingerprints and writes only when what it renders is those. With `retry` a stored
+// `needs-repair` result is tried again, which only `research recover` asks for.
+export async function publishSelection(ctx: StepContext, retry = false): Promise<'done' | 'lock-busy'> {
+  const state = read(ctx);
+  const status = state.answer.publication.status;
+  if (!state.record || !state.candidate || !state.verdict || !state.specs || !state.record.rows.length
+      || (status !== 'pending' && !(retry && status === 'needs-repair'))) return 'done';
+  const { record, candidate, verdict, specs: planned } = state;
+  const store = async (result: { publication: 'complete'; lint: LintRow[] } | { publication: 'needs-repair'; code: PublicationCode; lint: [] }): Promise<'done'> => {
+    await ctx.locked(() => replaceRunJson(ctx.run, PUBLICATION_RESULT_FILE, result));
+    ctx.options.event?.('after-result');
+    return 'done';
+  };
+  const repair = (code: PublicationCode) => store({ publication: 'needs-repair', code, lint: [] });
+  // What a publication checks before it writes: the evidence the review read, and every candidate id's place.
+  if (candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed')) return repair('input-changed');
+  if (checkDestinations(ctx.vault, candidate, new Set()) !== undefined) return repair('destination-changed');
+  const specs = record.rows.map(row => planned[row.position]);
+  await ctx.locked(() => { if (!runFile(ctx.run, PLAN_FILE).entry) createRunFile(ctx.run, PLAN_FILE, specs); });
+  const operation = captureOperation(ctx.vault, runFile(ctx.run, PLAN_FILE).path, record.operationId, { now: ctx.now,
+    ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}),
+    frozen: record.rows.map(row => ({ id: row.id, path: row.path, fingerprint: `sha256:${row.sha256}` })) });
+  const busy = operation.errors.find(fault => fault.code === 'LOCK_BUSY');
+  if (busy) {
+    if (typeof busy.error === 'string') ctx.options.lockWarning?.(busy.error);
+    return 'lock-busy';
+  }
+  if (operation.errors.length || operation.operation?.phase !== 'complete') return repair(captureCode(operation.errors.map(fault => fault.code)));
+  ctx.options.event?.('after-capture');
+  const synthesis = record.rows.find(row => row.kind === 'synthesis');
+  if (synthesis) {
+    const code = await ctx.locked(() => ledgerRow(ctx, synthesis, verdict));
+    if (code) return repair(code);
+    ctx.options.event?.('after-ledger-row');
+  }
+  return store({ publication: 'complete', lint: lintCreated(ctx.vault, operation.created, ctx.created) });
 }

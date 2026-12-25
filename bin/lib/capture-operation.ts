@@ -51,7 +51,10 @@ type OperationEvent =
   | [name: 'artifact' | 'published', detail: ReceiptRow]
   | [name: 'before-lock', detail: { key: string }]
   | [name: 'locked', detail: { lock: string; key: string }];
-type OperationOptions = { ackDataEgress?: boolean; pluginRoot?: string; now?: string; event?: (...event: OperationEvent) => void };
+// `frozen` (spec 58 part one): the rows a protected run's review decided on. The operation publishes only when what
+// it rendered, under its lock and before it saves or writes anything, is exactly those ids, paths and bytes.
+export type FrozenRow = { id: string; path: string; fingerprint: string };
+type OperationOptions = { ackDataEgress?: boolean; pluginRoot?: string; now?: string; event?: (...event: OperationEvent) => void; frozen?: readonly FrozenRow[] };
 type OutputExtra = { replay?: true; historical?: true; results?: unknown };
 type OperationOutput = OutputExtra & {
   created: { index: number; id: string; path: string }[];
@@ -350,6 +353,12 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
       if (receipt.phase === 'complete') return output({ replay: true, historical: true });
     }
     event('locked', { lock, key });
+    const frozen = opts.frozen;
+    const thawed = (rows: readonly ReceiptRow[]): boolean => frozen !== undefined && (rows.length !== frozen.length || rows.some((row: ReceiptRow, at: number) => {
+      const reviewed = frozen[at];
+      return reviewed === undefined || row.id !== reviewed.id || row.path !== reviewed.path || row.fingerprint !== reviewed.fingerprint;
+    }));
+    const notReviewed = (): OperationOutput => { errors.push(fault('INPUT_CHANGED', -1, new Error('the entries as rendered now are not the entries that were reviewed'))); return output(); };
     let rendered;
     if (!receipt) {
       const date = opts.now || isoDay(clock);
@@ -360,6 +369,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
         return output({ results: (isRecord(preparationError) && preparationError.results) || [] });
       }
       rendered = prepared.rendered;
+      if (thawed(prepared.results)) return notReviewed();
       receipt = { schemaVersion: 1, operationId: key, vault, inputDigest: loaded.inputDigest, schemaDigest, created: date, phase: 'prepared', manifest: 'pending', results: prepared.results, errors: [] };
       try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', 'prepared', receiptWriteError)); return output(); }
     } else {
@@ -369,6 +379,7 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
       for (const row of receipt.results) if (row.state !== 'reused' && sha256Tagged(planItem(rendered, row.index).text) !== row.fingerprint) {
         errors.push(fault('INPUT_CHANGED', row.index, new Error('prepared content changed; implementation/defaults are incompatible'))); return output();
       }
+      if (thawed(receipt.results)) return notReviewed();
     }
     // Revalidate ordered references against today's disk before any resumed publication.
     let availableIds;

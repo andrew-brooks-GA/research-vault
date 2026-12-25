@@ -13,8 +13,8 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
-import { advancePublication, publicationState } from './research-publication.ts';
-import type { PublicationAnswer } from './research-publication.ts';
+import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
+import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
   sourceStatus } from './research-pages.ts';
@@ -133,7 +133,7 @@ const REVIEW_FIRST_VERSION = 2;
 const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
 type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
   | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-page-quotes-file' | 'after-review-row'
-  | 'in-record-lock' | 'after-record' | PlanPoint;
+  | PublicationPoint | PlanPoint;
 export type StepOptions = TicketOptions & {
   expectedRunKey?: string;
   transport?: Pick<Parameters<typeof fetchSource>[1], 'request' | 'lookup'>;
@@ -586,8 +586,11 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       if (after) {
         if (plan.status === 'complete' && after.state().work) {
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
-          await advancePublication({ ...after.run, locked: ctx.locked, options,
-            open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined });
+          const publisher = { ...after.run, locked: ctx.locked, options, created: ctx.created,
+            open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
+          await advancePublication(publisher);
+          if (monotonicNow() >= deadline) return answer('more', rows, plan);
+          if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', rows, plan);
         }
       } else if (reviewOf(plan).status === 'pending') {
         if (monotonicNow() >= deadline) return answer('more', rows, plan);

@@ -234,8 +234,9 @@ test('a stored verdict shows as unselected in the report, and the next step make
   const counts = { supported: 3, flagged: 1, notReviewed: 0, withheld: 1 };
   const report = await researchReport(fx.runKey, fx.options);
   assert.deepEqual([report.status, after(report)], ['unfinished', { review: DECIDED, publication: { status: 'unselected' }, outcome: undefined, decisions: counts }]);
-  const answer = await step(fx);
-  assert.deepEqual(after(answer), { review: DECIDED, publication: { status: 'pending' }, outcome: undefined, decisions: counts });
+  await stopAt(fx, 'after-record');
+  const pending = await researchReport(fx.runKey, fx.options);
+  assert.deepEqual(after(pending), { review: DECIDED, publication: { status: 'pending' }, outcome: undefined, decisions: counts });
   const { entries } = saved(fx, 'candidate-1.json');
   // The flagged second note withholds the synthesis that names it.
   assert.deepEqual(saved(fx, 'publication.json'), { operationId: `${fx.runKey}-publication`, candidate: candidateHash(fx),
@@ -243,10 +244,7 @@ test('a stored verdict shows as unselected in the report, and the next step make
       { position: 0, kind: 'question', index: 1, captureIndex: 0, id: QUESTION, path: `questions/${QUESTION}.md`, sha256: entries[0].sha256 },
       { position: 1, kind: 'note', index: 1, captureIndex: 1, id: NOTE, path: `notes/${NOTE}.md`, sha256: entries[1].sha256 },
     ] });
-  assert.deepEqual(readdirSync(fx.vault).filter(name => ['questions', 'notes', 'synthesis'].includes(name)), [], 'no entry is written yet');
-  const folder = snapshot(fx.folder);
-  await step(fx);
-  assert.deepEqual(snapshot(fx.folder), folder, 'a record with rows is no work for the step yet: no lease, no write');
+  assert.deepEqual(readdirSync(fx.vault).filter(name => ['questions', 'notes', 'synthesis'].includes(name)), [], 'no entry is written with the record');
 });
 
 const nothingSupported = verdict => { for (const row of verdict.decisions) row.decision = 'not-reviewed'; };
@@ -315,7 +313,7 @@ test('a record edited to name a withheld entry is state-io, and so is one with a
     record => { record.operationId = 'run-000000000000-publication'; },
   ]) {
     const fx = await decided(t, verdict => flag(verdict, 2, 22));
-    await step(fx);
+    await stopAt(fx, 'after-record');
     rewrite(fx, 'publication.json', record => { change(record, saved(fx, 'candidate-1.json').entries); });
     assert.deepEqual((await step(fx)).publication, { status: 'needs-repair', code: 'state-io' });
   }

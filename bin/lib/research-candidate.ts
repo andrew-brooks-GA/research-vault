@@ -496,8 +496,8 @@ export function reviewCandidate(ctx: CandidateRun) {
   try { examined = examine(ctx, state.slot, state); }
   catch { return 'changed'; }
   if (!('inputs' in examined) || !examined.candidate || !examined.candidateHash) return 'changed';
-  const { candidate, candidateHash, inputs: { added }, finished: { pages, finishedRows: rows } } = examined;
-  return { candidate, hash: candidateHash, added, pages, rows };
+  const { candidate, candidateHash, specs, inputs: { added }, finished: { pages, finishedRows: rows } } = examined;
+  return { candidate, hash: candidateHash, added, pages, rows, specs };
 }
 
 // Three reads for the later steps. Each reads a file once and answers from the bytes it read.

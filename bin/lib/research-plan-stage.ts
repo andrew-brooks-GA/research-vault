@@ -32,7 +32,7 @@ const nonnegative = (value: unknown): value is number => isIntegerInRange(value,
 const itemKind = (value: unknown): value is ItemKind =>
   ITEM_KINDS.some(kind => value === kind);
 export type Item = { kind: ItemKind; index: number; code: string };
-type LintRow = { code: string; count: number };
+export type LintRow = { code: string; count: number };
 type ResultStatus = typeof PROPOSAL_LIMITS.statuses[number];
 export const PLAN_STATUSES: readonly ['none', 'pending', ...typeof PROPOSAL_LIMITS.statuses] =
   ['none', 'pending', ...PROPOSAL_LIMITS.statuses];
@@ -257,7 +257,7 @@ export function planLintCounts(codes: Iterable<string>): LintRow[] {
   return [...counts.keys()].sort().map(code => ({ code, count: counts.get(code) ?? 0 }));
 }
 
-function lintCreated(vault: PlanContext['vault'], created: Operation['created'], now: Date): LintRow[] {
+export function lintCreated(vault: PlanContext['vault'], created: Operation['created'], now: Date): LintRow[] {
   try {
     const paths = new Set(created.map(row => row.path));
     const { violations, warnings } = lintAndReport(vault, { check: true, now });
