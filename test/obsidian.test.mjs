@@ -7,12 +7,11 @@ import { tmpdir } from 'node:os';
 import { dirname, relative, join } from 'node:path';
 import { obsidianView, run } from '../bin/commands/obsidian.ts';
 import { compileVault } from '../bin/commands/compile.ts';
-import { parseArgs } from '../bin/lib/args.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { escapePathControls, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { codeNote, entryNote, moc } from '../bin/lib/obsidianview.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
-import { REPO_ROOT, tmpVault, put, codeRepo, testEnv } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, codeRepo, testEnv, parseArgs } from './helpers.mjs';
 
 const NOW = new Date('2026-06-01');
 

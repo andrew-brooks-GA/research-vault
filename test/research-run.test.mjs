@@ -6,9 +6,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { join } from 'node:path';
 import { createRun, readRun, RESULT_TEXT_LIMITS } from '../bin/lib/research-run.ts';
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
-import { parseArgs } from '../bin/lib/args.ts';
 import { run as runResearch } from '../bin/commands/research.ts';
-import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault, parseArgs } from './helpers.mjs';
 import { resolverTripwire } from './resolver-tripwire.mjs';
 
 const NOW = new Date('2026-01-01T00:00:00.000Z');

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
-import { commandFlagNames } from '../bin/lib/args.ts';
+import { commandOptionTables, commandRegistry, commandUsage } from '../bin/command-registry.ts';
+import { commandFlagNames, parseArgs } from '../bin/lib/args.ts';
 import { context } from '../scripts/deps.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -20,12 +21,53 @@ test('CLI prints usage and exits 0 with no args', () => {
 const usageText = 'research-vault <command> [options]\n' +
   'commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|research\n';
 
-test('the CLI prints usage on stdout and exits 0 with an empty argument list', (t) => {
+test('CLI usage lists the registry commands in their original order', (t) => {
   const cwd = tmpVault('rv-no-command-');
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const r = spawnSync(process.execPath, [CLI], { cwd, env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.ifError(r.error);
   assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: 0, stdout: usageText, stderr: '' });
+  assert.deepEqual(commandRegistry.map(({ name }) => name), usageText.trimEnd().split('\n')[1].slice('commands: '.length).split('|'));
+});
+
+test('every registry entry supplies options and loads a command that exports run', async () => {
+  for (const { name, load, options } of commandRegistry) {
+    assert.ok(Array.isArray(options) && options.length === 2, `${name} must supply an option table`);
+    const [stringOptions, booleanOptions] = options;
+    assert.equal(typeof stringOptions, 'string', `${name} string options`);
+    assert.equal(typeof booleanOptions, 'string', `${name} boolean options`);
+    assert.equal(typeof (await load()).run, 'function', `${name} loader must export run`);
+  }
+});
+
+test('registering a fixture command once adds it to usage and enables its options', () => {
+  const registry = [...commandRegistry, { name: 'fixture', load: async () => ({ run() {} }), options: ['fixture-value', 'fixture-flag'] }];
+  assert.equal(`${commandUsage(registry)}\n`, usageText.trimEnd() + '|fixture\n');
+  assert.deepEqual(parseArgs(['--fixture-value', 'sample', 'fixture', '--fixture-flag'], commandOptionTables(registry)), {
+    _: ['fixture'], 'fixture-value': 'sample', 'fixture-flag': true,
+  });
+});
+
+test('asking for command help loads no command module', (t) => {
+  const cwd = tmpVault('rv-help-load-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const preload = join(cwd, 'observe-command-load.mjs');
+  const commands = new URL('../bin/commands/', import.meta.url).href;
+  writeFileSync(preload, `import { appendFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+registerHooks({ load(url, context, next) {
+  if (url.startsWith(${JSON.stringify(commands)})) appendFileSync('command-loads.log', url + '\\n');
+  return next(url, context);
+} });
+`);
+  for (const flag of ['--help', '-h']) {
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, CLI, 'init', flag], {
+      cwd, env: testEnv(), encoding: 'utf8', timeout: 20000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(cwd), ['observe-command-load.mjs'], flag);
+  }
 });
 
 for (const [name, line] of [
@@ -78,7 +120,7 @@ function referenceRows(reference = readFileSync(join(REPO_ROOT, 'docs', 'REFEREN
   return reference.split(/^## Commands\n/m)[1].split(/^## /m)[0].split('\n');
 }
 
-// Guard the reference table against the CLI dispatch map, including commands missing from usage.
+// Guard the reference table against the registered CLI commands.
 test('source scan: every CLI command has a reference table row', () => {
   const rows = referenceRows();
   for (const cmd of context().commands) {
@@ -91,7 +133,7 @@ test('every command option is named in its reference row or section', () => {
   const reference = readFileSync(join(REPO_ROOT, 'docs', 'REFERENCE.md'), 'utf8');
   const rows = referenceRows(reference);
   const sections = reference.split(/^## /m);
-  for (const [cmd, flags] of commandFlagNames()) {
+  for (const [cmd, flags] of commandFlagNames(commandOptionTables(commandRegistry))) {
     const row = rows.find(line => line.startsWith(`| \`${cmd}\` | `)) ?? '';
     const section = sections.find(text => text.startsWith(`${cmd}\n`)) ?? '';
     for (const flag of flags) {

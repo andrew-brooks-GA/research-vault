@@ -14,43 +14,23 @@ function caughtMessage(value: unknown): unknown {
 
 export async function main(): Promise<void> {
   const { parseArgs, commandAt, wantsHelp } = await import('./lib/args.ts');
+  const { commandRegistry, commandUsage, commandOptionTables } = await import('./command-registry.ts');
   const { EXIT_OK, EXIT_FAIL, EXIT_ERROR } = await import('./lib/exit-codes.ts');
 
-  const USAGE = `research-vault <command> [options]
-commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidian|refresh|export|check|gate|teach|embed|host|trust|research`;
+  const usage = commandUsage(commandRegistry);
+  const tables = commandOptionTables(commandRegistry);
 
   // R-23: flags may come before the command; the command is the first word no flag takes as its value.
   const argv = process.argv.slice(FIRST_USER_ARG_INDEX);
-  const at = commandAt(argv);
+  const at = commandAt(argv, tables);
   const cmd = argv[at];
-  if (!cmd || cmd === '-h') { process.stdout.write(USAGE + '\n'); process.exit(EXIT_OK); }
+  if (!cmd || cmd === '-h') { process.stdout.write(usage + '\n'); process.exit(EXIT_OK); }
 
-  const commands: Record<string, () => Promise<{ run: (args: ReturnType<typeof parseArgs>) => number | void | Promise<number | void> }>> = {
-    research: () => import('./commands/research.ts'),
-    trust: () => import('./commands/trust.ts'),
-    host: () => import('./commands/host.ts'),
-    init: () => import('./commands/init.ts'),
-    lint: () => import('./commands/lint.ts'),
-    capture: () => import('./commands/capture.ts'),
-    verify: () => import('./commands/verify.ts'),
-    search: () => import('./commands/search.ts'),
-    related: () => import('./commands/related.ts'),
-    manifest: () => import('./commands/manifest.ts'),
-    compile: () => import('./commands/compile.ts'),
-    advise: () => import('./commands/advise.ts'),
-    obsidian: () => import('./commands/obsidian.ts'),
-    refresh: () => import('./commands/refresh.ts'),
-    export: () => import('./commands/export.ts'),
-    check: () => import('./commands/check.ts'),
-    gate: () => import('./commands/gate.ts'),
-    teach: () => import('./commands/teach.ts'),
-    embed: () => import('./commands/embed.ts'),
-  };
-  const load = Object.hasOwn(commands, cmd) && commands[cmd];
-  if (!load) { process.stderr.write(`unknown command: ${cmd}\n${USAGE}\n`); process.exit(EXIT_FAIL); }
+  const command = commandRegistry.find(({ name }) => name === cmd);
+  if (!command) { process.stderr.write(`unknown command: ${cmd}\n${usage}\n`); process.exit(EXIT_FAIL); }
   // R-23: an unknown option, or an option with no value, exits 2 before the command runs, unless it asks for help.
   let args;
-  try { args = parseArgs(argv, at); }
+  try { args = parseArgs(argv, tables, at); }
   catch (err) {
     if (err instanceof Error && err.cause === 'research-step') {
       process.stdout.write('refused: bad-arguments\n');
@@ -71,7 +51,7 @@ commands: init|lint|capture|verify|search|related|manifest|compile|advise|obsidi
     process.exit(EXIT_OK);
   }
   try {
-    const mod = await load();
+    const mod = await command.load();
     if (typeof mod.run !== 'function') throw new Error(`main: expected run in the ${cmd} command`);
     const code = await mod.run(args);
     process.exitCode = code ?? EXIT_OK; // not process.exit(): that truncates piped stdout at 64 KB

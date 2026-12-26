@@ -2,54 +2,25 @@ import { parseArgs as parseTokens } from 'node:util';
 
 const LONG_OPTION_PREFIX_LENGTH = 2;
 
-type OptionNames = [strings: string, booleans: string];
+export type OptionNames = readonly [strings: string, booleans: string];
 type Option = { type: 'string' | 'boolean' };
-type ParsedArgs = {
+export type ParsedArgs = {
   _: (string | undefined)[];
   needle?: (string | undefined)[];
   help?: true;
   [name: string]: (string | undefined)[] | string | true | undefined;
 };
 
-// R-23: one options table per command, the union of the flags any of its subcommands or modes reads: strings, then
-// booleans. Every command also takes --vault (string) and --help (boolean). A flag a mode does not read is accepted
-// and ignored there. `--topics` is a list for capture and init and takes no value for lint and manifest.
-const TABLES: Record<string, OptionNames> = {
-  advise: ['', 'json'],
-  capture: ['answer-summary authority-basis authority-tier batch body-file by-id captured-via confidence content content-file content-hash contributing-ids cwd date-run domain excerpt fill language model-id operation-id outcome passages provider question related series source-type sources state subject-name subject-version summary synthesis-basis task title topics type url volatility',
-    'ack-data-egress ack-no-writers remove-writer-lock continue discard force json replace scaffold store-body tested'],
-  check: ['cwd now', 'check json report'],
-  compile: ['', 'stdout'],
-  embed: ['cwd', 'ack-data-egress'],
-  export: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'],
-  gate: ['cwd dispatch expect extra packet reply run', 'changed check json'],
-  host: ['at cwd draft effort extra model out role', 'dry-run without-hooks'],
-  init: ['code-links domain globs topics volatility', 'force project refresh-docs set-default'],
-  lint: ['', 'check fix json topics'],
-  manifest: ['', 'rebuild topics'],
-  obsidian: ['out', ''],
-  refresh: ['id', 'dry-run json'],
-  related: ['depth direction format rel', ''],
-  research: ['question slots store-text live-check give-up', 'unless-verdict'],
-  search: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'],
-  teach: ['answered answers body-file by kind lesson needle out reason result title topic',
-    'confirm dry-run fix hints labs network prose skip-ungated store'],
-  trust: ['', 'revoke show yes'],
-  verify: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'],
-};
 const words = (optionList: string): string[] => optionList.split(' ').filter(Boolean);
 
-export function commandFlagNames(): [string, string[]][] {
-  return Object.entries(TABLES).map(([command, [strings, booleans]]) => [command, [...words(strings), ...words(booleans)]]);
+export function commandFlagNames(tables: ReadonlyMap<string, OptionNames>): [string, string[]][] {
+  return [...tables].map(([command, [strings, booleans]]) => [command, [...words(strings), ...words(booleans)]]);
 }
 
 const options = ([strings, booleans]: OptionNames): Record<string, Option> => Object.fromEntries([
   ...words(`${strings} vault`).map((flag: string): [string, Option] => [flag, { type: 'string' }]),
   ...words(`${booleans} help`).map((flag: string): [string, Option] => [flag, { type: 'boolean' }]),
 ]);
-// Before the command, a value-taking flag consumes the next word. Research's new flags
-// must not consume an existing command name that follows an unrecognized option.
-const VALUED = new Set(Object.entries(TABLES).flatMap(([command, [strings]]) => command === 'research' ? [] : words(strings)).concat('vault'));
 export const csvList = (input: unknown): string[] => String(input ?? '').split(',').map((token: string) => token.trim()).filter(Boolean);
 
 export function textFlag(args: Record<string, unknown>, name: string): string | undefined {
@@ -59,12 +30,15 @@ export function textFlag(args: Record<string, unknown>, name: string): string | 
 }
 
 // The index of the command in argv, or -1.
-export function commandAt(argv: readonly string[]): number {
+export function commandAt(argv: readonly string[], tables: ReadonlyMap<string, OptionNames>): number {
+  // Research's value-taking flags must not consume an existing command name after an unrecognized option.
+  const valued = new Set([...tables].flatMap(([command, [strings]]) => command === 'research' ? [] : words(strings)));
+  valued.add('vault');
   const entries = argv.entries();
   for (const [i, tok] of entries) {
     if (tok === '--') return i + 1 < argv.length ? i + 1 : -1;
     if (!tok.startsWith('--')) return i;
-    if (!tok.includes('=') && VALUED.has(tok.slice(LONG_OPTION_PREFIX_LENGTH))) entries.next();
+    if (!tok.includes('=') && valued.has(tok.slice(LONG_OPTION_PREFIX_LENGTH))) entries.next();
   }
   return -1;
 }
@@ -78,9 +52,11 @@ export const wantsHelp = (args: { _: readonly (string | undefined)[]; help?: unk
 // '-' is a value after a value-taking option and a positional anywhere else, as before: node's parser would read it
 // as short options (an inner '-' as `--`, ending the options), so it goes in as `\0<index>`, which argv cannot hold,
 // and is put back.
-export function parseArgs(argv: readonly string[], at: number = commandAt(argv)): ParsedArgs {
+export function parseArgs(
+  argv: readonly string[], tables: ReadonlyMap<string, OptionNames>, at: number = commandAt(argv, tables),
+): ParsedArgs {
   const cmd = argv[at];
-  const flags = cmd === undefined || !Object.hasOwn(TABLES, cmd) ? undefined : TABLES[cmd];
+  const flags = cmd === undefined ? undefined : tables.get(cmd);
   if (flags === undefined) throw new Error(`no options table for ${cmd}`);
   const table = options(flags);
   const rest = argv.toSpliced(at, 1);

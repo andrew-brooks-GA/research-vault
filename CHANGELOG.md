@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bound run file tests (`test/research-candidate.test.mjs`):** two tests check that the reader keeps the first content and SHA-256 after a file is replaced and refuses a recorded hash mismatch before parsing invalid JSON.
 - **Run JSON readers (`bin/lib/research-run.ts`):** `RunJsonReader` is now `(name) => unknown`. The ordinary reader, made by the new `runJsonReader(run)`, and the bound reader take the run folder when they are made and a file name when they are called.
 - **Changed source body test (`test/packet.test.mjs`):** a new test edits one line of a captured source's stored body and expects single capture to still report the existing entry for the same URL and version, batch capture to refuse that entry as an unsuitable existing source, and a packet to be refused for the quote row recorded before the edit.
+- **CLI command registry (`bin/command-registry.ts`):** one ordered list, `commandRegistry`, holds each command's name, lazy loader and option table. The entry file builds the usage line and the parser's option tables from it and loads the command through it, `bin/lib/args.ts` takes the tables as a parameter, and `scripts/deps.ts` reads the dispatch edges from it.
 
 ## [0.22.1] - 2026-12-25
 

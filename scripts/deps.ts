@@ -141,7 +141,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the strict-option error lines', 'unknown option --'],
   ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the strict-option error lines', 'needs a value'],
   ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the strict-option error lines', 'takes no value'],
-  ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the reference names each command option in its row or section'],
+  ['bin/command-registry.ts', 'docs/REFERENCE.md', 'the reference names each command option in its row or section'],
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'unknown option --'],
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'needs a value'],
   ['bin/lib/args.ts', 'test/args.test.mjs', 'the strict-option error lines', 'takes no value'],
@@ -153,11 +153,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/cast.ts', 'test/teach-cast.test.mjs', 'the parseCast refusal lines are checked verbatim', '(expected 2 or 3)'],
   ['bin/lib/cast.ts', 'test/teach-cast.test.mjs', 'the parseCast refusal lines are checked verbatim', ' is not [time, code, data]'],
   ['bin/lib/args.ts', 'test/gate.test.mjs', 'the strict-option error lines', 'needs a value'],
-  ['bin/lib/args.ts', 'bin/commands/research.ts', 'the research options table and command name all four start flags',
+  ['bin/command-registry.ts', 'bin/commands/research.ts', 'the research options table and command name all four start flags',
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ['bin/commands/research.ts', 'docs/REFERENCE.md', 'the help row and usage name the research forms and flags',
     /research start --question <text> --slots <n> --store-text <yes\\?\|no> --live-check <yes\\?\|no>[\s\S]*research cancel <run key> \[--unless-verdict\] \[--vault <path>\][\s\S]*research recover <run key> \[--vault <path>\]/],
-  ['bin/lib/args.ts', 'docs/REFERENCE.md', 'the reference row names the research start flags',
+  ['bin/command-registry.ts', 'docs/REFERENCE.md', 'the reference row names the research start flags',
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
   ...['skills/research-orchestrate/workflow', 'skills/research-orchestrate/SKILL.md', 'commands/research.md'].map<Coupling>(file =>
     ['bin/lib/research-warning.ts', file, 'the fixed warning is copied verbatim', 'Unprotected web research.']),
@@ -218,7 +218,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'only dispatched tool calls reach Desk logging', 'tools/call'],
   ['vault-template/.gitignore', 'docs/REFERENCE.md', 'the research help row names the run folder ignored by the vault template', '.research-tasks/'],
   ['bin/lib/research-run.ts', 'vault-template/.gitignore', 'the vault template ignores the folder holding the research run records', '.research-tasks'],
-  ['bin/research-vault.ts', 'test/smoke.test.mjs', 'the smoke tests pin research in the usage line', /\|research(?=`|\\n)/],
+  ['bin/command-registry.ts', 'test/smoke.test.mjs', 'the smoke tests pin the command names and order in the usage line'],
+  ['bin/command-registry.ts', 'scripts/deps.ts', 'the dispatch extractor reads each registry row’s command name and literal loader path'],
+  ['bin/command-registry.ts', 'test/deps.test.mjs', 'dispatch fixtures use the registry row format'],
+  ['bin/command-registry.ts', 'bin/lib/args.ts', 'research’s option names are excluded from pre-command value discovery', "'research'"],
   ['bin/lib/desk.ts', '.mcp.json', 'the MCP initialize name matches the configured server name', /['"]desk['"]/],
   ['bin/lib/desk.ts', 'agents/run-reviewer.md', 'the run reviewer names its two Desk tools', /(?=[\s\S]*read_evidence)[\s\S]*hand_in/],
   ['.mcp.json', 'agents/run-reviewer.md', 'the run reviewer tool names include the configured Desk server name', 'desk'],
@@ -333,9 +336,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the cleanup failure test checks the name of the remaining temporary file', '.desk-'],
   ['bin/commands/research.ts', 'test/research-run.test.mjs', 'the tests pin the research start options and cancel form',
     /(?=[\s\S]*--question)(?=[\s\S]*--slots)(?=[\s\S]*--store-text)[\s\S]*--live-check/],
-  ['bin/lib/args.ts', 'test/args.test.mjs', 'the argument guard exercises all research start flags',
+  ['bin/command-registry.ts', 'test/args.test.mjs', 'the argument guard exercises all research start flags',
     /(?=[\s\S]*\bquestion\b)(?=[\s\S]*\bslots\b)(?=[\s\S]*\bstore-text\b)[\s\S]*\blive-check\b/],
-  ['bin/lib/args.ts', 'test/research-run.test.mjs', 'the argv tests use the research-only slot flag to check command discovery', /\bslots\b/],
+  ['bin/command-registry.ts', 'test/research-run.test.mjs', 'the argv tests use the research-only slot flag to check command discovery', /\bslots\b/],
   ['bin/research-vault.ts', 'test/research-run.test.mjs', 'the removed desk command uses the general unknown-command diagnostic and the new usage', 'unknown command: '],
   ['test/resolver-tripwire.mjs', 'test/research-run.test.mjs', 'the malformed and empty ticket tests leave no resolver or path-access marker'],
   ['bin/commands/research.ts', 'test/host-install.test.mjs', 'the Codex payload ships the new command instead of the old desk command'],
@@ -404,7 +407,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/research.ts', 'test/research-step.test.mjs', 'the step process tests pin refused: ', 'refused: '],
   ['bin/lib/args.ts', 'bin/research-vault.ts', 'step option parse errors use a fixed refusal', 'research-step'],
   ['bin/research-vault.ts', 'test/research-step.test.mjs', 'the step process test pins the fixed parse refusal', 'refused: bad-arguments'],
-  ['bin/lib/args.ts', 'bin/commands/research.ts', 'the command reads the step option registered by the parser', 'give-up'],
+  ['bin/command-registry.ts', 'bin/commands/research.ts', 'the command reads the step option registered by the parser', 'give-up'],
   ['bin/lib/research-step.ts', 'bin/lib/capture-entry.ts', 'a source retries the occupied id diagnostic', 'id taken:'],
   ['bin/lib/research-step.ts', 'bin/lib/capture-entry.ts', 'a capture blocklist diagnostic maps to a fixed code', 'blocked source:'],
   ['bin/lib/research-step.ts', 'bin/lib/validate.ts', 'a controlled value diagnostic maps to a fixed code', 'unknown '],
@@ -752,7 +755,7 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/hidden-characters.ts', 'docs/REFERENCE.md', 'the reference names the characters removed before storage', literal]),
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000'].map<Coupling>(literal =>
     ['bin/lib/hidden-characters.ts', 'test/hidden-characters.test.mjs', 'the cleaner tests name the removed characters', literal]),
-  ...['bin/lib/args.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
+  ...['bin/command-registry.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
     .flatMap(endpoint => ['remove-writer-lock', 'ack-no-writers'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
   ...['test/research-step.test.mjs', 'test/capture-operation.test.mjs'].map<Coupling>(endpoint =>
@@ -1067,11 +1070,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/research-vault', 'bin/research-vault.mjs', 'the shim execs ./research-vault.mjs by name'],
   ['bin/research-vault.mjs', 'test/entry-functions.test.mjs', 'the launcher calls the exported entry point', /\bmain\(\);/],
   ['bin/research-vault.mjs', 'test/launcher.test.mjs', 'the CLI launcher checks the floor and enables the cache before importing and awaiting the dispatcher'],
-  ['bin/research-vault.ts', 'docs/REFERENCE.md', 'command help reads the table at run time and expects a row for every command in the dispatch map'],
-  ['bin/research-vault.ts', 'docs/REFERENCE.md', 'trust in the usage line and command reference row', 'trust'],
-  ['bin/research-vault.ts', 'test/smoke.test.mjs', 'the tests check usage and help output and require a reference row for every command in the dispatch map', '--help'],
-  ['bin/research-vault.ts', 'test/launcher.test.mjs', 'the CLI and shim launcher tests pin the usage line', 'research-vault <command> [options]'],
-  ['bin/research-vault.ts', 'test/release-tree.test.mjs', 'the tracked CLI prints the first usage line', 'research-vault <command> [options]'],
+  ['bin/research-vault.ts', 'docs/REFERENCE.md', 'command help reads the table at run time and expects a row for every command in the registry'],
+  ['bin/command-registry.ts', 'docs/REFERENCE.md', 'trust in the usage line and command reference row', 'trust'],
+  ['bin/research-vault.ts', 'test/smoke.test.mjs', 'the tests check usage and help output and require a reference row for every command in the registry', '--help'],
+  ['bin/command-registry.ts', 'test/launcher.test.mjs', 'the CLI and shim launcher tests pin the usage line', 'research-vault <command> [options]'],
+  ['bin/command-registry.ts', 'test/release-tree.test.mjs', 'the tracked CLI prints the first usage line', 'research-vault <command> [options]'],
   ['test/smoke.test.mjs', 'docs/REFERENCE.md', 'the tests require a table row for every command, check the help output against it and require each flag name in its command row or section'],
   ['bin/lib/fsutil.ts', 'schema/taxonomy.json', 'TYPE_FOLDER keys and folders equal artifact_type and stage_by_folder keys'],
   ['bin/lib/fsutil.ts', 'agents/claims-reviewer.md', 'the {sources,notes,...} folder list is TYPE_FOLDER'],
@@ -1671,7 +1674,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'skills/research-teach/SHORT-FORMAT.md', 'the guide runs the learner check before lesson 1', 'learner <workspace>'],
   ['bin/commands/teach.ts', 'test/short-advice.test.mjs', 'the next step when the learner checks hold', 'write lesson 1'],
   ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the tests read the statement check by its name', 'one active statement'],
-  ['bin/lib/args.ts', 'bin/commands/teach.ts', 'the learner flag takes no argument', 'confirm'],
+  ['bin/command-registry.ts', 'bin/commands/teach.ts', 'the learner flag takes no argument', 'confirm'],
   ['bin/commands/teach.ts', 'bin/lib/short-advice.ts', 'the last learner condition names the recording flag', '--confirm'],
   ['bin/commands/teach.ts', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the interview records a yes with the learner flag', '--confirm'],
   ...['docs/REFERENCE.md', 'test/teach.test.mjs', 'test/teach-containment.test.mjs'].map<Coupling>((file) =>
@@ -1834,7 +1837,7 @@ const imports = (file: string, text: string) => [...text.matchAll(IMPORT_RE)].ma
 // the reader `textFlag` called with args and a literal flag name, in its module and in the bin/lib
 // modules it imports directly.
 // ponytail: a flag read by a shared lib module is accepted for every command importing it, and a
-// boolean flag missing from BOOL in bin/lib/args.ts is not detected.
+// boolean flag missing from the command registry is not detected.
 const FLAG_READ_RE = /\bargs(?:\.([\w$]+)|\['([^']+)'\])|(?<![\w$.])textFlag\s*\(\s*args\s*,\s*'([^']+)'\s*\)/g;
 function flagsOf(file: string): Set<string> {
   if (!isCodeFile(file) || !existsSync(join(PLUGIN_ROOT, file))) return new Set();
@@ -1854,11 +1857,14 @@ function repoFiles() {
 
 export function context(): Context {
   const files = repoFiles();
-  const entry = files.includes('bin/research-vault.ts') ? 'bin/research-vault.ts' : 'bin/research-vault.mjs';
-  const dispatches = read(entry).matchAll(/^\s+(\w+): \(\) => import\(\s*['"](\.{1,2}\/[^'"]+)['"]/gm);
-  const commandFiles = Object.fromEntries<string>([...dispatches].map(([, cmd, path]: RegExpMatchArray) => [
-    required(cmd, 'context: expected a command name'),
-    posix.join(posix.dirname(entry), required(path, 'context: expected a command path')),
+  const registry = 'bin/command-registry.ts';
+  // Read the literal loader without importing across the script layer or evaluating a command.
+  const dispatches = files.includes(registry)
+    ? read(registry).matchAll(/^\s*\{\s*name:\s*['"]([\w-]+)['"]\s*,\s*load:\s*\(\)\s*=>\s*import\(\s*['"](\.{1,2}\/[^'"]+)['"]/gm)
+    : [];
+  const commandFiles = Object.fromEntries<string>([...dispatches].map(([, command, path]: RegExpMatchArray) => [
+    required(command, 'context: expected a command name'),
+    posix.join(posix.dirname(registry), required(path, 'context: expected a command path')),
   ]));
   const commands = Object.keys(commandFiles);
   const pkg = parseJson(read('package.json'));

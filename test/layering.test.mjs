@@ -89,7 +89,8 @@ const launcherImport = (to, from) => javascriptFiles.get(from) === to;
 const entryImport = (to, from) => isLib(to) || launcherImport(to, from);
 const hookViolations = (list) => forbiddenImports(isHook, entryImport, list);
 const mcpViolations = (list) => forbiddenImports(isMcp, entryImport, list);
-const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from), list);
+const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from)
+  || (from === 'bin/research-vault.ts' && to === 'bin/command-registry.ts'), list);
 const scriptViolations = (list) => forbiddenImports(isScript, (to, from) => isLib(to) || to === 'test/helpers.mjs' || launcherImport(to, from), list);
 
 test('imports among code files in bin, hooks, mcp and scripts are acyclic', () => {
@@ -142,7 +143,7 @@ test('the MCP layering rule reports a fixture entry importing a command', () => 
   assert.deepEqual(mcpViolations(imports), ["mcp/fixture.ts -> bin/commands/y.ts"]);
 });
 
-test('bin code outside bin/lib and bin/commands imports only library code and commands', () => {
+test('bin code imports only library code, commands and its CLI entry dependencies', () => {
   const violations = otherBinViolations(imports);
   assert.equal(violations.length, 0, ['Forbidden imports from outside bin/lib and bin/commands:', ...violations].join('\n'));
 });
@@ -185,7 +186,7 @@ test('the graph has import edges from library code, commands, hooks, MCP entries
   assert.equal(missing.length, 0, ['No import edges from:', ...missing].join('\n'));
 });
 
-test('the CLI entry and its launcher are the only graph files in bin outside bin/lib and bin/commands', () => {
+test('the CLI entry, its launcher and the registry are the only graph files in bin outside bin/lib and bin/commands', () => {
   const files = [...nodes].filter((file) => inGraph(file) && isOtherBinFile(file));
-  assert.deepEqual(files.sort(), ['bin/research-vault.mjs', 'bin/research-vault.ts']);
+  assert.deepEqual(files.sort(), ['bin/command-registry.ts', 'bin/research-vault.mjs', 'bin/research-vault.ts']);
 });

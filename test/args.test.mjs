@@ -5,8 +5,8 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, textFlag } from '../bin/lib/args.ts';
-import { fixtureVault, put, testEnv, tmpVault } from './helpers.mjs';
+import { textFlag } from '../bin/lib/args.ts';
+import { fixtureVault, put, testEnv, tmpVault, parseArgs } from './helpers.mjs';
 
 test('research start parses its four flag values after the command', () => {
   assert.deepEqual(parseArgs([
