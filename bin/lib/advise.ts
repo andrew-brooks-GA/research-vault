@@ -5,7 +5,7 @@ import { listStale, staleness } from './stale.ts';
 import { traverse, DEPENDENCY_RELS } from './graph.ts';
 import { loadSchema } from './schema.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
-import { verKey } from './ids.ts';
+import { subjectVersionKey } from './ids.ts';
 import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
 import { tryTextValue } from './escape.ts';
@@ -126,8 +126,8 @@ function listSupersedeSuspects(manifest: { entries: readonly SupersedeRow[] }) {
   for (const [i, older] of live.entries()) for (const newer of live.slice(i + 1)) {
     if (older.type !== newer.type) continue;
     // Issue 72 item 8: capture keeps one URL with a version and without one as two sources; pair them too.
-    const bare = older.source_url && older.source_url === newer.source_url && (verKey(older.subject?.version) === null) !== (verKey(newer.subject?.version) === null);
-    if (!bare && verKey(older.subject?.version) !== verKey(newer.subject?.version)) continue;
+    const bare = older.source_url && older.source_url === newer.source_url && (subjectVersionKey(older.subject) === null) !== (subjectVersionKey(newer.subject) === null);
+    if (!bare && subjectVersionKey(older.subject) !== subjectVersionKey(newer.subject)) continue;
     const by = bare ? 'source_url-unversioned' : older.source_url && older.source_url === newer.source_url ? 'source_url'
       : older.subject?.name && older.subject.name === newer.subject?.name ? 'subject' : null;
     if (by) out.push({ older: older.id, newer: newer.id, by });

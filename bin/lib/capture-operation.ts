@@ -7,7 +7,7 @@ import { entryReferences, prepareEntry } from './capture-entry.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
-import { normalizeUrl, verKey } from './ids.ts';
+import { normalizeUrl, subjectVersionKey, verKey } from './ids.ts';
 import { sha256Hex, sha256Tagged } from './hash.ts';
 import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
 import { assertInsideVault, isInside } from './containment.ts';
@@ -141,7 +141,7 @@ function sameSource(candidate: SourceCandidate, planned: RenderedEntry, plannedU
   let existingUrl;
   try { existingUrl = normalizeUrl(candidate.data.source_url); } catch { return false; }
   const subject = candidate.data.subject;
-  return existingUrl === (plannedUrl ?? normalizeUrl(planned.data.source_url ?? '')) && verKey(subject && 'version' in subject ? subject.version : undefined) === verKey(planned.data.subject?.version);
+  return existingUrl === (plannedUrl ?? normalizeUrl(planned.data.source_url ?? '')) && subjectVersionKey(subject) === verKey(planned.data.subject?.version);
 }
 const suitable = (candidate: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => candidate.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== candidate.data.content_hash) && !(spec.storeBody && planned.body !== candidate.body);
 function readAllEntries(vault: string) {

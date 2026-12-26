@@ -54,3 +54,7 @@ export function normalizeUrlSafe(url: unknown): unknown {
 
 // A subject version for comparison: absent and empty are the same, anything else is its string.
 export const verKey = (version: unknown): string | null => (version == null || version === '') ? null : String(version);
+
+export function subjectVersionKey(subject: object | '' | null | undefined): string | null {
+  return verKey(subject && 'version' in subject ? subject.version : undefined);
+}

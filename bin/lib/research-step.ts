@@ -8,7 +8,7 @@ import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
-import { entryIdOrNull, verKey } from './ids.ts';
+import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
@@ -269,7 +269,7 @@ function capturedAt(ctx: Context, id: string, page: ResearchPage): boolean {
     if (!lstatSync(ctx.entryPath(id), { throwIfNoEntry: false })) return false;
   } catch { return false; }
   const { source_url: sourceUrl, subject } = ctx.entry(id).data;
-  const version = verKey(subject && 'version' in subject ? subject.version : undefined);
+  const version = subjectVersionKey(subject);
   return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
 }
 

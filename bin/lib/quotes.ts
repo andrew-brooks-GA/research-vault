@@ -14,7 +14,7 @@ import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
-import { verKey } from './ids.ts';
+import { subjectVersionKey } from './ids.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
@@ -40,7 +40,7 @@ export type SourceIdentity = { sourceUrl: string | null; subjectVersion: string 
 // What a protected run binds a source by: its address, its subject version and the SHA-256 of its body.
 export function sourceIdentity(entry: { data: { source_url?: string | undefined; subject?: object | '' | undefined }; body: string }): SourceIdentity {
   const { source_url: sourceUrl, subject } = entry.data;
-  return { sourceUrl: sourceUrl ?? null, subjectVersion: verKey(subject && 'version' in subject ? subject.version : undefined), bodySha256: sha256Hex(entry.body) };
+  return { sourceUrl: sourceUrl ?? null, subjectVersion: subjectVersionKey(subject), bodySha256: sha256Hex(entry.body) };
 }
 type QuoteResult = { n?: unknown; source?: SourceIdentity } & (
   | { found: false; refused?: true; reason: string }
