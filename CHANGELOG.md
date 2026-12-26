@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Launcher compile-cache tests (`test/launcher.test.mjs`):** the tests that check for a compile-cache file clear `NODE_V8_COVERAGE` before they start their launcher, because on Node 26.15.1 `module.enableCompileCache` reports the cache disabled while V8 coverage is collected. A new CLI test checks the private cache directory through a direct launcher call with no coverage override.
 - **Coverage floors (`scripts/coverage.mjs`):** a full `npm run coverage` run whose tests pass now exits 1 when a total is below its floor: 97.5% for lines, 93.1% for branches, 98.3% for functions. A partial run prints that the not-loaded check and the floors were skipped.
 - **CI on the Node floor (`scripts/smoke-packed.mjs`):** a new CI job, `floor-smoke`, on Linux with Node 24.12.0 runs the new script, which packs the package with `npm pack` and starts the unpacked CLI, each hook and the MCP server, each child with a time limit. The full suite stays on Node 26.
 - **Stored subject versions (`bin/lib/ids.ts`):** capture, quote checks, research steps and advice share one helper for reading a stored subject's version key.

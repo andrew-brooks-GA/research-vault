@@ -74,6 +74,17 @@ function assertRan(result, markers) {
   assert.equal(readFileSync(markers.ran, 'utf8'), 'ran');
 }
 
+// Node 26.15.1 disables the compile cache under V8 coverage, and spawnSync forwards coverage when env omits it.
+function runWithoutV8Coverage(run, overrides = {}) {
+  const coverage = process.env.NODE_V8_COVERAGE;
+  delete process.env.NODE_V8_COVERAGE;
+  try {
+    return run({ ...overrides, NODE_V8_COVERAGE: undefined });
+  } finally {
+    if (coverage !== undefined) process.env.NODE_V8_COVERAGE = coverage;
+  }
+}
+
 function assertCachePersisted(dir) {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
   assert.ok(entries.some((entry) => entry.isFile()), `no compile-cache file in ${dir}`);
@@ -97,7 +108,7 @@ test('a segment containing node_modules as a substring allows TypeScript to run'
 
 test('cache opt-in creates a private compile cache and runs TypeScript', (t) => {
   const { run, markers, root, cacheDir } = fixture(t);
-  assertRan(run(), markers);
+  assertRan(runWithoutV8Coverage(run), markers);
   assertCachePersisted(cacheDir);
   if (windows) t.diagnostic('Windows does not expose POSIX directory modes.');
   else {
@@ -128,7 +139,7 @@ test('relative XDG_CACHE_HOME uses the home cache and leaves the working directo
   skip: process.platform !== 'linux' && 'Linux XDG cache fallback',
 }, (t) => {
   const { run, markers, cwd, home } = fixture(t);
-  assertRan(run({ XDG_CACHE_HOME: 'relative-cache' }), markers);
+  assertRan(runWithoutV8Coverage(run, { XDG_CACHE_HOME: 'relative-cache' }), markers);
   assert.deepEqual(readdirSync(cwd), []);
   assertCachePersisted(join(home, '.cache', 'research-vault', 'compile-cache'));
 });
@@ -221,6 +232,13 @@ function launcherProcess(t, name, args, setup) {
   };
 }
 
+function runWithCachePersistence(run, launcher) {
+  return runWithoutV8Coverage(
+    overrides => run(join(REPO_ROOT, launcher), overrides),
+    { NODE_DISABLE_COMPILE_CACHE: undefined },
+  );
+}
+
 function codexProcess(t) {
   return launcherProcess(t, 'codex', ['PostToolUse'], temp => ({ event: { cwd: temp } }));
 }
@@ -233,7 +251,7 @@ const codexPostToolUse = {
 
 test('the Codex launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot } = codexProcess(t);
-  assert.deepEqual(run(join(REPO_ROOT, codexLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), codexPostToolUse);
+  assert.deepEqual(runWithCachePersistence(run, codexLauncher), codexPostToolUse);
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
@@ -294,7 +312,7 @@ const preWebContext = {
 
 test('the pre-web launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot } = preWebProcess(t);
-  assert.deepEqual(run(join(REPO_ROOT, preWebLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), preWebContext);
+  assert.deepEqual(runWithCachePersistence(run, preWebLauncher), preWebContext);
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
@@ -344,7 +362,7 @@ const postToolUseContext = {
 
 test('the PostToolUse launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot } = postToolUseProcess(t);
-  assert.deepEqual(run(join(REPO_ROOT, postToolUseLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), postToolUseContext);
+  assert.deepEqual(runWithCachePersistence(run, postToolUseLauncher), postToolUseContext);
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
@@ -392,7 +410,7 @@ const stopGateDecision = {
 
 test('the stop-gate launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot } = stopGateProcess(t);
-  assert.deepEqual(run(join(REPO_ROOT, stopGateLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), stopGateDecision);
+  assert.deepEqual(runWithCachePersistence(run, stopGateLauncher), stopGateDecision);
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
@@ -437,7 +455,7 @@ function sessionStartProcess(t) {
 
 test('the SessionStart launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot, output } = sessionStartProcess(t);
-  assert.deepEqual(run(join(REPO_ROOT, sessionStartLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }), output);
+  assert.deepEqual(runWithCachePersistence(run, sessionStartLauncher), output);
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
@@ -496,10 +514,18 @@ function assertCLIHelp({ status, stdout, stderr }) {
 
 test('the CLI launcher persists a private compile cache when cache writes are enabled', (t) => {
   const { run, cacheRoot } = cliProcess(t);
-  assertCLIHelp(run(join(REPO_ROOT, cliLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }));
+  assertCLIHelp(runWithCachePersistence(run, cliLauncher));
   const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
   assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   assertCachePersisted(cacheDir);
+  if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
+});
+
+test("the CLI launcher creates a private compile-cache directory with the caller's coverage setting", (t) => {
+  const { run, cacheRoot } = cliProcess(t);
+  assertCLIHelp(run(join(REPO_ROOT, cliLauncher), { NODE_DISABLE_COMPILE_CACHE: undefined }));
+  const cacheDir = join(cacheRoot, 'research-vault', 'compile-cache');
+  assert.ok(existsSync(cacheDir), 'compile-cache directory was not created');
   if (!windows) assert.equal(statSync(cacheDir).mode & 0o777, 0o700);
 });
 
