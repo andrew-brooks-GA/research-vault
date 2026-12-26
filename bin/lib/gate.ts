@@ -637,7 +637,7 @@ export function createGate(setup: GateSetup) {
   }
 
   return {
-    changedUnits, codeLang, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
+    changedUnits, codeLang, draftCut, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
     hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };

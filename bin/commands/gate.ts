@@ -11,6 +11,7 @@ import { VERDICTS, renderEvidence, ledgerRoot, appendLedgerRow } from '../lib/ga
 import { teachGate } from '../lib/teach-gate.ts';
 import type { RoundFields } from '../lib/gate.ts';
 import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, worklist } from '../lib/gate-kept.ts';
+import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
 import { readVersions } from '../lib/codelinks.ts';
@@ -226,16 +227,21 @@ function recordPolicy(
     expected ??= reviewHash;
   }
   // The hash `gate evidence` printed is that of a round with --changed, or else on the whole draft. It is not the review
-  // hash itself when units were left out or excerpts were on the list (roundHash).
-  let reviewed = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, true);
-  const present = roundHash(reviewHash, reviewed);
+  // hash itself when a round carries kept support, excerpts or pinned evidence (roundHash).
+  const printPin = pinEvidencePrints(vaultPath);
+  let reviewed = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, true, printPin);
+  let present = roundHash(reviewHash, reviewed);
   let matches = expect === undefined || present === expect.toLowerCase();
-  let selects = Object.keys(reviewed.excerpts).length > 0;
+  let hasPins = reviewed.pins.length > 0;
+  let selects = hasPins || Object.keys(reviewed.excerpts).length > 0;
   if (!matches) {
-    const whole = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, false);
-    matches = roundHash(reviewHash, whole) === expect?.toLowerCase();
+    const whole = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, false, printPin);
+    const wholeHash = roundHash(reviewHash, whole);
+    matches = wholeHash === expect?.toLowerCase();
     if (matches) reviewed = whole;
-    selects ||= Object.keys(whole.excerpts).length > 0;
+    if (!hasPins && whole.pins.length) present = wholeHash;
+    hasPins ||= whole.pins.length > 0;
+    selects ||= hasPins || Object.keys(whole.excerpts).length > 0;
   }
   if (verdict !== 'FAIL-as-sent') {
     // Said before the hashes are compared, since a changed excerpt also gives another hash.
@@ -249,7 +255,8 @@ function recordPolicy(
     expected = reviewHash;
     if (Object.keys(reviewed.kept).length) round.kept = Object.keys(reviewed.kept);
   } else if (expect !== undefined && selects) {
-    return refusal(`gate: ${screenName(file)}, a file beside it or an excerpt it cites changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
+    const changed = hasPins ? ', a file beside it, an excerpt it cites or the evidence of a pin' : ', a file beside it or an excerpt it cites';
+    return refusal(`gate: ${screenName(file)}${changed} changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
   }
   let row;
   try { row = teachGate.recordVerdict(repoRoot, absoluteFile, verdict, note, expected, now, undefined, round); } catch (err) {

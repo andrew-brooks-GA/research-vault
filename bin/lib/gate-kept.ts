@@ -1,12 +1,15 @@
 // What a failed claims round still settles: the units whose every row in the reviewer's table is supported keep that,
 // so the next round is asked only about the rest. It narrows the reviewer's worklist and nothing else: gate status,
 // gate staged, publish, serve, export and a protected run read passing rows only, and never this.
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { readVersions } from './codelinks.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
 import { contentHash, ledgerRows, reviewerHash } from './gate.ts';
+import type { GatePin } from './gate-format.ts';
 import type { createGate, KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
+import { pinEvidencePrints } from './pin-evidence.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
@@ -73,10 +76,12 @@ export function worklist(gate: Gate, repoRoot: string, filePath: string, vaultPa
 
 // The review hash of a round that left units out holds them and their evidence too, so a verdict is recorded with it
 // only while they still stand. That of a round with excerpts on its list holds them and the units asked about, so
-// that a verdict is recorded for the excerpts the reviewer read and the units it read them for. Without any it is the review hash as it is.
-export function roundHash(reviewHash: string, { asked, kept, excerpts }: Round): string {
-  if (Object.keys(excerpts).length) return contentHash(JSON.stringify([reviewHash, kept, excerpts, asked]));
-  return Object.keys(kept).length ? contentHash(JSON.stringify([reviewHash, kept])) : reviewHash;
+// that a verdict is recorded for the excerpts the reviewer read and the units it read them for. Pins bind their
+// current evidence to that hash.
+export function roundHash(reviewHash: string, { asked, kept, excerpts, pins }: Round): string {
+  const previous = Object.keys(excerpts).length ? contentHash(JSON.stringify([reviewHash, kept, excerpts, asked]))
+    : Object.keys(kept).length ? contentHash(JSON.stringify([reviewHash, kept])) : reviewHash;
+  return pins.length ? contentHash(JSON.stringify([previous, pins])) : previous;
 }
 
 // What identifies one dispatch on the whole evidence: the draft, the units asked about, the evidence list with each
@@ -247,16 +252,25 @@ export function roundFields(gate: Gate, repoRoot: string, filePath: string, repl
 }
 
 // One round as `gate evidence` lists it: the units asked about (those of the worklist with --changed, else every unit),
-// the units left out with what a failed round kept, and the excerpts on its list, each with the hash of its text.
-export type Round = { asked: string[]; kept: Kept; excerpts: Record<string, string> };
-export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean): Round {
+// the units left out with what a failed round kept, the excerpts on its list, and the pins of the units asked about.
+type RoundPins = { unit: string; pins: (GatePin & { evidence: string | null })[] }[];
+export type Round = { asked: string[]; kept: Kept; excerpts: Record<string, string>; pins: RoundPins };
+export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean, printPin = pinEvidencePrints(vaultPath)): Round {
   const abs = resolve(repoRoot, filePath);
   const language = gate.codeLang(repoRoot, abs);
   const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(gate.draftState(repoRoot, abs).units), kept: {} }
     : language ? { changed: gate.changedUnits(repoRoot, abs, { vaultPath }), kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
   const { entries } = gate.evidenceFor(abs, vaultPath, { changed: narrowed ? changed : null, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
   const print = excerptPrints(vaultPath);
-  return { asked: changed, kept, excerpts: Object.fromEntries(entries.filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])) };
+  const pins: RoundPins = [];
+  if (language && changed.length) {
+    const units = new Map(gate.draftCut(readFileSync(abs), abs, language.lang).units.map((unit) => [unit.id, unit.pins]));
+    for (const unit of changed) {
+      const attached = units.get(unit);
+      if (attached?.length) pins.push({ unit, pins: attached.map((pin: GatePin) => ({ ...pin, evidence: printPin(pin.id) })) });
+    }
+  }
+  return { asked: changed, kept, excerpts: Object.fromEntries(entries.filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])), pins };
 }
 
 // The excerpts each unit's passing verdict rests on, for the row that records it: those on the list of this round for
