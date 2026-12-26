@@ -88,7 +88,7 @@ test('the code provider cuts repeated declarations in order with pin versions st
 
   assert.deepEqual(codeProvider(draft), {
     units: [
-      { id: 'sym:show', hashInput: '-- 2026-01-01-some-entry@dep\nlocal function show() return 1 end', invalidatesExactPass: 'never' },
+      { id: 'sym:show', hashInput: '-- 2026-01-01-some-entry@dep\nlocal function show() return 1 end', invalidatesExactPass: 'never', pins: [{ id: '2026-01-01-some-entry', key: 'dep', version: '1.2.3' }] },
       { id: 'sym:show#', hashInput: '-- 2026-02-02-other-entry\nlocal function show() return 2 end', invalidatesExactPass: 'never' },
     ],
     ranges: [
@@ -96,6 +96,49 @@ test('the code provider cuts repeated declarations in order with pin versions st
       { unit: 'sym:show#', start: 4, end: 5 },
     ],
   });
+});
+
+test('the code provider carries a single pin with trailing version punctuation trimmed', () => {
+  const { units: [unit] } = codeProvider({
+    text: '-- See 2026-01-01-some-entry@dep=v1.2.3).\nlocal function show() end\n',
+    page: 'example.lua',
+    language: LANGS['.lua'],
+  });
+
+  assert.deepEqual(unit.pins, [{ id: '2026-01-01-some-entry', key: 'dep', version: 'v1.2.3' }]);
+});
+
+test('the code provider lists only pinned links in comment order for each declaration', () => {
+  const { units } = codeProvider({
+    text: [
+      '-- 2026-02-02-other-entry 2026-01-01-some-entry@dep=1.2.3',
+      'local function show() end',
+      '',
+      '-- 2026-04-04-later-entry@zlib=4.0',
+      '-- 2026-03-03-earlier-entry@archive=3.0',
+      'local function list() end',
+    ].join('\n'),
+    page: 'example.lua',
+    language: LANGS['.lua'],
+  });
+
+  assert.deepEqual(units.map(unit => unit.pins), [
+    [{ id: '2026-01-01-some-entry', key: 'dep', version: '1.2.3' }],
+    [
+      { id: '2026-04-04-later-entry', key: 'zlib', version: '4.0' },
+      { id: '2026-03-03-earlier-entry', key: 'archive', version: '3.0' },
+    ],
+  ]);
+});
+
+test('the code provider omits the pins property for an unpinned unit', () => {
+  const { units: [unit] } = codeProvider({
+    text: '-- 2026-01-01-some-entry\nlocal function show() end\n',
+    page: 'example.lua',
+    language: LANGS['.lua'],
+  });
+
+  assert.equal(Object.hasOwn(unit, 'pins'), false);
 });
 
 test('unitHashes falls through to Markdown when a language has no linked declaration', () => {

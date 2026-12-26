@@ -265,6 +265,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-markdown.ts', 'test/gate-pins.test.mjs', 'Markdown section and table row order determine the pinned unit hashes'],
   ['bin/lib/gate-markdown.ts', 'test/gate-format.test.mjs', 'Markdown section and row ids, ranges and hash inputs are pinned', 'sec:'],
   ['bin/lib/gate-format.ts', 'test/gate-format.test.mjs', 'the fallback unit has the id all', "'all'"],
+  ['bin/lib/gate-format.ts', 'test/gate-format.test.mjs', 'code units expose the optional pins field with cited entry ids, version keys and versions', 'pins'],
   ['bin/lib/short-lesson.ts', 'test/gate-pins.test.mjs', 'short page path and step markup drive the short lesson pins'],
   ['bin/lib/lesson-format.ts', 'test/gate-pins.test.mjs', 'long lesson blocks and task shape drive the lesson pins', 'data-block'],
   ['bin/lib/task-requirements.ts', 'test/gate-pins.test.mjs', 'the checked task fixture uses the requirements file name and document format', 'requirements.json'],

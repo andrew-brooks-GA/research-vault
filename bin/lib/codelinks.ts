@@ -20,7 +20,7 @@ import { isInside } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
-import type { CodeLanguage, GateCut, GateFormatProvider, GateUnit } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GatePin, GateUnit } from './gate-format.ts';
 
 type CodeConfig = NonNullable<ReturnType<typeof parseProjectConfig>['code']>;
 type CodeLink = { line: number; id: string; key: string | null; version: string | null; symbol: string | null };
@@ -201,11 +201,16 @@ export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
 function codeCut(text: string, language: CodeLanguage): GateCut {
   const declarations = codeUnits(text, language);
   return {
-    units: declarations.map(({ unit, declLine }): GateUnit => ({
-      id: unit,
-      hashInput: unitText(text, language, declLine),
-      invalidatesExactPass: 'never',
-    })),
+    units: declarations.map(({ unit, declLine, links }): GateUnit => {
+      const pins = links.flatMap(({ id, key, version }): GatePin[] =>
+        key !== null && version !== null ? [{ id, key, version }] : []);
+      return {
+        id: unit,
+        hashInput: unitText(text, language, declLine),
+        invalidatesExactPass: 'never',
+        ...(pins.length ? { pins } : {}),
+      };
+    }),
     ranges: declarations.map(({ unit, start, end }) => ({ unit, start, end })),
   };
 }
