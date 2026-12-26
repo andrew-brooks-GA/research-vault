@@ -465,13 +465,13 @@ test('boundReader keeps the first content and hash after a run file is replaced'
   const originalValue = { version: 'original' };
   writeFileSync(path, originalBytes);
   const { read, hashes } = boundReader(run);
-  assert.deepEqual(read(run, name), originalValue);
+  assert.deepEqual(read(name), originalValue);
 
   const replacement = join(run, 'replacement.json');
   writeFileSync(replacement, '{"version":"replacement"}\n');
   renameSync(replacement, path);
 
-  assert.deepEqual(read(run, name), originalValue);
+  assert.deepEqual(read(name), originalValue);
   assert.deepEqual(hashes(), { [name]: sha256(originalBytes) });
 });
 
@@ -484,7 +484,7 @@ test('boundReader refuses a recorded hash mismatch before parsing invalid JSON',
   const before = snapshot(run);
   const { read, hashes } = boundReader(run, { [name]: sha256('{"version":"recorded"}\n') });
 
-  assert.throws(() => read(run, name), error => isBoundChange(error) && !(error instanceof SyntaxError));
+  assert.throws(() => read(name), error => isBoundChange(error) && !(error instanceof SyntaxError));
   assert.deepEqual(hashes(), {});
   assert.deepEqual(snapshot(run), before);
 });

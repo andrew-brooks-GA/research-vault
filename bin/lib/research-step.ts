@@ -20,8 +20,8 @@ import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearc
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
 import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
-import { checkRunTicket, createRunFile, isReviewFirst, readRun, readRunJson, readSlot, replaceRunJson, runFolder, slotFileName } from './research-run.ts';
-import type { RunJsonReader, TicketOptions } from './research-run.ts';
+import { checkRunTicket, createRunFile, isReviewFirst, readRun, readRunJson, readSlot, replaceRunJson, runFolder, runJsonReader, slotFileName } from './research-run.ts';
+import type { TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
@@ -467,7 +467,7 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
 function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>, clock: () => Date) {
   const { run, vault, runKey, record } = checked;
   if (!isReviewFirst(record.schemaVersion)) {
-    const read: RunJsonReader = readRunJson;
+    const read = runJsonReader(run);
     return { read, planOf: (done: boolean) => planState(run, done),
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined, after: undefined };
   }
@@ -478,7 +478,7 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
   const hashes = boundStepHashes(candidateRun);
   // A file the run's state needs is missing or unreadable: answered here, before a page is read or worked on.
   if (hashes === 'state-io') return { fault: repair('state-io') };
-  const read: RunJsonReader = hashes ? boundReader(run, hashes).read : readRunJson;
+  const read = hashes ? boundReader(run, hashes).read : runJsonReader(run);
   // After the plan a version-2 run has a review and a publication state of its own (spec 58 D1), and its work is
   // decided by its files: a verdict with no record, or an empty record with no result.
   const after = { run: candidateRun, state: () => publicationState(candidateRun, clock()) };

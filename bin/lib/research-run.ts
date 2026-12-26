@@ -476,12 +476,12 @@ export function slotFileName(slot: number): string {
   return `slot-${slot}.json`;
 }
 
-// How a run's JSON file is read by name. The candidate stage (spec 58 part one, plan step 4) hands in a reader that
-// reads each file once and answers from those bytes; without one a file is read where it is asked for.
-export type RunJsonReader = (run: string, name: string) => unknown;
+// Reads JSON by name from one run folder. The candidate stage hands in a reader that reads each file once and
+// answers from those bytes; the ordinary reader reads the file on each call.
+export type RunJsonReader = (name: string) => unknown;
 
-export function readSlot(run: string, slot: number, read: RunJsonReader = readRunJson) {
-  const data = read(run, slotFileName(slot));
+export function readSlot(run: string, slot: number, read: RunJsonReader = runJsonReader(run)) {
+  const data = read(slotFileName(slot));
   if (data === undefined) return;
   if (isRecord(data)) {
     if (data.kind === 'given-up' && hasKeys(data, 'kind')) return { kind: 'given-up' };
@@ -510,6 +510,10 @@ export function storeHandIn(run: string, slot: number, result: NonNullable<Retur
 export function readRunJson(run: string, name: string): unknown {
   const { path, entry } = runFile(run, name);
   return entry ? parseJson(readFileSync(path, 'utf8')) : undefined;
+}
+
+export function runJsonReader(run: string): RunJsonReader {
+  return name => readRunJson(run, name);
 }
 
 export function replaceRunJson(run: string, name: string, data: unknown): void {
