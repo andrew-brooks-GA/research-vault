@@ -7,7 +7,7 @@ import { ID_RE } from './citations.ts';
 import { readVersions } from './codelinks.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
 import { contentHash, installedReviewerHashes, ledgerRows, reviewerHash } from './gate.ts';
-import { endedUnits, isPassingRow } from './gate-decision.ts';
+import { readPinRecords, endedUnits, isPassingRow } from './gate-decision.ts';
 import type { PinRecord, UnitPins } from './gate-decision.ts';
 import type { CodeLanguage, GatePin } from './gate-format.ts';
 import type { createGate, KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
@@ -298,17 +298,6 @@ export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, 
     if (problem) return { problem: `the excerpt ${id} does not stand: ${problem}` };
   }
   return Object.keys(held).length ? { excerpts: held } : {};
-}
-
-function readPinRecords(value: unknown): PinRecord[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item: unknown) => {
-    if (!isRecord(item)) return [];
-    const { id, key, version, evidence } = item;
-    return typeof id === 'string' && id && typeof key === 'string' && key &&
-      typeof version === 'string' && version && typeof evidence === 'string' && evidence
-      ? [{ id, key, version, evidence }] : [];
-  });
 }
 
 // A manual verdict confirms the current prints. A reviewed verdict confirms the prints bound to its round,

@@ -18,9 +18,9 @@ import type { GitOptions } from './git.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus, readVersions, pinProblem } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
-import type { GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
+import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
 import type { CodeLanguage, GateCut, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
 import { markdownProvider } from './gate-markdown.ts';
@@ -32,11 +32,13 @@ import { isoDay } from './time.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { excerptPrints } from './excerpt.ts';
 import type { ExcerptPrints } from './excerpt.ts';
+import { pinEvidencePrints } from './pin-evidence.ts';
 
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.
-type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined };
+type CodeContext = { lang: CodeLanguage; versions: NonNullable<GateSnapshot['versions']> };
+type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
@@ -78,8 +80,11 @@ export type { UnitExcerpts } from './gate-decision.ts';
 export type RoundFields = {
   asked?: string[]; supported?: Record<string, KeptSupport>; kept?: string[]; excerpts?: UnitExcerpts; pins?: UnitPins;
 };
-type GateStatus = { file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[] };
-type StagedGate = Pick<GateStatus, 'file' | 'verdict' | 'reviewerChanged' | 'ended'> & { missing?: number; differs?: string[] };
+type GateStatus = {
+  file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
+  content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
+};
+type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units'> & { missing?: number; differs?: string[] };
 export type UnitEvidence = {
   list: (units: readonly string[], extra?: readonly string[]) => { ids: string[]; uncovered: string[] };
   fingerprint: (id: string) => string | undefined;
@@ -320,7 +325,7 @@ export function createGate(setup: GateSetup) {
       isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
   }
 
-  function buildSnapshot(repoRoot: string, page: string, content: Buffer, cut: GateCut, vaultPath?: string): GateSnapshot {
+  function buildSnapshot(repoRoot: string, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string): GateSnapshot {
     const file = ledgerKey(repoRoot, page);
     const rows = ledgerRows(repoRoot);
     const reviewerHashes = installedReviewerHashes();
@@ -336,15 +341,21 @@ export function createGate(setup: GateSetup) {
     const units = cut.units.map(({ id, hashInput, invalidatesExactPass, shipped, pins }) => ({
       id, hash: contentHash(hashInput), invalidatesExactPass, shipped: Boolean(shipped), ...(pins && { pins }),
     }));
-    return { file, sha256: contentHash(content), units, rows, reviewerHashes, excerptPrints: prints, acceptsLegacyWholePass: acceptsLegacyWholePass(page) };
+    const pinIds = new Set(units.flatMap(unit => (unit.pins ?? []).map(pin => pin.id)));
+    const printPin = vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath);
+    const pinEvidence = new Map([...pinIds].map(id => [id, printPin(id)]));
+    return { file, sha256: contentHash(content), units, rows, reviewerHashes, excerptPrints: prints,
+      acceptsLegacyWholePass: acceptsLegacyWholePass(page), versions, pinEvidence };
   }
 
   function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null) {
     const page = resolve(repoRoot, filePath);
     const content = opts?.content ?? readFileSync(page);
-    const cut = draftCut(content, page, codeLang(repoRoot, filePath, opts)?.lang);
-    const snapshot = buildSnapshot(repoRoot, page, content, cut, opts?.vaultPath);
-    return { file: snapshot.file, sha256: snapshot.sha256, decision: gateDecision(snapshot) };
+    const language = opts?.code ?? codeLang(repoRoot, filePath, opts);
+    const versions = language === null ? null : 'versions' in language ? language.versions : readVersions(language.cfg, repoRoot);
+    const cut = draftCut(content, page, language?.lang);
+    const snapshot = buildSnapshot(repoRoot, page, content, cut, versions, opts?.vaultPath);
+    return { file: snapshot.file, sha256: snapshot.sha256, decision: gateDecision(snapshot, pinProblem) };
   }
 
   // Units of the draft's current content that no PASS or MERIT row for this file has covered,
@@ -388,7 +399,7 @@ export function createGate(setup: GateSetup) {
       throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
     }
     if (passing(verdict) && Object.keys(units).some((unit) => !isPlainName(unit))) {
-      const { pending } = contentApproval(buildSnapshot(repoRoot, page, content, cut));
+      const { pending } = contentApproval(buildSnapshot(repoRoot, page, content, cut, null));
       const marked = pending.filter((unit) => !isPlainName(unit));
       if (marked.length) {
         throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
@@ -406,9 +417,15 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` (bytes) is judged in place of the file on disk; files beside it are read from disk.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { file, sha256, decision: { approval, verdict } } = draftDecision(repoRoot, filePath, opts);
-    const { ts, units, reviewerChanged, ended } = approval;
-    return { file, sha256, verdict, ts, units, ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }) };
+    const { file, sha256, decision } = draftDecision(repoRoot, filePath, opts);
+    const { approval, verdict, freshness, verification } = decision;
+    const { ts, reviewerChanged, ended } = approval;
+    return {
+      file, sha256, verdict, ts, units: verdict ? approval.units : decision.units,
+      ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
+      ...(approval.verdict !== verdict && { content: approval.verdict }),
+      ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
+    };
   }
 
   // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
@@ -595,10 +612,10 @@ export function createGate(setup: GateSetup) {
     return pages.map((pagePath: string) => {
       const content = read(pagePath) ?? undefined;
       const { root, vault, cache } = bindingOf(pagePath);
-      const { verdict, reviewerChanged, ended, units } = gateStatus(root, pagePath, { content, vaultPath: vault });
+      const { verdict, units, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault });
       const missing = verdict ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
-      return { file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }), ...(missing && { missing }), ...(differs.length && { differs }) };
+      return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };
     });
   }
 

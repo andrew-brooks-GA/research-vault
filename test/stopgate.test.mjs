@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
-import { contentHash } from '../bin/lib/gate.ts';
+import { contentHash, LEDGER_FILENAME } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.ts';
 
@@ -334,17 +334,81 @@ test('missingGates lists linked code files without a verdict, then the links a c
   const cfg = parsed(root);
   assert.deepEqual(missingGates(root, vault, cfg, 0).map((m) => m.file), ['src/a.lua', 'src/b.lua']);
   teachGate.recordVerdict(root, join(root, 'src/a.lua'), 'MERIT');
-  teachGate.recordVerdict(root, join(root, 'src/b.lua'), 'PASS');
+  const pinnedFile = join(root, 'src/b.lua');
+  teachGate.recordVerdict(root, pinnedFile, 'PASS');
+  assert.deepEqual(missingGates(root, vault, cfg, 0), [
+    { file: 'src/b.lua', sha256: contentHash(readFileSync(pinnedFile)) },
+  ]);
+  writeFileSync(pinnedFile, readFileSync(pinnedFile, 'utf8').replace('fx-missing', 'fx-doc'));
+  recordCodePin(root, 'src/b.lua');
   assert.deepEqual(missingGates(root, vault, cfg, 0), []);
   writeFileSync(join(root, 'deps.txt'), 'dep 2.0.0\n');
-  assert.deepEqual(missingGates(root, vault, cfg, 0), [
-    { file: 'src/b.lua', line: 1, symbol: 'ns.g', id: '2026-01-01-fx-missing', key: 'dep', version: '1.2.3', declared: '2.0.0' },
-  ]);
-  assert.equal(reasonLine(missingGates(root, vault, cfg, 0)[0]),
-    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-missing and move the pin, or capture the new version and replace the id');
   const old = new Date(Date.now() - 86400000);
+  utimesSync(pinnedFile, old, old);
+  const since = Date.now() - 3600000;
+  assert.deepEqual(missingGates(root, vault, cfg, since), [
+    { file: 'src/b.lua', line: 1, symbol: 'ns.g', id: '2026-01-01-fx-doc', key: 'dep', version: '1.2.3', declared: '2.0.0' },
+  ]);
+  assert.equal(reasonLine(missingGates(root, vault, cfg, since)[0]),
+    '- src/b.lua:1 ns.g: pinned dep=1.2.3, declared 2.0.0; re-verify 2026-01-01-fx-doc and move the pin, or capture the new version and replace the id');
   utimesSync(join(root, 'deps.txt'), old, old);
-  assert.deepEqual(missingGates(root, vault, cfg, Date.now() - 3600000), [], 'a versions file untouched this session blocks nothing');
+  assert.deepEqual(missingGates(root, vault, cfg, since), [], 'a versions file untouched this session blocks nothing');
+});
+
+function recordCodePin(root, file) {
+  const result = spawnSync(process.execPath, [CLI, 'gate', 'record', file, 'PASS'], {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test('a versions edit reports only the now-equal pin without a record', { timeout: 25_000 }, () => {
+  const { root, vault } = codeRepo();
+  const cfg = parsed(root);
+  const pinnedFile = join(root, 'src/b.lua');
+  const versionsFile = join(root, 'deps.txt');
+  writeFileSync(pinnedFile, '-- per 2026-01-01-fx-doc@dep=2.0.0\nfunction ns.g()\n  return 2\nend\n');
+  const old = new Date(Date.now() - 86400000);
+  for (const file of ['src/a.lua', 'src/b.lua']) utimesSync(join(root, file), old, old);
+  const since = Date.now() - 3600000;
+  writeFileSync(versionsFile, 'dep 2.0.0\n');
+  teachGate.recordVerdict(root, pinnedFile, 'PASS');
+  const ledger = join(root, LEDGER_FILENAME);
+  const original = readFileSync(ledger);
+  const findings = missingGates(root, vault, cfg, since);
+  assert.deepEqual(readFileSync(ledger), original);
+  assert.deepEqual(findings, [
+    { file: 'src/b.lua', line: 1, symbol: 'ns.g', id: '2026-01-01-fx-doc', key: 'dep', version: '2.0.0', unit: 'sym:ns.g' },
+  ]);
+  assert.equal(reasonLine(findings[0]),
+    '- src/b.lua:1 ns.g: pinned dep=2.0.0 has no record for this version; run a claims round on sym:ns.g (gate evidence --changed)');
+  recordCodePin(root, 'src/b.lua');
+  assert.deepEqual(missingGates(root, vault, cfg, since), []);
+});
+
+function changedPinnedCode(declared) {
+  const { root, vault } = codeRepo();
+  const old = new Date(Date.now() - 86400000);
+  utimesSync(join(root, 'src/a.lua'), old, old);
+  const since = Date.now() - 3600000;
+  writeFileSync(join(root, 'src/b.lua'), '-- per 2026-01-01-fx-doc@dep=2.0.0\nfunction ns.g()\nend\n');
+  writeFileSync(join(root, 'deps.txt'), `dep ${declared}\n`);
+  return { root, vault, cfg: parsed(root), since };
+}
+
+test('missingGates keeps the generic finding before the stale pin for changed code without a verdict', { timeout: 25_000 }, () => {
+  const { root, vault, cfg, since } = changedPinnedCode('3.0.0');
+  assert.deepEqual(missingGates(root, vault, cfg, since), [
+    { file: 'src/b.lua', sha256: '8502cb2680c9dc2029f08c1a1401c300f02501c3ecdf91b20b4e109e6d1f97f1' },
+    { file: 'src/b.lua', line: 1, symbol: 'ns.g', id: '2026-01-01-fx-doc', key: 'dep', version: '2.0.0', declared: '3.0.0' },
+  ]);
+});
+
+test('missingGates reports only the generic finding for changed code with an equal pin and no record', { timeout: 25_000 }, () => {
+  const { root, vault, cfg, since } = changedPinnedCode('2.0.0');
+  assert.deepEqual(missingGates(root, vault, cfg, since), [
+    { file: 'src/b.lua', sha256: '8502cb2680c9dc2029f08c1a1401c300f02501c3ecdf91b20b4e109e6d1f97f1' },
+  ]);
 });
 
 test('missingGates skips outside code.globs matches when checking changed version pins', (t) => {

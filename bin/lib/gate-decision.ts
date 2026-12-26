@@ -1,4 +1,5 @@
 // Claims decisions over a draft and the ledger as read by the gate instance.
+import type { pinProblem } from './codelinks.ts';
 import type { GatePin, GateUnit } from './gate-format.ts';
 import { isRecord } from './unknowns.ts';
 
@@ -19,6 +20,8 @@ export type GateSnapshot = Readonly<{
   reviewerHashes: readonly (string | null)[];
   excerptPrints: ReadonlyMap<string, string | null>;
   acceptsLegacyWholePass: boolean;
+  versions: Readonly<Record<string, string | undefined>> | null;
+  pinEvidence: ReadonlyMap<string, string | null>;
 }>;
 
 type ContentApproval = {
@@ -30,8 +33,13 @@ type ContentApproval = {
   ended?: string[];
 };
 
+type UnitPin = GatePin & { unit: string };
+type UnfreshPin = UnitPin & { reason: string };
+
 export type GateDecision = {
   approval: ContentApproval;
+  freshness: UnfreshPin[];
+  verification: UnitPin[];
   verdict: ContentApproval['verdict'];
   units: string[];
 };
@@ -89,10 +97,13 @@ function pendingUnitNames(snapshot: GateSnapshot, passingRows: readonly PassingR
   return Object.entries(hashes).filter(([id, hash]) => open(id, hash) && !shipped.has(id)).map(([id]) => id);
 }
 
-export function contentApproval(snapshot: GateSnapshot): ContentApproval {
-  const { file, sha256, rows, reviewerHashes, excerptPrints } = snapshot;
-  const passingRows = rows.filter(row => isPassingRow(row, file, reviewerHashes))
+function standingRows({ file, rows, reviewerHashes, excerptPrints }: GateSnapshot): PassingRow[] {
+  return rows.filter(row => isPassingRow(row, file, reviewerHashes))
     .map(row => ({ row, ended: endedUnits(row, id => excerptPrints.get(id)) }));
+}
+
+export function contentApproval(snapshot: GateSnapshot, passingRows = standingRows(snapshot)): ContentApproval {
+  const { file, sha256, rows, reviewerHashes } = snapshot;
   const hit = passingRows.findLast(({ row, ended }) => row.sha256 === sha256 && !ended.size)?.row;
   const pending = pendingUnitNames(snapshot, passingRows);
   const pendingIds = new Set(pending);
@@ -111,7 +122,52 @@ export function contentApproval(snapshot: GateSnapshot): ContentApproval {
   return { verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [], pending };
 }
 
-export function gateDecision(snapshot: GateSnapshot): GateDecision {
-  const approval = contentApproval(snapshot);
-  return { approval, verdict: approval.verdict, units: approval.pending };
+export function readPinRecords(value: unknown): PinRecord[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (!isRecord(item)) return [];
+    const { id, key, version, evidence } = item;
+    return typeof id === 'string' && id && typeof key === 'string' && key &&
+      typeof version === 'string' && version && typeof evidence === 'string' && evidence
+      ? [{ id, key, version, evidence }] : [];
+  });
+}
+
+export function pinFreshness({ units, versions }: GateSnapshot, compare: typeof pinProblem): UnfreshPin[] {
+  if (versions === null) return [];
+  return units.flatMap(({ id: unit, pins }) => (pins ?? []).flatMap(pin => {
+    const reason = compare(pin, versions);
+    return reason === null ? [] : [{ unit, ...pin, reason }];
+  }));
+}
+
+export function versionVerification(snapshot: GateSnapshot, passingRows = standingRows(snapshot)): UnitPin[] {
+  if (!snapshot.units.some(unit => unit.pins?.length)) return [];
+  const recorded = new Map<unknown, PinRecord[]>();
+  for (const { row, ended } of passingRows) {
+    if (!isRecord(row.units) || !isRecord(row.pins)) continue;
+    for (const [unit, hash] of Object.entries(row.units)) {
+      if (ended.has(unit) || !Object.hasOwn(row.pins, unit)) continue;
+      const items = readPinRecords(row.pins[unit]);
+      if (!items.length) continue;
+      const held = recorded.get(hash);
+      if (held) held.push(...items);
+      else recorded.set(hash, items);
+    }
+  }
+  return snapshot.units.flatMap(({ id: unit, hash, pins }) => (pins ?? []).filter(({ id, key, version }) => {
+    const print = snapshot.pinEvidence.get(id);
+    return print == null || !recorded.get(hash)?.some(item =>
+      item.id === id && item.key === key && item.version === version && item.evidence === print);
+  }).map(pin => ({ unit, ...pin })));
+}
+
+export function gateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
+  const passingRows = standingRows(snapshot);
+  const approval = contentApproval(snapshot, passingRows);
+  const freshness = pinFreshness(snapshot, compare);
+  const verification = versionVerification(snapshot, passingRows);
+  const verdict = freshness.length || verification.length ? null : approval.verdict;
+  const units = [...new Set([...approval.pending, ...verification.map(pin => pin.unit)])];
+  return { approval, freshness, verification, verdict, units };
 }

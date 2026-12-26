@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contentApproval, gateDecision } from '../bin/lib/gate-decision.ts';
+import * as decisions from '../bin/lib/gate-decision.ts';
+import { pinProblem } from '../bin/lib/codelinks.ts';
 
 test('an exact passing row supplies the verdict and timestamp with no pending units', () => {
   const approval = contentApproval({
@@ -160,4 +162,80 @@ test('gateDecision exposes content-pending units even when an exact pass display
   assert.equal(decision.verdict, 'PASS');
   assert.deepEqual(decision.approval.units, []);
   assert.deepEqual(decision.units, ['intro']);
+});
+
+const pin = { id: '2026-01-01-fx-doc', key: 'dep', version: '1.2.3' };
+const required = { unit: 'sym:f', ...pin };
+const pinnedUnit = { id: 'sym:f', hash: 'unit-hash', invalidatesExactPass: 'never', shipped: false, pins: [pin] };
+const item = { ...pin, evidence: 'current-print' };
+const passingRow = {
+  event: 'claims', file: 'src/a.lua', sha256: 'draft-hash', verdict: 'PASS',
+  units: { 'sym:f': 'unit-hash' }, pins: { 'sym:f': [item] },
+};
+const pinnedSnapshot = {
+  file: 'src/a.lua', sha256: 'draft-hash', units: [pinnedUnit], rows: [passingRow],
+  reviewerHashes: [], excerptPrints: new Map(), acceptsLegacyWholePass: false,
+  versions: { dep: '1.2.3' }, pinEvidence: new Map([[pin.id, 'current-print']]),
+};
+
+test('pin freshness gives the version arrow for a differing pin', () => {
+  assert.deepEqual(decisions.pinFreshness({ ...pinnedSnapshot, versions: { dep: '2.0.0' } }, pinProblem),
+    [{ ...required, reason: 'dep 1.2.3 -> 2.0.0' }]);
+});
+
+test('pin freshness gives the no-key reason for an undeclared key', () => {
+  assert.deepEqual(decisions.pinFreshness({ ...pinnedSnapshot, versions: {} }, pinProblem),
+    [{ ...required, reason: 'no key dep in code.versions' }]);
+});
+
+test('pin freshness omits a pin equal to its declaration', () => {
+  assert.deepEqual(decisions.pinFreshness(pinnedSnapshot, pinProblem), []);
+});
+
+test('pin freshness omits pins when versions is null', () => {
+  assert.deepEqual(decisions.pinFreshness({ ...pinnedSnapshot, versions: null }, pinProblem), []);
+});
+
+test('version verification accepts a matching pin record', () => {
+  assert.deepEqual(decisions.versionVerification(pinnedSnapshot), []);
+});
+
+for (const [name, patch] of [
+  ['a row without pins', { pins: undefined }],
+  ['a record for another version', { pins: { 'sym:f': [{ ...item, version: '9' }] } }],
+  ['a record for another evidence print', { pins: { 'sym:f': [{ ...item, evidence: 'old-print' }] } }],
+  ['a record under a unit key with another hash', { units: { 'sym:f': 'another-hash', 'sym:g': 'unit-hash' } }],
+  ['a record under a unit key that ended', { excerpts: { 'sym:f': { excerpt: 'old-excerpt-print' } } }],
+  ['a pins field that is not a map', { pins: [item] }],
+  ['a pins list that is not an array', { pins: { 'sym:f': item } }],
+  ['a pin item without evidence', { pins: { 'sym:f': [pin] } }],
+]) {
+  test(`version verification rejects ${name}`, () => {
+    assert.deepEqual(decisions.versionVerification({ ...pinnedSnapshot, rows: [{ ...passingRow, ...patch }] }), [required]);
+  });
+}
+
+test('version verification requires a current evidence print', () => {
+  const snapshot = { ...pinnedSnapshot, pinEvidence: new Map([[pin.id, null]]) };
+  assert.deepEqual(decisions.versionVerification(snapshot), [required]);
+});
+
+test('version verification shares a record between units with the same hash and pin', () => {
+  const snapshot = { ...pinnedSnapshot, units: [pinnedUnit, { ...pinnedUnit, id: 'sym:g' }] };
+  assert.deepEqual(decisions.versionVerification(snapshot), []);
+});
+
+test('gateDecision blocks and adds the unit to the worklist for a missing pin record', () => {
+  const row = { ...passingRow, pins: undefined };
+  const decision = gateDecision({ ...pinnedSnapshot, rows: [row] }, pinProblem);
+  assert.equal(decision.approval.verdict, 'PASS');
+  assert.equal(decision.verdict, null);
+  assert.deepEqual(decision.units, ['sym:f']);
+});
+
+test('gateDecision blocks without adding a unit for an unfresh recorded pin', () => {
+  const decision = gateDecision({ ...pinnedSnapshot, versions: { dep: '2.0.0' } }, pinProblem);
+  assert.equal(decision.approval.verdict, 'PASS');
+  assert.equal(decision.verdict, null);
+  assert.deepEqual(decision.units, []);
 });

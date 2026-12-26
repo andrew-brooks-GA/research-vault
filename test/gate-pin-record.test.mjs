@@ -10,6 +10,9 @@ import { codeRepo, REPO_ROOT, testEnv } from './helpers.mjs';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const CODE_FILE = 'src/records.lua';
+const MALFORMED_PINS = {
+  'sym:hide': [{ id: '2026-01-01-fx-doc-nobody', key: 'dep', version: '1.2.3', evidence: '' }],
+};
 const CODE = `-- per 2026-01-01-fx-doc@dep=1.2.3
 local function show()
   return 1
@@ -86,12 +89,12 @@ test('manual PASS records current pins of every code unit', (t) => {
 });
 
 test('narrowed PASS carries forward pins for the unit left out', (t) => {
-  const { vault, review, write } = repository(t);
-  const before = expectedPins(vault);
-  review(CODE_FILE, 'PASS');
+  const { vault, review, write, gate } = repository(t);
+  const before = review(CODE_FILE, 'PASS').pins;
   write(CODE_FILE, CODE.replace('return 1', 'return 10'));
-  appendFileSync(join(vault, 'sources', '2026-01-01-fx-doc-nobody.md'), '\nThe hiding behavior is now documented.\n');
+  appendFileSync(join(vault, 'sources', '2026-01-01-fx-doc.md'), '\nThe display behavior is now documented.\n');
 
+  assert.deepEqual(JSON.parse(gate('evidence', CODE_FILE, '--changed', '--json')).changed, ['sym:show']);
   assert.deepEqual(review(CODE_FILE, 'PASS', { changed: true }).pins, {
     'sym:show': expectedPins(vault)['sym:show'],
     'sym:hide': before['sym:hide'],
@@ -99,14 +102,27 @@ test('narrowed PASS carries forward pins for the unit left out', (t) => {
 });
 
 test('narrowed PASS omits a left-out unit with malformed standing pin items', (t) => {
-  const { root, review, write } = repository(t);
+  const { root, review, write, gate } = repository(t);
+  // The older row verifies hide's pin. Carry-forward reads the newer standing row.
+  review(CODE_FILE, 'PASS');
   teachGate.recordVerdict(root, CODE_FILE, 'PASS', undefined, undefined, new Date(), undefined, {
-    pins: { 'sym:hide': [{ id: '2026-01-01-fx-doc-nobody', key: 'dep', version: '1.2.3', evidence: '' }] },
+    pins: MALFORMED_PINS,
   });
   write(CODE_FILE, CODE.replace('return 1', 'return 10'));
 
+  assert.deepEqual(JSON.parse(gate('evidence', CODE_FILE, '--changed', '--json')).changed, ['sym:show']);
   const row = review(CODE_FILE, 'PASS', { changed: true });
   assert.equal(Object.hasOwn(row.pins ?? {}, 'sym:hide'), false);
+});
+
+test('gate evidence --changed asks again for a unit with malformed standing pin items', (t) => {
+  const { root, write, gate } = repository(t);
+  write(CODE_FILE, CODE.replace('2026-01-01-fx-doc@dep=1.2.3', '2026-01-01-fx-doc'));
+  teachGate.recordVerdict(root, CODE_FILE, 'PASS', undefined, undefined, new Date(), undefined, {
+    pins: MALFORMED_PINS,
+  });
+
+  assert.deepEqual(JSON.parse(gate('evidence', CODE_FILE, '--changed', '--json')).changed, ['sym:hide']);
 });
 
 test('reviewed PASS omits pins to superseded entries', (t) => {

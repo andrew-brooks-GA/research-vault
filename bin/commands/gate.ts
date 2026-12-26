@@ -36,9 +36,17 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs'>) => {
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified'>) => {
   if (gateState.verdict) return gateState.verdict;
-  const why = [gateState.reviewerChanged && 'reviewer changed', ...(gateState.ended ?? []).map((id: string) => `the excerpt ${screenName(id)} it rests on changed or no longer stands`), gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`, ...(gateState.differs ?? []).map((differingPath: string) => `${screenName(differingPath)}: staged and working copies differ`)].filter(Boolean);
+  const why = [
+    typeof gateState.content === 'string' && `content ${gateState.content}`,
+    gateState.reviewerChanged && 'reviewer changed',
+    ...(gateState.ended ?? []).map(id => `the excerpt ${screenName(id)} it rests on changed or no longer stands`),
+    gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`,
+    ...(gateState.differs ?? []).map(path => `${screenName(path)}: staged and working copies differ`),
+    ...(gateState.unfresh ?? []).map(pin => `${screenText(pin.reason, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
+    ...(gateState.unverified ?? []).map(pin => `verification required: ${screenName(pin.id)}@${screenName(pin.key)}=${screenText(pin.version, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
+  ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
 const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | record <file> FAIL-as-sent [note] --reply <file> --dispatch <hash> [--extra ids] | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]`;

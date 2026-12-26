@@ -757,7 +757,7 @@ function codeCli(cwd, ...args) {
 }
 
 test('a linked declaration is a sym: unit: the ledger keys it, an edit outside it passes by unit, a move keeps it', () => {
-  const { root } = codeRepo();
+  const { root, vault } = codeRepo();
   const a = join(root, 'src', 'a.lua');
   assert.deepEqual(teachGate.codeLang(root, a).lang, LANGS['.lua']);
   assert.equal(teachGate.codeLang(root, join(root, 'docs', 'd.md')), null);
@@ -778,10 +778,16 @@ test('a linked declaration is a sym: unit: the ledger keys it, an edit outside i
   writeFileSync(a, LUA_A.replace(block, '') + 'function ns.other()\nend\n\n' + block);
   assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT (by unit)');
   // A pin bump is not a change to the unit.
+  // It now asks for a record of the new version.
   writeFileSync(a, LUA_A.replace('2026-01-01-fx-doc', '2026-01-01-fx-doc@dep=1.2.3'));
-  teachGate.recordVerdict(root, a, 'PASS');
+  const recorded = runCli(root, vault, 'gate', 'record', 'src/a.lua', 'PASS');
+  assert.equal(recorded.code, 0, recorded.err);
   writeFileSync(a, LUA_A.replace('2026-01-01-fx-doc', '2026-01-01-fx-doc@dep=9'));
-  assert.equal(teachGate.gateStatus(root, a).verdict, 'PASS (by unit)');
+  const status = teachGate.gateStatus(root, a, { vaultPath: vault });
+  assert.equal(status.content, 'PASS (by unit)');
+  assert.equal(status.verdict, null);
+  assert.deepEqual(status.unverified, [{ unit: 'sym:f', id: '2026-01-01-fx-doc', key: 'dep', version: '9' }]);
+  assert.deepEqual(status.unfresh, [{ unit: 'sym:f', id: '2026-01-01-fx-doc', key: 'dep', version: '9', reason: 'dep 9 -> 1.2.3' }]);
 });
 
 test('gatedFiles includes a code.globs file only when it has an attached link', () => {
@@ -901,7 +907,9 @@ test('CLI gate evidence --changed on a code file prints the entry lines, the cha
   assert.equal(rec.code, 0, rec.err);
   const ledger = JSON.parse(readFileSync(join(root, LEDGER_FILENAME), 'utf8').trim());
   assert.deepEqual(Object.keys(ledger.units), ['sym:ns.behind', 'sym:ns.two']);
-  assert.equal(codeCli(root, 'status', 'src/c.lua', '--check').code, 0);
+  const status = runCli(root, '/nonexistent-env-vault', 'gate', 'status', 'src/c.lua', '--check');
+  assert.equal(status.code, 1, status.err);
+  assert.match(status.out, /dep 1\.0\.0 -> 1\.2\.3/);
   const j = JSON.parse(codeCli(root, 'evidence', 'src/c.lua', '--json').out);
   assert.deepEqual(j.units.map((u) => u.unit), ['sym:ns.behind', 'sym:ns.two']);
 });

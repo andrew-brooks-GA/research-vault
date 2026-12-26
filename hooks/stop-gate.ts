@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stop hook: block the end of a turn while a gated draft changed this session has no
 // PASS or MERIT recorded for its current content, or while a code.versions file changed this
-// session declares a version some link is still pinned to the old value of (spec 15). Silent
+// session affects a pin that is stale or still needs a record. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
 import { statSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
@@ -15,7 +15,7 @@ import { relativeFile } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { runGit } from '../bin/lib/git.ts';
-import { langFor, codeFiles, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
+import { langFor, codeFiles, codeUnits, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -30,8 +30,9 @@ type OutdatedPin = {
   file: string; line: number; symbol: string | null; id: string; key: string; version: string | null; declared: string | undefined;
   sha256?: undefined; missing?: undefined;
 };
+type UnverifiedPin = Omit<OutdatedPin, 'declared'> & { unit: string };
 type MissingFit = { file: string; gate: 'fit' };
-type MissingGate = MissingVerdict | OutdatedPin | MissingFit;
+type MissingGate = MissingVerdict | OutdatedPin | UnverifiedPin | MissingFit;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
@@ -52,8 +53,7 @@ export function cleanInGit(repoRoot: string, file: string): boolean {
   } catch { return false; }
 }
 
-// Rows of two shapes: { file, sha256 } for a gated file without a verdict, and
-// { file, line, symbol, id, key, version, declared } for a link pinned to a version a changed versions file no longer declares.
+// Findings cover changed drafts, fit verdicts and pins affected by a changed versions file.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
   const changed = (candidateFile: string) => statSync(candidateFile).mtimeMs >= since && !cleanInGit(repoRoot, candidateFile);
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
@@ -62,8 +62,11 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       ...teachGate.referencedImages(gatedFile), ...teachGate.referencedScripts(gatedFile), teachGate.taskFile(gatedFile),
     ].some((dep: string | null) => dep && changed(dep)));
   const out: MissingGate[] = [];
+  const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
-    const { verdict, sha256, units } = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath });
+    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath });
+    changedStatuses.set(gatedFile, status);
+    const { verdict, sha256, units } = status;
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
@@ -76,10 +79,30 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
     for (const codeFile of codeFiles(cfg, repoRoot, isFitScratchPath).filter(insideFileFilter(repoRoot))) {
-      for (const link of extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg))) {
-        if (link.key === null || !keys.includes(link.key)) continue;
-        if (pinProblem({ key: link.key, version: link.version }, versions) !== null) {
-          out.push({ file: teachGate.ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
+      const content = readFileSync(codeFile);
+      const text = content.toString('utf8');
+      const lang = langFor(extname(codeFile), cfg);
+      const candidates = codeUnits(text, lang).flatMap(({ unit, links }) =>
+        links.filter(link => link.key !== null && keys.includes(link.key)).map(link => ({ unit, link })));
+      const file = teachGate.ledgerKey(repoRoot, codeFile);
+      // The original versions scan also warned about pins awaiting a declaration.
+      for (const link of extractCodeLinks(text, lang)) {
+        if (link.symbol || link.key === null || !keys.includes(link.key) || pinProblem({ key: link.key, version: link.version }, versions) === null) continue;
+        out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
+      }
+      if (!candidates.length) continue;
+      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, code: { lang, versions } });
+      // The generic finding already asks for a claims round and record.
+      const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
+      for (const { unit, link } of candidates) {
+        const { line, symbol, id, key, version } = link;
+        if (key === null) continue;
+        const matches = (pin: { unit: string; id: string; key: string; version: string }) =>
+          pin.unit === unit && pin.id === id && pin.key === key && pin.version === version;
+        if (status.unfresh?.some(matches)) {
+          out.push({ file, line, symbol, id, key, version, declared: versions[key] });
+        } else if (!hasGenericFinding && status.unverified?.some(matches)) {
+          out.push({ file, line, symbol, id, key, version, unit });
         }
       }
     }
@@ -91,6 +114,9 @@ export function reasonLine(finding: MissingGate): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
   if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  if ('unit' in finding) {
+    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run a claims round on ${screenName(finding.unit)} (gate evidence --changed)`;
+  }
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }
 
