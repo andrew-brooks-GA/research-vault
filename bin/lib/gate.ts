@@ -38,12 +38,12 @@ type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.
 type CodeContext = { lang: CodeLanguage; versions: NonNullable<GateSnapshot['versions']> };
-type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext };
+type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
   gates?: { globs?: readonly string[] | null | undefined; exclude?: readonly string[] | null | undefined } | null | undefined;
-  code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages'>> | null;
+  code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages' | 'versions'>> | null;
 };
 export type GateSetup = {
   providers: readonly GateFormatProvider[];
@@ -351,7 +351,7 @@ export function createGate(setup: GateSetup) {
   function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null) {
     const page = resolve(repoRoot, filePath);
     const content = opts?.content ?? readFileSync(page);
-    const language = opts?.code ?? codeLang(repoRoot, filePath, opts);
+    const language = opts?.code === undefined ? codeLang(repoRoot, filePath, opts) : opts.code;
     const versions = language === null ? null : 'versions' in language ? language.versions : readVersions(language.cfg, repoRoot);
     const cut = draftCut(content, page, language?.lang);
     const snapshot = buildSnapshot(repoRoot, page, content, cut, versions, opts?.vaultPath);
@@ -415,7 +415,7 @@ export function createGate(setup: GateSetup) {
     return row;
   }
 
-  // `opts.content` (bytes) is judged in place of the file on disk; files beside it are read from disk.
+  // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
     const { file, sha256, decision } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
@@ -512,6 +512,22 @@ export function createGate(setup: GateSetup) {
     return workspace.find(repoRoot, vaultPath, isSkippedDirectory);
   }
 
+  function matchesCodePath(root: string, file: string, config: GateConfig | null | undefined): boolean {
+    return match(root, file, config?.code?.globs ?? []);
+  }
+
+  function affectedVersionKeys(root: string, config: GateConfig | null | undefined, affected: ReadonlySet<string>): Set<string> {
+    return new Set(Object.entries(config?.code?.versions ?? {})
+      .filter(([, { file }]) => affected.has(resolve(root, file))).map(([key]) => key));
+  }
+
+  function hasAffectedPin(file: string, config: GateConfig | null | undefined, keys: ReadonlySet<string>, content: Buffer | null): boolean {
+    if (content === null) return false;
+    const language = langFor(extname(file), config);
+    return extractCodeLinks(content.toString('utf8'), language)
+      .some(({ symbol, key }) => symbol !== null && key !== null && keys.has(key));
+  }
+
   // Staged files that are gated, chosen by gateRule from their paths and index content (a clean one on disk only when it
   // is a regular file after any link is followed, as expandFiles finds it), each with the verdict for its
   // staged content by gateStatus's rule. A file git reports clean is judged by its working copy, the bytes gate record
@@ -520,7 +536,9 @@ export function createGate(setup: GateSetup) {
   // page not staged is judged when its content, read the same way, references a staged image, script or requirements
   // file (pageDeps, present or not). A page whose images, scripts or requirements file differ between the index and
   // the working tree, an untracked one included, has no verdict and names them in `differs`; otherwise those files are
-  // read from disk. Throws when git cannot be inspected or a staged blob cannot be read.
+  // read from disk. A tracked code file with an attached pin is also judged when the pin's versions file is staged,
+  // deleted or renamed. Declared versions come from the index, with a working-tree fallback for paths
+  // absent from both the index and HEAD. Throws when git cannot be inspected or a required file cannot be read.
   // Each file is judged by its nearest binding (globs, vault and ledger), as `gate status` finds it, and by the one passed
   // in, found from cwd, when it has none above it. A nearest binding that cannot be read, or whose vault is refused, throws.
   // `flag` is --vault, which names the vault for every binding. Paths are printed relative to bindingRoot.
@@ -542,6 +560,7 @@ export function createGate(setup: GateSetup) {
     const paths = (out: string) => out.split('\0').filter(Boolean).map((gitPath: string) => resolve(top, gitPath));
     // A submodule (gitlink) holds no file to judge; T is a type change (a link replaced by a file, or the reverse).
     const staged = new Set(paths(git(['diff', '--cached', '--name-only', '--diff-filter=ACMRT', '--ignore-submodules=all', '-z'])));
+    const affected = new Set(paths(git(['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=ACDMRT', '--ignore-submodules=all', '-z'])));
     // Tracked files whose working copy differs from the index or is gone.
     const dirty = new Set(paths(git(['diff', '--name-only', '--ignore-submodules=all', '-z'])));
     const blobs = new Map<string, Buffer>();
@@ -553,10 +572,41 @@ export function createGate(setup: GateSetup) {
       return bytes;
     };
     // The bytes a file is judged by; null for a clean file that cannot be read.
-    const read = (filePath: string) => {
+    const read = (filePath: string, regular = false) => {
       if (dirty.has(filePath) || !existsSync(filePath)) return blob(filePath);
-      try { return readFileSync(filePath); } catch { return null; }
+      try {
+        // Tracked links may resolve to a directory or special file in the working tree.
+        return regular && !statSync(filePath).isFile() ? null : readFileSync(filePath);
+      } catch { return null; }
     };
+    const indexEntries = staged.size || affected.size
+      ? git(['ls-files', '--stage', '--full-name', '-z', '--', top]).split('\0').filter(Boolean).map(entry => {
+        const separator = entry.indexOf('\t');
+        return { path: resolve(top, entry.slice(separator + 1)), stageZero: entry.slice(0, separator).endsWith(' 0') };
+      })
+      : [];
+    const indexPaths = new Set(indexEntries.filter(entry => entry.stageZero).map(entry => entry.path));
+    let head: string | undefined;
+    const versionTexts = new Map<string, string>();
+    function readStagedVersionsFile(filePath: string): string {
+      if (!isInside(top, filePath, undefined, null) || !isInside(top, filePath)) throw new Error('versions file is outside the Git repository');
+      const cached = versionTexts.get(filePath);
+      if (cached !== undefined) return cached;
+      const gitPath = relativeFile(top, filePath);
+      if (indexPaths.has(filePath)) {
+        const text = git(['cat-file', 'blob', `:0:${gitPath}`]);
+        versionTexts.set(filePath, text);
+        return text;
+      }
+      // rev-parse emits no revision for an unborn HEAD.
+      head ??= git(['rev-parse', '--revs-only', 'HEAD']).trim();
+      if (head && paths(git(['ls-tree', '--full-tree', '--name-only', '-z', head, '--', gitPath])).includes(filePath)) {
+        throw new Error('versions file was deleted from the index');
+      }
+      const text = readFileSync(filePath, 'utf8');
+      versionTexts.set(filePath, text);
+      return text;
+    }
     const deps = new Map<string, string[]>();
     const depsOf = (pagePath: string) => {
       const cached = deps.get(pagePath);
@@ -567,12 +617,25 @@ export function createGate(setup: GateSetup) {
     };
     // Git reports physical paths. Use the physical binding root for ledger keys and output paths too.
     const repoRoot = realpathSync(bindingRoot);
-    const bind = (root: string, vault: string, config: GateConfig | null | undefined) => {
+    const bind = (root: string, findVault: () => string, config: GateConfig | null | undefined) => {
       const cache: ManifestCache = {};
-      return { root, vault, cache, gates: gateRule(isInside(top, root) ? root : top, vault, config) };
+      const globRoot = isInside(top, root) ? root : top;
+      const keys = affectedVersionKeys(root, config, affected);
+      let versions: CodeContext['versions'] | undefined;
+      let vault: string | undefined;
+      let rule: ReturnType<typeof gateRule> | undefined;
+      const getVault = () => vault ??= findVault();
+      return {
+        root, globRoot, config, keys, cache, getVault,
+        gates: (file: string, content: () => Buffer) => (rule ??= gateRule(globRoot, getVault(), config))(file, content),
+        codeContext: (file: string): CodeContext | null => !isSkippedDirectory(dirname(file)) && matchesCodePath(globRoot, file, config)
+          ? { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, root, readStagedVersionsFile) }
+          : null,
+      };
     };
-    const fallback = bind(repoRoot, vaultPath, cfg);
+    const fallback = bind(repoRoot, () => vaultPath, cfg);
     const bindings = new Map([[repoRoot, fallback]]);
+    const bindingErrors = new Map<string, Error>();
     const bindingOf = (filePath: string) => {
       // Only the path is wanted here: the binding is read below, where an error can name it.
       const found = findProjectConfig(dirname(filePath), { readFileSync: () => '' });
@@ -580,12 +643,15 @@ export function createGate(setup: GateSetup) {
       const root = dirname(found.path);
       const known = bindings.get(root);
       if (known) return known;
-      const schema = loadSchema(PLUGIN_ROOT);
+      const priorError = bindingErrors.get(root);
+      if (priorError) throw priorError;
       let config;
-      try { config = loadProjectConfig(root, { schema })?.config; } catch (err) {
-        throw new Error(`${screenName(found.path)}: ${err instanceof Error ? err.message : err}`);
+      try { config = loadProjectConfig(root, { schema: loadSchema(PLUGIN_ROOT) })?.config; } catch (err) {
+        const error = new Error(`${screenName(found.path)}: ${err instanceof Error ? err.message : err}`);
+        bindingErrors.set(root, error);
+        throw error;
       }
-      const binding = bind(root, resolveVault({ flag, cwd: root }).path, config);
+      const binding = bind(root, () => resolveVault({ flag, cwd: root }).path, config);
       bindings.set(root, binding);
       return binding;
     };
@@ -595,13 +661,26 @@ export function createGate(setup: GateSetup) {
     // of an untracked one is committed; one that differs or is gone is read from the index, and one a sparse checkout
     // leaves out is passed over. The globs are matched before the page is read. A binding that cannot be used stops the
     // command only when a page under it references something staged, so it stops no unrelated commit.
-    const tracked = staged.size ? paths(git(['ls-files', '--full-name', '-z', '--', top])) : [];
+    const tracked = indexEntries.map(entry => entry.path);
     const isGated = (pagePath: string) => gates(pagePath, () => read(pagePath) ?? Buffer.alloc(0));
     const mayBeGated = (pagePath: string) => { try { return isGated(pagePath); } catch { return true; } };
     const others = tracked.filter((pagePath: string) => extname(pagePath) === '.html' && !staged.has(pagePath) && (dirty.has(pagePath) || existsSync(pagePath) && statSync(pagePath).isFile())
       && mayBeGated(pagePath) && depsOf(pagePath).some((dependency: string) => staged.has(dependency)) && isGated(pagePath));
-    const pages = [...own, ...others];
-    const all = [...new Set(pages.flatMap(depsOf))];
+    const affectedCode = (file: string) => {
+      if (isSkippedDirectory(dirname(file))) return false;
+      let binding;
+      // Unreadable bindings are still reported by the existing checks for staged files and page dependencies.
+      try { binding = bindingOf(file); } catch { return false; }
+      const { globRoot, config, keys } = binding;
+      return keys.size > 0 && matchesCodePath(globRoot, file, config) && hasAffectedPin(file, config, keys, read(file, true));
+    };
+    const pages = new Set([...own, ...others]);
+    if (affected.size) {
+      for (const file of tracked) {
+        if (!pages.has(file) && affectedCode(file)) pages.add(file);
+      }
+    }
+    const all = [...new Set([...pages].flatMap(depsOf))];
     const inside = all.filter((dependency: string) => !/^\.\.(\/|$)/.test(relativeFile(top, dependency)));
     // A file outside the repository cannot be staged: it differs when it exists.
     const differ = new Set(all.filter((dependency: string) => !inside.includes(dependency) && existsSync(dependency)));
@@ -609,11 +688,13 @@ export function createGate(setup: GateSetup) {
       for (const dirtyDependency of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(dirtyDependency);
       for (const untrackedDependency of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(untrackedDependency);
     }
-    return pages.map((pagePath: string) => {
+    return [...pages].map((pagePath: string) => {
       const content = read(pagePath) ?? undefined;
-      const { root, vault, cache } = bindingOf(pagePath);
-      const { verdict, units, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault });
-      const missing = verdict ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
+      const { root, cache, getVault, codeContext } = bindingOf(pagePath);
+      const vault = getVault();
+      const code = codeContext(pagePath);
+      const { verdict, units, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code });
+      const missing = verdict || code ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
       return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };
     });
@@ -640,7 +721,7 @@ export function createGate(setup: GateSetup) {
     const workspaces = findWorkspaces(repoRoot, vaultPath);
     return (file: string, read: () => Buffer) => !isSkippedDirectory(dirname(file)) && (
       workspaces.some((ws: string) => match(ws, file, workspace.globs)) || (match(repoRoot, file, cfg?.gates?.globs ?? []) && !isExcluded(repoRoot, file, cfg))
-      || (!!cfg?.code && match(repoRoot, file, cfg.code.globs) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
+      || (matchesCodePath(repoRoot, file, cfg) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
     );
   }
 
