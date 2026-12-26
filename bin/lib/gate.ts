@@ -24,6 +24,10 @@ import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
+import { cutDraft } from './gate-format.ts';
+import type { CodeLanguage } from './gate-format.ts';
+import { markdownProvider, mdUnits, proseHashInputs, repeatedUnitName, slugOf } from './gate-markdown.ts';
+import type { MarkdownUnit } from './gate-markdown.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -42,9 +46,7 @@ type GateConfig = {
   gates?: { globs?: readonly string[] | null | undefined; exclude?: readonly string[] | null | undefined } | null | undefined;
   code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages'>> | null;
 };
-type CodeLanguage = ReturnType<typeof langFor>;
-type UnitStart = { unit: string; start: number };
-type MarkdownUnit = UnitStart & { end: number; row?: true };
+export { mdUnits } from './gate-markdown.ts';
 export type UnitRange = Readonly<MarkdownUnit>;
 type UnitHashes = Record<string, string>;
 type RemovedSpan = { start: number; end: number; replacement: string };
@@ -92,7 +94,6 @@ type RenderEvidenceInput = {
 };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const UNIT_SLUG_MAX_CHARS = 40;
 const UNIT_SUFFIX_START = 2;
 
 export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
@@ -147,64 +148,6 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
   return relativeFile(repoRoot, publishedPagePath(resolve(repoRoot, filePath)));
 }
 
-// Markdown sections: one unit per ATX heading, `sec:<slug>`, from the heading line to the line before
-// the next heading (headings inside fenced code are text); what precedes the first heading is
-// `sec:preamble`. A document with no heading has no sections. Line numbers are 1-based.
-// Each data row of a table (the `|` lines after a `|---|` separator) is its own unit,
-// `sec:<slug>/<first-cell slug>` with `row: true`, listed after its section, so a one-row edit reopens
-// that row only; the header and separator stay in the section.
-export const HEADING_RE: RegExp = /^#{1,6}\s+(.+?)\s*#*\s*$/;
-export const TABLE_SEP_RE: RegExp = /^\s*\|[\s:|-]*-[\s:|-]*$/;
-const slugOf = (text: string) => text.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, UNIT_SLUG_MAX_CHARS) || 'untitled';
-export function mdUnits(text: string): MarkdownUnit[] {
-  const lines = text.split(/\r?\n/);
-  const out: MarkdownUnit[] = [];
-  let fence = false, table = false, cur: UnitStart | null = null, rows: MarkdownUnit[] = [];
-  const unitCounts = new Map<string, number>();
-  const freeUnitName = (name: string) => {
-    const count = unitCounts.get(name) ?? 0;
-    unitCounts.set(name, count + 1);
-    return name + '#'.repeat(count);
-  };
-  const close = (end: number) => {
-    // Trailing blank lines belong to no section.
-    while (cur && end >= cur.start) {
-      const line = lines[end - 1];
-      if (line === undefined) throw new Error('mdUnits: expected a section line');
-      if (line.trim()) break;
-      end--;
-    }
-    if (cur && end >= cur.start) {
-      if (!unitCounts.has(cur.unit)) unitCounts.set(cur.unit, 1); // The synthetic preamble.
-      out.push({ ...cur, end });
-    }
-    out.push(...rows);
-    cur = null; rows = [];
-  };
-  lines.forEach((line: string, lineIndex: number) => {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const headingMatch = !fence && HEADING_RE.exec(line);
-    if (!headingMatch) {
-      if (!cur) cur = { unit: 'sec:preamble', start: lineIndex + 1 };
-      const pipe = !fence && /^\s*\|/.test(line);
-      if (pipe && table) {
-        const cell = line.split(/(?<!\\)\|/)[1];
-        if (cell === undefined) throw new Error('mdUnits: expected a table cell');
-        rows.push({ unit: freeUnitName(`${cur.unit}/${slugOf(cell)}`), start: lineIndex + 1, end: lineIndex + 1, row: true });
-      }
-      else table = pipe && TABLE_SEP_RE.test(line) && /^\s*\|/.test(lines[lineIndex - 1] ?? '');
-      return;
-    }
-    close(lineIndex);
-    table = false;
-    const heading = headingMatch[1];
-    if (heading === undefined) throw new Error('mdUnits: expected a heading capture');
-    cur = { unit: freeUnitName(`sec:${slugOf(heading)}`), start: lineIndex + 1 };
-  });
-  close(lines.length);
-  return out.some((markdownUnit: MarkdownUnit) => markdownUnit.unit !== 'sec:preamble' && !markdownUnit.row) ? out : [];
-}
-
 // Block pages cover every raw text position: each removed span is hashed by its unit;
 // all remaining text and a NUL separator per removed span are hashed by `rest`. NUL is not
 // valid HTML text. Parsed quiz scripts alone are canonicalized: item values keep their
@@ -229,14 +172,13 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
   const units: UnitHashes = {};
   const blocks = pageBlocks(html, page);
   if (!blocks.size) {
-    const steps = page && isShortPage(page) ? stepUnits(html) : [];
+    const shortPage = page && isShortPage(page);
+    const steps = shortPage ? stepUnits(html) : [];
     if (steps.length) return stepHashes(html, steps);
-    const lines = html.split(/\r?\n/);
-    const md = proseUnits(html, page);
-    const rowLines = new Set(md.filter((unit: MarkdownUnit) => unit.row).map((row: MarkdownUnit) => row.start));
-    // A section hashes without its table rows, so a row edit leaves the section's hash as it was.
-    for (const markdownUnit of md) units[markdownUnit.unit] = contentHash(lines.slice(markdownUnit.start - 1, markdownUnit.end).filter((_: string, lineOffset: number) => markdownUnit.row || !rowLines.has(markdownUnit.start + lineOffset)).join('\n'));
-    return Object.keys(units).length ? units : { all: contentHash(html) };
+    // Keep the short page's step ranges in the no-step fallthrough.
+    const shortUnits = shortPage ? proseHashInputs(html, proseUnits(html, page)) : [];
+    const hashInputs = shortUnits.length ? shortUnits : cutDraft(shortPage ? [] : [markdownProvider], { text: html, page, language: lang }).units;
+    return Object.fromEntries(hashInputs.map(({ id, hashInput }) => [id, contentHash(hashInput)]));
   }
   const task = page && taskFile(page);
   const requirementsBlock = taskRequirementsBlock(lessonShape(html));
@@ -310,12 +252,9 @@ const proseUnits = (text: string, page: string | null): MarkdownUnit[] => (page 
 // finds by the line range on its `unit` line; a repeated name gets one more `#`, as in mdUnits.
 const REST_UNIT = 'rest';
 function stepUnits(html: string): (ShortStep & { unit: string })[] {
-  const seen = new Map<string, number>();
+  const unitCounts = new Map<string, number>();
   return shortSteps(html).map((step: ShortStep) => {
-    const name = `sec:${slugOf(step.heading)}`;
-    const count = seen.get(name) ?? 0;
-    seen.set(name, count + 1);
-    return { ...step, unit: name + '#'.repeat(count) };
+    return { ...step, unit: repeatedUnitName(`sec:${slugOf(step.heading)}`, unitCounts) };
   });
 }
 

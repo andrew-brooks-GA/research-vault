@@ -8,6 +8,7 @@ import { isInside } from './containment.ts';
 import { bindingSnapshot } from './trust.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT, MIB } from './units.ts';
+import type { CodeLanguage } from './gate-format.ts';
 
 export const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
 export const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;
@@ -39,7 +40,6 @@ type ScaffoldBinding = {
   code?: { globs: readonly string[]; languages: Record<string, never>; versions: Record<string, never> };
 };
 type TaxonomyExtensions = Record<string, string[] | Record<string, unknown>>;
-type CodeLanguage = { comment: RegExp; decl: RegExp };
 type CodeVersion = { file: string; pattern: RegExp };
 type CodeConfig = { globs: string[]; languages: Record<string, CodeLanguage>; versions: Record<string, CodeVersion> };
 type NonEmptyString = string & { readonly 0: string };
