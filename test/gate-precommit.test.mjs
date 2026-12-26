@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { run as gate } from '../bin/commands/gate.ts';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { put, testEnv, tmpVault } from './helpers.mjs';
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,7 +54,7 @@ test('gate staged --check accepts staged bytes covered by the run reviewer', { t
   mkdirSync(join(root, 'research'));
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['*.md'] } }));
   const digest = createHash('sha256').update(readFileSync(join(plugin, 'agents/run-reviewer.md'))).digest('hex');
-  recordVerdict(root, join(root, 'draft.md'), 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
+  teachGate.recordVerdict(root, join(root, 'draft.md'), 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
   writeFileSync(join(root, 'draft.md'), 'Unreviewed working copy.\n');
   const reply = cli('--check');
   assert.ifError(reply.error);
@@ -237,7 +237,7 @@ test('gate staged --check finds the verdict through a symlinked repository path'
   const { root } = repo(t);
   mkdirSync(join(root, 'research'));
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}');
-  recordVerdict(root, join(root, 'draft.md'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'draft.md'), 'PASS');
   const cwd = `${root}-link`;
   symlinkSync(root, cwd, 'dir');
   t.after(() => unlinkSync(cwd));
@@ -713,7 +713,7 @@ function nestedBinding(t, { outer = ['**/*.md'], inner = ['*.md'], vault = 'rese
     writeFileSync(join(ctx.root, file), text);
     ctx.git('add', file);
   };
-  const pass = (folder, file) => recordVerdict(join(ctx.root, folder), join(ctx.root, file), 'PASS');
+  const pass = (folder, file) => teachGate.recordVerdict(join(ctx.root, folder), join(ctx.root, file), 'PASS');
   return { ...ctx, stage, pass };
 }
 const LEDGER = '.research-vault-ledger.jsonl';
@@ -1004,7 +1004,7 @@ test('gate staged still gates a code file with a link under a folder that gates.
 test('a verdict recorded before a file is excluded counts again when the exclusion is taken out', { timeout: 60_000 }, (t) => {
   const { root, cli, stage } = excluding(t);
   stage('docs/specs/plan.md', 'A claim.\n');
-  recordVerdict(root, join(root, 'docs/specs/plan.md'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'docs/specs/plan.md'), 'PASS');
   const ledger = readFileSync(join(root, LEDGER));
   const excluded = cli('--check');
   assert.deepEqual([excluded.status, excluded.stdout, excluded.stderr], [0, 'staged gated files: none\n', '']);

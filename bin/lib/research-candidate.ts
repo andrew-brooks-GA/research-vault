@@ -71,8 +71,7 @@ const boundChange = (name: string): never => { throw new Error(`bound run file c
 // them. With a table of recorded hashes, a named file whose bytes have another hash is refused before it is parsed.
 export function boundReader(run: string, recorded?: Readonly<Hashes>): { read: RunJsonReader; hashes: () => Hashes } {
   const seen = new Map<string, { sha256: string; value: unknown } | undefined>();
-  const read: RunJsonReader = (folder, name) => {
-    if (folder !== run) throw new Error('a bound reader reads one run folder');
+  const read: RunJsonReader = name => {
     if (!seen.has(name)) {
       const expected = recorded && Object.hasOwn(recorded, name) ? recorded[name] : undefined;
       let bytes: Buffer | undefined;
@@ -111,10 +110,10 @@ function sourceIds(finished: ProposalSources): string[] {
 }
 
 // Each saved quote of a page carries the number and the text of the reader's claim at its place.
-function quotesAgree(ctx: CandidateRun, finished: ProposalSources, read: RunJsonReader): boolean {
+function quotesAgree(finished: ProposalSources, read: RunJsonReader): boolean {
   return finished.finishedRows.every(row => {
     if (row.status === 'failed') return true;
-    const saved = read(ctx.run, quotesFile(row.i));
+    const saved = read(quotesFile(row.i));
     const claims = finished.pages[row.i]?.claims;
     if (!Array.isArray(saved) || !claims || saved.length !== claims.length) return false;
     const quotes: readonly unknown[] = saved;
@@ -325,14 +324,14 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
   let correction: Candidate['correction'];
   try {
     finished = finishedResearch(ctx, read);
-    if (!finished || !sameList(Object.keys(inputs.files).sort(), boundNames(ctx, slot, finished, first)) || !quotesAgree(ctx, finished, read)
+    if (!finished || !sameList(Object.keys(inputs.files).sort(), boundNames(ctx, slot, finished, first)) || !quotesAgree(finished, read)
         || !sameList(inputs.sources.map(source => source.id), sourceIds(finished))) return inconsistent();
     if (first) {
       const corrected = readCorrection(ctx, slot, finished, first.proposal, read);
       proposal = correctedProposal(first.proposal, corrected);
       correction = { first: first.hash, origins: correctionOrigins(corrected) };
     } else proposal = readPlanProposal(ctx, slot, finished, read);
-    quotes = planQuotes(ctx.run, proposal, finished, read);
+    quotes = planQuotes(proposal, finished, read);
     const research = finished, addedQuotes = proposal.added;
     if (inputs.added.length !== addedQuotes.length || !inputs.added.every((saved, at) => {
       const added = addedQuotes[at];
@@ -394,8 +393,8 @@ async function makeInputs(ctx: StageContext, slot: number, first: FirstRound | u
       if (items.length) return { stored: refused(items) };
       proposal = correctedProposal(first.proposal, corrected);
     } else proposal = readPlanProposal(ctx, slot, finished, reader.read);
-    planQuotes(ctx.run, proposal, finished, reader.read);
-    if (!quotesAgree(ctx, finished, reader.read)) return { stored: repair('input-changed') };
+    planQuotes(proposal, finished, reader.read);
+    if (!quotesAgree(finished, reader.read)) return { stored: repair('input-changed') };
   } catch { return { stored: repair('bad-proposal-file') }; }
   const ids = sourceIds(finished);
   // An excerpt is not a run's source: looked for before any quote is checked against it.
@@ -594,7 +593,7 @@ export function boundSource(vault: string, candidate: Candidate, sourceId: strin
 // A bound run file: the value parsed from the bytes that have the recorded hash, or `changed`.
 export function boundRunFile(run: string, candidate: Candidate, name: string): { value: unknown } | 'changed' {
   if (!Object.hasOwn(candidate.binding.files, name)) return 'changed';
-  try { return { value: boundReader(run, candidate.binding.files).read(run, name) }; }
+  try { return { value: boundReader(run, candidate.binding.files).read(name) }; }
   catch { return 'changed'; }
 }
 

@@ -3,7 +3,6 @@ import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { assertInsideVault, assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { boundRunFile, boundSource, HANDLE, handleFile, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
@@ -21,6 +20,7 @@ import type { ResearchPage } from './research-pages.ts';
 import { storedFinding, storedVerdict } from './research-publication.ts';
 import { VERDICT_FILE } from './research-state.ts';
 import { loadSchema } from './schema.ts';
+import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';

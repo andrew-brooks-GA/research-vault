@@ -4,7 +4,7 @@ import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
 import { codePointLength, containsTicket, createRunFile, FRONTMATTER_START, hasProhibitedProse, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
-  readRunJson, resultTooLarge, runFile, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
+  readRunJson, resultTooLarge, runFile, runJsonReader, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
 import type { checkHandInTicket, RunJsonReader } from './research-run.ts';
 import { quotesFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
 import { loadSchema } from './schema.ts';
@@ -151,13 +151,13 @@ function claimVerdict(value: unknown, expected: number, found: boolean, runKey: 
   return { n: claimNumber, verdict, ...wording, reason };
 }
 
-function readClaims(input: unknown, run: string, runKey: string, { pages, finishedRows }: Finished, read: RunJsonReader) {
+function readClaims(input: unknown, runKey: string, { pages, finishedRows }: Finished, read: RunJsonReader) {
   if (!Array.isArray(input)) return bad('wrong-type');
   const values: readonly unknown[] = input;
   const claims = [];
   for (const page of pages) {
     if (!page.claims.length) continue;
-    const saved = finishedRows?.[page.i]?.status === 'failed' ? undefined : read(run, quotesFile(page.i));
+    const saved = finishedRows?.[page.i]?.status === 'failed' ? undefined : read(quotesFile(page.i));
     if (saved !== undefined && (!Array.isArray(saved) || saved.length !== page.claims.length)) {
       throw new Error('invalid research quotes for proposal');
     }
@@ -282,10 +282,10 @@ function entryReaders(vault: string, runKey: string, valid: ReadonlySet<string>)
   return { note, question, synthesis, takeTitle };
 }
 
-function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages, readFile: RunJsonReader = readRunJson) {
-  const { run, runKey, vault } = checked;
+function rebuildProposal(input: unknown, checked: ProposalRun, finished: Finished, pages: Pages, readFile: RunJsonReader) {
+  const { runKey, vault } = checked;
   const item = fields(input, 'claims', 'added', 'notes', 'questions', 'synthesis');
-  const claims = readClaims(required(item, 'claims'), run, runKey, finished, readFile);
+  const claims = readClaims(required(item, 'claims'), runKey, finished, readFile);
   const added = Array.from(array(required(item, 'added'), counts.added), value => addedClaim(value, pages, runKey));
   const valid = new Set(claims.filter(claim => claim.verdict !== 'dropped').map(claim => `c${claim.n}`));
   for (const i of added.keys()) valid.add(`a${i}`);
@@ -380,18 +380,18 @@ function checkEnvelope(saved: unknown) {
   return { resultSha256: saved.resultSha256, result: saved.result };
 }
 
-function storedResult(run: string, slot: number, read: RunJsonReader) {
-  const { result } = checkEnvelope(read(run, proposalFile(slot)));
+function storedResult(slot: number, read: RunJsonReader) {
+  const { result } = checkEnvelope(read(proposalFile(slot)));
   if (resultTooLarge(result, PROPOSAL_LIMITS.bytes, true)) throw new Error('stored proposal too large');
   return result;
 }
 
-export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources, read: RunJsonReader = readRunJson): Proposal {
-  return rebuildProposal(storedResult(checked.run, slot, read), checked, finished, finished.finishedRows, read);
+export function readPlanProposal(checked: ProposalRun, slot: number, finished: ProposalSources, read: RunJsonReader): Proposal {
+  return rebuildProposal(storedResult(slot, read), checked, finished, finished.finishedRows, read);
 }
 
 export function readCorrection(checked: ProposalRun, slot: number, finished: ProposalSources, first: Proposal, read: RunJsonReader): Correction {
-  return rebuildCorrection(storedResult(checked.run, slot, read), checked, finished.finishedRows, first);
+  return rebuildCorrection(storedResult(slot, read), checked, finished.finishedRows, first);
 }
 
 function newestProposal(run: string, { first, last }: ReturnType<typeof roundSlots>) {
@@ -440,12 +440,13 @@ const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correc
 
 export function handInProposal(checked: Checked, input: unknown): string {
   const { run, record } = checked;
-  const finished = readFinishedResearch(run, readResearchSlots(run, record));
+  const read = runJsonReader(run);
+  const finished = readFinishedResearch(run, readResearchSlots(run, record, read), read);
   // An unfinished run gives refused: not-ready.
   if (!finished?.finishedRows) return 'not-ready';
   const { finishedRows } = finished;
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
-  return storeShaped(run, 1, () => rebuildProposal(input, checked, finished, finishedRows));
+  return storeShaped(run, 1, () => rebuildProposal(input, checked, finished, finishedRows, read));
 }
 
 // Stores a correction in the next slot of its round, against the first round's proposal and page rows. Whether a

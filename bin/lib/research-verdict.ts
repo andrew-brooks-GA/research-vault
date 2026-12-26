@@ -6,7 +6,7 @@
 // optionally what evidence the line was set against, a group and a note. The correction round's reviewer hands in a
 // verdict on the second candidate, stored as verdict-2.json: it decides each entry that was not kept.
 import { readdirSync } from 'node:fs';
-import { bodyText, MIN_BODY_CHARS, runReviewerHash } from './gate.ts';
+import { runReviewerHash } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { boundRunFile, boundSource, checkDestinations, HANDLE, handleBytes, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, HandleEntry } from './research-candidate.ts';
@@ -19,6 +19,7 @@ import { FINDING_CODES, fileLines } from './research-review.ts';
 import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { PUBLICATION_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
+import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay } from './time.ts';
 import { isIntegerInRange } from './unknowns.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';

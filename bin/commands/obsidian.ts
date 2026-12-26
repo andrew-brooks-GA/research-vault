@@ -5,6 +5,7 @@ import { buildManifest } from '../lib/manifest.ts';
 import { entryNote, codeNote, moc, graphSettings } from '../lib/obsidianview.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.ts';
+import { isFitScratchPath } from '../lib/fit-store.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { assertInsideVault, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
@@ -52,7 +53,7 @@ function codeNotes(vaultPath: string, schema: ReturnType<typeof loadSchema>): Co
   const { vault } = hit.config;
   if (vault === undefined) throw new Error('codeNotes: expected a vault for the code configuration');
   if (resolve(root, vault) !== resolve(vaultPath)) return [];
-  return codeFiles(hit.config, root).flatMap((abs: string) => {
+  return codeFiles(hit.config, root, isFitScratchPath).flatMap((abs: string) => {
     const links = extractCodeLinks(readFileSync(abs, 'utf8'), langFor(extname(abs), hit.config));
     return links.length ? [{ file: relative(root, abs).split(sep).join('/'), links }] : [];
   });

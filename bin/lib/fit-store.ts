@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { assertInsideWorkspaceFolder, isInside } from './containment.ts';
-import { FIT_SCRATCH_DIR } from './files.ts';
 import { sha256Hex } from './hash.ts';
+import { isLessonWorkspace } from './lesson-format.ts';
 import { fitStorePath } from './resolve.ts';
 import { MS_PER_MINUTE } from './time.ts';
 import { KIB, MIB } from './units.ts';
@@ -24,6 +24,15 @@ const REPLY_NAME = /^([a-zA-Z0-9_-]+)\.reply-([1-9]\d*)\.json$/;
 const PROMPT_SUFFIX = '.prompt.json';
 
 type Route = 'SubagentStop' | 'SubagentHandback';
+
+export const FIT_SCRATCH_DIR = '.teach-fit';
+
+export function isFitScratchPath(directory: string): boolean {
+  for (let dir = resolve(directory); dirname(dir) !== dir; dir = dirname(dir)) {
+    if (basename(dir) === FIT_SCRATCH_DIR && isLessonWorkspace(dirname(dir))) return true;
+  }
+  return false;
+}
 
 function fitStore(): string {
   return fitStorePath({ platform: process.platform, home: homedir(), env: process.env });

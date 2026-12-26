@@ -10,7 +10,7 @@ import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './resear
 import type { BuiltPlan, SourceTags } from './research-plan.ts';
 import { DRAFT_KINDS, planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
-import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile } from './research-run.ts';
+import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, runJsonReader } from './research-run.ts';
 import { isIntegerInRange, parseJson } from './unknowns.ts';
 
 type Operation = ReturnType<typeof captureOperation>;
@@ -211,8 +211,9 @@ async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSou
   let proposal;
   let quotes;
   try {
-    proposal = readPlanProposal(ctx, slot, finished);
-    quotes = planQuotes(ctx.run, proposal, finished);
+    const read = runJsonReader(ctx.run);
+    proposal = readPlanProposal(ctx, slot, finished, read);
+    quotes = planQuotes(proposal, finished, read);
   } catch { return { result: repair('bad-proposal-file') }; }
 
   const sourceReadFailed = Symbol();

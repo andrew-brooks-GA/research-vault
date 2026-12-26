@@ -18,7 +18,7 @@ This repo is the research-vault plugin: a Node CLI with no runtime dependencies 
 - A reviewer who did not write it reviews the diff since the last release tag for security, and the review is recorded with the release.
 - Whoever holds the design files under `docs/specs/` runs `node bin/research-vault.mjs check --check` on the design and verifies again each entry it reports as stale.
 - A tool update is one commit that changes `tooling/package.json` and `tooling/package-lock.json`, with the source changes the newer tool asks for; its message names the release notes read.
-- When the Node floor moves, `engines` in `package.json` (which `bin/lib/node-floor.mjs` reads) and the lines of `README.md`, `AGENTS.md` and `docs/CODEX.md` that state it move together, and the new Node's documentation is read again for what it does with TypeScript files.
+- When the Node floor moves, update `engines.node` in `package.json` (which `bin/lib/node-floor.mjs` reads), both versions in the `floor-smoke` job in `.github/workflows/ci.yml` and the lines that state the floor in `README.md`, `AGENTS.md`, `docs/CODEX.md` and `docs/REFERENCE.md` together. Read the new Node's documentation again for what it does with TypeScript files.
 - The compile cache folder (see `SECURITY.md`) can hold entries of old versions. It is safe to delete.
 
 ## New tests
@@ -31,7 +31,7 @@ This repo is the research-vault plugin: a Node CLI with no runtime dependencies 
 - A test that starts a process or a server has a time limit and compares only the output it is about.
 - No test count is reported as evidence. A report says what would be caught.
 - One new test per behaviour; a batch of tests for one change is split by the behaviours it claims.
-- A new code file needs a test that loads it: CI coverage fails for files loaded by no test.
+- A new code file needs a test that loads it: CI coverage fails for files loaded by no test and when a total falls below its floor in `scripts/coverage.mjs`.
 
 ## Rules
 

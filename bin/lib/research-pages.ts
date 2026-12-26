@@ -1,6 +1,6 @@
 import { FLOATING } from './fill.ts';
 import { entryIdOrNull } from './ids.ts';
-import { readRunJson, readSlot } from './research-run.ts';
+import { readSlot, runJsonReader } from './research-run.ts';
 import type { checkResult, RunJsonReader } from './research-run.ts';
 import { isRecord } from './unknowns.ts';
 
@@ -89,8 +89,8 @@ const failureCode = (input: unknown): input is FailureCode => typeof input === '
 export const pageFile = (i: number) => `page-${i}.json`; // page-<i>.json
 export const quotesFile = (i: number) => `quotes-${i}.json`; // quotes-<i>.json
 
-export function readPageRow(run: string, i: number, read: RunJsonReader = readRunJson): FinalRow | undefined {
-  const row = read(run, pageFile(i));
+export function readPageRow(run: string, i: number, read: RunJsonReader = runJsonReader(run)): FinalRow | undefined {
+  const row = read(pageFile(i));
   if (row === undefined) return;
   if (isRecord(row) && row.i === i && count(row.quotesChecked) && count(row.quotesFound)) {
     const base = { i, quotesChecked: row.quotesChecked, quotesFound: row.quotesFound };

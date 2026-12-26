@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
-import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
+import { coreGate, ledgerRoot } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { ID_RE } from './citations.ts';
 import { boundSource, candidatePlanState, checkDestinations, handleBytes, isKept, reviewCandidate } from './research-candidate.ts';
@@ -20,9 +20,8 @@ import { CORRECTION_ROUND, roundSlots } from './research-proposal.ts';
 import type { EntryRef, Round } from './research-proposal.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
-import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
+import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, loadRun, readRunJson, replaceRunJson, runFile } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
-import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
@@ -157,7 +156,7 @@ function outcomeOf(ctx: CandidateRun, { candidate, rows, verdict }: RoundSelecti
   // A ledger that cannot be read gives no row.
   try {
     const root = ledgerRoot(path, ctx.vault);
-    if (root && hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { outcome: 'answered' };
+    if (root && coreGate.hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { outcome: 'answered' };
   } catch { /* no readable row */ }
   return { degraded: 'ledger-missing' };
 }
@@ -337,10 +336,10 @@ function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict):
   const root = ledgerRoot(path, ctx.vault);
   if (!root) return 'ledger-io';
   try {
-    if (hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
-    const state = draftState(root, path);
+    if (coreGate.hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
+    const state = coreGate.draftState(root, path);
     if (state.sha256 !== row.sha256) return 'input-changed';
-    recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
+    coreGate.recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
   } catch (error) { return errorCode(error) === 'DRAFT_CHANGED' ? 'input-changed' : 'ledger-io'; }
   return undefined;
 }
@@ -398,12 +397,9 @@ export type RecoveryAnswer = Partial<PublicationAnswer> & { code?: 'no-run' | 'o
 // decided and from the first when not, publishes a record's rows, and
 // tries a stored repair again. It takes the run's claim, so it and a step do not work at once.
 export async function recoverPublication(runKey: string, options: RecoveryOptions = {}): Promise<RecoveryAnswer> {
-  let vault, run, record;
-  try {
-    vault = realVaultPath(resolveVault(options).path);
-    run = runFolder(vault, runKey);
-    record = readRun(vault, runKey);
-  } catch { return { code: 'no-run' }; }
+  const loaded = loadRun(runKey, options);
+  if (!loaded) return { code: 'no-run' };
+  const { vault, run, record } = loaded;
   if (!isReviewFirst(record.schemaVersion)) return { code: 'old-run' };
   const created = new Date(record.created);
   const ctx: CandidateRun = { run, vault, runKey, record, now: isoDay(created) };

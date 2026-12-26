@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isInside } from './containment.ts';
 import { navHtml } from './serve-file.ts';
 import { readPath, isProject, lessonClass, lessonShape, README_SECTIONS, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
-import { HEADING_RE, TABLE_SEP_RE } from './gate.ts';
+import { HEADING_RE, TABLE_SEP_RE } from './gate-markdown.ts';
 import { hasShortCoursePage, SHORT_COURSE_PAGE, SHORT_DIR } from './short-lesson.ts';
 import { readLabs, lessonLab } from './labs.ts';
 import { brandUrl } from './brand.ts';

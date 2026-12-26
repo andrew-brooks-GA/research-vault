@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import vm from 'node:vm';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { recordShort, replayKey, serveShort, shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { shortBlocks } from '../bin/lib/short-lesson.ts';
@@ -51,7 +51,7 @@ function course(t, html, { bound = true, name = 'ws' } = {}) {
     sent: () => recordShort(subject, vault, { event: 'reader-sent', sha256: createHash('sha256').update(readFileSync(page)).digest('hex'), parts: {} }, NOW),
     reader: (verdict = 'GETS THROUGH') => recordShort(subject, vault, { event: 'reader', sha256: createHash('sha256').update(readFileSync(page)).digest('hex'), verdict }, NOW),
     fixed: () => recordShort(subject, vault, { event: 'reader-fixed', sha256: 'fixed' }, NOW),
-    claims: () => recordVerdict(ws, page, 'PASS'),
+    claims: () => teachGate.recordVerdict(ws, page, 'PASS'),
   };
   const ledger = () => (existsSync(join(ws, LEDGER)) ? readFileSync(join(ws, LEDGER), 'utf8') : '');
   const state = () => shortState(subject, vault, readFileSync(page));
@@ -265,7 +265,7 @@ test('CLI teach publish counts a lint finding for a page whose name lint redacts
   rmSync(page);
   writeFileSync(join(ws, name), READING.replace('data-cite="2026-01-01-example-source"', 'data-cite=""'));
   for (const row of [{ event: 'reader', sha256: 'read', verdict: 'GETS THROUGH' }, { event: 'reader-fixed', sha256: 'read' }]) recordShort(shortSubject(join(ws, name)), vault, row, NOW);
-  recordVerdict(ws, join(ws, name), 'PASS');
+  teachGate.recordVerdict(ws, join(ws, name), 'PASS');
   const before = ledger();
   const { status, stderr } = cli(['publish', ws, name]);
   assert.equal(status, 1);
@@ -359,7 +359,7 @@ test('teach serve sends no page of another workspace, though that page may be sh
   mkdirSync(join(other, 'short'), { recursive: true });
   writeFileSync(join(other, 'MISSION.md'), '# Mission\n');
   writeFileSync(join(other, PAGE), READING);
-  recordVerdict(made.ws, join(other, PAGE), 'PASS');
+  teachGate.recordVerdict(made.ws, join(other, PAGE), 'PASS');
   const get = await server(t, made);
   assert.deepEqual(await get(`/short/../other/${PAGE}`), { status: 404, text: 'not found\n' });
 });
@@ -383,7 +383,7 @@ test('teach serve sends / to the course page in a course of short lessons only',
 function addLong({ ws }, file = 'lessons/0001-long.html') {
   mkdirSync(join(ws, file, '..'), { recursive: true });
   writeFileSync(join(ws, file), '<!doctype html><html><head><title>Long</title></head><body><h1>Long</h1></body></html>\n');
-  recordVerdict(ws, join(ws, file), 'PASS');
+  teachGate.recordVerdict(ws, join(ws, file), 'PASS');
 }
 
 for (const file of ['lessons/0001-long.html', 'drafts/0001-long.html', 'reference/sheet.html']) {
@@ -460,7 +460,7 @@ test('CLI teach export of a course of short lessons only opens at the course pag
   const { root, ws, pass } = course(t, READING);
   pass.claims();
   writeFileSync(join(ws, 'README.md'), '# About\n');
-  recordVerdict(ws, join(ws, 'README.md'), 'PASS');
+  teachGate.recordVerdict(ws, join(ws, 'README.md'), 'PASS');
   assert.equal(cli(['export', ws, '--out', join(root, 'out')]).status, 0);
   assert.match(readFileSync(join(root, 'out', 'index.html'), 'utf8'), /url=short\/index\.html/);
 });
@@ -503,7 +503,7 @@ test('CLI teach export leaves out a page of a workspace nested under short/', CL
   mkdirSync(join(nested, 'short'), { recursive: true });
   writeFileSync(join(nested, 'MISSION.md'), '# Mission\n');
   writeFileSync(join(nested, PAGE), READING);
-  recordVerdict(ws, join(nested, PAGE), 'PASS');
+  teachGate.recordVerdict(ws, join(nested, PAGE), 'PASS');
   const { status, stdout } = cli(['export', ws, '--out', join(root, 'out')]);
   assert.equal(status, 0);
   assert.match(stdout, /^not gated short\/old\/short\/0001-page\.html$/m);

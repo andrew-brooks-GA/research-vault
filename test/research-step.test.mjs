@@ -11,7 +11,7 @@ import { readEntry } from '../bin/lib/fsutil.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
-import { runResearchStep } from '../bin/lib/research-step.ts';
+import { capturedAt, runResearchStep } from '../bin/lib/research-step.ts';
 import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 // A sources-only step reports no plan.
@@ -1312,6 +1312,43 @@ test('a different version published during capture causes a host-prefixed retry'
   assert.deepEqual(subject, { name: 'Example tool', version: '1.2' });
   assert.deepEqual(readFileSync(path), otherBytes);
   assert.deepEqual(fake.asked, []);
+});
+
+test('capturedAt matches the same address and version key', () => {
+  const sources = new Map([[CAPTURED_ID, { source_url: ADDRESS, subject: { version: 1.2 } }]]);
+  assert.equal(capturedAt(id => sources.get(id), CAPTURED_ID, page()), true);
+});
+
+test('capturedAt rejects a different address', () => {
+  const sources = new Map([[CAPTURED_ID, { source_url: ADDRESS, subject: { version: '1.2' } }]]);
+  assert.equal(capturedAt(id => sources.get(id), CAPTURED_ID, page({ url: 'https://docs.example.org/other.html' })), false);
+});
+
+test('capturedAt rejects a different version key', () => {
+  const sources = new Map([[CAPTURED_ID, { source_url: ADDRESS, subject: { version: '2.0' } }]]);
+  assert.equal(capturedAt(id => sources.get(id), CAPTURED_ID, page()), false);
+});
+
+test('capturedAt distinguishes versioned and unversioned sources', () => {
+  const sources = new Map([
+    [CAPTURED_ID, { source_url: ADDRESS, subject: { version: '1.2' } }],
+    [OLD_ID, { source_url: ADDRESS }],
+  ]);
+  const lookup = id => sources.get(id);
+  assert.equal(capturedAt(lookup, CAPTURED_ID, page({ subjectName: '' })), false);
+  assert.equal(capturedAt(lookup, OLD_ID, page()), false);
+  assert.equal(capturedAt(lookup, OLD_ID, page({ subjectName: '' })), true);
+});
+
+test('capturedAt rejects an absent entry', () => {
+  const sources = new Map();
+  assert.equal(capturedAt(id => sources.get(id), CAPTURED_ID, page()), false);
+});
+
+test('capturedAt propagates a lookup read error', () => {
+  const readError = new Error('cannot read stored source');
+  const reads = new Map([[CAPTURED_ID, () => { throw readError; }]]);
+  assert.throws(() => capturedAt(id => reads.get(id)?.(), CAPTURED_ID, page()), error => error === readError);
 });
 
 test('a saved capture intent does not adopt a source at a different version', async t => {

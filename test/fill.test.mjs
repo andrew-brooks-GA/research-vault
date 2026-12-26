@@ -12,7 +12,7 @@ import { htmlToText, mdToText, extractText } from '../bin/lib/extract.ts';
 import { fetchSource, rawFileUrl } from '../bin/lib/fetchsource.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { evidenceFor } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 
@@ -112,7 +112,7 @@ test('fill: filled stores the text, the bytes\' hash and one row that does not r
   assert.deepEqual([row.method, row.result], ['refetched-source', 'inconclusive']);
   assert.match(row.notes, /^filled: 2026-06-12, \d+ bytes of text, content_hash was sha256:old, read from https:\/\/raw\.example\.org\/p$/);
   assert.equal(buildManifest(dir).entries.find(x => x.id === id).last_verified, before);
-  assert.equal(evidenceFor(join(dir, 'sources', `${id}.md`), dir, { extra: [id] }).entries.find(x => x.id === id).noBody, false);
+  assert.equal(teachGate.evidenceFor(join(dir, 'sources', `${id}.md`), dir, { extra: [id] }).entries.find(x => x.id === id).noBody, false);
   assert.equal(lintVault(dir, REPO_ROOT).violations.length, 0);
 });
 

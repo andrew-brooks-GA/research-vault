@@ -5,16 +5,19 @@ import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapePathControls, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
+import { isFitScratchPath } from './fit-store.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, attrOf, openingTags, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
-import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
+import { WORKSPACE_GATES } from './lesson-gate.ts';
+import { teachGate } from './teach-gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
 import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
+import type { SecretValues } from './secrets.ts';
 import type { labRunner } from './labs.ts';
 import { publication, shortRefusal, shortSubject } from './short-checks.ts';
 import { courseState, isShortCourse } from './short-course.ts';
@@ -224,20 +227,51 @@ const withCastText = (ws: string, pagePath: string, html: string, onCast: (path:
   return `${match} data-cast-text="${escapeHtml(text)}"`;
 });
 
-// The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
-// `entries` is the vault manifest's; nothing is written here.
-export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
-  const key = workspaceKey(ws);
-  let manifest: Labs | null = null;
-  try { ({ labs: manifest } = readLabs(ws, { checkScriptPaths: false })); } catch { /* refused below when a page has a lab section */ }
-  const values = manifest === null ? [] : labSecretValues(manifest, env);
+type FileRefusal = (path: string) => void;
+type ExportFiles = Map<string, ServedBody>;
+type CourseState = ReturnType<typeof courseState>['state'];
+type LongInput = { path: string; status: 'asset' | 'not gated' | 'missing claims' | 'missing fit' | 'passed' };
+type ShortInput = { path: string; html: string | null; refusal: string | null };
+type ShortInputs = { courseIs: CourseState; notGated: string[]; pages: ShortInput[] };
+type PageSelection = {
+  longPages: string[];
+  shortPages: Map<string, string>;
+  rawAssets: string[];
+  readme: string | null;
+  notGated: string[];
+  ungated: string[];
+  misfit: Set<string>;
+  shortRefused: Map<string, string>;
+};
+type LongPages = {
+  files: ExportFiles;
+  casts: Map<string, string>;
+  replayPages: Map<string, string>;
+  selectedLabs: Set<Labs[string]>;
+  taskSetups: Set<string>;
+  pinRefusals: { pagePath: string; problem: string }[];
+  invalidManifest: boolean;
+};
+type ScriptResults = { executable: Set<string>; scriptRefusals: Map<string, string> };
+type RenderedPage = [path: string, html: string];
+
+const coursePage = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
+const isHtml = (path: string): boolean => /\.html?$/i.test(path);
+
+function readExportManifest(ws: string): Labs | null {
+  try { return readLabs(ws, { checkScriptPaths: false }).labs; }
+  catch { return null; } // Refused below when a page has a lab section.
+}
+
+function htmlSecretValues(values: SecretValues): SecretValues {
   const escapedValues = values.flatMap(([name, value]): [string, string][] => {
     const escaped = escapeHtml(value);
     return escaped === value ? [] : [[name, escaped]];
   });
-  const pageValues = [...values, ...escapedValues];
-  const safe = (text: string) => secretSafe(text, pageValues);
-  const nameOf = (path: string) => screenName(safe(path));
+  return [...values, ...escapedValues];
+}
+
+function discoverExportPaths(ws: string, manifest: Labs | null): { paths: string[]; shortPaths: string[]; refused: string[] } {
   const refused: string[] = [];
   // Read manifest-named scripts under lessons/files/ through the pin check.
   const scriptPaths = new Set(Object.values(manifest ?? {}).flatMap(labScripts)
@@ -250,65 +284,115 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
       if (lstatSync(file, { throwIfNoEntry: false }) && !isInside(ws, file)) refused.push(name);
     } catch { refused.push(name); }
   }
-  if (refused.length) return unservableExport(refused, safe);
-  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
-  const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
-  const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
-  const misfit = new Set<string>();
-  for (const filePath of found) {
+  return { paths, shortPaths, refused };
+}
+
+function readLongInputs(ws: string, vaultPath: string, paths: readonly string[]): LongInput[] {
+  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws, isFitScratchPath));
+  const found = paths.filter((path) => serveFile(ws, urlOf(path), { bytes: false }).status === HTTP.ok);
+  return found.flatMap((path): LongInput[] => {
     // The plugin's copies go out, under any case of the name (a case-insensitive disk serves Quiz.js as quiz.js).
-    if (['assets/quiz.js', 'assets/reading.html'].includes(filePath.toLowerCase())) continue;
-    if (!/\.html?$/i.test(filePath)) raw.push(filePath);
-    else if (!gated.has(join(ws, filePath))) notGated.push(filePath);
+    if (['assets/quiz.js', 'assets/reading.html'].includes(path.toLowerCase())) return [];
+    if (!isHtml(path)) return [{ path, status: 'asset' }];
+    const page = join(ws, path);
+    if (!gated.has(page)) return [{ path, status: 'not gated' }];
+    if (!teachGate.hasVerdict(page, vaultPath, ws)) return [{ path, status: 'missing claims' }];
+    if (fitSubject(page) && !lessonFits(page, vaultPath)) return [{ path, status: 'missing fit' }];
+    return [{ path, status: 'passed' }];
+  });
+}
+
+function shortPageContent(content: Buffer, refusal: string | null, skipUngated: boolean): string | null {
+  // Check the other refusals on a page left in a strict export, within the parsing size limit.
+  return !refusal || !skipUngated && !overShortMax(content) ? content.toString('utf8') : null;
+}
+
+function readShortInputs(ws: string, vaultPath: string, paths: readonly string[], skipUngated: boolean, refuse: FileRefusal): ShortInputs {
+  let courseIs: CourseState = 'none';
+  try { courseIs = courseState(ws, vaultPath).state; } catch { refuse(coursePage); }
+  const generated = courseIs === 'current' || courseIs === 'stale';
+  const notGated: string[] = [];
+  const pages: ShortInput[] = [];
+  for (const path of paths) {
+    const file = join(ws, path);
+    const subject = shortSubject(file);
+    const isCourse = path === coursePage && hasShortCoursePage(ws);
+    // A page of a workspace nested under short/ is not this course's.
+    if (!isCourse && subject?.file !== path) { notGated.push(path); continue; }
+    let content: Buffer;
+    try { content = readFileSync(file); } catch { refuse(path); continue; }
+    // Beside a generated course page the copy holds the lessons that page links.
+    const refusal = subject ? shortRefusal(subject, vaultPath, content)
+      ?? (generated && publication(subject, vaultPath, content) !== 'current' ? 'its present content is not published (teach publish)' : null)
+      : null;
+    pages.push({ path, html: shortPageContent(content, refusal, skipUngated), refusal });
+  }
+  return { courseIs, notGated, pages };
+}
+
+type ReadmeInput = { text: null } | { text: string; passed: boolean };
+
+function readExportReadme(ws: string, vaultPath: string): ReadmeInput {
+  const text = readmeText(ws);
+  return text === null ? { text } : { text, passed: teachGate.hasVerdict(join(ws, 'README.md'), vaultPath, ws) };
+}
+
+function selectExportPages(longInputs: readonly LongInput[], shortInputs: ShortInputs, readmeInput: ReadmeInput, skipUngated: boolean): PageSelection {
+  const longPages: string[] = [], rawAssets: string[] = [], notGated: string[] = [], ungated: string[] = [];
+  const misfit = new Set<string>();
+  for (const { path, status } of longInputs) {
+    if (status === 'asset') rawAssets.push(path);
+    else if (status === 'not gated') notGated.push(path);
+    else if (status === 'passed') longPages.push(path);
     else {
-      const page = join(ws, filePath);
-      if (!hasVerdict(page, vaultPath, ws)) ungated.push(filePath);
-      else if (fitSubject(page) && !lessonFits(page, vaultPath)) { ungated.push(filePath); misfit.add(filePath); }
-      else pages.push(filePath);
+      ungated.push(path);
+      if (status === 'missing fit') misfit.add(path);
     }
   }
-  // The short lesson pages by path, with why each refused one is refused. Nothing else under short/ but the course page goes out.
+  // In a strict export, check ungated pages too so the run can list every refusal.
+  if (!skipUngated) longPages.push(...ungated);
+
   const shortPages = new Map<string, string>();
   const shortRefused = new Map<string, string>();
-  const coursePage = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
-  // Beside a generated course page the copy holds the lessons that page links. One written by hand is copied as it is.
-  let courseIs: ReturnType<typeof courseState>['state'] = 'none';
-  try { courseIs = courseState(ws, vaultPath).state; } catch { refused.push(coursePage); }
-  const generated = courseIs === 'current' || courseIs === 'stale';
-  for (const filePath of shortPaths) {
-    const file = join(ws, filePath);
-    const subject = shortSubject(file);
-    const isCourse = filePath === coursePage && hasShortCoursePage(ws);
-    // A page of a workspace nested under short/ is not this course's.
-    if (!isCourse && subject?.file !== filePath) { notGated.push(filePath); continue; }
-    let content;
-    try { content = readFileSync(file); } catch { refused.push(filePath); continue; }
-    if (!subject) { shortPages.set(filePath, content.toString('utf8')); continue; }
-    const refusal = shortRefusal(subject, vaultPath, content)
-      ?? (generated && publication(subject, vaultPath, content) !== 'current' ? 'its present content is not published (teach publish)' : null);
-    if (refusal) { ungated.push(filePath); shortRefused.set(filePath, refusal); }
-    // A refused page is read on for the other refusals, but not one that is too large to parse.
-    if (!refusal || !skipUngated && !overShortMax(content)) shortPages.set(filePath, content.toString('utf8'));
+  for (const { path, html, refusal } of shortInputs.pages) {
+    if (refusal) { ungated.push(path); shortRefused.set(path, refusal); }
+    if (html !== null) shortPages.set(path, html);
   }
-  let readme = readmeText(ws);
-  if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
-  if (skipUngated && ungated.includes('README.md')) readme = null;
-  if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md' && !shortRefused.has(ungatedPath))); // checked too, so one run lists every refusal
+
+  let readme = readmeInput.text;
+  if (readmeInput.text !== null && !readmeInput.passed) {
+    ungated.push('README.md');
+    if (skipUngated) readme = null;
+  }
+  return { longPages, shortPages, rawAssets, readme, notGated: [...notGated, ...shortInputs.notGated], ungated, misfit, shortRefused };
+}
+
+function filterExportIndex(full: LessonIndex, pages: readonly string[]): LessonIndex {
   const kept = new Set(pages);
-  const full = readLessonIndex(ws, (pagePath) => {
-    try { return readFileSync(join(ws, pagePath), 'utf8'); } catch { refused.push(pagePath); return undefined; }
+  return {
+    ...full,
+    lessons: full.lessons.filter((lesson) => kept.has(lesson.path.slice(1))),
+    reference: full.reference.filter((document) => kept.has(document.path.slice(1))),
+  };
+}
+
+function readExportIndex(ws: string, pages: readonly string[], refuse: FileRefusal): LessonIndex {
+  const full = readLessonIndex(ws, (path) => {
+    try { return readFileSync(join(ws, path), 'utf8'); } catch { refuse(path); return undefined; }
   });
-  const index = { ...full, lessons: full.lessons.filter((lesson) => kept.has(lesson.path.slice(1))), reference: full.reference.filter((document) => kept.has(document.path.slice(1))) };
-  const { brand, problems: brandProblems } = readBrand(ws);
-  const ctx = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };
+  return filterExportIndex(full, pages);
+}
+
+function renderLongPages(ws: string, pages: readonly string[], manifest: Labs | null, entries: readonly SourceEntry[],
+  context: ExportPageOptions, refuse: FileRefusal): LongPages {
   const titles = Object.fromEntries(entries.map((entry) => [entry.id, entry.title ?? entry.id]));
   const sourceHref = (id: string) => `/sources.html#${encodeURIComponent(id)}`;
-  const files = new Map<string, ServedBody>();
+  const files: ExportFiles = new Map();
   const casts = new Map<string, string>();
   const replayPages = new Map<string, string>();
   const selectedLabs = new Set<Labs[string]>();
   const taskSetups = new Set<string>();
-  const pinRefusals: string[] = [];
+  const pinRefusals: LongPages['pinRefusals'] = [];
   let invalidManifest = false;
   for (const pagePath of pages) {
     const { body } = serveFile(ws, urlOf(pagePath), {
@@ -317,55 +401,79 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
         mode: 'copy', manifest,
         onLab: ({ id, pin }, lab) => {
           if (manifest === null) invalidManifest = true;
-          else if (!id || !lab) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe('lab is not in the manifest')}; run teach lint`);
-          else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push(`lab-pin ${nameOf(pagePath)}: ${safe("lesson does not store the lab's current pin")}; run teach lint`);
+          else if (!id || !lab) pinRefusals.push({ pagePath, problem: 'lab is not in the manifest' });
+          else if (!checkLessonLabPin(id, lab, pin).matchesPin) pinRefusals.push({ pagePath, problem: "lesson does not store the lab's current pin" });
           else selectedLabs.add(lab);
         },
         onTask: (lessonNumber) => { taskSetups.add(`evidence/${lessonNumber}/setup.sh`); },
       },
     });
-    if (body === undefined) { refused.push(pagePath); continue; }
+    if (body === undefined) { refuse(pagePath); continue; }
     const page = body.toString('utf8');
     const inlined = withCastText(ws, pagePath, page, (path, replay) => {
       casts.set(path, replay);
-      if (!replayPages.has(pagePath)) replayPages.set(pagePath, exportPage(page, pagePath, ctx));
+      if (!replayPages.has(pagePath)) replayPages.set(pagePath, exportPage(page, pagePath, context));
     });
-    files.set(pagePath, exportPage(inlined, pagePath, ctx));
+    files.set(pagePath, exportPage(inlined, pagePath, context));
   }
-  if (readme !== null) readme = exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
+  return { files, casts, replayPages, selectedLabs, taskSetups, pinRefusals, invalidManifest };
+}
+
+function renderCoursePages(ws: string, files: ExportFiles, readme: string | null, context: ExportPageOptions): boolean {
+  const readmeCopy = readme === null ? null : exportReadme(readme, isReadingCourse(ws) ? LESSON_ORDER : EXPORT_TEXT.howToTake);
   // A course of short lessons only gets no page, style or script of the long format.
-  const isShort = isShortCourse(ws);
-  if (isShort) files.set('index.html', COURSE_START);
-  else {
-    files.set('index.html', exportPage(indexHtml(ws, { index: ctx.index, readme }), 'index.html', ctx));
-    // Spec 51 D3, D6: the divider pages, generated, so no verdict is asked; the phrase check below reads them.
-    for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(ctx.index, dividerNumber, brand)); dividerNumber++) files.set(`dividers/${dividerNumber}.html`, exportPage(dividerPage, `dividers/${dividerNumber}.html`, ctx));
-    files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', ctx));
-    files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', ctx));
-    files.set('assets/quiz.js', classicSource('quiz.js'));
+  if (isShortCourse(ws)) {
+    files.set('index.html', COURSE_START);
+    return true;
   }
-  for (const rawPath of raw) {
-    const { body } = serveFile(ws, urlOf(rawPath));
-    if (body === undefined) refused.push(rawPath);
-    else files.set(rawPath, body);
+  files.set('index.html', exportPage(indexHtml(ws, { index: context.index, readme: readmeCopy }), 'index.html', context));
+  // Spec 51 D3, D6: the divider pages are generated, so no verdict is asked. The phrase check reads them.
+  for (let dividerNumber = 1, dividerPage; (dividerPage = dividerHtml(context.index, dividerNumber, context.brand ?? null)); dividerNumber++) {
+    const path = `dividers/${dividerNumber}.html`;
+    files.set(path, exportPage(dividerPage, path, context));
   }
+  files.set('progress.html', exportPage(localProgressHtml(), 'progress.html', context));
+  files.set('assets/reading.html', exportPage(withNav(readFileSync(join(PLUGIN_ASSETS, 'reading.html'), 'utf8')), 'assets/reading.html', context));
+  files.set('assets/quiz.js', classicSource('quiz.js'));
+  return false;
+}
+
+function readWorkspaceAssets(ws: string, files: ExportFiles, paths: readonly string[], refuse: FileRefusal): void {
+  for (const path of paths) {
+    const { body } = serveFile(ws, urlOf(path));
+    if (body === undefined) refuse(path);
+    else files.set(path, body);
+  }
+}
+
+function renderShortPages(files: ExportFiles, { shortPages, shortRefused }: PageSelection, skipUngated: boolean): void {
   if (shortPages.size) files.set('assets/short.js', classicSource('short.js'));
   const leftOut = new Set(skipUngated ? [...shortRefused.keys()].map((path) => posix.basename(path)) : []);
   for (const [path, body] of shortPages) files.set(path, shortExportPage(body, leftOut));
-  if (!isShort && ![...files.keys()].some((exportPath) => exportPath.toLowerCase() === 'assets/lesson.css')) files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
-  let glossaryBody;
-  if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok) {
-    glossaryBody = serveFile(ws, '/GLOSSARY.md').body;
-    if (glossaryBody === undefined) refused.push('GLOSSARY.md');
-    else files.set('GLOSSARY.md', glossaryBody);
-  }
-  if (refused.length) return unservableExport(refused, safe);
+}
 
-  const byId = new Map<string, SourceEntry>(entries.map((entry) => [entry.id, entry]));
-  const html = [...files].filter(([exportPath]) => /\.html?$/i.test(exportPath)).map(([pagePath, body]): [string, string] => {
+function appendSupportingFiles(ws: string, files: ExportFiles, selection: PageSelection, isShort: boolean,
+  skipUngated: boolean, refuse: FileRefusal): ServedBody | undefined {
+  readWorkspaceAssets(ws, files, selection.rawAssets, refuse);
+  renderShortPages(files, selection, skipUngated);
+  if (!isShort && ![...files.keys()].some((path) => path.toLowerCase() === 'assets/lesson.css')) {
+    files.set('assets/lesson.css', readFileSync(join(PLUGIN_ASSETS, 'lesson.css')));
+  }
+  if (serveFile(ws, '/GLOSSARY.md', { bytes: false }).status !== HTTP.ok) return undefined;
+  const { body } = serveFile(ws, '/GLOSSARY.md');
+  if (body === undefined) refuse('GLOSSARY.md');
+  else files.set('GLOSSARY.md', body);
+  return body;
+}
+
+function renderedHtml(files: ReadonlyMap<string, ServedBody>): RenderedPage[] {
+  return [...files].filter(([path]) => isHtml(path)).map(([path, body]) => {
     if (typeof body !== 'string') throw new Error('exportWorkspace: expected a rendered HTML page');
-    return [pagePath, body];
+    return [path, body];
   });
+}
+
+function readExportScripts(ws: string, { files, selectedLabs, taskSetups }: LongPages): ScriptResults {
   const executable = new Set<string>();
   const scriptRefusals = new Map<string, string>();
   const scripts: { script: string; sha256?: string }[] = [...selectedLabs].flatMap(labScripts);
@@ -381,10 +489,21 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     files.set(path, script.bytes);
     if (script.ownerExecutable) executable.add(path);
   }
+  return { executable, scriptRefusals };
+}
+
+type PageCitations = [path: string, ids: string[]];
+
+function exportCitations(html: readonly RenderedPage[], shortPages: ReadonlyMap<string, string>,
+  byId: ReadonlyMap<string, SourceEntry>): { cited: PageCitations[]; ids: string[] } {
   // A short page names its sources itself: its data-cite is for the claims gate, and sources.html does not list it.
-  const cited = html.filter(([pagePath]) => !shortPages.has(pagePath));
-  const ids = uniq(cited.flatMap(([, pageHtml]) => extractCites(pageHtml))).filter((id) => byId.has(id)).sort();
-  if (!isShort) files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', ctx));
+  const cited = html.filter(([path]) => !shortPages.has(path)).map(([path, pageHtml]): PageCitations => [path, extractCites(pageHtml)]);
+  const ids = uniq(cited.flatMap(([, pageIds]) => pageIds)).filter((id) => byId.has(id)).sort();
+  return { cited, ids };
+}
+
+function scanExportSecrets(pages: readonly string[], { files, casts, replayPages }: LongPages,
+  values: SecretValues, pageValues: SecretValues): Map<string, Set<string>> {
   const examples = courseSecretExamples(pages.flatMap((path) => {
     const page = replayPages.get(path) ?? files.get(path);
     return typeof page === 'string' ? [page] : [];
@@ -398,46 +517,124 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   }
   for (const [path, body] of files) {
     const shapeText = casts.has(path) ? null : replayPages.get(path) ?? body;
-    const valuesForFile = typeof body === 'string' && /\.html?$/i.test(path) ? pageValues : values;
+    const valuesForFile = typeof body === 'string' && isHtml(path) ? pageValues : values;
     for (const { kind } of findSecrets(body, valuesForFile, examples, { shapeText, first: true })) {
       const kinds = hitsByFile.get(path) ?? new Set<string>();
       kinds.add(kind);
       hitsByFile.set(path, kinds);
     }
   }
-  const quoteCourse = hitsByFile.size === 0;
-  const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${safe(kind)}`));
-  const unknown = cited.flatMap(([pagePath, pageHtml]) => extractCites(pageHtml).filter((id) => !byId.has(id)).map((id) =>
+  return hitsByFile;
+}
+
+type Screen = (text: string) => string;
+
+function unknownSourceLines(cited: readonly PageCitations[], byId: ReadonlyMap<string, SourceEntry>,
+  quoteCourse: boolean, safe: Screen, nameOf: Screen): string[] {
+  return cited.flatMap(([pagePath, ids]) => ids.filter((id) => !byId.has(id)).map((id) =>
     `unknown-source ${nameOf(pagePath)}: ${quoteCourse ? screenText(safe(id)) : 'citation has no matching vault entry'}`));
-  const glossary: [string, string][] = glossaryBody === undefined ? [] : [['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]];
-  const mention = [...html.map(([pagePath, pageHtml]): [string, string] => [pagePath, pageText(pageHtml)]), ...glossary]
-    .flatMap(([scannedPath, prose]) => mentions(prose).filter((sentence) => !shortPages.has(scannedPath) || PLUGIN_MENTION_RE.test(sentence)).map((sentence) =>
-      `mention ${nameOf(scannedPath)}: ${quoteCourse ? screenText(safe(sentence), WORKSPACE_TEXT_MAX) : 'mentions the terminal, teach serve or Claude Code'}`));
+}
+
+function mentionLines(html: readonly RenderedPage[], glossaryBody: ServedBody | undefined, shortPages: ReadonlyMap<string, string>,
+  quoteCourse: boolean, safe: Screen, nameOf: Screen): string[] {
+  const prosePages = html.map(([path, pageHtml]): [string, string] => [path, pageText(pageHtml)]);
+  if (glossaryBody !== undefined) prosePages.push(['GLOSSARY.md', markdownText(glossaryBody.toString('utf8'))]);
+  return prosePages.flatMap(([path, prose]) => mentions(prose)
+    .filter((sentence) => !shortPages.has(path) || PLUGIN_MENTION_RE.test(sentence)).map((sentence) =>
+      `mention ${nameOf(path)}: ${quoteCourse ? screenText(safe(sentence), WORKSPACE_TEXT_MAX) : 'mentions the terminal, teach serve or Claude Code'}`));
+}
+
+function caseCollisionLines(paths: Iterable<string>, nameOf: Screen): string[] {
   // Two paths that differ only by case would be one file on a case-insensitive disk.
   const byCase = new Map<string, string>();
-  const collide = [...files.keys()].flatMap((exportPath) => {
-    const caseKey = exportPath.toLowerCase();
+  return [...paths].flatMap((path) => {
+    const caseKey = path.toLowerCase();
     const first = byCase.get(caseKey);
-    if (first !== undefined) return [`case-collision ${nameOf(first)}: ${nameOf(exportPath)}`];
-    byCase.set(caseKey, exportPath);
+    if (first !== undefined) return [`case-collision ${nameOf(first)}: ${nameOf(path)}`];
+    byCase.set(caseKey, path);
     return [];
   });
+}
+
+function labRefusalLines({ invalidManifest, pinRefusals }: LongPages, { scriptRefusals }: ScriptResults, safe: Screen, nameOf: Screen): string[] {
   // Spec 49 D8: a lab page needs a valid manifest. The copy is checked even when the manifest is invalid.
+  if (invalidManifest) return ['lab-manifest labs/labs.json: invalid; run teach lint'];
+  const pinLines = pinRefusals.map(({ pagePath, problem }) => `lab-pin ${nameOf(pagePath)}: ${safe(problem)}; run teach lint`);
   const scriptLines = [...scriptRefusals].map(([path, problem]) => `lab-script ${nameOf(path)}: ${safe(problem)}; run teach lint`);
-  const labLines = invalidManifest ? ['lab-manifest labs/labs.json: invalid; run teach lint'] : [...pinRefusals, ...scriptLines];
-  const brandLine = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
-  const courseLine = courseIs === 'stale' ? [`course ${coursePage}: not what teach course writes now; run teach lint`] : [];
-  const lines = [...notGated.map((notGatedPath) => `not gated ${nameOf(notGatedPath)}`), ...ungated.map((ungatedPath) => `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(ungatedPath)}${misfit.has(ungatedPath) ? ': needs a current FITS verdict from the fit gate' : shortRefused.has(ungatedPath) ? `: ${shortRefused.get(ungatedPath)}` : ''}`), ...mention, ...unknown, ...collide, ...labLines, ...secrets, ...brandLine, ...courseLine];
-  const error = !skipUngated && ungated.length
-    ? `teach export: ${ungated.length} page(s) have ${shortRefused.size ? 'a check that does not hold (listed above)' : misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content'}; nothing written (--skip-ungated leaves them out)` : null;
-  if (error || mention.length || unknown.length || collide.length || labLines.length || secrets.length || brandLine.length || courseLine.length) return { code: EXIT_FAIL, lines, error };
-  for (const id of ids) {
+  return [...pinLines, ...scriptLines];
+}
+
+export function gateReport({ notGated, ungated, misfit, shortRefused }: Pick<PageSelection, 'notGated' | 'ungated' | 'misfit' | 'shortRefused'>,
+  skipUngated: boolean, nameOf: Screen): { lines: string[]; error: string | null } {
+  const lines = [
+    ...notGated.map((path) => `not gated ${nameOf(path)}`),
+    ...ungated.map((path) => {
+      const reason = misfit.has(path) ? 'needs a current FITS verdict from the fit gate' : shortRefused.get(path);
+      return `${skipUngated ? 'skipped' : 'ungated'} ${nameOf(path)}${reason === undefined ? '' : `: ${reason}`}`;
+    }),
+  ];
+  if (skipUngated || !ungated.length) return { lines, error: null };
+  const reason = shortRefused.size ? 'a check that does not hold (listed above)'
+    : misfit.size ? 'a missing claims or fit gate verdict' : 'no PASS or MERIT for their current content';
+  return { lines, error: `teach export: ${ungated.length} page(s) have ${reason}; nothing written (--skip-ungated leaves them out)` };
+}
+
+function sourceLines(ids: readonly string[], byId: ReadonlyMap<string, SourceEntry>, safe: Screen): string[] {
+  return ids.map((id) => {
     const entry = byId.get(id);
     if (!entry) throw new Error('exportWorkspace: expected a cited entry');
     const url = addressOf(entry, byId);
-    lines.push(`source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`);
-  }
-  return { code: 0, lines, files, executable };
+    return `source ${screenText(safe(id))} ${typeof url === 'string' && url ? screenText(safe(url), WORKSPACE_TEXT_MAX) : '-'}`;
+  });
+}
+
+// The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals.
+// `entries` is the vault manifest's; nothing is written here.
+export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = false, env = process.env, now = new Date() }: ExportOptions): ExportResult {
+  const key = workspaceKey(ws);
+  const manifest = readExportManifest(ws);
+  const values = manifest === null ? [] : labSecretValues(manifest, env);
+  const pageValues = htmlSecretValues(values);
+  const safe = (text: string) => secretSafe(text, pageValues);
+  const nameOf = (path: string) => screenName(safe(path));
+
+  const { paths, shortPaths, refused } = discoverExportPaths(ws, manifest);
+  if (refused.length) return unservableExport(refused, safe);
+  const refuse: FileRefusal = (path) => { refused.push(path); };
+
+  const longInputs = readLongInputs(ws, vaultPath, paths);
+  const shortInputs = readShortInputs(ws, vaultPath, shortPaths, skipUngated, refuse);
+  const selection = selectExportPages(longInputs, shortInputs, readExportReadme(ws, vaultPath), skipUngated);
+  const index = readExportIndex(ws, selection.longPages, refuse);
+  const { brand, problems: brandProblems } = readBrand(ws);
+  const context = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };
+
+  const rendered = renderLongPages(ws, selection.longPages, manifest, entries, context, refuse);
+  const { files } = rendered;
+  const isShort = renderCoursePages(ws, files, selection.readme, context);
+  const glossaryBody = appendSupportingFiles(ws, files, selection, isShort, skipUngated, refuse);
+  if (refused.length) return unservableExport(refused, safe);
+
+  const byId = new Map<string, SourceEntry>(entries.map((entry) => [entry.id, entry]));
+  const html = renderedHtml(files);
+  const scripts = readExportScripts(ws, rendered);
+  const { cited, ids } = exportCitations(html, selection.shortPages, byId);
+  if (!isShort) files.set('sources.html', exportPage(sourcesHtml(ids, byId), 'sources.html', context));
+
+  const hitsByFile = scanExportSecrets(selection.longPages, rendered, values, pageValues);
+  const quoteCourse = hitsByFile.size === 0;
+  const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${safe(kind)}`));
+  const unknown = unknownSourceLines(cited, byId, quoteCourse, safe, nameOf);
+  const mention = mentionLines(html, glossaryBody, selection.shortPages, quoteCourse, safe, nameOf);
+  const collisions = caseCollisionLines(files.keys(), nameOf);
+  const labs = labRefusalLines(rendered, scripts, safe, nameOf);
+  const brandLines = brandProblems.length ? ['brand brand/brand.json: invalid; run teach lint'] : [];
+  const courseLines = shortInputs.courseIs === 'stale' ? [`course ${coursePage}: not what teach course writes now; run teach lint`] : [];
+  const { lines, error } = gateReport(selection, skipUngated, nameOf);
+  const findings = [...mention, ...unknown, ...collisions, ...labs, ...secrets, ...brandLines, ...courseLines];
+  const report = [...lines, ...findings];
+  if (error || findings.length) return { code: EXIT_FAIL, lines: report, error };
+  return { code: 0, lines: [...report, ...sourceLines(ids, byId, safe)], files, executable: scripts.executable };
 }
 
 // Writes the export under `dir`, which the caller has checked is absent or an empty directory; never overwrites.

@@ -23,13 +23,16 @@ test('manifest: top-level keys, entry fields, edge shape and backlinks', () => {
 test('check --json: top-level keys, a code row and a prose row', () => {
   const { root } = codeRepo();
   writeFileSync(join(root, 'docs', 'd.md'), 'See 2026-01-01-fx-doc and 2026-01-01-fx-missing.\n');
-  const out = execFileSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'check', '--json'], { env: testEnv(), cwd: root, encoding: 'utf8' });
+  writeFileSync(join(root, 'src', 'c.lua'), '-- per 2026-01-01-fx-doc@dep=1.2.3\nlocal function h()\n  return 3\nend\n');
+  const out = execFileSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'check', '--json'], { env: testEnv(), cwd: root, encoding: 'utf8', timeout: 30_000 });
   const j = JSON.parse(out);
   assert.deepEqual(Object.keys(j), ['generated', 'summary', 'rows', 'skipped', 'versions']);
+  assert.deepEqual(Object.keys(j.summary), ['files', 'ok', 'stale', 'uncovered', 'unattached', 'code', 'verify']);
   const code = j.rows.filter((r) => 'symbol' in r);
   const prose = j.rows.filter((r) => !('symbol' in r));
-  assert.deepEqual(Object.keys(code.find((r) => r.status === 'ok')), ['file', 'type', 'value', 'symbol', 'line', 'key', 'version', 'id', 'volatility', 'status']);
-  assert.deepEqual(Object.keys(code.find((r) => r.status === 'uncovered')), ['file', 'type', 'value', 'symbol', 'line', 'key', 'version', 'status']);
+  assert.deepEqual(Object.keys(code.find((r) => r.status === 'ok')), ['file', 'type', 'value', 'symbol', 'line', 'key', 'version', 'id', 'volatility', 'status', 'approval']);
+  assert.deepEqual(Object.keys(code.find((r) => r.status === 'uncovered')), ['file', 'type', 'value', 'symbol', 'line', 'key', 'version', 'status', 'approval']);
+  assert.deepEqual(Object.keys(code.find((r) => r.file === 'src/c.lua')), ['file', 'type', 'value', 'symbol', 'line', 'key', 'version', 'id', 'volatility', 'status', 'approval', 'verification']);
   assert.deepEqual(Object.keys(prose.find((r) => r.status === 'ok')), ['file', 'type', 'value', 'status', 'id', 'volatility']);
   assert.deepEqual(Object.keys(prose.find((r) => r.status === 'uncovered')), ['file', 'type', 'value', 'status']);
   assert.deepEqual(j.versions, { dep: '1.2.3' });

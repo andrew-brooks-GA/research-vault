@@ -3,6 +3,7 @@
 // scripts/deps.mjs, does not scan its own imports.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { posix } from 'node:path';
 import { build, context, isCodeFile } from '../scripts/deps.ts';
 import { javascriptFiles } from './launcher-paths.mjs';
 
@@ -17,6 +18,34 @@ const isOtherBinFile = (file) => file.startsWith('bin/') && !isLib(file) && !isC
 const isHook = (file) => file.startsWith('hooks/');
 const isMcp = (file) => file.startsWith('mcp/');
 const isScript = (file) => file.startsWith('scripts/');
+
+const teachingFiles = new Set([
+  'bin/lib/brand.ts',
+  'bin/lib/cast.ts',
+  'bin/lib/fit-store.ts',
+  'bin/lib/fit.ts',
+  'bin/lib/labs.ts',
+  'bin/lib/lesson-format.ts',
+  'bin/lib/lesson.ts',
+  'bin/lib/rubric.ts',
+  'bin/lib/serve-file.ts',
+  'bin/lib/short-advice.ts',
+  'bin/lib/short-checks.ts',
+  'bin/lib/short-course.ts',
+  'bin/lib/short-lesson.ts',
+  'bin/lib/short-reader.ts',
+  'bin/lib/short-replay.ts',
+  'bin/lib/short-run.ts',
+  'bin/lib/task-requirements.ts',
+  'bin/lib/task.ts',
+  'bin/lib/teach-export.ts',
+  'bin/lib/teach-pages.ts',
+  'bin/lib/teach-server.ts',
+  'bin/lib/teach.ts',
+  'bin/lib/lesson-gate.ts',
+  'bin/lib/short-gate.ts',
+  'bin/lib/teach-gate.ts',
+]);
 
 function exampleCycle(start, group, outgoing) {
   // Breadth-first search finds the shortest cycle through the first file.
@@ -84,12 +113,33 @@ function forbiddenImports(source, allowed, list = imports) {
     .map(({ from, to }) => `${from} -> ${to}`).sort();
 }
 
+function teachingImportChains(list, teaching) {
+  const incoming = Map.groupBy(list, ({ to }) => to);
+  // Walking incoming edges from all teaching files finds each importer's shortest chain.
+  const next = new Map([...teaching].map((file) => [file, null]));
+  for (const file of next.keys()) {
+    for (const { from } of incoming.get(file) ?? []) {
+      if (!next.has(from)) next.set(from, file);
+    }
+  }
+
+  const chains = [];
+  for (const file of next.keys()) {
+    if (!isLib(file) || teaching.has(file)) continue;
+    const chain = [];
+    for (let step = file; step !== null; step = next.get(step)) chain.push(step);
+    chains.push(chain.join(' -> '));
+  }
+  return chains.sort();
+}
+
 const libraryViolations = (list) => forbiddenImports(isLib, (to) => isLib(to) || to === 'skills/research-teach/assets/quiz.js', list);
 const launcherImport = (to, from) => javascriptFiles.get(from) === to;
 const entryImport = (to, from) => isLib(to) || launcherImport(to, from);
 const hookViolations = (list) => forbiddenImports(isHook, entryImport, list);
 const mcpViolations = (list) => forbiddenImports(isMcp, entryImport, list);
-const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from), list);
+const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from)
+  || (from === 'bin/research-vault.ts' && to === 'bin/command-registry.ts'), list);
 const scriptViolations = (list) => forbiddenImports(isScript, (to, from) => isLib(to) || to === 'test/helpers.mjs' || launcherImport(to, from), list);
 
 test('imports among code files in bin, hooks, mcp and scripts are acyclic', () => {
@@ -105,6 +155,42 @@ test('library code imports only library code and the browser quiz', () => {
 test('the library rule reports a TypeScript import of a command', () => {
   const imports = graphImports([{ kind: 'import', from: "bin/lib/x.ts", to: "bin/commands/y.ts" }]);
   assert.deepEqual(libraryViolations(imports), ["bin/lib/x.ts -> bin/commands/y.ts"]);
+});
+
+test('core library files cannot reach teaching files through imports', () => {
+  const chains = teachingImportChains(imports, teachingFiles);
+  assert.equal(chains.length, 0, ['Core imports reaching teaching files:', ...chains].join('\n'));
+});
+
+test('the teaching rule reports one shortest chain per core importer', () => {
+  const imports = graphImports([
+    { kind: 'import', from: "bin/lib/entry.ts", to: "bin/lib/indirect.ts" },
+    { kind: 'import', from: "bin/lib/indirect.ts", to: "bin/lib/bridge.ts" },
+    { kind: 'import', from: "bin/lib/entry.ts", to: "bin/lib/bridge.ts" },
+    { kind: 'import', from: "bin/lib/bridge.ts", to: 'bin/lib/fit-store.ts' },
+    { kind: 'import', from: 'bin/lib/fit-store.ts', to: 'bin/lib/lesson.ts' },
+    { kind: 'import', from: "bin/commands/fixture.ts", to: 'bin/lib/fit-store.ts' },
+  ]);
+  const teaching = new Set(['bin/lib/fit-store.ts', 'bin/lib/lesson.ts']);
+  assert.deepEqual(teachingImportChains(imports, teaching), [
+    "bin/lib/bridge.ts -> bin/lib/fit-store.ts",
+    "bin/lib/entry.ts -> bin/lib/bridge.ts -> bin/lib/fit-store.ts",
+    "bin/lib/indirect.ts -> bin/lib/bridge.ts -> bin/lib/fit-store.ts",
+  ]);
+});
+
+// Guard against stale list entries after a teaching file is renamed or deleted.
+test('every listed teaching file exists in the dependency graph', () => {
+  const missing = [...teachingFiles].filter((file) => !nodes.has(file)).sort();
+  assert.equal(missing.length, 0, ['Listed teaching files missing from the graph:', ...missing].join('\n'));
+});
+
+// Guard against new teaching files with the recognized prefixes being left off the list.
+test('every library file with a teaching prefix is listed', () => {
+  const teachingPrefix = /^(?:teach|lesson|short-|fit|labs|rubric|task|serve|brand|cast)/;
+  const unlisted = [...nodes].filter((file) => isLib(file) && isCodeFile(file)
+    && teachingPrefix.test(posix.basename(file)) && !teachingFiles.has(file)).sort();
+  assert.equal(unlisted.length, 0, ['Teaching files missing from the list:', ...unlisted].join('\n'));
 });
 
 test('the layering rules receive no imports from declaration files', () => {
@@ -142,7 +228,7 @@ test('the MCP layering rule reports a fixture entry importing a command', () => 
   assert.deepEqual(mcpViolations(imports), ["mcp/fixture.ts -> bin/commands/y.ts"]);
 });
 
-test('bin code outside bin/lib and bin/commands imports only library code and commands', () => {
+test('bin code imports only library code, commands and its CLI entry dependencies', () => {
   const violations = otherBinViolations(imports);
   assert.equal(violations.length, 0, ['Forbidden imports from outside bin/lib and bin/commands:', ...violations].join('\n'));
 });
@@ -185,7 +271,7 @@ test('the graph has import edges from library code, commands, hooks, MCP entries
   assert.equal(missing.length, 0, ['No import edges from:', ...missing].join('\n'));
 });
 
-test('the CLI entry and its launcher are the only graph files in bin outside bin/lib and bin/commands', () => {
+test('the CLI entry, its launcher and the registry are the only graph files in bin outside bin/lib and bin/commands', () => {
   const files = [...nodes].filter((file) => inGraph(file) && isOtherBinFile(file));
-  assert.deepEqual(files.sort(), ['bin/research-vault.mjs', 'bin/research-vault.ts']);
+  assert.deepEqual(files.sort(), ['bin/command-registry.ts', 'bin/research-vault.mjs', 'bin/research-vault.ts']);
 });

@@ -77,6 +77,7 @@ test('documented Node floors agree with package engines', () => {
     assert.ok(matches.length, `${path}: missing Node floor`);
     for (const match of matches) assert.equal(match[1], floor, `${path}: Node floor`);
   }
+  assert.equal(read('docs/REFERENCE.md').match(/A second job, `floor-smoke`, on Linux with Node (\d+(?:\.\d+){0,2}) runs/)?.[1], floor, 'docs/REFERENCE.md: Node floor');
   const badge = read('README.md').match(/!\[Node ≥(\d+(?:\.\d+){0,2})\]\(https:\/\/img\.shields\.io\/badge\/node-%E2%89%A5(\d+(?:\.\d+){0,2})-[^)]+\)/);
   assert.ok(badge, 'README.md: missing Node badge');
   assert.equal(badge[1], floor, 'README.md: badge alt Node floor');

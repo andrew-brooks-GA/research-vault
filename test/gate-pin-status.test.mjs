@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { codeRepo, LUA_A, REPO_ROOT, testEnv } from './helpers.mjs';
+
+const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
+const FILE = 'src/a.lua';
+const ID = '2026-01-01-fx-doc';
+const TIMEOUT = 20_000;
+
+function run(root, ...args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: TIMEOUT,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+function git(root, ...args) {
+  const result = spawnSync('git', args, {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: TIMEOUT,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+}
+
+function record(root, evidence = run(root, 'gate', 'evidence', FILE)) {
+  assert.equal(evidence.status, 0, evidence.stderr);
+  const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence.stdout)?.[1];
+  assert.ok(hash, evidence.stdout);
+  const result = run(root, 'gate', 'record', FILE, 'PASS', '--expect', hash);
+  assert.equal(result.status, 0, result.stderr);
+}
+
+const status = root => run(root, 'gate', 'status', FILE, '--check');
+
+function fixture(t, { secondUnit = false, recorded = true } = {}) {
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  rmSync(join(root, 'src', 'b.lua'));
+  const draft = join(root, FILE);
+  const entry = join(vault, 'sources', ID + '.md');
+  const ledger = join(root, LEDGER_FILENAME);
+  const writePin = version => writeFileSync(draft, LUA_A.replace(ID, `${ID}@dep=${version}`) +
+    (secondUnit ? '\n-- per 2026-01-01-fx-experiment@dep=1.2.3\nfunction g()\n  return 2\nend\n' : ''));
+  const declare = version => writeFileSync(join(root, 'deps.txt'), `dep ${version}\n`);
+  const editBody = () => writeFileSync(entry, readFileSync(entry, 'utf8') + '\nUpdated evidence.\n');
+  writePin('1.2.3');
+  if (recorded) record(root);
+  return { root, ledger, declare, writePin, editBody };
+}
+
+function movedPin(t) {
+  const state = fixture(t);
+  state.declare('2.0.0');
+  state.writePin('2.0.0');
+  return state;
+}
+
+test('a fresh recorded pin passes gate status', t => {
+  const { root } = fixture(t);
+  const result = status(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^src\/a\.lua: PASS @ [0-9a-f]{12}\n$/);
+});
+
+test('changing only a declared version blocks gate status with the version arrow', t => {
+  const { root, declare } = fixture(t);
+  declare('2.0.0');
+  const result = status(root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /^src\/a\.lua: none \(content PASS; dep 1\.2\.3 -> 2\.0\.0 in sym:f\) @ [0-9a-f]{12}\n$/);
+});
+
+test('moving the pin to the declared version blocks gate status and names the unit to verify', t => {
+  const { root } = movedPin(t);
+  const result = status(root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout,
+    /^src\/a\.lua: none \(content PASS \(by unit\); verification required: 2026-01-01-fx-doc@dep=2\.0\.0 in sym:f\) @ [0-9a-f]{12} \(changed units: sym:f\)\n$/);
+});
+
+test('a claims round on the changed pin unit restores the gate verdict', t => {
+  const { root } = movedPin(t);
+  const evidence = run(root, 'gate', 'evidence', FILE, '--changed');
+  assert.match(evidence.stdout, /^changed units: sym:f$/m);
+  record(root, evidence);
+  assert.equal(status(root).status, 0);
+});
+
+test('editing the pinned entry body reopens verification', t => {
+  const { root, editBody } = fixture(t);
+  editBody();
+  const result = status(root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /verification required: 2026-01-01-fx-doc@dep=1\.2\.3 in sym:f/);
+});
+
+test('superseding the pinned entry reopens verification', t => {
+  const { root } = fixture(t);
+  const verified = run(root, 'verify', '--id', ID, '--method', 'cross-referenced', '--result', 'outdated',
+    '--superseded-by', '2026-01-01-fx-doc-nobody');
+  assert.equal(verified.status, 0, verified.stderr);
+  const result = status(root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /verification required: 2026-01-01-fx-doc@dep=1\.2\.3 in sym:f/);
+});
+
+test('changing one pinned entry leaves the other pin unit off the status line', t => {
+  const { root, editBody } = fixture(t, { secondUnit: true });
+  editBody();
+  const result = status(root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /verification required: 2026-01-01-fx-doc@dep=1\.2\.3 in sym:f/);
+  assert.doesNotMatch(result.stdout, /2026-01-01-fx-experiment|sym:g/);
+});
+
+test('status and staged checks leave the ledger bytes unchanged while pins block', t => {
+  const { root, ledger, declare, writePin } = fixture(t);
+  git(root, 'init', '-q');
+  const original = readFileSync(ledger);
+  declare('2.0.0');
+  for (const [move, reason] of [[false, 'dep 1.2.3 -> 2.0.0'], [true, 'verification required: 2026-01-01-fx-doc@dep=2.0.0']]) {
+    if (move) writePin('2.0.0');
+    git(root, 'add', '--', FILE);
+    const current = status(root);
+    assert.deepEqual(readFileSync(ledger), original);
+    const staged = run(root, 'gate', 'staged', '--check');
+    assert.deepEqual(readFileSync(ledger), original);
+    assert.equal(current.status, 1, current.stderr);
+    assert.equal(staged.status, 1, staged.stderr);
+    assert.ok(staged.stdout.endsWith(`; ${reason} in sym:f)\n`), staged.stdout);
+  }
+});
+
+test('status and staged checks create no ledger for an unrecorded pin', t => {
+  const { root, ledger } = fixture(t, { recorded: false });
+  git(root, 'init', '-q');
+  git(root, 'add', '--', FILE);
+  const current = status(root);
+  assert.equal(existsSync(ledger), false);
+  const staged = run(root, 'gate', 'staged', '--check');
+  assert.equal(existsSync(ledger), false);
+  for (const result of [current, staged]) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /verification required: 2026-01-01-fx-doc@dep=1\.2\.3 in sym:f/);
+  }
+});

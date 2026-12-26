@@ -3,7 +3,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
-import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, verKey } from './ids.ts';
+import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, subjectVersionKey, verKey } from './ids.ts';
 import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
@@ -148,7 +148,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     const candidates = [...existing, ...pending.map((pendingEntry: PendingEntry) => ({ id: pendingEntry.id, source_url: normalizeUrlSafe(pendingEntry.data.source_url), subject: pendingEntry.data.subject, content_hash: pendingEntry.data.content_hash }))];
     const matches = candidates.filter(candidate => {
       const subject = candidate.subject;
-      return candidate.source_url === normUrl && verKey(subject && 'version' in subject ? subject.version : undefined) === version;
+      return candidate.source_url === normUrl && subjectVersionKey(subject) === version;
     });
     const candidate = (newHash && matches.find(match =>
       match.content_hash === newHash && (!('status' in match) || match.status !== 'superseded'))) || matches[0];

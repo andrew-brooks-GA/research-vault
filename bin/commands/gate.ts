@@ -7,20 +7,23 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { VERDICTS, draftState, recordVerdict, gateStatus, evidenceFor, renderEvidence, renderChangedUnits, changedUnits, codeLang, ledgerRoot, stagedGates, missingEvidence, unitEvidence, appendLedgerRow, ledgerKey } from '../lib/gate.ts';
+import { VERDICTS, renderEvidence, renderVerification, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
+import { passing } from '../lib/gate-decision.ts';
+import { teachGate } from '../lib/teach-gate.ts';
 import type { RoundFields } from '../lib/gate.ts';
-import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, worklist } from '../lib/gate-kept.ts';
+import { PACKET_EVENT, dispatchHash, prepareRound, roundFields, roundHash, verdictExcerpts, verdictPins, worklist } from '../lib/gate-kept.ts';
+import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
-import { readVersions } from '../lib/codelinks.ts';
 import { buildPacket } from '../lib/packet.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
-import type { parseArgs } from '../lib/args.ts';
+import type { ParsedArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
+import type { ExitCode } from '../lib/exit-codes.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
-type StagedGate = ReturnType<typeof stagedGates>[number];
+type StagedGate = ReturnType<typeof teachGate.stagedGates>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
@@ -32,205 +35,315 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs'>) => {
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified'>) => {
   if (gateState.verdict) return gateState.verdict;
-  const why = [gateState.reviewerChanged && 'reviewer changed', ...(gateState.ended ?? []).map((id: string) => `the excerpt ${screenName(id)} it rests on changed or no longer stands`), gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`, ...(gateState.differs ?? []).map((differingPath: string) => `${screenName(differingPath)}: staged and working copies differ`)].filter(Boolean);
+  const why = [
+    typeof gateState.content === 'string' && `content ${gateState.content}`,
+    gateState.reviewerChanged && 'reviewer changed',
+    ...(gateState.ended ?? []).map(id => `the excerpt ${screenName(id)} it rests on changed or no longer stands`),
+    gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`,
+    ...(gateState.differs ?? []).map(path => `${screenName(path)}: staged and working copies differ`),
+    ...(gateState.unfresh ?? []).map(pin => `${screenText(pin.reason, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
+    ...(gateState.unverified ?? []).map(pin => `verification required: ${screenName(pin.id)}@${screenName(pin.key)}=${screenText(pin.version, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
+  ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
 const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | record <file> FAIL-as-sent [note] --reply <file> --dispatch <hash> [--extra ids] | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]`;
 
-export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
-  const now = new Date();
-  const cwd = textFlag(args, 'cwd') ?? process.cwd();
-  const [, sub, file, verdict, note] = args._;
-  const usage = (): number => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
-  if (!sub || !['evidence', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(sub)) return usage();
+type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
+type GateFile = GateLocation & { file: string };
+type StagedRequest = GateLocation & { subcommand: 'staged'; check: boolean };
+type EvidenceRequest = GateFile & {
+  subcommand: 'evidence';
+  extra: string[];
+  changed: boolean;
+  json: boolean;
+  packet: { directory: string; run: string | undefined } | undefined;
+};
+type ChangedRequest = GateFile & { subcommand: 'changed' };
+type RecordRequest = GateFile & {
+  subcommand: 'record';
+  verdict: string;
+  note: string | undefined;
+  expect: string | undefined;
+  reply: { file: string; dispatch: string; extra: string[] } | undefined;
+};
+type RubricRequest = GateFile & { subcommand: 'rubric' };
+type FitRequest = GateFile & { subcommand: 'fit' };
+type StatusRequest = GateFile & { subcommand: 'status'; check: boolean };
+type GateRequest = StagedRequest | EvidenceRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
+type UsageRefusal = { subcommand: 'usage' };
 
-  // The pre-commit form: every staged gated file and the verdict for its staged content; --check exits 1 while one has none.
-  // A git failure throws (exit 2): a state that could not be inspected is never reported as none.
-  if (sub === 'staged') {
-    const hit = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) });
-    if (!hit) {
-      for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-        const candidate = join(dir, PROJECT_CONFIG_FILENAME);
-        if (lstatSync(candidate, { throwIfNoEntry: false })) {
-          process.stderr.write(`gate: ${screenName(candidate)}: binding exists but cannot be read\n`);
-          return EXIT_ERROR;
-        }
-        if (dirname(dir) === dir) break;
-      }
-      process.stdout.write('staged gated files: none (no .research-vault.json binding here, so nothing is gated)\n'); return EXIT_OK;
+export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
+  const cwd = textFlag(args, 'cwd');
+  const [, subcommand, file, verdict, note] = args._;
+  const usage: UsageRefusal = { subcommand: 'usage' };
+  if (!subcommand || !['evidence', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(subcommand)) return usage;
+  const location = { cwd, vault: args.vault };
+  if (subcommand === 'staged') return { subcommand, ...location, check: Boolean(args.check) };
+  if (!file) return usage;
+
+  const draft = { ...location, file };
+  switch (subcommand) {
+    case 'evidence': {
+      const directory = textFlag(args, 'packet');
+      const packet = directory ? { directory, run: textFlag(args, 'run') } : undefined;
+      return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), json: Boolean(args.json), packet };
     }
-    const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
-    const rows = stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now, args.vault);
-    if (!rows.length) process.stdout.write('staged gated files: none\n');
-    for (const row of rows) process.stdout.write(`${screenName(row.file)}: ${label(row)}\n`);
-    return args.check && rows.some((row: StagedGate) => !row.verdict) ? EXIT_FAIL : EXIT_OK;
+    case 'changed':
+      return { subcommand, ...draft };
+    case 'record': {
+      const expect = textFlag(args, 'expect');
+      // --expect (or --expect=<hash>) is refused unless it is a SHA-256 in hex.
+      if (verdict === undefined || !VERDICTS.includes(verdict) || ('expect' in args && !SHA256_HEX.test(expect ?? ''))) return usage;
+      const replyFile = textFlag(args, 'reply');
+      const dispatch = textFlag(args, 'dispatch');
+      let reply;
+      // --reply and --dispatch go together, and only with a failed round.
+      if ('reply' in args || 'dispatch' in args) {
+        if (!replyFile || verdict !== 'FAIL-as-sent' || !dispatch || !SHA256_HEX.test(dispatch)) return usage;
+        reply = { file: replyFile, dispatch, extra: csvList(args.extra) };
+      }
+      return { subcommand, ...draft, verdict, note, expect, reply };
+    }
+    case 'rubric':
+    case 'fit':
+      return verdict === undefined ? { subcommand, ...draft } : usage;
+    case 'status':
+      return { subcommand, ...draft, check: Boolean(args.check) };
+    default:
+      return usage;
   }
-  if (!file) return usage();
-  const expect = sub === 'record' ? textFlag(args, 'expect') : undefined;
-  // --expect (or --expect=<hash>) is refused unless it is a SHA-256 in hex.
-  if (sub === 'record' && (!VERDICTS.includes(verdict) || ('expect' in args && !SHA256_HEX.test(expect ?? '')))) return usage();
-  // --reply and --dispatch go together, and only with a failed round.
-  const reply = sub === 'record' ? textFlag(args, 'reply') : undefined;
-  const dispatched = sub === 'record' ? textFlag(args, 'dispatch') : undefined;
-  if (sub === 'record' && ('reply' in args || 'dispatch' in args) && (!reply || verdict !== 'FAIL-as-sent' || !SHA256_HEX.test(dispatched ?? ''))) return usage();
-  if ((sub === 'rubric' || sub === 'fit') && verdict !== undefined) return usage();
-  const abs = resolve(cwd, file);
-  if (sub === 'rubric' && FIT_PATH_LINE_BREAK_RE.test(abs)) {
-    process.stderr.write('gate rubric: the lesson page path contains a line break and cannot be used in a reader prompt\n');
-    return EXIT_FAIL;
+}
+
+type GateOutput =
+  | { stream: 'stdout' | 'stderr'; text: string }
+  | { stream: 'json'; value: unknown };
+type GateResult = { exitCode: ExitCode; output: GateOutput[] };
+type Emit = (output: GateOutput) => void;
+
+const result = (exitCode: ExitCode, ...output: GateOutput[]): GateResult => ({ exitCode, output });
+const stdout = (text: string): GateOutput => ({ stream: 'stdout', text });
+const stderr = (text: string): GateOutput => ({ stream: 'stderr', text });
+const refusal = (message: string, exitCode: ExitCode = EXIT_FAIL): GateResult => result(exitCode, stderr(message + '\n'));
+
+type DraftContext = { cwd: string; absoluteFile: string; repoRoot: string; vaultPath: string; now: Date };
+
+// The pre-commit form checks staged content. A git failure throws (exit 2).
+function stagedPolicy({ vault, check }: StagedRequest, cwd: string, now: Date): GateResult {
+  const hit = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) });
+  if (!hit) {
+    for (let directory = resolve(cwd); ; directory = dirname(directory)) {
+      const candidate = join(directory, PROJECT_CONFIG_FILENAME);
+      if (lstatSync(candidate, { throwIfNoEntry: false })) {
+        return refusal(`gate: ${screenName(candidate)}: binding exists but cannot be read`, EXIT_ERROR);
+      }
+      if (dirname(directory) === directory) break;
+    }
+    return result(EXIT_OK, stdout('staged gated files: none (no .research-vault.json binding here, so nothing is gated)\n'));
   }
-  const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: dirname(abs) });
+  const { path: vaultPath } = resolveVault({ flag: vault ?? null, cwd });
+  const rows = teachGate.stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now, vault);
+  const output = rows.length ? rows.map((row) => stdout(`${screenName(row.file)}: ${label(row)}\n`)) : [stdout('staged gated files: none\n')];
+  const exitCode = check && rows.some((row) => !row.verdict) ? EXIT_FAIL : EXIT_OK;
+  return { exitCode, output };
+}
+
+function lessonFitPolicy({ subcommand, file }: RubricRequest | FitRequest, { absoluteFile, repoRoot, now }: DraftContext): GateResult {
+  try {
+    const subject = fitSubject(absoluteFile);
+    if (!subject) {
+      return refusal(`gate ${subcommand}: ${screenName(file)} is not a lesson page with a path line`);
+    }
+    const fit = subcommand === 'rubric' ? prepareRubric(repoRoot, subject) : recordFit(repoRoot, subject, now);
+    if ('refusal' in fit) return refusal(fit.refusal.join('\n'));
+    const output = [stdout(fit.lines.join('\n') + '\n')];
+    if ('cleanupWarning' in fit && fit.cleanupWarning) output.push(stderr(fit.cleanupWarning + '\n'));
+    const exitCode = 'verdict' in fit && fit.verdict === 'MISFIT' ? EXIT_FAIL : EXIT_OK;
+    return { exitCode, output };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : undefined;
+    // Named references contain only ASCII letters, digits, ampersands and semicolons.
+    const diagnostic = errorCode(err) === FIT_UNSUPPORTED_REFERENCE ? message : screenText(message, ERROR_DISPLAY_MAX);
+    return refusal(`gate ${subcommand}: ${diagnostic}`);
+  }
+}
+
+function evidencePolicy(
+  { extra, changed: changedOnly, json, packet: packetRequest }: EvidenceRequest,
+  { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
+): GateResult {
+  // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
+  const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
+  const { reviewHash, sha256 } = prepared.state;
+  // With --changed, the list of a Markdown draft or a short page holds only the citations in the changed units
+  // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-kept.ts).
+  const { round, evidence } = prepared.read(changedOnly, extra);
+  const changed = changedOnly ? round.asked : null;
+  const kept = Object.keys(round.kept);
+  const roundReviewHash = roundHash(reviewHash, round);
+  // An evidence packet for a run's own synthesis (spec 54 item 5): built before anything is printed, or not at all.
+  let packet = null;
+  if (packetRequest) {
+    // A round on a packet keeps no support, and its reply does not say it was one: the ledger does.
+    const mark = () => appendLedgerRow(repoRoot, { ts: now.toISOString(), event: PACKET_EVENT, file: teachGate.ledgerKey(repoRoot, absoluteFile), sha256 });
+    try { packet = buildPacket(vaultPath, evidence.entries, resolve(cwd, packetRequest.directory), packetRequest.run, PLUGIN_ROOT, now, mark); } catch (err) {
+      const message = err instanceof Error || isRecord(err) ? err.message : undefined;
+      return refusal(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}`);
+    }
+  }
+  const dispatch = changed?.length && !packet && !prepared.code ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
+  if (json) {
+    return result(EXIT_OK, { stream: 'json', value: { ...evidence, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
+  }
+  let text = renderEvidence(evidence);
+  text += changed ? teachGate.renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units) : renderVerification(evidence.units);
+  if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
+  if (dispatch) text += `dispatch hash: ${dispatch}\n`;
+  text += `review hash: ${roundReviewHash}\n`;
+  const output = [stdout(text)];
+  if (kept.length) output.push(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
+  return { exitCode: EXIT_OK, output };
+}
+
+function changedPolicy({ repoRoot, absoluteFile, vaultPath }: DraftContext): GateResult {
+  const units = teachGate.changedUnits(repoRoot, absoluteFile, { vaultPath });
+  return result(units.length ? EXIT_FAIL : EXIT_OK, stdout(teachGate.renderChangedUnits(repoRoot, absoluteFile, units)));
+}
+
+function recordPolicy(
+  { file, verdict, note, expect, reply }: RecordRequest,
+  { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
+): GateResult {
+  const { reviewHash } = teachGate.draftState(repoRoot, absoluteFile);
+  let round: RoundFields = {}, expected = expect, problem: string | undefined;
+  if (reply !== undefined) {
+    const replyFile = resolve(cwd, reply.file);
+    const replyRefusal = teachGate.codeLang(repoRoot, absoluteFile) ? 'a code file keeps nothing of a failed round; record it without --reply'
+      : !statSync(replyFile, { throwIfNoEntry: false })?.isFile() || statSync(replyFile).size > REPLY_MAX_BYTES ? `--reply is not a file of at most ${REPLY_MAX_BYTES} bytes` : null;
+    if (replyRefusal) {
+      return refusal(`gate: ${screenName(file)}: ${replyRefusal}; nothing recorded`);
+    }
+    const { dispatch, extra } = reply;
+    const { changed } = worklist(teachGate, repoRoot, absoluteFile, vaultPath, now);
+    const vault = teachGate.unitEvidence(absoluteFile, vaultPath, now);
+    if (dispatch.toLowerCase() !== dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, vault)) {
+      return refusal(`gate: ${screenName(file)}: --dispatch is not the dispatch hash of the draft, its changed units and its evidence as they are now (give the same --extra ids); nothing recorded`);
+    }
+    ({ problem, ...round } = roundFields(teachGate, repoRoot, absoluteFile, readFileSync(replyFile, 'utf8'), changed, extra, vault));
+    expected ??= reviewHash;
+  }
+  // The hash `gate evidence` printed is that of a round with --changed, or else on the whole draft. It is not the review
+  // hash itself when a round carries kept support, excerpts or pinned evidence (roundHash).
+  const printPin = pinEvidencePrints(vaultPath);
+  const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now, printPin);
+  let reviewed = prepared.read(true).round;
+  let present = roundHash(reviewHash, reviewed);
+  let matches = expect === undefined || present === expect.toLowerCase();
+  let hasPins = reviewed.pins.length > 0;
+  let selects = hasPins || Object.keys(reviewed.excerpts).length > 0;
+  if (!matches) {
+    const whole = prepared.read(false).round;
+    const wholeHash = roundHash(reviewHash, whole);
+    matches = wholeHash === expect?.toLowerCase();
+    if (matches) reviewed = whole;
+    if (!hasPins && whole.pins.length) present = wholeHash;
+    hasPins ||= whole.pins.length > 0;
+    selects ||= hasPins || Object.keys(whole.excerpts).length > 0;
+  }
+  if (verdict !== 'FAIL-as-sent') {
+    // Said before the hashes are compared, since a changed excerpt also gives another hash.
+    const { problem: fallen, excerpts } = verdictExcerpts(teachGate, repoRoot, absoluteFile, vaultPath, reviewed);
+    if (fallen) {
+      return refusal(`gate: ${screenName(file)}: ${screenText(fallen, ERROR_DISPLAY_MAX)}; cut it again from the present text and cite the new entry; nothing recorded`);
+    }
+    if (excerpts) round.excerpts = excerpts;
+  }
+  if (expect !== undefined && matches) {
+    expected = reviewHash;
+    if (Object.keys(reviewed.kept).length) round.kept = Object.keys(reviewed.kept);
+  } else if (expect !== undefined && selects) {
+    const changed = hasPins ? ', a file beside it, an excerpt it cites or the evidence of a pin' : ', a file beside it or an excerpt it cites';
+    return refusal(`gate: ${screenName(file)}${changed} changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
+  }
+  const language = passing(verdict) ? teachGate.codeLang(repoRoot, absoluteFile) : null;
+  if (language) {
+    const pins = verdictPins(teachGate, repoRoot, absoluteFile, vaultPath, {
+      reviewed, manualLanguage: expect === undefined ? language.lang : null, printPin,
+    });
+    if (pins) round.pins = pins;
+  }
+  let row;
+  try { row = teachGate.recordVerdict(repoRoot, absoluteFile, verdict, note, expected, now, undefined, round); } catch (err) {
+    const code = errorCode(err);
+    if (code === 'UNIT_NAME_SCREENED') {
+      const units = isRecord(err) ? err.units : undefined;
+      if (!isRecord(err) || !Array.isArray(units) || !units.every((unit: unknown) => typeof unit === 'string')) throw err;
+      return refusal(`gate: ${screenName(file)} ${err.message} (${units.map(screenName).join(', ')}); give it a plain name; nothing recorded`);
+    }
+    if (code !== 'DRAFT_CHANGED') throw err;
+    const actual = isRecord(err) ? err.actual : undefined;
+    if (expect === undefined || typeof actual !== 'string') throw new Error('run: expected both review hashes');
+    return refusal(`gate: ${screenName(file)} or a file beside it changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${actual.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
+  }
+  const output = [stdout(`recorded claims ${verdict} for ${screenName(row.file)} @ ${row.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}\n`)];
+  if (reply !== undefined) output.push(stdout(`supported and kept for the next round: ${Object.keys(round.supported ?? {}).map(screenName).join(', ') || `none (${problem})`}\n`));
+  return { exitCode: EXIT_OK, output };
+}
+
+function statusPolicy({ check }: StatusRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext, emit: Emit): GateResult {
+  const status = teachGate.gateStatus(repoRoot, absoluteFile, { vaultPath });
+  const statusWithMissing = status.verdict ? status : { ...status, missing: teachGate.missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now) };
+  // The claims line precedes the fit lookup, which can throw while reading the lesson or its evidence.
+  emit(stdout(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`));
+  const subject = fitSubject(absoluteFile);
+  const fit = subject && fitStatus(repoRoot, subject);
+  const output = fit ? [stdout(`fit: ${fit.verdict ? `${fit.verdict} @ ${fit.hash.slice(0, FIT_HASH_DISPLAY_DIGITS)}` : 'none for the current content'}\n`)] : [];
+  const exitCode = check && (!statusWithMissing.verdict || (fit && fit.verdict !== 'FITS')) ? EXIT_FAIL : EXIT_OK;
+  return { exitCode, output };
+}
+
+function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit): GateResult {
+  if (request.subcommand === 'usage') return refusal(USAGE, EXIT_ERROR);
+  const cwd = request.cwd ?? process.cwd();
+  if (request.subcommand === 'staged') return stagedPolicy(request, cwd, now);
+
+  const { file } = request;
+  const absoluteFile = resolve(cwd, file);
+  if (request.subcommand === 'rubric' && FIT_PATH_LINE_BREAK_RE.test(absoluteFile)) {
+    return refusal('gate rubric: the lesson page path contains a line break and cannot be used in a reader prompt');
+  }
+  const { path: vaultPath } = resolveVault({ flag: request.vault ?? null, cwd: dirname(absoluteFile) });
   // A vault entry outside any bound repo (e.g. a synthesis in an OS-default vault) is
   // gated with the vault directory as the ledger root.
-  const repoRoot = ledgerRoot(abs, vaultPath);
+  const repoRoot = ledgerRoot(absoluteFile, vaultPath);
   if (!repoRoot) {
-    process.stderr.write(`gate: ${screenName(file)} is not inside a repo bound with .research-vault.json\n`);
-    return EXIT_ERROR;
+    return refusal(`gate: ${screenName(file)} is not inside a repo bound with .research-vault.json`, EXIT_ERROR);
   }
 
-  if (sub === 'rubric' || sub === 'fit') {
-    try {
-      const subject = fitSubject(abs);
-      if (!subject) {
-        process.stderr.write(`gate ${sub}: ${screenName(file)} is not a lesson page with a path line\n`);
-        return EXIT_FAIL;
-      }
-      const result = sub === 'rubric' ? prepareRubric(repoRoot, subject) : recordFit(repoRoot, subject, now);
-      if ('refusal' in result) {
-        process.stderr.write(result.refusal.join('\n') + '\n');
-        return EXIT_FAIL;
-      }
-      process.stdout.write(result.lines.join('\n') + '\n');
-      if ('cleanupWarning' in result && result.cleanupWarning) process.stderr.write(result.cleanupWarning + '\n');
-      return 'verdict' in result && result.verdict === 'MISFIT' ? EXIT_FAIL : EXIT_OK;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : undefined;
-      // Named references contain only ASCII letters, digits, ampersands and semicolons.
-      const diagnostic = errorCode(err) === FIT_UNSUPPORTED_REFERENCE ? message : screenText(message, ERROR_DISPLAY_MAX);
-      process.stderr.write(`gate ${sub}: ${diagnostic}\n`);
-      return EXIT_FAIL;
-    }
+  const context = { cwd, absoluteFile, repoRoot, vaultPath, now };
+  switch (request.subcommand) {
+    case 'evidence': return evidencePolicy(request, context);
+    case 'changed': return changedPolicy(context);
+    case 'record': return recordPolicy(request, context);
+    case 'rubric':
+    case 'fit': return lessonFitPolicy(request, context);
+    case 'status': return statusPolicy(request, context, emit);
   }
+}
 
-  if (sub === 'evidence') {
-    const extra = csvList(args.extra);
-    // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
-    const { reviewHash, sha256 } = draftState(repoRoot, abs);
-    const language = codeLang(repoRoot, abs);
-    // With --changed, the list of a Markdown draft or a short page holds only the citations in the changed units
-    // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-kept.ts).
-    const round = roundOf(repoRoot, abs, vaultPath, now, Boolean(args.changed));
-    const changed = args.changed ? round.asked : null;
-    const kept = Object.keys(round.kept);
-    const roundReviewHash = roundHash(reviewHash, round);
-    const evidence = evidenceFor(abs, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
-    // An evidence packet for a run's own synthesis (spec 54 item 5): built before anything is printed, or not at all.
-    let packet = null;
-    const packetDir = textFlag(args, 'packet');
-    if (packetDir) {
-      const runKey = textFlag(args, 'run');
-      // A round on a packet keeps no support, and its reply does not say it was one: the ledger does.
-      const mark = () => appendLedgerRow(repoRoot, { ts: now.toISOString(), event: PACKET_EVENT, file: ledgerKey(repoRoot, abs), sha256 });
-      try { packet = buildPacket(vaultPath, evidence.entries, resolve(cwd, packetDir), runKey, PLUGIN_ROOT, now, mark); } catch (err) {
-        const message = err instanceof Error || isRecord(err) ? err.message : undefined;
-        process.stderr.write(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}\n`);
-        return EXIT_FAIL;
-      }
-    }
-    const dispatch = changed?.length && !packet && !language ? dispatchHash(ledgerKey(repoRoot, abs), reviewHash, changed, extra, unitEvidence(abs, vaultPath, now)) : null;
-    if (args.json) {
-      process.stdout.write(JSON.stringify({ ...evidence, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash }, null, JSON_INDENT) + '\n');
-      return EXIT_OK;
-    }
-    let out = renderEvidence(evidence);
-    if (changed) out += renderChangedUnits(repoRoot, abs, changed, evidence.units);
-    if (packet) out += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
-    if (dispatch) out += `dispatch hash: ${dispatch}\n`;
-    out += `review hash: ${roundReviewHash}\n`;
-    process.stdout.write(out);
-    if (kept.length) process.stderr.write(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`);
-    return EXIT_OK;
-  }
-  if (sub === 'changed') {
-    const units = changedUnits(repoRoot, abs, { vaultPath });
-    process.stdout.write(renderChangedUnits(repoRoot, abs, units));
-    return units.length ? EXIT_FAIL : EXIT_OK;
-  }
-  if (sub === 'record') {
-    const { reviewHash } = draftState(repoRoot, abs);
-    let round: RoundFields = {}, expected = expect, problem: string | undefined;
-    if (reply !== undefined) {
-      const replyFile = resolve(cwd, reply);
-      const refusal = codeLang(repoRoot, abs) ? 'a code file keeps nothing of a failed round; record it without --reply'
-        : !statSync(replyFile, { throwIfNoEntry: false })?.isFile() || statSync(replyFile).size > REPLY_MAX_BYTES ? `--reply is not a file of at most ${REPLY_MAX_BYTES} bytes` : null;
-      if (refusal) {
-        process.stderr.write(`gate: ${screenName(file)}: ${refusal}; nothing recorded\n`);
-        return EXIT_FAIL;
-      }
-      const extra = csvList(args.extra);
-      const { changed } = worklist(repoRoot, abs, vaultPath, now);
-      const vault = unitEvidence(abs, vaultPath, now);
-      if (dispatched?.toLowerCase() !== dispatchHash(ledgerKey(repoRoot, abs), reviewHash, changed, extra, vault)) {
-        process.stderr.write(`gate: ${screenName(file)}: --dispatch is not the dispatch hash of the draft, its changed units and its evidence as they are now (give the same --extra ids); nothing recorded\n`);
-        return EXIT_FAIL;
-      }
-      ({ problem, ...round } = roundFields(repoRoot, abs, readFileSync(replyFile, 'utf8'), changed, extra, vault));
-      expected ??= reviewHash;
-    }
-    // The hash `gate evidence` printed is that of a round with --changed, or else on the whole draft. It is not the review
-    // hash itself when units were left out or excerpts were on the list (roundHash).
-    let reviewed = roundOf(repoRoot, abs, vaultPath, now, true);
-    const present = roundHash(reviewHash, reviewed);
-    let matches = expect === undefined || present === expect.toLowerCase();
-    let selects = Object.keys(reviewed.excerpts).length > 0;
-    if (!matches) {
-      const whole = roundOf(repoRoot, abs, vaultPath, now, false);
-      matches = roundHash(reviewHash, whole) === expect?.toLowerCase();
-      if (matches) reviewed = whole;
-      selects ||= Object.keys(whole.excerpts).length > 0;
-    }
-    if (verdict !== 'FAIL-as-sent') {
-      // Said before the hashes are compared, since a changed excerpt also gives another hash.
-      const { problem: fallen, excerpts } = verdictExcerpts(repoRoot, abs, vaultPath, reviewed);
-      if (fallen) {
-        process.stderr.write(`gate: ${screenName(file)}: ${screenText(fallen, ERROR_DISPLAY_MAX)}; cut it again from the present text and cite the new entry; nothing recorded\n`);
-        return EXIT_FAIL;
-      }
-      if (excerpts) round.excerpts = excerpts;
-    }
-    if (expect !== undefined && matches) {
-      expected = reviewHash;
-      if (Object.keys(reviewed.kept).length) round.kept = Object.keys(reviewed.kept);
-    } else if (expect !== undefined && selects) {
-      process.stderr.write(`gate: ${screenName(file)}, a file beside it or an excerpt it cites changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded\n`);
-      return EXIT_FAIL;
-    }
-    let row;
-    try { row = recordVerdict(repoRoot, abs, verdict, note, expected, now, undefined, round); } catch (err) {
-      const code = errorCode(err);
-      if (code === 'UNIT_NAME_SCREENED') {
-        const units = isRecord(err) ? err.units : undefined;
-        if (!isRecord(err) || !Array.isArray(units) || !units.every((unit: unknown) => typeof unit === 'string')) throw err;
-        process.stderr.write(`gate: ${screenName(file)} ${err.message} (${units.map(screenName).join(', ')}); give it a plain name; nothing recorded\n`);
-        return EXIT_FAIL;
-      }
-      if (code !== 'DRAFT_CHANGED') throw err;
-      const actual = isRecord(err) ? err.actual : undefined;
-      if (expect === undefined || typeof actual !== 'string') throw new Error('run: expected both review hashes');
-      process.stderr.write(`gate: ${screenName(file)} or a file beside it changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${actual.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded\n`);
-      return EXIT_FAIL;
-    }
-    process.stdout.write(`recorded claims ${verdict} for ${screenName(row.file)} @ ${row.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}\n`);
-    if (reply !== undefined) process.stdout.write(`supported and kept for the next round: ${Object.keys(round.supported ?? {}).map(screenName).join(', ') || `none (${problem})`}\n`);
-    return EXIT_OK;
-  }
-  const status = gateStatus(repoRoot, abs, { vaultPath });
-  const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, abs, vaultPath, status.units, {}, null, now) };
-  process.stdout.write(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`);
-  const subject = fitSubject(abs);
-  const fit = subject && fitStatus(repoRoot, subject);
-  if (fit) process.stdout.write(`fit: ${fit.verdict ? `${fit.verdict} @ ${fit.hash.slice(0, FIT_HASH_DISPLAY_DIGITS)}` : 'none for the current content'}\n`);
-  return args.check && (!statusWithMissing.verdict || (fit && fit.verdict !== 'FITS')) ? EXIT_FAIL : EXIT_OK;
+function renderGateOutput(output: GateOutput): void {
+  if (output.stream === 'json') process.stdout.write(JSON.stringify(output.value, null, JSON_INDENT) + '\n');
+  else process[output.stream].write(output.text);
+}
+
+export function renderGateResult({ exitCode, output }: GateResult): ExitCode {
+  for (const write of output) renderGateOutput(write);
+  return exitCode;
+}
+
+export async function run(args: ParsedArgs): Promise<number> {
+  const now = new Date();
+  const request = parseGateRequest(args.cwd === undefined ? { ...args, cwd: process.cwd() } : args);
+  return renderGateResult(gatePolicy(request, now, renderGateOutput));
 }

@@ -3,7 +3,8 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isInsideWorkspaceFolder } from './containment.ts';
-import { appendLedgerRow, contentHash, gateStatus, ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
+import { appendLedgerRow, contentHash, ledgerRoot, ledgerRows } from './gate.ts';
+import { teachGate } from './teach-gate.ts';
 import { HTTP } from './http-status.ts';
 import { isLessonWorkspace } from './lesson-format.ts';
 import { CONTENT_TYPES } from './serve-file.ts';
@@ -45,7 +46,7 @@ export const hasLedger = (subject: ShortSubject, vaultPath: string): boolean => 
 const ledgerOf = (subject: ShortSubject, vaultPath: string) => {
   const root = rootOf(subject, vaultPath);
   if (!root) throw new Error('the page is not inside a repo bound with .research-vault.json');
-  return { root, file: ledgerKey(root, subject.abs) };
+  return { root, file: teachGate.ledgerKey(root, subject.abs) };
 };
 
 function pageRows(subject: ShortSubject, vaultPath: string) {
@@ -126,7 +127,7 @@ export function shortState(subject: ShortSubject, vaultPath: string, content: Bu
   const readAt = rows.findLastIndex((row) => row.event === 'reader');
   // A verdict with no prompt printed before it is from before prompts were: it holds by the rule it was recorded under.
   const settled = rows.findLastIndex((row) => row.event === 'reader-fixed') > readAt || !rows.slice(0, Math.max(readAt, 0)).some((row) => row.event === 'reader-sent');
-  const { verdict } = gateStatus(root, subject.abs, { workspaceDir: subject.workspace, content, vaultPath });
+  const { verdict } = teachGate.gateStatus(root, subject.abs, { workspaceDir: subject.workspace, content, vaultPath });
   return {
     sha256,
     replay: !handsOn ? 'not needed' : !replayed ? 'none' : replayed.verdict === 'PASS' ? 'PASS' : 'FAIL',

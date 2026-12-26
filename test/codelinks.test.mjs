@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, statSync, symlinkSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
 import { ID_RE } from '../bin/lib/citations.ts';
-import {
-  LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus,
-} from '../bin/lib/codelinks.ts';
+import * as codelinks from '../bin/lib/codelinks.ts';
+import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { parseProjectConfig, compilePattern } from '../bin/lib/projectconfig.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const { LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus, pinProblem } = codelinks;
 const LUA = LANGS['.lua'];
 const SCHEMA = { taxonomy: { volatility: { fast: { refresh_after_days: 90 }, stable: { refresh_after_days: 1095 }, volatile: { refresh_after_days: 0 } } } };
 const ID = '2026-01-01-some-entry';
@@ -177,6 +177,72 @@ test('compilePattern names the field for a pattern that does not compile or has 
   assert.equal(compilePattern('f', '(a)(b)', { groups: 2 }).source, '(a)(b)');
   assert.throws(() => compilePattern('f', '(a)', { groups: 2 }), /f: pattern has no capture group/);
   assert.throws(() => compilePattern('f', 7), /f must be a string/);
+});
+
+test('pinProblem returns null for equal versions', () => {
+  assert.equal(pinProblem({ key: 'dep', version: '1.2.3' }, { dep: '1.2.3' }), null);
+});
+
+test('pinProblem returns the arrow reason for different versions', () => {
+  assert.equal(pinProblem({ key: 'dep', version: '1.2.3' }, { dep: '2.0.0' }), 'dep 1.2.3 -> 2.0.0');
+});
+
+test('pinProblem returns the no-key reason for an absent key', () => {
+  assert.equal(pinProblem({ key: 'dep', version: '1.2.3' }, {}), 'no key dep in code.versions');
+});
+
+test('pinProblem treats inherited constructor as an absent key', () => {
+  assert.equal(pinProblem({ key: 'constructor', version: '1.2.3' }, {}), 'no key constructor in code.versions');
+});
+
+test('readVersions uses the supplied reader for a file absent from disk', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'rv-versions-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const config = { code: { versions: { dep: { file: 'deps.txt', pattern: /^dep (\S+)/m } } } };
+  const readFile = (absolutePath) => {
+    assert.equal(absolutePath, join(repo, 'deps.txt'));
+    return 'dep 1.2.3\n';
+  };
+  assert.deepEqual(readVersions(config, repo, readFile), { dep: '1.2.3' });
+});
+
+test('readVersions reports cannot read when the supplied reader throws', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'rv-versions-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  writeFileSync(join(repo, 'deps.txt'), 'dep 1.2.3\n');
+  const config = { code: { versions: { dep: { file: 'deps.txt', pattern: /^dep (\S+)/m } } } };
+  const readFile = () => { throw new Error('reader failed'); };
+  assert.throws(() => readVersions(config, repo, readFile), { message: 'versions.dep: cannot read deps.txt' });
+});
+
+test('readVersions refuses an outside link before calling the supplied reader', (t) => {
+  const { repo, outsideDir, outside } = versionCanary();
+  t.after(() => rmSync(dirname(repo), { recursive: true, force: true }));
+  try {
+    symlinkSync(outsideDir, join(repo, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (err) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(err.code)) return t.skip(`cannot create directory link (${err.code})`);
+    throw err;
+  }
+  const pattern = /^dep (\S+)/m;
+  const config = { code: { versions: { dep: { file: 'linked/outside.txt', pattern } } } };
+  const calls = [];
+  const readFile = (absolutePath) => {
+    calls.push(absolutePath);
+    return 'dep 1.2.3\n';
+  };
+  const outsideNames = readdirSync(outsideDir);
+  const outsideBytes = readFileSync(outside);
+  assert.throws(() => readVersions(config, repo, readFile), {
+    message: 'versions.dep: linked/outside.txt resolves outside the repository',
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(outsideDir), outsideNames);
+  assert.deepEqual(readFileSync(outside), outsideBytes);
+
+  // Confirm the same reader is consulted for a path that passes containment.
+  readVersions({ code: { versions: { dep: { file: 'deps.txt', pattern } } } }, repo, readFile);
+  assert.deepEqual(calls, [join(repo, 'deps.txt')]);
 });
 
 test('readVersions reads the first capture of the first match per key; a missing file or no match is a configuration error', () => {
@@ -358,12 +424,12 @@ test('codeFiles is empty without a code block and refuses a bound vault outside 
   mkdirSync(join(repo, 'src'));
   mkdirSync(join(repo, 'research'));
   writeFileSync(join(repo, 'src', 'a.lua'), '');
-  assert.deepEqual(codeFiles(parseProjectConfig(JSON.stringify({ vault: 'research' }), SCHEMA), repo), []);
-  assert.deepEqual(codeFiles(null, repo), []);
-  assert.deepEqual(codeFiles(cfg({ globs: ['src/*.lua'] }), repo), [join(repo, 'src', 'a.lua')]);
+  assert.deepEqual(codeFiles(parseProjectConfig(JSON.stringify({ vault: 'research' }), SCHEMA), repo, isFitScratchPath), []);
+  assert.deepEqual(codeFiles(null, repo, isFitScratchPath), []);
+  assert.deepEqual(codeFiles(cfg({ globs: ['src/*.lua'] }), repo, isFitScratchPath), [join(repo, 'src', 'a.lua')]);
   const outside = mkdtempSync(join(tmpdir(), 'rv-outside-'));
   execFileSync('ln', ['-s', outside, join(repo, 'linked')], { env: testEnv() });
-  assert.throws(() => codeFiles(cfg({ globs: ['src/*.lua'] }, 'linked'), repo), /code links need a project-specific vault inside the repo; .* resolves outside /);
+  assert.throws(() => codeFiles(cfg({ globs: ['src/*.lua'] }, 'linked'), repo, isFitScratchPath), /code links need a project-specific vault inside the repo; .* resolves outside /);
 });
 
 // Guard the plugin entry points and libraries against project-specific names in dormant branches.

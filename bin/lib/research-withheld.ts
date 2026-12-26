@@ -10,12 +10,11 @@ import type { RoundSelection } from './research-publication.ts';
 import { CORRECTION_ROUND } from './research-proposal.ts';
 import type { Round } from './research-proposal.ts';
 import { fileLines } from './research-review.ts';
-import { isPlainObject, isReviewFirst, readRun, readRunJson, runFolder, SINGLE_LINE_FORBIDDEN } from './research-run.ts';
+import { isPlainObject, isReviewFirst, loadRun, readRunJson, SINGLE_LINE_FORBIDDEN } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { PUBLICATION_FILE } from './research-state.ts';
 import { againstShape, verdictFile } from './research-verdict.ts';
 import type { NamedEntry } from './research-verdict.ts';
-import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay } from './time.ts';
 
 type Refusal = 'not-a-terminal' | 'no-run' | 'old-run' | 'no-verdict' | 'state-io';
@@ -70,12 +69,9 @@ function entryText(entries: readonly Entry[], under: ReadonlyMap<string, readonl
 
 export function withheldText(runKey: string, { isTTY, ...options }: TicketOptions & { isTTY: boolean }): { refusal: Refusal } | { text: string } {
   if (!isTTY) return { refusal: 'not-a-terminal' };
-  let vault, run, record;
-  try {
-    vault = realVaultPath(resolveVault(options).path);
-    run = runFolder(vault, runKey);
-    record = readRun(vault, runKey);
-  } catch { return { refusal: 'no-run' }; }
+  const loaded = loadRun(runKey, options);
+  if (!loaded) return { refusal: 'no-run' };
+  const { vault, run, record } = loaded;
   if (!isReviewFirst(record.schemaVersion)) return { refusal: 'old-run' };
   try {
     const ctx = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };

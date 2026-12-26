@@ -455,6 +455,40 @@ test('boundSource gives a bound source\'s body from one read, and changed once t
   assert.equal(boundSource(fx.vault, candidate, FIRST), 'changed');
 });
 
+test('boundReader keeps the first content and hash after a run file is replaced', async t => {
+  const { boundReader } = await candidateModule();
+  const run = realpathSync(tmpVault('rv-bound-reader-'));
+  t.after(() => rmSync(run, { recursive: true, force: true }));
+  const name = 'evidence.json';
+  const path = join(run, name);
+  const originalBytes = '{ "version": "original" }\n';
+  const originalValue = { version: 'original' };
+  writeFileSync(path, originalBytes);
+  const { read, hashes } = boundReader(run);
+  assert.deepEqual(read(name), originalValue);
+
+  const replacement = join(run, 'replacement.json');
+  writeFileSync(replacement, '{"version":"replacement"}\n');
+  renameSync(replacement, path);
+
+  assert.deepEqual(read(name), originalValue);
+  assert.deepEqual(hashes(), { [name]: sha256(originalBytes) });
+});
+
+test('boundReader refuses a recorded hash mismatch before parsing invalid JSON', async t => {
+  const { boundReader, isBoundChange } = await candidateModule();
+  const run = realpathSync(tmpVault('rv-bound-reader-'));
+  t.after(() => rmSync(run, { recursive: true, force: true }));
+  const name = 'evidence.json';
+  writeFileSync(join(run, name), '{"version":');
+  const before = snapshot(run);
+  const { read, hashes } = boundReader(run, { [name]: sha256('{"version":"recorded"}\n') });
+
+  assert.throws(() => read(name), error => isBoundChange(error) && !(error instanceof SyntaxError));
+  assert.deepEqual(hashes(), {});
+  assert.deepEqual(snapshot(run), before);
+});
+
 test('boundRunFile gives the value of a bound file, and changed for other bytes or a name that is not bound', async t => {
   const { boundRunFile } = await candidateModule();
   const fx = await complete(t);

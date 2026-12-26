@@ -9,10 +9,10 @@ import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { buildExport } from '../bin/lib/exportjsonl.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { bodyText, evidenceFor } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { buildPacket } from '../bin/lib/packet.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
-import { fencedBlock } from '../bin/lib/stored-body.ts';
+import { bodyText, fencedBlock } from '../bin/lib/stored-body.ts';
 import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const URL = 'https://example.org/page.txt';
@@ -285,7 +285,7 @@ test('the gate reports text present in an old body ending in a code block', t =>
   fx.source();
   const draft = join(fx.root, 'draft.md');
   writeFileSync(draft, '# Draft\n');
-  assert.equal(evidenceFor(draft, fx.vault, { extra: [ID] }).entries[0].noBody, false);
+  assert.equal(teachGate.evidenceFor(draft, fx.vault, { extra: [ID] }).entries[0].noBody, false);
 });
 
 test('fill refuses 199 multibyte characters after removing a carriage return without writing', async t => {

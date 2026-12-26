@@ -9,6 +9,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeEntry, TYPE_FOLDER } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
+import { commandOptionTables, commandRegistry } from '../bin/command-registry.ts';
+import { parseArgs as parseCommandArgs } from '../bin/lib/args.ts';
+
+const optionTables = commandOptionTables(commandRegistry);
+export const parseArgs = (argv) => parseCommandArgs(argv, optionTables);
 
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = loadSchema(REPO_ROOT);

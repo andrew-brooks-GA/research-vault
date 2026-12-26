@@ -38,7 +38,7 @@ test('source scan: every COUPLINGS literal is still in both files (spec 14)', ()
 const SAMPLES = [
   ['.github/workflows/ci.yml', '      - run: npm run coverage', 'npm', 'npm:coverage'],
   ['bin/commands/x.mjs', "import { listStale } from '../lib/stale.ts';", 'import', 'bin/lib/stale.ts'],
-  ['bin/research-vault.ts', "  init: () => import('./commands/init.ts'),", 'import', 'bin/commands/init.ts'],
+  ['bin/command-registry.ts', "  { name: 'init', load: () => import('./commands/init.ts'), options: ['', ''] },", 'import', 'bin/commands/init.ts'],
   ['bin/lib/x.mjs', "import taxonomy from '../../schema/taxonomy.json' with { type: 'json' };", 'import', 'schema/taxonomy.json'],
   ['test/x.test.mjs', "import { build } from '../scripts/deps.ts';", 'tests', 'scripts/deps.ts'],
   ['bin/lib/x.mjs', "JSON.parse(readFileSync(join(repoRoot, 'schema', 'taxonomy.json'), 'utf8'))", 'reads', 'schema/taxonomy.json'],
@@ -168,13 +168,7 @@ test('the TypeScript dependency scanner contributes no edges for its own quoted 
     ['scripts/deps.ts', source],
     ['scripts/other.ts', source],
   ]);
-  assert.deepEqual(edges.filter(({ from }) => from === 'scripts/deps.ts'), [
-    { from: 'scripts/deps.ts', kind: 'couples', to: 'test/tooling.test.mjs', why: 'the tooling import guard uses the import edge kind and paths' },
-    { from: 'scripts/deps.ts', kind: 'couples', to: 'scripts/coverage.mjs', why: 'the order and coverage start from the same code extensions and source directories' },
-    { from: 'scripts/deps.ts', kind: 'couples', to: 'test/deps.test.mjs', why: 'the order command reports tab-separated levels and sorted import cycle groups' },
-    { from: 'scripts/deps.ts', kind: 'couples', to: 'test/launcher.test.mjs', why: 'the launcher guard uses import and tests edges and their from and to paths' },
-    { from: 'scripts/deps.ts', kind: 'couples', to: 'test/layering.test.mjs', why: 'the layering tests use the import edge kind and its from and to paths' },
-  ]);
+  assert.deepEqual(edges.filter(({ from, kind }) => from === 'scripts/deps.ts' && kind !== 'couples'), []);
   assert.deepEqual(broken.filter(({ from }) => from === 'scripts/other.ts'), [
     { from: 'scripts/other.ts', kind: 'reads', to: 'scripts/missing.ts' },
   ]);
@@ -217,9 +211,14 @@ function cliFixture(t, sources) {
   return import(new URL('./deps.ts', pathToFileURL(script)));
 }
 
+function registrySource(path) {
+  return `export const commandRegistry = [
+  { name: 'related', load: () => import('${path}'), options: ['', ''] },
+];`;
+}
+
 test('an agent without a frontmatter name is indexed under the undefined string', { timeout: 30000 }, async (t) => {
   const { context } = await cliFixture(t, {
-    'bin/research-vault.ts': '',
     'agents/fixture.md': '# Agent',
   });
   assert.deepEqual(context().names, { undefined: { kind: 'invokes-agent', file: 'agents/fixture.md' } });
@@ -227,26 +226,26 @@ test('an agent without a frontmatter name is indexed under the undefined string'
 
 test('a skill without a frontmatter name is indexed under the undefined string', { timeout: 30000 }, async (t) => {
   const { context } = await cliFixture(t, {
-    'bin/research-vault.ts': '',
     'skills/fixture/SKILL.md': '# Skill',
   });
   assert.deepEqual(context().names, { undefined: { kind: 'invokes-skill', file: 'skills/fixture/SKILL.md' } });
 });
 
-test('a CLI command dispatches to the TypeScript file in the entry map', { timeout: 30000 }, async (t) => {
+test('a CLI command dispatches to the loader path in the registry', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
-    'bin/commands/related.ts': '',
+    'bin/research-vault.ts': '',
+    'bin/command-registry.ts': registrySource('./commands/fixture.ts'),
+    'bin/commands/fixture.ts': '',
   });
   const { edges } = build();
   assert.deepEqual(edges.filter(({ kind }) => kind === 'dispatches'), [
-    { from: 'cli:related', kind: 'dispatches', to: 'bin/commands/related.ts' },
+    { from: 'cli:related', kind: 'dispatches', to: 'bin/commands/fixture.ts' },
   ]);
 });
 
 test('a documented option read by a TypeScript command is accepted', { timeout: 30000 }, async (t) => {
   const { build, context } = await cliFixture(t, {
-    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
+    'bin/command-registry.ts': registrySource('./commands/related.ts'),
     'bin/commands/related.ts': 'const depth = args.depth;',
     'docs/commands.md': '`research-vault related --depth 2`',
   });
@@ -260,7 +259,7 @@ test('a documented option read by a TypeScript command is accepted', { timeout: 
 
 test('a documented option read only through textFlag is accepted', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
+    'bin/command-registry.ts': registrySource('./commands/related.ts'),
     'bin/commands/related.ts': "const query = textFlag(args, 'query');",
     'docs/commands.md': '`research-vault related --query example`',
   });
@@ -272,7 +271,7 @@ test('a documented option read only through textFlag is accepted', { timeout: 30
 
 test('a documented option passed only to join is reported as broken', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
+    'bin/command-registry.ts': registrySource('./commands/related.ts'),
     'bin/commands/related.ts': "const out = join(args, 'out');",
     'docs/commands.md': '`research-vault related --out example`',
   });
@@ -284,7 +283,7 @@ test('a documented option passed only to join is reported as broken', { timeout:
 
 test('an args.ts comment does not make --ts a known option', { timeout: 30000 }, async (t) => {
   const { build } = await cliFixture(t, {
-    'bin/research-vault.ts': "  related: () => import('./commands/related.mjs'),",
+    'bin/command-registry.ts': registrySource('./commands/related.mjs'),
     'bin/commands/related.mjs': '// See args.ts for argument parsing.',
     'docs/commands.md': '`research-vault related --ts`',
   });
@@ -294,19 +293,14 @@ test('an args.ts comment does not make --ts a known option', { timeout: 30000 },
   ]);
 });
 
-test('the dispatch map comes from the TypeScript entry when present and the .mjs entry otherwise', { timeout: 30000 }, async (t) => {
-  const withLauncher = await cliFixture(t, {
-    'bin/research-vault.mjs': "import './research-vault.ts';",
-    'bin/research-vault.ts': "  related: () => import('./commands/related.ts'),",
+test('the registry determines command names independently of the CLI entry files', { timeout: 30000 }, async (t) => {
+  const { context } = await cliFixture(t, {
+    'bin/research-vault.mjs': "  init: () => import('./commands/init.mjs'),",
+    'bin/research-vault.ts': "  lint: () => import('./commands/lint.ts'),",
+    'bin/command-registry.ts': registrySource('./commands/related.ts'),
     'bin/commands/related.ts': '',
   });
-  assert.deepEqual(withLauncher.context().commands, ['related']);
-
-  const withoutTypeScript = await cliFixture(t, {
-    'bin/research-vault.mjs': "  init: () => import('./commands/init.mjs'),",
-    'bin/commands/init.mjs': '',
-  });
-  assert.deepEqual(withoutTypeScript.context().commands, ['init']);
+  assert.deepEqual(context().commands, ['related']);
 });
 
 function order(script = fileURLToPath(new URL('../scripts/deps.mjs', import.meta.url))) {

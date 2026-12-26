@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slugify, makeId, isEntryId, entryIdOrNull, normalizeUrl } from '../bin/lib/ids.ts';
+import { slugify, makeId, isEntryId, entryIdOrNull, normalizeUrl, subjectVersionKey } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 
 test('slugify lowercases, kebab-cases, drops stopwords, caps 6 words', () => {
@@ -127,6 +127,24 @@ test('normalizeUrl strips tracking params, trailing slash, lowercases scheme/hos
     normalizeUrl('HTTPS://Go.dev/doc/effective_go/?utm_source=x&ref=y'),
     'https://go.dev/doc/effective_go');
 });
+
+test('subjectVersionKey converts a stored version to its string key', () => {
+  assert.equal(subjectVersionKey({ name: 'Example', version: 24 }), '24');
+});
+
+test('subjectVersionKey returns null for a subject without a version', () => {
+  assert.equal(subjectVersionKey({ name: 'Example' }), null);
+});
+
+test('subjectVersionKey returns null for an empty version', () => {
+  assert.equal(subjectVersionKey({ name: 'Example', version: '' }), null);
+});
+
+test('subjectVersionKey returns null when the subject is absent', () => {
+  assert.equal(subjectVersionKey(undefined), null);
+  assert.equal(subjectVersionKey(null), null);
+});
+
 test('sha256 is stable', () => {
   assert.equal(sha256Tagged('abc'), sha256Tagged('abc'));
   assert.notEqual(sha256Tagged('abc'), sha256Tagged('abd'));

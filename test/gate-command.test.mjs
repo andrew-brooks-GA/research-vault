@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import * as gate from '../bin/commands/gate.ts';
+import { testEnv } from './helpers.mjs';
+
+const hash = 'A'.repeat(64);
+const dispatch = 'b'.repeat(64);
+const draft = 'missing/draft.md';
+
+const gateModule = new URL('../bin/commands/gate.ts', import.meta.url).href;
+const helpersModule = new URL('./helpers.mjs', import.meta.url).href;
+
+// Capture actual process streams without intercepting the test runner's own streams.
+function runSeam(script, input) {
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script, JSON.stringify(input)], {
+    encoding: 'utf8',
+    env: testEnv(),
+    timeout: 10_000,
+  });
+  assert.ifError(child.error);
+  return { status: child.status, stdout: child.stdout, stderr: child.stderr };
+}
+
+const invalidRequests = [
+  ['a missing subcommand', [], {}],
+  ['an unknown subcommand', ['unknown', draft], {}],
+  ...['evidence', 'changed', 'record', 'rubric', 'fit', 'status'].map((subcommand) =>
+    [`a missing ${subcommand} file`, [subcommand], {}]),
+  ['a missing record verdict', ['record', draft], {}],
+  ['an unknown record verdict', ['record', draft, 'FITS'], {}],
+  ['a non-hex --expect hash', ['record', draft, 'PASS'], { expect: 'z'.repeat(64) }],
+  ['a short --expect hash', ['record', draft, 'PASS'], { expect: hash.slice(1) }],
+  ['--reply without --dispatch', ['record', draft, 'FAIL-as-sent'], { reply: 'missing/reply.md' }],
+  ['--dispatch without --reply', ['record', draft, 'FAIL-as-sent'], { dispatch }],
+  ['--reply and --dispatch with a passing verdict', ['record', draft, 'PASS'], { reply: 'missing/reply.md', dispatch }],
+  ['an invalid --dispatch hash', ['record', draft, 'FAIL-as-sent'], { reply: 'missing/reply.md', dispatch: 'bad' }],
+  ['a rubric verdict', ['rubric', draft, 'PASS'], {}],
+  ['a fit verdict', ['fit', draft, 'PASS'], {}],
+];
+
+for (const [description, positionals, flags] of invalidRequests) {
+  test(`gate parser refuses ${description} without filesystem access or output`, () => {
+    const captured = runSeam(`
+      import { mock } from 'node:test';
+      import * as gate from ${JSON.stringify(gateModule)};
+      import { watchFs } from ${JSON.stringify(helpersModule)};
+      let refusal;
+      const filesystem = await watchFs({ mock }, ['accessSync', 'existsSync', 'lstatSync', 'statSync', 'realpathSync',
+        'readdirSync', 'openSync', 'readFileSync', 'writeFileSync', 'appendFileSync'], () => {
+        refusal = gate.parseGateRequest(JSON.parse(process.argv[1]));
+      });
+      process.stdout.write(JSON.stringify({ refusal, filesystem }));
+    `, { _: ['gate', ...positionals], ...flags });
+    assert.deepEqual(captured, {
+      status: 0,
+      stdout: '{"refusal":{"subcommand":"usage"},"filesystem":[]}',
+      stderr: '',
+    });
+  });
+}
+
+const validRequests = [
+  ['evidence', [draft], { changed: true, json: true, extra: ' id-one, ,id-two ', packet: 'packet', run: 'run-key', check: true },
+    { file: draft, changed: true, json: true, extra: ['id-one', 'id-two'], packet: { directory: 'packet', run: 'run-key' } }],
+  ['changed', [draft, 'ignored'], { json: true }, { file: draft }],
+  ['record', [draft, 'FAIL-as-sent', 'note'], { expect: hash, reply: 'reply.md', dispatch, extra: 'id-one' },
+    { file: draft, verdict: 'FAIL-as-sent', note: 'note', expect: hash, reply: { file: 'reply.md', dispatch, extra: ['id-one'] } }],
+  ['rubric', ['drafts/lesson.html'], { check: true }, { file: 'drafts/lesson.html' }],
+  ['fit', ['short/0001-lesson.html'], { json: true }, { file: 'short/0001-lesson.html' }],
+  ['status', [draft], { check: true, changed: true }, { file: draft, check: true }],
+  ['staged', ['ignored'], { check: true, json: true }, { check: true }],
+];
+
+for (const [subcommand, positionals, flags, fields] of validRequests) {
+  test(`gate parser returns the ${subcommand} request with only its fields`, () => {
+    const parsed = gate.parseGateRequest({ _: ['gate', subcommand, ...positionals], cwd: 'workspace', vault: 'vault', ...flags });
+    assert.deepEqual(parsed, { subcommand, cwd: 'workspace', vault: 'vault', ...fields });
+  });
+}
+
+const render = `
+  import * as gate from ${JSON.stringify(gateModule)};
+  process.exitCode = gate.renderGateResult(JSON.parse(process.argv[1]));
+`;
+
+test('gate renderer writes text and diagnostics to their streams and returns the exit code', () => {
+  const captured = runSeam(render, {
+    exitCode: 1,
+    output: [
+      { stream: 'stdout', text: 'first line\nsecond line\n' },
+      { stream: 'stderr', text: 'diagnostic\n' },
+      { stream: 'stdout', text: 'last line\n' },
+    ],
+  });
+  assert.deepEqual(captured, { status: 1, stdout: 'first line\nsecond line\nlast line\n', stderr: 'diagnostic\n' });
+});
+
+test('gate renderer writes indented JSON and diagnostics to their streams and returns the exit code', () => {
+  const captured = runSeam(render, {
+    exitCode: 2,
+    output: [
+      { stream: 'json', value: { entries: ['source-id'] } },
+      { stream: 'stderr', text: 'diagnostic\n' },
+    ],
+  });
+  assert.deepEqual(captured, { status: 2, stdout: '{\n  "entries": [\n    "source-id"\n  ]\n}\n', stderr: 'diagnostic\n' });
+});

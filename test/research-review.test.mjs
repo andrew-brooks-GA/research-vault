@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { gateStatus } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { runResearchStep } from '../bin/lib/research-step.ts';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
@@ -708,7 +708,7 @@ test('a passing review writes one synthesis row that the gate accepts', async t 
   const fx = await plan(fixture(t));
   assert.equal(await handIn(fx), ACCEPTED);
   assert.deepEqual((await step(fx)).review, { status: 'passed', findings: [] });
-  assert.equal(gateStatus(fx.vault, fx.paths.synthesis).verdict, 'PASS');
+  assert.equal(teachGate.gateStatus(fx.vault, fx.paths.synthesis).verdict, 'PASS');
   const [row, ...rest] = rows(fx.ledger);
   assert.deepEqual(rest, []);
   assert.equal(row.sha256, sha(readFileSync(fx.paths.synthesis)));
@@ -781,7 +781,7 @@ test('a passing review uses the enclosing project ledger when the vault is bound
   await plan(fx);
   assert.equal(await handIn(fx), ACCEPTED);
   assert.equal((await step(fx)).review.status, 'passed');
-  assert.equal(gateStatus(fx.root, fx.paths.synthesis).verdict, 'PASS');
+  assert.equal(teachGate.gateStatus(fx.root, fx.paths.synthesis).verdict, 'PASS');
   assert.equal(rows(join(fx.root, LEDGER)).length, 1);
   assert.ok(!existsSync(fx.ledger));
 });
@@ -857,7 +857,7 @@ for (const [label, digest, expected] of [
     writeFileSync(path, text);
     writeFileSync(fx.ledger, JSON.stringify({ event: 'claims', file: 'draft.md', sha256: sha(text),
       verdict: 'PASS', reviewer: digest(), ts: '2025-01-01T00:00:00.000Z' }) + '\n');
-    assert.equal(gateStatus(fx.vault, path).verdict, expected);
+    assert.equal(teachGate.gateStatus(fx.vault, path).verdict, expected);
   });
 }
 

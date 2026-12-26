@@ -15,7 +15,10 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
-import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { isFitScratchPath } from '../lib/fit-store.ts';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { ledgerRoot } from '../lib/gate.ts';
+import { teachGate } from '../lib/teach-gate.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -25,7 +28,9 @@ import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
 type ProseRow = ReturnType<typeof checkCitations>[number];
-type CodeRow = ReturnType<typeof checkCodeLinks>[number];
+type CodeRow = ReturnType<typeof checkCodeLinks>[number] & {
+  approval?: 'approved' | 'pending'; verification?: 'recorded' | 'required';
+};
 type RowKeys<Row> = Row extends unknown ? keyof Row : never;
 type ReportRow<Row> = Row extends unknown ? Row & Partial<Record<Exclude<RowKeys<ProseRow | CodeRow>, keyof Row>, never>> : never;
 type FileReport = { file: string } & (
@@ -35,13 +40,14 @@ type FileReport = { file: string } & (
 type Row = FileReport['rows'][number];
 type Versions = Readonly<ReturnType<typeof readVersions>>;
 type ReportOptions = { format: 'md' | 'json'; now: string; versions?: Versions | null };
-type Summary = { files: number; ok: number; stale: number; uncovered: number; unattached?: number; code?: number };
+type Summary = { files: number; ok: number; stale: number; uncovered: number; unattached?: number; code?: number; verify?: number };
 type GlobMatch = { glob: string; files: ReturnType<typeof expandFiles> };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep paths, citation values and captured versions readable at their usual lengths.
 const DISPLAY_MAX = 4096;
 const CHECK_STATUS_COLUMN_MIN_WIDTH = 9;
+const VERIFICATION_REQUIRED = 'verification required';
 
 export { checkCitations };
 
@@ -49,14 +55,24 @@ export { checkCitations };
 // File-derived values in the CLI text output and Markdown report pass through screenText (S-11).
 const ambiguous = (row: Pick<Row, 'candidates'>) => (row.candidates ? `ambiguous: ${row.candidates.map((candidate: string) => screenText(candidate)).join(', ')}` : '');
 
-// `unattached` and `code` (the code-link count) appear only when a code file was checked.
+// `unattached`, `code` and `verify` appear only when a code file was checked.
 function tally(perFile: readonly FileReport[]) {
   const summary: Summary = { files: perFile.length, ok: 0, stale: 0, uncovered: 0 };
   const hasCode = perFile.some((fileReport: FileReport) => fileReport.code);
   if (hasCode) summary.unattached = 0;
   let code = 0;
-  for (const fileReport of perFile) for (const row of fileReport.rows) { summary[row.status] = (summary[row.status] ?? NaN) + 1; if (fileReport.code) code++; }
-  if (hasCode) summary.code = code;
+  let verify = 0;
+  for (const fileReport of perFile) {
+    for (const row of fileReport.rows) {
+      summary[row.status] = (summary[row.status] ?? NaN) + 1;
+      if (fileReport.code) code++;
+      if (row.verification === 'required') verify++;
+    }
+  }
+  if (hasCode) {
+    summary.code = code;
+    summary.verify = verify;
+  }
   return summary;
 }
 
@@ -88,7 +104,11 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
   ];
   for (const fileReport of perFile) {
     for (const row of fileReport.rows) {
-      const entry = [row.reason ? screenText(row.reason) : row.id ? `${screenText(row.id)} (${screenText(row.volatility)}${row.unverified ? ', unverified' : ''})` : '', ambiguous(row)].filter(Boolean).join('; ');
+      const entry = [
+        row.reason ? screenText(row.reason) : row.id ? `${screenText(row.id)} (${screenText(row.volatility)}${row.unverified ? ', unverified' : ''})` : '',
+        ambiguous(row),
+        row.verification === 'required' ? VERIFICATION_REQUIRED : '',
+      ].filter(Boolean).join('; ');
       lines.push(`| ${where(fileReport, row)} | ${screenText(row.value, DISPLAY_MAX)} | ${row.status} | ${entry} |`);
     }
   }
@@ -97,6 +117,22 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
   lines.push('', `ok: ${summary.ok}, stale: ${summary.stale}, uncovered: ${summary.uncovered} across ${summary.files} file(s)`);
   if (versions) lines.push(versionsLine(versions));
   return lines.join('\n') + '\n';
+}
+
+function withCodeApproval(
+  rows: ReturnType<typeof codeRowsWithUnits>,
+  decision: ReturnType<typeof teachGate.gateStatus> | null,
+): CodeRow[] {
+  const pending = new Set(decision?.pending);
+  const unverified = Map.groupBy(decision?.unverified ?? [], pin => pin.unit);
+  return rows.map(({ row, unit }): CodeRow => {
+    if (unit === undefined) return row;
+    const approval = !decision || pending.has(unit) ? 'pending' : 'approved';
+    if (row.key === null || row.status === 'uncovered') return { ...row, approval };
+    const required = !decision || unverified.get(unit)?.some(pin =>
+      pin.id === row.id && pin.key === row.key && pin.version === row.version);
+    return { ...row, approval, verification: required ? 'required' : 'recorded' };
+  });
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode> {
@@ -149,7 +185,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
   const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
-  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base) }));
+  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base, isFitScratchPath) }));
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
   const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);
   const outsideOnly = new Set(expanded.filter(({ all }: { all: string[] }) => all.length > 0 && !all.some(inside)).map(({ glob }: { glob: string }) => glob));
@@ -158,15 +194,21 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} ${why}\n`);
   }
   const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
-  const code = codeFiles(cfg, repoRoot);
+  const code = codeFiles(cfg, repoRoot, isFitScratchPath);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
 
   const perFile = files.map((abs: string): FileReport => {
     const file = relative(cwd, abs).replace(/\\/g, '/');
-    const text = readFileSync(abs, 'utf8');
+    const content = readFileSync(abs);
+    const text = content.toString('utf8');
     if (code.includes(abs)) {
       if (versions === null) throw new Error('check: expected code versions');
-      return { file, code: true, rows: checkCodeLinks(extractCodeLinks(text, langFor(extname(abs), cfg)), entries, schema, versions, now) };
+      const lang = langFor(extname(abs), cfg);
+      const links = extractCodeLinks(text, lang);
+      const rows = checkCodeLinks(links, entries, schema, versions, now);
+      const root = ledgerRoot(abs, vaultPath);
+      const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, code: { lang, versions } });
+      return { file, code: true, rows: withCodeApproval(codeRowsWithUnits(rows, links, codeUnits(text, lang)), decision) };
     }
     const { citations, skipped } = extractCitationsDetailed(text);
     return { file, rows: checkCitations(citations, entries, schema, now, unverified), skipped };
@@ -178,17 +220,23 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   } else {
     for (const fileReport of perFile) {
       for (const row of fileReport.rows) {
-        if (row.status === 'ok' && !row.unverified && !row.candidates) continue;
+        const requiresVerification = row.verification === 'required';
+        if (row.status === 'ok' && !row.unverified && !row.candidates && !requiresVerification) continue;
+        const verifyOnly = row.status === 'ok' && requiresVerification;
         const note = row.reason ? screenText(row.reason) : row.unverified ? `${screenText(row.id)}, unverified` : !fileReport.code && row.id ? `${screenText(row.id)}, ${screenText(row.volatility)}` : '';
-        const tag = [note, ambiguous(row)].filter(Boolean).join('; ');
-        process.stdout.write(`${row.status.toUpperCase().padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(fileReport, row)}  ${screenText(row.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
+        const verification = verifyOnly ? `${VERIFICATION_REQUIRED}: ${screenText(row.key)} ${screenText(row.version, DISPLAY_MAX)}` :
+          requiresVerification ? VERIFICATION_REQUIRED : '';
+        const tag = [note, ambiguous(row), verification].filter(Boolean).join('; ');
+        const label = verifyOnly ? 'VERIFY' : row.status.toUpperCase();
+        process.stdout.write(`${label.padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(fileReport, row)}  ${screenText(row.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');
     const unverifiedCount = perFile.reduce((count: number, fileReport: FileReport) => count + fileReport.rows.filter((row: Row) => row.unverified).length, 0);
     const unverifiedTail = unverifiedCount ? `, ${unverifiedCount} unverified` : '';
     const codeTail = versions ? `, ${summary.unattached ?? 0} unattached, ${summary.code ?? 0} code link(s)` : '';
-    process.stdout.write(`check: ${summary.files} file(s); ${summary.ok} ok, ${summary.stale} stale, ${summary.uncovered} uncovered${unverifiedTail}${codeTail}\n`);
+    const verifyTail = summary.verify ? `, ${summary.verify} to verify` : '';
+    process.stdout.write(`check: ${summary.files} file(s); ${summary.ok} ok, ${summary.stale} stale, ${summary.uncovered} uncovered${unverifiedTail}${codeTail}${verifyTail}\n`);
     if (versions) process.stdout.write(versionsLine(versions) + '\n');
   }
   return args.check && unmatched.length + summary.stale + summary.uncovered + (summary.unattached ?? 0) > 0 ? EXIT_FAIL : EXIT_OK;

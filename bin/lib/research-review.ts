@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
-import { draftState, hasRecordedPass, ledgerRoot, recordVerdict, runReviewerHash } from './gate.ts';
+import { coreGate, ledgerRoot, runReviewerHash } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
@@ -157,10 +157,10 @@ function passReview(ctx: { vault: string; runKey: string }, synthesis: PlanEntry
   if (!reviewer) return { status: 'needs-repair', code: 'reviewer-missing' };
   if (!root) throw new Error('missing research review ledger');
   const note = 'research run ' + runKey;
-  if (!hasRecordedPass(root, path, synthesis.sha256, runKey, reviewer)) {
-    const state = draftState(root, path);
+  if (!coreGate.hasRecordedPass(root, path, synthesis.sha256, runKey, reviewer)) {
+    const state = coreGate.draftState(root, path);
     if (state.sha256 !== synthesis.sha256) return changed;
-    try { recordVerdict(root, path, 'PASS', note, state.reviewHash, new Date(), { run: runKey, reviewer }); }
+    try { coreGate.recordVerdict(root, path, 'PASS', note, state.reviewHash, new Date(), { run: runKey, reviewer }); }
     catch (error) {
       if (errorCode(error) === 'DRAFT_CHANGED') return changed;
       throw error;

@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { testEnv } from './helpers.mjs';
 import { readBrand } from '../bin/lib/brand.ts';
 import { isInside } from '../bin/lib/containment.ts';
-import { hasVerdict, ledgerRoot, referencedImages, taskFile } from '../bin/lib/gate.ts';
+import { ledgerRoot } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';
 import { imageTarget } from '../bin/lib/lesson.ts';
@@ -457,8 +458,8 @@ test('image, cast and claims-gate lookups treat outside file links as absent', (
   writeFileSync(page, '<img src="../assets/linked.svg">');
   assert.equal(imageTarget(ws, lessons, '../assets/linked.svg', { bytes: false }).ok, false);
   assert.equal(imageTarget(ws, lessons, '../assets/linked.cast').ok, false);
-  assert.deepEqual(referencedImages(page), []);
-  assert.equal(taskFile(page), null);
+  assert.deepEqual(teachGate.referencedImages(page), []);
+  assert.equal(teachGate.taskFile(page), null);
 });
 
 test('the lab manifest reader refuses an outside labs folder', (t) => {
@@ -539,7 +540,7 @@ test('hasVerdict skips an outside workspace binding and uses the parent ledger r
   });
   syncBuiltinESMExports();
   try {
-    assert.equal(hasVerdict(file, vault, ws), false);
+    assert.equal(teachGate.hasVerdict(file, vault, ws), false);
     const parentOpen = open.mock.calls.find(({ arguments: [name] }) => name === parent);
     assert.ok(parentOpen);
     assert.ok(parentReads > 0, 'expected a read before closing the parent binding');

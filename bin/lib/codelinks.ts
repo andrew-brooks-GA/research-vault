@@ -9,25 +9,28 @@
 // The unit of a linked declaration runs from its leading comment block to the line before the
 // next column-0 declaration's own comment block, so a column-0 statement between two declarations
 // belongs to the unit above it, and a file header contiguous with the citing comment is part of
-// the first unit. Pin values are stripped before hashing, so moving a pin reopens nothing.
+// the first unit. Pin values are stripped before hashing, so moving a pin leaves the unit hash
+// unchanged. The gate requires a record for the new pinned version.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
+import type { SkippedDirectoryPredicate } from './files.ts';
 import { isInside } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GatePin, GateUnit } from './gate-format.ts';
 
 type CodeConfig = NonNullable<ReturnType<typeof parseProjectConfig>['code']>;
-type CodeLanguage = { comment: RegExp; decl: RegExp };
 type CodeLink = { line: number; id: string; key: string | null; version: string | null; symbol: string | null };
 type AttachedCodeLink = CodeLink & { symbol: string; declLine: number };
 type ExtractedCodeLink = AttachedCodeLink | (CodeLink & { symbol: null; declLine: null });
 type UnitRange = { start: number; end: number };
 type CodeUnit = UnitRange & { unit: string; declLine: number; links: AttachedCodeLink[] };
 type Versions = Record<string, string | undefined>;
+type VersionFileReader = (absolutePath: string) => string;
 type CodeLinkEntry = Parameters<typeof staleness>[0] & { id: string; status?: unknown; superseded_by?: unknown };
 type VolatilityWindows = Parameters<typeof staleness>[1]['taxonomy']['volatility'];
 type CodeLinkSchema = { taxonomy: { volatility: Readonly<Record<PropertyKey, VolatilityWindows[string]>> } };
@@ -96,15 +99,23 @@ export function langFor(ext: string, cfg?: { code?: { languages?: CodeConfig['la
   return lang;
 }
 
-// The files code.globs name, sorted absolute; none without a code block. A relative vault that is a
-// symlink out of the repo passes the parse-time rule, so the bound vault is checked here.
-export function codeFiles(cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined, repoRoot: string): string[] {
+// A relative vault that is a symlink out of the repo passes the parse-time rule.
+export function requireContainedCodeVault(root: string, boundVault: string): void {
+  const vault = resolve(root, boundVault);
+  if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
+}
+
+// The files code.globs name, sorted absolute; none without a code block.
+export function codeFiles(
+  cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined,
+  repoRoot: string,
+  isSkippedDirectory: SkippedDirectoryPredicate,
+): string[] {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
-  const vault = resolve(root, cfg.vault);
-  if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
-  return expandFiles(cfg.code.globs, root);
+  requireContainedCodeVault(root, cfg.vault);
+  return expandFiles(cfg.code.globs, root, isSkippedDirectory);
 }
 
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);
@@ -193,8 +204,31 @@ export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
   return units;
 }
 
+function codeCut(text: string, language: CodeLanguage): GateCut {
+  const declarations = codeUnits(text, language);
+  return {
+    units: declarations.map(({ unit, declLine, links }): GateUnit => {
+      const pins = links.flatMap(({ id, key, version }): GatePin[] =>
+        key !== null && version !== null ? [{ id, key, version }] : []);
+      return {
+        id: unit,
+        hashInput: unitText(text, language, declLine),
+        invalidatesExactPass: 'never',
+        ...(pins.length ? { pins } : {}),
+      };
+    }),
+    ranges: declarations.map(({ unit, start, end }) => ({ unit, start, end })),
+  };
+}
+
+export const codeProvider: GateFormatProvider = ({ text, language }) => {
+  if (!language) return undefined;
+  const cut = codeCut(text, language);
+  return cut.units.length ? cut : undefined;
+};
+
 export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string, string> {
-  return Object.fromEntries(codeUnits(text, lang).map((codeUnit: CodeUnit): [string, string] => [codeUnit.unit, sha256Hex(unitText(text, lang, codeUnit.declLine))]));
+  return Object.fromEntries(codeCut(text, lang).units.map(({ id, hashInput }) => [id, sha256Hex(hashInput)]));
 }
 
 // A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
@@ -203,14 +237,18 @@ export const VERSION_HIDDEN: '(hidden: not a version)' = '(hidden: not a version
 
 // The declared version per key of code.versions: the first capture group of the first match of
 // `pattern` (compiled with the m flag by parseProjectConfig) over the whole file.
-export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined, repoRoot: string): Versions {
+export function readVersions(
+  cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined,
+  repoRoot: string,
+  readFile: VersionFileReader = (absolutePath) => readFileSync(absolutePath, 'utf8'),
+): Versions {
   const out: Versions = {};
   for (const [key, { file, pattern }] of Object.entries(cfg?.code?.versions ?? {})) {
     if (!isRelativeInside(file)) throw new Error(`versions.${key}: ${file} must be relative and contain no .. segment`);
     const path = resolve(repoRoot, file);
     if (!isInside(repoRoot, path)) throw new Error(`versions.${key}: ${file} resolves outside the repository`);
     let text;
-    try { text = readFileSync(path, 'utf8'); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
+    try { text = readFile(path); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
     const match = pattern.exec(text);
     if (!match) throw new Error(`versions.${key}: pattern matched nothing in ${file}`);
     // A binding can point a key at any file of the repository, so a captured value that is not
@@ -218,6 +256,12 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
     out[key] = match[1] !== undefined && VERSION_SHAPE_RE.test(match[1]) ? match[1] : VERSION_HIDDEN;
   }
   return out;
+}
+
+export function pinProblem({ key, version }: { key: string; version: string | null }, versions: Readonly<Versions>): string | null {
+  if (!Object.hasOwn(versions, key)) return `no key ${key} in code.versions`; // a pin key may be `constructor` (S-13)
+  const declared = versions[key];
+  return version === declared ? null : `${key} ${version} -> ${declared}`;
 }
 
 // Pure: one row per link, in order. Statuses: ok, uncovered (no entry), unattached (no declaration),
@@ -237,13 +281,23 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
     if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
     if (entry.excerpt_problem) return stale(entry.excerpt_problem);
     if (link.key !== null) {
-      if (!Object.hasOwn(versions, link.key)) return stale(`no key ${link.key} in code.versions`); // a pin key may be `constructor` (S-13)
-      if (versions[link.key] !== link.version) return stale(`${link.key} ${link.version} -> ${versions[link.key]}`);
+      const problem = pinProblem({ key: link.key, version: link.version }, versions);
+      if (problem !== null) return stale(problem);
       const volatility = typeof entry.volatility === 'symbol' ? entry.volatility : String(entry.volatility);
       if (schema.taxonomy.volatility[volatility]?.refresh_after_days === 0) return stale('time');
       return { ...row, status: 'ok' };
     }
     return staleness(entry, schema, new Date(now)) ? stale('time') : { ...row, status: 'ok' };
+  });
+}
+
+// Check rows preserve link order. Join by declaration line so repeated symbols keep distinct units.
+export function codeRowsWithUnits(rows: readonly CodeLinkRow[], links: readonly ExtractedCodeLink[], units: readonly CodeUnit[]) {
+  const byDeclaration = new Map(units.map(unit => [unit.declLine, unit.unit]));
+  return rows.map((row, i) => {
+    const link = links[i];
+    if (!link) throw new Error('expected a link for the code check row');
+    return { row, unit: link.declLine === null ? undefined : byDeclaration.get(link.declLine) };
   });
 }
 

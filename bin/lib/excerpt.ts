@@ -12,6 +12,7 @@ import { isRecord } from './unknowns.ts';
 import type { ShapedFields } from './validate.ts';
 
 type Entry = Pick<ReturnType<typeof readEntry>, 'data' | 'body'>;
+type CheckedEntry = Entry & { data: ShapedFields };
 export type LineRange = { from: number; to: number };
 
 const SOURCE_ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -48,7 +49,7 @@ export function paragraphAround({ lines, from, to }: ReturnType<typeof storedLin
 }
 
 // What an excerpt says of its document as its parent does, so that it claims no other address, version or authority.
-const IDENTITY = ['type', 'source_url', 'subject', 'source_type', 'source_author', 'authority_tier', 'authority_basis'];
+export const IDENTITY: readonly string[] = ['type', 'source_url', 'subject', 'source_type', 'source_author', 'authority_tier', 'authority_basis'];
 const identity = (data: Entry['data']): string => JSON.stringify(IDENTITY.map((field: string) => data[field] ?? null));
 
 // The checks of the parent as its excerpt carries them.
@@ -94,11 +95,11 @@ const activeStatus = (data: Entry['data']): string | null => (data.status || 'ac
 // Why an excerpt does not stand, or null when it does: it and its parent are active sources, the parent's stored text,
 // address, version and authority are those it was cut from, it has no check the parent has not, and its own text is
 // the paragraphs it names of that text, MIN_BODY_CHARS or more.
-function problemOf(vaultPath: string, id: string): string | null {
+function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
   const file = sourceFile(vaultPath, id);
   if (!file) return `the excerpt ${id} is gone`;
   try {
-    const { data, body } = readEntry(file, { vaultPath });
+    const { data, body } = entry ?? readEntry(file, { vaultPath });
     const parentId = data.excerpt_of;
     if (typeof parentId !== 'string' || !parentId) return `${id} is not an excerpt`;
     const own = activeStatus(data);
@@ -122,8 +123,8 @@ function problemOf(vaultPath: string, id: string): string | null {
 }
 
 // The reason holds values of the entry, and commands print it.
-export function excerptProblem(vaultPath: string, id: string): string | null {
-  const problem = problemOf(vaultPath, id);
+export function excerptProblem(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
+  const problem = problemOf(vaultPath, id, entry);
   return problem === null ? null : screenText(problem);
 }
 

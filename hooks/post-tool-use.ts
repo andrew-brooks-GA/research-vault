@@ -12,13 +12,14 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { isInside } from '../bin/lib/containment.ts';
 import { fixVault, lintAndReport } from '../bin/lib/lintrules.ts';
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
+import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
-import { gatedFiles, ledgerKey } from '../bin/lib/gate.ts';
-import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../bin/lib/codelinks.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
+import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -40,13 +41,13 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
   const file = resolve(editedPath);
   // ponytail: expands every glob per edit; switch to path.matchesGlob if large repos make this slow.
   const inside = insideFileFilter(repoRoot);
-  const code = codeFiles(cfg, repoRoot).filter(inside);
+  const code = codeFiles(cfg, repoRoot, isFitScratchPath).filter(inside);
   const versionRows = Object.entries(cfg?.code?.versions ?? {}).map(([key, versionSpec]) => ({ key, file: resolve(repoRoot, versionSpec.file) }));
   const versionFiles = versionRows.map((versionRow) => versionRow.file);
-  const references = expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot)).filter(inside);
-  const watched = [...references, ...gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
+  const references = expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot), isFitScratchPath).filter(inside);
+  const watched = [...references, ...teachGate.gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
   if (!watched.includes(file)) return '';
-  const key = ledgerKey(repoRoot, file);
+  const key = teachGate.ledgerKey(repoRoot, file);
   const read = (codePath: string) => extractCodeLinks(readFileSync(codePath, 'utf8'), langFor(extname(codePath), cfg));
   const manifestNow = usageNow instanceof Date && Number.isFinite(usageNow.getTime()) ? usageNow : undefined;
   let lines;
@@ -56,10 +57,10 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
     const versions = readVersions(cfg, repoRoot);
     const keys = versionRows.filter((versionRow) => versionRow.file === file).map((versionRow) => versionRow.key);
     lines = code.flatMap((codePath) => read(codePath).flatMap((codeLink) => {
-      const { key } = codeLink;
-      return key !== null && keys.includes(key) && codeLink.version !== versions[key] ? [{ ...codeLink, key }] : [];
+      const { key, version } = codeLink;
+      return key !== null && keys.includes(key) && pinProblem({ key, version }, versions) !== null ? [{ ...codeLink, key }] : [];
     })
-      .map((staleLink) => `research-vault: STALE ${screenText(staleLink.id)} in ${screenName(ledgerKey(repoRoot, codePath))}:${staleLink.line} ${screenText(staleLink.symbol)}  (${screenText(staleLink.key)} ${screenText(staleLink.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[staleLink.key], OUTPUT_TEXT_MAX)})`));
+      .map((staleLink) => `research-vault: STALE ${screenText(staleLink.id)} in ${screenName(teachGate.ledgerKey(repoRoot, codePath))}:${staleLink.line} ${screenText(staleLink.symbol)}  (${screenText(staleLink.key)} ${screenText(staleLink.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[staleLink.key], OUTPUT_TEXT_MAX)})`));
   } else if (code.includes(file)) {
     // S-11: screen the filename and code-link fields, and the reason, which can include
     // a pin from the code, a version from a version file or a replacement id from a vault entry.

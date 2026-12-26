@@ -6,7 +6,9 @@ import { dirname, join, relative } from 'node:path';
 import { REPO_ROOT, tmpVault, put, testEnv, noNetworkArgs } from './helpers.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkQuotes } from '../bin/lib/quotes.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
+import { captureOperation } from '../bin/lib/capture-operation.ts';
+import { checkQuotes, sourceIdentity } from '../bin/lib/quotes.ts';
 import { buildPacket } from '../bin/lib/packet.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 
@@ -65,6 +67,45 @@ test('gate evidence --packet: refused for rows of another run or none, for a bod
   assert.throws(() => buildPacket(bare, listed, bare.replace(/[^/]+$/, ''), RUN, REPO_ROOT), /is not empty|outside the vault/);
   assert.throws(() => buildPacket(bare, listed, out(), '2026-11-14-apf-k3', REPO_ROOT), /--run <key>/);
   await assert.rejects(checkQuotes(bare, `2026-01-01-${SMALL}`, ['The small page says this whole sentence.'], { ...NOW, runKey: 'nope' }), /--run/);
+});
+
+test('editing only the stored body preserves capture identity and invalidates earlier quote evidence', async t => {
+  const root = tmpVault('rv-changed-body-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'vault');
+  mkdirSync(dir);
+  const quote = line(40);
+  const spec = { type: 'source', title: 'Versioned guide', url: 'https://example.org/guide', subjectName: 'Guide', subjectVersion: '1.0',
+    content: Array.from({ length: 160 }, (_, i) => line(i + 3)).join('\n'), storeBody: true };
+  const options = { ...NOW, ackDataEgress: true };
+  const id = '2026-06-12-versioned-guide';
+  const path = join(dir, 'sources', `${id}.md`);
+  assert.equal(captureEntry(dir, { ...options, ...spec }).id, id);
+  const [checked] = await checkQuotes(dir, id, [quote], { ...NOW, runKey: RUN });
+  assert.equal(checked.rowAdded, true);
+  const original = sourceIdentity(readEntry(path));
+  const recorded = readFileSync(path, 'utf8');
+  writeFileSync(path, recorded.replace(line(41), 'An adjacent sentence was edited.'));
+  const { sourceUrl, subjectVersion, bodySha256 } = sourceIdentity(readEntry(path));
+  assert.deepEqual({ sourceUrl, subjectVersion }, { sourceUrl: spec.url, subjectVersion: '1.0' });
+  assert.notEqual(bodySha256, original.bodySha256);
+
+  const plan = join(root, 'plan.json');
+  writeFileSync(plan, JSON.stringify([spec]));
+  mkdirSync(join(dir, '.capture-operations'));
+  const packet = join(root, 'packet');
+  const before = snapshotTree(root);
+
+  const single = captureEntry(dir, { ...options, ...spec, title: 'Recaptured guide' });
+  assert.deepEqual(single.dedup, { id, kind: 'duplicate', reason: 'existing entry with same url + version' });
+
+  const batch = captureOperation(dir, plan, 'changed-body', { ...options, now: '2026-06-13' });
+  assert.deepEqual(batch.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `unsuitable existing source: ${id}` }]);
+
+  assert.throws(() => buildPacket(dir, [{ id }], packet, RUN, REPO_ROOT), {
+    message: `no packet: ${id} has a quote row for an earlier text of its body`,
+  });
+  assert.deepEqual(snapshotTree(root), before);
 });
 
 test('gate evidence --packet: the command prints the list and the packet line, and prints nothing when the packet is refused', async () => {

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
-import { isFitScratchPath } from './files.ts';
+import { isFitScratchPath } from './fit-store.ts';
 import { HTML_EXT, LESSON_ID_RE, attrOf, lessonIdOf, parseBlocks } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { sha256Hex } from './hash.ts';
