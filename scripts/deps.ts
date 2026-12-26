@@ -1201,6 +1201,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate.ts', 'test/gate.test.mjs', 'the marked-unit refusal code and the message printed by gate record', 'UNIT_NAME_SCREENED'],
   ['bin/commands/gate.ts', 'test/gate.test.mjs', 'the marked-unit refusal line printed by gate record', 'give it a plain name; nothing recorded'],
   ['bin/commands/gate.ts', 'test/gate.test.mjs', 'the bad-verdict test checks the CLI usage line', 'rubric <lesson page>'],
+  ['bin/commands/gate.ts', 'test/gate-command.test.mjs', 'the seam tests pin the parsed request, usage refusal and renderer result shapes', 'subcommand'],
   ['bin/lib/gate.ts', 'bin/lib/codex-review.ts', 'the shared wording for the marked-unit refusal', 'has a changed unit whose name cannot be printed as it is'],
   ['bin/lib/codex-review.ts', 'test/codex-review.test.mjs', 'the exact marked-unit refusal message', 'review draft has a changed unit whose name cannot be printed as it is; give it a plain name'],
   ['bin/lib/gate.ts', 'docs/REFERENCE.md', 'the ledger filename, key spelling, staged binding and verdicts', '.research-vault-ledger.jsonl'],
