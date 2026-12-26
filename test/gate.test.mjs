@@ -527,6 +527,35 @@ test('CLI gate staged lists staged gated files and --check exits 1 until each ha
   assert.equal(gateCli(root, vault, 'staged', '--check').out, 'staged gated files: none\n');
 });
 
+test('gate staged refuses a code binding whose vault resolves outside the repository', { timeout: 60_000 }, (t) => {
+  const { root, outside } = gateBoundary(t);
+  const linkedVault = join(root, 'linked-vault');
+  if (!gateSymlink(t, outside, linkedVault, process.platform === 'win32' ? 'junction' : 'dir')) return;
+  const outsideFile = join(outside, 'draft.md');
+  writeFileSync(outsideFile, '# Outside vault draft\r\n');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'linked-vault', code: { globs: ['*.lua'] },
+  }));
+  const codeFile = 'show.lua';
+  writeFileSync(join(root, codeFile), '-- 2026-01-01-fx-doc\nlocal function show()\n  return 1\nend\n');
+  for (const args of [['init', '-q'], ['add', '--', codeFile]]) {
+    const result = spawnSync('git', args, { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 15_000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const outsideNames = readdirSync(outside);
+  const outsideBytes = readFileSync(outsideFile);
+  const { code, err } = gateCli(root, undefined, 'staged', '--check', '--vault', outside);
+
+  assert.equal(existsSync(join(root, LEDGER_FILENAME)), false, 'no repository ledger was created');
+  assert.equal(existsSync(join(outside, LEDGER_FILENAME)), false, 'no outside ledger was created');
+  assert.deepEqual(readdirSync(outside), outsideNames);
+  assert.deepEqual(readFileSync(outsideFile), outsideBytes);
+  assert.equal(code, 2, err);
+  assert.equal(err, `error: code links need a project-specific vault inside the repo; ${linkedVault} resolves outside ${root}\n`);
+});
+
 test('CLI gate record rejects a bad verdict with exit 2 and no ledger', () => {
   const vault = fixtureVault();
   const root = boundRepo(vault);

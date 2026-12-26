@@ -1333,6 +1333,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/projectconfig.ts', 'test/projectscaffold.test.mjs', 'init --project prints the quoted-glob refusal', 'looks quoted; remove the quotes'],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the versions file path validation message', 'must be relative and contain no .. segment'],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the versions file containment message', 'resolves outside the repository'],
+  ['bin/lib/codelinks.ts', 'test/gate.test.mjs', 'the staged gate diagnostic for a code binding whose vault resolves outside the repository', 'code links need a project-specific vault inside the repo;'],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the diagnostic when the versions file reader throws', 'cannot read '],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the missing-key reason for a pin', ' in code.versions'],
   ['bin/lib/codelinks.ts', 'test/codelinks.test.mjs', 'the version mismatch reason for a pin', ' -> '],

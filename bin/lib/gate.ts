@@ -18,7 +18,7 @@ import type { GitOptions } from './git.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem } from './codelinks.ts';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem, requireContainedCodeVault } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
 import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
@@ -658,9 +658,11 @@ export function createGate(setup: GateSetup) {
       return {
         root, globRoot, config, keys, cache, getVault,
         gates: (file: string, content: () => Buffer) => (rule ??= gateRule(globRoot, getVault(), config))(file, content),
-        codeContext: (file: string): CodeContext | null => !isSkippedDirectory(dirname(file)) && matchesCodePath(globRoot, file, config)
-          ? { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, root, readStagedVersionsFile) }
-          : null,
+        codeContext: (file: string): CodeContext | null => {
+          if (isSkippedDirectory(dirname(file)) || !matchesCodePath(globRoot, file, config)) return null;
+          if (config?.vault !== undefined) requireContainedCodeVault(root, config.vault);
+          return { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, root, readStagedVersionsFile) };
+        },
       };
     };
     const fallback = bind(repoRoot, () => vaultPath, cfg);

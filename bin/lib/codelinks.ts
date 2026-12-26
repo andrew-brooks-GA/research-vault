@@ -99,8 +99,13 @@ export function langFor(ext: string, cfg?: { code?: { languages?: CodeConfig['la
   return lang;
 }
 
-// The files code.globs name, sorted absolute; none without a code block. A relative vault that is a
-// symlink out of the repo passes the parse-time rule, so the bound vault is checked here.
+// A relative vault that is a symlink out of the repo passes the parse-time rule.
+export function requireContainedCodeVault(root: string, boundVault: string): void {
+  const vault = resolve(root, boundVault);
+  if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
+}
+
+// The files code.globs name, sorted absolute; none without a code block.
 export function codeFiles(
   cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined,
   repoRoot: string,
@@ -109,8 +114,7 @@ export function codeFiles(
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
-  const vault = resolve(root, cfg.vault);
-  if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
+  requireContainedCodeVault(root, cfg.vault);
   return expandFiles(cfg.code.globs, root, isSkippedDirectory);
 }
 
