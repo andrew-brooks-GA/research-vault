@@ -31,8 +31,6 @@ import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { excerptPrints } from './excerpt.ts';
 import type { ExcerptPrints } from './excerpt.ts';
 
-export { bodyText, MIN_BODY_CHARS };
-
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.

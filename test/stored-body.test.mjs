@@ -9,10 +9,10 @@ import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { buildExport } from '../bin/lib/exportjsonl.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { bodyText, evidenceFor } from '../bin/lib/gate.ts';
+import { evidenceFor } from '../bin/lib/gate.ts';
 import { buildPacket } from '../bin/lib/packet.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
-import { fencedBlock } from '../bin/lib/stored-body.ts';
+import { bodyText, fencedBlock } from '../bin/lib/stored-body.ts';
 import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const URL = 'https://example.org/page.txt';

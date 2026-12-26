@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CI on the Node floor (`scripts/smoke-packed.mjs`):** a new CI job, `floor-smoke`, on Linux with Node 24.12.0 runs the new script, which packs the package with `npm pack` and starts the unpacked CLI, each hook and the MCP server, each child with a time limit. The full suite stays on Node 26.
 - **Stored subject versions (`bin/lib/ids.ts`):** capture, quote checks, research steps and advice share one helper for reading a stored subject's version key.
 - **Teaching mission lists (`bin/lib/teach.ts`):** one list reader, `readMissionList`, now reads the `MISSION.md` sections Known terms and New to me (in its whole-term mode) and Known tools (in its first-word mode), in place of two separate loops.
+- **Stored body imports (`bin/lib/stored-body.ts`):** `research-step.ts`, `research-evidence.ts` and `research-verdict.ts` import `bodyText` and `MIN_BODY_CHARS` directly, and `gate.ts` no longer re-exports them.
 
 ## [0.22.1] - 2026-12-25
 

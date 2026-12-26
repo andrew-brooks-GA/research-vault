@@ -5,7 +5,6 @@ import { checkFetchPolicy } from './fetch-policy.ts';
 import { fetchSource } from './fetchsource.ts';
 import { fillSource, prepareFillText } from './fill.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
-import { bodyText, MIN_BODY_CHARS } from './gate.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
@@ -25,6 +24,7 @@ import { checkRunTicket, createRunFile, isReviewFirst, readRun, readRunJson, rea
 import type { RunJsonReader, TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
+import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
