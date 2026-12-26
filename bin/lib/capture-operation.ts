@@ -295,164 +295,295 @@ function planItem<Item>(items: readonly Item[], index: number): Item {
   return item;
 }
 
+type CaptureState = {
+  vault: string;
+  receipt: Receipt | undefined;
+  errors: Fault[];
+  recoveryStateCreated: boolean;
+};
+
+type CaptureInputs = {
+  vault: string;
+  key: string;
+  inputs: PlanInput[];
+  inputDigest: string;
+  schemaDigest: string;
+  receiptPath: string;
+  options: OperationOptions;
+  clock: Date;
+  event: NonNullable<OperationOptions['event']>;
+};
+
+function operationOutput(state: CaptureState, extra: OutputExtra = {}): OperationOutput {
+  const { vault, receipt, errors, recoveryStateCreated } = state;
+  const rows = receipt?.results || [];
+  return {
+    created: rows.filter(row => row.state === 'created').map(row => ({ index: row.index, id: row.id, path: join(vault, row.path) })),
+    skipped: rows.filter(row => row.state === 'reused').map(row => ({ index: row.index, id: row.id, reason: row.reason })),
+    errors, recoveryStateCreated, ...(receipt ? { operation: receipt } : {}), ...extra,
+  };
+}
+
+function loadOperationInputs(vaultPath: VaultRoot, planPath: string, key: unknown, options: OperationOptions,
+  clock: Date, event: CaptureInputs['event']): CaptureInputs {
+  if (!operationKey(key)) throw new Error('invalid operation key');
+  const vault = fs.realpathSync(vaultPath);
+  const loaded = loadPlan(resolve(planPath), options);
+  const schemaDigest = digest(loadSchema(options.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
+  const receiptPath = join(captureOperationsFolder(vault), `${key}.json`);
+  return { vault, key, ...loaded, schemaDigest, receiptPath, options, clock, event };
+}
+
+function readOperationReceipt(capture: CaptureInputs, state: CaptureState, changedMessage: string): 'failed' | 'continue' | 'historical' {
+  const { vault, key, receiptPath, inputs, inputDigest, schemaDigest } = capture;
+  try { assertInsideVault(vault, receiptPath); }
+  catch (receiptPathError) { state.errors.push(fault('RECEIPT_IO', 'receipt', receiptPathError)); return 'failed'; }
+  if (!fs.existsSync(receiptPath)) return 'continue';
+  try {
+    state.receipt = loadReceipt(receiptPath, key, vault, inputs.length);
+    state.recoveryStateCreated = true;
+  } catch (receiptReadError) {
+    state.receipt = undefined;
+    state.errors.push(fault('RECEIPT_IO', 'receipt', receiptReadError));
+    return 'failed';
+  }
+  if (state.receipt.inputDigest !== inputDigest || state.receipt.schemaDigest !== schemaDigest) {
+    state.errors.push(fault('INPUT_CHANGED', -1, new Error(changedMessage)));
+    return 'failed';
+  }
+  // Historical success checks operation identity, never current artifact bytes.
+  return state.receipt.phase === 'complete' ? 'historical' : 'continue';
+}
+
+function acquireOperationLock(capture: CaptureInputs, errors: Fault[]): { lock: string; release: () => void } | undefined {
+  const { vault, key, clock, event } = capture;
+  event('before-lock', { key });
+  const acquired = takeWriterLock(vault, key, clock);
+  if (acquired.stage === 'mkdir') {
+    errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: writerLockRefusal(vault, acquired) });
+    return undefined;
+  }
+  if (acquired.stage !== undefined) {
+    errors.push(fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error));
+    return undefined;
+  }
+  return acquired;
+}
+
+function unlinkAbandonedEntryTemps(vault: string): void {
+  // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
+  // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
+  for (const entryFolder of ENTRY_FOLDERS) {
+    const folder = join(vault, entryFolder);
+    if (!isInside(vault, folder)) continue;
+    let names: string[] = [];
+    try { names = fs.readdirSync(folder); } catch {}
+    for (const fileName of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(fileName)) { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
+  }
+}
+
+function writeOperationReceipt(capture: CaptureInputs, state: CaptureState, receipt: Receipt): void {
+  const { vault, receiptPath, event } = capture;
+  event('receipt', receipt);
+  atomicJson(vault, receiptPath, receipt);
+  state.recoveryStateCreated = true;
+}
+
+function tryWriteOperationReceipt(capture: CaptureInputs, state: CaptureState, receipt: Receipt,
+  location: 'prepared' | 'writing' | number): boolean {
+  try { writeOperationReceipt(capture, state, receipt); }
+  catch (receiptWriteError) {
+    state.errors.push(fault('RECEIPT_IO', location, receiptWriteError));
+    return false;
+  }
+  return true;
+}
+
+function validateReviewedRows(rows: readonly ReceiptRow[], frozen: OperationOptions['frozen'], errors: Fault[]): boolean {
+  const changed = frozen !== undefined && (rows.length !== frozen.length || rows.some((row, index) => {
+    const reviewed = frozen[index];
+    return reviewed === undefined || row.id !== reviewed.id || row.path !== reviewed.path || row.fingerprint !== reviewed.fingerprint;
+  }));
+  if (changed) errors.push(fault('INPUT_CHANGED', -1, new Error('the entries as rendered now are not the entries that were reviewed')));
+  return !changed;
+}
+
+type PublicationPreparation = { receipt: Receipt; rendered: RenderedEntry[] } | { extra: OutputExtra };
+
+function prepareEntriesAndWriteInitialReceipt(capture: CaptureInputs, state: CaptureState): PublicationPreparation {
+  const { vault, key, inputs, inputDigest, schemaDigest, options, clock } = capture;
+  const { errors } = state;
+  const frozen = options.frozen;
+  const date = options.now || isoDay(clock);
+  let prepared: ReturnType<typeof prepare>;
+  try { prepared = prepare(vault, inputs, date, options, clock); }
+  catch (preparationError) {
+    for (const failure of failuresOf(preparationError)) {
+      errors.push(fault(errorCode(failure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', errorIndex(failure), failure));
+    }
+    return { extra: { results: (isRecord(preparationError) && preparationError.results) || [] } };
+  }
+  const { rendered, results } = prepared;
+  if (!validateReviewedRows(results, frozen, errors)) return { extra: {} };
+
+  const receipt: Receipt = { schemaVersion: 1, operationId: key, vault, inputDigest, schemaDigest, created: date,
+    phase: 'prepared', manifest: 'pending', results, errors: [] };
+  state.receipt = receipt;
+  if (!tryWriteOperationReceipt(capture, state, receipt, 'prepared')) return { extra: {} };
+  return { receipt, rendered };
+}
+
+function renderPreparedEntries(capture: CaptureInputs, receipt: Receipt, errors: Fault[]): PublicationPreparation {
+  const { vault, inputs, options, clock } = capture;
+  const frozen = options.frozen;
+  const date = receipt.created;
+  const rendered = inputs.map(item => render(vault, item, date, options, clock));
+  // Frozen defaults/renderer must also produce the prepared bytes.
+  for (const row of receipt.results) if (row.state !== 'reused' && sha256Tagged(planItem(rendered, row.index).text) !== row.fingerprint) {
+    errors.push(fault('INPUT_CHANGED', row.index, new Error('prepared content changed; implementation/defaults are incompatible')));
+    return { extra: {} };
+  }
+  if (!validateReviewedRows(receipt.results, frozen, errors)) return { extra: {} };
+  return { receipt, rendered };
+}
+
+function revalidateOperationReferences(vault: string, receipt: Receipt, rendered: RenderedEntry[], errors: Fault[]): boolean {
+  // Revalidate ordered references against today's disk before any resumed publication.
+  let availableIds;
+  try { availableIds = readAllEntries(vault).map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id); }
+  catch (entriesReadError) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', entriesReadError)); receipt.phase = 'needs-repair'; return false; }
+  for (const row of receipt.results) {
+    const planned = planItem(rendered, row.index);
+    for (const ref of entryReferences(planned.data)) {
+      if (availableIds.filter((id: string) => id === ref).length !== 1) {
+        errors.push(fault('DESTINATION_CONFLICT', row.index, new Error(`reference disappeared or became ambiguous: ${ref}`)));
+        return false;
+      }
+    }
+    if (!availableIds.includes(row.id)) availableIds.push(row.id);
+  }
+  return true;
+}
+
+function writePublicationStart(capture: CaptureInputs, state: CaptureState, receipt: Receipt): boolean {
+  receipt.errors = [];
+  receipt.phase = 'writing';
+  return tryWriteOperationReceipt(capture, state, receipt, 'writing');
+}
+
+function reconcileOperationEntries(capture: CaptureInputs, receipt: Receipt, rendered: RenderedEntry[], errors: Fault[]): void {
+  const { vault, inputs } = capture;
+  // Reconcile the whole incomplete operation before publishing anything else.
+  for (const row of receipt.results) {
+    try {
+      if (row.reuseOf !== undefined && receipt.results[row.reuseOf]?.state === 'pending') continue;
+      const path = join(vault, row.path);
+      let found = false;
+      try {
+        assertInsideVault(vault, path);
+        const stat = fs.lstatSync(path);
+        if (!stat.isFile()) throw new Error('destination is not a regular file');
+        const text = fs.readFileSync(path, 'utf8'), entry = readEntry(path), planned = planItem(rendered, row.index);
+        // Issue 72 item 5: this operation did not write a reused source, so it is checked again by the rules prepare()
+        // reused it by, and an edit that keeps it suitable, such as a verification, is no conflict. Any other row,
+        // a question reused because its bytes were the same among them, keeps its bytes.
+        if (row.state === 'reused' && planned.data.type === 'source') { if (!sameSource(entry, planned) || !suitable(entry, planned, planItem(inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
+        else if (sha256Tagged(text) !== row.fingerprint) throw new Error('destination fingerprint changed');
+        found = true;
+      } catch (destinationReadError) { if (errorCode(destinationReadError) !== 'ENOENT' || row.state !== 'pending') throw destinationReadError; }
+      if (found && row.state === 'pending') row.state = 'created';
+      if (row.state === 'conflict' || row.state === 'failed') throw new Error('repair the original conflict before replay');
+    } catch (reconciliationError) { errors.push(fault('DESTINATION_CONFLICT', row.index, reconciliationError)); }
+  }
+}
+
+function writePendingEntriesAndReceipts(capture: CaptureInputs, state: CaptureState, receipt: Receipt, rendered: RenderedEntry[]): boolean {
+  const { vault, event } = capture;
+  const { errors } = state;
+  for (const row of receipt.results) {
+    if (row.state !== 'pending') continue;
+    const path = join(vault, row.path), temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      event('artifact', row);
+      const folder = dirname(path);
+      assertInsideVault(vault, folder);
+      fs.mkdirSync(folder, { recursive: true });
+      // Issue 72 item 2: the default mode, as capture without --operation-id writes an entry.
+      assertInsideVault(vault, temporary);
+      fs.writeFileSync(temporary, planItem(rendered, row.index).text, { flag: 'wx' });
+      // link is exclusive: EEXIST never replaces another writer's destination.
+      assertInsideVault(vault, temporary);
+      assertInsideVault(vault, path);
+      fs.linkSync(temporary, path);
+      row.state = 'created';
+      event('published', row);
+    } catch (publicationError) { errors.push(fault(errorCode(publicationError) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, publicationError)); break; }
+    finally { try { unlinkInside(vault, temporary); } catch {} }
+    if (!tryWriteOperationReceipt(capture, state, receipt, row.index)) return false;
+  }
+  return true;
+}
+
+function writeOperationManifest(vaultPath: VaultRoot, capture: CaptureInputs, receipt: Receipt, errors: Fault[]): void {
+  const { vault, clock, event } = capture;
+  try {
+    event('manifest', receipt);
+    const manifest = buildManifest(vault, clock);
+    if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
+    writeManifest(vaultPath, manifest);
+    receipt.manifest = 'complete';
+  } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
+}
+
+function writeFinalReceipt(capture: CaptureInputs, state: CaptureState, receipt: Receipt): void {
+  const { errors } = state;
+  receipt.phase = errors.length ? 'needs-repair' : 'complete';
+  receipt.errors = [...errors];
+  try { writeOperationReceipt(capture, state, receipt); }
+  catch (receiptWriteError) {
+    receipt.phase = 'needs-repair';
+    errors.push(fault('RECEIPT_IO', 'finalization', receiptWriteError));
+  }
+}
+
 export function captureOperation(vaultPath: VaultRoot, planPath: string, key: unknown, opts: OperationOptions = {}): OperationOutput {
   const clock = new Date();
-  let vault: string = '', receipt: Receipt | undefined, release: (() => void) | undefined, recoveryStateCreated = false;
-  const errors: Fault[] = [], event = opts.event || (() => {});
-  const output = (extra: OutputExtra = {}): OperationOutput => ({ created: (receipt?.results || []).filter((createdCandidate: ReceiptRow) => createdCandidate.state === 'created').map((createdRow: ReceiptRow) => ({ index: createdRow.index, id: createdRow.id, path: join(vault, createdRow.path) })), skipped: (receipt?.results || []).filter((reuseCandidate: ReceiptRow) => reuseCandidate.state === 'reused').map((reusedRow: ReceiptRow) => ({ index: reusedRow.index, id: reusedRow.id, reason: reusedRow.reason })), errors, recoveryStateCreated, ...(receipt ? { operation: receipt } : {}), ...extra });
+  const state: CaptureState = { vault: '', receipt: undefined, errors: [], recoveryStateCreated: false };
+  const event = opts.event || (() => {});
+  let release: (() => void) | undefined;
   try {
-    if (!operationKey(key)) throw new Error('invalid operation key');
-    vault = fs.realpathSync(vaultPath);
-    planPath = resolve(planPath);
-    const loaded = loadPlan(planPath, opts);
-    const schemaDigest = digest(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
-    const dir = captureOperationsFolder(vault);
-    const receiptPath = join(dir, `${key}.json`);
-    const save = (receipt: Receipt): void => { event('receipt', receipt); atomicJson(vault, receiptPath, receipt); recoveryStateCreated = true; };
-    try { assertInsideVault(vault, receiptPath); }
-    catch (receiptPathError) { errors.push(fault('RECEIPT_IO', 'receipt', receiptPathError)); return output(); }
-    if (fs.existsSync(receiptPath)) {
-      try { receipt = loadReceipt(receiptPath, key, vault, loaded.inputs.length); recoveryStateCreated = true; }
-      catch (receiptReadError) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', receiptReadError)); return output(); }
-      if (receipt.inputDigest !== loaded.inputDigest || receipt.schemaDigest !== schemaDigest) {
-        errors.push(fault('INPUT_CHANGED', -1, new Error('operation inputs or schema changed; retain original inputs or use a new key for a revised plan'))); return output();
-      }
-      // Historical success checks operation identity, never current artifact bytes.
-      if (receipt.phase === 'complete') return output({ replay: true, historical: true });
-    }
-    event('before-lock', { key });
-    const acquired = takeWriterLock(vault, key, clock);
-    const { lock } = acquired;
-    if (acquired.stage === 'mkdir') {
-      errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: writerLockRefusal(vault, acquired) });
-      return output();
-    }
-    if (acquired.stage !== undefined) {
-      errors.push(fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error)); return output();
-    }
+    const capture = loadOperationInputs(vaultPath, planPath, key, opts, clock, event);
+    state.vault = capture.vault;
+    const initialRead = readOperationReceipt(capture, state, 'operation inputs or schema changed; retain original inputs or use a new key for a revised plan');
+    if (initialRead === 'failed') return operationOutput(state);
+    if (initialRead === 'historical') return operationOutput(state, { replay: true, historical: true });
+
+    const acquired = acquireOperationLock(capture, state.errors);
+    if (!acquired) return operationOutput(state);
     release = acquired.release;
-    // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
-    // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
-    for (const entryFolder of ENTRY_FOLDERS) {
-      const folder = join(vault, entryFolder);
-      if (!isInside(vault, folder)) continue;
-      let names: string[] = [];
-      try { names = fs.readdirSync(folder); } catch {}
-      for (const fileName of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(fileName)) { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
-    }
+    unlinkAbandonedEntryTemps(capture.vault);
     // Another writer may have finished between our initial read and lock acquisition.
-    // Never prepare from that stale observation or replace its receipt.
-    try { assertInsideVault(vault, receiptPath); }
-    catch (receiptPathError) { errors.push(fault('RECEIPT_IO', 'receipt', receiptPathError)); return output(); }
-    if (fs.existsSync(receiptPath)) {
-      try { receipt = loadReceipt(receiptPath, key, vault, loaded.inputs.length); recoveryStateCreated = true; }
-      catch (receiptReadError) { receipt = undefined; errors.push(fault('RECEIPT_IO', 'receipt', receiptReadError)); return output(); }
-      if (receipt.inputDigest !== loaded.inputDigest || receipt.schemaDigest !== schemaDigest) {
-        errors.push(fault('INPUT_CHANGED', -1, new Error('operation inputs or schema changed'))); return output();
-      }
-      if (receipt.phase === 'complete') return output({ replay: true, historical: true });
+    const lockedRead = readOperationReceipt(capture, state, 'operation inputs or schema changed');
+    if (lockedRead === 'failed') return operationOutput(state);
+    if (lockedRead === 'historical') return operationOutput(state, { replay: true, historical: true });
+    event('locked', { lock: acquired.lock, key: capture.key });
+
+    const prepared = state.receipt
+      ? renderPreparedEntries(capture, state.receipt, state.errors)
+      : prepareEntriesAndWriteInitialReceipt(capture, state);
+    if ('extra' in prepared) return operationOutput(state, prepared.extra);
+    const { receipt, rendered } = prepared;
+    if (!revalidateOperationReferences(capture.vault, receipt, rendered, state.errors)) return operationOutput(state);
+    if (!writePublicationStart(capture, state, receipt)) return operationOutput(state);
+    reconcileOperationEntries(capture, receipt, rendered, state.errors);
+    if (!state.errors.length && !writePendingEntriesAndReceipts(capture, state, receipt, rendered)) return operationOutput(state);
+    if (!state.errors.length) writeOperationManifest(vaultPath, capture, receipt, state.errors);
+    writeFinalReceipt(capture, state, receipt);
+    return operationOutput(state);
+  } catch (operationError) {
+    for (const failure of failuresOf(operationError)) {
+      state.errors.push(fault(state.receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(failure), failure));
     }
-    event('locked', { lock, key });
-    const frozen = opts.frozen;
-    const thawed = (rows: readonly ReceiptRow[]): boolean => frozen !== undefined && (rows.length !== frozen.length || rows.some((row: ReceiptRow, at: number) => {
-      const reviewed = frozen[at];
-      return reviewed === undefined || row.id !== reviewed.id || row.path !== reviewed.path || row.fingerprint !== reviewed.fingerprint;
-    }));
-    const notReviewed = (): OperationOutput => { errors.push(fault('INPUT_CHANGED', -1, new Error('the entries as rendered now are not the entries that were reviewed'))); return output(); };
-    let rendered;
-    if (!receipt) {
-      const date = opts.now || isoDay(clock);
-      let prepared;
-      try { prepared = prepare(vault, loaded.inputs, date, opts, clock); }
-      catch (preparationError) {
-        for (const preparationFailure of failuresOf(preparationError)) errors.push(fault(errorCode(preparationFailure) === 'DESTINATION_CONFLICT' ? 'DESTINATION_CONFLICT' : 'INPUT_INVALID', errorIndex(preparationFailure), preparationFailure));
-        return output({ results: (isRecord(preparationError) && preparationError.results) || [] });
-      }
-      rendered = prepared.rendered;
-      if (thawed(prepared.results)) return notReviewed();
-      receipt = { schemaVersion: 1, operationId: key, vault, inputDigest: loaded.inputDigest, schemaDigest, created: date, phase: 'prepared', manifest: 'pending', results: prepared.results, errors: [] };
-      try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', 'prepared', receiptWriteError)); return output(); }
-    } else {
-      const date = receipt.created;
-      rendered = loaded.inputs.map((item: PlanInput) => render(vault, item, date, opts, clock));
-      // Frozen defaults/renderer must also produce the prepared bytes.
-      for (const row of receipt.results) if (row.state !== 'reused' && sha256Tagged(planItem(rendered, row.index).text) !== row.fingerprint) {
-        errors.push(fault('INPUT_CHANGED', row.index, new Error('prepared content changed; implementation/defaults are incompatible'))); return output();
-      }
-      if (thawed(receipt.results)) return notReviewed();
-    }
-    // Revalidate ordered references against today's disk before any resumed publication.
-    let availableIds;
-    try { availableIds = readAllEntries(vault).map((entry: ReturnType<typeof readAllEntries>[number]) => entry.id); }
-    catch (entriesReadError) { errors.push(fault('DESTINATION_CONFLICT', 'reconciliation', entriesReadError)); receipt.phase = 'needs-repair'; return output(); }
-    for (const row of receipt.results) {
-      const planned = planItem(rendered, row.index);
-      for (const ref of entryReferences(planned.data)) {
-        if (availableIds.filter((id: string) => id === ref).length !== 1) {
-          errors.push(fault('DESTINATION_CONFLICT', row.index, new Error(`reference disappeared or became ambiguous: ${ref}`)));
-          return output();
-        }
-      }
-      if (!availableIds.includes(row.id)) availableIds.push(row.id);
-    }
-    receipt.errors = [];
-    receipt.phase = 'writing';
-    try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', 'writing', receiptWriteError)); return output(); }
-    // Reconcile the whole incomplete operation before publishing anything else.
-    for (const row of receipt.results) {
-      try {
-        if (row.reuseOf !== undefined && receipt.results[row.reuseOf]?.state === 'pending') continue;
-        const path = join(vault, row.path);
-        let found = false;
-        try {
-          assertInsideVault(vault, path);
-          const stat = fs.lstatSync(path);
-          if (!stat.isFile()) throw new Error('destination is not a regular file');
-          const text = fs.readFileSync(path, 'utf8'), entry = readEntry(path), planned = planItem(rendered, row.index);
-          // Issue 72 item 5: this operation did not write a reused source, so it is checked again by the rules prepare()
-          // reused it by, and an edit that keeps it suitable, such as a verification, is no conflict. Any other row,
-          // a question reused because its bytes were the same among them, keeps its bytes.
-          if (row.state === 'reused' && planned.data.type === 'source') { if (!sameSource(entry, planned) || !suitable(entry, planned, planItem(loaded.inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
-          else if (sha256Tagged(text) !== row.fingerprint) throw new Error('destination fingerprint changed');
-          found = true;
-        } catch (destinationReadError) { if (errorCode(destinationReadError) !== 'ENOENT' || row.state !== 'pending') throw destinationReadError; }
-        if (found && row.state === 'pending') row.state = 'created';
-        if (row.state === 'conflict' || row.state === 'failed') throw new Error('repair the original conflict before replay');
-      } catch (reconciliationError) { errors.push(fault('DESTINATION_CONFLICT', row.index, reconciliationError)); }
-    }
-    if (!errors.length) for (const row of receipt.results) {
-      if (row.state !== 'pending') continue;
-      const path = join(vault, row.path), tmp = `${path}.${randomUUID()}.tmp`;
-      try {
-        event('artifact', row);
-        const folder = dirname(path);
-        assertInsideVault(vault, folder);
-        fs.mkdirSync(folder, { recursive: true });
-        // Issue 72 item 2: the default mode, as capture without --operation-id writes an entry.
-        assertInsideVault(vault, tmp);
-        fs.writeFileSync(tmp, planItem(rendered, row.index).text, { flag: 'wx' });
-        // link is exclusive: EEXIST never replaces another writer's destination.
-        assertInsideVault(vault, tmp);
-        assertInsideVault(vault, path);
-        fs.linkSync(tmp, path);
-        row.state = 'created';
-        event('published', row);
-      } catch (publicationError) { errors.push(fault(errorCode(publicationError) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, publicationError)); break; }
-      finally { try { unlinkInside(vault, tmp); } catch {} }
-      try { save(receipt); } catch (receiptWriteError) { errors.push(fault('RECEIPT_IO', row.index, receiptWriteError)); return output(); }
-    }
-    if (!errors.length) {
-      try {
-        event('manifest', receipt);
-        const manifest = buildManifest(vault, clock);
-        if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
-        writeManifest(vaultPath, manifest);
-        receipt.manifest = 'complete';
-      } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
-    }
-    receipt.phase = errors.length ? 'needs-repair' : 'complete'; receipt.errors = [...errors];
-    try { save(receipt); } catch (receiptWriteError) { receipt.phase = 'needs-repair'; errors.push(fault('RECEIPT_IO', 'finalization', receiptWriteError)); }
-    return output();
-  } catch (operationError) { for (const operationFailure of failuresOf(operationError)) errors.push(fault(receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(operationFailure), operationFailure)); return output(); }
-  finally { release?.(); }
+    return operationOutput(state);
+  } finally { release?.(); }
 }
