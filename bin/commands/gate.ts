@@ -7,15 +7,14 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { VERDICTS, renderEvidence, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
+import { VERDICTS, renderEvidence, renderVerification, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
 import { passing } from '../lib/gate-decision.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import type { RoundFields } from '../lib/gate.ts';
-import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, verdictPins, worklist } from '../lib/gate-kept.ts';
+import { PACKET_EVENT, dispatchHash, prepareRound, roundFields, roundHash, verdictExcerpts, verdictPins, worklist } from '../lib/gate-kept.ts';
 import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
-import { readVersions } from '../lib/codelinks.ts';
 import { buildPacket } from '../lib/packet.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
@@ -175,15 +174,14 @@ function evidencePolicy(
   { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
 ): GateResult {
   // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
-  const { reviewHash, sha256 } = teachGate.draftState(repoRoot, absoluteFile);
-  const language = teachGate.codeLang(repoRoot, absoluteFile);
+  const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
+  const { reviewHash, sha256 } = prepared.state;
   // With --changed, the list of a Markdown draft or a short page holds only the citations in the changed units
   // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-kept.ts).
-  const round = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, changedOnly);
+  const { round, evidence } = prepared.read(changedOnly, extra);
   const changed = changedOnly ? round.asked : null;
   const kept = Object.keys(round.kept);
   const roundReviewHash = roundHash(reviewHash, round);
-  const evidence = teachGate.evidenceFor(absoluteFile, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
   // An evidence packet for a run's own synthesis (spec 54 item 5): built before anything is printed, or not at all.
   let packet = null;
   if (packetRequest) {
@@ -194,12 +192,12 @@ function evidencePolicy(
       return refusal(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}`);
     }
   }
-  const dispatch = changed?.length && !packet && !language ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
+  const dispatch = changed?.length && !packet && !prepared.code ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
   if (json) {
     return result(EXIT_OK, { stream: 'json', value: { ...evidence, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
   }
   let text = renderEvidence(evidence);
-  if (changed) text += teachGate.renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units);
+  text += changed ? teachGate.renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units) : renderVerification(evidence.units);
   if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
   if (dispatch) text += `dispatch hash: ${dispatch}\n`;
   text += `review hash: ${roundReviewHash}\n`;
@@ -238,13 +236,14 @@ function recordPolicy(
   // The hash `gate evidence` printed is that of a round with --changed, or else on the whole draft. It is not the review
   // hash itself when a round carries kept support, excerpts or pinned evidence (roundHash).
   const printPin = pinEvidencePrints(vaultPath);
-  let reviewed = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, true, printPin);
+  const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now, printPin);
+  let reviewed = prepared.read(true).round;
   let present = roundHash(reviewHash, reviewed);
   let matches = expect === undefined || present === expect.toLowerCase();
   let hasPins = reviewed.pins.length > 0;
   let selects = hasPins || Object.keys(reviewed.excerpts).length > 0;
   if (!matches) {
-    const whole = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, false, printPin);
+    const whole = prepared.read(false).round;
     const wholeHash = roundHash(reviewHash, whole);
     matches = wholeHash === expect?.toLowerCase();
     if (matches) reviewed = whole;

@@ -289,8 +289,8 @@ test('code evidence lists the linked declaration ranges and statuses in source o
     ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true }]],
     ['uncovered', [{ type: 'id', value: UNCOVERED_ID }]],
     ['units', [
-      { unit: 'sym:show', start: 1, end: 4, status: 'ok' },
-      { unit: 'sym:hide', start: 6, end: 9, status: 'uncovered' },
+      { unit: 'sym:show', start: 1, end: 4, status: 'ok', approval: 'pending' },
+      { unit: 'sym:hide', start: 6, end: 9, status: 'uncovered', approval: 'pending' },
     ]],
   ]);
 });

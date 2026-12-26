@@ -90,19 +90,21 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
     const root = ledgerRoot(file, vaultPath);
     if (!root) throw new Error('review draft must be in a bound project or vault');
     const language = gate.codeLang(root, file);
+    const code = language && { lang: language.lang, versions: readVersions(language.cfg, root) };
     const day = isoDay(now);
-    if (language) {
-      const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), language.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), readVersions(language.cfg, root), day);
+    if (code) {
+      const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), code.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), code.versions, day);
       if (rows.some((codeRow: { status: string }) => codeRow.status !== 'ok')) throw new Error('code evidence is not clean; run check --check');
     } else {
       const rows = checkCitations(extractCitations(bytes.toString()), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), day);
       if (rows.some((citationRow: { status: string }) => citationRow.status !== 'ok')) throw new Error('citations are not clean; run check --check on the draft');
     }
-    const changed = gate.changedUnits(root, file, { vaultPath });
+    const { decision } = gate.draftDecision(root, file, { vaultPath, content: bytes, code });
+    const changed = decision.units;
     if (!changed.length) throw new Error('no changed units; check the existing gate status instead');
     if (changed.some((unit: string) => !isPlainName(unit))) throw new Error('review draft has a changed unit whose name cannot be printed as it is; give it a plain name');
     units = changed;
-    const data = gate.evidenceFor(file, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, root) }, now });
+    const data = gate.evidenceFor(file, vaultPath, { extra, changed, code, content: bytes, decision, now });
     if (data.uncovered?.length) throw new Error('review evidence is uncovered');
     if (data.entries.some((entry: { stale: boolean; status: unknown }) => entry.stale || entry.status === 'superseded')) throw new Error('review evidence is stale or superseded; verify it first');
     if (data.units?.some((unit: { status: string }) => !['ok', 'prose'].includes(unit.status))) throw new Error('code evidence is not clean; run check --check');

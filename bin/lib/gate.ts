@@ -22,7 +22,7 @@ import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCod
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
 import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
-import type { CodeLanguage, GateCut, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GatePin, GateRange, GateUnit } from './gate-format.ts';
 import { markdownProvider } from './gate-markdown.ts';
 import type { MarkdownUnit } from './gate-markdown.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
@@ -33,6 +33,7 @@ import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { excerptPrints } from './excerpt.ts';
 import type { ExcerptPrints } from './excerpt.ts';
 import { pinEvidencePrints } from './pin-evidence.ts';
+import type { PinEvidencePrints } from './pin-evidence.ts';
 
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
@@ -96,16 +97,19 @@ type ManifestCache = { manifest?: Manifest | null | undefined };
 type Citation = ReturnType<typeof extractCitations>[number];
 type EvidenceOptions = {
   extra?: readonly string[] | undefined;
-  code?: { lang: CodeLanguage; versions: Parameters<typeof checkCodeLinks>[3] } | null | undefined;
+  code?: CodeContext | null | undefined;
+  content?: Buffer | undefined;
+  decision?: GateDecision | undefined;
   changed?: readonly string[] | null | undefined;
   now?: Date | undefined;
 };
 type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; excerptOf?: string };
 type EvidenceImage = { path: string; sha256: string };
+type EvidenceUnit = MarkdownUnit & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
 type Evidence = {
   entries: EvidenceEntry[];
   uncovered: Citation[];
-  units?: (MarkdownUnit & { status: string })[];
+  units?: EvidenceUnit[];
   images?: EvidenceImage[];
 };
 type RenderEvidenceInput = {
@@ -193,9 +197,12 @@ export function appendLedgerRow(repoRoot: string, row: LedgerRow): void {
   readLedger(repoRoot, JSON.stringify(row) + '\n');
 }
 
-function draftStateFor(content: Buffer, cut: GateCut): DraftState {
-  const state = { sha256: contentHash(content), units: hashUnits(cut.units) };
+function withReviewHash(state: Omit<DraftState, 'reviewHash'>): DraftState {
   return { ...state, reviewHash: contentHash(JSON.stringify(state)) };
+}
+
+function draftStateFor(content: Buffer, cut: GateCut): DraftState {
+  return withReviewHash({ sha256: contentHash(content), units: hashUnits(cut.units) });
 }
 
 const BODY_TYPES = new Set<unknown>(['source', 'note']);
@@ -276,6 +283,11 @@ export function renderEvidence({ entries, uncovered, images = [] }: RenderEviden
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 
+export function renderVerification(units: readonly EvidenceUnit[] = []): string {
+  return units.flatMap(({ unit, verify }) => (verify ?? []).map(({ id, key, version }) =>
+    `verify ${screenName(unit)} ${screenName(id)}@${screenName(key)}=${screenText(version, DISPLAY_MAX)}\n`)).join('');
+}
+
 // A path matches as expandFiles finds it on disk: relative to the root
 // it is expanded at (a pattern's leading ./ dropped, an absolute pattern against the absolute path), with no folder
 // above it in SKIP_DIRS (expandFiles prunes those folders; a file of such a name it prunes for some patterns only, and
@@ -325,9 +337,9 @@ export function createGate(setup: GateSetup) {
       isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
   }
 
-  function buildSnapshot(repoRoot: string, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string): GateSnapshot {
-    const file = ledgerKey(repoRoot, page);
-    const rows = ledgerRows(repoRoot);
+  function buildSnapshot(repoRoot: string | null, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string, printPin: PinEvidencePrints = vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath)): GateSnapshot {
+    const file = repoRoot === null ? page : ledgerKey(repoRoot, page);
+    const rows = repoRoot === null ? [] : ledgerRows(repoRoot);
     const reviewerHashes = installedReviewerHashes();
     const excerptIds = new Set<string>();
     for (const row of rows) {
@@ -342,20 +354,25 @@ export function createGate(setup: GateSetup) {
       id, hash: contentHash(hashInput), invalidatesExactPass, shipped: Boolean(shipped), ...(pins && { pins }),
     }));
     const pinIds = new Set(units.flatMap(unit => (unit.pins ?? []).map(pin => pin.id)));
-    const printPin = vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath);
     const pinEvidence = new Map([...pinIds].map(id => [id, printPin(id)]));
     return { file, sha256: contentHash(content), units, rows, reviewerHashes, excerptPrints: prints,
       acceptsLegacyWholePass: acceptsLegacyWholePass(page), versions, pinEvidence };
   }
 
-  function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null) {
+  function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null, printPin?: PinEvidencePrints) {
     const page = resolve(repoRoot, filePath);
     const content = opts?.content ?? readFileSync(page);
     const language = opts?.code === undefined ? codeLang(repoRoot, filePath, opts) : opts.code;
     const versions = language === null ? null : 'versions' in language ? language.versions : readVersions(language.cfg, repoRoot);
     const cut = draftCut(content, page, language?.lang);
-    const snapshot = buildSnapshot(repoRoot, page, content, cut, versions, opts?.vaultPath);
-    return { file: snapshot.file, sha256: snapshot.sha256, decision: gateDecision(snapshot, pinProblem) };
+    const snapshot = buildSnapshot(repoRoot, page, content, cut, versions, opts?.vaultPath, printPin);
+    return { content, cut, snapshot, decision: gateDecision(snapshot, pinProblem) };
+  }
+
+  function draftReview(repoRoot: string, filePath: string, opts: GateOptions, printPin?: PinEvidencePrints) {
+    const { content, cut, snapshot, decision } = draftDecision(repoRoot, filePath, opts, printPin);
+    const units = Object.fromEntries(snapshot.units.map(({ id, hash }) => [id, hash]));
+    return { content, cut, decision, state: withReviewHash({ sha256: snapshot.sha256, units }) };
   }
 
   // Units of the draft's current content that no PASS or MERIT row for this file has covered,
@@ -417,7 +434,7 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { file, sha256, decision } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256 }, decision } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, reviewerChanged, ended } = approval;
     return {
@@ -462,10 +479,13 @@ export function createGate(setup: GateSetup) {
 
   // `code` ({ lang, versions }) marks a code file: its citations are its links, and the result
   // gains `units`, one per linked declaration with its line range and the worst status of its links.
+  // A caller that already has the draft bytes and their decision can pass both for the unit's approval and pins.
   // `changed` (unit names, from `gate evidence --changed`) narrows the citations of a Markdown draft or a short page (changedCites).
-  function evidenceFor(draftPath: string, vaultPath: string, { extra = [], code = null, changed = null, now = new Date() }: EvidenceOptions = {}): Evidence {
+  function evidenceFor(draftPath: string, vaultPath: string, options: EvidenceOptions = {}): Evidence {
+    const { extra = [], code = null, changed = null, now = new Date(), decision, content } = options;
     if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
-    const text = readFileSync(draftPath, 'utf8');
+    const bytes = content ?? readFileSync(draftPath);
+    const text = bytes.toString('utf8');
     const links = code ? extractCodeLinks(text, code.lang) : null;
     const cut = code ? null : draftCut(text, draftPath);
     const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, cut?.ranges ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
@@ -486,14 +506,21 @@ export function createGate(setup: GateSetup) {
     }));
     const out: Evidence = { entries, uncovered };
     if (code && links) {
+      const page = resolve(draftPath);
+      const { approval, verification } = decision ?? gateDecision(
+        buildSnapshot(ledgerRoot(page, vaultPath), page, bytes, draftCut(bytes, page, code.lang), code.versions, vaultPath), pinProblem);
       const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
-      out.units = codeUnits(text, code.lang).map((codeUnit: ReturnType<typeof codeUnits>[number]) => ({
-        unit: codeUnit.unit, start: codeUnit.start, end: codeUnit.end, status: worstStatus(rows.filter((_r: ReturnType<typeof checkCodeLinks>[number], i: number) => {
+      const pending = new Set(approval.pending);
+      const pinsByUnit = Map.groupBy(verification, pin => pin.unit);
+      out.units = codeUnits(text, code.lang).map(({ unit, start, end, declLine }) => {
+        const verify = pinsByUnit.get(unit)?.map(({ id, key, version }) => ({ id, key, version }));
+        const status = worstStatus(rows.filter((_, i) => {
           const link = links[i];
           if (!link) throw new Error('evidenceFor: expected a link for the code check row');
-          return link.declLine === codeUnit.declLine;
-        })),
-      }));
+          return link.declLine === declLine;
+        }));
+        return { unit, start, end, status, approval: pending.has(unit) ? 'pending' : 'approved', ...(verify?.length && { verify }) };
+      });
     } else if (cut?.evidenceImages) {
       out.images = cut.evidenceImages.map(({ path, bytes }) => ({ path, sha256: contentHash(bytes) }));
     } else if (cut?.ranges.length) {
@@ -504,7 +531,11 @@ export function createGate(setup: GateSetup) {
 
   function renderChangedUnits(repoRoot: string, filePath: string, changed: readonly string[], units?: Evidence['units']): string {
     let out = `changed units: ${changed.map(screenName).join(', ') || 'none'}\n`;
-    for (const evidenceUnit of units ?? []) if (changed.includes(evidenceUnit.unit)) out += `unit ${screenName(evidenceUnit.unit)} ${screenName(ledgerKey(repoRoot, filePath))}:${evidenceUnit.start}-${evidenceUnit.end} ${screenText(evidenceUnit.status, DISPLAY_MAX)}\n`;
+    for (const evidenceUnit of units ?? []) {
+      if (!changed.includes(evidenceUnit.unit)) continue;
+      out += `unit ${screenName(evidenceUnit.unit)} ${screenName(ledgerKey(repoRoot, filePath))}:${evidenceUnit.start}-${evidenceUnit.end} ${screenText(evidenceUnit.status, DISPLAY_MAX)}\n`;
+      out += renderVerification([evidenceUnit]);
+    }
     return out;
   }
 
@@ -737,7 +768,7 @@ export function createGate(setup: GateSetup) {
   }
 
   return {
-    changedUnits, codeLang, draftCut, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
+    changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
     hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };

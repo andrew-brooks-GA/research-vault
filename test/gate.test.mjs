@@ -901,6 +901,7 @@ test('CLI gate evidence --changed on a code file prints the entry lines, the cha
     '2026-01-01-old [note, active, STALE]',
     'changed units: sym:ns.behind, sym:ns.two',
     'unit sym:ns.behind src/c.lua:1-3 stale (dep 1.0.0 -> 1.2.3)',
+    'verify sym:ns.behind 2026-01-01-fx-doc@dep=1.0.0',
     'unit sym:ns.two src/c.lua:5-9 stale (time)',
   ].join('\n') + '\n');
   const rec = codeCli(root, 'record', 'src/c.lua', 'PASS');

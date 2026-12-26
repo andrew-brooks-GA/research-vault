@@ -9,7 +9,7 @@ import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
 import { contentHash, installedReviewerHashes, ledgerRows, reviewerHash } from './gate.ts';
 import { readPinRecords, endedUnits, isPassingRow } from './gate-decision.ts';
 import type { PinRecord, UnitPins } from './gate-decision.ts';
-import type { CodeLanguage, GatePin } from './gate-format.ts';
+import type { CodeLanguage, GatePin, GateUnit } from './gate-format.ts';
 import type { createGate, KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
 import { pinEvidencePrints } from './pin-evidence.ts';
 import type { PinEvidencePrints } from './pin-evidence.ts';
@@ -259,9 +259,8 @@ export function roundFields(gate: Gate, repoRoot: string, filePath: string, repl
 type RoundPins = { unit: string; pins: (GatePin & { evidence: string | null })[] }[];
 export type Round = { asked: string[]; kept: Kept; excerpts: Record<string, string>; pins: RoundPins };
 
-function roundPins(gate: Gate, file: string, language: CodeLanguage, print: PinEvidencePrints, asked?: readonly string[]): RoundPins {
-  if (asked?.length === 0) return [];
-  const units = new Map(gate.draftCut(readFileSync(file), file, language).units.map(({ id, pins }) => [id, pins]));
+function roundPins(cutUnits: readonly GateUnit[], print: PinEvidencePrints, asked?: readonly string[]): RoundPins {
+  const units = new Map(cutUnits.map(({ id, pins }) => [id, pins]));
   const selected = asked ?? [...units.keys()];
   return selected.flatMap((unit) => {
     const pins = units.get(unit);
@@ -269,15 +268,33 @@ function roundPins(gate: Gate, file: string, language: CodeLanguage, print: PinE
   });
 }
 
-export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean, printPin = pinEvidencePrints(vaultPath)): Round {
+export function prepareRound(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, printPin = pinEvidencePrints(vaultPath)) {
   const abs = resolve(repoRoot, filePath);
   const language = gate.codeLang(repoRoot, abs);
-  const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(gate.draftState(repoRoot, abs).units), kept: {} }
-    : language ? { changed: gate.changedUnits(repoRoot, abs, { vaultPath }), kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
-  const { entries } = gate.evidenceFor(abs, vaultPath, { changed: narrowed ? changed : null, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
+  const code = language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) };
+  const review = code && gate.draftReview(repoRoot, abs, { code, vaultPath }, printPin);
+  const state = review ? review.state : gate.draftState(repoRoot, abs);
   const print = excerptPrints(vaultPath);
-  const pins = language ? roundPins(gate, abs, language.lang, printPin, changed) : [];
-  return { asked: changed, kept, excerpts: Object.fromEntries(entries.filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])), pins };
+  let codeEvidence: ReturnType<Gate['evidenceFor']> | undefined;
+  function read(narrowed: boolean, extra: readonly string[] = []) {
+    const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(state.units), kept: {} }
+      : review ? { changed: review.decision.units, kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
+    const options = { extra, changed: narrowed ? changed : null, code, now,
+      content: review?.content, decision: review?.decision };
+    // Code citations are the same for a narrowed round and a whole-draft round.
+    const evidence = code && !extra.length
+      ? codeEvidence ??= gate.evidenceFor(abs, vaultPath, options)
+      : gate.evidenceFor(abs, vaultPath, options);
+    const pins = review ? roundPins(review.cut.units, printPin, changed) : [];
+    const round: Round = { asked: changed, kept, excerpts: Object.fromEntries(evidence.entries
+      .filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])), pins };
+    return { evidence, round };
+  }
+  return { state, code, read };
+}
+
+export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean, printPin?: PinEvidencePrints): Round {
+  return prepareRound(gate, repoRoot, filePath, vaultPath, now, printPin).read(narrowed).round;
 }
 
 // The excerpts each unit's passing verdict rests on, for the row that records it: those on the list of this round for
@@ -305,7 +322,8 @@ export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, 
 export function verdictPins(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, {
   reviewed, manualLanguage, printPin,
 }: { reviewed: Round; manualLanguage: CodeLanguage | null; printPin: PinEvidencePrints }): UnitPins | undefined {
-  const confirmed = manualLanguage ? roundPins(gate, resolve(repoRoot, filePath), manualLanguage, printPin) : reviewed.pins;
+  const abs = resolve(repoRoot, filePath);
+  const confirmed = manualLanguage ? roundPins(gate.draftCut(readFileSync(abs), abs, manualLanguage).units, printPin) : reviewed.pins;
   const held = new Map<string, PinRecord[]>();
   for (const { unit, pins } of confirmed) {
     const items = pins.flatMap(({ id, key, version, evidence }) => evidence === null ? [] : [{ id, key, version, evidence }]);
