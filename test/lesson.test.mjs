@@ -14,7 +14,7 @@ import { lessonIndex } from '../bin/lib/teach-pages.ts';
 import { exportPage } from '../bin/lib/teach-export.ts';
 import {
   lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
-  lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
+  lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, missionKnownTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
 } from '../bin/lib/lesson.ts';
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');
@@ -1629,6 +1629,35 @@ test('missionFloor strips backticks from a known term', (t) => {
   const dir = labWs({ 'MISSION.md': '## Known terms\n- `Function`\n' });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.deepEqual(missionFloor(dir).knownTerms, new Set(['function']));
+});
+
+test('mission readers keep the whole term for Floor and the first word for Known tools', (t) => {
+  const dir = tmpVault('rv-mission-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bullet = '- `Docker`-Compose Plugin  ';
+  writeFileSync(join(dir, 'MISSION.md'), `## Known terms\n${bullet}\n## Known tools\n${bullet}\n`);
+  assert.deepEqual(missionFloor(dir).knownTerms, new Set(['docker-compose plugin']));
+  assert.deepEqual(missionKnownTools(dir), new Set(['docker']));
+});
+
+test('missionFloor distinguishes absent headings from headings with no bullets', (t) => {
+  const dir = tmpVault('rv-mission-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mission = join(dir, 'MISSION.md');
+  writeFileSync(mission, '## Known terms\nNo bullets here.\n');
+  assert.deepEqual(missionFloor(dir), { knownTerms: new Set(), newTerms: null });
+  writeFileSync(mission, '## New to me\nNo bullets here.\n');
+  assert.deepEqual(missionFloor(dir), { knownTerms: null, newTerms: new Set() });
+});
+
+test('missionKnownTools distinguishes an absent heading from a heading with no bullets', (t) => {
+  const dir = tmpVault('rv-mission-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mission = join(dir, 'MISSION.md');
+  writeFileSync(mission, '# Mission\n');
+  assert.equal(missionKnownTools(dir), null);
+  writeFileSync(mission, '## Known tools\nNo bullets here.\n');
+  assert.deepEqual(missionKnownTools(dir), new Set());
 });
 
 const numericQuizWhy = (html) => html.replace(/"why": \["Seven times six is 42\."[^\n]*\]/, '"why": 1');

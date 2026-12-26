@@ -15,7 +15,7 @@ import { escapeRegExp } from './escape.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
-import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools } from './teach.ts';
+import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools, readMissionList } from './teach.ts';
 import { answerLengthSpread } from '../../skills/research-teach/assets/quiz.js';
 import { checkPinnedScript, labScripts, readLabs, checkLessonLabPin, labSecretValues, lessonLab, LAB_MANIFEST } from './labs.ts';
 import { sha256Hex } from './hash.ts';
@@ -300,27 +300,11 @@ function ownScriptFindings(html: string, ws: string, page: string, add: AddFindi
 // --- Floor and path (spec 12, "one new tool or term set per lesson") ---
 export const MAX_INTRODUCES: number = 3;
 
-// Bullets under a heading (any level) whose text matches `headingRe`, lower-cased.
-// null when the heading is absent.
-function missionList(workspaceDir: string, headingRe: RegExp) {
-  const missionFile = join(workspaceDir, 'MISSION.md');
-  if (!existsSync(missionFile)) return null;
-  let found = false;
-  let inSection = false;
-  const out = new Set<string>();
-  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
-    if (/^#{1,6}\s/.test(line)) { inSection = headingRe.test(line); if (inSection) found = true; continue; }
-    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/.exec(line);
-    if (match) out.add(captured(match[1], 'missionList').replace(/`/g, '').toLowerCase());
-  }
-  return found ? out : null;
-}
-
 // The mission's Floor: terms they can define, terms they named as new (tools: missionKnownTools).
 export function missionFloor(workspaceDir: string): MissionFloor {
   return {
-    knownTerms: missionList(workspaceDir, /^#{1,6}\s+known terms\b/i),
-    newTerms: missionList(workspaceDir, /^#{1,6}\s+new to me\b/i),
+    knownTerms: readMissionList(workspaceDir, /^#{1,6}\s+known terms\b/i, 'whole term'),
+    newTerms: readMissionList(workspaceDir, /^#{1,6}\s+new to me\b/i, 'whole term'),
   };
 }
 

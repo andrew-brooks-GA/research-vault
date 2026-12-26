@@ -1352,6 +1352,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson.ts', 'skills/research-teach/assets/lesson.css', 'the figure constants: FIGURE_VIEWBOX_MAX 440 units draws at scale 1 at the figure svg min-width 27.5rem (440px)', /\b440\b/],
   ['bin/lib/lesson.ts', 'skills/research-teach/LESSON-FORMAT.md', 'TIME_WORDS is written out in the Prose section', 'nowadays'],
   ['bin/lib/lesson.ts', 'skills/research-teach/MISSION-FORMAT.md', 'the Floor, Known tools, Known terms and New to me headings are parsed', 'New to me'],
+  ['bin/lib/lesson.ts', 'bin/lib/teach.ts', 'the Floor asks the mission reader to keep complete terms', 'whole term'],
   ['bin/lib/lesson-format.ts', 'skills/research-teach/README-FORMAT.md', 'README_SECTIONS are the five ## headings of the template, in order', 'Before you start'],
   ['bin/lib/lesson.ts', 'skills/research-teach/README-FORMAT.md', 'the lint reads the README_SECTIONS headings case-insensitively'],
   ['bin/lib/lesson.ts', 'skills/research-teach/README-FORMAT.md', 'What lint checks names README_TERM_NOT_INTRODUCED, WARN_README_EVIDENCE_LINK and WARN_README_SECTION_MISSING and what each reads', 'WARN_README_EVIDENCE_LINK'],

@@ -594,20 +594,33 @@ export function missionPrefs(workspaceDir: string): MissionPrefs {
 
 export const KNOWN_TOOLS_HEADING: RegExp = /^#{1,6}\s+known tools\b/i;
 
-// Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
-// null when the section is absent, so the caller can tell "no tools" from "no section".
-export function missionKnownTools(workspaceDir: string): Set<string> | null {
+// Read lowercased terms from matching MISSION.md sections. An absent file or heading returns null.
+export function readMissionList(workspaceDir: string, heading: RegExp, termMode: 'whole term' | 'first word'): Set<string> | null {
   const missionFile = join(workspaceDir, 'MISSION.md');
   if (!existsSync(missionFile)) return null;
+  const keepWholeTerm = termMode === 'whole term';
+  const bulletPattern = keepWholeTerm
+    ? /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/
+    : /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/;
   let found = false;
   let inSection = false;
-  const out = new Set<string>();
+  const terms = new Set<string>();
   for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
-    if (/^#{1,6}\s/.test(line)) { inSection = KNOWN_TOOLS_HEADING.test(line); if (inSection) found = true; continue; }
-    const match = inSection && /^\s*(?:[-*]|\d+\.)\s+`?([^\s`]+)/.exec(line);
-    if (match) out.add((match[1] ?? '').toLowerCase());
+    if (/^#{1,6}\s/.test(line)) {
+      inSection = heading.test(line);
+      if (inSection) found = true;
+      continue;
+    }
+    if (!inSection) continue;
+    const term = bulletPattern.exec(line)?.[1];
+    if (term !== undefined) terms.add((keepWholeTerm ? term.replace(/`/g, '') : term).toLowerCase());
   }
-  return found ? out : null;
+  return found ? terms : null;
+}
+
+// Tools listed under MISSION.md's "Known tools" heading: the first word of each bullet, lowercased.
+export function missionKnownTools(workspaceDir: string): Set<string> | null {
+  return readMissionList(workspaceDir, KNOWN_TOOLS_HEADING, 'first word');
 }
 
 function parsedRows(ws: string, folder: string, nameRe?: RegExp): StoredRow[] {
