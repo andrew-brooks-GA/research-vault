@@ -550,6 +550,7 @@ export const COUPLINGS: Coupling[] = [
   ...['after-capture-write', 'after-page-quotes-file'].map<Coupling>(literal =>
     ['bin/lib/research-step.ts', 'test/research-candidate.test.mjs', 'the candidate tests stop the source stage at a named event', literal]),
   ['bin/lib/research-candidate.ts', 'test/research-candidate.test.mjs', 'the test of a repeated added quote expects the cap on saved line numbers', 'first 50'],
+  ['bin/lib/research-candidate.ts', 'test/research-candidate.test.mjs', 'the reader tests check the captured SHA-256 and identify a hash mismatch through isBoundChange', 'isBoundChange'],
   ...['state-io', 'input-changed', 'id-taken', 'quote-not-found'].map<Coupling>(literal =>
     ['bin/lib/research-plan-stage.ts', 'test/research-candidate.test.mjs', 'the candidate tests compare plan item codes', literal]),
   ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
