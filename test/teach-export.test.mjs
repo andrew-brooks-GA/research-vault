@@ -13,7 +13,7 @@ import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
 import { lessonIndex } from '../bin/lib/teach-pages.ts';
-import { MENTION_RE, exportWorkspace } from '../bin/lib/teach-export.ts';
+import { MENTION_RE, exportWorkspace, gateReport } from '../bin/lib/teach-export.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { createHash } from 'node:crypto';
 import { CONNECT_LEAD } from '../bin/lib/lesson.ts';
@@ -513,6 +513,16 @@ test('a page with no verdict refuses the export; --skip-ungated leaves it out of
   assert.ok(!existsSync(join(out, 'lessons', '0002-two.html')) && !existsSync(join(out, 'lessons', 'files', '0002-lab', 'page.html')));
   for (const p of tree(out).filter((f) => f.endsWith('.html'))) assert.ok(!read(out, p).includes('0002-two'), p);
   assert.ok(!read(out, 'index.html').includes('data-block="readme"'), 'a skipped README leaves the index with none');
+});
+
+test('the gate summary gives a short-page finding precedence over a missing fit verdict', () => {
+  const { error } = gateReport({
+    notGated: [],
+    ungated: ['lessons/0001-one.html', 'short/0001-page.html'],
+    misfit: new Set(['lessons/0001-one.html']),
+    shortRefused: new Map([['short/0001-page.html', 'needs a passing replay']]),
+  }, false, String);
+  assert.equal(error, 'teach export: 2 page(s) have a check that does not hold (listed above); nothing written (--skip-ungated leaves them out)');
 });
 
 test('teach export refuses a bad --out with exit 2 and writes nothing', () => {

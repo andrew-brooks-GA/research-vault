@@ -1722,6 +1722,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/teach-pages.ts', 'test/teach.test.mjs', 'the README draft Project row is checked', /\| (?:\$\{project === null|Project: \$\{title\})/],
   ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'the export findings and cited source lines are checked', /case-collision |not gated |unknown-source |secret |source /],
   ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'the export mention line is checked', 'mention '],
+  ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'the gate summary for a refused short page takes precedence over a missing fit verdict', 'a check that does not hold (listed above)'],
   ['bin/lib/labs.ts', 'test/teach-containment.test.mjs', 'the lab refusal test checks the response for a missing pin', "no lesson stores this lab's current pin"],
   ['bin/lib/teach-server.ts', 'SECURITY.md', "createServer's lab address flow (303, the Set-Cookie attributes, next, reusable for the life of the server), the two framing headers under --labs and the lab POST checks 1 to 5 are stated", 'HttpOnly; SameSite=Strict; Path=/'],
   ['bin/commands/teach.ts', 'SECURITY.md', 'the labs: open line and the exit 2 on an invalid labs.json are quoted', '/labs/open?t='],
