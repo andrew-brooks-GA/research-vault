@@ -28,12 +28,15 @@ const REVIEW_FIRST_VERSION = 2;
 const REASONS_VERSION = 3;
 // Version 4 (spec 59 stage 3) also has a ticket for a second judge and one for a second reviewer.
 const CORRECTION_VERSION = 4;
-export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION | typeof REASONS_VERSION | typeof CORRECTION_VERSION;
-const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION, REASONS_VERSION, CORRECTION_VERSION];
-const DEFAULT_VERSION: RunVersion = CORRECTION_VERSION;
+// Version 5 (spec 60) also has a decision for a synthesis that is supported except for parts of it.
+const IN_PART_VERSION = 5;
+export type RunVersion = typeof WRITE_FIRST_VERSION | typeof REVIEW_FIRST_VERSION | typeof REASONS_VERSION | typeof CORRECTION_VERSION | typeof IN_PART_VERSION;
+const SCHEMA_VERSIONS: readonly RunVersion[] = [WRITE_FIRST_VERSION, REVIEW_FIRST_VERSION, REASONS_VERSION, CORRECTION_VERSION, IN_PART_VERSION];
+const DEFAULT_VERSION: RunVersion = IN_PART_VERSION;
 export const isReviewFirst = (version: RunVersion): boolean => version >= REVIEW_FIRST_VERSION;
 export const givesReasons = (version: RunVersion): boolean => version >= REASONS_VERSION;
 export const hasCorrectionRound = (version: RunVersion): boolean => version >= CORRECTION_VERSION;
+export const supportsInPart = (version: RunVersion): boolean => version >= IN_PART_VERSION;
 const RECORD_KEYS = ['schemaVersion', 'vault', 'created', 'expires', 'question', 'storeText', 'liveCheck', 'slots', 'step', 'judge', 'reviewer'];
 const CORRECTION_KEYS = ['judge2', 'reviewer2'];
 const RUN_KEY_BYTES = 6;

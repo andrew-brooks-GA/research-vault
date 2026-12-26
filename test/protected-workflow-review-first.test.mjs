@@ -279,3 +279,37 @@ test('the second reviewer is told to give no decision for a kept entry and to de
   }
   assert.equal(reviewerPrompt(outcome).includes('kept'), false);
 });
+
+// Spec 60 D12: a version-5 run's synthesis can be supported except for parts of it.
+const IN_PART = { ...CORRECTING, version: 5 };
+test('the script takes a clerk answer with the outcome answered-in-part, the count supportedExcept and what was removed', async () => {
+  const published = { ...after({ status: 'complete' }), outcome: 'answered-in-part', decisions: { ...counts, supportedExcept: 1 }, removed: { statements: 2, entries: 1 },
+    correction: 'skipped-late', rounds: 1 };
+  const { result } = await correct([published], {}, IN_PART);
+  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+});
+
+test('both reviewers of a version-5 run are told when to decide supported-except, what the server then takes out and when to flag instead; those of a version-4 run are told none of it', async () => {
+  const [now, before] = [await correct([round('due'), round('candidate'), delivered], {}, IN_PART), await correct([round('due'), round('candidate'), delivered])];
+  for (const tag of ['reviewer', 'second reviewer']) {
+    const task = instructionOf(now, tag);
+    for (const words of ['- supported-except: for the synthesis only.', 'your findings name every line that holds a statement the evidence does not support', 'can be read on its own, which means the title',
+      'takes out the whole paragraph, list item, code block or quotation that holds the finding\'s line', 'each note and question of this run that is not written', 'bad-verdict bad-line',
+      'Decide flagged instead when the title or the summary is disputed', 'more places are unsupported than the 50 findings allow', '- supported is refused with bad-verdict bad-decision',
+      'each on an entry you flagged or a synthesis you decided supported-except']) {
+      assert.ok(task.includes(words), `${tag}: ${words}`);
+    }
+    assert.doesNotMatch(instructionOf(before, tag), /supported-except|bad-verdict bad-line/, tag);
+  }
+  assert.equal(reviewerPrompt(now).includes('kept'), false);
+});
+
+test('the correcting judge is told of supported-except and of an entry that was not reviewed, and not that some entry was flagged', async () => {
+  const task = instructionOf(await correct([round('due'), round('stopped')], {}, IN_PART), 'correcting judge');
+  for (const words of ['supported-except means the synthesis is supported once', 'The first draft may have no flagged entry.', 'An entry decided not-reviewed has no findings',
+    'an entry that had findings is refused as unchanged, so change such an entry where its findings are',
+    'A synthesis decided supported-except with no finding of its own may stay as it was']) {
+    assert.ok(task.includes(words), words);
+  }
+  assert.equal(task.includes('at least one of its entries was flagged'), false);
+});

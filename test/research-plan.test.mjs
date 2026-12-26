@@ -71,3 +71,45 @@ test('the plan flags a body that scans to a URL even when the written IDs agree'
     proposal, quotes, sourceTags: () => ({}) });
   assert.deepEqual(result.mismatches, [{ kind: 'question', index: 0, code: 'citation-mismatch' }]);
 });
+
+// Spec 60 D2: the number of each unit a review can take out, by the line of the synthesis's body.
+test('the plan gives the unit of each line of a synthesis, and none for a heading, a line between blocks or the list of entries', () => {
+  const plain = p => ({ p, refs: [] });
+  const proposal = { claims: [], added: [], questions: [], notes: [{ title: 'Reference finding', summary: 'Summary text.', confidence: 'high', blocks: [{ quote: 'c0' }] }],
+    synthesis: { title: 'Overall finding', summary: 'Summary text.', confidence: 'high', basis: 'interpretive', notes: [0], questions: [],
+      answer: [{ p: 'A paragraph', refs: ['c0'] }, { list: [plain('One item'), plain('Another item')] }],
+      evidence: [{ code: 'first\n\nsecond', language: 'sh' }, { quote: 'c0' }], recommendation: [plain('A closing paragraph')] } };
+  const quotes = new Map([['c0', { sourceId: SOURCE, quote: 'This is the quote.', claim: 'A narrower claim' }]]);
+  const { items, units } = buildResearchPlan({ now: '2026-01-02', runKey: 'run-abcdef012345', question: 'What is open?', proposal, quotes, sourceTags: () => ({}) });
+  assert.deepEqual(items.at(-1).spec.body.split('\n').map((line, at) => [line, units.get(at + 1)]), [
+    ['## Answer', undefined],
+    ['', undefined],
+    [`A paragraph (sources: ${SOURCE})`, 0],
+    ['', undefined],
+    ['- One item', 1],
+    ['- Another item', 2],
+    ['', undefined],
+    ['## What the pages say', undefined],
+    ['', undefined],
+    ['```sh', 3],
+    ['first', 3],
+    ['', 3],
+    ['second', 3],
+    ['```', 3],
+    ['', undefined],
+    ['A narrower claim', 4],
+    ['', 4],
+    ['```text', 4],
+    ['This is the quote.', 4],
+    ['```', 4],
+    [`Source: ${SOURCE}`, 4],
+    ['', undefined],
+    ['## Recommendation', undefined],
+    ['', undefined],
+    ['A closing paragraph', 5],
+    ['', undefined],
+    ['## Entries of this run', undefined],
+    ['', undefined],
+    ['- 2026-01-02-reference-finding', undefined],
+  ]);
+});

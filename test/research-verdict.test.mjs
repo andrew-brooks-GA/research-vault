@@ -426,3 +426,92 @@ test('on a version-2 run a finding with a reason is refused with unknown-field, 
   assert.deepEqual(await handInVerdict(fx, result), refusal('bad-verdict unknown-field'));
   assert.equal(existsSync(file(fx, 'verdict.json')), false);
 });
+
+// A version-5 run (spec 60, build step 1): the synthesis can be decided `supported-except`. Its answer has a paragraph,
+// a list, a code block with an empty line in it and a quotation.
+const IN_PART = { version: 5, judged: { ...proposal(), synthesis: { ...proposal().synthesis, answer: [
+  { p: 'The findings answer the question.', refs: ['c0'] },
+  { list: [{ p: 'The first item.', refs: [] }, { p: 'The second item.', refs: [] }] },
+  { code: 'first command\n\nsecond command', language: 'sh' },
+  { quote: 'a0' },
+] } } };
+const EXCEPT = { kind: 'synthesis', index: 1, line: 1, code: 'exceeds-evidence', reason: 'wider-scope' };
+// The synthesis as the reviewer's own draft view numbers it: the number of the one line that `matches` says.
+async function synthesisLine(fx, matches) {
+  const { lines } = await readWhole(fx, 'synthesis', 1);
+  const found = lines.filter(({ text }, at) => matches(text, lines[at - 1]?.text));
+  assert.equal(found.length, 1);
+  return found[0].n;
+}
+const except = (result, ...lines) => {
+  result.decisions[3].decision = 'supported-except';
+  result.findings.push(...lines.map(line => ({ ...EXCEPT, line })));
+};
+async function refusedInPart(fx, result, reason) {
+  const before = snapshot(fx.folder);
+  assert.deepEqual(await handInVerdict(fx, result), refusal(`bad-verdict ${reason}`));
+  assert.equal(existsSync(file(fx, 'verdict.json')), false);
+  assert.deepEqual(snapshot(fx.folder), before);
+}
+
+test('on a version-5 run supported-except for a note is refused with invalid-value, and no verdict is stored', async t => {
+  const fx = await complete(t, IN_PART);
+  await refusedInPart(fx, await reviewed(fx, verdict => { verdict.decisions[2].decision = 'supported-except'; }), 'invalid-value');
+});
+
+test('on a version-4 run supported-except for the synthesis is refused with invalid-value, and no verdict is stored', async t => {
+  const fx = await complete(t, { ...IN_PART, version: 4 });
+  const line = await synthesisLine(fx, text => text.startsWith('The findings answer'));
+  await refusedInPart(fx, await reviewed(fx, verdict => except(verdict, line)), 'invalid-value');
+});
+
+for (const [what, matches] of [
+  ['a frontmatter line', text => text.startsWith('summary: ')],
+  ['the blank line between two blocks', (text, before) => text === '' && before?.startsWith('The findings answer')],
+]) {
+  test(`supported-except with a finding on ${what} is refused with bad-line, and no verdict is stored`, async t => {
+    const fx = await complete(t, IN_PART);
+    const line = await synthesisLine(fx, matches);
+    await refusedInPart(fx, await reviewed(fx, verdict => except(verdict, line)), 'bad-line');
+  });
+}
+
+test('supported-except for a synthesis with a line the reviewer was not shown is refused with not-covered, and no verdict is stored', async t => {
+  const fx = await complete(t, IN_PART);
+  const { candidate, entries } = await view(fx, { view: 'draft' });
+  for (const { kind, index } of entries.filter(row => row.kind !== 'synthesis')) await readWhole(fx, kind, index);
+  // Every line but the last.
+  const { lines } = entries.find(row => row.kind === 'synthesis');
+  await view(fx, { view: 'draft', kind: 'synthesis', index: 1, lines: lines - 1 });
+  const result = { candidate, decisions: entries.map(({ kind, index }) => ({ kind, index, decision: 'supported' })), findings: [] };
+  // The finding is on the first answer line, two lines after the section's heading.
+  const body = saved(fx, 'candidate-1.json').entries[3].text.split('\n');
+  except(result, body.indexOf('## Answer') + 3);
+  await refusedInPart(fx, result, 'not-covered');
+});
+
+test('on a version-5 run supported for a synthesis that names a flagged note is refused with bad-decision, and no verdict is stored', async t => {
+  const fx = await complete(t, IN_PART);
+  await refusedInPart(fx, await reviewed(fx, verdict => because(verdict, {})), 'bad-decision');
+});
+
+test('supported-except with no finding for a synthesis that names only supported entries is refused with bad-decision, and no verdict is stored', async t => {
+  const fx = await complete(t, IN_PART);
+  await refusedInPart(fx, await reviewed(fx, verdict => except(verdict)), 'bad-decision');
+});
+
+test('supported-except with no finding for a synthesis that names a flagged note is stored', async t => {
+  const fx = await complete(t, IN_PART);
+  const result = await reviewed(fx, verdict => { because(verdict, {}); except(verdict); });
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  assert.deepEqual(saved(fx, 'verdict.json').result, result);
+});
+
+test('supported-except is stored with findings on the first and the last line of what can be removed, by the numbers of the draft view', async t => {
+  const fx = await complete(t, IN_PART);
+  const first = await synthesisLine(fx, text => text.startsWith('The findings answer'));
+  const last = await synthesisLine(fx, text => text === `Source: ${FIRST}`);
+  const result = await reviewed(fx, verdict => except(verdict, first, last));
+  assert.deepEqual(await handInVerdict(fx, result), ACCEPTED);
+  assert.deepEqual(saved(fx, 'verdict.json').result, result);
+});

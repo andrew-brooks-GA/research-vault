@@ -1,10 +1,12 @@
 // The Codex host payload includes bin/lib/research-verdict.ts.
 // Spec 58 part one, plan step 6: the verdict a reviewer hands in on a version-2 run. It decides each entry of the
-// candidate: `supported`, `flagged` or `not-reviewed`. It is stored once, as verdict.json, under the vault's writer
-// lock, after the ticket is checked again there, so a cancel or an expiry that arrived while the call waited
-// refuses it. A refusal changes no file. A version-3 run's findings also say why (spec 59 D1): a reason, and
-// optionally what evidence the line was set against, a group and a note. The correction round's reviewer hands in a
-// verdict on the second candidate, stored as verdict-2.json: it decides each entry that was not kept.
+// candidate: `supported`, `flagged` or `not-reviewed`, and from version 5 a synthesis also `supported-except` (spec
+// 60 D1): supported once the units its findings are on and the unsupported entries it names are left out. It is
+// stored once, as verdict.json, under the vault's writer lock, after the ticket is checked again there, so a cancel
+// or an expiry that arrived while the call waited refuses it. A refusal changes no file. A version-3 run's findings
+// also say why (spec 59 D1): a reason, and optionally what evidence the line was set against, a group and a note.
+// The correction round's reviewer hands in a verdict on the second candidate, stored as verdict-2.json: it decides
+// each entry that was not kept.
 import { readdirSync } from 'node:fs';
 import { runReviewerHash } from './gate.ts';
 import { sha256Hex } from './hash.ts';
@@ -16,8 +18,8 @@ import type { EntryKind } from './research-plan-stage.ts';
 import { CORRECTION_ROUND, paragraphText } from './research-proposal.ts';
 import type { Round } from './research-proposal.ts';
 import { FINDING_CODES, fileLines } from './research-review.ts';
-import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile } from './research-run.ts';
-import type { TicketOptions } from './research-run.ts';
+import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile, supportsInPart } from './research-run.ts';
+import type { RunVersion, TicketOptions } from './research-run.ts';
 import { PUBLICATION_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay } from './time.ts';
@@ -26,11 +28,13 @@ import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 
 // The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, that of a run whose
-// findings give reasons, and that of the correction round's reviewer.
+// findings give reasons, and that of the correction round's reviewer; then those of a version-5 run's two reviewers.
 const DECISIONS_INSTRUCTIONS = 1;
 const REASONS_INSTRUCTIONS = 3;
 const SECOND_INSTRUCTIONS = 4;
-export const DECISIONS: readonly ['supported', 'flagged', 'not-reviewed'] = ['supported', 'flagged', 'not-reviewed'];
+const IN_PART_INSTRUCTIONS = 5;
+const SECOND_IN_PART_INSTRUCTIONS = 6;
+export const DECISIONS: readonly ['supported', 'flagged', 'not-reviewed', 'supported-except'] = ['supported', 'flagged', 'not-reviewed', 'supported-except'];
 export const REASONS: readonly string[] = ['no-support', 'dropped-qualification', 'wider-scope', 'single-account', 'wrong-speaker', 'wrong-version',
   'count', 'cause', 'ranking', 'says-otherwise', 'absence', 'unreadable', 'other'];
 const FINDINGS_MAX = 50;
@@ -88,7 +92,8 @@ function reasonFields(row: Record<string, unknown>, code: string, runKey: string
 
 // The result in one form: decisions in candidate order, each object's fields in a fixed order. Two hand-ins that
 // differ only in the order of their fields or decisions are the same verdict.
-function verdictShape(input: unknown, runKey: string, reasons: boolean): Verdict {
+function verdictShape(input: unknown, runKey: string, version: RunVersion): Verdict {
+  const reasons = givesReasons(version);
   const { candidate, decisions, findings } = fields(input, ['candidate', 'decisions', 'findings']);
   if (typeof candidate !== 'string' || !Array.isArray(decisions) || !Array.isArray(findings)) return bad('wrong-type');
   if (!HASH.test(candidate)) return bad('invalid-value');
@@ -97,6 +102,7 @@ function verdictShape(input: unknown, runKey: string, reasons: boolean): Verdict
     const { kind, index, decision } = fields(row, ['kind', 'index', 'decision']);
     const known = DECISIONS.find(value => value === decision);
     if (!isDraftKind(kind) || !known) return bad('invalid-value');
+    if (known === 'supported-except' && (kind !== 'synthesis' || !supportsInPart(version))) return bad('invalid-value');
     if (!whole(index)) return bad('bad-entry');
     return { kind, index, decision: known };
   });
@@ -214,14 +220,21 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   for (const finding of verdict.findings) {
     const entry = known.get(key(finding));
     if (!entry) return 'bad-verdict bad-entry';
-    if (decided.get(key(finding)) !== 'flagged') return 'bad-verdict bad-decision';
-    if (finding.line > fileLines(entry.text).length) return 'bad-verdict bad-line';
+    const decision = decided.get(key(finding));
+    if (decision !== 'flagged' && decision !== 'supported-except') return 'bad-verdict bad-decision';
+    if (finding.line > fileLines(entry.text).length || (decision === 'supported-except' && !review.units.has(finding.line))) return 'bad-verdict bad-line';
     found.add(key(finding));
   }
   // A flagged entry says why; a supported entry was read whole.
   if (verdict.decisions.some(row => row.decision === 'flagged' && !found.has(key(row)))) return 'bad-verdict bad-decision';
+  // A synthesis is supported whole only when every note and question it names is, and supported except for something
+  // only when something is taken out of it: the unit of a finding, or an entry it names.
+  const namesUnsupported = entries.some(entry => entry.kind !== 'synthesis' && candidate.contributing.includes(entry.id)
+    && !isKept(candidate, entry) && decided.get(key(entry)) !== 'supported');
+  if (supportsInPart(record.schemaVersion) && verdict.decisions.some(row => row.kind === 'synthesis'
+    && (row.decision === 'supported' ? namesUnsupported : row.decision === 'supported-except' && !namesUnsupported && !found.has(key(row))))) return 'bad-verdict bad-decision';
   const covered = coveredLines(run, hash);
-  for (const row of verdict.decisions.filter(decision => decision.decision === 'supported')) {
+  for (const row of verdict.decisions.filter(({ decision }) => decision === 'supported' || decision === 'supported-except')) {
     const entry = known.get(key(row));
     const lines = covered.get(key(row));
     const last = entry ? fileLines(entry.text).length : 0;
@@ -235,7 +248,9 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   if (!reviewer) return 'reviewer-missing';
   // Renamed into place: a failed write leaves no verdict.
   const reasons = givesReasons(record.schemaVersion);
-  const instructions = round === CORRECTION_ROUND ? SECOND_INSTRUCTIONS : reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS;
+  const inPart = supportsInPart(record.schemaVersion);
+  const instructions = round === CORRECTION_ROUND ? (inPart ? SECOND_IN_PART_INSTRUCTIONS : SECOND_INSTRUCTIONS)
+    : inPart ? IN_PART_INSTRUCTIONS : reasons ? REASONS_INSTRUCTIONS : DECISIONS_INSTRUCTIONS;
   try {
     replaceRunJson(run, verdictFile(round), { candidate: hash, reviewer, instructions, resultSha256, result: verdict,
       ...(reasons ? { entries: named } : {}) });
@@ -262,7 +277,7 @@ export async function handInCandidateVerdict(ticket: string, checked: Ticket, in
   round: VerdictRound = FIRST_VERDICT): Promise<string> {
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
   let verdict: Verdict;
-  try { verdict = verdictShape(input, checked.runKey, givesReasons(checked.record.schemaVersion)); }
+  try { verdict = verdictShape(input, checked.runKey, checked.record.schemaVersion); }
   catch (error) {
     if (error instanceof Error && error.cause === SHAPE) return `bad-verdict ${error.message}`;
     throw error;

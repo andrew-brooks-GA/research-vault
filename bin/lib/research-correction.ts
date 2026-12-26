@@ -1,6 +1,6 @@
 // The Codex host payload includes bin/lib/research-correction.ts.
-// Spec 59 stage 3: the correction a second judge hands in after a first verdict whose selection holds no synthesis, and the
-// verdict a second reviewer hands in on it.
+// Spec 59 stage 3: the correction a second judge hands in after a first verdict that calls for one, and the verdict a second
+// reviewer hands in on it.
 // Everything is decided under the vault's writer lock, so a publication record made by a step or by `research recover`
 // while the call waited closes the round for it. A refusal changes no file.
 import { reviewCandidate } from './research-candidate.ts';

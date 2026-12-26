@@ -640,6 +640,13 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the correcting judge\'s instruction names what stands for a vault entry in the correction view', 'vault-entry'],
   ['bin/lib/research-correction.ts', 'skills/research-orchestrate/protected-workflow', 'the correction round\'s instructions name the refusal after a publication record', 'closed'],
   ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the second reviewer\'s instruction names the refusal of a decision on a kept entry', 'kept-entry'],
+  ...['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'bin/lib/research-publication.ts',
+    'bin/lib/research-withheld.ts', 'test/research-verdict.test.mjs', 'test/research-correction.test.mjs', 'test/research-withheld.test.mjs',
+    'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/research-verdict.ts', endpoint, 'the decision for a synthesis that is supported in part is given, explained or compared by this name', 'supported-except']),
+  ...['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'test/research-correction.test.mjs',
+    'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/research-publication.ts', endpoint, 'the outcome of a synthesis written in part is copied, explained or compared by this name', 'answered-in-part']),
   ...['rounds', 'earlier', 'skipped-late'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/SKILL.md', 'the close-out reads the round\'s fields and values of the report', literal]),
   ...['firstVerdict', "'replaced'", "'dropped'", 'after-ledger-row'].map<Coupling>(literal =>
@@ -665,7 +672,7 @@ export const COUPLINGS: Coupling[] = [
   ...['withheld', 'findings'].map<Coupling>(literal =>
     ['bin/lib/research-step.ts', 'test/research-published-report.test.mjs', 'the report tests read the fields of a version-2 report', literal]),
   ['bin/lib/research-claim.ts', 'test/research-recover.test.mjs', 'the recovery tests write a held lease by name', 'step-lease-'],
-  ...['not-a-terminal', 'no-verdict', 'state-io', 'held back for what it names', 'unpublished: '].map<Coupling>(literal =>
+  ...['not-a-terminal', 'no-verdict', 'state-io', 'held back for what it names', 'unpublished: ', 'with these parts taken out', 'entries it no longer names: '].map<Coupling>(literal =>
     ['bin/lib/research-withheld.ts', 'test/research-withheld.test.mjs', 'the tests of the withheld entries compare the refusals and the fixed words of the output', literal]),
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
@@ -1363,7 +1370,7 @@ export const COUPLINGS: Coupling[] = [
   ['hooks/hooks.json', 'SECURITY.md', 'the timeout of the post-edit and Stop hooks', /"timeout": 30\b|timeout of 30 seconds/],
   ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'the plugin name'],
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
-  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.23\.0",|      - run: git clone --depth 1 --branch v0\.23\.0 \S+ \S+)$/m],
+  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.24\.0",|      - run: git clone --depth 1 --branch v0\.24\.0 \S+ \S+)$/m],
   ['docs/REFERENCE.md', 'docs/ADOPTING.md', 'the adopter guide repeats the seven qualified Claude Code wrapper names', /(?:\/research-vault:`: `|`(\/research-vault:))research-init`.*`\1research-search`.*`\1research-related`.*`\1research-lint`.*`\1research-compile`.*`\1research-obsidian`.*`\1research`/],
   ['skills/research-authoring/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs check and capture', /`check`, `capture`.*have no wrapper.*`node` launcher.*`research-authoring`|\.mjs" capture --type[\s\S]*?\.mjs" check "<file/],
   ['skills/research-claims-gate/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs gate', /`gate`, have no wrapper.*`node` launcher.*`research-claims-gate`|Run `gate evidence <draft>/],
