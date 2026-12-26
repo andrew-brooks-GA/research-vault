@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - **Coverage floors (`scripts/coverage.mjs`):** a full `npm run coverage` run whose tests pass now exits 1 when a total is below its floor: 97.5% for lines, 93.1% for branches, 98.3% for functions. A partial run prints that the not-loaded check and the floors were skipped.
+- **CI on the Node floor (`scripts/smoke-packed.mjs`):** a new CI job, `floor-smoke`, on Linux with Node 24.12.0 runs the new script, which packs the package with `npm pack` and starts the unpacked CLI, each hook and the MCP server, each child with a time limit. The full suite stays on Node 26.
 
 ## [0.22.1] - 2026-12-25
 
