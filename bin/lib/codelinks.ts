@@ -9,7 +9,8 @@
 // The unit of a linked declaration runs from its leading comment block to the line before the
 // next column-0 declaration's own comment block, so a column-0 statement between two declarations
 // belongs to the unit above it, and a file header contiguous with the citing comment is part of
-// the first unit. Pin values are stripped before hashing, so moving a pin reopens nothing.
+// the first unit. Pin values are stripped before hashing, so moving a pin leaves the unit hash
+// unchanged. The gate requires a record for the new pinned version.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
