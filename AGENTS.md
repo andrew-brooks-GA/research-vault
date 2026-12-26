@@ -31,7 +31,7 @@ This repo is the research-vault plugin: a Node CLI with no runtime dependencies 
 - A test that starts a process or a server has a time limit and compares only the output it is about.
 - No test count is reported as evidence. A report says what would be caught.
 - One new test per behaviour; a batch of tests for one change is split by the behaviours it claims.
-- A new code file needs a test that loads it: CI coverage fails for files loaded by no test.
+- A new code file needs a test that loads it: CI coverage fails for files loaded by no test and when a total falls below its floor in `scripts/coverage.mjs`.
 
 ## Rules
 

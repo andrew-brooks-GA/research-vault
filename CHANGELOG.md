@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Coverage floors (`scripts/coverage.mjs`):** a full `npm run coverage` run whose tests pass now exits 1 when a total is below its floor: 97.5% for lines, 93.1% for branches, 98.3% for functions. A partial run prints that the not-loaded check and the floors were skipped.
+
 ## [0.22.1] - 2026-12-25
 
 - **Docs, what the second judge is told (`SECURITY.md`):** the sentence on a finding that names another vault entry now says that only the finding hides which entry it is: the first reviewer's note beside it is free text and can name the entry by its title or repeat its words. No code changed.

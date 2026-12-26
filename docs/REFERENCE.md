@@ -612,7 +612,7 @@ A vault is a folder of Markdown, so a shared team vault is one kept in a git rep
 npm test     # isolated environment; a test or a test file may run 10 minutes and the whole run 20; no test-framework dependencies
 ```
 
-CI also runs `npm run coverage` on Linux: line, branch and function percentages are a report, with no percentage threshold; a code file loaded by no test fails the job. Arguments such as `npm run coverage -- test/git.test.mjs` select a partial run and skip the not-loaded check.
+CI also runs `npm run coverage` on Linux. A full run whose tests pass exits 1 when a tracked code file in `bin/`, `hooks/`, `mcp/`, `scripts/` or `skills/` is loaded by no test or a total is below its floor (97.5% for lines, 93.1% for branches, 98.3% for functions). Arguments such as `npm run coverage -- test/git.test.mjs` select a partial run, which prints that both checks were skipped.
 
 On Linux and macOS with Node 26, CI installs the development tools in `tooling/` with `npm ci --ignore-scripts`, then runs the suite, `init`, `lint --check`, the AGENTS.md drift check, the encoding check, `npm run lint:self`, `npm run typecheck` and `npm run lint`.
 
