@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { TYPE_FOLDER } from '../bin/lib/fsutil.ts';
 import { coreGate, LEDGER_FILENAME } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
@@ -55,6 +57,29 @@ test('a lesson draft shares the published ledger key only in the teaching gate',
   const draft = write('learn/drafts/0001-total.html', BLOCKS);
   assert.equal(teachGate.ledgerKey(root, draft), 'learn/lessons/0001-total.html');
   assert.equal(coreGate.ledgerKey(root, draft), 'learn/drafts/0001-total.html');
+});
+
+test('gate status skips excerpt lookups for passing rows of other files', (t) => {
+  const { root, vault, write } = workspace(t);
+  const page = write('docs/total.md', '# Find the total\n');
+  const other = write('docs/other.md', '# Other draft\n');
+  const excerptId = '2026-01-01-other-excerpt';
+  const excerptFile = join(vault, TYPE_FOLDER.source, `${excerptId}.md`);
+  mkdirSync(excerptFile, { recursive: true });
+  coreGate.recordVerdict(root, other, 'PASS', undefined, undefined, undefined, undefined, {
+    excerpts: { 'sec:other-draft': { [excerptId]: 'recorded-print' } },
+  });
+
+  const lookups = t.mock.method(fs, 'existsSync');
+  syncBuiltinESMExports();
+  try {
+    coreGate.gateStatus(root, page, { vaultPath: vault });
+    assert.equal(lookups.mock.calls.filter(({ arguments: [path] }) => path === excerptFile).length, 0,
+      'gate status must leave the other file’s excerpt alone');
+  } finally {
+    lookups.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 function fitScratchEntry(t, languages) {

@@ -19,6 +19,8 @@ import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
+import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
+import type { GateSnapshot, UnitExcerpts } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
 import type { CodeLanguage, GateCut, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
 import { markdownProvider } from './gate-markdown.ts';
@@ -72,7 +74,7 @@ type RecordedVerdict = Omit<DraftState, 'reviewHash'> & {
 export type KeptSupport = { hash: string; evidence: Record<string, string> };
 // `excerpts`, on a passing row, holds for each unit the excerpts on the evidence list it was judged with, each with the
 // hash of its text (gate-kept.ts); a row in which it has another form does not count.
-export type UnitExcerpts = Record<string, Record<string, string>>;
+export type { UnitExcerpts } from './gate-decision.ts';
 export type RoundFields = { asked?: string[]; supported?: Record<string, KeptSupport>; kept?: string[]; excerpts?: UnitExcerpts };
 type GateStatus = { file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[] };
 type StagedGate = Pick<GateStatus, 'file' | 'verdict' | 'reviewerChanged' | 'ended'> & { missing?: number; differs?: string[] };
@@ -109,7 +111,6 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const LEDGER_FILENAME: '.research-vault-ledger.jsonl' = '.research-vault-ledger.jsonl';
 export const VERDICTS: readonly unknown[] = ['PASS', 'FAIL-as-sent', 'MERIT'];
-const SATISFIES = new Set(['PASS', 'MERIT']);
 const REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'claims-reviewer.md');
 const RUN_REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'run-reviewer.md');
 
@@ -119,27 +120,6 @@ const hashReviewer = (file: string) => existsSync(file) ? contentHash(readFileSy
 export function reviewerHash(): string | null { return hashReviewer(REVIEWER_FILE); }
 export function runReviewerHash(): string | null { return hashReviewer(RUN_REVIEWER_FILE); }
 const reviewers = () => [reviewerHash(), runReviewerHash()];
-const knownReviewer = (value: unknown, hashes: (string | null)[]) => value == null || hashes.some(hash => hash === value);
-
-const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
-// A row counts for a file while its verdict passes and the reviewer that gave it is the one
-// installed; a row written before the reviewer field keeps standing.
-const isPassingRow = (row: LedgerRow, file: string, hashes: (string | null)[]) =>
-  row.event === 'claims' && row.file === file && passing(row.verdict) && knownReviewer(row.reviewer, hashes) && (row.excerpts === undefined || isExcerptMap(row.excerpts));
-
-const isExcerptMap = (value: unknown): value is UnitExcerpts => isRecord(value) && Object.values(value).every((held: unknown) => isRecord(held) && Object.values(held).every((print: unknown) => typeof print === 'string'));
-
-// The units of a passing row whose verdict has ended, each with the excerpts it rested on that are not what they were:
-// the text one was cut from changed, its entry or itself is gone or superseded, or it was cut again under its id. A row
-// that names no excerpts, as every row of the run reviewer, has none.
-function endedUnits(row: LedgerRow, print: ExcerptPrints): Map<string, string[]> {
-  const ended = new Map<string, string[]>();
-  for (const [unit, held] of Object.entries(isExcerptMap(row.excerpts) ? row.excerpts : {})) {
-    const fallen = Object.entries(held).filter(([id, was]: [string, string]) => print(id) !== was).map(([id]: [string, string]) => id);
-    if (fallen.length) ended.set(unit, fallen);
-  }
-  return ended;
-}
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
@@ -338,49 +318,46 @@ export function createGate(setup: GateSetup) {
       isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
   }
 
-  // Units of the draft's current content that no PASS or MERIT row for this file has covered,
-  // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
-  function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
+  function buildSnapshot(repoRoot: string, page: string, content: Buffer, cut: GateCut, vaultPath?: string): GateSnapshot {
+    const file = ledgerKey(repoRoot, page);
+    const rows = ledgerRows(repoRoot);
+    const reviewerHashes = reviewers();
+    const excerptIds = new Set<string>();
+    for (const row of rows) {
+      if (!isPassingRow(row, file, reviewerHashes) || !isExcerptMap(row.excerpts)) continue;
+      for (const held of Object.values(row.excerpts)) {
+        for (const id of Object.keys(held)) excerptIds.add(id);
+      }
+    }
+    const print = excerptPrints(vaultPath);
+    const prints = new Map([...excerptIds].map(id => [id, print(id)]));
+    const units = cut.units.map(({ id, hashInput, invalidatesExactPass, shipped, pins }) => ({
+      id, hash: contentHash(hashInput), invalidatesExactPass, shipped: Boolean(shipped), ...(pins && { pins }),
+    }));
+    return { file, sha256: contentHash(content), units, rows, reviewerHashes, excerptPrints: prints, acceptsLegacyWholePass: acceptsLegacyWholePass(page) };
+  }
+
+  function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null) {
     const page = resolve(repoRoot, filePath);
     const content = opts?.content ?? readFileSync(page);
     const cut = draftCut(content, page, codeLang(repoRoot, filePath, opts)?.lang);
-    return pendingUnitNames(repoRoot, page, content, cut.units, reviewers(), opts?.vaultPath);
+    const snapshot = buildSnapshot(repoRoot, page, content, cut, opts?.vaultPath);
+    return { file: snapshot.file, sha256: snapshot.sha256, decision: gateDecision(snapshot) };
   }
 
-  function pendingUnitNames(repoRoot: string, page: string, content: Buffer, units: readonly GateUnit[], reviewerHashes: (string | null)[], vaultPath: string | undefined): string[] {
-    const unitHashesById = hashUnits(units);
-    const file = ledgerKey(repoRoot, page);
-    const covered = new Set<unknown>();
-    // A unit whose own verdict ended is not covered by another unit of the same text, only by a standing row of its own.
-    const standing = new Set<string>(), fallen = new Set<string>();
-    const pair = (unit: string, unitHash: unknown) => `${unit}\0${String(unitHash)}`;
-    const print = excerptPrints(vaultPath);
-    const sha256 = contentHash(content);
-    for (const row of ledgerRows(repoRoot)) {
-      if (!isPassingRow(row, file, reviewerHashes)) continue;
-      const hashes = row.units;
-      const ended = endedUnits(row, print);
-      // A short page passed as one unit, before its steps were units, keeps that verdict while its bytes are the same.
-      if (row.sha256 === sha256 && !ended.size && acceptsLegacyWholePass(page) && isRecord(hashes) && Object.keys(hashes).join() === 'all') return [];
-      // Array values can also cover a hash. A string's enumerable values are single characters.
-      if (isRecord(hashes) || Array.isArray(hashes)) {
-        for (const [unit, coveredHash] of Object.entries<unknown>(hashes)) {
-          if (ended.has(unit)) { fallen.add(pair(unit, coveredHash)); continue; }
-          covered.add(coveredHash);
-          standing.add(pair(unit, coveredHash));
-        }
-      }
-    }
-    const shipped = new Set(units.filter(unit => unit.shipped).map(unit => unit.id));
-    const open = (id: string, unitHash: string) => !covered.has(unitHash) || (fallen.has(pair(id, unitHash)) && !standing.has(pair(id, unitHash)));
-    return Object.entries(unitHashesById).filter(([id, unitHash]) => open(id, unitHash) && !shipped.has(id)).map(([id]) => id);
+  // Units of the draft's current content that no PASS or MERIT row for this file has covered,
+  // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
+  function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
+    return draftDecision(repoRoot, filePath, opts).decision.units;
   }
 
   // The excerpts the last standing passing row that covers a unit names for it: a row of that unit, or else of another with
   // the same text.
   function passedWith(repoRoot: string, filePath: string, unitId: string, unitHash: string, print: ExcerptPrints): Record<string, string> {
     const file = ledgerKey(repoRoot, filePath);
-    const passed = ledgerRows(repoRoot).filter((row: LedgerRow) => isPassingRow(row, file, reviewers())).reverse().flatMap((row: LedgerRow) => {
+    const rows = ledgerRows(repoRoot);
+    const hashes = reviewers();
+    const passed = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).reverse().flatMap((row: LedgerRow) => {
       const ended = endedUnits(row, print);
       return Object.entries(isRecord(row.units) ? row.units : {}).filter(([unit, hash]: [string, unknown]) => hash === unitHash && !ended.has(unit))
         .map(([unit]: [string, unknown]) => ({ unit, held: (isExcerptMap(row.excerpts) ? row.excerpts[unit] : undefined) ?? {} }));
@@ -409,7 +386,8 @@ export function createGate(setup: GateSetup) {
       throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
     }
     if (passing(verdict) && Object.keys(units).some((unit) => !isPlainName(unit))) {
-      const marked = pendingUnitNames(repoRoot, page, content, cut.units, reviewers(), undefined).filter((unit) => !isPlainName(unit));
+      const { pending } = contentApproval(buildSnapshot(repoRoot, page, content, cut));
+      const marked = pending.filter((unit) => !isPlainName(unit));
       if (marked.length) {
         throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
       }
@@ -426,33 +404,9 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` (bytes) is judged in place of the file on disk; files beside it are read from disk.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const page = resolve(repoRoot, filePath);
-    const file = ledgerKey(repoRoot, filePath);
-    const content = opts?.content ?? readFileSync(page);
-    const sha256 = contentHash(content);
-    const rows = ledgerRows(repoRoot);
-    const hashes = reviewers();
-    const print = excerptPrints(opts?.vaultPath);
-    const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.sha256 === sha256 && !endedUnits(row, print).size);
-    const cut = draftCut(content, page, codeLang(repoRoot, filePath, opts)?.lang);
-    const pending = pendingUnitNames(repoRoot, page, content, cut.units, hashes, opts?.vaultPath);
-    const pendingIds = new Set(pending);
-    // Pending units can invalidate an exact pass even when the draft's own bytes are unchanged.
-    const hitUnits = hit?.units;
-    if (hit && !cut.units.some(({ id, invalidatesExactPass }) => pendingIds.has(id) &&
-      (invalidatesExactPass === 'always' || (invalidatesExactPass === 'whenPreviouslyHashed' && isRecord(hitUnits) && hitUnits[id])))) {
-      return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
-    }
-    // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
-    if (pending.length) {
-      // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
-      const reviewerChanged = rows.some((row: LedgerRow) => row.event === 'claims' && row.file === file && passing(row.verdict) && !knownReviewer(row.reviewer, hashes));
-      // Or because what it rested on changed: the excerpts that ended the verdict of a unit now open.
-      const ended = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).flatMap((row: LedgerRow) => [...endedUnits(row, print)].filter(([unit]: [string, string[]]) => pendingIds.has(unit)).flatMap(([, ids]: [string, string[]]) => ids));
-      return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }), ...(ended.length && { ended: [...new Set(ended)] }) };
-    }
-    const last = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.units);
-    return { file, sha256, verdict: last ? `${last.verdict} (by unit)` : null, ts: last?.ts ?? null, units: [] };
+    const { file, sha256, decision: { approval, verdict } } = draftDecision(repoRoot, filePath, opts);
+    const { ts, units, reviewerChanged, ended } = approval;
+    return { file, sha256, verdict, ts, units, ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }) };
   }
 
   // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
