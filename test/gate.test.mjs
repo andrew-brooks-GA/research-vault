@@ -1588,6 +1588,13 @@ test('a short page passed as one unit has nothing to review while its bytes are 
   assert.deepEqual(changedUnits(repo.root, repo.file), []);
 });
 
+test('a short page with a data-block passed as one unit has nothing to review while its bytes are the same', (t) => {
+  const repo = shortRepo(t);
+  writeFileSync(repo.file, '<main data-block="model">List files.</main>');
+  passedWhole(repo);
+  assert.deepEqual(changedUnits(repo.root, repo.file), []);
+});
+
 test('a short page of blocks passed with the same bytes is reopened by a changed image', (t) => {
   const { root, file } = shortRepo(t);
   writeFileSync(file, '<p data-block="model"><img src="../assets/a.png" alt="A"></p>');
@@ -2106,6 +2113,21 @@ test('R10 image names cannot overwrite a real block or repeated image', (t) => {
   assert.deepEqual(Object.keys(before), ['img:../assets/shot.png', 'rest', 'img:../assets/shot.png#', 'img:../assets/shot.png##']);
   writeFileSync(png, PNG_B);
   assert.deepEqual(differing(before, unitHashes(html, null, page)), ['img:../assets/shot.png#', 'img:../assets/shot.png##']);
+});
+
+test('a pending ordinary block named img:x defeats an exact-hash pass', (t) => {
+  const root = tmpVault('rv-image-block-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'page.html');
+  const html = '<main data-block="img:x">List files.</main>';
+  writeFileSync(file, html);
+  const ledger = join(root, LEDGER_FILENAME);
+  const row = JSON.stringify({
+    event: 'claims', file: 'page.html', sha256: createHash('sha256').update(html).digest('hex'), verdict: 'PASS',
+  }) + '\n';
+  writeFileSync(ledger, row);
+  assert.equal(gateStatus(root, file).verdict, null);
+  assert.equal(readFileSync(ledger, 'utf8'), row);
 });
 
 test('R10 page without a teach workspace has no script unit', (t) => {

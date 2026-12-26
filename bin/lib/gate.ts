@@ -24,9 +24,9 @@ import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
-import { cutDraft, findFormatCut } from './gate-format.ts';
-import type { CodeLanguage, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
-import { markdownProvider, mdUnits, repeatedUnitName, slugOf } from './gate-markdown.ts';
+import { cutDraft } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
+import { markdownProvider, repeatedUnitName, slugOf } from './gate-markdown.ts';
 import type { MarkdownUnit } from './gate-markdown.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
@@ -155,11 +155,16 @@ function hashUnits(units: readonly GateUnit[]): UnitHashes {
 
 // Try linked declarations first, then long lesson blocks, short lesson steps and Markdown sections.
 // Short lesson paths without steps use the whole-draft fallback.
+const teachingMarkdownProvider: GateFormatProvider = (draft) =>
+  draft.page && isShortPage(draft.page) ? undefined : markdownProvider(draft);
+
+function draftCut(content: string | Buffer, page: string | null, language: CodeLanguage | null = null): GateCut {
+  const text = typeof content === 'string' ? content : content.toString('utf8');
+  return cutDraft([codeProvider, lessonProvider, shortProvider, teachingMarkdownProvider], { text, page, language });
+}
+
 export function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
-  const draft = { text: typeof content === 'string' ? content : content.toString('utf8'), page, language: lang };
-  const cut = findFormatCut([codeProvider, lessonProvider, shortProvider], draft)
-    ?? cutDraft(page && isShortPage(page) ? [] : [markdownProvider], draft);
-  return hashUnits(cut.units);
+  return hashUnits(draftCut(content, page, lang).units);
 }
 
 // Block pages cover every raw text position: each removed span is hashed by its unit;
@@ -179,11 +184,20 @@ export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
   const units = new Map<string, GateUnit>();
   const task = page && taskFile(page);
   const requirementsBlock = taskRequirementsBlock(lessonShape(html));
-  const addUnit = (id: string, hashInput: GateUnit['hashInput'], shipped: boolean = false) => {
+  const addUnit = (id: string, hashInput: GateUnit['hashInput'] | (() => Buffer), shipped: boolean = false) => {
     let invalidatesExactPass: GateUnit['invalidatesExactPass'] = 'never';
     if (id.startsWith('img:') || id.startsWith('script:')) invalidatesExactPass = 'always';
     else if (id === requirementsBlock) invalidatesExactPass = requirementsBlock === 'task' ? 'always' : 'whenPreviouslyHashed';
-    units.set(id, { id, hashInput, invalidatesExactPass, ...(shipped ? { shipped: true } : {}) });
+    let input = hashInput;
+    units.set(id, {
+      id,
+      get hashInput() {
+        if (typeof input === 'function') input = input();
+        return input;
+      },
+      invalidatesExactPass,
+      ...(shipped ? { shipped: true } : {}),
+    });
   };
   const spans = blockSpans(html);
   const names = new Set(spans.map((span: ReturnType<typeof blockSpans>[number]) => span.name));
@@ -218,8 +232,9 @@ export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
         cover(offset, offset + scriptText.length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
       } else { addUnit(unique(name), inner); cover(start, end); }
     } else {
+      // Evidence can use the cut without opening the requirements file. Hashing still requires its bytes.
       addUnit(unique(name, repeated), name === requirementsBlock && task
-        ? Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)]) : inner);
+        ? () => Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)]) : inner);
       cover(start, end);
     }
   }
@@ -250,9 +265,6 @@ export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
 
 // A page's data-block elements, none for a Markdown file: what it quotes in a code span or fence is not its own block.
 const pageBlocks = (text: string, page: string | null) => (page && extname(page) === '.md' ? new Map<string, unknown>() : parseBlocks(text));
-// The heading sections of a draft, or the steps of a short lesson page, which has no other: a line of a command that
-// starts with # is not a heading.
-const proseUnits = (text: string, page: string | null): MarkdownUnit[] => (page && isShortPage(page) ? stepRanges(text) : mdUnits(text));
 
 // A short page's steps under the name of a heading section, `sec:<slug of the step's heading>`, which the reviewer
 // finds by the line range on its `unit` line; a repeated name gets one more `#`, as in mdUnits.
@@ -282,7 +294,7 @@ export const shortProvider: GateFormatProvider = ({ text: html, page }) => {
 };
 
 // The line ranges of a short page's units: one for each step, and one for each stretch of `rest` that is not blank.
-function stepRanges(html: string, steps: readonly NamedStep[] = stepUnits(html)): MarkdownUnit[] {
+function stepRanges(html: string, steps: readonly NamedStep[]): MarkdownUnit[] {
   const lineAt = (offset: number) => html.slice(0, offset).split('\n').length;
   const ranges: MarkdownUnit[] = [];
   const addRest = (from: number, to: number) => {
@@ -341,10 +353,6 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
 // Path identity prevents passed bytes from another script satisfying this unit.
 function scriptHashInput(script: Pick<ImageRef, 'path' | 'body'>): Buffer {
   return Buffer.concat([Buffer.from(`script\0${script.path}\0${script.body === null ? 'missing' : 'file'}\0`), script.body ?? Buffer.alloc(0)]);
-}
-
-function scriptHash(script: Pick<ImageRef, 'path' | 'body'>) {
-  return contentHash(scriptHashInput(script));
 }
 
 export function referencedScripts(page: string): string[] {
@@ -453,13 +461,17 @@ export function hasRecordedPass(repoRoot: string, filePath: string, sha256: stri
 // Units of the draft's current content that no PASS or MERIT row for this file has covered,
 // by unit id: the reviewer's worklist after an edit. `opts.content` (bytes) stands in for the file on disk.
 export function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
-  const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
-  const units = unitHashes(content, codeLang(repoRoot, filePath, opts)?.lang, resolve(repoRoot, filePath));
-  return pendingUnitNames(repoRoot, filePath, content, units, reviewers(), opts?.vaultPath);
+  const page = resolve(repoRoot, filePath);
+  const content = opts?.content ?? readFileSync(page);
+  const cut = draftCut(content, page, codeLang(repoRoot, filePath, opts)?.lang);
+  return pendingUnitNames(repoRoot, page, content, cut.units, reviewers(), opts?.vaultPath);
 }
 
-function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, units: UnitHashes, reviewerHashes: (string | null)[], vaultPath: string | undefined): string[] {
-  const file = ledgerKey(repoRoot, filePath);
+const acceptsLegacyWholePass = isShortPage;
+
+function pendingUnitNames(repoRoot: string, page: string, content: Buffer, units: readonly GateUnit[], reviewerHashes: (string | null)[], vaultPath: string | undefined): string[] {
+  const unitHashesById = hashUnits(units);
+  const file = ledgerKey(repoRoot, page);
   const covered = new Set<unknown>();
   // A unit whose own verdict ended is not covered by another unit of the same text, only by a standing row of its own.
   const standing = new Set<string>(), fallen = new Set<string>();
@@ -471,7 +483,7 @@ function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, u
     const hashes = row.units;
     const ended = endedUnits(row, print);
     // A short page passed as one unit, before its steps were units, keeps that verdict while its bytes are the same.
-    if (row.sha256 === sha256 && !ended.size && isShortPage(resolve(repoRoot, filePath)) && isRecord(hashes) && Object.keys(hashes).join() === 'all') return [];
+    if (row.sha256 === sha256 && !ended.size && acceptsLegacyWholePass(page) && isRecord(hashes) && Object.keys(hashes).join() === 'all') return [];
     // Array values can also cover a hash. A string's enumerable values are single characters.
     if (isRecord(hashes) || Array.isArray(hashes)) {
       for (const [unit, coveredHash] of Object.entries<unknown>(hashes)) {
@@ -481,9 +493,9 @@ function pendingUnitNames(repoRoot: string, filePath: string, content: Buffer, u
       }
     }
   }
-  const shipped = new Set(imageRefs(content.toString('utf8'), resolve(repoRoot, filePath), { scripts: true }).filter((script: ImageRef) => script.shipped).map(scriptHash));
+  const shipped = new Set(units.filter(unit => unit.shipped).map(unit => unit.id));
   const open = (id: string, unitHash: string) => !covered.has(unitHash) || (fallen.has(pair(id, unitHash)) && !standing.has(pair(id, unitHash)));
-  return Object.entries(units).filter(([id, unitHash]: [string, string]) => open(id, unitHash) && !(id.startsWith('script:') && shipped.has(unitHash))).map(([id]: [string, string]) => id);
+  return Object.entries(unitHashesById).filter(([id, unitHash]) => open(id, unitHash) && !shipped.has(id)).map(([id]) => id);
 }
 
 // The excerpts the last standing passing row that covers a unit names for it: a row of that unit, or else of another with
@@ -502,11 +514,13 @@ export function passedWith(repoRoot: string, filePath: string, unitId: string, u
 // images, scripts and requirements file), with `reviewHash`, the SHA-256 over exactly those: `gate evidence` prints
 // it and `gate record --expect` compares it, so a row is refused when anything it would store changed since.
 export function draftState(repoRoot: string, filePath: string): DraftState {
-  return draftStateFor(repoRoot, filePath, readFileSync(resolve(repoRoot, filePath)));
+  const page = resolve(repoRoot, filePath);
+  const content = readFileSync(page);
+  return draftStateFor(content, draftCut(content, page, codeLang(repoRoot, filePath)?.lang));
 }
 
-function draftStateFor(repoRoot: string, filePath: string, content: Buffer): DraftState {
-  const state = { sha256: contentHash(content), units: unitHashes(content, codeLang(repoRoot, filePath)?.lang, resolve(repoRoot, filePath)) };
+function draftStateFor(content: Buffer, cut: GateCut): DraftState {
+  const state = { sha256: contentHash(content), units: hashUnits(cut.units) };
   return { ...state, reviewHash: contentHash(JSON.stringify(state)) };
 }
 
@@ -514,13 +528,15 @@ function draftStateFor(repoRoot: string, filePath: string, content: Buffer): Dra
 // hash) and writes nothing. A row recorded without it is marked `manual`; nothing reads the mark for the verdict.
 export function recordVerdict(repoRoot: string, filePath: string, verdict: unknown, note?: unknown, expect?: string, now: Date = new Date(), runReview?: { run: string; reviewer: string }, round: RoundFields = {}): RecordedVerdict {
   if (!VERDICTS.includes(verdict)) throw new Error(`verdict must be one of ${VERDICTS.join(', ')}`);
-  const content = readFileSync(resolve(repoRoot, filePath));
-  const { sha256, units, reviewHash } = draftStateFor(repoRoot, filePath, content);
+  const page = resolve(repoRoot, filePath);
+  const content = readFileSync(page);
+  const cut = draftCut(content, page, codeLang(repoRoot, filePath)?.lang);
+  const { sha256, units, reviewHash } = draftStateFor(content, cut);
   if (expect !== undefined && expect.toLowerCase() !== reviewHash) {
     throw Object.assign(new Error('draft changed since gate evidence'), { code: 'DRAFT_CHANGED', actual: reviewHash });
   }
   if (passing(verdict) && Object.keys(units).some((unit) => !isPlainName(unit))) {
-    const marked = pendingUnitNames(repoRoot, filePath, content, units, reviewers(), undefined).filter((unit) => !isPlainName(unit));
+    const marked = pendingUnitNames(repoRoot, page, content, cut.units, reviewers(), undefined).filter((unit) => !isPlainName(unit));
     if (marked.length) {
       throw Object.assign(new Error('has a changed unit whose name cannot be printed as it is'), { code: 'UNIT_NAME_SCREENED', units: marked });
     }
@@ -537,20 +553,21 @@ export function recordVerdict(repoRoot: string, filePath: string, verdict: unkno
 
 // `opts.content` (bytes) is judged in place of the file on disk; files beside it are read from disk.
 export function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
+  const page = resolve(repoRoot, filePath);
   const file = ledgerKey(repoRoot, filePath);
-  const content = opts?.content ?? readFileSync(resolve(repoRoot, filePath));
+  const content = opts?.content ?? readFileSync(page);
   const sha256 = contentHash(content);
   const rows = ledgerRows(repoRoot);
   const hashes = reviewers();
   const print = excerptPrints(opts?.vaultPath);
   const hit = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.sha256 === sha256 && !endedUnits(row, print).size);
-  const pending = changedUnits(repoRoot, filePath, { ...opts, content });
-  // The page's exact bytes were passed, unless a referenced image, script or requirements file (taskFile) has changed
-  // since. Only step keeps the legacy exception for rows without its hash.
+  const cut = draftCut(content, page, codeLang(repoRoot, filePath, opts)?.lang);
+  const pending = pendingUnitNames(repoRoot, page, content, cut.units, hashes, opts?.vaultPath);
+  const pendingIds = new Set(pending);
+  // Pending units can invalidate an exact pass even when the draft's own bytes are unchanged.
   const hitUnits = hit?.units;
-  const requirementsBlock = taskRequirementsBlock(lessonShape(content.toString('utf8')));
-  if (hit && !pending.some((unitId: string) => unitId.startsWith('img:') || unitId.startsWith('script:') ||
-    (unitId === requirementsBlock && (requirementsBlock === 'task' || (isRecord(hitUnits) && hitUnits.step))))) {
+  if (hit && !cut.units.some(({ id, invalidatesExactPass }) => pendingIds.has(id) &&
+    (invalidatesExactPass === 'always' || (invalidatesExactPass === 'whenPreviouslyHashed' && isRecord(hitUnits) && hitUnits[id])))) {
     return { file, sha256, verdict: hit.verdict, ts: hit.ts, units: [] };
   }
   // No row for these exact bytes: the draft still passes when every unit of it was passed in some row.
@@ -558,7 +575,7 @@ export function gateStatus(repoRoot: string, filePath: string, opts?: GateOption
     // Say why a file covered yesterday is not today: a passing row exists, from another reviewer.
     const reviewerChanged = rows.some((row: LedgerRow) => row.event === 'claims' && row.file === file && passing(row.verdict) && !knownReviewer(row.reviewer, hashes));
     // Or because what it rested on changed: the excerpts that ended the verdict of a unit now open.
-    const ended = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).flatMap((row: LedgerRow) => [...endedUnits(row, print)].filter(([unit]: [string, string[]]) => pending.includes(unit)).flatMap(([, ids]: [string, string[]]) => ids));
+    const ended = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).flatMap((row: LedgerRow) => [...endedUnits(row, print)].filter(([unit]: [string, string[]]) => pendingIds.has(unit)).flatMap(([, ids]: [string, string[]]) => ids));
     return { file, sha256, verdict: null, ts: null, units: pending, ...(reviewerChanged && { reviewerChanged }), ...(ended.length && { ended: [...new Set(ended)] }) };
   }
   const last = rows.findLast((row: LedgerRow) => isPassingRow(row, file, hashes) && row.units);
@@ -581,21 +598,21 @@ const BODY_TYPES = new Set<unknown>(['source', 'note']);
 // its section's, from the section's lines outside rows. A changed unit with none, or no changed unit,
 // gives the whole file's: the list is never empty for want of a citation in range. A short page's `rest` (its head
 // and the markup between the steps) with none adds nothing beside a changed step, and alone gives the whole page's.
-function changedCites(text: string, sections: readonly MarkdownUnit[], changed: readonly string[] | null) {
+function changedCites(text: string, ranges: readonly GateRange[], changed: readonly string[] | null) {
   const all = extractCitations(text);
-  if (!changed || !sections.length) return all;
+  if (!changed || !ranges.length) return all;
   const lines = text.split(/\r?\n/);
-  const rowLines = new Set(sections.filter((unit: MarkdownUnit) => unit.row).map((row: MarkdownUnit) => row.start));
-  const cut = (unit: MarkdownUnit, rows: boolean) => extractCitations(lines.slice(unit.start - 1, unit.end).filter((_: string, lineOffset: number) => rows || !rowLines.has(unit.start + lineOffset)).join('\n'));
+  const rowLines = new Set(ranges.filter(range => range.row).map(row => row.start));
+  const cut = (range: GateRange, rows: boolean) => extractCitations(lines.slice(range.start - 1, range.end).filter((_: string, lineOffset: number) => rows || !rowLines.has(range.start + lineOffset)).join('\n'));
   const out: Citation[] = [];
-  for (const changedUnit of sections.filter((candidate: MarkdownUnit) => changed.includes(candidate.unit))) {
-    let cites = cut(changedUnit, true);
-    if (!cites.length && changedUnit.row) {
-      const section = sections.find((candidateSection: MarkdownUnit) => !candidateSection.row && candidateSection.start <= changedUnit.start && changedUnit.end <= candidateSection.end);
+  for (const changedRange of ranges.filter(candidate => changed.includes(candidate.unit))) {
+    let cites = cut(changedRange, true);
+    if (!cites.length && changedRange.row) {
+      const section = ranges.find(candidate => !candidate.row && candidate.start <= changedRange.start && changedRange.end <= candidate.end);
       if (!section) throw new Error('changedCites: expected a section for the table row');
       cites = cut(section, false);
     }
-    if (!cites.length && changedUnit.unit === REST_UNIT) continue;
+    if (!cites.length && changedRange.skippedWhenUncited) continue;
     if (!cites.length) return all;
     out.push(...cites);
   }
@@ -635,6 +652,10 @@ function vaultReader(vaultPath: string, now: Date) {
   return { manifest, schema, day, stale, list };
 }
 
+function evidenceRange({ unit, start, end, row }: GateRange): UnitRange {
+  return { unit, start, end, ...(row && { row }) };
+}
+
 // The evidence list evidenceFor gives for some units of a draft that is not a code file, asked for as often as there
 // are units, and what identifies an entry as it was judged: its file's bytes and whether it is stale. `ranges` are
 // the line ranges of units that have a list of their own; a lesson of data-block elements has one list and no ranges.
@@ -642,12 +663,12 @@ export function unitEvidence(draftPath: string, vaultPath: string, now: Date): U
   const { manifest, stale, list } = vaultReader(vaultPath, now);
   const fallen = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry.excerpt_problem]));
   const text = readFileSync(draftPath, 'utf8');
-  const sections = pageBlocks(text, draftPath).size ? [] : proseUnits(text, draftPath);
+  const { ranges } = draftCut(text, draftPath);
   const files = new Map(walkEntries(vaultPath).map((abs: string): [string, string] => [readEntry(abs).id, abs]));
   return {
-    ranges: sections,
+    ranges: ranges.map(evidenceRange),
     list: (units: readonly string[], extra: readonly string[] = []) => {
-      const { hit, uncovered } = list([...changedCites(text, sections, units), ...extra.map((value: string): Citation => ({ type: 'id', value }))], extractCitations(text));
+      const { hit, uncovered } = list([...changedCites(text, ranges, units), ...extra.map((value: string): Citation => ({ type: 'id', value }))], extractCitations(text));
       return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ value }: Citation) => value).sort() };
     },
     fingerprint: (id: string) => {
@@ -664,8 +685,8 @@ export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], 
   if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
   const text = readFileSync(draftPath, 'utf8');
   const links = code ? extractCodeLinks(text, code.lang) : null;
-  const sections = !code && !pageBlocks(text, draftPath).size ? proseUnits(text, draftPath) : null;
-  const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, sections ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
+  const cut = code ? null : draftCut(text, draftPath);
+  const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, cut?.ranges ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
   const { manifest, schema, day, stale, list } = vaultReader(vaultPath, now);
   const { hit, uncovered } = list(cites, links ? cites : extractCitations(text));
   // A verdict ends with the excerpts it rests on, so the draft has to name them.
@@ -691,12 +712,10 @@ export function evidenceFor(draftPath: string, vaultPath: string, { extra = [], 
         return link.declLine === codeUnit.declLine;
       })),
     }));
-  } else if (sections) {
-    // A Markdown draft or a short page: one line per heading section or step, so the reviewer can read only the changed ones.
-    if (sections.length) out.units = sections.map((section: MarkdownUnit) => ({ ...section, status: 'prose' }));
-  } else {
-    // A lesson or reference page: the image files it references that exist, for the reviewer to open.
-    out.images = [...new Map(imageRefs(text, draftPath).flatMap(({ path, body }: ImageRef): [string, EvidenceImage][] => body ? [[path, { path, sha256: contentHash(body) }]] : [])).values()];
+  } else if (cut?.evidenceImages) {
+    out.images = cut.evidenceImages.map(({ path, bytes }) => ({ path, sha256: contentHash(bytes) }));
+  } else if (cut?.ranges.length) {
+    out.units = cut.ranges.map(range => ({ ...evidenceRange(range), status: 'prose' }));
   }
   return out;
 }
@@ -855,7 +874,8 @@ export function missingEvidence(repoRoot: string, filePath: string, vaultPath: s
     const abs = resolve(repoRoot, filePath);
     if (codeLang(repoRoot, abs)) return 0;
     const text = (content ?? readFileSync(abs)).toString('utf8');
-    const cites = changedCites(text, !pageBlocks(text, abs).size ? proseUnits(text, abs) : [], units?.length ? units : null);
+    const { ranges } = draftCut(text, abs);
+    const cites = changedCites(text, ranges, units?.length ? units : null);
     const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), isoDay(now));
     return new Set(rows.filter((checked: ReturnType<typeof checkCitations>[number]) => checked.status === 'uncovered' && checked.type === 'id').map((checked: ReturnType<typeof checkCitations>[number]) => checked.value)).size;
   } catch { return 0; }
