@@ -1690,6 +1690,7 @@ export const COUPLINGS: Coupling[] = [
   ['tooling/package.json', 'test/launcher.test.mjs', 'the floor guard uses the pinned parser', 'acorn'],
   ['scripts/deps.ts', 'test/launcher.test.mjs', 'the launcher guard uses import and tests edges and their from and to paths', "'tests'"],
   ['scripts/deps.ts', 'test/layering.test.mjs', 'the layering tests use the import edge kind and its from and to paths', /(?:'tests' :|kind ===) 'import'/],
+  ['scripts/deps.ts', 'test/layering.test.mjs', 'the teaching file list is checked against the dependency graph nodes', 'nodes'],
   ...['SHORT_ASSET_COPY', 'assets is a link', 'Run ', 'path cannot be printed safely', "put the plugin's copy of short.css or short.js in place by hand"].map<Coupling>((text) =>
     ['bin/lib/short-lesson.ts', 'test/short-checks.test.mjs', 'the CLI tests recognise the repair command and the manual alternative', text]),
   ...['directory', 'differs from the plugin copy', 'cat > ', 'this lesson', 'before you start'].map<Coupling>((text) =>
