@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-26
+
+- **Security review:** the diff from v0.22.1 to commit 98243fe of `bin`, `hooks`, `scripts`, `agents`, `skills` and the CI workflow was reviewed for security by a reviewer who did not write it; tests and docs were outside its scope, its report lists, by name or by group, the files it read only by their changed lines, and the diff of `scripts/deps.ts` was not read to its end. The report ends "no blocking finding". Its findings F1 and F3 are the subjects of the two "Staged gate" entries of this section, which were made after the review and not read by it. For its finding F2, two known-limit sentences of `SECURITY.md` are extended: the one on what `gate staged` runs, by the version patterns and by the tracked files read when a versions file is staged, and the one on rows written by hand, by their `pins` field.
 - **Launcher compile-cache tests (`test/launcher.test.mjs`):** the tests that check for a compile-cache file clear `NODE_V8_COVERAGE` before they start their launcher, because on Node 26.15.1 `module.enableCompileCache` reports the cache disabled while V8 coverage is collected. A new CLI test checks the private cache directory through a direct launcher call with no coverage override.
 - **Coverage floors (`scripts/coverage.mjs`):** a full `npm run coverage` run whose tests pass now exits 1 when a total is below its floor: 97.5% for lines, 93.1% for branches, 98.3% for functions. A partial run prints that the not-loaded check and the floors were skipped.
 - **CI on the Node floor (`scripts/smoke-packed.mjs`):** a new CI job, `floor-smoke`, on Linux with Node 24.12.0 runs the new script, which packs the package with `npm pack` and starts the unpacked CLI, each hook and the MCP server, each child with a time limit. The full suite stays on Node 26.
