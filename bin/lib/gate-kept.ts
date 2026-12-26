@@ -6,10 +6,13 @@ import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { readVersions } from './codelinks.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
-import { contentHash, ledgerRows, reviewerHash } from './gate.ts';
-import type { GatePin } from './gate-format.ts';
+import { contentHash, installedReviewerHashes, ledgerRows, reviewerHash } from './gate.ts';
+import { endedUnits, isPassingRow } from './gate-decision.ts';
+import type { PinRecord, UnitPins } from './gate-decision.ts';
+import type { CodeLanguage, GatePin } from './gate-format.ts';
 import type { createGate, KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
 import { pinEvidencePrints } from './pin-evidence.ts';
+import type { PinEvidencePrints } from './pin-evidence.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
@@ -255,6 +258,17 @@ export function roundFields(gate: Gate, repoRoot: string, filePath: string, repl
 // the units left out with what a failed round kept, the excerpts on its list, and the pins of the units asked about.
 type RoundPins = { unit: string; pins: (GatePin & { evidence: string | null })[] }[];
 export type Round = { asked: string[]; kept: Kept; excerpts: Record<string, string>; pins: RoundPins };
+
+function roundPins(gate: Gate, file: string, language: CodeLanguage, print: PinEvidencePrints, asked?: readonly string[]): RoundPins {
+  if (asked?.length === 0) return [];
+  const units = new Map(gate.draftCut(readFileSync(file), file, language).units.map(({ id, pins }) => [id, pins]));
+  const selected = asked ?? [...units.keys()];
+  return selected.flatMap((unit) => {
+    const pins = units.get(unit);
+    return pins?.length ? [{ unit, pins: pins.map(pin => ({ ...pin, evidence: print(pin.id) })) }] : [];
+  });
+}
+
 export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean, printPin = pinEvidencePrints(vaultPath)): Round {
   const abs = resolve(repoRoot, filePath);
   const language = gate.codeLang(repoRoot, abs);
@@ -262,14 +276,7 @@ export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPat
     : language ? { changed: gate.changedUnits(repoRoot, abs, { vaultPath }), kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
   const { entries } = gate.evidenceFor(abs, vaultPath, { changed: narrowed ? changed : null, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
   const print = excerptPrints(vaultPath);
-  const pins: RoundPins = [];
-  if (language && changed.length) {
-    const units = new Map(gate.draftCut(readFileSync(abs), abs, language.lang).units.map((unit) => [unit.id, unit.pins]));
-    for (const unit of changed) {
-      const attached = units.get(unit);
-      if (attached?.length) pins.push({ unit, pins: attached.map((pin: GatePin) => ({ ...pin, evidence: printPin(pin.id) })) });
-    }
-  }
+  const pins = language ? roundPins(gate, abs, language.lang, printPin, changed) : [];
   return { asked: changed, kept, excerpts: Object.fromEntries(entries.filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])), pins };
 }
 
@@ -291,4 +298,53 @@ export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, 
     if (problem) return { problem: `the excerpt ${id} does not stand: ${problem}` };
   }
   return Object.keys(held).length ? { excerpts: held } : {};
+}
+
+function readPinRecords(value: unknown): PinRecord[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (!isRecord(item)) return [];
+    const { id, key, version, evidence } = item;
+    return typeof id === 'string' && id && typeof key === 'string' && key &&
+      typeof version === 'string' && version && typeof evidence === 'string' && evidence
+      ? [{ id, key, version, evidence }] : [];
+  });
+}
+
+// A manual verdict confirms the current prints. A reviewed verdict confirms the prints bound to its round,
+// and takes the pins of each unit left out from the latest standing row that covers its hash.
+export function verdictPins(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, {
+  reviewed, manualLanguage, printPin,
+}: { reviewed: Round; manualLanguage: CodeLanguage | null; printPin: PinEvidencePrints }): UnitPins | undefined {
+  const confirmed = manualLanguage ? roundPins(gate, resolve(repoRoot, filePath), manualLanguage, printPin) : reviewed.pins;
+  const held = new Map<string, PinRecord[]>();
+  for (const { unit, pins } of confirmed) {
+    const items = pins.flatMap(({ id, key, version, evidence }) => evidence === null ? [] : [{ id, key, version, evidence }]);
+    if (items.length) held.set(unit, items);
+  }
+  if (!manualLanguage) {
+    const asked = new Set(reviewed.asked);
+    const leftOut = Object.entries(gate.draftState(repoRoot, filePath).units).filter(([unit]) => !asked.has(unit));
+    if (leftOut.length) {
+      const file = gate.ledgerKey(repoRoot, filePath);
+      const reviewers = installedReviewerHashes();
+      const print = excerptPrints(vaultPath);
+      const passingRows = ledgerRows(repoRoot).reverse().flatMap(row =>
+        isPassingRow(row, file, reviewers) && isRecord(row.units)
+          ? [{ units: row.units, ended: endedUnits(row, print), pins: isRecord(row.pins) ? row.pins : {} }]
+          : []);
+      for (const [unit, hash] of leftOut) {
+        for (const { units, ended, pins } of passingRows) {
+          // If the same hash occurs twice in one row, preserve the items of the unit's own key.
+          const key = units[unit] === hash && !ended.has(unit) ? unit
+            : Object.keys(units).find(recorded => units[recorded] === hash && !ended.has(recorded));
+          if (key === undefined) continue;
+          const items = readPinRecords(Object.hasOwn(pins, key) ? pins[key] : undefined);
+          if (items.length) held.set(unit, items);
+          break;
+        }
+      }
+    }
+  }
+  return held.size ? Object.fromEntries(held) : undefined;
 }

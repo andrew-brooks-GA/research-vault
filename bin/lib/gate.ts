@@ -20,7 +20,7 @@ import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
-import type { GateSnapshot, UnitExcerpts } from './gate-decision.ts';
+import type { GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
 import type { CodeLanguage, GateCut, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
 import { markdownProvider } from './gate-markdown.ts';
@@ -75,7 +75,9 @@ export type KeptSupport = { hash: string; evidence: Record<string, string> };
 // `excerpts`, on a passing row, holds for each unit the excerpts on the evidence list it was judged with, each with the
 // hash of its text (gate-kept.ts); a row in which it has another form does not count.
 export type { UnitExcerpts } from './gate-decision.ts';
-export type RoundFields = { asked?: string[]; supported?: Record<string, KeptSupport>; kept?: string[]; excerpts?: UnitExcerpts };
+export type RoundFields = {
+  asked?: string[]; supported?: Record<string, KeptSupport>; kept?: string[]; excerpts?: UnitExcerpts; pins?: UnitPins;
+};
 type GateStatus = { file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[] };
 type StagedGate = Pick<GateStatus, 'file' | 'verdict' | 'reviewerChanged' | 'ended'> & { missing?: number; differs?: string[] };
 export type UnitEvidence = {
@@ -119,7 +121,7 @@ const RUN_REVIEWER_FILE = join(PLUGIN_ROOT, 'agents', 'run-reviewer.md');
 const hashReviewer = (file: string) => existsSync(file) ? contentHash(readFileSync(file)) : null;
 export function reviewerHash(): string | null { return hashReviewer(REVIEWER_FILE); }
 export function runReviewerHash(): string | null { return hashReviewer(RUN_REVIEWER_FILE); }
-const reviewers = () => [reviewerHash(), runReviewerHash()];
+export const installedReviewerHashes = () => [reviewerHash(), runReviewerHash()];
 
 // Raw bytes (a Buffer) or a string; a string hashes as its UTF-8 encoding.
 export function contentHash(data: string | Buffer): string { return sha256Hex(data); }
@@ -321,7 +323,7 @@ export function createGate(setup: GateSetup) {
   function buildSnapshot(repoRoot: string, page: string, content: Buffer, cut: GateCut, vaultPath?: string): GateSnapshot {
     const file = ledgerKey(repoRoot, page);
     const rows = ledgerRows(repoRoot);
-    const reviewerHashes = reviewers();
+    const reviewerHashes = installedReviewerHashes();
     const excerptIds = new Set<string>();
     for (const row of rows) {
       if (!isPassingRow(row, file, reviewerHashes) || !isExcerptMap(row.excerpts)) continue;
@@ -356,7 +358,7 @@ export function createGate(setup: GateSetup) {
   function passedWith(repoRoot: string, filePath: string, unitId: string, unitHash: string, print: ExcerptPrints): Record<string, string> {
     const file = ledgerKey(repoRoot, filePath);
     const rows = ledgerRows(repoRoot);
-    const hashes = reviewers();
+    const hashes = installedReviewerHashes();
     const passed = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).reverse().flatMap((row: LedgerRow) => {
       const ended = endedUnits(row, print);
       return Object.entries(isRecord(row.units) ? row.units : {}).filter(([unit, hash]: [string, unknown]) => hash === unitHash && !ended.has(unit))

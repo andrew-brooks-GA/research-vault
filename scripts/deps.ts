@@ -1551,6 +1551,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/excerpt-capture.ts', 'bin/lib/quotes.ts', 'a passage is matched and refused as a quote is', 'matchText'],
   ['bin/lib/gate-kept.ts', 'bin/lib/gate-decision.ts', 'verdictExcerpts writes the excerpts field of a passing row, and endedUnits reads it', 'UnitExcerpts'],
   ['bin/lib/gate-kept.ts', 'bin/lib/gate.ts', 'verdictExcerpts writes the excerpts field that passedWith reads', 'UnitExcerpts'],
+  ['bin/lib/gate.ts', 'bin/lib/gate-kept.ts', 'recordVerdict stores the pins map that verdictPins carries forward from passing rows', 'pins'],
+  ['bin/lib/gate.ts', 'test/gate-pin-record.test.mjs', 'the pin record tests assert the pins field in the appended claims row', 'pins'],
   ['bin/lib/excerpt.ts', 'schema/frontmatter.schema.json', 'the fields an excerpt has are declared for a source', 'excerpt_lines'],
   ['bin/lib/excerpt.ts', 'agents/claims-reviewer.md', 'an excerpt is a source entry that records the address of its document, the form the reviewer looks a URL up in'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'the warning for an excerpt that does not stand is named', 'WARN_EXCERPT_STALE'],

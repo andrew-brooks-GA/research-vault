@@ -8,9 +8,10 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { VERDICTS, renderEvidence, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
+import { passing } from '../lib/gate-decision.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import type { RoundFields } from '../lib/gate.ts';
-import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, worklist } from '../lib/gate-kept.ts';
+import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, verdictPins, worklist } from '../lib/gate-kept.ts';
 import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
@@ -257,6 +258,13 @@ function recordPolicy(
   } else if (expect !== undefined && selects) {
     const changed = hasPins ? ', a file beside it, an excerpt it cites or the evidence of a pin' : ', a file beside it or an excerpt it cites';
     return refusal(`gate: ${screenName(file)}${changed} changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
+  }
+  const language = passing(verdict) ? teachGate.codeLang(repoRoot, absoluteFile) : null;
+  if (language) {
+    const pins = verdictPins(teachGate, repoRoot, absoluteFile, vaultPath, {
+      reviewed, manualLanguage: expect === undefined ? language.lang : null, printPin,
+    });
+    if (pins) round.pins = pins;
   }
   let row;
   try { row = teachGate.recordVerdict(repoRoot, absoluteFile, verdict, note, expected, now, undefined, round); } catch (err) {

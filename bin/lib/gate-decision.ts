@@ -37,6 +37,9 @@ export type GateDecision = {
 };
 
 export type UnitExcerpts = Record<string, Record<string, string>>;
+export type PinRecord = GatePin & { evidence: string };
+export type UnitPins = Record<string, PinRecord[]>;
+
 export const isExcerptMap = (value: unknown): value is UnitExcerpts =>
   isRecord(value) && Object.values(value).every(held => isRecord(held) && Object.values(held).every(print => typeof print === 'string'));
 
