@@ -253,6 +253,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson-format.ts', 'test/gate-pins.test.mjs', 'long lesson blocks and task shape drive the lesson pins', 'data-block'],
   ['bin/lib/task-requirements.ts', 'test/gate-pins.test.mjs', 'the checked task fixture uses the requirements file name and document format', 'requirements.json'],
   ['bin/lib/codelinks.ts', 'test/gate-pins.test.mjs', 'linked declaration syntax and symbol ids drive the code pins', 'sym:'],
+  ['bin/lib/codelinks.ts', 'test/gate-format.test.mjs', 'code link syntax, symbol ids, pin-stripped hash inputs and declaration ranges are pinned', 'sym:'],
+  ['bin/lib/gate.ts', 'test/gate-format.test.mjs', 'declining the code draft preserves the Markdown section hash'],
   ['bin/lib/gate-kept.ts', 'test/gate-pins.test.mjs', 'the dispatch hash input array and its serialization are pinned'],
   ['bin/commands/gate.ts', 'test/gate-pins.test.mjs', 'JSON evidence preserves the ordered evidence shape and review hash', 'reviewHash'],
   ['bin/lib/gate.ts', 'test/gate-precommit.test.mjs', 'the staged gate accepts the installed run reviewer', 'run-reviewer.md'],

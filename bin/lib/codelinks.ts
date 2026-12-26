@@ -20,7 +20,7 @@ import { isInside } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
-import type { CodeLanguage } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GateUnit } from './gate-format.ts';
 
 type CodeConfig = NonNullable<ReturnType<typeof parseProjectConfig>['code']>;
 type CodeLink = { line: number; id: string; key: string | null; version: string | null; symbol: string | null };
@@ -198,8 +198,26 @@ export function codeUnits(text: string, lang: CodeLanguage): CodeUnit[] {
   return units;
 }
 
+function codeCut(text: string, language: CodeLanguage): GateCut {
+  const declarations = codeUnits(text, language);
+  return {
+    units: declarations.map(({ unit, declLine }): GateUnit => ({
+      id: unit,
+      hashInput: unitText(text, language, declLine),
+      invalidatesExactPass: 'never',
+    })),
+    ranges: declarations.map(({ unit, start, end }) => ({ unit, start, end })),
+  };
+}
+
+export const codeProvider: GateFormatProvider = ({ text, language }) => {
+  if (!language) return undefined;
+  const cut = codeCut(text, language);
+  return cut.units.length ? cut : undefined;
+};
+
 export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string, string> {
-  return Object.fromEntries(codeUnits(text, lang).map((codeUnit: CodeUnit): [string, string] => [codeUnit.unit, sha256Hex(unitText(text, lang, codeUnit.declLine))]));
+  return Object.fromEntries(codeCut(text, lang).units.map(({ id, hashInput }) => [id, sha256Hex(hashInput)]));
 }
 
 // A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.

@@ -15,12 +15,16 @@ export type GateCut = {
 };
 export type GateFormatProvider = (draft: GateDraft) => GateCut | undefined;
 
-export function cutDraft(providers: readonly GateFormatProvider[], draft: GateDraft): GateCut {
+export function findFormatCut(providers: readonly GateFormatProvider[], draft: GateDraft): GateCut | undefined {
   for (const provider of providers) {
     const cut = provider(draft);
     if (cut !== undefined) return cut;
   }
-  return {
+  return undefined;
+}
+
+export function cutDraft(providers: readonly GateFormatProvider[], draft: GateDraft): GateCut {
+  return findFormatCut(providers, draft) ?? {
     units: [{ id: 'all', hashInput: draft.text, invalidatesExactPass: 'never' }],
     ranges: [],
   };

@@ -23,9 +23,9 @@ import type { ShortStep } from './short-lesson.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeUnitHashes, checkCodeLinks, worstStatus } from './codelinks.ts';
-import { cutDraft } from './gate-format.ts';
-import type { CodeLanguage } from './gate-format.ts';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
+import { cutDraft, findFormatCut } from './gate-format.ts';
+import type { CodeLanguage, GateUnit } from './gate-format.ts';
 import { markdownProvider, mdUnits, proseHashInputs, repeatedUnitName, slugOf } from './gate-markdown.ts';
 import type { MarkdownUnit } from './gate-markdown.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
@@ -160,15 +160,17 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
 // reopens the data-block holding the figure (for a fact block, the paragraph holding it; none for a figure between fact paragraphs);
 // a missing file hashes differently from a present one. Given the page's path, so src can be resolved as the image lint does.
 // The `task` or `step` block of a checked task includes the requirements file's bytes in its unit hash.
-// With a language, one `sym:<name>` unit per linked declaration; a Markdown draft without data-block
-// elements is one unit per heading section and per table row (mdUnits); a short lesson page is one unit per step and
-// `rest` (stepUnits); anything else, or a code file without an attached link, is one unit, "all". A page whose path ends in .md is never cut as a lesson (pageBlocks).
+function hashUnits(units: readonly GateUnit[]): UnitHashes {
+  return Object.fromEntries(units.map(({ id, hashInput }) => [id, contentHash(hashInput)]));
+}
+
+// Try linked declarations first, then long lesson blocks, short lesson steps and Markdown sections.
+// Short lesson paths without steps use the whole-draft fallback. Markdown paths skip lesson blocks.
 export function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
   const html = typeof content === 'string' ? content : content.toString('utf8');
-  if (lang) {
-    const code = codeUnitHashes(html, lang);
-    if (Object.keys(code).length) return code;
-  }
+  const draft = { text: html, page, language: lang };
+  const code = findFormatCut([codeProvider], draft);
+  if (code) return hashUnits(code.units);
   const units: UnitHashes = {};
   const blocks = pageBlocks(html, page);
   if (!blocks.size) {
@@ -177,8 +179,8 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     if (steps.length) return stepHashes(html, steps);
     // Keep the short page's step ranges in the no-step fallthrough.
     const shortUnits = shortPage ? proseHashInputs(html, proseUnits(html, page)) : [];
-    const hashInputs = shortUnits.length ? shortUnits : cutDraft(shortPage ? [] : [markdownProvider], { text: html, page, language: lang }).units;
-    return Object.fromEntries(hashInputs.map(({ id, hashInput }) => [id, contentHash(hashInput)]));
+    const hashInputs = shortUnits.length ? shortUnits : cutDraft(shortPage ? [] : [markdownProvider], draft).units;
+    return hashUnits(hashInputs);
   }
   const task = page && taskFile(page);
   const requirementsBlock = taskRequirementsBlock(lessonShape(html));

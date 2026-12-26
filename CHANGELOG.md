@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gate format compatibility tests (spec 61):** pin ordered unit hashes, review hashes, evidence ranges and shapes, staged lesson dependency order, and the dispatch hash inputs.
 - **File discovery (spec 61):** `expandFiles` and `codeFiles` take the predicate for skipped folders as a parameter. `FIT_SCRATCH_DIR` and `isFitScratchPath` move from `bin/lib/files.ts` to `bin/lib/fit-store.ts`, `files.ts` no longer imports `lesson-format.ts`, and the callers in `bin/` and `hooks/` pass `isFitScratchPath`, except `codeFiles`, which passes on the predicate it is given.
 - **Markdown gate format (spec 61):** `unitHashes` in `bin/lib/gate.ts` uses `cutDraft` from `bin/lib/gate-format.ts` and `markdownProvider` from `bin/lib/gate-markdown.ts` for Markdown units and the whole-draft fallback. `mdUnits`, `HEADING_RE`, `TABLE_SEP_RE` and `slugOf` move to `gate-markdown.ts`, which also exports `repeatedUnitName`, the helper that was `freeUnitName` inside `mdUnits`; `gate-format.ts` provides the `CodeLanguage` type that `codelinks.ts` and `projectconfig.ts` import.
+- **Code gate format (spec 61):** `codeProvider` and `codeUnitHashes` in `bin/lib/codelinks.ts` share the pin-stripped hash inputs for linked declarations. `unitHashes` in `bin/lib/gate.ts` calls `findFormatCut` of `bin/lib/gate-format.ts` with the code provider first and returns the hashes of its cut when there is one; when there is none, the code after that call runs.
 
 ## [0.22.1] - 2026-12-25
 
