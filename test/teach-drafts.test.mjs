@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
 import { publishLesson, run as teach } from '../bin/commands/teach.ts';
 import { fitSubject, recordFit } from '../bin/lib/fit.ts';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
@@ -41,7 +41,7 @@ function workspace(t, mission = '# Mission\n') {
 }
 
 const fit = (ctx) => assert.equal(recordFit(ctx.root, fitSubject(ctx.draft)).verdict, 'FITS');
-const claims = (ctx) => recordVerdict(ctx.root, ctx.draft, 'PASS');
+const claims = (ctx) => teachGate.recordVerdict(ctx.root, ctx.draft, 'PASS');
 const lint = (ctx) => lintWorkspace(ctx.ws, { entries: [], schema: SCHEMA, teachSchema: TEACH, vaultPath: ctx.vault });
 const lessonFiles = (ctx) => [ctx.draft, ctx.page, ctx.ledger].map((file) => existsSync(file) ? readFileSync(file, 'utf8') : null);
 

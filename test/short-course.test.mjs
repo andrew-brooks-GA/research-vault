@@ -8,7 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, shortSubject } from '../bin/lib/short-checks.ts';
 import { courseFindings, writeCourse } from '../bin/lib/short-course.ts';
 
@@ -107,7 +107,7 @@ function workspace(t, { mission = MISSION, path = PATH_MD, page = PAGE, course, 
   const checked = (file) => {
     const subject = shortSubject(join(ws, file));
     recordShort(subject, vault, { event: 'reader', sha256: createHash('sha256').update(readFileSync(subject.abs)).digest('hex'), verdict: 'GETS THROUGH' }, new Date('2026-12-21T12:00:00Z'));
-    recordVerdict(ws, subject.abs, 'PASS');
+    teachGate.recordVerdict(ws, subject.abs, 'PASS');
   };
   if (published) recordShort(shortSubject(join(ws, FIRST)), vault, { event: 'publish', sha256: createHash('sha256').update(page).digest('hex') }, new Date('2026-12-21T13:00:00Z'));
   return { root, ws, index, ledger, checked, askConfirm, confirm, course: () => readFileSync(index, 'utf8') };

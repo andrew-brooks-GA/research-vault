@@ -6,10 +6,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
 import { run as gateRun } from '../bin/commands/gate.ts';
-import {
-  codeLang, draftState, evidenceFor, referencedImages, referencedScripts, reviewerHash,
-  taskFile, unitEvidence, unitHashes,
-} from '../bin/lib/gate.ts';
+import { reviewerHash } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { dispatchHash } from '../bin/lib/gate-kept.ts';
 
 const NOW = new Date('2026-02-01T00:00:00Z');
@@ -72,7 +70,7 @@ function codeDraft(t, text) {
   const { root, vault } = repository(t, { code: { globs: ['src/*.lua'] } });
   storeSource(vault);
   const file = writeDraft(root, 'src/files.lua', text);
-  return { root, vault, file, code: { lang: codeLang(root, file).lang, versions: {} } };
+  return { root, vault, file, code: { lang: teachGate.codeLang(root, file).lang, versions: {} } };
 }
 
 const LINKED_CODE = `-- per ${CITED_SOURCE}
@@ -147,11 +145,11 @@ function stagedLesson(root, vault) {
   git(root, 'init', '-q');
   git(root, 'add', '--', LONG_PAGE, MISSING_IMAGE);
   rmSync(join(root, MISSING_IMAGE));
-  const gateModule = new URL('../bin/lib/gate.ts', import.meta.url).href;
+  const gateModule = new URL('../bin/lib/teach-gate.ts', import.meta.url).href;
   const result = execFileSync(process.execPath, ['--input-type=module', '-e', `
-    import { stagedGates } from ${JSON.stringify(gateModule)};
+    import { teachGate } from ${JSON.stringify(gateModule)};
     const [root, vault, now] = process.argv.slice(1);
-    console.log(JSON.stringify(stagedGates(root, vault, undefined, root, new Date(now))));
+    console.log(JSON.stringify(teachGate.stagedGates(root, vault, undefined, root, new Date(now))));
   `, root, vault, NOW.toISOString()], { cwd: root, env: testEnv(), timeout: PROCESS_TIMEOUT, encoding: 'utf8' });
   return JSON.parse(result);
 }
@@ -171,18 +169,18 @@ async function evidenceJson(t, root, vault, file) {
 // the ids, uncovered list and entry fingerprint from unitEvidence; the reviewer hash is live.
 test('short lesson keeps its ordered unit hashes and review hash', (t) => {
   const { root, page } = shortLesson(t);
-  assert.deepEqual(Object.entries(unitHashes(readFileSync(page), null, page)), [
+  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(page), null, page)), [
     ['sec:list-files', '1ebbaa50905f340b3814952ac6e2d469b6fec88fe521bc07da052b9f458bd943'],
     ['sec:hidden-files', 'c007eed4fc881fe868df32c7bb8b9f05d6ec1f31b231634df387e5956b5ef031'],
     ['sec:list-files#', '2f5d149d43960b693d7d61c4cccba3ceecd52f8c720a789b063695ae61d3eea7'],
     ['rest', '32a801fae4e133f7489677e71f020775b61553a0d114cbd3d63d61917ce2be42'],
   ]);
-  assert.equal(draftState(root, page).reviewHash, '961870f1910d377b68c41fc911760170c64ec58880366eb2044146af8dfd7ec1');
+  assert.equal(teachGate.draftState(root, page).reviewHash, '961870f1910d377b68c41fc911760170c64ec58880366eb2044146af8dfd7ec1');
 });
 
 test('short lesson evidence keeps rest ranges before, between and after the steps', (t) => {
   const { page, vault } = shortLesson(t);
-  assert.deepEqual(unitEvidence(page, vault, NOW).ranges, [
+  assert.deepEqual(teachGate.unitEvidence(page, vault, NOW).ranges, [
     { unit: 'rest', start: 1, end: 3 },
     { unit: 'sec:list-files', start: 4, end: 7 },
     { unit: 'rest', start: 8, end: 8 },
@@ -195,28 +193,28 @@ test('short lesson evidence keeps rest ranges before, between and after the step
 
 test('linked code keeps its ordered declaration hashes and review hash', (t) => {
   const { root, file, code } = codeDraft(t, LINKED_CODE);
-  assert.deepEqual(Object.entries(unitHashes(readFileSync(file), code.lang, file)), [
+  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(file), code.lang, file)), [
     ['sym:show', '8004a5f85111b3a2c48f7a584ee6585315c796baa4b6f979e8d52efec1243f24'],
     ['sym:hide', '251712a23d1fdfd3c6d9d8c1f5f5a79f9fa8f4c0b81c2d0859727b8728c592d5'],
   ]);
-  assert.equal(draftState(root, file).reviewHash, '3cfc457e2b8af6d3a435283fb15a7364448c99bfa30f00f9c430388f134dcf31');
+  assert.equal(teachGate.draftState(root, file).reviewHash, '3cfc457e2b8af6d3a435283fb15a7364448c99bfa30f00f9c430388f134dcf31');
 });
 
 test('Markdown keeps its ordered preamble, section and table row hashes and review hash', (t) => {
   const { root, file } = markdownDraft(t);
-  assert.deepEqual(Object.entries(unitHashes(readFileSync(file), null, file)), [
+  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(file), null, file)), [
     ['sec:preamble', 'fa78587c026325d3aa38bfdb9666433cec0fc1fb0eb6f95e18ab9720d97cbc3e'],
     ['sec:list-files', '1d83086b329dc6b2b4b54acf591251aaf0b82a001d46e04a6c8d8e06376efb46'],
     ['sec:list-files/ls', '0aea0f325c65e8329c6e7eecc892f656d2b1a5af199d03c1bc14dae2899acb69'],
     ['sec:list-files/ls-a', 'c732334aed0d2e09d822a6d40ab51f2b106dbec47d0da49eb5ca9f05b6e08f72'],
     ['sec:compare-listings', 'c433c71888f09e04baafc2ac464a0d569731094688e56c42fb9ea8edc7fdd0dd'],
   ]);
-  assert.equal(draftState(root, file).reviewHash, 'a6f7a6e5f682286fb3e93c515f708d0d15e6103c16c29712de80d040ad8fb30d');
+  assert.equal(teachGate.draftState(root, file).reviewHash, 'a6f7a6e5f682286fb3e93c515f708d0d15e6103c16c29712de80d040ad8fb30d');
 });
 
 test('Markdown evidence keeps its ordered preamble, section and table row ranges', (t) => {
   const { file, vault } = markdownDraft(t);
-  assert.deepEqual(unitEvidence(file, vault, NOW).ranges, [
+  assert.deepEqual(teachGate.unitEvidence(file, vault, NOW).ranges, [
     { unit: 'sec:preamble', start: 1, end: 1 },
     { unit: 'sec:list-files', start: 3, end: 10 },
     { unit: 'sec:list-files/ls', start: 9, end: 9, row: true },
@@ -227,7 +225,7 @@ test('Markdown evidence keeps its ordered preamble, section and table row ranges
 
 test('long lesson keeps its ordered block and asset hashes and review hash', (t) => {
   const { root, page } = longLesson(t);
-  assert.deepEqual(Object.entries(unitHashes(readFileSync(page), null, page)), [
+  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(page), null, page)), [
     ['fact:0', '2078e8bcb23d91159c320dc43338ebfd6f3d93cdebd6283c768538b94de94317'],
     ['fact:1', '879806359c2ffe82ae0f2320160b330354e46c817882637762e435f490b091d1'],
     ['quiz:0', '17cfa89ce6530e6c56bc2ad4e035e5bf04a7373f45e823e1b99b42cb2670345d'],
@@ -242,22 +240,22 @@ test('long lesson keeps its ordered block and asset hashes and review hash', (t)
     ['img:../assets/missing.svg', 'f6fe5719408810cbfddb59e537251a6d0b4e084d6622dedf63b2b47e92b3efcf'],
     ['img:../assets/file.svg', '50203d5067ad3846bf257c10c56fa495e6143ea8e947196a29f16067e47926ca'],
   ]);
-  assert.equal(draftState(root, page).reviewHash, 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8');
+  assert.equal(teachGate.draftState(root, page).reviewHash, 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8');
 });
 
 test('referencedImages lists existing lesson images in markup order', (t) => {
   const { root, page } = longLesson(t);
-  assert.deepEqual(referencedImages(page), [join(root, 'learn/assets/listing.svg'), join(root, 'learn/assets/file.svg')]);
+  assert.deepEqual(teachGate.referencedImages(page), [join(root, 'learn/assets/listing.svg'), join(root, 'learn/assets/file.svg')]);
 });
 
 test('referencedScripts lists local lesson scripts in markup order', (t) => {
   const { root, page } = longLesson(t);
-  assert.deepEqual(referencedScripts(page), [join(root, 'learn/assets/listing.js'), join(root, 'learn/assets/file.js')]);
+  assert.deepEqual(teachGate.referencedScripts(page), [join(root, 'learn/assets/listing.js'), join(root, 'learn/assets/file.js')]);
 });
 
 test('taskFile locates the requirements beside a numbered lesson', (t) => {
   const { root, page } = longLesson(t);
-  assert.equal(taskFile(page), join(root, REQUIREMENTS));
+  assert.equal(teachGate.taskFile(page), join(root, REQUIREMENTS));
 });
 
 test('stagedGates reports changed lesson dependencies in page dependency order', (t) => {
@@ -278,7 +276,7 @@ test('stagedGates reports changed lesson dependencies in page dependency order',
 
 test('code evidence cites links and has an empty units array without a linked declaration', (t) => {
   const { file, vault, code } = codeDraft(t, `local help = "https://example.org/plain-string"\n\n-- per ${CITED_SOURCE}\n`);
-  assert.deepEqual(Object.entries(evidenceFor(file, vault, { code, now: NOW })), [
+  assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { code, now: NOW })), [
     ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true }]],
     ['uncovered', []],
     ['units', []],
@@ -287,7 +285,7 @@ test('code evidence cites links and has an empty units array without a linked de
 
 test('code evidence lists the linked declaration ranges and statuses in source order', (t) => {
   const { file, vault, code } = codeDraft(t, LINKED_CODE);
-  assert.deepEqual(Object.entries(evidenceFor(file, vault, { code, now: NOW })), [
+  assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { code, now: NOW })), [
     ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true }]],
     ['uncovered', [{ type: 'id', value: UNCOVERED_ID }]],
     ['units', [
@@ -307,7 +305,7 @@ test('block page evidence lists only its existing images', async (t) => {
       { path: 'assets/file.svg', sha256: '865fe15fabe86c5dd116293f508b8026dab10e70701e68541b2c08b60952114c' },
     ]],
   ];
-  assert.deepEqual(Object.entries(evidenceFor(page, vault, { now: NOW })), expected);
+  assert.deepEqual(Object.entries(teachGate.evidenceFor(page, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, page)), [
     ...expected,
     ['reviewHash', 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8'],
@@ -322,7 +320,7 @@ test('block page evidence includes an empty images array when no image exists', 
     ['uncovered', []],
     ['images', []],
   ];
-  assert.deepEqual(Object.entries(evidenceFor(file, vault, { now: NOW })), expected);
+  assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
     ['reviewHash', '2a6ecaf016461674613b8e2562c825c1d678d053dcbf3afa207cfbc7eccc0bdc'],
@@ -337,7 +335,7 @@ test('Markdown evidence omits the images field', async (t) => {
     ['uncovered', []],
     ['units', [{ unit: 'sec:files', start: 1, end: 3, status: 'prose' }]],
   ];
-  assert.deepEqual(Object.entries(evidenceFor(file, vault, { now: NOW })), expected);
+  assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
     ['reviewHash', '594faa4b5fe341f4d586a066646e6b7bbcd4bc77cd2e8e1f06d91738f8964282'],
@@ -351,8 +349,8 @@ test('Markdown dispatch hash keeps its ordered inputs and evidence fingerprint',
   const file = writeDraft(root, name, `# List files\n\n<!-- evidence: ${CITED_SOURCE} -->\n\n## Compare\n\n<!-- evidence: ${UNCOVERED_ID} -->\n`);
   const changed = ['sec:list-files', 'sec:compare'];
   const extra = [UNCOVERED_ID, EXTRA_ID, UNCOVERED_ID];
-  const evidence = unitEvidence(file, vault, NOW);
-  const { reviewHash } = draftState(root, file);
+  const evidence = teachGate.unitEvidence(file, vault, NOW);
+  const { reviewHash } = teachGate.draftState(root, file);
   // Reviewer edits legitimately change this slot. The rest of the input is pinned to the original bytes.
   const dispatchInput = [
     'dispatch.md',

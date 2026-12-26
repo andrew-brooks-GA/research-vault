@@ -27,7 +27,8 @@ import { changedParts, keptHashes, readerBrief } from '../lib/short-reader.ts';
 import { replayPage, REPLAY_TIMEOUT_MS, spaceText } from '../lib/short-replay.ts';
 import type { ReplayRow } from '../lib/short-replay.ts';
 import { assertStorable, storeRun } from '../lib/short-run.ts';
-import { appendLedgerRow, hasVerdict } from '../lib/gate.ts';
+import { appendLedgerRow } from '../lib/gate.ts';
+import { teachGate } from '../lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
 import { REDACTED } from '../lib/secrets.ts';
@@ -424,7 +425,7 @@ function readmeLine(ws: string, args: Args) {
   if (!isInside(ws, file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return 'readme: missing';
   try {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
-    return hasVerdict(file, vaultPath, ws) ? 'readme: ok' : 'readme: ungated';
+    return teachGate.hasVerdict(file, vaultPath, ws) ? 'readme: ok' : 'readme: ungated';
   } catch (err) {
     if (errorCode(err) === OUTSIDE_PROJECT_VAULT) throw err;
     return 'readme: ungated';
@@ -740,7 +741,7 @@ export function publishLesson(ws: string, selector: string, vaultPath: string): 
   ensureAbsent();
   const subject = fitSubject(draft);
   if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
-  if (!hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
+  if (!teachGate.hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
   if (subject && !lessonFits(draft, vaultPath)) throw new Error('draft needs a current FITS verdict from the fit gate');
 
   assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });

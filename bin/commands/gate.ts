@@ -7,7 +7,8 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { VERDICTS, draftState, recordVerdict, gateStatus, evidenceFor, renderEvidence, renderChangedUnits, changedUnits, codeLang, ledgerRoot, stagedGates, missingEvidence, unitEvidence, appendLedgerRow, ledgerKey } from '../lib/gate.ts';
+import { VERDICTS, renderEvidence, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
+import { teachGate } from '../lib/teach-gate.ts';
 import type { RoundFields } from '../lib/gate.ts';
 import { PACKET_EVENT, dispatchHash, roundFields, roundHash, roundOf, verdictExcerpts, worklist } from '../lib/gate-kept.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
@@ -21,7 +22,7 @@ import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import type { ExitCode } from '../lib/exit-codes.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
-type StagedGate = ReturnType<typeof stagedGates>[number];
+type StagedGate = ReturnType<typeof teachGate.stagedGates>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
@@ -133,7 +134,7 @@ function stagedPolicy({ vault, check }: StagedRequest, cwd: string, now: Date): 
     return result(EXIT_OK, stdout('staged gated files: none (no .research-vault.json binding here, so nothing is gated)\n'));
   }
   const { path: vaultPath } = resolveVault({ flag: vault ?? null, cwd });
-  const rows = stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now, vault);
+  const rows = teachGate.stagedGates(dirname(hit.path), vaultPath, hit.config, cwd, now, vault);
   const output = rows.length ? rows.map((row) => stdout(`${screenName(row.file)}: ${label(row)}\n`)) : [stdout('staged gated files: none\n')];
   const exitCode = check && rows.some((row) => !row.verdict) ? EXIT_FAIL : EXIT_OK;
   return { exitCode, output };
@@ -164,31 +165,31 @@ function evidencePolicy(
   { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
 ): GateResult {
   // What gate record --expect compares: the hash of what a row would store, taken before the list is derived.
-  const { reviewHash, sha256 } = draftState(repoRoot, absoluteFile);
-  const language = codeLang(repoRoot, absoluteFile);
+  const { reviewHash, sha256 } = teachGate.draftState(repoRoot, absoluteFile);
+  const language = teachGate.codeLang(repoRoot, absoluteFile);
   // With --changed, the list of a Markdown draft or a short page holds only the citations in the changed units
   // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-kept.ts).
-  const round = roundOf(repoRoot, absoluteFile, vaultPath, now, changedOnly);
+  const round = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, changedOnly);
   const changed = changedOnly ? round.asked : null;
   const kept = Object.keys(round.kept);
   const roundReviewHash = roundHash(reviewHash, round);
-  const evidence = evidenceFor(absoluteFile, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
+  const evidence = teachGate.evidenceFor(absoluteFile, vaultPath, { extra, changed, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
   // An evidence packet for a run's own synthesis (spec 54 item 5): built before anything is printed, or not at all.
   let packet = null;
   if (packetRequest) {
     // A round on a packet keeps no support, and its reply does not say it was one: the ledger does.
-    const mark = () => appendLedgerRow(repoRoot, { ts: now.toISOString(), event: PACKET_EVENT, file: ledgerKey(repoRoot, absoluteFile), sha256 });
+    const mark = () => appendLedgerRow(repoRoot, { ts: now.toISOString(), event: PACKET_EVENT, file: teachGate.ledgerKey(repoRoot, absoluteFile), sha256 });
     try { packet = buildPacket(vaultPath, evidence.entries, resolve(cwd, packetRequest.directory), packetRequest.run, PLUGIN_ROOT, now, mark); } catch (err) {
       const message = err instanceof Error || isRecord(err) ? err.message : undefined;
       return refusal(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}`);
     }
   }
-  const dispatch = changed?.length && !packet && !language ? dispatchHash(ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, unitEvidence(absoluteFile, vaultPath, now)) : null;
+  const dispatch = changed?.length && !packet && !language ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
   if (json) {
     return result(EXIT_OK, { stream: 'json', value: { ...evidence, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
   }
   let text = renderEvidence(evidence);
-  if (changed) text += renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units);
+  if (changed) text += teachGate.renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units);
   if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
   if (dispatch) text += `dispatch hash: ${dispatch}\n`;
   text += `review hash: ${roundReviewHash}\n`;
@@ -198,47 +199,47 @@ function evidencePolicy(
 }
 
 function changedPolicy({ repoRoot, absoluteFile, vaultPath }: DraftContext): GateResult {
-  const units = changedUnits(repoRoot, absoluteFile, { vaultPath });
-  return result(units.length ? EXIT_FAIL : EXIT_OK, stdout(renderChangedUnits(repoRoot, absoluteFile, units)));
+  const units = teachGate.changedUnits(repoRoot, absoluteFile, { vaultPath });
+  return result(units.length ? EXIT_FAIL : EXIT_OK, stdout(teachGate.renderChangedUnits(repoRoot, absoluteFile, units)));
 }
 
 function recordPolicy(
   { file, verdict, note, expect, reply }: RecordRequest,
   { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
 ): GateResult {
-  const { reviewHash } = draftState(repoRoot, absoluteFile);
+  const { reviewHash } = teachGate.draftState(repoRoot, absoluteFile);
   let round: RoundFields = {}, expected = expect, problem: string | undefined;
   if (reply !== undefined) {
     const replyFile = resolve(cwd, reply.file);
-    const replyRefusal = codeLang(repoRoot, absoluteFile) ? 'a code file keeps nothing of a failed round; record it without --reply'
+    const replyRefusal = teachGate.codeLang(repoRoot, absoluteFile) ? 'a code file keeps nothing of a failed round; record it without --reply'
       : !statSync(replyFile, { throwIfNoEntry: false })?.isFile() || statSync(replyFile).size > REPLY_MAX_BYTES ? `--reply is not a file of at most ${REPLY_MAX_BYTES} bytes` : null;
     if (replyRefusal) {
       return refusal(`gate: ${screenName(file)}: ${replyRefusal}; nothing recorded`);
     }
     const { dispatch, extra } = reply;
-    const { changed } = worklist(repoRoot, absoluteFile, vaultPath, now);
-    const vault = unitEvidence(absoluteFile, vaultPath, now);
-    if (dispatch.toLowerCase() !== dispatchHash(ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, vault)) {
+    const { changed } = worklist(teachGate, repoRoot, absoluteFile, vaultPath, now);
+    const vault = teachGate.unitEvidence(absoluteFile, vaultPath, now);
+    if (dispatch.toLowerCase() !== dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, vault)) {
       return refusal(`gate: ${screenName(file)}: --dispatch is not the dispatch hash of the draft, its changed units and its evidence as they are now (give the same --extra ids); nothing recorded`);
     }
-    ({ problem, ...round } = roundFields(repoRoot, absoluteFile, readFileSync(replyFile, 'utf8'), changed, extra, vault));
+    ({ problem, ...round } = roundFields(teachGate, repoRoot, absoluteFile, readFileSync(replyFile, 'utf8'), changed, extra, vault));
     expected ??= reviewHash;
   }
   // The hash `gate evidence` printed is that of a round with --changed, or else on the whole draft. It is not the review
   // hash itself when units were left out or excerpts were on the list (roundHash).
-  let reviewed = roundOf(repoRoot, absoluteFile, vaultPath, now, true);
+  let reviewed = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, true);
   const present = roundHash(reviewHash, reviewed);
   let matches = expect === undefined || present === expect.toLowerCase();
   let selects = Object.keys(reviewed.excerpts).length > 0;
   if (!matches) {
-    const whole = roundOf(repoRoot, absoluteFile, vaultPath, now, false);
+    const whole = roundOf(teachGate, repoRoot, absoluteFile, vaultPath, now, false);
     matches = roundHash(reviewHash, whole) === expect?.toLowerCase();
     if (matches) reviewed = whole;
     selects ||= Object.keys(whole.excerpts).length > 0;
   }
   if (verdict !== 'FAIL-as-sent') {
     // Said before the hashes are compared, since a changed excerpt also gives another hash.
-    const { problem: fallen, excerpts } = verdictExcerpts(repoRoot, absoluteFile, vaultPath, reviewed);
+    const { problem: fallen, excerpts } = verdictExcerpts(teachGate, repoRoot, absoluteFile, vaultPath, reviewed);
     if (fallen) {
       return refusal(`gate: ${screenName(file)}: ${screenText(fallen, ERROR_DISPLAY_MAX)}; cut it again from the present text and cite the new entry; nothing recorded`);
     }
@@ -251,7 +252,7 @@ function recordPolicy(
     return refusal(`gate: ${screenName(file)}, a file beside it or an excerpt it cites changed since gate evidence (review hash ${expect.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS).toLowerCase()}, now ${present.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}); nothing recorded`);
   }
   let row;
-  try { row = recordVerdict(repoRoot, absoluteFile, verdict, note, expected, now, undefined, round); } catch (err) {
+  try { row = teachGate.recordVerdict(repoRoot, absoluteFile, verdict, note, expected, now, undefined, round); } catch (err) {
     const code = errorCode(err);
     if (code === 'UNIT_NAME_SCREENED') {
       const units = isRecord(err) ? err.units : undefined;
@@ -269,8 +270,8 @@ function recordPolicy(
 }
 
 function statusPolicy({ check }: StatusRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext, emit: Emit): GateResult {
-  const status = gateStatus(repoRoot, absoluteFile, { vaultPath });
-  const statusWithMissing = status.verdict ? status : { ...status, missing: missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now) };
+  const status = teachGate.gateStatus(repoRoot, absoluteFile, { vaultPath });
+  const statusWithMissing = status.verdict ? status : { ...status, missing: teachGate.missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now) };
   // The claims line precedes the fit lookup, which can throw while reading the lesson or its evidence.
   emit(stdout(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`));
   const subject = fitSubject(absoluteFile);

@@ -11,7 +11,8 @@ import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { listStale } from '../bin/lib/stale.ts';
-import { findWorkspaces, reviewerHash, contentHash } from '../bin/lib/gate.ts';
+import { reviewerHash, contentHash } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
@@ -87,7 +88,7 @@ export function main(): void {
           } catch { /* not a checkout of this plugin */ }
           let schema: ReturnType<typeof loadSchema> | undefined;
           const context = { manifest, schema: () => schema ??= loadSchema(PLUGIN_ROOT, { vaultPath }) };
-          for (const ws of findWorkspaces(root, vaultPath)) {
+          for (const ws of teachGate.findWorkspaces(root, vaultPath)) {
             try {
               const line = workspaceBrief(ws, vaultPath, now, relative(root, ws) || basename(ws), context);
               if (line) process.stdout.write(line + '\n');

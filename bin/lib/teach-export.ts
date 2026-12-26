@@ -10,7 +10,8 @@ import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, attrOf, openingTags, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
-import { WORKSPACE_GATES, hasVerdict } from './gate.ts';
+import { WORKSPACE_GATES } from './lesson-gate.ts';
+import { teachGate } from './teach-gate.ts';
 import { fitSubject, lessonFits } from './fit.ts';
 import { readLabs, checkLessonLabPin, labScripts, readLabScript, labSecretValues } from './labs.ts';
 import { scanCast } from './cast.ts';
@@ -263,7 +264,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     else if (!gated.has(join(ws, filePath))) notGated.push(filePath);
     else {
       const page = join(ws, filePath);
-      if (!hasVerdict(page, vaultPath, ws)) ungated.push(filePath);
+      if (!teachGate.hasVerdict(page, vaultPath, ws)) ungated.push(filePath);
       else if (fitSubject(page) && !lessonFits(page, vaultPath)) { ungated.push(filePath); misfit.add(filePath); }
       else pages.push(filePath);
     }
@@ -292,7 +293,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     if (!refusal || !skipUngated && !overShortMax(content)) shortPages.set(filePath, content.toString('utf8'));
   }
   let readme = readmeText(ws);
-  if (readme !== null && !hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
+  if (readme !== null && !teachGate.hasVerdict(join(ws, 'README.md'), vaultPath, ws)) ungated.push('README.md');
   if (skipUngated && ungated.includes('README.md')) readme = null;
   if (!skipUngated) pages.push(...ungated.filter((ungatedPath) => ungatedPath !== 'README.md' && !shortRefused.has(ungatedPath))); // checked too, so one run lists every refusal
   const kept = new Set(pages);

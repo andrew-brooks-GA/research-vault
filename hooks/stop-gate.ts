@@ -11,7 +11,8 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
-import { gatedFiles, gateStatus, ledgerKey, relativeFile, referencedImages, referencedScripts, taskFile, missingEvidence } from '../bin/lib/gate.ts';
+import { relativeFile } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
@@ -20,7 +21,7 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
-type StopConfig = NonNullable<Parameters<typeof gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
+type StopConfig = NonNullable<Parameters<typeof teachGate.gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
 type MissingVerdict = {
   file: string; sha256: string; missing?: number;
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
@@ -55,16 +56,18 @@ export function cleanInGit(repoRoot: string, file: string): boolean {
 // { file, line, symbol, id, key, version, declared } for a link pinned to a version a changed versions file no longer declares.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
   const changed = (candidateFile: string) => statSync(candidateFile).mtimeMs >= since && !cleanInGit(repoRoot, candidateFile);
-  const cache: Parameters<typeof missingEvidence>[4] = {};
-  const changedPages = gatedFiles(repoRoot, vaultPath, cfg)
-    .filter((gatedFile: string) => changed(gatedFile) || [...referencedImages(gatedFile), ...referencedScripts(gatedFile), taskFile(gatedFile)].some((dep: string | null) => dep && changed(dep)));
+  const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
+  const changedPages = teachGate.gatedFiles(repoRoot, vaultPath, cfg)
+    .filter((gatedFile: string) => changed(gatedFile) || [
+      ...teachGate.referencedImages(gatedFile), ...teachGate.referencedScripts(gatedFile), teachGate.taskFile(gatedFile),
+    ].some((dep: string | null) => dep && changed(dep)));
   const out: MissingGate[] = [];
   for (const gatedFile of changedPages) {
-    const { verdict, sha256, units } = gateStatus(repoRoot, gatedFile, { vaultPath });
+    const { verdict, sha256, units } = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath });
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
-      const missing = missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
+      const missing = teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
       out.push({ file, sha256, ...(missing && { missing }) });
     }
     if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath)) out.push({ file, gate: 'fit' });
@@ -76,7 +79,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       for (const link of extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg))) {
         if (link.key === null || !keys.includes(link.key)) continue;
         const declared = versions[link.key];
-        if (link.version !== declared) out.push({ file: ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared });
+        if (link.version !== declared) out.push({ file: teachGate.ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared });
       }
     }
   }

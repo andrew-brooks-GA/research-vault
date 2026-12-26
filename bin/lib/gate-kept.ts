@@ -5,10 +5,12 @@ import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { readVersions } from './codelinks.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
-import { changedUnits, codeLang, contentHash, draftState, evidenceFor, ledgerKey, ledgerRows, passedWith, reviewerHash, unitEvidence } from './gate.ts';
-import type { KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
+import { contentHash, ledgerRows, reviewerHash } from './gate.ts';
+import type { createGate, KeptSupport, RoundFields, UnitEvidence, UnitExcerpts, UnitRange } from './gate.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord } from './unknowns.ts';
+
+type Gate = ReturnType<typeof createGate>;
 
 type LedgerRow = ReturnType<typeof ledgerRows>[number];
 type Kept = Record<string, KeptSupport>;
@@ -56,14 +58,14 @@ function evidenceStands(unit: string, { evidence }: KeptSupport, vault: UnitEvid
 
 // The units no passing row covers, less those a failed round keeps. With nothing left to ask, all of them are asked:
 // a pass always comes from a round that reviewed something.
-export function worklist(repoRoot: string, filePath: string, vaultPath: string, now: Date): Worklist {
-  const pending = changedUnits(repoRoot, filePath, { vaultPath });
+export function worklist(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date): Worklist {
+  const pending = gate.changedUnits(repoRoot, filePath, { vaultPath });
   const reviewer = reviewerHash();
-  const support = reviewer ? recordedSupport(ledgerRows(repoRoot), ledgerKey(repoRoot, filePath), reviewer) : new Map<string, KeptSupport>();
-  const { units } = draftState(repoRoot, filePath);
+  const support = reviewer ? recordedSupport(ledgerRows(repoRoot), gate.ledgerKey(repoRoot, filePath), reviewer) : new Map<string, KeptSupport>();
+  const { units } = gate.draftState(repoRoot, filePath);
   const candidates = [...support].filter(([unit, { hash }]: [string, KeptSupport]) => pending.includes(unit) && units[unit] === hash && !isRepeated(unit, Object.keys(units)));
   if (!candidates.length) return { changed: pending, kept: {} };
-  const vault = unitEvidence(resolve(repoRoot, filePath), vaultPath, now);
+  const vault = gate.unitEvidence(resolve(repoRoot, filePath), vaultPath, now);
   const kept: Kept = Object.fromEntries(candidates.filter(([unit, value]: [string, KeptSupport]) => evidenceStands(unit, value, vault)));
   const changed = pending.filter((unit: string) => !Object.hasOwn(kept, unit));
   return changed.length ? { changed, kept } : { changed: pending, kept: {} };
@@ -223,8 +225,8 @@ export function readReply(reply: string, asked: readonly string[], drafted: read
 // round's whole list. A unit whose rows name an entry that was not on the list keeps nothing. A unit a finding names
 // is decided by this round too, though it was not asked about. A reply that cannot be read says nothing of what was
 // asked, so its row ends the support of earlier rounds (recordedSupport).
-export function roundFields(repoRoot: string, filePath: string, reply: string, changed: readonly string[], extra: readonly string[], vault: UnitEvidence): RoundFields & { problem?: string } {
-  const { units, sha256 } = draftState(repoRoot, filePath);
+export function roundFields(gate: Gate, repoRoot: string, filePath: string, reply: string, changed: readonly string[], extra: readonly string[], vault: UnitEvidence): RoundFields & { problem?: string } {
+  const { units, sha256 } = gate.draftState(repoRoot, filePath);
   // By content and not by file: a copy or a renamed draft has the packet's round too.
   if (ledgerRows(repoRoot).some((row: LedgerRow) => row.event === PACKET_EVENT && row.sha256 === sha256)) return { problem: 'an evidence packet was made for this content, and a round on a packet keeps nothing' };
   const read = readReply(reply, changed, Object.keys(units), vault.ranges);
@@ -247,12 +249,12 @@ export function roundFields(repoRoot: string, filePath: string, reply: string, c
 // One round as `gate evidence` lists it: the units asked about (those of the worklist with --changed, else every unit),
 // the units left out with what a failed round kept, and the excerpts on its list, each with the hash of its text.
 export type Round = { asked: string[]; kept: Kept; excerpts: Record<string, string> };
-export function roundOf(repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean): Round {
+export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean): Round {
   const abs = resolve(repoRoot, filePath);
-  const language = codeLang(repoRoot, abs);
-  const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(draftState(repoRoot, abs).units), kept: {} }
-    : language ? { changed: changedUnits(repoRoot, abs, { vaultPath }), kept: {} } : worklist(repoRoot, abs, vaultPath, now);
-  const { entries } = evidenceFor(abs, vaultPath, { changed: narrowed ? changed : null, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
+  const language = gate.codeLang(repoRoot, abs);
+  const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(gate.draftState(repoRoot, abs).units), kept: {} }
+    : language ? { changed: gate.changedUnits(repoRoot, abs, { vaultPath }), kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
+  const { entries } = gate.evidenceFor(abs, vaultPath, { changed: narrowed ? changed : null, code: language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) }, now });
   const print = excerptPrints(vaultPath);
   return { asked: changed, kept, excerpts: Object.fromEntries(entries.filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])) };
 }
@@ -260,14 +262,14 @@ export function roundOf(repoRoot: string, filePath: string, vaultPath: string, n
 // The excerpts each unit's passing verdict rests on, for the row that records it: those on the list of this round for
 // the units it was asked about, those among the evidence a failed round kept for the units left out of it, and for the
 // rest those of the row that passed them. `problem` names one that does not stand: no verdict can rest on it.
-export function verdictExcerpts(repoRoot: string, filePath: string, vaultPath: string, { asked, kept, excerpts }: Round): { excerpts?: UnitExcerpts; problem?: string } {
+export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, { asked, kept, excerpts }: Round): { excerpts?: UnitExcerpts; problem?: string } {
   const print = excerptPrints(vaultPath);
   const held: UnitExcerpts = {};
-  for (const [unit, hash] of Object.entries(draftState(repoRoot, filePath).units)) {
+  for (const [unit, hash] of Object.entries(gate.draftState(repoRoot, filePath).units)) {
     const support = Object.hasOwn(kept, unit) ? kept[unit] : undefined;
     const own = asked.includes(unit) ? excerpts
       : support ? Object.fromEntries(Object.keys(support.evidence).filter((id: string) => isExcerpt(vaultPath, id)).map((id: string) => [id, print(id) ?? '']))
-        : passedWith(repoRoot, filePath, unit, hash, print);
+        : gate.passedWith(repoRoot, filePath, unit, hash, print);
     if (Object.keys(own).length) held[unit] = own;
   }
   for (const id of new Set([...Object.keys(excerpts), ...Object.values(held).flatMap((own: Record<string, string>) => Object.keys(own))])) {

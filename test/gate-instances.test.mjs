@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { coreGate } from '../bin/lib/gate.ts';
+import { coreGate, LEDGER_FILENAME } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { tmpVault } from './helpers.mjs';
+import { testEnv, tmpVault } from './helpers.mjs';
 
 const LESSON_PATH = 'learn/lessons/0001-total.html';
 const BLOCKS = '<section data-block="fact"><p>Find the total.</p></section><section data-block="note">Use addition.</section>';
@@ -54,6 +55,49 @@ test('a lesson draft shares the published ledger key only in the teaching gate',
   const draft = write('learn/drafts/0001-total.html', BLOCKS);
   assert.equal(teachGate.ledgerKey(root, draft), 'learn/lessons/0001-total.html');
   assert.equal(coreGate.ledgerKey(root, draft), 'learn/drafts/0001-total.html');
+});
+
+function fitScratchEntry(t, languages) {
+  const { root, write } = workspace(t);
+  execFileSync('git', ['init', '-q'], { cwd: root, env: testEnv(), timeout: 10_000 });
+  const vault = 'learn/.teach-fit/vault';
+  write('.research-vault.json', JSON.stringify({
+    vault,
+    code: {
+      globs: [`${vault}/notes/*.md`],
+      ...(languages && { languages }),
+    },
+  }));
+  const entry = write(`${vault}/notes/2026-01-01-total.md`, [
+    '# Addition',
+    'Add the numbers.',
+    '## Example',
+    '<!-- per 2026-01-01-addition -->',
+    'function total()',
+    '',
+  ].join('\n'));
+  return { root, entry, ledger: join(root, LEDGER_FILENAME) };
+}
+
+test('a code-linked Markdown entry in a fit scratch vault uses sections only in the teaching gate', (t) => {
+  const { root, entry } = fitScratchEntry(t, {
+    '.md': { comment: '^<!-- (.*?) -->$', decl: '^function (\\w+)\\(' },
+  });
+  assert.deepEqual(Object.keys(teachGate.draftState(root, entry).units), ['sec:addition', 'sec:example']);
+  assert.deepEqual(Object.keys(coreGate.draftState(root, entry).units), ['sym:total']);
+});
+
+test('only the teaching gate records a fit scratch Markdown PASS without a code language', (t) => {
+  const teaching = fitScratchEntry(t);
+  const row = teachGate.recordVerdict(teaching.root, teaching.entry, 'PASS');
+  assert.equal(row.verdict, 'PASS');
+  assert.equal(existsSync(teaching.ledger), true);
+
+  const core = fitScratchEntry(t);
+  assert.throws(() => coreGate.recordVerdict(core.root, core.entry, 'PASS'), {
+    message: /^no language for \.md in code\.globs/,
+  });
+  assert.equal(existsSync(core.ledger), false);
 });
 
 test('only the teaching gate reports a lesson’s referenced images', (t) => {

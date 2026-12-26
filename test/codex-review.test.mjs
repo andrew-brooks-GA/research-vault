@@ -6,6 +6,8 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpVault, fixtureVault, put, codeRepo, testEnv } from './helpers.mjs';
 import { reviewRequest, runCodexReview } from '../bin/lib/codex-review.ts';
+import { coreGate } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 
 function setup(t) {
   const root = tmpVault('rv-review-');
@@ -20,10 +22,10 @@ const response = text => ({ status: 0, stdout: JSON.stringify({ type: 'item.comp
 
 test('fresh Codex review declares exact evidence and preserves policy, without writing a ledger', t => {
   const options = setup(t);
-  const request = reviewRequest(options);
+  const request = reviewRequest(teachGate, options);
   assert.match(request.prompt, /2026-01-01-fx-experiment \[experiment, active\]/);
   assert.match(request.prompt, /changed units: sec:claim/);
-  const r = runCodexReview(options, { spawn: (command, args, opts) => {
+  const r = runCodexReview(teachGate, options, { spawn: (command, args, opts) => {
     assert.equal(command, 'codex'); assert.ok(args.includes('--ephemeral'));
     assert.ok(args.includes('read-only')); assert.ok(args.includes('project_doc_max_bytes=0'));
     assert.ok(!args.includes('resume')); assert.ok(!args.includes('fork'));
@@ -36,11 +38,18 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
 });
 
+test('a Codex review request uses the supplied core gate for a lesson page', t => {
+  const { root, vault } = setup(t);
+  const draft = join(root, 'lesson.html');
+  writeFileSync(draft, '<section data-block="note">Add the numbers.</section>');
+  assert.deepEqual(reviewRequest(coreGate, { draft, vault }).units, ['all']);
+});
+
 test('the Codex prompt lists a plain changed lesson image unit like gate evidence --changed', t => {
   const { root, vault } = setup(t);
   const draft = join(root, 'lesson.html');
   writeFileSync(draft, '<section data-block="mission"><img src="../assets/ab c.png"></section>');
-  const request = reviewRequest({ draft, vault });
+  const request = reviewRequest(teachGate, { draft, vault });
   assert.equal(request.prompt.split('Evidence (read ONLY these vault entries):\n')[1],
     'changed units: mission, rest, img:../assets/ab c.png\n');
 });
@@ -50,7 +59,7 @@ test('reviewRequest refuses a changed lesson block with a marked name before ret
   const draft = join(root, 'lesson.html');
   const html = '<section data-block="top\u200bic">One.</section>';
   writeFileSync(draft, html);
-  assert.throws(() => reviewRequest({ draft, vault }), {
+  assert.throws(() => reviewRequest(teachGate, { draft, vault }), {
     message: 'review draft has a changed unit whose name cannot be printed as it is; give it a plain name',
   });
   assert.equal(readFileSync(draft, 'utf8'), html);
@@ -62,7 +71,7 @@ test('the Codex prompt screens the file key on its unit range line', t => {
   const { root, vault } = setup(t);
   const draft = join(root, 'a\u200bb.md');
   writeFileSync(draft, '# Claim\n');
-  const request = reviewRequest({ draft, vault });
+  const request = reviewRequest(teachGate, { draft, vault });
   assert.equal(request.prompt.split('Evidence (read ONLY these vault entries):\n')[1],
     'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose\n');
 });
@@ -117,17 +126,17 @@ test("S-23: SECURITY.md's inventory says what host review codex hands to codex a
 test('review rejects process failure, missing/conflicting verdicts and changed inputs', t => {
   const o = setup(t);
   for (const result of [{ status: 1, stderr: 'no auth' }, response('No verdict'), response('VERDICT: PASS\nVERDICT: FAIL-as-sent')]) {
-    assert.throws(() => runCodexReview(o, { spawn: () => result }));
+    assert.throws(() => runCodexReview(teachGate, o, { spawn: () => result }));
     assert.equal(existsSync(o.out), false);
   }
-  assert.throws(() => runCodexReview(o, { spawn: () => { writeFileSync(o.draft, 'changed'); return response('VERDICT: PASS'); } }), /draft changed/);
+  assert.throws(() => runCodexReview(teachGate, o, { spawn: () => { writeFileSync(o.draft, 'changed'); return response('VERDICT: PASS'); } }), /draft changed/);
   assert.equal(existsSync(o.out), false);
 });
 
 test('review refuses stale extra evidence and detects a new contradictory entry during execution', t => {
   const o = setup(t);
-  assert.throws(() => reviewRequest({ ...o, extra: ['2026-01-01-old'] }), /stale/);
-  assert.throws(() => runCodexReview(o, { spawn: () => {
+  assert.throws(() => reviewRequest(teachGate, { ...o, extra: ['2026-01-01-old'] }), /stale/);
+  assert.throws(() => runCodexReview(teachGate, o, { spawn: () => {
     put(o.vault, 'note', '2026-11-13-contradiction', { sources: [], confidence: 'high' }, 'Not so.');
     return response('VERDICT: PASS');
   } }), /evidence changed/);
@@ -138,14 +147,14 @@ test('lesson reader needs no vault and refuses to replace an existing report', t
   const root = tmpVault('rv-reader-'); t.after(() => rmSync(root, { recursive: true, force: true }));
   const draft = join(root, 'README.md'), out = join(root, 'reader.json');
   writeFileSync(draft, '# Read this\n');
-  const result = runCodexReview({ draft, out, role: 'lesson-reader' }, { spawn: () => response('Findings\nVERDICT: REVISE') });
+  const result = runCodexReview(teachGate, { draft, out, role: 'lesson-reader' }, { spawn: () => response('Findings\nVERDICT: REVISE') });
   assert.equal(result.verdict, 'REVISE');
-  assert.throws(() => runCodexReview({ draft, out, role: 'lesson-reader' }), /already exists/);
+  assert.throws(() => runCodexReview(teachGate, { draft, out, role: 'lesson-reader' }), /already exists/);
 });
 
 test('relative --vault becomes absolute before the fresh session starts', t => {
   const o = setup(t);
-  const request = reviewRequest({ ...o, vault: relative(process.cwd(), o.vault) });
+  const request = reviewRequest(teachGate, { ...o, vault: relative(process.cwd(), o.vault) });
   assert.equal(request.vaultPath, o.vault);
   assert.ok(request.prompt.includes(`Vault: ${o.vault}`));
 });
@@ -155,7 +164,7 @@ test('code drafts use code links instead of treating runtime URL literals as pro
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const draft = join(root, 'src/a.lua');
   writeFileSync(draft, readFileSync(draft, 'utf8').replace('return 1', 'return "https://example.org/runtime-url"'));
-  const request = reviewRequest({ draft, vault });
+  const request = reviewRequest(teachGate, { draft, vault });
   assert.match(request.prompt, /unit sym:f/);
   assert.ok(!request.prompt.includes('https://example.org/runtime-url'));
 });
@@ -165,7 +174,7 @@ test('unattached code citations stop review just as they stop check --check', t 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const draft = join(root, 'src/a.lua');
   writeFileSync(draft, readFileSync(draft, 'utf8') + '\n-- per 2026-01-01-fx-doc\n');
-  assert.throws(() => reviewRequest({ draft, vault }), /code evidence is not clean/);
+  assert.throws(() => reviewRequest(teachGate, { draft, vault }), /code evidence is not clean/);
 });
 
 for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"text"'], ['list', '[]']]) {
@@ -173,26 +182,26 @@ for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"text"
     const options = setup(t);
     const result = response('VERDICT: PASS');
     result.stdout = line + '\n' + result.stdout;
-    assert.equal(runCodexReview(options, { spawn: () => result }).response, 'VERDICT: PASS');
+    assert.equal(runCodexReview(teachGate, options, { spawn: () => result }).response, 'VERDICT: PASS');
   });
 }
 
 test('review without a completed item rejects the missing verdict without writing a report', t => {
   const options = setup(t);
   const result = { status: 0, stdout: '{"type":"item.completed"}\n{"type":"turn.completed"}', stderr: '' };
-  assert.throws(() => runCodexReview(options, { spawn: () => result }), { message: 'missing, conflicting or invalid reviewer verdict' });
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => result }), { message: 'missing, conflicting or invalid reviewer verdict' });
   assert.equal(existsSync(options.out), false);
 });
 
 test('review rejects numeric agent message text without writing a report', t => {
   const options = setup(t);
-  assert.throws(() => runCodexReview(options, { spawn: () => response(42) }), { message: 'Codex review returned an error' });
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => response(42) }), { message: 'Codex review returned an error' });
   assert.equal(existsSync(options.out), false);
 });
 
 test('review rejects a verdict for the other role without writing a report', t => {
   const options = setup(t);
-  assert.throws(() => runCodexReview(options, { spawn: () => response('VERDICT: READS') }),
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => response('VERDICT: READS') }),
     { message: 'missing, conflicting or invalid reviewer verdict' });
   assert.equal(existsSync(options.out), false);
 });
@@ -204,7 +213,7 @@ test('reviewRequest rejects citations stale on the supplied day', t => {
   writeFileSync(options.draft, text);
   const now = new Date('2026-04-02');
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-04-01') });
-  assert.throws(() => reviewRequest({ ...options, now }), { message: 'citations are not clean; run check --check on the draft' });
+  assert.throws(() => reviewRequest(teachGate, { ...options, now }), { message: 'citations are not clean; run check --check on the draft' });
   assert.equal(readFileSync(options.draft, 'utf8'), text);
   assert.equal(existsSync(options.out), false);
 });
@@ -220,7 +229,7 @@ test('reviewRequest reads a stepping clock once', t => {
     }
   };
   try {
-    reviewRequest(options);
+    reviewRequest(teachGate, options);
     assert.equal(reads, 1);
   } finally {
     globalThis.Date = RealDate;
@@ -240,7 +249,7 @@ test('reviewRequest reads a stepping clock once for a code draft', t => {
     }
   };
   try {
-    reviewRequest({ draft, vault });
+    reviewRequest(teachGate, { draft, vault });
     assert.equal(reads, 1);
   } finally {
     globalThis.Date = RealDate;

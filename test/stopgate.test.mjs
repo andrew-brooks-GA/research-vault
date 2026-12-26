@@ -6,7 +6,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
-import { recordVerdict, contentHash } from '../bin/lib/gate.ts';
+import { contentHash } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'stop-gate.mjs');
@@ -32,7 +33,7 @@ function hook(evt) {
 
 test('missingGates lists a changed lesson with no record and omits a recorded one', () => {
   const { root, vault } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   assert.deepEqual(missingGates(root, vault, {}, 0), [
     { file: 'learn/lessons/a.html', sha256: contentHash('a\n') },
   ]);
@@ -47,8 +48,8 @@ test('missingGates skips files older than since', () => {
 
 test('missingGates lists a lesson again after it changes post-record', () => {
   const { root, vault } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/a.html'), 'MERIT');
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/a.html'), 'MERIT');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   assert.deepEqual(missingGates(root, vault, {}, 0), []);
   appendFileSync(join(root, 'learn/lessons/a.html'), 'edit\n');
   assert.deepEqual(missingGates(root, vault, {}, 0), [
@@ -79,7 +80,7 @@ test('CLI exits 0 with no output when stop_hook_active is true', () => {
 // that follows a block in the same turn, so the hook blocks once per turn and keeps no state of its own.
 test('CLI blocks the first stop of each turn until a verdict is recorded', () => {
   const { root } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   const transcript = join(root, 't.jsonl');
   writeFileSync(transcript, '');
   const now = new Date(Date.now() + 1000);
@@ -144,7 +145,7 @@ test('Stop hook refuses a binding linked to /dev/zero without waiting for EOF', 
 
 test('CLI blocks with the file key in the reason', () => {
   const { root } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   const transcript = join(root, 't.jsonl');
   writeFileSync(transcript, '');
   // a.html was written before the transcript was born; push its mtime past that to count as changed this session.
@@ -332,8 +333,8 @@ test('missingGates lists linked code files without a verdict, then the links a c
   const { root, vault } = codeRepo();
   const cfg = parsed(root);
   assert.deepEqual(missingGates(root, vault, cfg, 0).map((m) => m.file), ['src/a.lua', 'src/b.lua']);
-  recordVerdict(root, join(root, 'src/a.lua'), 'MERIT');
-  recordVerdict(root, join(root, 'src/b.lua'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'src/a.lua'), 'MERIT');
+  teachGate.recordVerdict(root, join(root, 'src/b.lua'), 'PASS');
   assert.deepEqual(missingGates(root, vault, cfg, 0), []);
   writeFileSync(join(root, 'deps.txt'), 'dep 2.0.0\n');
   assert.deepEqual(missingGates(root, vault, cfg, 0), [
@@ -371,8 +372,8 @@ test('missingGates skips outside code.globs matches when checking changed versio
 
 test('CLI blocks with the pin line after a versions bump', () => {
   const { root } = codeRepo();
-  recordVerdict(root, join(root, 'src/a.lua'), 'MERIT');
-  recordVerdict(root, join(root, 'src/b.lua'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'src/a.lua'), 'MERIT');
+  teachGate.recordVerdict(root, join(root, 'src/b.lua'), 'PASS');
   const transcript = join(root, 't.jsonl');
   writeFileSync(transcript, '');
   writeFileSync(join(root, 'deps.txt'), 'dep 2.0.0\n');
@@ -418,9 +419,9 @@ test('missingGates lists a checked task\'s lesson when only its requirements.jso
   cpSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach-task'), join(root, 'ws'), { recursive: true });
   const page = join(root, 'ws', 'lessons', '0001-files.html');
   const req = join(root, 'ws', 'evidence', '0001', 'requirements.json');
-  recordVerdict(root, page, 'PASS');
+  teachGate.recordVerdict(root, page, 'PASS');
   const second = join(root, 'ws', 'lessons', '0002-more.html');
-  recordVerdict(root, second, 'PASS');
+  teachGate.recordVerdict(root, second, 'PASS');
   acceptFixtureFit(root, page);
   acceptFixtureFit(root, second);
   const old = new Date(Date.now() - 3600000);
@@ -438,8 +439,8 @@ test('R10 Stop blocks naming the page after only its loaded script changes', () 
   const script = join(root, 'learn/lessons/a.js');
   writeFileSync(page, '<div data-block="note">one</div><script src="a.js"></script>');
   writeFileSync(script, 'one');
-  recordVerdict(root, page, 'PASS');
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, page, 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   const old = new Date(Date.now() - 3600000);
   utimesSync(page, old, old);
   const transcript = join(root, 'transcript.jsonl');
@@ -477,7 +478,7 @@ test('a null Stop event exits 0 with only a notice that the input is not a JSON 
 for (const [name, event] of [['number', 1], ['string', 'event'], ['list', []]]) {
   test(`a Stop event that is a ${name} gates drafts from the process directory`, () => {
     const { root } = repo();
-    recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+    teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
     const result = runStopEvent(root, event);
     assert.deepEqual(JSON.parse(result.stdout), {
       decision: 'block',
@@ -497,7 +498,7 @@ test('a numeric Stop cwd exits 0 with only the path type notice', () => {
 
 test('a file URL object as the Stop transcript path uses the twelve-hour window and blocks', () => {
   const { root } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   const draft = join(root, 'learn/lessons/a.html');
   const changed = new Date(Date.now() - 60_000);
   utimesSync(draft, changed, changed);
@@ -520,7 +521,7 @@ test('Stop exits 0 without output when stop_hook_active is the number 1', () => 
 
 test('Stop blocks a draft when stop_hook_active is the number 0', () => {
   const { root } = repo();
-  recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
+  teachGate.recordVerdict(root, join(root, 'learn/lessons/b.html'), 'PASS');
   const result = runStopEvent(root, { cwd: root, stop_hook_active: 0 });
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill, then research-vault gate record learn/lessons/a.html PASS|MERIT"}\n');

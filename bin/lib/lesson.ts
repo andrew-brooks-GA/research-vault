@@ -28,7 +28,8 @@ import { builtPages, courseFindings, pageNumber } from './short-course.ts';
 import { bodyText } from './stored-body.ts';
 import { lintShortFolder, SHORT_DIR } from './short-lesson.ts';
 import { learnerChecks, learnerParts } from './short-advice.ts';
-import { ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
+import { ledgerRoot, ledgerRows } from './gate.ts';
+import { teachGate } from './teach-gate.ts';
 import type { StoredTexts } from './short-lesson.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { normalizeUrlSafe } from './ids.ts';
@@ -1329,7 +1330,7 @@ export function storedTexts({ entries, vaultPath }: Pick<LintContext, 'entries' 
       const statements = texts(TYPE_FOLDER.source, statementIds, captures);
       const mission = readFileSync(missionFile, 'utf8');
       const root = vaultPath ? ledgerRoot(missionFile, vaultPath, { workspaceDir: dirname(missionFile) }) : null;
-      const file = root ? ledgerKey(root, missionFile) : null;
+      const file = root ? teachGate.ledgerKey(root, missionFile) : null;
       const sha256 = sha256Hex(learnerParts(mission));
       const event = 'learner-confirmed';
       let confirmed = false;

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
-import { draftState, hasRecordedPass, ledgerRoot, recordVerdict } from './gate.ts';
+import { coreGate, ledgerRoot } from './gate.ts';
 import { sha256Hex } from './hash.ts';
 import { ID_RE } from './citations.ts';
 import { boundSource, candidatePlanState, checkDestinations, handleBytes, isKept, reviewCandidate } from './research-candidate.ts';
@@ -156,7 +156,7 @@ function outcomeOf(ctx: CandidateRun, { candidate, rows, verdict }: RoundSelecti
   // A ledger that cannot be read gives no row.
   try {
     const root = ledgerRoot(path, ctx.vault);
-    if (root && hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { outcome: 'answered' };
+    if (root && coreGate.hasRecordedPass(root, path, synthesis.sha256, ctx.runKey, verdict.reviewer)) return { outcome: 'answered' };
   } catch { /* no readable row */ }
   return { degraded: 'ledger-missing' };
 }
@@ -336,10 +336,10 @@ function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict):
   const root = ledgerRoot(path, ctx.vault);
   if (!root) return 'ledger-io';
   try {
-    if (hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
-    const state = draftState(root, path);
+    if (coreGate.hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
+    const state = coreGate.draftState(root, path);
     if (state.sha256 !== row.sha256) return 'input-changed';
-    recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
+    coreGate.recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
   } catch (error) { return errorCode(error) === 'DRAFT_CHANGED' ? 'input-changed' : 'ledger-io'; }
   return undefined;
 }

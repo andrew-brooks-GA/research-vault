@@ -30,9 +30,6 @@ import { isoDay } from './time.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { excerptPrints } from './excerpt.ts';
 import type { ExcerptPrints } from './excerpt.ts';
-import { isFitScratchPath } from './fit-store.ts';
-import { findWorkspaces as findLessonWorkspaces, lessonLedgerKeyAlias, lessonProvider, pageDeps, referencedImages as lessonImages, referencedScripts as lessonScripts, taskFile as lessonTaskFile, WORKSPACE_GATE_FILES } from './lesson-gate.ts';
-import { isShortPage, shortProvider } from './short-gate.ts';
 
 type LedgerRow = Record<string, unknown>;
 type ConfigReadOptions = NonNullable<Parameters<typeof findProjectConfig>[1]>;
@@ -64,8 +61,6 @@ export type GateSetup = {
 };
 
 export { mdUnits } from './gate-markdown.ts';
-export { lessonProvider, WORKSPACE_GATES } from './lesson-gate.ts';
-export { shortProvider } from './short-gate.ts';
 export type UnitRange = Readonly<MarkdownUnit>;
 type UnitHashes = Record<string, string>;
 type DraftState = { sha256: string; units: UnitHashes; reviewHash: string };
@@ -711,31 +706,3 @@ const coreSetup: GateSetup = {
   },
 };
 export const coreGate = createGate(coreSetup);
-
-// Try code, long lesson, short lesson and Markdown in that order. Short paths without
-// steps use the whole-draft fallback.
-const teachingMarkdownProvider: GateFormatProvider = (draft) =>
-  draft.page && isShortPage(draft.page) ? undefined : markdownProvider(draft);
-
-export const teachingSetup: GateSetup = {
-  providers: [codeProvider, lessonProvider, shortProvider, teachingMarkdownProvider],
-  acceptsLegacyWholePass: isShortPage,
-  files: {
-    isSkippedDirectory: isFitScratchPath,
-    ledgerKeyAlias: lessonLedgerKeyAlias,
-    workspace: { find: findLessonWorkspaces, globs: WORKSPACE_GATE_FILES },
-  },
-  dependencies: {
-    referencedImages: lessonImages,
-    referencedScripts: lessonScripts,
-    taskFile: lessonTaskFile,
-    pageDeps,
-  },
-};
-
-// Temporary teaching delegation until the importers switch to a gate instance.
-export const {
-  changedUnits, codeLang, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
-  hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, referencedImages, referencedScripts,
-  renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
-} = createGate(teachingSetup);

@@ -8,7 +8,7 @@ import { existsSync, readdirSync, lstatSync, readlinkSync, chmodSync, cpSync, mk
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, shortSubject } from '../bin/lib/short-checks.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -718,7 +718,7 @@ function readyPage(t) {
   const page = join(course.ws, 'short', '0001-page.html');
   const subject = shortSubject(page);
   recordShort(subject, course.vault, { event: 'reader', verdict: 'GETS THROUGH', sha256: 'read' }, new Date());
-  recordVerdict(course.ws, page, 'PASS');
+  teachGate.recordVerdict(course.ws, page, 'PASS');
   return { course, page };
 }
 

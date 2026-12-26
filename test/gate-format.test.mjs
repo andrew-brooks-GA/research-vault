@@ -6,7 +6,9 @@ import { tmpVault } from './helpers.mjs';
 import { cutDraft } from '../bin/lib/gate-format.ts';
 import { markdownProvider } from '../bin/lib/gate-markdown.ts';
 import { codeProvider, LANGS } from '../bin/lib/codelinks.ts';
-import { lessonProvider, shortProvider, unitHashes } from '../bin/lib/gate.ts';
+import { lessonProvider } from '../bin/lib/lesson-gate.ts';
+import { shortProvider } from '../bin/lib/short-gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 
 test('cutDraft returns the first defined cut in provider order', () => {
   const draft = { text: '# Heading', page: null, language: null };
@@ -97,7 +99,7 @@ test('the code provider cuts repeated declarations in order with pin versions st
 });
 
 test('unitHashes falls through to Markdown when a language has no linked declaration', () => {
-  assert.deepEqual(unitHashes('# Overview\n\nDetails.\n', LANGS['.sh'], 'example.sh'), {
+  assert.deepEqual(teachGate.unitHashes('# Overview\n\nDetails.\n', LANGS['.sh'], 'example.sh'), {
     'sec:overview': 'fb5e3022b4a58e074695081e88727b4576ba6a50e547194364f92a35f5b3b514',
   });
 });

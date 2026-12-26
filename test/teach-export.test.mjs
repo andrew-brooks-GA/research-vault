@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { fixtureVault, put, testEnv } from './helpers.mjs';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { acceptFixtureFit, runFitFixtureNode } from './fit-fixture.mjs';
 import { serveFile, navHtml, extractCites } from '../bin/lib/teach.ts';
@@ -69,7 +69,7 @@ function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 
   for (const f of ['lessons/0001-one.html', 'lessons/0002-two.html', 'reference/note.html', 'README.md']) {
     if (ungated.includes(f)) continue;
     const page = join(ws, f);
-    recordVerdict(repo, page, 'PASS');
+    teachGate.recordVerdict(repo, page, 'PASS');
     acceptFixtureFit(repo, page);
   }
   return { repo, vault, ws };
@@ -550,7 +550,7 @@ test('a file name and a title from the workspace are escaped in the exported ind
   const { repo, ws } = exportRepo();
   const odd = join(ws, 'reference', 'a"b<i>.html');
   writeFileSync(odd, '<!doctype html><html><head><title>T "<b>x</b>"</title></head><body><h1>T</h1><div data-block="note" data-cite="2026-01-01-fx-doc"><p>n</p></div></body></html>\n');
-  recordVerdict(repo, odd, 'PASS');
+  teachGate.recordVerdict(repo, odd, 'PASS');
   const out = outDir();
   assert.equal(cli(ws, '--out', out).status, 0);
   const index = read(out, 'index.html');
@@ -651,7 +651,7 @@ test('a root-absolute link holding the other quote character is made relative', 
     const f = join(w, 'lessons', '0001-one.html');
     writeFileSync(f, readFileSync(f, 'utf8').replace('<h1>', `<p><a href="/reference/x'y z.html">q</a> <a href='/reference/note.html?a="1"#n'>n</a></p><h1>`));
   } });
-  recordVerdict(repo, join(ws, 'reference', "x'y z.html"), 'PASS');
+  teachGate.recordVerdict(repo, join(ws, 'reference', "x'y z.html"), 'PASS');
   const out = outDir();
   assert.equal(cli(ws, '--out', out).status, 0);
   const one = read(out, 'lessons/0001-one.html');
@@ -838,7 +838,7 @@ test('an exported task gives check guidance once in its task block, with or with
     .replace(oldPin, labHash(JSON.stringify(['demo', demo])))
     .replace('<section data-block="lab"', `<section data-block="task">${TASK_LAB_START}${labInstruction}</section>$&`)
     .replace('<section data-block="sources">', `${TASK_DEBRIEF}$&`));
-  recordVerdict(repo, page, 'PASS');
+  teachGate.recordVerdict(repo, page, 'PASS');
   acceptFixtureFit(repo, page);
 
   const guidance = 'This copy has no automatic check. <code>./check 1</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.';
@@ -1013,7 +1013,7 @@ test('S.1b keeps a published lesson asset named by a skipped lab lesson', (t) =>
   const published = 'lessons/0002-two.html';
   const page = join(ws, published);
   writeFileSync(page, readFileSync(page, 'utf8').replace('<h1>Two</h1>', '<h1>Two</h1><p><a href="/assets/setup.sh">Download setup</a>.</p>'));
-  recordVerdict(repo, page, 'PASS');
+  teachGate.recordVerdict(repo, page, 'PASS');
   acceptFixtureFit(repo, page);
 
   const result = cli(ws, '--out', out, '--skip-ungated');

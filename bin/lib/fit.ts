@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { isInsideWorkspaceFolder } from './containment.ts';
 import { FIT_PATH_LINE_BREAK_RE, fitReplies, removeRubric, restartFitReaders, rubricMatches, rubricPath, storeRubric } from './fit-store.ts';
 import type { FitReply } from './fit-store.ts';
-import { appendLedgerRow, contentHash, ledgerKey, ledgerRoot, ledgerRows } from './gate.ts';
+import { appendLedgerRow, contentHash, ledgerRoot, ledgerRows } from './gate.ts';
+import { teachGate } from './teach-gate.ts';
 import { isLessonWorkspace, lessonPage, lessonPathLine, lessonSourceQuoteText, visibleLessonText } from './lesson-format.ts';
 import { buildRubric, decideCodeLines, rubricEvidence } from './rubric.ts';
 import type { RubricLine } from './rubric.ts';
@@ -40,7 +41,7 @@ const QUOTED_PHRASE = /"(?:\\.|[^"\\])*"|“[^”]*”/gu;
 type FitRefusal = { refusal: string[] };
 
 function recordedFitVerdict(root: string, page: string, hash: string): Verdict | null {
-  const key = ledgerKey(root, page);
+  const key = teachGate.ledgerKey(root, page);
   const rows = ledgerRows(root).filter(({ event, fit }) => event === 'fit' && fit === hash);
   if (rows.some(({ verdict }) => verdict === 'MISFIT')) return 'MISFIT';
   return rows.findLast(({ file }) => file === key)?.verdict === 'FITS' ? 'FITS' : null;
@@ -212,7 +213,7 @@ export function recordFit(root: string, subject: Subject, now = new Date()) {
     ] };
   }
   const verdict: Verdict = misses.length ? 'MISFIT' : 'FITS';
-  const file = ledgerKey(root, subject.abs);
+  const file = teachGate.ledgerKey(root, subject.abs);
   appendLedgerRow(root, { ts: now.toISOString(), event: 'fit', file, sha256: contentHash(page), fit, verdict, code, readers: readers.map(({ row }) => row) });
   let cleanupWarning;
   try { removeRubric(subject.workspace, path); }

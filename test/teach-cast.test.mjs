@@ -14,7 +14,7 @@ import { fixtureVault, testEnv } from './helpers.mjs';
 import { parseCast, scanCast, castTranscript, PLAYER_FILES } from '../bin/lib/cast.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
-import { recordVerdict } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { acceptFixtureFit } from './fit-fixture.mjs';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
@@ -164,7 +164,7 @@ function replayRepo({ castText = CLEAN, replay = REPLAY } = {}) {
   const html = readFileSync(p, 'utf8');
   assert.match(html, FIX_REPLAY);
   writeFileSync(p, html.replace(FIX_REPLAY, () => replay));
-  recordVerdict(repo, p, 'PASS');
+  teachGate.recordVerdict(repo, p, 'PASS');
   acceptFixtureFit(repo, p);
   return { repo, vault, ws };
 }

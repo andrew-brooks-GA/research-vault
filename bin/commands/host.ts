@@ -2,6 +2,7 @@ import { manageCodex, PACKAGE_ROOT } from '../lib/host-install.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { join } from 'node:path';
 import { runCodexReview } from '../lib/codex-review.ts';
+import { teachGate } from '../lib/teach-gate.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -16,7 +17,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const role = textFlag(args, 'role');
     const model = textFlag(args, 'model');
     const effort = textFlag(args, 'effort');
-    const report = runCodexReview({ draft, out, vault: args.vault, extra: csvList(args.extra), ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const report = runCodexReview(teachGate, { draft, out, vault: args.vault, extra: csvList(args.extra), ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     console.log(report.response);
     console.error(`Codex review report: ${out}; ledger unchanged`);
     return ['PASS', 'READS'].includes(report.verdict) ? EXIT_OK : EXIT_FAIL;

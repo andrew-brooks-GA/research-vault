@@ -6,8 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from '../bin/commands/gate.ts';
-import { changedUnits, draftState, gateStatus, hasRecordedPass, hasVerdict, LEDGER_FILENAME, recordVerdict, runReviewerHash, unitEvidence } from '../bin/lib/gate.ts';
-import { dispatchHash, readReply } from '../bin/lib/gate-kept.ts';
+import { coreGate, LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
+import { dispatchHash, readReply, roundOf } from '../bin/lib/gate-kept.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
 import { shortRefusal, shortSubject } from '../bin/lib/short-checks.ts';
 import { codeRepo, fixtureVault, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
@@ -58,6 +59,14 @@ function at({ root, vault, file }) {
   return { root, vault, file, ledger, gate, evidence, fail, edit, rows: () => readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) };
 }
 
+test('a kept-support round uses the supplied core gate for a lesson page', (t) => {
+  const { root, vault, file } = repo(t, {
+    name: 'lessons/0001-total.html',
+    text: '<section data-block="note">Add the numbers.</section>',
+  });
+  assert.deepEqual(roundOf(coreGate, root, file, vault, new Date(), false).asked, ['all']);
+});
+
 test('the supported units of a failed Markdown round are not asked again, and their evidence is not listed', async (t) => {
   const { fail, edit, evidence } = repo(t);
   assert.deepEqual((await evidence()).changed, UNITS);
@@ -73,8 +82,8 @@ test('the supported units of a failed Markdown round are not asked again, and th
 test('gate status finds no verdict in kept support, and every unit open', async (t) => {
   const { root, vault, file, fail } = repo(t);
   await fail(BETA_FAILS);
-  assert.deepEqual(gateStatus(root, file).units, UNITS);
-  assert.equal(hasVerdict(file, vault), false);
+  assert.deepEqual(teachGate.gateStatus(root, file).units, UNITS);
+  assert.equal(teachGate.hasVerdict(file, vault), false);
 });
 
 test('a protected run finds no pass in a failed row that keeps units', async (t) => {
@@ -82,7 +91,7 @@ test('a protected run finds no pass in a failed row that keeps units', async (t)
   await fail(BETA_FAILS);
   const [row] = rows();
   writeFileSync(ledger, JSON.stringify({ ...row, run: 'run-abcdef012345', reviewer: runReviewerHash() }) + '\n');
-  assert.equal(hasRecordedPass(root, file, row.sha256, 'run-abcdef012345', runReviewerHash()), false);
+  assert.equal(teachGate.hasRecordedPass(root, file, row.sha256, 'run-abcdef012345', runReviewerHash()), false);
 });
 
 test('gate staged finds no verdict in kept support for a gates.globs document', async (t) => {
@@ -95,12 +104,12 @@ test('gate staged finds no verdict in kept support for a gates.globs document', 
 
 test('kept support and passing rows never add up to a pass by unit', async (t) => {
   const { root, file, fail, edit, evidence } = repo(t);
-  recordVerdict(root, file, 'PASS');
+  teachGate.recordVerdict(root, file, 'PASS');
   edit('Alpha text.', 'Alpha text, longer.');
   edit('Beta text.', 'Beta text, longer.');
   assert.match((await fail(reply([['sec:alpha', 'supported'], ['sec:beta', 'unsupported']]))).out, /next round: sec:alpha\n/);
   edit('Beta text, longer.', 'Beta text.');
-  assert.equal(gateStatus(root, file).verdict, null);
+  assert.equal(teachGate.gateStatus(root, file).verdict, null);
   assert.deepEqual((await evidence()).changed, ['sec:alpha'], 'the one unit left without a pass is asked about');
 });
 
@@ -110,7 +119,7 @@ test('a pass after a round that left units out names them in its row', async (t)
   edit('Beta text.', 'Beta text, narrowed.');
   const { reviewHash } = await evidence();
   assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 0);
-  assert.equal(gateStatus(root, file).verdict, 'PASS');
+  assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
   assert.deepEqual(rows().at(-1).kept, ['sec:alpha', 'sec:gamma/x']);
 });
 
@@ -158,7 +167,7 @@ test('a later failed round that does not support a unit ends its kept support', 
 test('a later failed round recorded without its reply ends all kept support', async (t) => {
   const { root, file, fail, evidence } = repo(t);
   await fail(BETA_FAILS);
-  recordVerdict(root, file, 'FAIL-as-sent');
+  teachGate.recordVerdict(root, file, 'FAIL-as-sent');
   assert.deepEqual((await evidence()).changed, UNITS);
 });
 
@@ -215,7 +224,7 @@ test('a packet made for a draft counts for a copy of it under another name', asy
   const { root, vault, file, ledger } = repo(t);
   const copy = join(root, 'docs/copy.md');
   writeFileSync(copy, MARKDOWN);
-  writeFileSync(ledger, JSON.stringify({ event: 'packet', file: 'docs/ref.md', sha256: draftState(root, file).sha256 }) + '\n');
+  writeFileSync(ledger, JSON.stringify({ event: 'packet', file: 'docs/ref.md', sha256: teachGate.draftState(root, file).sha256 }) + '\n');
   assert.match((await at({ root, vault, file: copy }).fail(BETA_FAILS)).out, /none \(an evidence packet/);
 });
 
@@ -291,7 +300,7 @@ test('a code file has no dispatch hash, and a reply for one is refused and write
   const dispatch = await evidence();
   assert.deepEqual([dispatch.changed, dispatch.units[0].status, dispatch.dispatchHash], [['sym:f'], 'ok', undefined]);
   const file = join(root, 'src', 'a.lua');
-  const made = dispatchHash('src/a.lua', draftState(root, file).reviewHash, changedUnits(root, file), [], unitEvidence(file, vault, new Date()));
+  const made = dispatchHash('src/a.lua', teachGate.draftState(root, file).reviewHash, teachGate.changedUnits(root, file), [], teachGate.unitEvidence(file, vault, new Date()));
   assert.equal((await fail(reply([['sym:f', 'supported'], ['sym:f', 'unsupported']]), { dispatch: made })).code, 1);
   assert.equal(existsSync(ledger), false);
 });
