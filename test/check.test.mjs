@@ -221,22 +221,24 @@ test('check reports every code status with its reason, in text and JSON', () => 
   writeFileSync(join(root, 'src', 'c.lua'), C);
   const r = cli(root, 'src/c.lua', '--check');
   assert.equal(r.stdout, [
-    'STALE     src/c.lua:5 ns.behind  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3)',
-    'STALE     src/c.lua:9 ns.nokey  2026-01-01-fx-doc  (no key other in code.versions)',
+    'VERIFY    src/c.lua:1 ns.pinned  2026-01-01-fx-doc  (verification required: dep 1.2.3)',
+    'STALE     src/c.lua:5 ns.behind  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3; verification required)',
+    'STALE     src/c.lua:9 ns.nokey  2026-01-01-fx-doc  (no key other in code.versions; verification required)',
     'STALE     src/c.lua:13 ns.gone  2026-01-01-fx-gone  (superseded by 2026-01-01-fx-doc)',
     'STALE     src/c.lua:17 ns.old  2026-01-01-old  (time)',
+    'VERIFY    src/c.lua:21 ns.oldPinned  2026-01-01-old  (verification required: dep 1.2.3)',
     'UNATTACHED src/c.lua:25  2026-01-01-fx-doc',
-    'check: 1 file(s); 2 ok, 4 stale, 0 uncovered, 1 unattached, 7 code link(s)',
+    'check: 1 file(s); 2 ok, 4 stale, 0 uncovered, 1 unattached, 7 code link(s), 4 to verify',
     'versions: dep=1.2.3',
   ].join('\n') + '\n', r.stderr);
   assert.equal(r.status, 1);
   const j = JSON.parse(cli(root, 'src/c.lua', '--json').stdout);
-  assert.deepEqual(j.summary, { files: 1, ok: 2, stale: 4, uncovered: 0, unattached: 1, code: 7 });
+  assert.deepEqual(j.summary, { files: 1, ok: 2, stale: 4, uncovered: 0, unattached: 1, code: 7, verify: 4 });
   assert.deepEqual(j.versions, { dep: '1.2.3' });
-  assert.deepEqual(j.rows[1], { file: 'src/c.lua', type: 'id', value: '2026-01-01-fx-doc', symbol: 'ns.behind', line: 5, key: 'dep', version: '1.0.0', id: '2026-01-01-fx-doc', volatility: 'slow', status: 'stale', reason: 'dep 1.0.0 -> 1.2.3' });
+  assert.deepEqual(j.rows[1], { file: 'src/c.lua', type: 'id', value: '2026-01-01-fx-doc', symbol: 'ns.behind', line: 5, key: 'dep', version: '1.0.0', id: '2026-01-01-fx-doc', volatility: 'slow', status: 'stale', reason: 'dep 1.0.0 -> 1.2.3', approval: 'pending', verification: 'required' });
   assert.deepEqual(j.rows[5].status, 'ok', 'a pin selects the version rule over the time rule');
   const md = cli(root, 'src/c.lua', '--report').stdout;
-  assert.match(md, /^\| src\/c\.lua:5 ns\.behind \| 2026-01-01-fx-doc \| stale \| dep 1\.0\.0 -> 1\.2\.3 \|$/m);
+  assert.match(md, /^\| src\/c\.lua:5 ns\.behind \| 2026-01-01-fx-doc \| stale \| dep 1\.0\.0 -> 1\.2\.3; verification required \|$/m);
   assert.match(md, /\nversions: dep=1\.2\.3\n$/);
 });
 
@@ -274,7 +276,7 @@ test('check exits 2 on a versions file that is missing or unmatched and on a glo
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg));
   writeFileSync(join(root, 'src', 'p.pyi'), '# per 2026-01-01-fx-doc@dep=1.0.0\ndef f():\n    pass\n');
   r = cli(root, 'src/p.pyi');
-  assert.equal(r.stdout, 'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s)\nversions: dep=1.2.3\n');
+  assert.equal(r.stdout, 'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3; verification required)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s), 1 to verify\nversions: dep=1.2.3\n');
 });
 
 test('check reports the code link when a bound comment pattern leaves its text group unmatched', () => {
@@ -289,8 +291,8 @@ test('check reports the code link when a bound comment pattern leaves its text g
   assert.ifError(r.error);
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stdout, [
-    'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3)',
-    'check: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s)',
+    'STALE     src/p.pyi:1 f  2026-01-01-fx-doc  (dep 1.0.0 -> 1.2.3; verification required)',
+    'check: 1 file(s); 0 ok, 1 stale, 0 uncovered, 0 unattached, 1 code link(s), 1 to verify',
     'versions: dep=1.2.3',
   ].join('\n') + '\n');
 });

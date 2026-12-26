@@ -286,6 +286,16 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
   });
 }
 
+// Check rows preserve link order. Join by declaration line so repeated symbols keep distinct units.
+export function codeRowsWithUnits(rows: readonly CodeLinkRow[], links: readonly ExtractedCodeLink[], units: readonly CodeUnit[]) {
+  const byDeclaration = new Map(units.map(unit => [unit.declLine, unit.unit]));
+  return rows.map((row, i) => {
+    const link = links[i];
+    if (!link) throw new Error('expected a link for the code check row');
+    return { row, unit: link.declLine === null ? undefined : byDeclaration.get(link.declLine) };
+  });
+}
+
 // The worst status among rows, as printed on a unit line: `stale (<reason>)`, `uncovered` or `ok`.
 export function worstStatus(rows: readonly CodeLinkStatus[]): string {
   const rank = { stale: 2, uncovered: 1, unattached: 1, ok: 0 };

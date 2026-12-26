@@ -18,7 +18,7 @@ import type { GitOptions } from './git.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus, readVersions, pinProblem } from './codelinks.ts';
+import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
 import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
@@ -83,9 +83,10 @@ export type RoundFields = {
 };
 type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
+  pending: string[];
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
-type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units'> & { missing?: number; differs?: string[] };
+type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
 export type UnitEvidence = {
   list: (units: readonly string[], extra?: readonly string[]) => { ids: string[]; uncovered: string[] };
   fingerprint: (id: string) => string | undefined;
@@ -436,9 +437,9 @@ export function createGate(setup: GateSetup) {
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
     const { snapshot: { file, sha256 }, decision } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
-    const { ts, reviewerChanged, ended } = approval;
+    const { ts, pending, reviewerChanged, ended } = approval;
     return {
-      file, sha256, verdict, ts, units: verdict ? approval.units : decision.units,
+      file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
@@ -512,13 +513,11 @@ export function createGate(setup: GateSetup) {
       const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
       const pending = new Set(approval.pending);
       const pinsByUnit = Map.groupBy(verification, pin => pin.unit);
-      out.units = codeUnits(text, code.lang).map(({ unit, start, end, declLine }) => {
+      const units = codeUnits(text, code.lang);
+      const rowsByUnit = Map.groupBy(codeRowsWithUnits(rows, links, units), item => item.unit);
+      out.units = units.map(({ unit, start, end }) => {
         const verify = pinsByUnit.get(unit)?.map(({ id, key, version }) => ({ id, key, version }));
-        const status = worstStatus(rows.filter((_, i) => {
-          const link = links[i];
-          if (!link) throw new Error('evidenceFor: expected a link for the code check row');
-          return link.declLine === declLine;
-        }));
+        const status = worstStatus((rowsByUnit.get(unit) ?? []).map(item => item.row));
         return { unit, start, end, status, approval: pending.has(unit) ? 'pending' : 'approved', ...(verify?.length && { verify }) };
       });
     } else if (cut?.evidenceImages) {
@@ -724,7 +723,7 @@ export function createGate(setup: GateSetup) {
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code });
+      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code });
       const missing = verdict || code ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
       return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };
