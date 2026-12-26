@@ -15,7 +15,7 @@ import { relativeFile } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { runGit } from '../bin/lib/git.ts';
-import { langFor, codeFiles, extractCodeLinks, readVersions } from '../bin/lib/codelinks.ts';
+import { langFor, codeFiles, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -78,8 +78,9 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
     for (const codeFile of codeFiles(cfg, repoRoot, isFitScratchPath).filter(insideFileFilter(repoRoot))) {
       for (const link of extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg))) {
         if (link.key === null || !keys.includes(link.key)) continue;
-        const declared = versions[link.key];
-        if (link.version !== declared) out.push({ file: teachGate.ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared });
+        if (pinProblem({ key: link.key, version: link.version }, versions) !== null) {
+          out.push({ file: teachGate.ledgerKey(repoRoot, codeFile), line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
+        }
       }
     }
   }

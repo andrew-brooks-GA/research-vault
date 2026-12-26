@@ -19,7 +19,7 @@ import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../bin/lib/codelinks.ts';
+import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -57,8 +57,8 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
     const versions = readVersions(cfg, repoRoot);
     const keys = versionRows.filter((versionRow) => versionRow.file === file).map((versionRow) => versionRow.key);
     lines = code.flatMap((codePath) => read(codePath).flatMap((codeLink) => {
-      const { key } = codeLink;
-      return key !== null && keys.includes(key) && codeLink.version !== versions[key] ? [{ ...codeLink, key }] : [];
+      const { key, version } = codeLink;
+      return key !== null && keys.includes(key) && pinProblem({ key, version }, versions) !== null ? [{ ...codeLink, key }] : [];
     })
       .map((staleLink) => `research-vault: STALE ${screenText(staleLink.id)} in ${screenName(teachGate.ledgerKey(repoRoot, codePath))}:${staleLink.line} ${screenText(staleLink.symbol)}  (${screenText(staleLink.key)} ${screenText(staleLink.version, OUTPUT_TEXT_MAX)} -> ${screenText(versions[staleLink.key], OUTPUT_TEXT_MAX)})`));
   } else if (code.includes(file)) {

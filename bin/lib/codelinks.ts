@@ -29,6 +29,7 @@ type ExtractedCodeLink = AttachedCodeLink | (CodeLink & { symbol: null; declLine
 type UnitRange = { start: number; end: number };
 type CodeUnit = UnitRange & { unit: string; declLine: number; links: AttachedCodeLink[] };
 type Versions = Record<string, string | undefined>;
+type VersionFileReader = (absolutePath: string) => string;
 type CodeLinkEntry = Parameters<typeof staleness>[0] & { id: string; status?: unknown; superseded_by?: unknown };
 type VolatilityWindows = Parameters<typeof staleness>[1]['taxonomy']['volatility'];
 type CodeLinkSchema = { taxonomy: { volatility: Readonly<Record<PropertyKey, VolatilityWindows[string]>> } };
@@ -231,14 +232,18 @@ export const VERSION_HIDDEN: '(hidden: not a version)' = '(hidden: not a version
 
 // The declared version per key of code.versions: the first capture group of the first match of
 // `pattern` (compiled with the m flag by parseProjectConfig) over the whole file.
-export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined, repoRoot: string): Versions {
+export function readVersions(
+  cfg: { code?: { versions?: CodeConfig['versions'] | null } | null } | null | undefined,
+  repoRoot: string,
+  readFile: VersionFileReader = (absolutePath) => readFileSync(absolutePath, 'utf8'),
+): Versions {
   const out: Versions = {};
   for (const [key, { file, pattern }] of Object.entries(cfg?.code?.versions ?? {})) {
     if (!isRelativeInside(file)) throw new Error(`versions.${key}: ${file} must be relative and contain no .. segment`);
     const path = resolve(repoRoot, file);
     if (!isInside(repoRoot, path)) throw new Error(`versions.${key}: ${file} resolves outside the repository`);
     let text;
-    try { text = readFileSync(path, 'utf8'); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
+    try { text = readFile(path); } catch { throw new Error(`versions.${key}: cannot read ${file}`); }
     const match = pattern.exec(text);
     if (!match) throw new Error(`versions.${key}: pattern matched nothing in ${file}`);
     // A binding can point a key at any file of the repository, so a captured value that is not
@@ -246,6 +251,12 @@ export function readVersions(cfg: { code?: { versions?: CodeConfig['versions'] |
     out[key] = match[1] !== undefined && VERSION_SHAPE_RE.test(match[1]) ? match[1] : VERSION_HIDDEN;
   }
   return out;
+}
+
+export function pinProblem({ key, version }: { key: string; version: string | null }, versions: Readonly<Versions>): string | null {
+  if (!Object.hasOwn(versions, key)) return `no key ${key} in code.versions`; // a pin key may be `constructor` (S-13)
+  const declared = versions[key];
+  return version === declared ? null : `${key} ${version} -> ${declared}`;
 }
 
 // Pure: one row per link, in order. Statuses: ok, uncovered (no entry), unattached (no declaration),
@@ -265,8 +276,8 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
     if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
     if (entry.excerpt_problem) return stale(entry.excerpt_problem);
     if (link.key !== null) {
-      if (!Object.hasOwn(versions, link.key)) return stale(`no key ${link.key} in code.versions`); // a pin key may be `constructor` (S-13)
-      if (versions[link.key] !== link.version) return stale(`${link.key} ${link.version} -> ${versions[link.key]}`);
+      const problem = pinProblem({ key: link.key, version: link.version }, versions);
+      if (problem !== null) return stale(problem);
       const volatility = typeof entry.volatility === 'symbol' ? entry.volatility : String(entry.volatility);
       if (schema.taxonomy.volatility[volatility]?.refresh_after_days === 0) return stale('time');
       return { ...row, status: 'ok' };
