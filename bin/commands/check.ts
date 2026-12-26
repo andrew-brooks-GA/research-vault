@@ -15,6 +15,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
+import { isFitScratchPath } from '../lib/fit-store.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
@@ -149,7 +150,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
   const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
-  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base) }));
+  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base, isFitScratchPath) }));
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
   const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);
   const outsideOnly = new Set(expanded.filter(({ all }: { all: string[] }) => all.length > 0 && !all.some(inside)).map(({ glob }: { glob: string }) => glob));
@@ -158,7 +159,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} ${why}\n`);
   }
   const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
-  const code = codeFiles(cfg, repoRoot);
+  const code = codeFiles(cfg, repoRoot, isFitScratchPath);
   const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
 
   const perFile = files.map((abs: string): FileReport => {

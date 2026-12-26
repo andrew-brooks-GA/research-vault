@@ -5,6 +5,7 @@ import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapePathControls, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { expandFiles } from './files.ts';
+import { isFitScratchPath } from './fit-store.ts';
 import type { buildManifest } from './manifest.ts';
 import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
@@ -251,7 +252,7 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
     } catch { refused.push(name); }
   }
   if (refused.length) return unservableExport(refused, safe);
-  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws));
+  const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws, isFitScratchPath));
   const found = paths.filter((filePath) => serveFile(ws, urlOf(filePath), { bytes: false }).status === HTTP.ok);
   const notGated: string[] = [], pages: string[] = [], raw: string[] = [], ungated: string[] = [];
   const misfit = new Set<string>();

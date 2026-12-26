@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { normalizeUrl } from '../bin/lib/ids.ts';
 import { checkCitations, renderReport, run } from '../bin/commands/check.ts';
 import { expandFiles } from '../bin/lib/files.ts';
+import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { runInit } from '../bin/commands/init.ts';
 
 const SCHEMA = {
@@ -71,7 +72,7 @@ test('expandFiles resolves a glob to matching files under cwd', () => {
     writeFileSync(join(dir, 'plan', 'a.md'), '# a');
     writeFileSync(join(dir, 'plan', 'sub', 'b.md'), '# b');
     writeFileSync(join(dir, 'plan', 'note.txt'), 'x');
-    const files = expandFiles(['plan/**/*.md'], dir).map(f => f.replace(dir, '').replace(/\\/g, '/'));
+    const files = expandFiles(['plan/**/*.md'], dir, isFitScratchPath).map(f => f.replace(dir, '').replace(/\\/g, '/'));
     assert.deepEqual(files.sort(), ['/plan/a.md', '/plan/sub/b.md']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -111,7 +112,7 @@ test('check --check takes an absolute path and a relative one to the same file',
     const abs = join(repo, 'doc.md');
     writeFileSync(abs, 'No citations here.');
     for (const pattern of [abs, 'doc.md']) {
-      const files = expandFiles([pattern], repo);
+      const files = expandFiles([pattern], repo, isFitScratchPath);
       console.log(`${pattern}: ${files.length} file(s): ${files.join(', ')}`);
       assert.deepEqual(files, [abs], pattern);
       assert.equal(await run({ _: ['check', pattern], vault, cwd: repo, check: true }), 0, pattern);

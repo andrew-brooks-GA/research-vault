@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
+import type { SkippedDirectoryPredicate } from './files.ts';
 import { isInside } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
@@ -98,13 +99,17 @@ export function langFor(ext: string, cfg?: { code?: { languages?: CodeConfig['la
 
 // The files code.globs name, sorted absolute; none without a code block. A relative vault that is a
 // symlink out of the repo passes the parse-time rule, so the bound vault is checked here.
-export function codeFiles(cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined, repoRoot: string): string[] {
+export function codeFiles(
+  cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined,
+  repoRoot: string,
+  isSkippedDirectory: SkippedDirectoryPredicate,
+): string[] {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   const vault = resolve(root, cfg.vault);
   if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
-  return expandFiles(cfg.code.globs, root);
+  return expandFiles(cfg.code.globs, root, isSkippedDirectory);
 }
 
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);

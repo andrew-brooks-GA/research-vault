@@ -11,7 +11,8 @@ import { buildManifest } from './manifest.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
-import { SKIP_DIRS, expandFiles, insideFileFilter, isFitScratchPath } from './files.ts';
+import { SKIP_DIRS, expandFiles, insideFileFilter } from './files.ts';
+import { isFitScratchPath } from './fit-store.ts';
 import { runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
@@ -442,7 +443,7 @@ export function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOp
   const cfg = hit && dirname(hit.path) === resolve(repoRoot) ? hit.config : null;
   const abs = resolve(repoRoot, filePath);
   // ponytail: expands code.globs per call; switch to path.matchesGlob if large repos make this slow.
-  return codeFiles(cfg, repoRoot).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
+  return codeFiles(cfg, repoRoot, isFitScratchPath).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
 }
 
 function checkLedgerFile(ledger: string, stat: Stats): void {
@@ -943,10 +944,10 @@ function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | 
 
 export function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
   const inside = insideFileFilter(repoRoot);
-  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATE_FILES, ws)).filter(inside);
+  const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(WORKSPACE_GATE_FILES, ws, isFitScratchPath)).filter(inside);
   const globs = cfg?.gates?.globs ?? [];
-  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot)).filter(inside).filter((file: string) => !isExcluded(repoRoot, file, cfg)));
-  for (const codeFile of codeFiles(cfg, repoRoot).filter(inside)) {
+  if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot), isFitScratchPath).filter(inside).filter((file: string) => !isExcluded(repoRoot, file, cfg)));
+  for (const codeFile of codeFiles(cfg, repoRoot, isFitScratchPath).filter(inside)) {
     if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
   }
   return [...new Set(files)];
