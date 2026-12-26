@@ -25,8 +25,8 @@ import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
 import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, worstStatus } from './codelinks.ts';
 import { cutDraft, findFormatCut } from './gate-format.ts';
-import type { CodeLanguage, GateUnit } from './gate-format.ts';
-import { markdownProvider, mdUnits, proseHashInputs, repeatedUnitName, slugOf } from './gate-markdown.ts';
+import type { CodeLanguage, GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
+import { markdownProvider, mdUnits, repeatedUnitName, slugOf } from './gate-markdown.ts';
 import type { MarkdownUnit } from './gate-markdown.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
@@ -51,6 +51,7 @@ export type UnitRange = Readonly<MarkdownUnit>;
 type UnitHashes = Record<string, string>;
 type RemovedSpan = { start: number; end: number; replacement: string };
 type ImageRef = { shipped: boolean; src: string; markup: string; path: string; file: string; ok: boolean; body: Buffer | null };
+type NamedStep = ShortStep & { unit: string };
 type DraftState = { sha256: string; units: UnitHashes; reviewHash: string };
 type RecordedVerdict = Omit<DraftState, 'reviewHash'> & {
   ts: string; event: 'claims'; file: string; verdict: unknown; reviewer?: string; note?: unknown; manual?: true; run?: string;
@@ -148,6 +149,19 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
   return relativeFile(repoRoot, publishedPagePath(resolve(repoRoot, filePath)));
 }
 
+function hashUnits(units: readonly GateUnit[]): UnitHashes {
+  return Object.fromEntries(units.map(({ id, hashInput }) => [id, contentHash(hashInput)]));
+}
+
+// Try linked declarations first, then long lesson blocks, short lesson steps and Markdown sections.
+// Short lesson paths without steps use the whole-draft fallback.
+export function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
+  const draft = { text: typeof content === 'string' ? content : content.toString('utf8'), page, language: lang };
+  const cut = findFormatCut([codeProvider, lessonProvider, shortProvider], draft)
+    ?? cutDraft(page && isShortPage(page) ? [] : [markdownProvider], draft);
+  return hashUnits(cut.units);
+}
+
 // Block pages cover every raw text position: each removed span is hashed by its unit;
 // all remaining text and a NUL separator per removed span are hashed by `rest`. NUL is not
 // valid HTML text. Parsed quiz scripts alone are canonicalized: item values keep their
@@ -160,39 +174,26 @@ export function ledgerKey(repoRoot: string, filePath: string): string {
 // reopens the data-block holding the figure (for a fact block, the paragraph holding it; none for a figure between fact paragraphs);
 // a missing file hashes differently from a present one. Given the page's path, so src can be resolved as the image lint does.
 // The `task` or `step` block of a checked task includes the requirements file's bytes in its unit hash.
-function hashUnits(units: readonly GateUnit[]): UnitHashes {
-  return Object.fromEntries(units.map(({ id, hashInput }) => [id, contentHash(hashInput)]));
-}
-
-// Try linked declarations first, then long lesson blocks, short lesson steps and Markdown sections.
-// Short lesson paths without steps use the whole-draft fallback. Markdown paths skip lesson blocks.
-export function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
-  const html = typeof content === 'string' ? content : content.toString('utf8');
-  const draft = { text: html, page, language: lang };
-  const code = findFormatCut([codeProvider], draft);
-  if (code) return hashUnits(code.units);
-  const units: UnitHashes = {};
-  const blocks = pageBlocks(html, page);
-  if (!blocks.size) {
-    const shortPage = page && isShortPage(page);
-    const steps = shortPage ? stepUnits(html) : [];
-    if (steps.length) return stepHashes(html, steps);
-    // Keep the short page's step ranges in the no-step fallthrough.
-    const shortUnits = shortPage ? proseHashInputs(html, proseUnits(html, page)) : [];
-    const hashInputs = shortUnits.length ? shortUnits : cutDraft(shortPage ? [] : [markdownProvider], draft).units;
-    return hashUnits(hashInputs);
-  }
+export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
+  if (!pageBlocks(html, page).size) return undefined;
+  const units = new Map<string, GateUnit>();
   const task = page && taskFile(page);
   const requirementsBlock = taskRequirementsBlock(lessonShape(html));
+  const addUnit = (id: string, hashInput: GateUnit['hashInput'], shipped: boolean = false) => {
+    let invalidatesExactPass: GateUnit['invalidatesExactPass'] = 'never';
+    if (id.startsWith('img:') || id.startsWith('script:')) invalidatesExactPass = 'always';
+    else if (id === requirementsBlock) invalidatesExactPass = requirementsBlock === 'task' ? 'always' : 'whenPreviouslyHashed';
+    units.set(id, { id, hashInput, invalidatesExactPass, ...(shipped ? { shipped: true } : {}) });
+  };
   const spans = blockSpans(html);
   const names = new Set(spans.map((span: ReturnType<typeof blockSpans>[number]) => span.name));
   const seen = new Set<string>();
   const removed: RemovedSpan[] = [];
   // Reserve real names before assigning suffixes: note#2 can itself be a real name.
-  // rest is the residual; __proto__ cannot be assigned as an own property of units.
+  // Reserve rest for the residual and keep the legacy suffix for __proto__.
   const unique = (base: string, repeated: boolean = false) => {
     let name = repeated ? base + `#${UNIT_SUFFIX_START}` : base, suffix = repeated ? UNIT_SUFFIX_START + 1 : UNIT_SUFFIX_START;
-    while (name === 'rest' || name === '__proto__' || Object.hasOwn(units, name) || (name !== base && names.has(name))) name = base + '#' + suffix++;
+    while (name === 'rest' || name === '__proto__' || units.has(name) || (name !== base && names.has(name))) name = base + '#' + suffix++;
     return name;
   };
   for (const { name, html: inner, start, end } of spans) {
@@ -201,24 +202,24 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     const cover = (spanStart: number, spanEnd: number, replacement: string = '\0') => removed.push({ start: spanStart, end: spanEnd, replacement });
     if (name === 'fact' && !repeated) {
       const paragraphs = [...inner.matchAll(/<p\b[^>]*>[\s\S]*?<\/p>/gi)];
-      paragraphs.forEach((pm: RegExpExecArray, i: number) => {
-        units[unique(`fact:${i}`)] = contentHash(pm[0]);
-        cover(start + pm.index, start + pm.index + pm[0].length);
+      paragraphs.forEach((paragraph: RegExpExecArray, i: number) => {
+        addUnit(unique(`fact:${i}`), paragraph[0]);
+        cover(start + paragraph.index, start + paragraph.index + paragraph[0].length);
       });
-      if (!paragraphs.length) { units[unique(name)] = contentHash(inner); cover(start, end); }
+      if (!paragraphs.length) { addUnit(unique(name), inner); cover(start, end); }
     } else if (name === 'quiz' && !repeated) {
       const script = /<script\b[^>]*\bdata-quiz\b[^>]*>([\s\S]*?)<\/script>/i.exec(inner);
       const scriptText = script?.[1];
       let quiz = null;
       try { quiz = parseJson(scriptText ?? 'null'); } catch { /* the whole block is a unit */ }
       if (script && scriptText !== undefined && isRecord(quiz) && Array.isArray(quiz.items)) {
-        quiz.items.forEach((it: unknown, i: number) => { units[unique(`quiz:${i}`)] = contentHash(JSON.stringify(it)); });
+        quiz.items.forEach((item: unknown, i: number) => { addUnit(unique(`quiz:${i}`), JSON.stringify(item)); });
         const offset = start + script.index + script[0].indexOf('>') + 1;
         cover(offset, offset + scriptText.length, '\0' + JSON.stringify({ ...quiz, items: quiz.items.map(() => null) }) + '\0');
-      } else { units[unique(name)] = contentHash(inner); cover(start, end); }
+      } else { addUnit(unique(name), inner); cover(start, end); }
     } else {
-      units[unique(name, repeated)] = name === requirementsBlock && task
-        ? contentHash(Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)])) : contentHash(inner);
+      addUnit(unique(name, repeated), name === requirementsBlock && task
+        ? Buffer.concat([Buffer.from(inner + '\0'), readFileSync(task)]) : inner);
       cover(start, end);
     }
   }
@@ -230,19 +231,22 @@ export function unitHashes(content: string | Buffer, lang: CodeLanguage | null =
     rest += html.slice(offset, span.start) + span.replacement;
     offset = span.end;
   }
-  units.rest = contentHash('rest\0' + rest + html.slice(offset));
+  addUnit(REST_UNIT, 'rest\0' + rest + html.slice(offset));
+  const evidenceImages = new Map<string, { path: string; bytes: Buffer }>();
   if (page) {
     for (const script of imageRefs(html, page, { scripts: true })) {
-      units[unique(`script:${script.src}`)] = scriptHash(script);
+      addUnit(unique(`script:${script.src}`), scriptHashInput(script), script.shipped);
     }
-    for (const im of imageRefs(html, page)) {
-      let name = `img:${im.src}`;
-      while (name === '__proto__' || Object.hasOwn(units, name)) name += '#';
-      units[name] = contentHash(Buffer.concat([Buffer.from(im.markup + '\0'), im.body ? Buffer.concat([Buffer.from('f'), im.body]) : Buffer.from('m')]));
+    for (const image of imageRefs(html, page)) {
+      let name = `img:${image.src}`;
+      while (units.has(name)) name += '#';
+      const marker = Buffer.from(image.markup + (image.body ? '\0f' : '\0m'));
+      addUnit(name, image.body ? Buffer.concat([marker, image.body]) : marker);
+      if (image.body) evidenceImages.set(image.path, { path: image.path, bytes: image.body });
     }
   }
-  return units;
-}
+  return { units: [...units.values()], ranges: [], evidenceImages: [...evidenceImages.values()] };
+};
 
 // A page's data-block elements, none for a Markdown file: what it quotes in a code span or fence is not its own block.
 const pageBlocks = (text: string, page: string | null) => (page && extname(page) === '.md' ? new Map<string, unknown>() : parseBlocks(text));
@@ -253,7 +257,7 @@ const proseUnits = (text: string, page: string | null): MarkdownUnit[] => (page 
 // A short page's steps under the name of a heading section, `sec:<slug of the step's heading>`, which the reviewer
 // finds by the line range on its `unit` line; a repeated name gets one more `#`, as in mdUnits.
 const REST_UNIT = 'rest';
-function stepUnits(html: string): (ShortStep & { unit: string })[] {
+function stepUnits(html: string): NamedStep[] {
   const unitCounts = new Map<string, number>();
   return shortSteps(html).map((step: ShortStep) => {
     return { ...step, unit: repeatedUnitName(`sec:${slugOf(step.heading)}`, unitCounts) };
@@ -262,21 +266,23 @@ function stepUnits(html: string): (ShortStep & { unit: string })[] {
 
 // A step is hashed with its place among the steps and what the steps before it hold that it builds on (shortSteps), so
 // a changed command or definition reopens the steps after it. `rest` holds every byte outside the steps.
-function stepHashes(html: string, steps: readonly (ShortStep & { unit: string })[]): UnitHashes {
-  const units: UnitHashes = {};
+export const shortProvider: GateFormatProvider = ({ text: html, page }) => {
+  if (!page || !isShortPage(page)) return undefined;
+  const steps = stepUnits(html);
+  if (!steps.length) return undefined;
   let rest = '', offset = 0;
-  steps.forEach(({ unit, start, end, premises }: ShortStep & { unit: string }, place: number) => {
-    units[unit] = contentHash(JSON.stringify([place, premises, html.slice(start, end)]));
+  const units = steps.map(({ unit, start, end, premises }: NamedStep, place: number): GateUnit => {
     rest += html.slice(offset, start) + '\0';
     offset = end;
+    return { id: unit, hashInput: JSON.stringify([place, premises, html.slice(start, end)]), invalidatesExactPass: 'never' };
   });
-  units[REST_UNIT] = contentHash('rest\0' + rest + html.slice(offset));
-  return units;
-}
+  units.push({ id: REST_UNIT, hashInput: 'rest\0' + rest + html.slice(offset), invalidatesExactPass: 'never' });
+  const ranges = stepRanges(html, steps).map((range: MarkdownUnit): GateRange => range.unit === REST_UNIT ? { ...range, skippedWhenUncited: true } : range);
+  return { units, ranges };
+};
 
 // The line ranges of a short page's units: one for each step, and one for each stretch of `rest` that is not blank.
-function stepRanges(html: string): MarkdownUnit[] {
-  const steps = stepUnits(html);
+function stepRanges(html: string, steps: readonly NamedStep[] = stepUnits(html)): MarkdownUnit[] {
   const lineAt = (offset: number) => html.slice(0, offset).split('\n').length;
   const ranges: MarkdownUnit[] = [];
   const addRest = (from: number, to: number) => {
@@ -333,8 +339,12 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
 }
 
 // Path identity prevents passed bytes from another script satisfying this unit.
+function scriptHashInput(script: Pick<ImageRef, 'path' | 'body'>): Buffer {
+  return Buffer.concat([Buffer.from(`script\0${script.path}\0${script.body === null ? 'missing' : 'file'}\0`), script.body ?? Buffer.alloc(0)]);
+}
+
 function scriptHash(script: Pick<ImageRef, 'path' | 'body'>) {
-  return contentHash(Buffer.concat([Buffer.from(`script\0${script.path}\0${script.body === null ? 'missing' : 'file'}\0`), script.body ?? Buffer.alloc(0)]));
+  return contentHash(scriptHashInput(script));
 }
 
 export function referencedScripts(page: string): string[] {
