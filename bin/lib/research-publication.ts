@@ -20,9 +20,8 @@ import { CORRECTION_ROUND, roundSlots } from './research-proposal.ts';
 import type { EntryRef, Round } from './research-proposal.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
 import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
-import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, readRun, readRunJson, replaceRunJson, runFile, runFolder } from './research-run.ts';
+import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, loadRun, readRunJson, replaceRunJson, runFile } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
-import { realVaultPath, resolveVault } from './resolve.ts';
 import { isoDay, MS_PER_MINUTE } from './time.ts';
 import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
@@ -398,12 +397,9 @@ export type RecoveryAnswer = Partial<PublicationAnswer> & { code?: 'no-run' | 'o
 // decided and from the first when not, publishes a record's rows, and
 // tries a stored repair again. It takes the run's claim, so it and a step do not work at once.
 export async function recoverPublication(runKey: string, options: RecoveryOptions = {}): Promise<RecoveryAnswer> {
-  let vault, run, record;
-  try {
-    vault = realVaultPath(resolveVault(options).path);
-    run = runFolder(vault, runKey);
-    record = readRun(vault, runKey);
-  } catch { return { code: 'no-run' }; }
+  const loaded = loadRun(runKey, options);
+  if (!loaded) return { code: 'no-run' };
+  const { vault, run, record } = loaded;
   if (!isReviewFirst(record.schemaVersion)) return { code: 'old-run' };
   const created = new Date(record.created);
   const ctx: CandidateRun = { run, vault, runKey, record, now: isoDay(created) };

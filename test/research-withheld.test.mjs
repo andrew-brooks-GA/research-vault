@@ -189,7 +189,9 @@ test('withheld refuses a run with no verdict and a run that does not exist, with
   assert.deepEqual(show(fx), { refusal: 'no-verdict' });
   const { runKey } = createRun(fx.vault, { question: 'A run just started?', slots: 1, storeText: false, liveCheck: false }, NOW);
   assert.deepEqual(show({ ...fx, runKey }), { refusal: 'no-verdict' });
+  const before = snapshot(fx.vault);
   assert.deepEqual(show({ ...fx, runKey: 'run-000000000000' }), { refusal: 'no-run' });
+  assert.deepEqual(snapshot(fx.vault), before);
 });
 
 for (const name of ['candidate-1.json', 'verdict.json', 'publication.json']) {

@@ -241,6 +241,15 @@ export function readRun(vault: string, runKey: string): RunRecord {
   return readRunFile(realVault, runFolder(realVault, runKey));
 }
 
+export function loadRun(runKey: string, options: TicketOptions): { vault: VaultRoot; run: string; record: RunRecord } | undefined {
+  try {
+    const vault = realVaultPath(resolveVault(options).path);
+    const run = runFolder(vault, runKey);
+    const record = readRun(vault, runKey);
+    return { vault, run, record };
+  } catch { return undefined; }
+}
+
 export function createRun(vault: string, choices: RunChoices, now = new Date(), runKeyBytes = randomBytes(RUN_KEY_BYTES),
   { writeRecord, version = DEFAULT_VERSION }: { writeRecord?: WriteRunBytes; version?: RunVersion } = {}) {
   const { question, slots, storeText, liveCheck } = choices;

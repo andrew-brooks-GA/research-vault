@@ -20,10 +20,9 @@ import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearc
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
 import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
-import { checkRunTicket, createRunFile, isReviewFirst, readRun, readRunJson, readSlot, replaceRunJson, runFolder, runJsonReader, slotFileName } from './research-run.ts';
+import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runJsonReader, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
-import { realVaultPath, resolveVault } from './resolve.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
@@ -258,17 +257,25 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     if (source.data.type !== 'source' || source.data.excerpt_of) throw NOT_RUN_SOURCE;
     return source;
   };
+  const capturedSource: CapturedSourceLookup = sourceId => {
+    // A failed probe is a miss. Reading an existing entry still propagates errors.
+    try {
+      if (!lstatSync(entryPath(sourceId), { throwIfNoEntry: false })) return undefined;
+    } catch { return undefined; }
+    return entry(sourceId).data;
+  };
   const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
-  return { ...checked, options, created, now, assertClaim, locked, withFetch, entryPath, entry, repairManifest, reviewFirst };
+  return { ...checked, options, created, now, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
 }
 
 type Context = ReturnType<typeof stepContext>;
 
-function capturedAt(ctx: Context, id: string, page: ResearchPage): boolean {
-  try {
-    if (!lstatSync(ctx.entryPath(id), { throwIfNoEntry: false })) return false;
-  } catch { return false; }
-  const { source_url: sourceUrl, subject } = ctx.entry(id).data;
+type CapturedSourceLookup = (id: string) => { source_url?: unknown; subject?: Parameters<typeof subjectVersionKey>[0] } | undefined;
+
+export function capturedAt(lookup: CapturedSourceLookup, id: string, page: Pick<ResearchPage, 'url' | 'subjectName' | 'subjectVersion'>): boolean {
+  const source = lookup(id);
+  if (!source) return false;
+  const { source_url: sourceUrl, subject } = source;
   const version = subjectVersionKey(subject);
   return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
 }
@@ -280,7 +287,7 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
   if (progress.source) return progress.source;
   const intent = progress.captureIntent;
   let source: Source;
-  if (intent && capturedAt(ctx, intent, page)) {
+  if (intent && capturedAt(ctx.capturedSource, intent, page)) {
     ctx.repairManifest();
     source = { status: 'captured', sourceId: intent };
   } else {
@@ -302,7 +309,7 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
       saveProgress(run, page.i, { ...progress, captureIntent: prepared.id });
       try { return publishPreparedEntry(vault, prepared, captureOptions, context); }
       catch (error) {
-        if (capturedAt(ctx, prepared.id, page)) throw error;
+        if (capturedAt(ctx.capturedSource, prepared.id, page)) throw error;
         return captureFailure(error);
       }
     };
@@ -666,12 +673,9 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
 }
 
 export function researchReport(runKey: string, options: TicketOptions = {}) {
-  let vault, run, record;
-  try {
-    vault = realVaultPath(resolveVault(options).path);
-    run = runFolder(vault, runKey);
-    record = readRun(vault, runKey);
-  } catch { return { refusal: 'no-run' }; }
+  const loaded = loadRun(runKey, options);
+  if (!loaded) return { refusal: 'no-run' };
+  const { vault, run, record } = loaded;
 
   const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());
   if ('fault' in flow) return { runKey, ...flow.fault, status: 'unfinished' };
@@ -688,11 +692,17 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const plan = planOf(sourcesFinished);
   const review = reviewOf(plan);
   const state = flow.after?.state();
-  const published = state?.answer ?? {};
-  const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
-  const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
   // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
   const saved = flow.changed ? undefined : completePlan(run, plan);
+  const entryData = loadReportEntries(vault, saved, state);
+  const report: ReturnType<typeof assembleReport> & { refusal?: never } =
+    assembleReport(runKey, { schemaVersion: record.schemaVersion, rows, sourcesFinished, plan, review, state, entryData });
+  return report;
+}
+
+type ReportPublication = ReturnType<typeof publicationState> | undefined;
+
+function loadReportEntries(vault: string, saved: ReturnType<typeof completePlan>, state: ReportPublication) {
   // A version-2 run lists and shows the selected entries that are in the vault with their reviewed bytes. A withheld
   // entry is named by kind and index only, and a finding by the fields `publicFinding` names. A version-3 report
   // also counts the statements the findings are about. After two rounds the first review's findings are apart, in `earlier`.
@@ -704,17 +714,39 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   // Once the publication is complete a selected entry that is not there as reviewed is shown as changed; before
   // that, one that is not written yet is not shown.
   const shown = state?.answer.publication.status === 'complete' ? selected : written;
+  return {
+    entries,
+    savedView: saved ? reportView(vault, saved) : undefined,
+    publishedEntries: publication ? { ...publication, view: reportView(vault, { entries: shown, contributing: shown.map(entry => entry.id) }) } : undefined,
+  };
+}
+
+type ReportData = {
+  schemaVersion: Checked['record']['schemaVersion'];
+  rows: (FinalRow | undefined)[];
+  sourcesFinished: boolean;
+  plan: ReturnType<typeof planState>;
+  review: ReviewAnswer;
+  state: ReportPublication;
+  entryData: ReturnType<typeof loadReportEntries>;
+};
+
+function assembleReport(runKey: string, { schemaVersion, rows, sourcesFinished, plan, review, state, entryData }: ReportData) {
+  const { entries, savedView, publishedEntries } = entryData;
+  const published = state?.answer ?? {};
+  const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
+  const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
   // A version-1 verdict is one verdict for the whole run, and the report says so.
-  const verdictScope = record.schemaVersion === 1 ? { verdictScope: 'run' } : {};
+  const verdictScope = schemaVersion === 1 ? { verdictScope: 'run' } : {};
   return { runKey, ...verdictScope, ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, entries: {
     sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),
     synthesis: entries.find(row => row.kind === 'synthesis')?.id ?? null,
     reused: [...new Set(entries.filter(row => !row.created).map(row => row.id))],
-  }, ...(saved ? { view: reportView(vault, saved) } : {}),
-  ...(publication ? { withheld: publication.withheld, findings: publication.findings,
-    ...(publication.statements === undefined ? {} : { statements: publication.statements }),
-    ...(publication.earlier ? { earlier: publication.earlier } : {}),
-    view: reportView(vault, { entries: shown, contributing: shown.map(entry => entry.id) }) } : {}) };
+  }, ...(savedView ? { view: savedView } : {}),
+  ...(publishedEntries ? { withheld: publishedEntries.withheld, findings: publishedEntries.findings,
+    ...(publishedEntries.statements === undefined ? {} : { statements: publishedEntries.statements }),
+    ...(publishedEntries.earlier ? { earlier: publishedEntries.earlier } : {}),
+    view: publishedEntries.view } : {}) };
 }

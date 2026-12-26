@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Run JSON readers (`bin/lib/research-run.ts`):** `RunJsonReader` is now `(name) => unknown`. The ordinary reader, made by the new `runJsonReader(run)`, and the bound reader take the run folder when they are made and a file name when they are called.
 - **Changed source body test (`test/packet.test.mjs`):** a new test edits one line of a captured source's stored body and expects single capture to still report the existing entry for the same URL and version, batch capture to refuse that entry as an unsuitable existing source, and a packet to be refused for the quote row recorded before the edit.
 - **CLI command registry (`bin/command-registry.ts`):** one ordered list, `commandRegistry`, holds each command's name, lazy loader and option table. The entry file builds the usage line and the parser's option tables from it and loads the command through it, `bin/lib/args.ts` takes the tables as a parameter, and `scripts/deps.ts` reads the dispatch edges from it.
+- **Research step cleanup (`bin/lib/research-step.ts`, `bin/lib/research-run.ts`):** `capturedAt` takes a source lookup in place of the step context; `researchReport` loads the run's data and hands it to a separate `assembleReport`; and `researchReport`, `withheldText` and `recoverPublication` load the vault, the run folder and the record through one `loadRun`, each returning its own refusal when it gives nothing.
 
 ## [0.22.1] - 2026-12-25
 

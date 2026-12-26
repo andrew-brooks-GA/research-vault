@@ -278,6 +278,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-review.ts', 'test/research-plan-stage.test.mjs', 'a plan answer before review gives the none status', "status: 'none', findings: []"],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the report marks shortened synthesis text', 'cut: true'],
   ['bin/lib/research-step.ts', 'bin/commands/research.ts', 'report returns the fixed no-run reason to the command'],
+  ...['bin/lib/research-step.ts', 'bin/lib/research-withheld.ts', 'bin/lib/research-publication.ts'].map<Coupling>(endpoint =>
+    ['bin/lib/research-run.ts', endpoint, 'the caller turns a missing loadRun result into its own refusal', 'loadRun']),
   ['bin/commands/research.ts', 'docs/REFERENCE.md', 'the report subcommand names its arguments', 'research report <run key> [--vault <path>]'],
   ['bin/commands/research.ts', 'test/research-review.test.mjs', 'command tests pin the research report subcommand',
     /['"]report['"]/],
@@ -751,6 +753,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'a live fetch failure after a stored miss uses this separator',
     "STORED_MISS_SEPARATOR = '; '"],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'capture recovery uses the version only with a subject name', 'subjectName'],
+  ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'capture recovery compares the stored source address returned by its lookup', 'source_url'],
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000', 'E007F'].map<Coupling>(literal =>
     ['bin/lib/hidden-characters.ts', 'docs/REFERENCE.md', 'the reference names the characters removed before storage', literal]),
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000'].map<Coupling>(literal =>
