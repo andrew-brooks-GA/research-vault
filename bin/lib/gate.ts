@@ -573,7 +573,7 @@ export function createGate(setup: GateSetup) {
   // in, found from cwd, when it has none above it. A nearest binding that cannot be read, or whose vault is refused, throws.
   // `flag` is --vault, which names the vault for every binding. Paths are printed relative to bindingRoot.
   // The index is the one git finds from cwd, so a worktree that inherits the binding above it is
-  // judged by its own index and the binding's globs matched at its own top; the ledger key stays
+  // judged by its own index, with the binding's globs and versions paths resolved at its own top; the ledger key stays
   // relative to the bound root, as `gate record` writes it.
   function stagedGates(bindingRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = bindingRoot, now: Date = new Date(), flag?: unknown): StagedGate[] {
     function git(args: readonly string[], encoding?: BufferEncoding): string;
@@ -650,7 +650,7 @@ export function createGate(setup: GateSetup) {
     const bind = (root: string, findVault: () => string, config: GateConfig | null | undefined) => {
       const cache: ManifestCache = {};
       const globRoot = isInside(top, root) ? root : top;
-      const keys = affectedVersionKeys(root, config, affected);
+      const keys = affectedVersionKeys(globRoot, config, affected);
       let versions: CodeContext['versions'] | undefined;
       let vault: string | undefined;
       let rule: ReturnType<typeof gateRule> | undefined;
@@ -661,7 +661,7 @@ export function createGate(setup: GateSetup) {
         codeContext: (file: string): CodeContext | null => {
           if (isSkippedDirectory(dirname(file)) || !matchesCodePath(globRoot, file, config)) return null;
           if (config?.vault !== undefined) requireContainedCodeVault(root, config.vault);
-          return { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, root, readStagedVersionsFile) };
+          return { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, globRoot, readStagedVersionsFile) };
         },
       };
     };

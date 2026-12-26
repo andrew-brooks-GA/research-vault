@@ -13,9 +13,7 @@ const UNREADABLE = 'error: versions.dep: cannot read deps.txt\n';
 const code = (key, version) => `-- 2026-01-01-fx-doc@${key}=${version}\nlocal function show()\n  return 1\nend\n`;
 const versionFile = (key, file) => ({ file, pattern: `^${key} (\\S+)` });
 
-function repository(t, { nested = false, otherKey = false, trackVersions = true, commit = true, versionsFile = 'deps.txt' } = {}) {
-  const root = tmpVault('rv-staged-versions-');
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+function checkout(root) {
   const run = (command, args) => {
     const reply = spawnSync(command, args, { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 15_000 });
     assert.ifError(reply.error);
@@ -44,8 +42,16 @@ function repository(t, { nested = false, otherKey = false, trackVersions = true,
     assert.ok(hash, 'gate evidence printed a review hash');
     ok(gate('record', file, 'PASS', '--expect', hash));
   };
+  return { root, git, check, write, stage, review };
+}
 
+function repository(t, { nested = false, otherKey = false, trackVersions = true, commit = true, versionsFile = 'deps.txt', ignoredBinding = false } = {}) {
+  const root = tmpVault('rv-staged-versions-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const main = checkout(root);
+  const { git, write, review } = main;
   git('init', '-q');
+  if (ignoredBinding) write('.gitignore', '/.research-vault.json\n/wt/\n');
   fixtureVault(join(root, 'research'));
   write('.research-vault.json', JSON.stringify({
     vault: 'research', gates: { globs: ['*.md'] },
@@ -68,10 +74,18 @@ function repository(t, { nested = false, otherKey = false, trackVersions = true,
   write(file, code('dep', '1.2.3'));
   review(file);
   if (commit) {
-    git('add', '-f', '.', ...(trackVersions ? [] : [`:(exclude)${versionsFile}`]));
+    git('add', '-f', '.', ...(trackVersions ? [] : [`:(exclude)${versionsFile}`]),
+      ...(ignoredBinding ? [':(exclude).research-vault.json'] : []));
     git('commit', '-qm', 'Reviewed pinned declaration');
   }
-  return { root, git, check, write, stage, review };
+  return main;
+}
+
+function repositoryWithWorktree(t) {
+  const main = repository(t, { ignoredBinding: true });
+  const worktree = checkout(join(main.root, 'wt'));
+  main.git('worktree', 'add', '--detach', '--quiet', worktree.root);
+  return { main, worktree };
 }
 
 function snapshot(root) {
@@ -100,6 +114,27 @@ test('gate staged selects an unstaged code file by its staged versions file', TI
   stage('deps.txt', 'dep 2.0.0\n');
   assert.equal(git('diff', '--cached', '--name-only'), 'deps.txt\n');
   assert.deepEqual(check(), [1, STALE, '']);
+});
+
+test("in a worktree below a bound root, gate staged judges a staged linked code file with the worktree's versions file", TIME_LIMIT, (t) => {
+  const { main, worktree } = repositoryWithWorktree(t);
+  const file = 'src/show.lua';
+  const changedCode = code('dep', '1.2.3').replace('return 1', 'return 2');
+  main.stage(file, changedCode);
+  worktree.stage(file, changedCode);
+  main.write('deps.txt', 'dep 2.0.0\n');
+  worktree.write('deps.txt', 'dep 3.0.0\n');
+  const verdict = 'none (verification required: 2026-01-01-fx-doc@dep=1.2.3 in sym:show)';
+  assert.deepEqual(main.check(), [1, `src/show.lua: ${verdict}\n`, '']);
+  assert.deepEqual(worktree.check(), [1, `wt/src/show.lua: ${verdict}\n`, '']);
+});
+
+test("in a worktree below a bound root, a staged versions file selects the worktree's pinned code", TIME_LIMIT, (t) => {
+  const { worktree } = repositoryWithWorktree(t);
+  worktree.review('src/show.lua');
+  worktree.stage('deps.txt', 'dep 2.0.0\n');
+  assert.equal(worktree.git('diff', '--cached', '--name-only'), 'deps.txt\n');
+  assert.deepEqual(worktree.check(), [1, `wt/${STALE}`, '']);
 });
 
 test('gate staged requires a claims round for a moved pin before accepting it', TIME_LIMIT, (t) => {
