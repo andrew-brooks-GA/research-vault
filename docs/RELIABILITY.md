@@ -45,6 +45,8 @@ The research step writes source entries, the capture plan and its entries, and a
 
 After setup, on `sources-stopped`, `no-pages`, `plan-stopped` or `review-stopped` the skill tells the session to run `research report` first. With no verdict stored (`publication.status` `none`) it then cancels the run with `research cancel --unless-verdict` and reports the state. With a verdict stored it never cancels: when the report's `publication.status` is `unselected`, `pending` or `needs-repair` it runs `research recover`, and when it is `complete` or `nothing-selected` it closes out from the report. The skill requires a new `research start` for another protected run. The run's files stay under `<vault>/.research-tasks/<run key>/`.
 
+The `research resume <run key>` command gives a stopped review-first run new tickets and prints the workflow arguments when work remains and the first verdict is still due. It leaves saved sources, hand-ins and evidence counts in place. It records the attempt before replacing the hashes, so an interruption between those writes leaves the old tickets valid and uses one of the two attempts. With a verdict stored, use `research recover`.
+
 ## Validation limits
 <!-- evidence: 2026-11-17-capture-operation-lines-research-vault-issue 2026-11-17-skill-lines-research-vault-issue-77 2026-11-17-probe-capture-verify-capture-operation-gate -->
 

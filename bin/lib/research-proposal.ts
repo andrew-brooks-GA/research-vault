@@ -445,18 +445,15 @@ function storeProposal(run: string, result: Proposal | Correction, round: Round,
   }
 }
 
-function storeShaped<Result extends Proposal | Correction>(run: string, round: Round, rebuild: () => Result,
-  preflight: (result: Result) => Refusal | undefined): 'accepted' | Refusal {
-  try {
-    const result = rebuild();
-    return storeProposal(run, result, round, () => preflight(result));
-  } catch (error) {
+function shapeHandIn<Result extends Proposal | Correction>(rebuild: () => Result): Result | Refusal {
+  try { return rebuild(); }
+  catch (error) {
     if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
     throw error;
   }
 }
 
-export function handInProposal(checked: Checked, input: unknown, preflight: ProposalPreflight): 'accepted' | Refusal {
+export function prepareProposalHandIn(checked: Checked, input: unknown, preflight: ProposalPreflight): Refusal | (() => 'accepted' | Refusal) {
   const { run, record } = checked;
   const read = runJsonReader(run);
   const finished = readFinishedResearch(run, readResearchSlots(run, record, read), read);
@@ -465,12 +462,15 @@ export function handInProposal(checked: Checked, input: unknown, preflight: Prop
   const { finishedRows } = finished;
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
   const evidence: ProposalEvidence = { finished: { ...finished, finishedRows }, read };
-  return storeShaped(run, 1, () => rebuildProposal(input, checked, finished, finishedRows, read), proposal => preflight(proposal, evidence));
+  const result = shapeHandIn(() => rebuildProposal(input, checked, finished, finishedRows, read));
+  if (typeof result === 'string') return result;
+  return () => storeProposal(run, result, 1, () => preflight(result, evidence));
 }
 
 // Stores a correction in the next slot of its round, against the first round's proposal and page rows. Whether a
 // correction may be handed in at all is the caller's to decide, under the writer lock.
 export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages },
   preflight: CorrectionPreflight): 'accepted' | Refusal {
-  return storeShaped(checked.run, CORRECTION_ROUND, () => rebuildCorrection(input, checked, first.rows, first.proposal), preflight);
+  const result = shapeHandIn(() => rebuildCorrection(input, checked, first.rows, first.proposal));
+  return typeof result === 'string' ? result : storeProposal(checked.run, result, CORRECTION_ROUND, () => preflight(result));
 }

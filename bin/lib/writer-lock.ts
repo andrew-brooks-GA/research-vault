@@ -28,7 +28,11 @@ export function takeWriterLock(vault: string, operationId: string, clock: Date, 
     mkdirSync(dir, { recursive: true, mode: LOCK_MODE });
   } catch (error) { return { stage: 'directory', error, lock }; }
   try { assertInsideVault(vault, lock); }
-  catch (error) { return { stage: 'path', error, lock }; }
+  catch {
+    // A contender can create the directory between the realpath and lstat checks. Resolve it again before mkdir.
+    try { assertInsideVault(vault, lock); }
+    catch (error) { return { stage: 'path', error, lock }; }
+  }
   try { mkdirSync(lock, { mode: LOCK_MODE }); }
   catch (error) {
     return { stage: 'mkdir', error, lock };

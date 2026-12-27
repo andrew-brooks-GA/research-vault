@@ -3,7 +3,7 @@ import { dirname, resolve, sep } from 'node:path';
 import { DRAFT_KINDS } from './research-contract.ts';
 import type { Refusal } from './research-contract.ts';
 import type { EvidenceOptions } from './research-evidence.ts';
-import { checkHandInTicket, checkResult, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
+import { checkHandInTicket, checkResult, handInUnderLock, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
 import { isoDay } from './time.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -79,11 +79,13 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return handInAnswer(await handInCorrection(args.ticket, ticket, args.result, options));
   }
   if (ticket.judge) {
-    const { handInProposal, noPreflight } = await import('./research-proposal.ts');
-    if (!isReviewFirst(ticket.record.schemaVersion)) return handInAnswer(handInProposal(ticket, args.result, noPreflight));
-    const { proposalPreflight } = await import('./research-preflight.ts');
-    const preflight = proposalPreflight({ ...ticket, now: isoDay(new Date(ticket.record.created)) });
-    return handInAnswer(handInProposal(ticket, args.result, preflight));
+    const { prepareProposalHandIn, noPreflight } = await import('./research-proposal.ts');
+    const preflight = isReviewFirst(ticket.record.schemaVersion)
+      ? (await import('./research-preflight.ts')).proposalPreflight({ ...ticket, now: isoDay(new Date(ticket.record.created)) })
+      : noPreflight;
+    const prepared = prepareProposalHandIn(ticket, args.result, preflight);
+    if (typeof prepared === 'string') return refused(prepared);
+    return handInAnswer(await handInUnderLock(args.ticket, ticket, 'proposal', options, prepared));
   }
   if (ticket.kind === 'v') {
     // The verdict of a run of version 2 or more decides each entry of a candidate (spec 58 part one); version 1's is for the whole run.
@@ -92,11 +94,12 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
       return handInAnswer(await handInCandidateVerdict(args.ticket, ticket, args.result, options));
     }
     const { handInVerdict } = await import('./research-review.ts');
-    return handInAnswer(handInVerdict(ticket, args.result));
+    return handInAnswer(await handInUnderLock(args.ticket, ticket, 'verdict', options, current => handInVerdict(current, args.result)));
   }
   const checked = checkResult(args.result, ticket.runKey);
   if (checked.reason !== undefined) return refused(checked.reason);
-  return handInAnswer(storeHandIn(ticket.run, ticket.slot, checked.result));
+  const { result } = checked;
+  return handInAnswer(await handInUnderLock(args.ticket, ticket, 'reader', options, current => storeHandIn(current.run, current.slot, result)));
 }
 
 function logCall(path: string, tool: string, acceptedCall: boolean): void {

@@ -537,6 +537,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const givenUp = giveUp;
+  const recheck = () => checkRunTicket(ticket, 'run_step', { ...options, flag: checked.vault, now: new Date(claimClock()) }).reason;
   const wallClock = () => options.now ?? new Date();
   const flow = stepFlow(checked, wallClock);
   if ('fault' in flow) return flow.fault;
@@ -583,8 +584,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       if (remaining <= 0) return currentAnswer('lock-busy');
       options.event?.('waiting-for-claim');
       await (options.sleep ?? sleep)(Math.min(pollMs, remaining));
-      const rechecked = checkRunTicket(ticket, 'run_step', { ...options, now: new Date(claimClock()) });
-      if (rechecked.reason !== undefined) return { refusal: rechecked.reason };
+      const refusal = recheck();
+      if (refusal !== undefined) return { refusal };
       if (monotonicNow() >= waitUntil) return currentAnswer('lock-busy');
       slot = nextClaim(run, claimClock(), latestExpiry);
     }
@@ -601,6 +602,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     options.event?.('after-claim-read');
     // Successive claims use different names. An expired owner cannot release a later claim.
     const claim = await withWriterLock(() => {
+      const refusal = recheck();
+      if (refusal !== undefined) return { refusal };
       const expires = Math.min(claimClock() + CLAIM_LENGTH_MS, latestExpiry);
       if (!createLease(run, candidate, expires)) throw LOCK_BUSY;
       return { slot: candidate, expires };
@@ -608,16 +611,23 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       // The exclusive directory is held. A losing taker leaves neither owner metadata nor a lease.
       if (nextClaim(run, claimClock(), latestExpiry)?.file !== candidate.file) throw LOCK_BUSY;
     });
+    if ('refusal' in claim) return { refusal: claim.refusal };
     const holdsClaim = () => holdsLease(run, claim.slot, claim.expires, claimClock());
     const assertClaim = () => { if (!holdsClaim()) throw CLAIM_LOST; };
     const ctx = stepContext(checked, options, withWriterLock, assertClaim, () => monotonicNow() < deadline);
     try {
-      if (givenUp.length) await ctx.locked(() => {
-        for (const slot of givenUp) {
-          assertClaim();
-          if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
-        }
-      });
+      if (givenUp.length) {
+        const refusal = await ctx.locked(() => {
+          const closed = recheck();
+          if (closed !== undefined) return closed;
+          for (const slot of givenUp) {
+            assertClaim();
+            if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
+          }
+          return undefined;
+        });
+        if (refusal !== undefined) return { refusal };
+      }
       const slots = readSlots();
       if (slots.some(slot => !slot)) return answer('waiting', [], planOf(false));
       const pages = pagesFor(slots);
@@ -721,10 +731,19 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
 export function researchReport(runKey: string, options: TicketOptions = {}) {
   const loaded = loadRun(runKey, options);
   if (!loaded) return { refusal: 'no-run' } satisfies { refusal: Refusal };
-  const { vault, run, record } = loaded;
+  const current = readReportState({ ...loaded, runKey }, () => options.now ?? new Date());
+  if ('fault' in current) return reportFault(runKey, current.fault);
+  const report: ReturnType<typeof assembleReport> & { refusal?: never } = assembleReport(runKey, loaded.record.schemaVersion, current,
+    loadReportEntries(loaded.vault, current.saved, current.state));
+  return report;
+}
 
-  const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());
-  if ('fault' in flow) return reportFault(runKey, flow.fault);
+type ReportRun = Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>;
+
+function readReportState(checked: ReportRun, clock: () => Date) {
+  const { run, record } = checked;
+  const flow = stepFlow(checked, clock);
+  if ('fault' in flow) return { fault: flow.fault };
   const { read, planOf, reviewOf } = flow;
   let slots, rows: (FinalRow | undefined)[], sourcesFinished, plan, review, state, saved;
   try {
@@ -738,13 +757,16 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
     saved = flow.changed ? undefined : completePlan(run, plan);
   } catch (error) {
     const code = isBoundChange(error) ? 'input-changed' : 'state-io';
-    return reportFault(runKey, repairAnswer(code));
+    return { fault: repairAnswer(code) };
   }
-  const entryData = loadReportEntries(vault, saved, state);
-  const report: ReturnType<typeof assembleReport> & { refusal?: never } = assembleReport(runKey, {
-    schemaVersion: record.schemaVersion, slots: slotStates(slots), rows, sourcesFinished, plan, review, state, entryData,
-  });
-  return report;
+  return { slots: slotStates(slots), rows, sourcesFinished, plan, review, state, saved };
+}
+
+export function researchProgress(checked: ReportRun, clock: () => Date) {
+  const current = readReportState(checked, clock);
+  if ('fault' in current) return reportFault(checked.runKey, current.fault);
+  const { slots } = current;
+  return { slots, ...nextStep(reportAnswer(current)) };
 }
 
 function reportFault(runKey: string, fault: ReturnType<typeof repairAnswer>) {
@@ -776,26 +798,28 @@ function loadReportEntries(vault: string, saved: ReturnType<typeof completePlan>
 }
 
 type ReportData = {
-  schemaVersion: Checked['record']['schemaVersion'];
   slots: SlotState[];
   rows: (FinalRow | undefined)[];
   sourcesFinished: boolean;
   plan: ReturnType<typeof planState>;
   review: ReviewAnswer;
   state: ReportPublication;
-  entryData: ReturnType<typeof loadReportEntries>;
 };
 
-function assembleReport(runKey: string, { schemaVersion, slots, rows, sourcesFinished, plan, review, state, entryData }: ReportData) {
-  const { entries, savedView, publishedEntries } = entryData;
+function reportAnswer({ slots, rows, sourcesFinished, plan, review, state }: ReportData) {
   const published = state?.answer ?? {};
   const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
   const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
+  return { ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, slots };
+}
+
+function assembleReport(runKey: string, schemaVersion: Checked['record']['schemaVersion'], current: ReportData,
+  { entries, savedView, publishedEntries }: ReturnType<typeof loadReportEntries>) {
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = schemaVersion === 1 ? { verdictScope: 'run' } : {};
-  const answer = { ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, slots };
+  const answer = reportAnswer(current);
   return { runKey, ...verdictScope, ...answer, ...nextStep(answer), entries: {
-    sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
+    sources: [...new Set(current.rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),
     synthesis: entries.find(row => row.kind === 'synthesis')?.id ?? null,

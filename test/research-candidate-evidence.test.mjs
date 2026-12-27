@@ -183,7 +183,8 @@ test('a numbered draft read gives the candidate\'s lines with whole-file numbers
   assert.deepEqual(answer, { view: 'draft', kind: 'note', index: 2, candidate: candidateHash(fx), from: 20,
     lines: [20, 21, 22].map(n => ({ n, text: lines[n - 1] })), total: 24, next: 23 });
   assert.equal(answer.lines[2].text, '# Further detail');
-  assert.deepEqual(coverage(fx), [{ candidate: candidateHash(fx), kind: 'note', index: 2, lines: [20, 21, 22] }]);
+  assert.deepEqual(coverage(fx), [{ candidate: candidateHash(fx), kind: 'note', index: 2, lines: [20, 21, 22],
+    ticket: createHash('sha256').update(fx.tickets.reviewer).digest('hex') }]);
 });
 
 test('two reads leave two coverage records, and a refused read leaves none', async t => {

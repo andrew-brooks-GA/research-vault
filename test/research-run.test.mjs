@@ -265,6 +265,7 @@ test('a reader ticket writes the exact hand-in and leaves the run record unchang
   assert.deepEqual(JSON.parse(readFileSync(join(fx.folder, 'slot-2.json'), 'utf8')), handInFile(result));
   assert.deepEqual(readFileSync(fx.record), original);
   assert.deepEqual(readdirSync(fx.folder).sort(), ['run.json', 'slot-2.json']);
+  assert.deepEqual(readdirSync(fx.vault).sort(), ['.capture-operations', '.research-tasks']);
 });
 
 for (const [name, reason, prepare] of [
@@ -473,6 +474,7 @@ test('hand_in refuses another result for a used slot and preserves its file', as
 
 test('hand_in refuses a given-up slot and preserves its file', async t => {
   const fx = runFixture(t);
+  mkdirSync(join(fx.vault, '.capture-operations'));
   writeFileSync(fx.slot, '{"kind":"given-up"}\n');
   await rejectsHandIn(fx, 'slot-closed');
 });

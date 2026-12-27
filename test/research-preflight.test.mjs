@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -43,7 +43,7 @@ function snapshot(root) {
   });
 }
 
-async function sources(t) {
+async function sources(t, claims = []) {
   const vault = realpathSync(tmpVault('rv-preflight-'));
   t.after(() => rmSync(vault, { recursive: true, force: true }));
   put(vault, 'source', SOURCE, { source_url: URL, source_type: 'article' },
@@ -53,7 +53,7 @@ async function sources(t) {
   const transport = { lookup: async () => { throw new Error('unexpected lookup'); }, request: () => { throw new Error('unexpected request'); } };
   const fixture = { ...issued, vault, source: join(vault, 'sources', SOURCE + '.md'), folder: join(vault, '.research-tasks', issued.runKey),
     options: { flag: vault, now: NOW, transport, monotonicNow: () => 0, lockWaitMs: 0 } };
-  const pages = [{ url: URL, title: 'First guide', claims: [], domain: 'security', topics: 'http',
+  const pages = [{ url: URL, title: 'First guide', claims, domain: 'security', topics: 'http',
     summary: 'The reader summary.', authorityTier: 'primary', authorityBasis: 'official-docs' }];
   assert.equal(await handIn(fixture, { pages }, issued.tickets.readers[0]), ACCEPTED);
   assert.equal((await step(fixture)).plan.status, 'none');
@@ -157,4 +157,40 @@ test('a refusal by the preflight carries no title, quote or entry id', async t =
   const result = proposal(MISSING);
   const answer = await refusedWithoutWriting(fixture, result, [item('added', 0, 'quote-not-found'), item('note', 0, 'id-taken')]);
   for (const marker of ['privateTitleMarker', 'privateQuoteMarker', NOTE_ID]) assert.ok(!answer.includes(marker), marker);
+});
+
+test('preflight leaves disagreeing saved quotes to the plan stage', async t => {
+  const fixture = await sources(t, [{ claim: 'The page describes the process.', quote: QUOTE }]);
+  const saved = stored(fixture, 'quotes-0.json');
+  saved[0].quote = MISSING;
+  writeFileSync(join(fixture.folder, 'quotes-0.json'), JSON.stringify(saved));
+  const result = proposal(MISSING);
+  result.claims = [{ n: 0, verdict: 'verified' }];
+  assert.equal(await handIn(fixture, result), ACCEPTED);
+  assert.deepEqual((await step(fixture)).plan.items, [item('plan', 0, 'input-changed')]);
+});
+
+test('preflight leaves preparation that needs repair to the plan stage', async t => {
+  const fixture = await sources(t);
+  // A stored source is still readable at its original path, but its id is ambiguous to capture preparation.
+  put(fixture.vault, 'note', SOURCE, { sources: [SOURCE], confidence: 'high' });
+  const result = proposal();
+  result.added.push({ page: 0, quote: MISSING });
+  assert.equal(await handIn(fixture, result), ACCEPTED);
+  assert.deepEqual((await step(fixture)).plan.items, [item('added', 1, 'quote-not-found')]);
+});
+
+test('preflight discards repeats of the same kind, index and item code', async () => {
+  const { distinctItems } = await import('../bin/lib/research-preflight.ts');
+  const note = item('note', 0, 'id-taken');
+  const otherIndex = item('note', 1, 'id-taken');
+  const otherKind = item('question', 0, 'id-taken');
+  const otherCode = item('note', 0, 'error');
+  assert.deepEqual(distinctItems([note, otherIndex, otherKind, otherCode, { ...note }]), [note, otherIndex, otherKind, otherCode]);
+});
+
+test('preflight prints no explanation line for an item code whose text is null', async () => {
+  const { preflightRefusal } = await import('../bin/lib/research-preflight.ts');
+  assert.equal(preflightRefusal([item('plan', 0, 'input-changed')]),
+    'bad-proposal items [{"kind":"plan","index":0,"code":"input-changed"}]');
 });

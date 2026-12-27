@@ -76,7 +76,7 @@ function faults(ctx: CandidateRun, proposed: Proposal, { finished, read }: Propo
   }
 }
 
-function distinctItems(items: Item[]): Item[] {
+export function distinctItems(items: Item[]): Item[] {
   return [...new Map(items.map(item => [`${item.kind} ${item.index} ${item.code}`, item])).values()];
 }
 
@@ -90,7 +90,7 @@ export function correctionFaults(ctx: CandidateRun, first: ReviewedCandidate, ve
   return distinctItems(faults(ctx, first.proposal, { finished, read }, { first, verdict, correction }));
 }
 
-function answer(items: Item[]): Refusal | undefined {
+export function preflightRefusal(items: Item[]): Refusal | undefined {
   if (!items.length) return;
   const codes = new Set(items.map(({ code }) => code));
   const explanations = [...codes].map(code => ITEM_CODE_TEXTS[code]).filter(text => text !== null);
@@ -99,9 +99,9 @@ function answer(items: Item[]): Refusal | undefined {
 }
 
 export function proposalPreflight(ctx: CandidateRun): ProposalPreflight {
-  return (proposal, evidence) => answer(proposalFaults(ctx, proposal, evidence));
+  return (proposal, evidence) => preflightRefusal(proposalFaults(ctx, proposal, evidence));
 }
 
 export function correctionPreflight(ctx: CandidateRun, first: ReviewedCandidate, verdict: StoredVerdict): CorrectionPreflight {
-  return correction => answer(correctionFaults(ctx, first, verdict, correction));
+  return correction => preflightRefusal(correctionFaults(ctx, first, verdict, correction));
 }

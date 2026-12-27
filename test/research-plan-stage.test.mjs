@@ -1158,11 +1158,12 @@ for (const [name, setup, expected, prepare] of [
     put(fx.vault, 'note', '2025-11-01-broken', { sources: ['2025-11-01-missing'], confidence: 'medium' });
   }],
   ['incomplete', {}, plan('needs-repair', { items: [item('plan', 0, 'incomplete')] })],
-  ['lock-busy', {}, plan('pending'), fx => { mkdirSync(fx.lock); }],
+  ['lock-busy', {}, plan('pending')],
 ]) {
   const status = name === 'lock-busy' ? 'lock-busy' : 'complete';
   test(`Desk prints only fixed plan data on first handling of ${name}`, { timeout: 15000 }, async t => {
     const fx = await outputFixture(t, setup, prepare);
+    if (name === 'lock-busy') mkdirSync(fx.lock);
     const args = { ticket: fx.tickets.step };
     const step = async () => {
       const { content } = await tool(fx, 'run_step', args);
@@ -1182,6 +1183,7 @@ for (const [name, setup, expected, prepare] of [
 
   test(`research step prints only fixed plan data on first handling of ${name}`, { timeout: 20000 }, async t => {
     const fx = await outputFixture(t, setup, prepare);
+    if (name === 'lock-busy') mkdirSync(fx.lock);
     const nodeArgs = name === 'incomplete' ? ['--import', 'data:text/javascript,' + encodeURIComponent(failPublication())] : [];
     const step = (exit, stepStatus) => {
       const before = stepStatus === 'lock-busy' ? snapshot(fx.vault) : undefined;

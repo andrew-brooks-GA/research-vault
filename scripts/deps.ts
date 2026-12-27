@@ -191,8 +191,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-contract.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
   ...['unselected', 'destination-changed', 'questions-only', 'named-entry-changed'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
-  ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
-    ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
+  ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer instruction names missing coverage', 'not-covered'],
+  ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer instruction names a busy writer lock', 'lock-busy'],
   ...['dropped-qualification', 'single-account', 'says-otherwise', '300 code points', 'from 1 to 50'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction copies REASONS and the limits of a group and a note', literal]),
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema uses the lint code pattern and its fixed failure code', 'lint-failed'],
@@ -384,9 +384,9 @@ export const COUPLINGS: Coupling[] = [
     .map<Coupling>((reason: string) =>
       ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the tests pin the refusal reason ' + reason, "'" + reason + "'"]),
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the tests pin the result shape refusal prefix', 'bad-result '],
-  ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the tests pin the cancellation refusal', "reason: 'cancelled'"],
+  ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'the tests pin the cancellation refusal', "'cancelled'"],
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the Desk tests pin the bad-ticket refusal', 'bad-ticket'],
-  ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the Desk tests pin the cancellation refusal', "reason: 'cancelled'"],
+  ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the Desk tests pin the cancellation refusal', "'cancelled'"],
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the cleanup failure test checks the name of the remaining temporary file', '.desk-'],
   ['bin/commands/research.ts', 'test/research-run.test.mjs', 'the tests pin the research start options and cancel form',
     /(?=[\s\S]*--question)(?=[\s\S]*--slots)(?=[\s\S]*--store-text)[\s\S]*--live-check/],
@@ -575,6 +575,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-plan.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan builder', 'bin/lib/research-plan.ts'],
   ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the research reference lists the refusal vocabulary checked by the contract test'],
   ['bin/lib/research-contract.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the research contract', 'bin/lib/research-contract.ts'],
+  ['bin/lib/research-resume.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships resume', 'bin/lib/research-resume.ts'],
+  ['bin/commands/research.ts', 'docs/REFERENCE.md', 'the research reference documents the resume command', 'research resume <run key>'],
+  ...['bad-arguments', 'no-run', 'old-run', 'lock-busy', 'cancelled', 'expired', 'verdict-stored', 'nothing-to-resume', 'no-resume-left'].map<Coupling>(literal =>
+    ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the research reference documents the resume refusal', literal]),
   ['bin/lib/research-next.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the next-action rules', 'bin/lib/research-next.ts'],
   ['bin/lib/research-next.ts', 'docs/REFERENCE.md', 'the report documents the next action and stage fields', 'next'],
   ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the report documents the slot states', 'handed-in'],
@@ -633,6 +637,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
   ['bin/lib/research-proposal.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests read the candidate by name', 'candidate-1.json'],
   ['bin/lib/research-evidence.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests find the coverage records by the start of their name', 'coverage-'],
+  ['bin/lib/research-evidence.ts', 'bin/lib/research-verdict.ts', 'the hand-in compares the reviewer ticket hash recorded with coverage', 'ticket'],
   ['bin/lib/research-evidence.ts', 'bin/lib/research-verdict.ts', 'the hand-in reads the coverage records the views write, by the start of their name', 'coverage-'],
   ['bin/lib/research-evidence.ts', 'test/research-verdict.test.mjs', 'the verdict tests damage and add coverage records by name', 'coverage-'],
   ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],

@@ -527,7 +527,7 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   try {
     replaceRunJson(run, counter, used + 1);
     // The record is renamed into place, so one that can be read is the record of an answer that was built.
-    if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, answer.coverage);
+    if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, { ...answer.coverage, ticket: checked.ticketHash });
   } catch { return { refusal: 'error' }; }
   return { text: answer.text };
 }

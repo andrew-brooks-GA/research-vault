@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, `research resume`:** a run that stopped before its verdict can go on from its stored state, twice at most, with new tickets, and a hand-in is stored under the writer lock after a second ticket check.
+
 - **Protected research, the report:** `research report` gives `slots`, `next` and `stage`.
 
 - **Protected research, a held run:** `run_step` waits up to 120 seconds for another step's lease before it answers `lock-busy`.

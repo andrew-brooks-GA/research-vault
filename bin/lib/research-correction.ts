@@ -8,10 +8,11 @@ import { reviewCandidate } from './research-candidate.ts';
 import { CORRECTION_ROUND, PROPOSAL_LIMITS, storeCorrection } from './research-proposal.ts';
 import { correctionPreflight } from './research-preflight.ts';
 import { correctionState, storedVerdict } from './research-publication.ts';
-import { checkHandInTicket, resultTooLarge, runFile } from './research-run.ts';
+import { handInUnderLock, resultTooLarge, runFile } from './research-run.ts';
 import { PUBLICATION_FILE } from './research-state.ts';
 import { isoDay } from './time.ts';
-import { handInCandidateVerdict, handInUnderLock } from './research-verdict.ts';
+import type { checkHandInTicket } from './research-run.ts';
+import { handInCandidateVerdict } from './research-verdict.ts';
 import type { VerdictOptions } from './research-verdict.ts';
 
 type Ticket = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
@@ -22,9 +23,7 @@ function standing({ run, vault, runKey, record }: Ticket, options: VerdictOption
   return { ctx, correction: correctionState(ctx, options.now ?? new Date())?.correction };
 }
 
-function store(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions): 'accepted' | Refusal {
-  const again = checkHandInTicket(ticket, options);
-  if (again.reason !== undefined) return again.reason;
+function store(checked: Ticket, input: unknown, options: VerdictOptions): 'accepted' | Refusal {
   if (runFile(checked.run, PUBLICATION_FILE).entry) return 'closed';
   const { ctx, correction } = standing(checked, options);
   const first = reviewCandidate(ctx);
@@ -39,7 +38,7 @@ function store(ticket: string, checked: Ticket, input: unknown, options: Verdict
 
 export async function handInCorrection(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<'accepted' | Refusal> {
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
-  return handInUnderLock(checked, 'correction', options, () => store(ticket, checked, input, options));
+  return handInUnderLock(ticket, checked, 'correction', options, current => store(current, input, options));
 }
 
 // The second reviewer's verdict is checked and stored as the first one's is, once a second candidate is ready.

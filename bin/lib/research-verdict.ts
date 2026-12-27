@@ -20,14 +20,12 @@ import type { EntryKind } from './research-plan-stage.ts';
 import { CORRECTION_ROUND, paragraphText } from './research-proposal.ts';
 import type { Round } from './research-proposal.ts';
 import { FINDING_CODES, fileLines } from './research-review.ts';
-import { checkHandInTicket, givesReasons, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile, supportsInPart } from './research-run.ts';
-import type { RunVersion, TicketOptions } from './research-run.ts';
+import { givesReasons, handInUnderLock, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile, supportsInPart } from './research-run.ts';
+import type { checkHandInTicket, RunLockOptions, RunVersion } from './research-run.ts';
 import { PUBLICATION_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay } from './time.ts';
 import { isIntegerInRange } from './unknowns.ts';
-import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
-import type { LockWait } from './writer-lock.ts';
 
 // The number of the reviewer's instruction, stored with each verdict: that of a version-2 run, that of a run whose
 // findings give reasons, and that of the correction round's reviewer; then those of a version-5 run's two reviewers.
@@ -53,8 +51,7 @@ export type NamedEntry = HandleEntry & { handle: string; sha256: string };
 type Verdict = { candidate: string; decisions: Decision[]; findings: Finding[] };
 type Review = Exclude<ReturnType<typeof reviewCandidate>, string>;
 type Ticket = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
-export type VerdictOptions = TicketOptions & { lockWaitMs?: number; lockPollMs?: number; monotonicNow?: () => number;
-  event?: (point: 'waiting-for-writer-lock') => void };
+export type VerdictOptions = RunLockOptions;
 
 const SHAPE = Symbol('verdict shape');
 const bad = (reason: string): never => { throw new Error(reason, { cause: SHAPE }); };
@@ -122,12 +119,12 @@ function verdictShape(input: unknown, runKey: string, version: RunVersion): Verd
 
 // The lines of each entry that some answer returned whole to the reviewer, for this candidate. A record that cannot
 // be read, is for another candidate or has a value of the wrong kind covers nothing.
-function coveredLines(run: string, candidate: string): Map<string, Set<number>> {
+function coveredLines(run: string, candidate: string, ticket: string): Map<string, Set<number>> {
   const covered = new Map<string, Set<number>>();
   for (const name of readdirSync(run).filter(file => COVERAGE_FILE.test(file))) {
     let record;
     try { record = readRunJson(run, name); } catch { continue; }
-    if (!isPlainObject(record) || record.candidate !== candidate || !isDraftKind(record.kind) || !whole(record.index) || !Array.isArray(record.lines)) continue;
+    if (!isPlainObject(record) || record.candidate !== candidate || record.ticket !== ticket || !isDraftKind(record.kind) || !whole(record.index) || !Array.isArray(record.lines)) continue;
     const lines: unknown[] = record.lines;
     if (!lines.every(whole)) continue;
     const key = `${record.kind} ${record.index}`;
@@ -195,10 +192,7 @@ export type VerdictRound = { round: Round; ready: () => Refusal | undefined };
 const FIRST_VERDICT: VerdictRound = { round: 1, ready: () => undefined };
 
 // Everything that is decided under the lock, in order. The first refusal ends it.
-function store(ticket: string, checked: Ticket, verdict: Verdict, options: VerdictOptions, { round, ready }: VerdictRound): 'accepted' | Refusal {
-  const again = checkHandInTicket(ticket, options);
-  if (again.reason !== undefined) return again.reason;
-  const { run, vault, runKey, record } = checked;
+function store({ run, vault, runKey, record, ticketHash }: Ticket, verdict: Verdict, { round, ready }: VerdictRound): 'accepted' | Refusal {
   // A publication record closes the correction round, for the same verdict again too.
   if (round === CORRECTION_ROUND && runFile(run, PUBLICATION_FILE).entry) return 'closed';
   const resultSha256 = sha256Hex(JSON.stringify(verdict));
@@ -235,7 +229,7 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
     && !isKept(candidate, entry) && decided.get(key(entry)) !== 'supported');
   if (supportsInPart(record.schemaVersion) && verdict.decisions.some(row => row.kind === 'synthesis'
     && (row.decision === 'supported' ? namesUnsupported : row.decision === 'supported-except' && !namesUnsupported && !found.has(key(row))))) return 'bad-verdict bad-decision';
-  const covered = coveredLines(run, hash);
+  const covered = coveredLines(run, hash, ticketHash);
   for (const row of verdict.decisions.filter(({ decision }) => decision === 'supported' || decision === 'supported-except')) {
     const entry = known.get(key(row));
     const lines = covered.get(key(row));
@@ -261,20 +255,6 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
   return 'accepted';
 }
 
-// Runs a hand-in's checks and its write under the vault's writer lock; the lock's owner record names <run key>-<owner>.
-export async function handInUnderLock(checked: Ticket, owner: string, options: VerdictOptions, work: () => 'accepted' | Refusal): Promise<'accepted' | Refusal> {
-  const wait: LockWait = {
-    ...(options.now ? { now: options.now } : {}), ...(options.monotonicNow ? { monotonicNow: options.monotonicNow } : {}),
-    ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }), ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }),
-    waiting: () => options.event?.('waiting-for-writer-lock'),
-  };
-  try { return await withWriterLock(checked.vault, `${checked.runKey}-${owner}`, wait, work); }
-  catch (error) {
-    if (error === LOCK_BUSY) return 'lock-busy';
-    throw error;
-  }
-}
-
 export async function handInCandidateVerdict(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {},
   round: VerdictRound = FIRST_VERDICT): Promise<'accepted' | Refusal> {
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
@@ -284,5 +264,5 @@ export async function handInCandidateVerdict(ticket: string, checked: Ticket, in
     if (error instanceof Error && error.cause === SHAPE) return `bad-verdict ${error.message}`;
     throw error;
   }
-  return handInUnderLock(checked, 'verdict', options, () => store(ticket, checked, verdict, options, round));
+  return handInUnderLock(ticket, checked, 'verdict', options, current => store(current, verdict, round));
 }

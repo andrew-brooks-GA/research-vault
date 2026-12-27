@@ -44,6 +44,33 @@ test('a writer refused by an existing lock leaves its owner file unchanged', t =
   assert.equal(readFileSync(owner, 'utf8'), 'owned by someone else');
 });
 
+test('a writer lock created during path resolution is treated as busy', t => {
+  const vault = realpathSync(fixture(t));
+  const lock = join(vault, '.capture-operations', 'writer.lock');
+  const owner = join(lock, 'owner.json');
+  const native = realpathSync.native;
+  let created = false;
+  const resolver = t.mock.method(realpathSync, 'native', (path, ...options) => {
+    try { return native(path, ...options); }
+    catch (error) {
+      if (path === lock && error.code === 'ENOENT' && !created) {
+        mkdirSync(lock);
+        writeFileSync(owner, 'other writer');
+        created = true;
+      }
+      throw error;
+    }
+  });
+  let attempt;
+  try { attempt = takeWriterLock(vault, 'contender', NOW); }
+  finally { resolver.mock.restore(); }
+  assert.equal(created, true);
+  assert.equal(attempt.stage, 'mkdir');
+  assert.equal(attempt.error.code, 'EEXIST');
+  assert.deepEqual(readdirSync(lock), ['owner.json']);
+  assert.equal(readFileSync(owner, 'utf8'), 'other writer');
+});
+
 test('a linked writer lock outside the vault leaves the outside target unchanged', t => {
   const vault = fixture(t);
   const outside = fixture(t);

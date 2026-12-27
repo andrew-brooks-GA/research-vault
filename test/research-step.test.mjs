@@ -1381,9 +1381,9 @@ test('giving up an empty slot publishes its marker and closes it to later hand-i
   const result = await callStep(fx, { giveUp: [1] }, { transport: fake });
   assert.equal(JSON.parse(result.content[0].text).status, 'complete');
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
-  const before = snapshot(fx.vault, true);
+  const before = snapshot(fx.vault);
   assert.deepEqual(await call(fx, 'hand_in', { ticket: fx.tickets.readers[0], result: { pages: [page()] } }), refusal('slot-closed'));
-  assert.deepEqual(snapshot(fx.vault, true), before);
+  assert.deepEqual(snapshot(fx.vault), before);
   noRequestOrEntry(fx, fake);
 });
 

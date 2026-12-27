@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,6 +10,7 @@ import { REPO_ROOT, noNetworkArgs, testEnv, tmpVault } from './helpers.mjs';
 import { resolverTripwire } from './resolver-tripwire.mjs';
 import { deskLines, handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
 import { createRun } from '../bin/lib/research-run.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 
 const CLI = join(REPO_ROOT, 'bin/research-vault.mjs');
 const SERVER = join(REPO_ROOT, 'mcp/desk.mjs');
@@ -503,46 +505,54 @@ test('the log cannot append to the regular file receiving protocol stdout', t =>
   assert.deepEqual(runSnapshot(path), before);
 });
 
-async function raceHandIns(fx, path, ticket, values) {
-  const release = join(fx.cwd, 'release');
-  const attempts = values.map((value, index) => {
-    const ready = join(fx.cwd, `${index}.ready`);
-    // Bring both writers to publication after they have checked for an existing slot file.
-    const nodeArgs = fsPreload(`const link = fs.linkSync;
-      const pause = new Int32Array(new SharedArrayBuffer(4));
-      fs.linkSync = (from, to) => {
-        if (to === ${JSON.stringify(slotPath(path))}) {
-          fs.writeFileSync(${JSON.stringify(ready)}, '');
-          const deadline = Date.now() + 10000;
-          while (!fs.existsSync(${JSON.stringify(release)})) {
-            if (Date.now() >= deadline) throw new Error('timed out at the slot file publication barrier');
-            Atomics.wait(pause, 0, 0, 5);
-          }
-        }
-        return link(from, to);
-      };`);
-    const { server, done } = startServer(fx, nodeArgs);
-    const params = { name: 'hand_in', arguments: { ticket, result: resultFor(value) } };
-    server.stdin.end(jsonLine(request('tools/call', params)));
-    return { ready, server, done };
-  });
-  let results;
+async function raceHandIns(fx, ticket, values) {
+  const lock = takeWriterLock(fx.vault, 'test-racing-hand-ins', fx.now);
+  assert.equal(lock.stage, undefined);
+  const attempts = [];
   try {
-    const deadline = Date.now() + 10000;
+    for (const [index, value] of values.entries()) {
+      const ready = join(fx.cwd, `${index}.ready`);
+      // Each server signals when its hand-in attempts the held writer lock.
+      const nodeArgs = fsPreload(`const mkdir = fs.mkdirSync;
+        fs.mkdirSync = (path, options) => {
+          try { return mkdir(path, options); }
+          catch (error) {
+            if (path === ${JSON.stringify(lock.lock)} && error.code === 'EEXIST') {
+              fs.writeFileSync(${JSON.stringify(ready)}, '');
+            }
+            throw error;
+          }
+        };`);
+      const input = join(fx.cwd, `${index}.input`);
+      const stdout = join(fx.cwd, `${index}.out`);
+      const stderr = join(fx.cwd, `${index}.err`);
+      const params = { name: 'hand_in', arguments: { ticket, result: resultFor(value) } };
+      writeFileSync(input, jsonLine(request('tools/call', params)));
+      const stdio = [openSync(input, 'r'), openSync(stdout, 'w'), openSync(stderr, 'w')];
+      try {
+        const server = spawn(process.execPath, [...nodeArgs, SERVER], {
+          cwd: fx.cwd, env: testEnv(fx.env), stdio, timeout: 15000, killSignal: 'SIGKILL',
+        });
+        attempts.push({ ready, server, done: once(server, 'close'), stdout, stderr });
+      } finally {
+        for (const fd of stdio) closeSync(fd);
+      }
+    }
+    const deadline = Date.now() + 4000;
     while (!attempts.every(({ ready }) => existsSync(ready))) {
-      assert.ok(Date.now() < deadline, 'both writers must be ready to publish');
+      assert.ok(Date.now() < deadline, 'both hand-ins must be waiting for the writer lock');
       await delay(5);
     }
-    writeFileSync(release, '');
-    results = await Promise.all(attempts.map(({ done }) => done));
+    lock.release();
+    return await Promise.all(attempts.map(async ({ done, stdout, stderr }) => {
+      const [status, signal] = await done;
+      assert.deepEqual({ status, signal, stderr: readFileSync(stderr, 'utf8') }, { status: 0, signal: null, stderr: '' });
+      return JSON.parse(readFileSync(stdout, 'utf8'));
+    }));
   } finally {
+    lock.release();
     for (const { server } of attempts) server.kill('SIGKILL');
   }
-  return results.map(({ status, error, stdout, stderr }) => {
-    assert.ifError(error);
-    assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
-    return JSON.parse(stdout);
-  });
 }
 
 test('racing hand_in processes publish only the winning result and leave the record unchanged', { timeout: 20000 }, async t => {
@@ -551,7 +561,7 @@ test('racing hand_in processes publish only the winning result and leave the rec
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
   const values = ['first', 'second'];
-  const replies = await raceHandIns(fx, path, tickets.readers[0], values);
+  const replies = await raceHandIns(fx, tickets.readers[0], values);
   const accepted = response(1, reply('accepted: hand_in'));
   const refused = response(1, reply('refused: already-used', true));
   const winner = replies.findIndex(answer => answer.result.content[0].text === 'accepted: hand_in');
@@ -568,7 +578,7 @@ test('racing hand_in processes with the same result both succeed and leave one s
   const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const before = recordSnapshot(path);
-  const replies = await raceHandIns(fx, path, tickets.readers[0], ['same', 'same']);
+  const replies = await raceHandIns(fx, tickets.readers[0], ['same', 'same']);
   const accepted = response(1, reply('accepted: hand_in'));
   assert.deepEqual(replies, [accepted, accepted]);
   assert.deepEqual(JSON.parse(readFileSync(slotPath(path), 'utf8')), slotData('same'));
