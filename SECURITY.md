@@ -18,7 +18,7 @@ A repository you open and a teaching workspace you serve, export or check are un
 
 The path checks below compare resolved path names at the time of the check. A hard link to a file elsewhere passes these checks. A path change by another process between the check and the operation goes undetected by that check.
 
-`RESEARCH_VAULT_TRACE_LOG` sends hook timing and counts to the file named by the user's environment outside the vault's path checks.
+`RESEARCH_VAULT_TRACE_LOG=<absolute path>` tells a traced hook to attempt to append timing and counts to that file outside the vault's path checks.
 
 ## Git processes
 
@@ -47,16 +47,16 @@ Binding lookup by the hooks and by every command except `trust` reads a `.resear
 
 ## Local writers
 
-Single capture, batch capture, excerpt capture, source fill, writes from verification and lint, the post-edit hook, manifest rebuilds, vault scaffolding, stored replay and research steps share `.capture-operations/writer.lock`. The writer makes `.capture-operations` with mode 0700. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated. The commands and hook follow the waits described under [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
+Single capture, batch capture, excerpt capture, source fill, writes from verification and lint, the post-edit hook, manifest rebuilds, vault scaffolding, stored replay and research steps share `.capture-operations/writer.lock`. The writer requests mode 0700 when creating `.capture-operations`. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated. The commands and hook follow the waits described under [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
 
-A waiting writer can clear the lock when it can establish that its holder ended. That check rests on four assumptions.
+A writer can clear the lock when it can establish that its holder ended, even when the lock wait is zero. That check rests on four assumptions.
 
 1. Equal Linux boot IDs from `boot_id` identify one running kernel. A virtual machine copied while running could violate that assumption.
 2. Equal device and inode numbers identify one PID namespace while it exists. If its numbers are reused, the holder ended with the earlier namespace.
 3. A PID names one process at a time in that namespace. If the PID is absent or belongs to a process with different start ticks, the former holder has ended. A zombie remains present.
 4. Both start times use the same time namespace. Its device and inode are compared when the kernel provides them.
 
-Locks from another boot or namespace and locks with missing or unreadable process identity require manual recovery. An interrupted write on a platform that provides no process identity can leave such a lock. Run `capture --remove-writer-lock --vault <path>` for manual recovery. Follow the rules for `--ack-no-writers` in [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
+Locks from another boot or namespace and locks with missing or unreadable process identity require manual recovery. Run `capture --remove-writer-lock --vault <path>` for manual recovery. Follow the rules for `--ack-no-writers` in [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
 
 A remover claims the lock by making a sibling `-claim-` directory keyed by the owner bytes, then rechecks the lock's identity and contents. It renames the lock to a unique sibling and checks it again before cleanup. If the renamed lock changed, recovery tries to restore it and reports its displaced path if the original name is occupied. Earlier recovery commands that make no claim and manual changes to the lock directories can interfere with this protocol. Stop all writers and other removals before running recovery by hand.
 
@@ -106,7 +106,7 @@ With the declared tool restrictions, workers handle page text without a shell or
 - **Plugin tools.** The four run agents and the Desk tools `hand_in`, `run_step` and `read_evidence` are part of the plugin. A session with the plugin enabled can see and call them subject to the user's permissions. Each Desk tool requires the right ticket. A ticket refusal returns `isError: true` and text of the form `refused: <reason>`.
 - **Vault selection.** Desk resolves the vault for the session's project using the binding, environment and config. None of its tools accepts a vault path from the session.
 - **Evidence counts.** Overlapping calls from two Desk processes on one judge or reviewer ticket can lose counts.
-- **Run files.** The vault keeps the run's files in `.research-tasks/<run key>/` until the user removes them. The run record represents each ticket solely by its SHA-256 hash. `research resume` issues new tickets for an open review-first run before its first verdict. Desk rechecks a hand-in's ticket under the writer lock before storing it. A step rechecks its ticket before taking a lease or closing an open slot. Coverage is counted for the candidate and the stored hash of the reviewer's ticket, so a new reviewer reads the draft again. Keep resume's printed arguments private as you would the output of `research start`.
+- **Run files.** The vault keeps the protected run's working records in `.research-tasks/<run key>/` until the user removes them. The run record represents each ticket solely by its SHA-256 hash. `research resume` issues new tickets for an open review-first run before its first verdict. Desk rechecks a hand-in's ticket under the writer lock before storing it. A step rechecks its ticket before taking a lease or closing an open slot. Coverage is counted for the candidate and the stored hash of the reviewer's ticket, so a new reviewer reads the draft again. Keep resume's printed arguments private as you would the output of `research start`.
 
 Workflow unavailability and a `setup-missing` result lead to the unprotected consent rule. The skill cancels any run it made before proceeding unprotected. It also offers unprotected mode for a different vault from the one that resolves for the project. The Codex adapter uses the sequential unprotected flow and installs neither Desk nor Codex definitions for the four run agents. The skill shows the warning before any unprotected web request, asks once whether to proceed if a user is present, and repeats the warning in the final answer.
 

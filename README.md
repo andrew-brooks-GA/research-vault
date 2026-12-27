@@ -99,7 +99,7 @@ Skills declare descriptions for the following requests. The table summarizes the
 | "capture this page" | A source entry is written with the URL, version and topics. Duplicates are caught. |
 | "what do I know about X?" | The vault is searched first. You're told how fresh the answer is and offered a re-check if it's past its interval. |
 | "research X" | The skill checks the vault first and uses the web when more evidence is needed. It files durable findings as vault entries. |
-| "what needs attention?" | A report of entries past their interval, conclusions resting on aged evidence, entries nothing links to, and sources nobody has written up yet. |
+| "what needs attention?" | A report of entries due for verification, excerpts with a problem, conclusions resting on aged evidence, entries nothing links to, and sources nobody has written up yet. |
 | "teach me X" | A teaching workspace: a mission, a path and short lessons, in which you run commands in Docker or only read. Ask for long lessons to get quizzes, checked tasks and reference sheets. Every fact comes from the vault or a kept probe run, and a fresh reviewer agent fails any lesson that claims more than the evidence shows. |
 | "gate this draft" | A fresh reviewer agent checks every claim against the vault entries on its evidence list, plus any contradicting entry it finds in the vault; the verdict is stored per unit of the file, so an edit reopens only the units it touches (the whole file for a draft with no units). |
 | "verify this" | The entry is checked by a suitable method (re-fetching, cross-referencing, a local probe, or your say-so) and the result recorded. A wrong entry is marked as replaced by a corrected one. |
