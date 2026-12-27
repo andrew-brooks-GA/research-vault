@@ -29,7 +29,7 @@ test('release configuration triggers only on ci completion on master', () => {
   const trigger = releaseConfig().match(/^on:\s*\n([\s\S]*?)(?=^\S)/m)?.[1];
   assert.ok(trigger, 'missing trigger mapping');
   const tokens = trigger.match(/[\w-]+/g);
-  assert.deepEqual(tokens, ['workflow_run', 'workflows', 'ci', 'types', 'completed', 'branches', 'master']);
+  assert.deepEqual(tokens, 'workflow_run workflows ci types completed branches master'.split(' '));
 });
 
 // Source-scan guard: workflow_run subscribes by workflow name, not filename.

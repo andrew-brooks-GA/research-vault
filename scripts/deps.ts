@@ -13,7 +13,7 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from '../bin/lib/exit-codes.ts';
 
 type Coupling = [from: string, to: string, why: string, literal?: string | RegExp];
-type NamedTarget = { kind: 'invokes-agent' | 'invokes-skill' | 'invokes-command'; file: string };
+type NamedTarget = { kind: 'invokes-agent' | 'invokes-skill' | 'invokes-command' | 'invokes-workflow'; file: string };
 type Context = {
   files: string[];
   commands: string[];
@@ -213,50 +213,48 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-warning.ts', 'bin/lib/host-install.ts', 'the Codex adapter inserts the fixed warning', 'UNPROTECTED_RESEARCH_WARNING'],
   ['commands/research.md', 'bin/lib/host-install.ts', 'the Codex adapter redirects the research wrapper to the sequential steps', 'then follow the protected workflow'],
   ['skills/research-orchestrate/SKILL.md', 'bin/lib/host-install.ts', 'the Codex adapter replaces protected orchestration with the sequential steps', 'Unprotected mode'],
-  ['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'the skill invokes the protected workflow and supplies its args', /pagesPerLane/],
-  ['skills/research-orchestrate/protected-workflow', 'bin/lib/host-install.ts', 'the protected script ships in the Codex package without a generated skill reference'],
+  ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill invokes the protected workflow and supplies its args', /pagesPerLane/],
+  ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill starts the workflow by its declared name', 'research-orchestrate-protected'],
+  ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill calls again when the script had no args', 'args-missing'],
+  ['.claude-plugin/plugin.json', 'skills/research-orchestrate/SKILL.md', 'the workflow name begins with the plugin name', 'research-vault'],
+  ['workflows/research-orchestrate-protected.js', 'bin/lib/host-install.ts', 'the workflows folder ships in the Codex package and no generated skill names it'],
   ['bin/commands/research.ts', 'docs/REFERENCE.md', 'start returns the three plugin taxonomy lists as values', 'authorityBasis'],
   ['bin/commands/research.ts', 'skills/research-orchestrate/SKILL.md', 'the skill names the protected run lifecycle commands', /(?=[\s\S]*research start)(?=[\s\S]*research report)[\s\S]*research cancel/],
-  ['bin/commands/research.ts', 'skills/research-orchestrate/protected-workflow', 'the reader task uses the values returned by start', 'authorityTier'],
+  ['bin/commands/research.ts', 'workflows/research-orchestrate-protected.js', 'the reader task uses the values returned by start', 'authorityTier'],
   ...['page-reader', 'run-clerk', 'claim-judge', 'run-reviewer'].map<Coupling>(role =>
-    [`agents/${role}.md`, 'skills/research-orchestrate/protected-workflow', 'the protected workflow dispatches this agent type', role]),
+    [`agents/${role}.md`, 'workflows/research-orchestrate-protected.js', 'the protected workflow dispatches this agent type', role]),
   ...['WebSearch', 'WebFetch'].map<Coupling>(tool =>
-    ['agents/page-reader.md', 'skills/research-orchestrate/protected-workflow', 'the reader task names a permitted web tool', tool]),
+    ['agents/page-reader.md', 'workflows/research-orchestrate-protected.js', 'the reader task names a permitted web tool', tool]),
   ...['run_step', 'hand_in', 'read_evidence'].map<Coupling>(tool =>
-    ['bin/lib/desk.ts', 'skills/research-orchestrate/protected-workflow', 'a protected task names its Desk tool', tool]),
-  ['bin/lib/research-step.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PAGE_STATUSES', 'same-document'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page failure codes', 'invalid-address'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page fill codes', 'other-address'],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PLAN_STATUSES', 'pending'],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_KINDS', "'added'"],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies DRAFT_KINDS', "'synthesis'"],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
-  ...['unselected', 'destination-changed', 'questions-only', 'named-entry-changed'].map<Coupling>(literal =>
-    ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
+    ['bin/lib/desk.ts', 'workflows/research-orchestrate-protected.js', 'a protected task names its Desk tool', tool]),
+  ['bin/lib/research-step.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
+  ['bin/lib/research-plan-stage.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies PLAN_STATUSES', 'pending'],
+  ['bin/lib/research-plan-stage.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies ITEM_KINDS', "'added'"],
+  ['bin/lib/research-plan-stage.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
+  ['bin/lib/research-publication.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies the publication states', 'unselected'],
+  ['workflows/research-orchestrate-protected.js', 'test/clerk-schema.test.mjs', 'the test pins the clerk schema fields', 'sameDocument'],
+  ['workflows/research-orchestrate-protected.js', 'test/workflow-answers.mjs', 'the test helper projects the fields of the workflow step result', 'sameDocument'],
   ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
-    ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
+    ['bin/lib/research-verdict.ts', 'workflows/research-orchestrate-protected.js', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
   ...['dropped-qualification', 'single-account', 'says-otherwise', '300 code points', 'from 1 to 50'].map<Coupling>(literal =>
-    ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction copies REASONS and the limits of a group and a note', literal]),
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema uses the lint code pattern and its fixed failure code', 'lint-failed'],
-  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_STATUSES', 'passed'],
-  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_REPAIR_CODES', 'reviewer-missing'],
-  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies FINDING_CODES and the reviewer task explains them', 'misquoted'],
-  ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the reader prompt describes the hand-in shape, text rules and limits', '262144'],
-  ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt describes the proposal shape, text rules and limits', 'other-section'],
-  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the judge and reviewer prompts use the evidence views and their paging arguments', 'next'],
-  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer maps draft citations to list rows by sourceId', 'sourceId'],
-  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the rule on accounts reads authorityBasis in the list view', 'authorityBasis'],
-  ['schema/taxonomy.json', 'skills/research-orchestrate/protected-workflow', 'the rule on accounts names an authority_basis value', 'community-report'],
-  ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt states the limit of added quotes', /up to 16 (?:added claims|objects)/],
-  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer reads the cut mark on numbered evidence', 'cut: true'],
-  ['bin/lib/quotes.ts', 'skills/research-orchestrate/protected-workflow', 'the judge describes normalized quote length and adjacent-line matching', 'four words and twenty characters'],
-  ['bin/lib/citations.ts', 'skills/research-orchestrate/protected-workflow', 'the judge describes the citation check excluding fenced code blocks', 'code blocks'],
-  ['bin/lib/research-plan.ts', 'skills/research-orchestrate/protected-workflow', 'the judge describes run-key refusal and the reviewer describes rendered source citations', 'Source: '],
+    ['bin/lib/research-verdict.ts', 'workflows/research-orchestrate-protected.js', 'the reviewer\'s instruction copies REASONS and the limits of a group and a note', literal]),
+  ['bin/lib/research-review.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies REVIEW_STATUSES', 'passed'],
+  ['bin/lib/research-review.ts', 'workflows/research-orchestrate-protected.js', 'the reviewer task explains FINDING_CODES', 'misquoted'],
+  ['bin/lib/research-run.ts', 'workflows/research-orchestrate-protected.js', 'the reader prompt describes the hand-in shape, text rules and limits', '262144'],
+  ['bin/lib/research-proposal.ts', 'workflows/research-orchestrate-protected.js', 'the judge prompt describes the proposal shape, text rules and limits', 'other-section'],
+  ['bin/lib/research-evidence.ts', 'workflows/research-orchestrate-protected.js', 'the judge and reviewer prompts use the evidence views and their paging arguments', 'next'],
+  ['bin/lib/research-evidence.ts', 'workflows/research-orchestrate-protected.js', 'the reviewer maps draft citations to list rows by sourceId', 'sourceId'],
+  ['bin/lib/research-evidence.ts', 'workflows/research-orchestrate-protected.js', 'the rule on accounts reads authorityBasis in the list view', 'authorityBasis'],
+  ['schema/taxonomy.json', 'workflows/research-orchestrate-protected.js', 'the rule on accounts names an authority_basis value', 'community-report'],
+  ['bin/lib/research-proposal.ts', 'workflows/research-orchestrate-protected.js', 'the judge prompt states the limit of added quotes', /up to 16 (?:added claims|objects)/],
+  ['bin/lib/research-evidence.ts', 'workflows/research-orchestrate-protected.js', 'the reviewer reads the cut mark on numbered evidence', 'cut: true'],
+  ['bin/lib/quotes.ts', 'workflows/research-orchestrate-protected.js', 'the judge describes normalized quote length and adjacent-line matching', 'four words and twenty characters'],
+  ['bin/lib/citations.ts', 'workflows/research-orchestrate-protected.js', 'the judge describes the citation check excluding fenced code blocks', 'code blocks'],
+  ['bin/lib/research-plan.ts', 'workflows/research-orchestrate-protected.js', 'the judge describes run-key refusal and the reviewer describes rendered source citations', 'Source: '],
   ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference names the reviewer list key', 'sourceId'],
   ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the reference names the cut mark on numbered evidence', 'cut: true'],
-  ['bin/lib/ids.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt restates the slug stopwords and six-word limit', /a[' ,]+an[' ,]+the[' ,]+of/],
-  ['bin/lib/fetch-policy.ts', 'skills/research-orchestrate/protected-workflow', 'the reader prompt restates the public HTTPS address rules', /port (?:443|other than 443)/],
+  ['bin/lib/ids.ts', 'workflows/research-orchestrate-protected.js', 'the judge prompt restates the slug stopwords and six-word limit', /a[' ,]+an[' ,]+the[' ,]+of/],
+  ['bin/lib/fetch-policy.ts', 'workflows/research-orchestrate-protected.js', 'the reader prompt restates the public HTTPS address rules', /port (?:443|other than 443)/],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the run record', 'run.json'],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the slot files', 'slot-'],
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names the cancellation marker', 'writes an empty `cancelled` marker'],
@@ -676,12 +674,12 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],
   ['bin/lib/research-state.ts', 'bin/lib/research-run.ts', 'the conditional cancel looks for the stored verdict by name', 'verdict.json'],
   ...['changed', 'unchanged', 'bad-keep', 'bad-replaces'].flatMap(code => [
-    ...['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
+    ...['workflows/research-orchestrate-protected.js', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
       ['bin/lib/research-plan-stage.ts', endpoint, 'the clerk schema copies, and the tests compare, an item code of a correction\'s plan', `'${code}'`]),
     ['bin/lib/research-plan-stage.ts', 'bin/lib/research-candidate.ts', 'the stage refuses a correction with a code the plan result accepts', `'${code}'`] satisfies Coupling,
   ]),
   ...["'skipped-late'", "'due'", "'refused'", "'candidate'", "'stopped'"].flatMap(value =>
-    ['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
+    ['workflows/research-orchestrate-protected.js', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
       ['bin/lib/research-publication.ts', endpoint, 'the clerk schema copies, and the tests compare, a value of `correction`', value])),
   ['bin/lib/research-publication.ts', 'bin/lib/research-correction.ts', 'the hand-in takes a correction at these values of `correction`', /(?=[\s\S]*'due')(?=[\s\S]*'refused')[\s\S]*'pending'/],
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the correcting judge\'s call count by name', 'correction-evidence-count.json'],
@@ -691,21 +689,20 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'test/research-correction.test.mjs', 'the tests read the stored second verdict by name', 'verdict-2.json'],
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the second reviewer\'s call count by name', 'review-evidence-count-2.json'],
   ['bin/lib/research-verdict.ts', 'test/research-correction.test.mjs', 'the tests compare the refusal of a decision on a kept entry', 'kept-entry'],
-  ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the number of verdicts a publication rests on', 'rounds'],
   ...['judge2', 'reviewer2'].map<Coupling>(ticket =>
-    ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the script gives a correction round\'s agent the ticket that start prints under this name', ticket]),
+    ['bin/lib/research-run.ts', 'workflows/research-orchestrate-protected.js', 'the script gives a correction round\'s agent the ticket that start prints under this name', ticket]),
   ...['keep', 'replaces', 'no-proposal-left'].map<Coupling>(literal =>
-    ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the correcting judge\'s instruction describes the form of a correction and its refusals', literal]),
-  ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the correcting judge\'s instruction names what stands for a vault entry in the correction view', 'vault-entry'],
-  ['bin/lib/research-correction.ts', 'skills/research-orchestrate/protected-workflow', 'the correction round\'s instructions name the refusal after a publication record', 'closed'],
-  ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the second reviewer\'s instruction names the refusal of a decision on a kept entry', 'kept-entry'],
-  ...['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'bin/lib/research-publication.ts',
+    ['bin/lib/research-proposal.ts', 'workflows/research-orchestrate-protected.js', 'the correcting judge\'s instruction describes the form of a correction and its refusals', literal]),
+  ['bin/lib/research-evidence.ts', 'workflows/research-orchestrate-protected.js', 'the correcting judge\'s instruction names what stands for a vault entry in the correction view', 'vault-entry'],
+  ['bin/lib/research-correction.ts', 'workflows/research-orchestrate-protected.js', 'the correction round\'s instructions name the refusal after a publication record', 'closed'],
+  ['bin/lib/research-verdict.ts', 'workflows/research-orchestrate-protected.js', 'the second reviewer\'s instruction names the refusal of a decision on a kept entry', 'kept-entry'],
+  ...['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'bin/lib/research-publication.ts',
     'bin/lib/research-withheld.ts', 'test/research-verdict.test.mjs', 'test/research-correction.test.mjs', 'test/research-withheld.test.mjs',
     'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/research-verdict.ts', endpoint, 'the decision for a synthesis that is supported in part is given, explained or compared by this name', 'supported-except']),
-  ...['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'test/research-correction.test.mjs',
+  ...['skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'test/research-correction.test.mjs',
     'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
-    ['bin/lib/research-publication.ts', endpoint, 'the outcome of a synthesis written in part is copied, explained or compared by this name', 'answered-in-part']),
+    ['bin/lib/research-publication.ts', endpoint, 'the outcome of a synthesis written in part is explained or compared by this name', 'answered-in-part']),
   ...['rounds', 'earlier', 'skipped-late'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/SKILL.md', 'the close-out reads the round\'s fields and values of the report', literal]),
   ...['firstVerdict', "'replaced'", "'dropped'", 'after-ledger-row'].map<Coupling>(literal =>
@@ -777,9 +774,9 @@ export const COUPLINGS: Coupling[] = [
       '0 to 60 evidence blocks', '0 to 20 recommendation blocks',
       'resultSha256', "'empty'", "'says-more'", 'interpretive', "kind: 'proposal'"]
       .map<Coupling>(literal => ['bin/lib/research-proposal.ts', endpoint, 'the judge proposal contract', literal])),
-  ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge task lists the permitted code fence languages',
+  ['bin/lib/research-proposal.ts', 'workflows/research-orchestrate-protected.js', 'the judge task lists the permitted code fence languages',
     'text plaintext js javascript ts typescript jsx tsx json jsonc yaml yml toml ini xml html css scss sh bash zsh shell console powershell python py ruby rb go rust rs java kotlin swift c cpp c++ csharp cs php sql diff markdown md dockerfile makefile lua r perl haskell elixir erlang scala zig graphql proto'],
-  ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the reader task describes the decimal subject version exception', '22.6.0'],
+  ['bin/lib/research-run.ts', 'workflows/research-orchestrate-protected.js', 'the reader task describes the decimal subject version exception', '22.6.0'],
   ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'a judge proposal requires a finished sources step', "'not-ready'"],
   ['bin/lib/research-proposal.ts', 'docs/REFERENCE.md', 'a judge proposal requires a finished sources step',
     'refused: not-ready'],
@@ -2032,6 +2029,28 @@ export const isCodeFile = (filePath: string): boolean => CODE_EXT.includes(exten
 const read = (repoFile: string) => readFileSync(join(PLUGIN_ROOT, repoFile), 'utf8');
 const lsFiles = (...flags: string[]) => runGit(['ls-files', '-z', '--exclude-standard', ...flags], { processCwd: PLUGIN_ROOT, timeout: 0, stderr: 'inherit' }).split('\0').filter(Boolean);
 const fmName = (text: string) => text.match(/^---\n[\s\S]*?^name:\s*(\S+)/m)?.[1];
+function workflowName(text: string): string | undefined {
+  // Scan the metadata object without evaluating it. A nested field is not the workflow name.
+  const metadata = /^export\s+const\s+meta\s*=\s*\{/m.exec(text);
+  if (!metadata) return undefined;
+  const fields = text.slice(metadata.index + metadata[0].length);
+  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|[{}()[\],]|[^\s]/g;
+  let depth = 1;
+  let memberStart = true;
+  for (const token of fields.matchAll(tokens)) {
+    const value = token[0];
+    if (value.startsWith('//') || value.startsWith('/*')) continue;
+    if (depth === 1 && memberStart) {
+      const name = /^(?:name|'name'|"name")\s*:\s*(['"])(?<workflowName>[\w-]+)\1\s*(?=[,}])/.exec(fields.slice(token.index))?.groups?.workflowName;
+      if (name !== undefined) return name;
+    }
+    memberStart = value === ',';
+    if ('{[('.includes(value)) depth++;
+    if ('}])'.includes(value)) depth--;
+    if (depth === 0) break;
+  }
+  return undefined;
+}
 function required<Value>(value: Value | undefined, message: string): Value {
   if (value === undefined) throw new Error(message);
   return value;
@@ -2083,6 +2102,9 @@ export function context(): Context {
     if (/^agents\/[^/]+\.md$/.test(repoFile)) names[String(fmName(read(repoFile)))] = { kind: 'invokes-agent', file: repoFile };
     else if (/^skills\/[^/]+\/SKILL\.md$/.test(repoFile)) names[String(fmName(read(repoFile)))] = { kind: 'invokes-skill', file: repoFile };
     else if (/^commands\/[^/]+\.md$/.test(repoFile)) names[posix.basename(repoFile, '.md')] = { kind: 'invokes-command', file: repoFile };
+    else if (/^workflows\/[^/]+\.js$/.test(repoFile)) {
+      names[required(workflowName(read(repoFile)), `${repoFile}: expected a literal name in workflow meta`)] = { kind: 'invokes-workflow', file: repoFile };
+    }
   }
   const topDirs = [...new Set(files.filter((repoFile: string) => repoFile.includes('/')).map((repoFile: string) => repoFile.slice(0, repoFile.indexOf('/'))))];
   const rootFiles = files.filter((repoFile: string) => !repoFile.includes('/'));

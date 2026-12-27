@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const WORKFLOW = join('skills', 'research-orchestrate', 'workflow');
-const PROTECTED_WORKFLOW = join('skills', 'research-orchestrate', 'protected-workflow');
+const PROTECTED_WORKFLOW = join(ROOT, 'workflows', 'research-orchestrate-protected.js');
 const ctx = context();
 const skillMarkdown = ctx.files.filter(f => /^skills\/[^/]+\/.+\.md$/.test(f));
 const skillAndCommandMarkdown = [...skillMarkdown, ...ctx.files.filter(f => /^commands\/[^/]+\.md$/.test(f))];
@@ -226,12 +226,20 @@ test('orchestrate section 2 has no fenced JavaScript block', () => {
   assert.doesNotMatch(workflowSection(), /^[ \t]*(?:`{3,}|~{3,})[ \t]*javascript\b/im);
 });
 
-test('orchestrate section 2 names a Workflow script file under the plugin root', () => {
-  const reference = workflowSection().match(/`(\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/research-orchestrate\/[^`\s]+)`/);
-  assert.ok(reference, 'section 2 names the script under the plugin root');
-  const path = resolve(reference[1].replace('${CLAUDE_PLUGIN_ROOT}', ROOT));
-  assert.equal(path, join(ROOT, PROTECTED_WORKFLOW));
-  assert.ok(statSync(path).isFile(), reference[1]);
+// Source scan: the skill's named call and fallback must refer to the same installed workflow.
+test('orchestrate section 2 starts the protected workflow by the name its script declares', () => {
+  const section = workflowSection();
+  const { name: pluginName } = JSON.parse(read('.claude-plugin/plugin.json'));
+  const script = readFileSync(PROTECTED_WORKFLOW, 'utf8');
+  const workflowName = script.match(/^export const meta = \{\s*name: '([\w-]+)'/)?.[1];
+  assert.ok(workflowName, 'the workflow script declares its name');
+  assert.ok(section.includes(`name: "${pluginName}:${workflowName}"`), 'section 2 calls the declared workflow by name');
+
+  const fallback = section.match(/\[`(\$\{CLAUDE_PLUGIN_ROOT\}\/workflows\/[^`\s]+)`\]\(([^)]+)\)/);
+  assert.ok(fallback, 'section 2 links to the fallback script');
+  assert.equal(resolve(fallback[1].replace('${CLAUDE_PLUGIN_ROOT}', ROOT)), PROTECTED_WORKFLOW);
+  assert.equal(resolve(ROOT, 'skills/research-orchestrate', fallback[2]), PROTECTED_WORKFLOW);
+  assert.ok(isFile(PROTECTED_WORKFLOW));
 });
 
 // Scan the prompt and STOPWORDS declaration for candidates so an addition on either side is tested through slugify.
@@ -405,9 +413,9 @@ for (const [name, pattern] of [
   ['the page text interview describes storing a copy or refetching for quotes', /\*\*Page text\*\*.*--store-text.*may this run store page text.*a copy of someone else's page kept in the vault\. Without it, the protected step may fetch pages again as needed to check quotes\./],
   ['protected start derives live checking from storage and defaults to no storage', /With `--store-text yes` pass `--live-check no`\. With `--store-text no` pass `--live-check yes`\. With no user use `--store-text no --live-check yes`/],
   ['the protected skill starts a run with the selected slots and text choices', /`research start --question <text> --slots <count of kinds> --store-text <yes\|no> --live-check <yes\|no>`/],
-  ['the protected skill reports the completed or stopped run', /When the script returns a result, run `research report <run key>`/],
+  ['the protected skill reports the completed or stopped run', /When the script returns any other result, run `research report <run key>`/],
   ['the protected skill cancels a stopped run only when no verdict is stored', /`publication\.status` is `none`: no verdict is stored\. Run `research cancel <run key> --unless-verdict`, report the stop code and the report's state, and stop/],
-  ['the protected skill passes the run\'s version to the script', /Supply `args` with the question, `runKey`, `tickets`, `version` and `values` from start/],
+  ['the protected skill passes the run\'s version to the script', /Supply `args`, as a JSON object and not as text, with the question, `runKey`, `tickets`, `version` and `values` from start/],
   ['the protected skill recovers a run whose verdict is stored', /`publication\.status` is `unselected`, `pending` or `needs-repair`: run `research recover <run key>`, then `research report <run key>` again, and close out from that second report/],
   ['the protected skill keeps the server tools out of the session', /The session does not call the server's tools\./],
 ]) {
@@ -441,13 +449,13 @@ test('source scan: the unprotected consent question discloses when a quote check
 
 test('source scan: a stop after the readers start never enters unprotected mode', () => {
   const stops = orchestrateSection('3. If the protected run cannot start or stops');
-  assert.match(stops, /For any other stop code,.*A stop after the readers start never leads to Unprotected mode\./);
+  assert.match(stops, /For any other stop code except `args-missing`,.*A stop after the readers start never leads to Unprotected mode\./);
 });
 
 test('source scan: a missing Workflow result is reported before cancelling even when report fails', () => {
   const stops = orchestrateSection('3. If the protected run cannot start or stops');
   // A stop code, a throw and an empty return lead to one sequence: the report first, and no cancel after a failed report.
-  assert.match(stops, /For any other stop code, and when the Workflow call throws or returns nothing, run `research report <run key>` and act on what it shows/);
+  assert.match(stops, /For any other stop code except `args-missing`, and when the Workflow call throws or returns nothing, run `research report <run key>` and act on what it shows/);
   assert.match(stops, /The report fails: say so and stop\. Do not cancel: a failed report does not show that no verdict exists\./);
 });
 

@@ -3,6 +3,7 @@ export const meta = {
   description: 'Research with ticketed readers, a clerk, a judge and a reviewer',
   phases: [{ title: 'Check' }, { title: 'Read' }, { title: 'Sources' }, { title: 'Judge' }, { title: 'Plan' }, { title: 'Review' }],
 }
+if (!args?.runKey) return { protected: false, code: 'args-missing' }
 const { question, runKey, tickets, lanes, pagesPerLane, values, version } = args
 // A run of version 2 or more is reviewed before anything is written: the reviewer decides each entry, and the clerk then
 // writes what the review supports. `research start` prints the version; a run with none is a version-1 run.
@@ -22,50 +23,27 @@ const array = items => ({ type: 'array', items })
 const object = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false })
 const handedIn = object({ status: choice('handed-in', 'could-not-hand-in') })
 const readResult = object({ status: choice('handed-in', 'nothing-found', 'could-not-hand-in') })
+// Only the fields this script reads. Claude Code documents a limit of 4,096 characters, without descriptions, for a schema of a subagent started in auto mode from 16 February 2027.
 const stepResult = object({
   status: choice('complete', 'more', 'waiting', 'lock-busy'),
-  pages: array(object({
-    i: integer, status: choice('captured', 'reused', 'same-document', 'failed', 'pending'),
-    quotesChecked: integer, quotesFound: integer, sameAs: integer,
-    code: choice('policy-refused', 'invalid-address', 'blocked', 'invalid-value', 'id-taken', 'ambiguous', 'error'),
-    fill: choice('filled', 'kept', 'not-stored', 'other-address', 'refused', 'version-floating', 'unreachable', 'no-text', 'too-large', 'policy-refused', 'budget'),
-  }, ['i', 'status', 'quotesChecked', 'quotesFound'])),
-  counts: object({ pages: integer, captured: integer, reused: integer, sameDocument: integer, failed: integer, filled: integer, quotesChecked: integer, quotesFound: integer }),
+  counts: object({ captured: integer, reused: integer, sameDocument: integer }),
   plan: object({
     status: choice('none', 'pending', 'complete', 'refused', 'needs-repair'),
-    proposal: integer, created: integer, reused: integer,
     items: array(object({
       kind: choice('added', 'question', 'note', 'synthesis', 'plan'), index: integer,
       code: choice('quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
         'receipt-io', 'input-changed', 'manifest-io', 'artifact-io', 'incomplete', 'error', 'state-io',
         'changed', 'unchanged', 'bad-keep', 'bad-replaces'),
     })),
-    lint: array(object({ code: { anyOf: [{ type: 'string', pattern: '^[A-Z][A-Z0-9_]{0,63}$' }, choice('lint-failed')] }, count: integer })),
   }),
-  review: object({
-    status: choice('none', 'pending', 'passed', 'failed', 'needs-repair', 'decided'),
-    code: choice('input-changed', 'reviewer-missing'),
-    findings: array(object({
-      kind: choice('question', 'note', 'synthesis'), index: integer, line: integer,
-      code: choice('unsupported', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted', 'other'),
-    })),
-  }, ['status', 'findings']),
-  publication: object({
-    status: choice('none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair'),
-    code: choice('state-io', 'input-changed', 'destination-changed', 'receipt-io', 'artifact-io', 'manifest-io', 'ledger-io'),
-  }, ['status']),
-  outcome: choice('answered', 'answered-in-part', 'notes', 'questions-only', 'nothing-selected'),
-  degraded: choice('ledger-missing', 'named-entry-changed', 'source-changed', 'no-entry-left'),
-  decisions: object({ supported: integer, flagged: integer, notReviewed: integer, withheld: integer, supportedExcept: integer }, ['supported', 'flagged', 'notReviewed', 'withheld']),
-  removed: object({ statements: integer, entries: integer }),
+  review: object({ status: choice('none', 'pending', 'passed', 'failed', 'needs-repair', 'decided') }),
+  publication: object({ status: choice('none', 'unselected', 'nothing-selected', 'pending', 'complete', 'needs-repair') }),
   correction: choice('none', 'skipped-late', 'due', 'pending', 'refused', 'candidate', 'decided', 'stopped'),
-  rounds: integer,
-}, ['status', 'pages', 'counts', 'plan', 'review'])
+}, ['status', 'counts', 'plan', 'review'])
 
 const clerkResult = object({ result: choice('answer', 'refused', 'error'), answer: stepResult }, ['result'])
 
 function completeAnswer(value, schema) {
-  if (schema.anyOf) return schema.anyOf.some(field => completeAnswer(value, field))
   if (schema.type === 'object') {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
       && schema.required.every(key => Object.hasOwn(value, key))
@@ -73,7 +51,7 @@ function completeAnswer(value, schema) {
   }
   if (schema.type === 'array') return Array.isArray(value) && value.every(item => completeAnswer(item, schema.items))
   if (schema.type === 'integer') return Number.isInteger(value)
-  return typeof value === 'string' && (schema.enum ? schema.enum.includes(value) : value.match(schema.pattern) !== null)
+  return typeof value === 'string' && schema.enum.includes(value)
 }
 
 function copyAnswer(value, schema) {
@@ -92,7 +70,7 @@ async function clerk(stage, giveUp) {
 Pass this giveUp list: ${JSON.stringify(giveUp)}`
   const reply = await agent(`Call your one tool run_step with exactly this ticket.
 ticket: "${tickets.step}"${list}
-Report {result: "answer", answer: <step JSON>} only when the tool returned the step's JSON. Include the answer field only with result: "answer". Copy its fields exactly and never make up a field. If the tool returned a line beginning refused:, report only {result: "refused"}. For anything else, including a missing tool, report only {result: "error"}. Do nothing else. ${material}`,
+Report {result: "answer", answer: <step JSON>} only when the tool returned the step's JSON. Include the answer field only with result: "answer". Copy into answer only the fields its schema names, with their values unchanged. Leave out every other field of the JSON and never make up a field. If the tool returned a line beginning refused:, report only {result: "refused"}. For anything else, including a missing tool, report only {result: "error"}. Do nothing else. ${material}`,
     { model: 'opus', agentType: 'research-vault:run-clerk', phase: stage, label: 'clerk', schema: clerkResult })
   if (reply?.result === 'answer' && completeAnswer(reply.answer, stepResult)) {
     return copyAnswer(reply.answer, stepResult)
