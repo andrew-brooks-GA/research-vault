@@ -652,3 +652,57 @@ test('Stop does not name a changed file that gates.exclude takes out, and blocks
   assert.equal(decision, 'block');
   assert.deepEqual(reason.split('\n').slice(1).map((line) => line.split(':')[0]).sort(), ['- guide.md', '- learn/code.lua', '- learn/lessons/a.html', '- learn/lessons/b.html']);
 });
+
+function draftRepo(t, count) {
+  const root = realpathSync.native(tmpVault('rv-stop-drafts-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'scratch-vault');
+  mkdirSync(vault);
+  mkdirSync(join(root, 'docs'));
+  const paths = Array.from({ length: count }, (_, index) => join(root, 'docs', `draft-${index}.md`));
+  for (const path of paths) writeFileSync(path, 'draft\n');
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', root, ...args], { env: testEnv(), encoding: 'utf8', timeout: 20_000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q', '--template=');
+  git('add', 'docs');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'drafts');
+  for (const path of paths) appendFileSync(path, 'edit\n');
+  return { root, vault };
+}
+
+test('missingGates makes one status call for twenty changed drafts', { skip: process.platform === 'win32' }, (t) => {
+  const { root, vault } = draftRepo(t, 20);
+  const shim = join(root, 'shim');
+  mkdirSync(shim);
+  const log = join(root, 'git-calls');
+  writeFileSync(join(shim, 'git'), [
+    '#!/bin/sh',
+    'for arg do [ "$arg" != status ] || printf "status\\n" >> "$RV_GIT_CALLS"; done',
+    'PATH="$RV_REAL_PATH" exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const hook = new URL('../hooks/stop-gate.ts', import.meta.url).href;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { missingGates } from ${JSON.stringify(hook)};
+    missingGates(process.argv[1], process.argv[2], { gates: { globs: ['docs/*.md'] } }, 0);
+  `, root, vault], {
+    cwd: root, env: testEnv({ PATH: `${shim}:${process.env.PATH}`, RV_REAL_PATH: process.env.PATH, RV_GIT_CALLS: log }),
+    encoding: 'utf8', timeout: 20_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+});
+
+test('missingGates lists an edited draft that the gate pattern names through a linked folder', (t) => {
+  const { root, vault } = draftRepo(t, 1);
+  symlinkSync(join(root, 'docs'), join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  const draft = join(root, 'docs', 'draft-0.md');
+  const before = { names: readdirSync(join(root, 'docs')), bytes: readFileSync(draft), vault: readdirSync(vault) };
+  const findings = missingGates(root, vault, { gates: { globs: ['link/*.md'] } }, 0);
+  assert.deepEqual({ names: readdirSync(join(root, 'docs')), bytes: readFileSync(draft), vault: readdirSync(vault) }, before);
+  assert.deepEqual(findings.map(({ file }) => file), ['link/draft-0.md']);
+});

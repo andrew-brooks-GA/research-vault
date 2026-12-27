@@ -14,7 +14,7 @@ import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { relativeFile } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
-import { runGit } from '../bin/lib/git.ts';
+import { cleanFiles } from '../bin/lib/git-clean.ts';
 import { langFor, codeFiles, codeUnits, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
@@ -41,26 +41,21 @@ const OUTPUT_TEXT_MAX = 4096;
 const CHANGE_WINDOW_HOURS = 12;
 export const TWELVE_HOURS: number = CHANGE_WINDOW_HOURS * MS_PER_HOUR;
 
-// A tracked file with no working-tree change is not "changed this session" whatever its mtime says:
-// a worktree, a clone or a checkout rewrites every file. Empty porcelain output means tracked and clean
-// (untracked prints ??, ignored prints !! under --ignored). git runs from the file's own directory, not the
-// bound root, so a file inside a worktree is judged by that worktree and not seen as ignored by its parent.
-// Outside git, or on any error, defer to mtime.
-export function cleanInGit(repoRoot: string, file: string): boolean {
-  const abs = resolve(repoRoot, file);
-  try {
-    return runGit(['status', '--porcelain', '--ignored', '--', abs], { cwd: dirname(abs) }) === '';
-  } catch { return false; }
-}
-
 // Findings cover changed drafts, fit verdicts and pins affected by a changed versions file.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
-  const changed = (candidateFile: string) => statSync(candidateFile).mtimeMs >= since && !cleanInGit(repoRoot, candidateFile);
+  const pages = teachGate.gatedFiles(repoRoot, vaultPath, cfg).map((file: string) => ({
+    file, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file), teachGate.taskFile(file)]
+      .filter((path): path is string => path !== null),
+  }));
+  const versionFiles = Object.entries(cfg?.code?.versions ?? {})
+    .map(([key, spec]) => ({ key, file: resolve(repoRoot, spec.file) }));
+  // A checkout can give unchanged files recent mtimes. Ask Git only about the recent paths.
+  const candidates = new Set([...pages.flatMap(({ paths }) => paths), ...versionFiles.map(({ file }) => file)]);
+  const recent = [...candidates].filter(file => statSync(file).mtimeMs >= since);
+  const clean = cleanFiles(recent);
+  const changed = new Set(recent.filter(file => !clean.has(file)));
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
-  const changedPages = teachGate.gatedFiles(repoRoot, vaultPath, cfg)
-    .filter((gatedFile: string) => changed(gatedFile) || [
-      ...teachGate.referencedImages(gatedFile), ...teachGate.referencedScripts(gatedFile), teachGate.taskFile(gatedFile),
-    ].some((dep: string | null) => dep && changed(dep)));
+  const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path))).map(({ file }) => file);
   const out: MissingGate[] = [];
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
@@ -75,7 +70,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
     }
     if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath)) out.push({ file, gate: 'fit' });
   }
-  const keys = Object.entries(cfg?.code?.versions ?? {}).filter(([, versionSpec]: [string, { file: string }]) => changed(resolve(repoRoot, versionSpec.file))).map(([versionKey]: [string, unknown]) => versionKey);
+  const keys = versionFiles.filter(({ file }) => changed.has(file)).map(({ key }) => key);
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
     for (const codeFile of codeFiles(cfg, repoRoot, isFitScratchPath).filter(insideFileFilter(repoRoot))) {
