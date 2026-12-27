@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { entryIdOrNull } from './ids.ts';
-import { lintAndReport } from './lintrules.ts';
+import { lintAndCompare } from './lintrules.ts';
 import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
@@ -12,8 +12,10 @@ import { DRAFT_KINDS, planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanPro
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, runJsonReader } from './research-run.ts';
 import { isIntegerInRange, parseJson } from './unknowns.ts';
+import { boundedLockWait } from './writer-lock.ts';
+import type { HeldVault, LockWaitOptions } from './writer-lock.ts';
 
-type Operation = ReturnType<typeof captureOperation>;
+type Operation = Awaited<ReturnType<typeof captureOperation>>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
 export { DRAFT_KINDS };
@@ -52,9 +54,10 @@ export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-r
 export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
 export type PlanContext = {
   run: string; vault: Parameters<typeof captureOperation>[0]; runKey: string; now: string;
-  record: { question: string }; options: { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  record: { question: string }; options: LockWaitOptions & { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  clock: Date;
   assertClaim: () => void;
-  locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>;
+  locked: <Value>(work: (held: HeldVault) => Value | Promise<Value>) => Promise<Value>;
   entry: (id: string) => { data: SourceTags };
 };
 const planFile = (slot: number) => `plan-${slot}.json`; // plan-<k>.json (first: plan-1.json)
@@ -167,7 +170,7 @@ export type AddedCheck = { page: number; sourceId: string; quote: string; source
 
 // Each added quote of a proposal, checked against the source its page maps to. With `withSource` each answer carries
 // the identity of the source as the check read it (the candidate stage of a version-2 run saves it).
-export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'vault' | 'runKey' | 'now'>, proposal: Proposal,
+export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'runKey' | 'now'>, held: HeldVault, proposal: Proposal,
   finished: ProposalSources, withSource = false): Promise<AddedCheck[]> {
   const checks: AddedCheck[] = [];
   for (const [index, { page, quote }] of proposal.added.entries()) {
@@ -175,7 +178,7 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'v
     const sourceId = addedSource(finished, page);
     let found;
     try {
-      [found] = await checkQuotes(ctx.vault, sourceId, [{ n: proposal.claims.length + index, quote }],
+      [found] = await checkQuotes(held, sourceId, [{ n: proposal.claims.length + index, quote }],
         { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, ...(withSource ? { withSource } : {}) });
     } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
@@ -189,15 +192,15 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'v
   return checks;
 }
 
-async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
-  const checks = await checkAddedQuotes(ctx, proposal, finished);
+async function checkAdded(ctx: PlanContext, held: HeldVault, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
+  const checks = await checkAddedQuotes(ctx, held, proposal, finished);
   return checks.flatMap((check, index): Item[] => check.found ? [] : [{ kind: 'added', index, code: 'quote-not-found' }]);
 }
 
 type Prepared = { result: Result } | ({ path: string } & PlanLayout &
   ({ wrote: true; built: BuiltPlan } | { wrote: false }));
 
-async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<Prepared> {
+async function preparePlan(ctx: PlanContext, held: HeldVault, slot: number, finished: ProposalSources): Promise<Prepared> {
   const name = planFile(slot);
   try {
     const { path, entry } = runFile(ctx.run, name);
@@ -229,7 +232,7 @@ async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSou
     return { result: repair('input-changed') };
   }
   let missed;
-  try { missed = await checkAdded(ctx, proposal, finished); }
+  try { missed = await checkAdded(ctx, held, proposal, finished); }
   catch {
     ctx.assertClaim();
     return { result: repair('error') };
@@ -263,7 +266,7 @@ export function planLintCounts(codes: Iterable<string>): LintRow[] {
 export function lintCreated(vault: PlanContext['vault'], created: Operation['created'], now: Date): LintRow[] {
   try {
     const paths = new Set(created.map(row => row.path));
-    const { violations, warnings } = lintAndReport(vault, { check: true, now });
+    const { violations, warnings } = lintAndCompare(vault, { now });
     return planLintCounts([...violations, ...warnings].filter(row => paths.has(row.file)).map(row => row.code));
   } catch { return lintFailed(); }
 }
@@ -321,14 +324,15 @@ async function saveResult(ctx: PlanContext, slot: number, result: Result): Promi
 }
 
 export async function runPlanStage(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<'complete' | 'more' | 'lock-busy'> {
-  const prepared = await ctx.locked(() => preparePlan(ctx, slot, finished));
+  const prepared = await ctx.locked(held => preparePlan(ctx, held, slot, finished));
   if ('result' in prepared) return saveResult(ctx, slot, prepared.result);
   if (prepared.wrote) ctx.options.event?.('after-plan-file');
 
   // captureOperation takes the writer lock itself. A killed writer can leave that lock behind.
   ctx.assertClaim();
-  const operation = captureOperation(ctx.vault, prepared.path, operationId(ctx.runKey, slot),
-    { now: ctx.now, ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}) });
+  const operation = await captureOperation(ctx.vault, prepared.path, operationId(ctx.runKey, slot),
+    { now: ctx.now, lockWait: { now: ctx.clock, ...boundedLockWait(ctx.options) }, whenHeld: ctx.assertClaim,
+      ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}) });
   const { errors } = operation;
   if (!errors.length && operation.operation?.phase === 'complete') {
     ctx.options.event?.('after-plan-capture');

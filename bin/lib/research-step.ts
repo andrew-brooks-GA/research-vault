@@ -2,6 +2,8 @@ import { existsSync, lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { prepareEntry, publishPreparedEntry } from './capture-entry.ts';
 import { checkFetchPolicy } from './fetch-policy.ts';
+import { fetchOutcome, fetchProbe, replayFetch } from './deferred-fetch.ts';
+import type { FetchOutcome } from './deferred-fetch.ts';
 import { fetchSource } from './fetchsource.ts';
 import { fillSource, prepareFillText } from './fill.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
@@ -27,7 +29,8 @@ import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
-import { LOCK_BUSY, LOCK_POLL_MS, LOCK_WAIT_MS, withWriterLock as waitForWriterLock } from './writer-lock.ts';
+import { boundedLockWait, LOCK_BUSY, withWriterLock as runWithWriterLock } from './writer-lock.ts';
+import type { HeldVault } from './writer-lock.ts';
 
 type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
   | Extract<FinalRow, { status: 'failed' }> | ({ i: number; status: 'pending' } & QuoteCounts);
@@ -125,7 +128,6 @@ const CALL_LIMIT_SECONDS = 240; // A call starts no new page after 240 seconds.
 const MIN_GIVE_UP_SLOT = 1;
 const BY_ID = 'research-orchestrate';
 const CLAIM_LOST = new Error('research step claim lost');
-const DEFER_FETCH = new Error('deferred fetch');
 // A version-2 run met an entry that is not a plain source where a page's source should be (plan step 4).
 const NOT_RUN_SOURCE = new Error('not a source of the run');
 const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
@@ -145,7 +147,7 @@ export type StepOptions = TicketOptions & {
   captureEvent?: PlanCaptureEvent;
 };
 type StepFetch = (address: string, opts: { checkUrl: (url: string) => void }) => ReturnType<typeof fetchSource>;
-type FetchOutcome = { reply: Awaited<ReturnType<StepFetch>> } | { error: unknown };
+type StepFetchOutcome = FetchOutcome<Awaited<ReturnType<StepFetch>>>;
 type StopFetch = 'other-address' | 'budget';
 const lowered = (value: number | undefined, maximum: number) => isIntegerInRange(value, 0, maximum) ? value : maximum;
 
@@ -173,13 +175,13 @@ type Checked = Extract<ReturnType<typeof checkRunTicket>, { run: string }>;
 function writerSection({ vault, runKey }: Checked, options: StepOptions, monotonicNow: () => number) {
   const wait = {
     ...(options.now ? { now: options.now } : {}), monotonicNow,
-    waitMs: lowered(options.lockWaitMs, LOCK_WAIT_MS), pollMs: lowered(options.lockPollMs, LOCK_POLL_MS),
+    ...boundedLockWait(options),
     waiting: () => options.event?.('waiting-for-writer-lock'),
     ...(options.lockWarning ? { lockWarning: options.lockWarning } : {}),
   };
   // The step's own writer sections record <run key>-sources in owner.json.
-  return <Result>(work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> =>
-    waitForWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
+  return <Result>(work: (held: HeldVault) => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> =>
+    runWithWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
 }
 
 function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void) {
@@ -189,29 +191,29 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
   const now = isoDay(created);
   const limit = lowered(options.fetchLimit, REQUEST_LIMIT);
 
-  function locked<Result>(work: () => Result | Promise<Result>): Promise<Result> {
+  function locked<Result>(work: (held: HeldVault) => Result | Promise<Result>): Promise<Result> {
     assertClaim();
     options.event?.('before-write-lock');
-    return withWriterLock(() => {
+    return withWriterLock(held => {
       assertClaim();
-      return work();
+      return work(held);
     }, assertClaim);
   }
 
   async function withFetch<Result, Prepared>(url: string,
-    call: (fetch: StepFetch | undefined, outcome?: FetchOutcome, prepared?: Prepared) => Promise<Result>,
-    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void,
+    call: (held: HeldVault, fetch: StepFetch | undefined, outcome?: StepFetchOutcome, prepared?: Prepared) => Promise<Result>,
+    finish: (result: Result, stopped?: StopFetch, outcome?: StepFetchOutcome) => void,
     prepare: (reply: Awaited<ReturnType<StepFetch>>) => Prepared): Promise<void> {
-    let asked: { address: string; checkUrl: (address: string) => void } | undefined;
-    const probe: StepFetch = async (address, { checkUrl }) => { asked = { address, checkUrl }; throw DEFER_FETCH; };
-    const request = await locked(async () => {
-      const result = await call(probe);
+    const probe = fetchProbe();
+    const request = await locked(async held => {
+      const result = await call(held, probe.fetch);
       assertClaim();
+      const asked = probe.request();
       if (!asked) finish(result);
       else {
         const stopped = asked.address !== url ? 'other-address' : chargeFetch(run, limit) ? undefined : 'budget';
         if (!stopped) return asked;
-        const withoutFetch = await call(undefined);
+        const withoutFetch = await call(held, undefined);
         assertClaim();
         finish(withoutFetch, stopped);
       }
@@ -219,25 +221,19 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     });
     if (!request) return;
     assertClaim();
-    let outcome: FetchOutcome;
-    try {
-      const reply = await fetchSource(request.address, { ...options.transport, checkUrl: address => {
-        assertClaim();
-        checkFetchPolicy(address);
-        request.checkUrl(address);
-      } });
-      outcome = { reply };
-    } catch (error) { outcome = { error: error ?? DEFER_FETCH }; }
-    const replay: StepFetch = async address => {
+    const outcome = await fetchOutcome(() => fetchSource(request.address, { ...options.transport, checkUrl: address => {
       assertClaim();
-      if (address !== url) throw DEFER_FETCH;
-      if ('error' in outcome) throw outcome.error;
-      return outcome.reply;
-    };
+      checkFetchPolicy(address);
+      request.checkUrl(address);
+    } }));
+    const replay = replayFetch(request.address, outcome);
     assertClaim();
     const prepared = 'reply' in outcome && (outcome.reply.status === undefined || outcome.reply.status < HTTP_ERROR_MIN) ? prepare(outcome.reply) : undefined;
-    await locked(async () => {
-      const result = await call(replay, outcome, prepared);
+    await locked(async held => {
+      const result = await call(held, address => {
+        assertClaim();
+        return replay(address);
+      }, outcome, prepared);
       assertClaim();
       finish(result, undefined, outcome);
     });
@@ -264,8 +260,8 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     } catch { return undefined; }
     return entry(sourceId).data;
   };
-  const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
-  return { ...checked, options, created, now, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
+  const repairManifest = (held: HeldVault) => writeManifest(held, buildManifest(held, clock));
+  return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
 }
 
 type Context = ReturnType<typeof stepContext>;
@@ -280,7 +276,7 @@ export function capturedAt(lookup: CapturedSourceLookup, id: string, page: Pick<
   return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
 }
 
-function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
+function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
   const { run, vault } = ctx;
   const progress = readProgress(run, page.i);
   // A saved source is read, and for a version-2 run checked, where the fill and the quote check next use it.
@@ -288,7 +284,7 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
   const intent = progress.captureIntent;
   let source: Source;
   if (intent && capturedAt(ctx.capturedSource, intent, page)) {
-    ctx.repairManifest();
+    ctx.repairManifest(held);
     source = { status: 'captured', sourceId: intent };
   } else {
     const { domain, topics, authorityTier, authorityBasis, summary, subjectName, subjectVersion } = page;
@@ -307,7 +303,7 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
       } catch (error) { return captureFailure(error); }
       ctx.assertClaim();
       saveProgress(run, page.i, { ...progress, captureIntent: prepared.id });
-      try { return publishPreparedEntry(vault, prepared, captureOptions, context); }
+      try { return publishPreparedEntry(held, prepared, captureOptions, context); }
       catch (error) {
         if (capturedAt(ctx.capturedSource, prepared.id, page)) throw error;
         return captureFailure(error);
@@ -331,10 +327,10 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
 }
 
 async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promise<void> {
-  const { run, vault, record, now } = ctx;
+  const { run, record, now } = ctx;
   const { i, url } = page;
   const { sourceId } = source;
-  await ctx.withFetch<FillCode, ReturnType<typeof prepareFillText>>(url, async (fetch, outcome, preparedText) => {
+  await ctx.withFetch<FillCode, ReturnType<typeof prepareFillText>>(url, async (held, fetch, outcome, preparedText) => {
     const progress = readProgress(run, i);
     if (progress.fill) return progress.fill;
     const { data, body } = ctx.entry(sourceId);
@@ -342,7 +338,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     const intent = progress.fillIntent;
     if (intent?.sourceId === sourceId && data.content_hash === intent.hash
         && rows[intent.rows]?.method === 'refetched-source' && rows[intent.rows]?.by_id === BY_ID) {
-      ctx.repairManifest();
+      ctx.repairManifest(held);
       return 'filled';
     }
     if (data.source_url !== url) return 'other-address';
@@ -351,7 +347,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     ctx.assertClaim();
     if (outcome && 'reply' in outcome && bodyText(body).length < MIN_BODY_CHARS) saveProgress(run, i, { ...progress,
       fillIntent: { sourceId, rows: rows.length, hash: outcome.reply.hash } });
-    const filled = await fillSource(vault, sourceId, {
+    const filled = await fillSource(held, sourceId, {
       now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch, ...(preparedText === undefined ? {} : { preparedText }),
     });
     if (filled.result === 'filled') ctx.options.event?.('after-fill-write');
@@ -364,23 +360,23 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
   }, reply => prepareFillText(reply.body, new URL(reply.url).pathname, cleanHiddenCharacters));
 }
 
-async function quoteEvidence(ctx: Context, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined,
+async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined,
   preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined): Promise<Evidence[]> {
   if (!page.claims.length) return [];
-  const { run, vault, runKey, record, now } = ctx;
+  const { run, runKey, record, now } = ctx;
   const data = ctx.entry(sourceId).data;
   const rows = (data.verifications || []).length;
   const progress = readProgress(run, page.i);
   // After a stop, a live quote check can reread a page that has changed.
   const intent = progress.quoteIntent;
   ctx.assertClaim();
-  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest();
+  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest(held);
   saveProgress(run, page.i, { ...progress, quoteIntent: { sourceId, rows } });
   const live = fetch && record.liveCheck && data.source_url === url;
   const items = page.claims.map(({ n, quote }) => ({ n, quote }));
   let checked;
   try {
-    checked = await checkQuotes(vault, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
+    checked = await checkQuotes(held, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     // The quote check's own refusal of an excerpt is the same fault for a version-2 run.
@@ -413,9 +409,9 @@ async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source,
   const { run } = ctx;
   const { i } = page;
   const between = () => ctx.options.event?.('after-page-quotes-file');
-  await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (fetch, _outcome, preparedPage) => {
+  await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (held, fetch, _outcome, preparedPage) => {
     if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
-    return quoteEvidence(ctx, page, source.sourceId, url, fetch, preparedPage);
+    return quoteEvidence(ctx, held, page, source.sourceId, url, fetch, preparedPage);
   }, evidence => {
     if (!evidence) return;
     const counts = quoteCounts(evidence);
@@ -450,9 +446,9 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
     catch (error) { if (error !== NOT_RUN_SOURCE) throw error; }
   }
   try {
-    const source = await ctx.locked(() => {
+    const source = await ctx.locked(held => {
       if (readPageRow(run, i)) return;
-      const result = capturePage(ctx, page, url);
+      const result = capturePage(held, ctx, page, url);
       if (typeof result !== 'string') return result;
       publishPage(run, failure(i, result));
       return undefined;
@@ -597,7 +593,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
           if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.verdict);
           else {
-            const publisher = { ...after.run, locked: ctx.locked, options, clock: wallClock, created: ctx.created,
+            const publisher = { ...after.run, locked: ctx.locked, assertClaim, options, clock: wallClock, created: ctx.created,
               open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
             await advancePublication(publisher);
             if (monotonicNow() >= deadline) return answer('more', rows, plan);

@@ -67,7 +67,7 @@ const warningLine = ({ code, file, message }: Finding): string => `warning ${cod
 // prints one line a command. Exit 0 when every shown output is what ran, 1 when one differs or has no recorded
 // output, 2 when nothing could be compared. The result of a comparison is recorded for a page of a bound workspace.
 // With --store, a run that exits 0 is kept in the vault. An interrupted store can leave a partial pair.
-function replay(page: string, args: Args, now: Date): number {
+async function replay(page: string, args: Args, now: Date): Promise<number> {
   const network = args.network === true;
   const store = args.store === true;
   let blocks;
@@ -123,7 +123,7 @@ function replay(page: string, args: Args, now: Date): number {
     if (store && !failed) {
       try {
         if (!route || !imageId) throw new Error('docker did not give the id of the image');
-        const stored = storeRun(recorded.subject, recorded.vaultPath, { opening: blocks[0]?.command ?? '', route, imageId, network, rows }, runId, now, record, out);
+        const stored = await storeRun(recorded.subject, recorded.vaultPath, { opening: blocks[0]?.command ?? '', route, imageId, network, rows }, runId, now, record, out);
         out(`data-cite: ${stored.snippet} ${stored.experiment}`);
       } catch (caught) {
         // The comparison stands whatever became of the entries.

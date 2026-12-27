@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { createFile } from './atomic-file.ts';
 import { ID_RE } from './citations.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
@@ -74,7 +75,6 @@ const PROSE = {
   blockMarker: /^(?:[#>|]|[-+*](?: |$)|\d{1,9}[.)] |[-*_=~]{3})/u,
   idLookalike: /\d{4}-\d{2}-\d{2}-[\p{L}\p{N}]/u,
 };
-const LINK_UNSUPPORTED = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS']);
 
 export const RESULT_TEXT_LIMITS = Object.freeze({
   // The limit is 2048 URL characters.
@@ -190,34 +190,21 @@ export function runFile(run: string, name: string) {
   return { path, entry };
 }
 
-function writeRunFile(fd: number, bytes: string, write: WriteRunBytes): void {
-  try { write(fd, bytes); }
-  finally { closeSync(fd); }
-}
-
 export function createRunFile(run: string, name: string, data: unknown, write: WriteRunBytes = writeFileSync): boolean {
-  const temporaryName = `.desk-${randomUUID()}.tmp`;
+  // A killed process can leave a .desk-<id>.tmp file in the run folder, and later calls ignore it.
+  const temporary = join(run, `.desk-${randomUUID()}.tmp`);
+  const { path } = runFile(run, name);
   const bytes = JSON.stringify(data) + '\n';
-  const temporary = openSync(runFile(run, temporaryName).path, 'wx', PRIVATE_MODE);
   try {
-    writeRunFile(temporary, bytes, write);
-    const { path } = runFile(run, name);
-    const source = runFile(run, temporaryName).path;
-    try { linkSync(source, path); }
-    catch (error) {
-      if (errorCode(error) === 'EEXIST') return false;
-      if (!LINK_UNSUPPORTED.has(errorCode(error) ?? '')) throw error;
-      // On a filesystem without hard links, a killed writer can leave the destination incomplete.
-      let fd: number;
-      try { fd = openSync(runFile(run, name).path, 'wx', PRIVATE_MODE); }
-      catch (openError) { if (errorCode(openError) === 'EEXIST') return false; throw openError; }
-      writeRunFile(fd, bytes, write);
-    }
+    createFile(path, bytes, {
+      temporary, mode: PRIVATE_MODE, copyWithoutLinks: true,
+      check: candidate => { runFile(run, basename(candidate)); },
+      write: descriptor => write(descriptor, bytes),
+    });
     return true;
-  } finally {
-    // A killed process can leave a .desk-<id>.tmp file in the run folder, and later calls ignore it.
-    try { unlinkSync(runFile(run, temporaryName).path); }
-    catch { /* Cleanup cannot change the publication result. */ }
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') return false;
+    throw error;
   }
 }
 
@@ -310,8 +297,8 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
 // the writer lock's LOCK_BUSY and makes no marker. The lock's owner record names <run key>-cancel.
 // With `unlessVerdict` (spec 58 D4) no marker is made when a verdict is stored, and the answer says so: a cancel made
 // on a report that showed no verdict must not strand one that was accepted meanwhile.
-export async function cancelRun(vault: string, runKey: string, wait: LockWait = {}, { unlessVerdict = false } = {}): Promise<'verdict-stored' | undefined> {
-  const realVault = realpathSync.native(vault);
+export async function cancelRun(vault: VaultRoot, runKey: string, wait: LockWait = {}, { unlessVerdict = false } = {}): Promise<'verdict-stored' | undefined> {
+  const realVault = realVaultPath(vault);
   const run = runFolder(realVault, runKey);
   readRunFile(realVault, run);
   return withWriterLock(realVault, runKey + '-cancel', wait, () => {

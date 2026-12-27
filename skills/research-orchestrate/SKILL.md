@@ -80,7 +80,7 @@ Show this warning before any web request and repeat it in the final answer.
 
 Make a fresh run key, `run-` and six or more letters or digits, such as `run-apfk3x`. Reuse it only to resume the same run. It names the plan files and capture operations. Keep the run key out of entry bodies. Use the current UTC day, `YYYY-MM-DD`, for `args.today` and for entry IDs.
 
-Pass the absolute CLI and vault paths to each worker. Workers cannot rely on the plugin-root variable in their Bash sessions. You are the controller. Recon and Research workers search, fetch and read without writing entries. Only the Write step writes, and it is told to run one command at a time. Source captures run outside the capture lock, so run no two captures at once on one vault. Run `capture --fill` only if the user agreed to store page text. This flow uses its own live quote checks when stored evidence is unavailable.
+Pass the absolute CLI and vault paths to each worker. Workers cannot rely on the plugin-root variable in their Bash sessions. You are the controller. Recon and Research workers search, fetch and read without writing entries. Only the Write step writes, and it is told to run one command at a time. Each command takes the vault's lock for itself and waits for another writer. Run `capture --fill` only if the user agreed to store page text. This flow uses its own live quote checks when stored evidence is unavailable.
 
 ### Workflow
 
@@ -104,7 +104,7 @@ Run the same three steps inline and sequentially as the only writer: vault searc
 
 To resume an interrupted run, use its run key and its plan files: take the highest-numbered plan file that exists and never write a new plan over an existing file.
 
-- **`LOCK_BUSY`** (check this first). The capture could not acquire `<vault>/.capture-operations/writer.lock`. The report sets `recoveryStateCreated` to `true` if it loaded a receipt for that operation id before trying the lock. Show the refusal to the user and leave recovery to them. Retry the original command once the lock is free. Never remove a lock because it is old.
+- **`LOCK_BUSY`** (check this first): the capture waited and the lock is still held. Show the user the error text, which says what to do, and stop.
 - **`RECEIPT_IO` or `INPUT_CHANGED`**: stop, and report the error and `<vault>/.capture-operations/<operation id>.json`.
 - **Capture stopped part-way** (neither of those two codes, and `recoveryStateCreated` true, or the receipt `<vault>/.capture-operations/<operation id>.json` exists and its `phase` is not `complete`): run the same command again with the same plan file, the same operation id and the same flags. Do not correct the plan under that id.
 - **Capture refused the plan** (neither of those two codes, `recoveryStateCreated` false and no receipt for that operation id): correct the plan and capture it as the next file under the next operation id.

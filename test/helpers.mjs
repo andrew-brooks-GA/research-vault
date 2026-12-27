@@ -1,6 +1,6 @@
 // Shared temp-vault builder for graph tests: hand-writes lint-shaped entries by id.
 import assert from 'node:assert/strict';
-import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeEntry, TYPE_FOLDER } from '../bin/lib/fsutil.ts';
+import { lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { commandOptionTables, commandRegistry } from '../bin/command-registry.ts';
 import { parseArgs as parseCommandArgs } from '../bin/lib/args.ts';
@@ -87,6 +88,17 @@ export async function inTestWorker(t, work, workerData) {
 }
 
 export function tmpVault(prefix = 'rv-graph-') { return mkdtempSync(join(tmpdir(), prefix)); }
+
+export function lintAndReport(vault, { check = false, ...options } = {}) {
+  return check ? lintAndCompare(vault, options) : lintAndRebuild(vault, options);
+}
+
+export function vaultSnapshot(vault) {
+  return Object.fromEntries(readdirSync(vault, { recursive: true, withFileTypes: true }).map(entry => {
+    const path = join(entry.parentPath, entry.name);
+    return [path, entry.isDirectory() ? null : readFileSync(path)];
+  }));
+}
 
 // Node arguments that log and refuse a process's outbound calls through net.Socket.prototype.connect (which http,
 // https, tls and fetch go through), dns.lookup, dns.promises.lookup and global fetch: a module loaded first writes
@@ -221,4 +233,17 @@ export function codeRepo({ code = true } = {}) {
   writeFileSync(join(root, 'docs', 'd.md'), 'See 2026-01-01-fx-doc.\n');
   writeFileSync(join(root, 'deps.txt'), '# deps\ndep 1.2.3\n');
   return { root, vault, cfg };
+}
+
+export function captureCommandOutput(t) {
+  const output = { stdout: '', stderr: '' };
+  for (const stream of ['stdout', 'stderr']) {
+    const write = process[stream].write.bind(process[stream]);
+    t.mock.method(process[stream], 'write', (chunk, ...args) => {
+      if (typeof chunk !== 'string') return write(chunk, ...args);
+      output[stream] += chunk;
+      return true;
+    });
+  }
+  return output;
 }

@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from 'node:timers';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 // Spec 58 part one: publishing a selection. The step writes the selected entries with the bytes that were reviewed,
 // then the synthesis's row in the claims ledger, then the result; a withheld entry is never written. The fixture is
 // the one of test/research-candidate.test.mjs.
@@ -338,4 +340,39 @@ test('an entry that already exists with the reviewed bytes is left as it is and 
   const kept = statSync(join(fx.vault, PATHS.note), { bigint: true });
   assert.deepEqual([kept.ino, kept.mtimeNs], [before.ino, before.mtimeNs], 'the file is the one that was there');
   assert.deepEqual(entryFiles(fx), [PATHS.note, PATHS.question].sort());
+});
+
+function duringCaptureWait(fx, clock, change) {
+  return point => {
+    if (point !== 'before-lock') return;
+    const lock = takeWriterLock(fx.vault, 'other-writer', clock);
+    assert.equal(lock.stage, undefined);
+    nextTurn(() => {
+      try { change(); }
+      finally { lock.release(); }
+    });
+  };
+}
+
+test('a source that changed while the publication waited stops it', { timeout: 5000 }, async t => {
+  const fx = await decided(t);
+  const answer = await step(fx, { lockWaitMs: 2000, lockPollMs: 1,
+    captureEvent: duringCaptureWait(fx, NOW, () => editSource(fx, SECOND, '# Second source', '# Second source\n\nA later line.')) });
+  assert.deepEqual(entryFiles(fx), []);
+  assert.deepEqual(receipts(fx), []);
+  assert.deepEqual(ledger(fx), []);
+  assert.deepEqual(answer.publication, { status: 'needs-repair', code: 'input-changed' });
+  assert.equal(saved(fx, 'publication-result.json').code, 'input-changed');
+});
+
+test('a publication whose claim ran out while it waited writes nothing', { timeout: 5000 }, async t => {
+  const fx = await decided(t);
+  const now = new Date(NOW);
+  const answer = await step(fx, { now, lockWaitMs: 2000, lockPollMs: 1,
+    captureEvent: duringCaptureWait(fx, now, () => now.setTime(NOW.getTime() + 10 * 60 * 1000 + 1)) });
+  assert.deepEqual(entryFiles(fx), []);
+  assert.deepEqual(receipts(fx), []);
+  assert.deepEqual(ledger(fx), []);
+  assert.equal(existsSync(file(fx, 'publication-result.json')), false);
+  assert.equal(answer.status, 'more');
 });

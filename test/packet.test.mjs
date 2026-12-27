@@ -99,7 +99,7 @@ test('editing only the stored body preserves capture identity and invalidates ea
   const single = captureEntry(dir, { ...options, ...spec, title: 'Recaptured guide' });
   assert.deepEqual(single.dedup, { id, kind: 'duplicate', reason: 'existing entry with same url + version' });
 
-  const batch = captureOperation(dir, plan, 'changed-body', { ...options, now: '2026-06-13' });
+  const batch = await captureOperation(dir, plan, 'changed-body', { ...options, now: '2026-06-13' });
   assert.deepEqual(batch.errors, [{ code: 'DESTINATION_CONFLICT', index: 0, retryable: false, error: `unsuitable existing source: ${id}` }]);
 
   assert.throws(() => buildPacket(dir, [{ id }], packet, RUN, REPO_ROOT), {

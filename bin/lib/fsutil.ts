@@ -1,18 +1,16 @@
 import { compareText } from './ordering.ts';
 import { traceEntry, tracePhase } from './trace.ts';
-import { readdirSync, readFileSync, writeFileSync, lstatSync, renameSync, linkSync, unlinkSync, openSync, closeSync, copyFileSync, constants } from 'node:fs';
+import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, sep, relative } from 'node:path';
+import { createFile, replaceFile } from './atomic-file.ts';
 import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
 import { assertInsideVault, isInside, escapePathControls } from './containment.ts';
-import { errorCode } from './unknowns.ts';
 import { assertFieldShapes } from './validate.ts';
 import type { ShapedFields } from './validate.ts';
 
 export const UTF16_BOM = 0xFEFF;
 const ENTRY_FOLDER_FROM_END = 2;
-const FILE_PERMISSIONS_MASK = 0o7777;
 
 type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined; includeRaw?: boolean };
 type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string };
@@ -23,13 +21,6 @@ type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: numb
 export const TYPE_FOLDER: Record<'source' | 'note' | 'synthesis' | 'snippet' | 'experiment' | 'question', string> = { source:'sources', note:'notes', synthesis:'synthesis', snippet:'snippets', experiment:'experiments', question:'questions' };
 export const FOLDER_TYPE: Record<string, string> = Object.fromEntries(Object.entries(TYPE_FOLDER).map(([type, folder]: [string, string]) => [folder, type]));
 export const ENTRY_FOLDERS: string[] = Object.values(TYPE_FOLDER);
-
-const TEMPORARY_NAME = /^(?<prefix>\.rv-atomic-|.+\.md\.)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/s;
-
-export function atomicTemporaryKind(name: string): 'atomic' | 'operation' | null {
-  const prefix = TEMPORARY_NAME.exec(name)?.groups?.prefix;
-  return prefix === undefined ? null : prefix === '.rv-atomic-' ? 'atomic' : 'operation';
-}
 
 export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLink?: (path: string) => void } = {}): string[] {
   const files = [];
@@ -138,37 +129,9 @@ export function writeEntry(absPath: string, data: EntryData, body: string, order
   writeAtomic(absPath, text, { ...options, vaultPath });
 }
 
-// Same-directory publication; only remove a temporary file this call created.
 export function writeAtomic(path: string, text: string, { exclusive = false, vaultPath = dirname(path), mode }: WriteAtomicOptions = {}): void {
-  const tmp = join(dirname(path), `.rv-atomic-${randomUUID()}.tmp`);
-  let created = false;
-  assertInsideVault(vaultPath, path);
-  try {
-    assertInsideVault(vaultPath, tmp);
-    // Opening separately lets cleanup cover a partial/failed write without deleting an existing file.
-    if (!exclusive && mode === undefined) {
-      const destination = lstatSync(path, { throwIfNoEntry: false });
-      if (destination?.isFile()) mode = destination.mode & FILE_PERMISSIONS_MASK;
-    }
-    const fd = openSync(tmp, 'wx', mode);
-    created = true;
-    try { writeFileSync(fd, text, 'utf8'); } finally { closeSync(fd); }
-    assertInsideVault(vaultPath, tmp);
-    assertInsideVault(vaultPath, path);
-    if (exclusive) {
-      try { linkSync(tmp, path); }
-      catch (caught) {
-        const code = errorCode(caught);
-        if (code === undefined || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(code)) throw caught;
-        // Without hard links, content is not published atomically.
-        // A failed copy cannot prove destination ownership; leave any destination it leaves.
-        copyFileSync(tmp, path, constants.COPYFILE_EXCL);
-      }
-    }
-    else renameSync(tmp, path);
-  } finally {
-    if (created) {
-      try { assertInsideVault(vaultPath, tmp); unlinkSync(tmp); } catch {}
-    }
-  }
+  const check = (candidate: string) => assertInsideVault(vaultPath, candidate);
+  check(path);
+  if (exclusive) createFile(path, text, { check, mode, copyWithoutLinks: true });
+  else replaceFile(path, text, { check, mode });
 }

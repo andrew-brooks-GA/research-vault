@@ -2,19 +2,21 @@
 import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { atomicTemporaryKind, publishRecoverably } from './atomic-file.ts';
 import { entryReferences, entryText, prepareEntry } from './capture-entry.ts';
-import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS, atomicTemporaryKind } from './fsutil.ts';
+import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { normalizeUrl, subjectVersionKey, verKey } from './ids.ts';
 import { sha256Hex, sha256Tagged } from './hash.ts';
 import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
 import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
+import { realVaultPath } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
-import { captureOperationsFolder, takeWriterLock, writerLockRefusal } from './writer-lock.ts';
+import { captureOperationsFolder, lockRefusal, waitForWriterLock, writerLockState } from './writer-lock.ts';
+import type { HeldVault, LockWait } from './writer-lock.ts';
 import { JSON_INDENT } from './units.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
@@ -53,7 +55,7 @@ type OperationEvent =
 // `frozen` (spec 58 part one): the rows a protected run's review decided on. The operation publishes only when what
 // it rendered, under its lock and before it saves or writes anything, is exactly those ids, paths and bytes.
 export type FrozenRow = { id: string; path: string; fingerprint: string };
-type OperationOptions = { ackDataEgress?: boolean; pluginRoot?: string; now?: string; event?: (...event: OperationEvent) => void; frozen?: readonly FrozenRow[] };
+type OperationOptions = { ackDataEgress?: boolean; pluginRoot?: string; now?: string; event?: (...event: OperationEvent) => void; frozen?: readonly FrozenRow[]; lockWait?: LockWait; whenHeld?: () => void };
 type OutputExtra = { replay?: true; historical?: true; results?: unknown };
 type OperationOutput = OutputExtra & {
   created: { index: number; id: string; path: string }[];
@@ -303,7 +305,7 @@ type CaptureState = {
 };
 
 type CaptureInputs = {
-  vault: string;
+  vault: VaultRoot;
   key: string;
   inputs: PlanInput[];
   inputDigest: string;
@@ -327,7 +329,7 @@ function operationOutput(state: CaptureState, extra: OutputExtra = {}): Operatio
 function loadOperationInputs(vaultPath: VaultRoot, planPath: string, key: unknown, options: OperationOptions,
   clock: Date, event: CaptureInputs['event']): CaptureInputs {
   if (!operationKey(key)) throw new Error('invalid operation key');
-  const vault = fs.realpathSync(vaultPath);
+  const vault = realVaultPath(vaultPath);
   const loaded = loadPlan(resolve(planPath), options);
   const schemaDigest = digest(loadSchema(options.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
   const receiptPath = join(captureOperationsFolder(vault), `${key}.json`);
@@ -355,24 +357,22 @@ function readOperationReceipt(capture: CaptureInputs, state: CaptureState, chang
   return state.receipt.phase === 'complete' ? 'historical' : 'continue';
 }
 
-function acquireOperationLock(capture: CaptureInputs, errors: Fault[]): { lock: string; release: () => void } | undefined {
-  const { vault, key, clock, event } = capture;
+async function acquireOperationLock(capture: CaptureInputs, errors: Fault[]) {
+  const { vault, key, clock, event, options } = capture;
   event('before-lock', { key });
-  const acquired = takeWriterLock(vault, key, clock);
-  if (acquired.stage === 'mkdir') {
-    errors.push({ ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: false, error: writerLockRefusal(vault, acquired) });
-    return undefined;
-  }
-  if (acquired.stage !== undefined) {
-    errors.push(fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error));
-    return undefined;
-  }
-  return acquired;
+  const acquired = await waitForWriterLock(vault, key, { now: clock, ...options.lockWait });
+  if (acquired.stage === undefined) return acquired;
+  const refusal = lockRefusal(vault, acquired);
+  const failure = refusal.kind === 'held'
+    ? { ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: writerLockState(vault).state === 'running' }
+    : fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error);
+  errors.push({ ...failure, error: refusal.line });
+  return undefined;
 }
 
 function unlinkAbandonedEntryTemps(vault: string): void {
-  // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
-  // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
+  // Issue 72 item 1: recoverable publication can leave a temporary name beside the entry.
+  // We hold the lock, so such a file is a dead writer's; the entry is a separate link.
   for (const entryFolder of ENTRY_FOLDERS) {
     const folder = join(vault, entryFolder);
     if (!isInside(vault, folder)) continue;
@@ -500,37 +500,33 @@ function reconcileOperationEntries(capture: CaptureInputs, receipt: Receipt, ren
 function writePendingEntriesAndReceipts(capture: CaptureInputs, state: CaptureState, receipt: Receipt, rendered: RenderedEntry[]): boolean {
   const { vault, event } = capture;
   const { errors } = state;
+  const check = (path: string) => assertInsideVault(vault, path);
   for (const row of receipt.results) {
     if (row.state !== 'pending') continue;
-    const path = join(vault, row.path), temporary = `${path}.${randomUUID()}.tmp`;
+    const path = join(vault, row.path);
     try {
       event('artifact', row);
       const folder = dirname(path);
-      assertInsideVault(vault, folder);
+      check(folder);
       fs.mkdirSync(folder, { recursive: true });
       // Issue 72 item 2: the default mode, as capture without --operation-id writes an entry.
-      assertInsideVault(vault, temporary);
-      fs.writeFileSync(temporary, planItem(rendered, row.index).text, { flag: 'wx' });
-      // link is exclusive: EEXIST never replaces another writer's destination.
-      assertInsideVault(vault, temporary);
-      assertInsideVault(vault, path);
-      fs.linkSync(temporary, path);
-      row.state = 'created';
-      event('published', row);
+      publishRecoverably(path, planItem(rendered, row.index).text, check, () => {
+        row.state = 'created';
+        event('published', row);
+      });
     } catch (publicationError) { errors.push(fault(errorCode(publicationError) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, publicationError)); break; }
-    finally { try { unlinkInside(vault, temporary); } catch {} }
     if (!tryWriteOperationReceipt(capture, state, receipt, row.index)) return false;
   }
   return true;
 }
 
-function writeOperationManifest(vaultPath: VaultRoot, capture: CaptureInputs, receipt: Receipt, errors: Fault[]): void {
-  const { vault, clock, event } = capture;
+function writeOperationManifest(vault: HeldVault, capture: CaptureInputs, receipt: Receipt, errors: Fault[]): void {
+  const { clock, event } = capture;
   try {
     event('manifest', receipt);
     const manifest = buildManifest(vault, clock);
     if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
-    writeManifest(vaultPath, manifest);
+    writeManifest(vault, manifest);
     receipt.manifest = 'complete';
   } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
 }
@@ -546,11 +542,12 @@ function writeFinalReceipt(capture: CaptureInputs, state: CaptureState, receipt:
   }
 }
 
-export function captureOperation(vaultPath: VaultRoot, planPath: string, key: unknown, opts: OperationOptions = {}): OperationOutput {
+export async function captureOperation(vaultPath: VaultRoot, planPath: string, key: unknown, opts: OperationOptions = {}): Promise<OperationOutput> {
   const clock = new Date();
   const state: CaptureState = { vault: '', receipt: undefined, errors: [], recoveryStateCreated: false };
   const event = opts.event || (() => {});
   let release: (() => void) | undefined;
+  let checkingHeld = false;
   try {
     const capture = loadOperationInputs(vaultPath, planPath, key, opts, clock, event);
     state.vault = capture.vault;
@@ -558,9 +555,12 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     if (initialRead === 'failed') return operationOutput(state);
     if (initialRead === 'historical') return operationOutput(state, { replay: true, historical: true });
 
-    const acquired = acquireOperationLock(capture, state.errors);
+    const acquired = await acquireOperationLock(capture, state.errors);
     if (!acquired) return operationOutput(state);
     release = acquired.release;
+    checkingHeld = true;
+    opts.whenHeld?.();
+    checkingHeld = false;
     unlinkAbandonedEntryTemps(capture.vault);
     // Another writer may have finished between our initial read and lock acquisition.
     const lockedRead = readOperationReceipt(capture, state, 'operation inputs or schema changed');
@@ -577,10 +577,11 @@ export function captureOperation(vaultPath: VaultRoot, planPath: string, key: un
     if (!writePublicationStart(capture, state, receipt)) return operationOutput(state);
     reconcileOperationEntries(capture, receipt, rendered, state.errors);
     if (!state.errors.length && !writePendingEntriesAndReceipts(capture, state, receipt, rendered)) return operationOutput(state);
-    if (!state.errors.length) writeOperationManifest(vaultPath, capture, receipt, state.errors);
+    if (!state.errors.length) writeOperationManifest(acquired.held, capture, receipt, state.errors);
     writeFinalReceipt(capture, state, receipt);
     return operationOutput(state);
   } catch (operationError) {
+    if (checkingHeld) throw operationError;
     for (const failure of failuresOf(operationError)) {
       state.errors.push(fault(state.receipt ? 'ARTIFACT_IO' : 'INPUT_INVALID', errorIndex(failure), failure));
     }

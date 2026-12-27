@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from 'node:timers';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 // Spec 58 part one: `research recover`. It finishes a version-2 run's publication with no ticket once a verdict is
 // stored: it makes the record, publishes its rows, and tries a stored repair again. The fixture is the one of
 // test/research-candidate.test.mjs.
@@ -393,4 +395,24 @@ test('the session\'s channels carry nothing of a withheld entry, a note or a vau
     expired: [refused.stdout, refused.stderr], wrong: [wrong.stdout, wrong.stderr] })) {
     assert.doesNotMatch(JSON.stringify(value), MARKERS, channel);
   }
+});
+
+test('a recovered publication whose claim ran out while it waited writes nothing', { timeout: 5000 }, async t => {
+  const fx = await decided(t);
+  const now = new Date(NOW);
+  const answer = await recover(fx, { now, lockWaitMs: 2000, lockPollMs: 1, captureEvent(point) {
+    if (point !== 'before-lock') return;
+    const lock = takeWriterLock(fx.vault, 'other-writer', now);
+    assert.equal(lock.stage, undefined);
+    nextTurn(() => {
+      now.setTime(NOW.getTime() + 10 * 60 * 1000 + 1);
+      lock.release();
+    });
+  } });
+  assert.deepEqual(entryFiles(fx), []);
+  assert.deepEqual(receipts(fx), []);
+  assert.deepEqual(ledger(fx), []);
+  assert.equal(existsSync(join(fx.folder, 'publication-result.json')), false);
+  assert.deepEqual(answer.publication, { status: 'pending' });
+  assert.equal(answer.code, 'lock-busy');
 });

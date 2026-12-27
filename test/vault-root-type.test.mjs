@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { guardType, listTrackedFiles, readCode, readSource } from './guard-type-helper.mjs';
+import { test } from 'node:test';
+import { guardType, hasTypeAlias, listTrackedFiles, readCode, readSource } from './guard-type-helper.mjs';
 
 // Source-scan guard: fails when a code file under bin/, hooks/, mcp/ or scripts/ other than manifest.ts and packet.ts writes the name writeFolderManifest; a string or computed key is not seen.
 function checkFolderManifestWriter() {
@@ -16,6 +17,16 @@ function checkFolderManifestWriter() {
   assert.deepEqual(findings, [], 'writeFolderManifest named outside the manifest and packet modules');
 }
 
+const writerLockFile = 'bin/lib/writer-lock.ts';
+const heldAlias = 'export type HeldVault = VaultRoot & { readonly heldVaultBrand: never };';
+const allowedAliases = [{ file: writerLockFile, line: heldAlias }];
+const watchedTypes = /(?<![\w$])(?:VaultRoot|VaultResolution|resolveVault)(?![\w$])/;
+
+test('the allowed alias is that one line in that one file', () => {
+  assert.equal(hasTypeAlias(writerLockFile, heldAlias, watchedTypes, allowedAliases), false);
+  assert.equal(hasTypeAlias('other', heldAlias, watchedTypes, allowedAliases), true);
+  assert.equal(hasTypeAlias(writerLockFile, 'type Forged = VaultRoot;', watchedTypes, allowedAliases), true);
+});
 const fixtures = [
   ['rejects a direct predicate', 'function isRoot(x: unknown): x is VaultRoot { return true; }', 'predicate'],
   ['rejects a predicate with an inline import', 'function isRoot(x: unknown): x is import("resolver").VaultRoot { return true; }', 'predicate'],
@@ -53,10 +64,11 @@ const fixtures = [
 // npm run lint rejects angle-bracket assertions. The compiler still permits generic predicates
 // instantiated with VaultRoot, overloads and array covariance. Review covers the remaining forms.
 guardType({
+  allowedAliases,
   ownerFile: 'bin/lib/resolve.ts',
   ownerName: 'resolver',
   typeName: 'VaultRoot',
-  watchedTypes: /(?<![\w$])(?:VaultRoot|VaultResolution|resolveVault)(?![\w$])/,
+  watchedTypes,
   brand: 'vaultRootBrand',
   privatePredicate: 'isVaultPath',
   predicateSignature: /\bfunction\s+isVaultPath\s*\([^)]*\)\s*:\s*value\s+is\s+VaultRoot\b/,

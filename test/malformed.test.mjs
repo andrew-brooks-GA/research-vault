@@ -48,14 +48,15 @@ function snapshot(root) {
   }));
 }
 
-for (const [name, args] of [
+for (const [name, args, writer] of [
   ['check --check', draft => ['check', '--check', draft]],
   ['gate evidence', draft => ['gate', 'evidence', draft]],
-  ['verify --id', () => ['verify', '--id', goodId, '--method', 'human-spot-check', '--result', 'confirmed']],
-  ['manifest --rebuild', () => ['manifest', '--rebuild']],
+  ['verify --id', () => ['verify', '--id', goodId, '--method', 'human-spot-check', '--result', 'confirmed'], true],
+  ['manifest --rebuild', () => ['manifest', '--rebuild'], true],
 ]) {
   test(`${name} still refuses a vault with a malformed entry and changes no file`, t => {
     const sample = fixture(t);
+    if (writer) mkdirSync(join(sample.vault, '.capture-operations'));
     const before = snapshot(sample.root);
     const result = command(sample, args(sample.draft));
     assert.deepEqual(snapshot(sample.root), before);

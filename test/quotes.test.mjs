@@ -6,6 +6,7 @@ import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
 import { checkQuotes } from '../bin/lib/quotes.ts';
 import { applyVerification, run as verifyRun } from '../bin/commands/verify.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
+import { withWriterLock } from '../bin/lib/writer-lock.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 
@@ -275,4 +276,80 @@ test('checkQuotes uses an object’s quote even when its JSON value is a list', 
   src(dir, BODY);
   const [out] = await checkQuotes(dir, ID, [{ quote: ['Repeat me here please.'] }], NOW);
   assert.deepEqual(out.lines, [6, 7, 9]);
+});
+
+const LIVE_QUOTE = 'The page says this whole sentence.';
+
+function quoteCommandFixture(t) {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir);
+  const quotes = join(dir, 'quotes.json');
+  writeFileSync(quotes, JSON.stringify([LIVE_QUOTE]));
+  const written = [];
+  const write = process.stdout.write;
+  t.mock.method(process.stdout, 'write', (chunk, ...args) => {
+    if (typeof chunk !== 'string' || !chunk.startsWith('[\n')) return write.call(process.stdout, chunk, ...args);
+    written.push(JSON.parse(chunk));
+    return true;
+  });
+  const run = fetch => verifyRun({ vault: dir, id: ID, quotes, fetch });
+  return { dir, run, written };
+}
+
+test('a quote check keeps a verification added while the page was read', async t => {
+  const { dir, run } = quoteCommandFixture(t);
+  assert.equal(await run(async () => {
+    await verifyRun({ vault: dir, id: ID, method: 'human-spot-check', result: 'confirmed', notes: 'Concurrent review' });
+    return page(LIVE_QUOTE)();
+  }), 0);
+  assert.equal(entry(dir).data.verifications[1].notes, 'Concurrent review');
+});
+
+test('two quote checks of one quote at once add one row', { timeout: 5000 }, async t => {
+  const { dir, run, written } = quoteCommandFixture(t);
+  const bothReading = Promise.withResolvers();
+  let reads = 0;
+  const fetch = async () => {
+    if (++reads === 2) bothReading.resolve();
+    await bothReading.promise;
+    return page(LIVE_QUOTE)();
+  };
+  assert.deepEqual(await Promise.all([run(fetch), run(fetch)]), [0, 0]);
+  assert.deepEqual(written.map(([quote]) => quote.rowAdded).sort(), [false, true]);
+  assert.equal(matched(dir).length, 1);
+});
+
+for (const [change, fields, body] of [
+  ['body changed', {}, 'The replacement body came from another writer.\n'],
+  ['address changed', { source_url: 'https://example.org/another' }],
+  ['became another kind of entry', { excerpt_of: '2026-01-01-original' }],
+]) {
+  const name = change.startsWith('became') ? `a source that ${change}` : `a source whose ${change} meanwhile`;
+  test(`quotes are not recorded on ${name}`, async t => {
+    const { dir, run, written } = quoteCommandFixture(t);
+    const path = join(dir, 'sources', `${ID}.md`);
+    let afterChange;
+    await assert.rejects(run(async () => {
+      put(dir, 'source', ID, { source_type: 'article', source_url: 'https://example.org/p', verifications: seed,
+        updated: '2026-06-10', ...fields }, body);
+      afterChange = readFileSync(path);
+      return page(LIVE_QUOTE)();
+    }), new Error(`${ID} changed while its quotes were checked; run the command again`));
+    assert.deepEqual(readFileSync(path), afterChange);
+    assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), [
+      '.capture-operations', 'quotes.json', 'sources', join('sources', `${ID}.md`),
+    ]);
+    assert.equal(written.length, 0);
+  });
+}
+
+test('checkQuotes inside a held lock finishes', { timeout: 5000 }, async t => {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  src(dir, BODY);
+  const [result] = await withWriterLock(dir, 'quote-test', { waitMs: 0 },
+    held => checkQuotes(held, ID, ['Repeat me here please.'], NOW));
+  assert.equal(result.rowAdded, true);
+  assert.equal(matched(dir).length, 1);
 });

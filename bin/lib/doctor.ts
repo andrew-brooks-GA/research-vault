@@ -1,7 +1,8 @@
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { isInside } from './containment.ts';
-import { atomicTemporaryKind, ENTRY_FOLDERS } from './fsutil.ts';
+import { atomicTemporaryKind } from './atomic-file.ts';
+import { ENTRY_FOLDERS } from './fsutil.ts';
 import { inspectLedger, LEDGER_FILENAME } from './gate.ts';
 import { subjectVersionKey } from './ids.ts';
 import type { MalformedEntry } from './malformed.ts';

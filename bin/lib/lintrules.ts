@@ -14,6 +14,7 @@ import { screenText } from './screen.ts';
 import { textValue, tryTextValue } from './escape.ts';
 import { isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
+import type { HeldVault } from './writer-lock.ts';
 import type { ShapedFields } from './validate.ts';
 
 export type Finding = { file: string; code: string; msg: string };
@@ -296,7 +297,7 @@ export function lintVault(vaultPath: string, pluginRoot: string, schema = loadSc
   return { violations, warnings: resolvedWarnings, ids: [...idTypes.keys()] };
 }
 
-export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = false, schema = loadSchema(pluginRoot, { vaultPath }) }: { topics?: boolean | undefined; schema?: VaultSchema } = {}): { fixed: number } {
+export function fixVault(vaultPath: HeldVault, pluginRoot: string, { topics = false, schema = loadSchema(pluginRoot, { vaultPath }) }: { topics?: boolean | undefined; schema?: VaultSchema } = {}): { fixed: number } {
   const aliases = schema.taxonomy.topic_aliases;
   let fixed = 0;
   for (const abs of walkEntries(vaultPath)) {
@@ -325,16 +326,24 @@ export function fixVault(vaultPath: VaultRoot, pluginRoot: string, { topics = fa
   return { fixed };
 }
 
-export function lintAndReport(vaultPath: VaultRoot, { check = false, now, schema }: { check?: boolean | undefined; now?: unknown; schema?: VaultSchema } = {}): { violations: Finding[]; warnings: Finding[] } {
+type LintOptions = { now?: unknown; schema?: VaultSchema };
+type LintFindings = { violations: Finding[]; warnings: Finding[] };
+
+function lintWithManifest(vaultPath: VaultRoot, schema: VaultSchema | undefined, manifestWork: (violations: Finding[]) => void): LintFindings {
   const { violations, warnings } = lintVault(vaultPath, PLUGIN_ROOT, schema);
   // An incomplete graph must never replace (or be compared with) the stored manifest.
-  if (violations.some((violation: Finding) => violation.code === 'PARSE' || violation.code === 'FIELD_SHAPE')) return { violations, warnings };
-  if (check) {
+  if (!violations.some(violation => violation.code === 'PARSE' || violation.code === 'FIELD_SHAPE')) manifestWork(violations);
+  return { violations, warnings };
+}
+
+export function lintAndCompare(vaultPath: VaultRoot, { now, schema }: LintOptions = {}): LintFindings {
+  return lintWithManifest(vaultPath, schema, violations => {
     if (manifestState(vaultPath, now) !== 'current') {
       violations.push({ file: join(vaultPath, MANIFEST_FILENAME), code: 'MANIFEST_STALE', msg: 'manifest out of date (run lint)' });
     }
-  } else {
-    writeManifest(vaultPath, buildManifest(vaultPath, now));
-  }
-  return { violations, warnings };
+  });
+}
+
+export function lintAndRebuild(held: HeldVault, { now, schema }: LintOptions = {}): LintFindings {
+  return lintWithManifest(held, schema, () => writeManifest(held, buildManifest(held, now)));
 }

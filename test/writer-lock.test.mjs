@@ -1,17 +1,20 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { syncBuiltinESMExports } from 'node:module';
 import { runInit } from '../bin/commands/init.ts';
 import fs, { realpathSync, lstatSync, readdirSync, readlinkSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { takeWriterLock } from '../bin/lib/writer-lock.ts';
+import * as writerLock from '../bin/lib/writer-lock.ts';
 import os, { hostname } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
+const { takeWriterLock, withWriterLock, removeWriterLock } = writerLock;
 const NOW = new Date('2026-02-03T04:05:06Z');
 function fixture(t) {
-  const vault = tmpVault('rv-writer-lock-');
+  const vault = realpathSync(tmpVault('rv-writer-lock-'));
   t.after(() => rmSync(vault, { recursive: true, force: true }));
   return vault;
 }
@@ -22,7 +25,10 @@ test('taking the writer lock records the owner of the exclusive directory', t =>
   t.after(() => writer.release?.());
   const lock = join(vault, '.capture-operations', 'writer.lock');
   assert.equal(writer.lock, lock);
-  assert.deepEqual(JSON.parse(readFileSync(join(lock, 'owner.json'), 'utf8')), {
+  const { token, process: identity, ...record } = readRecord(lock);
+  assert.match(token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert.deepEqual(identity, localIdentity());
+  assert.deepEqual(record, {
     operationId: 'run-abcdef123456-sources', pid: process.pid, host: hostname(), vault, started: '2026-02-03T04:05:06.000Z',
   });
 });
@@ -56,7 +62,7 @@ test('a linked writer lock outside the vault leaves the outside target unchanged
 });
 
 const cli = { timeout: 30000 };
-const child = (...args) => spawnSync(process.execPath, args, { env: testEnv(), encoding: 'utf8', timeout: 10000 });
+const child = (...args) => spawnSync(process.execPath, args, { env: testEnv({ RESEARCH_VAULT_LOCK_WAIT_MS: '0' }), encoding: 'utf8', timeout: 10000 });
 function snapshot(folder) {
   return readdirSync(folder, { recursive: true }).sort().map(name => {
     const path = join(folder, name);
@@ -215,6 +221,49 @@ function intercept(t, api, name, handler) {
   return restore;
 }
 
+test('a lock that another writer takes during the path check is a held lock', t => {
+  const vault = realpathSync(fixture(t));
+  const operations = join(vault, '.capture-operations');
+  const lock = join(operations, 'writer.lock');
+  mkdirSync(operations);
+  const makeDirectory = fs.mkdirSync;
+  let before;
+  const takeFirst = () => {
+    makeDirectory(lock);
+    writeFileSync(join(lock, 'owner.json'), 'owned by another writer');
+    before = snapshot(vault);
+  };
+  intercept(t, realpathSync, 'native', (resolve, path, ...args) => {
+    if (path === lock && !before) {
+      takeFirst();
+      throw Object.assign(new Error('lock was absent during resolution'), { code: 'ENOENT' });
+    }
+    return resolve(path, ...args);
+  });
+  intercept(t, fs, 'mkdirSync', (mkdir, path, ...args) => {
+    if (path === lock && !before) takeFirst();
+    return mkdir(path, ...args);
+  });
+  const result = takeWriterLock(vault, 'other', NOW);
+  assert.ok(before);
+  assert.deepEqual(snapshot(vault), before);
+  assert.equal(result.stage, 'mkdir');
+  assert.equal(result.error.code, 'EEXIST');
+});
+
+test('a lock folder whose parent is a link out of the vault makes nothing outside', t => {
+  const vault = realpathSync(fixture(t));
+  const outside = realpathSync(fixture(t));
+  writeFileSync(join(outside, 'keep'), 'outside bytes');
+  symlinkSync(outside, join(vault, '.capture-operations'), 'junction');
+  const before = snapshot(vault);
+  const outsideBefore = snapshot(outside);
+  const result = takeWriterLock(vault, 'other', NOW);
+  assert.deepEqual(snapshot(outside), outsideBefore);
+  assert.deepEqual(snapshot(vault), before);
+  assert.equal(result.error?.code, 'VAULT_PATH_OUTSIDE');
+});
+
 test('hostname lookup failure leaves a usable hostless owner', t => {
   const vault = fixture(t);
   intercept(t, os, 'hostname', () => { throw new Error('offline'); });
@@ -324,16 +373,19 @@ for (const method of ['renameSync', 'unlinkSync', 'rmdirSync']) test(`a writer a
 test('failed directory cleanup reports the empty folder outside the lock name', async t => {
   const { removeWriterLock } = await import('../bin/lib/writer-lock.ts');
   const { vault, lock } = held(t, { host: undefined });
-  let left;
+  const left = [];
   intercept(t, fs, 'rmdirSync', (_, path) => {
-    left = path;
+    left.push(path);
     throw Object.assign(new Error(), { code: 'EACCES' });
   });
   const message = removeWriterLock(vault, true);
   assert.equal(existsSync(lock), false);
-  assert.deepEqual(snapshot(left), []);
+  const [moved, claim] = left;
+  assert.deepEqual(snapshot(moved), []);
+  assert.deepEqual(snapshot(claim), []);
+  assert.match(claim, /writer\.lock-claim-/);
   assert.match(message, /EACCES.*without owner/);
-  assert.ok(message.includes(left));
+  assert.ok(message.includes(moved));
 });
 
 for (const empty of [true, false]) test(`owner ${empty ? 'added' : 'rewritten'} at rename survives in the same directory`, async t => {
@@ -346,4 +398,413 @@ for (const empty of [true, false]) test(`owner ${empty ? 'added' : 'rewritten'} 
   assert.match(removeWriterLock(vault, true), /lock changed/);
   assert.deepEqual(snapshot(lock), [['owner.json', Buffer.from('replacement')]]);
   assert.deepEqual(readdirSync(join(vault, '.capture-operations')), ['writer.lock']);
+});
+
+const bootFile = '/proc/sys/kernel/random/boot_id';
+const statusFile = '/proc/self/status';
+const lockSource = JSON.stringify(new URL('../bin/lib/writer-lock.ts', import.meta.url).href);
+const identitySource = JSON.stringify(new URL('../bin/lib/process-identity.ts', import.meta.url).href);
+
+function localIdentity() {
+  try {
+    const boot = readFileSync(bootFile, 'utf8').trim();
+    const status = readFileSync(statusFile, 'utf8');
+    if (!new RegExp(`^NSpid:[ \\t]+${process.pid}[ \\t]*$`, 'm').test(status)) return undefined;
+    const namespace = name => {
+      const { dev, ino } = fs.statSync('/proc/self/ns/' + name, { bigint: true });
+      return `${name}:${dev}:${ino}`;
+    };
+    let namespaces = namespace('pid');
+    try { namespaces += ' ' + namespace('time'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const stat = readFileSync('/proc/self/stat', 'utf8');
+    const startTicks = /^\d+ \(.*\) (?:\S+ ){19}(\d+) /.exec(stat)?.[1];
+    return startTicks === undefined ? undefined : { boot, namespaces, startTicks };
+  } catch { return undefined; }
+}
+
+const linuxIdentity = { ...cli, skip: localIdentity() ? false : 'local process identity is unavailable' };
+
+function launch(t, code, ...args) {
+  const scratch = realpathSync(tmpVault('rv-lock-child-'));
+  const stdoutPath = join(scratch, 'stdout');
+  const stderrPath = join(scratch, 'stderr');
+  const stdout = fs.openSync(stdoutPath, 'w');
+  const stderr = fs.openSync(stderrPath, 'w');
+  let subprocess;
+  try {
+    subprocess = spawn(process.execPath, ['--input-type=module', '-e', code, ...args], {
+      env: testEnv(), stdio: ['ignore', stdout, stderr], timeout: 20000, killSignal: 'SIGKILL',
+    });
+  } finally {
+    fs.closeSync(stdout);
+    fs.closeSync(stderr);
+  }
+  t.after(() => {
+    if (subprocess.exitCode === null && subprocess.signalCode === null) subprocess.kill('SIGKILL');
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const done = new Promise((resolve, reject) => {
+    subprocess.once('error', reject);
+    subprocess.once('close', (status, signal) => resolve({
+      status, signal, stdout: readFileSync(stdoutPath, 'utf8'), stderr: readFileSync(stderrPath, 'utf8'),
+    }));
+  });
+  return { subprocess, done };
+}
+
+const lockIn = vault => join(vault, '.capture-operations', 'writer.lock');
+const readRecord = lock => JSON.parse(readFileSync(join(lock, 'owner.json'), 'utf8'));
+
+function writeRecord(lock, fields) {
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ ...readRecord(lock), ...fields }));
+}
+
+async function deadHolder(t, vault = fixture(t), place) {
+  const lock = place?.lock ?? lockIn(vault);
+  const take = place ? "tryLock({ root: vault, lock }, 'dead', new Date())" : "takeWriterLock(vault, 'dead', new Date())";
+  const { done } = launch(t, `
+    const { takeWriterLock, tryLock } = await import(${lockSource});
+    const [, vault, lock] = process.argv;
+    const taken = ${take};
+    if (taken.stage) throw taken.error;
+    process.kill(process.pid, 'SIGKILL');
+  `, vault, lock);
+  const child = await done;
+  assert.equal(child.signal, 'SIGKILL', child.stderr);
+  assert.equal(child.stderr, '');
+  return { vault, lock, original: readRecord(lock) };
+}
+
+async function blocked(vault) {
+  let entered = false;
+  let warning;
+  const before = snapshot(vault);
+  await assert.rejects(withWriterLock(vault, 'next', { waitMs: 0, lockWarning: line => { warning = line; } },
+    () => { entered = true; }), { message: 'lock-busy' });
+  assert.equal(entered, false);
+  assert.deepEqual(snapshot(vault), before);
+  return warning;
+}
+
+function manualRefusal(vault, acknowledged, reason) {
+  const before = snapshot(vault);
+  assert.match(removeWriterLock(vault, acknowledged), reason);
+  assert.deepEqual(snapshot(vault), before);
+}
+
+const enter = vault => withWriterLock(vault, 'next', { waitMs: 0 }, () => readRecord(lockIn(vault)).operationId);
+
+test('a waiting writer takes over the lock of a killed process', linuxIdentity, async t => {
+  const { vault, lock, original } = await deadHolder(t);
+  const warning = writerLock.lockRefusal(vault, { stage: 'mkdir', error: { code: 'EEXIST' }, lock }).line;
+  assert.equal(await enter(vault), 'next');
+  assert.match(warning, new RegExp(`The process that held it, PID ${original.pid}, has ended`));
+  assert.equal(existsSync(lock), false);
+});
+
+test('a lock whose PID now belongs to a later process is cleared', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const identity = localIdentity();
+  writeRecord(lock, { pid: process.pid, process: { ...identity, startTicks: String(BigInt(identity.startTicks) - 1n) } });
+  assert.equal(await enter(vault), 'next');
+  assert.equal(existsSync(lock), false);
+});
+
+test('the lock of a running process is never cleared', linuxIdentity, async t => {
+  const vault = fixture(t);
+  const { lock, release } = takeWriterLock(vault, 'first', NOW);
+  t.after(release);
+  const inode = lstatSync(lock).ino;
+  await blocked(vault);
+  assert.equal(lstatSync(lock).ino, inode);
+});
+
+for (const [name, change] of [
+  ['boot', identity => ({ ...identity, boot: '00000000-0000-0000-0000-000000000000' })],
+  ['PID namespace', identity => ({ ...identity, namespaces: identity.namespaces.replace(/^pid:\d+:/, 'pid:0:') })],
+  ['time namespace', identity => ({ ...identity, namespaces: identity.namespaces.split(' ')[0] + ' time:0:0' })],
+]) test(`a lock from another ${name} is left alone`, linuxIdentity, async t => {
+  const { vault, lock, original } = await deadHolder(t);
+  writeRecord(lock, { process: change(original.process) });
+  assert.match(await blocked(vault), /another boot or another process namespace.*--ack-no-writers/);
+  manualRefusal(vault, false, /--ack-no-writers/);
+});
+
+test('a lock written by 0.24.2 is left alone', cli, async t => {
+  const exited = launch(t, '');
+  assert.equal((await exited.done).status, 0);
+  const { vault, lock } = held(t, { pid: exited.subprocess.pid }, false);
+  const warning = await blocked(vault);
+  assert.match(warning, /--remove-writer-lock/);
+  assert.doesNotMatch(warning, /--ack-no-writers/);
+  assert.equal(removeWriterLock(vault, false), undefined);
+  assert.equal(existsSync(lock), false);
+});
+
+test('an owner record with a malformed process field is not cleared', linuxIdentity, async t => {
+  const { vault, lock, original } = await deadHolder(t);
+  for (const invalid of [
+    { boot: 'ABCDEF00-0000-0000-0000-000000000000' }, { startTicks: '01' }, { namespaces: 'namespace:1:2' },
+  ]) {
+    writeRecord(lock, { process: { ...original.process, ...invalid } });
+    assert.match(await blocked(vault), /invalid process, inspect owner.json/);
+    manualRefusal(vault, true, /invalid process, inspect owner.json/);
+  }
+});
+
+test('a holder whose stat file cannot be read is not cleared', linuxIdentity, async t => {
+  const vault = fixture(t);
+  const holder = takeWriterLock(vault, 'first', NOW);
+  t.after(holder.release);
+  intercept(t, fs, 'readFileSync', (read, path, ...args) => {
+    if (path === `/proc/${process.pid}/stat`) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return read(path, ...args);
+  });
+  await blocked(vault);
+});
+
+for (const [name, file, badRead] of [
+  ['a process that cannot read its own identity clears nothing', bootFile, () => { throw new Error('unreadable'); }],
+  ['a /proc of another PID namespace gives no identity', statusFile, () => `NSpid:\t1\t${process.pid}\n`],
+]) test(name, linuxIdentity, async t => {
+  const { vault } = await deadHolder(t);
+  intercept(t, fs, 'readFileSync', (read, path, ...args) => path === file ? badRead() : read(path, ...args));
+  await blocked(vault);
+  const separateVault = fixture(t);
+  const next = takeWriterLock(separateVault, 'next', NOW);
+  t.after(next.release);
+  assert.equal(Object.hasOwn(readRecord(next.lock), 'process'), false);
+});
+
+async function until(callback) {
+  const deadline = performance.now() + 10000;
+  while (!callback()) {
+    assert.ok(performance.now() < deadline, 'waiting for child barrier');
+    await delay(10);
+  }
+}
+
+const barrierSetup = `
+  import fs from 'node:fs';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { join } from 'node:path';
+  const [, vault, lock, control] = process.argv;
+  const mark = name => fs.writeFileSync(join(control, name), '');
+  const wait = () => {
+    const timer = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = performance.now() + 10000;
+    while (!fs.existsSync(join(control, 'release'))) {
+      if (performance.now() >= deadline) throw new Error('barrier timed out');
+      Atomics.wait(timer, 0, 0, 10);
+    }
+  };
+`;
+
+async function pauseRemover(t, vault, lock, stage) {
+  const control = fixture(t);
+  const child = launch(t, barrierSetup + `
+    const { mkdirSync, renameSync } = fs;
+    fs.mkdirSync = (path, ...args) => {
+      const claim = String(path).startsWith(lock + '-claim-');
+      if (claim && ${JSON.stringify(stage)} === 'before-claim') { mark('paused'); wait(); }
+      const made = mkdirSync(path, ...args);
+      if (claim) mark('claimed');
+      return made;
+    };
+    fs.renameSync = (from, to) => {
+      if (from === lock) {
+        if (${JSON.stringify(stage)} === 'after-claim') { mark('paused'); wait(); }
+        mark('renamed');
+      }
+      return renameSync(from, to);
+    };
+    syncBuiltinESMExports();
+    const { clearEndedHolder } = await import(${lockSource});
+    console.log(clearEndedHolder({ root: vault, lock }));
+  `, vault, lock, control);
+  await until(() => existsSync(join(control, 'paused')));
+  return {
+    ...child,
+    claimed: () => existsSync(join(control, 'claimed')),
+    renamed: () => existsSync(join(control, 'renamed')),
+    release: () => writeFileSync(join(control, 'release'), ''),
+  };
+}
+
+async function waitInChild(t, vault, lock, { otherDevice = false } = {}) {
+  const control = fixture(t);
+  const { done } = launch(t, barrierSetup + `
+    const { lstatSync, renameSync } = fs;
+    fs.lstatSync = (path, ...args) => {
+      const stat = lstatSync(path, ...args);
+      if (stat && path === lock && ${otherDevice}) stat.dev += typeof stat.dev === 'bigint' ? 1n : 1;
+      return stat;
+    };
+    fs.renameSync = (from, to) => {
+      if (from === lock) mark('renamed');
+      return renameSync(from, to);
+    };
+    syncBuiltinESMExports();
+    const { withWriterLock, LOCK_BUSY } = await import(${lockSource});
+    try { await withWriterLock(vault, 'next', { waitMs: 0 }, () => mark('entered')); }
+    catch (error) { if (error !== LOCK_BUSY) throw error; console.log(error.message); }
+  `, vault, lock, control);
+  const before = snapshot(vault);
+  const result = await done;
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(readdirSync(control), []);
+  assert.equal(result.stdout.trim(), 'lock-busy');
+}
+
+async function finishedRemover(remover) {
+  remover.release();
+  const result = await remover.done;
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'true');
+}
+
+test("a remover that claims late leaves the new writer's lock alone", linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const late = await pauseRemover(t, vault, lock, 'before-claim');
+  assert.equal(writerLock.clearEndedHolder({ root: vault, lock }), true);
+  const writer = takeWriterLock(vault, 'live', NOW);
+  t.after(writer.release);
+  const inode = lstatSync(lock).ino;
+  const before = snapshot(vault);
+  late.release();
+  const result = await late.done;
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(late.claimed(), true);
+  assert.equal(late.renamed(), false);
+  assert.equal(result.stdout.trim(), 'false');
+  assert.equal(lstatSync(lock).ino, inode);
+  assert.deepEqual(snapshot(vault), before);
+});
+
+test('a remover whose claim stands keeps a waiting writer from removing the lock', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const first = await pauseRemover(t, vault, lock, 'after-claim');
+  await waitInChild(t, vault, lock);
+  await finishedRemover(first);
+});
+
+test('an acknowledged removal does not overtake a paused remover', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const first = await pauseRemover(t, vault, lock, 'after-claim');
+  manualRefusal(vault, true, /A removal of it was started and not finished/);
+  await finishedRemover(first);
+});
+
+test('the claim of a killed remover is passed over by the next writer', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const first = await pauseRemover(t, vault, lock, 'after-claim');
+  assert.equal(first.subprocess.kill('SIGKILL'), true);
+  assert.equal((await first.done).signal, 'SIGKILL');
+  assert.equal(await enter(vault), 'next');
+  assert.deepEqual(readdirSync(join(vault, '.capture-operations')), []);
+});
+
+function unprovedClaim(lock) {
+  const key = createHash('sha256').update(readFileSync(join(lock, 'owner.json'))).digest('hex').slice(0, 32);
+  const claim = `${lock}-claim-${key}-0`;
+  mkdirSync(claim);
+  return claim;
+}
+
+test('a claim without a record asks for an acknowledged removal', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const claim = unprovedClaim(lock);
+  assert.match(await blocked(vault), /A removal of it was started and not finished.*--ack-no-writers/);
+  manualRefusal(vault, false, /--ack-no-writers/);
+  assert.equal(removeWriterLock(vault, true), undefined);
+  assert.equal(existsSync(lock), false);
+  assert.equal(existsSync(claim), false);
+});
+
+test('two removers that see other device numbers make one claim', linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const first = await pauseRemover(t, vault, lock, 'after-claim');
+  await waitInChild(t, vault, lock, { otherDevice: true });
+  await finishedRemover(first);
+});
+
+test('an acknowledged removal passes over a claim whose maker cannot be judged', linuxIdentity, async t => {
+  const { vault, lock, original } = await deadHolder(t);
+  const claim = unprovedClaim(lock);
+  const { process: identity, ...legacy } = original;
+  writeFileSync(join(claim, 'owner.json'), JSON.stringify(legacy));
+  manualRefusal(vault, false, /--ack-no-writers/);
+  assert.equal(removeWriterLock(vault, true), undefined);
+  assert.equal(existsSync(lock), false);
+  assert.equal(existsSync(claim), false);
+});
+
+test('a removal by hand refuses a running holder whose recorded host name is another', linuxIdentity, t => {
+  const vault = fixture(t);
+  const { lock, release } = takeWriterLock(vault, 'first', NOW);
+  t.after(release);
+  writeRecord(lock, { host: hostname() + '.other', process: localIdentity() });
+  manualRefusal(vault, true, /PID \d+ runs on this machine/);
+});
+
+test("clearEndedHolder clears a lock at another place and leaves the vault's lock alone", linuxIdentity, async t => {
+  const { vault, lock } = await deadHolder(t);
+  const other = { root: vault, lock: join(vault, '.ledger.lock') };
+  await deadHolder(t, vault, other);
+  const original = snapshot(lock);
+  const inode = lstatSync(lock).ino;
+  const next = writerLock.tryLock(other, 'next', NOW);
+  assert.equal(next.stage, undefined, next.error?.message);
+  next.release();
+  assert.equal(existsSync(other.lock), false);
+  assert.equal(lstatSync(lock).ino, inode);
+  assert.deepEqual(snapshot(lock), original);
+});
+
+test('the start ticks are read past a command name with spaces and parentheses', linuxIdentity, async t => {
+  const { done } = launch(t, `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    const { processIdentity } = await import(${identitySource});
+    writeFileSync('/proc/self/comm', 'a ) b (c');
+    const stat = readFileSync('/proc/self/stat', 'utf8');
+    const expected = /^\\d+ \\(a \\) b \\(c\\) (?:\\S+ ){19}(\\d+) /.exec(stat)?.[1];
+    if (!expected) throw new Error('unexpected /proc/self/stat: ' + stat);
+    console.log(JSON.stringify({ expected, actual: processIdentity()?.startTicks }));
+  `);
+  const result = await done;
+  assert.equal(result.status, 0, result.stderr);
+  const { expected, actual } = JSON.parse(result.stdout);
+  assert.equal(actual, expected);
+});
+
+test('RESEARCH_VAULT_LOCK_WAIT_MS outside its range is ignored', t => {
+  const key = 'RESEARCH_VAULT_LOCK_WAIT_MS';
+  const previous = process.env[key];
+  t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  for (const [value, expected] of [['', 30_000], ['-1', 30_000], ['1e3', 30_000], ['600001', 30_000], ['0', 0], ['600000', 600_000]]) {
+    process.env[key] = value;
+    assert.equal(writerLock.commandLockWait(), expected, JSON.stringify(value));
+  }
+});
+
+test('a lock folder that cannot be written is named as a matter of permission', async t => {
+  const vault = fixture(t);
+  const folder = join(vault, '.capture-operations');
+  const before = snapshot(vault);
+  const original = fs.mkdirSync;
+  const mkdir = t.mock.method(fs, 'mkdirSync', (path, options) => {
+    if (path === folder) throw Object.assign(new Error('injected denial'), { code: 'EACCES' });
+    return original(path, options);
+  });
+  syncBuiltinESMExports();
+  let called = false;
+  let answer;
+  try { answer = await writerLock.writeToVault(vault, 'test', () => { called = true; }); }
+  finally { mkdir.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(called, false);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(answer, { refused: { kind: 'permission',
+    line: `writer lock ${join(folder, 'writer.lock')}: cannot be made (EACCES). Every user who writes to this vault needs write access to ${folder}` } });
 });

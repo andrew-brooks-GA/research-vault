@@ -616,7 +616,7 @@ function withoutSlotLinks(slot, code = '') {
     ${code}`);
 }
 
-test('exclusive-open fallback publishes a slot file and refuses a different result without rewriting it', t => {
+test('exclusive-copy fallback publishes a slot file and refuses a different result without rewriting it', t => {
   const fx = fixture(t);
   const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
@@ -643,20 +643,13 @@ test('a failed fallback slot file write leaves the partial file and later calls 
   const path = recordPath(fx.vault, runKey);
   const slot = slotPath(path);
   const before = recordSnapshot(path);
-  const nodeArgs = withoutSlotLinks(slot, `const open = fs.openSync;
-    const write = fs.writeFileSync;
-    let slotFd;
-    fs.openSync = (path, ...args) => {
-      const fd = open(path, ...args);
-      if (path === slot && args[0] === 'wx') slotFd = fd;
-      return fd;
-    };
-    fs.writeFileSync = (fd, ...args) => {
-      if (fd === slotFd) {
-        write(fd, '{');
+  const nodeArgs = withoutSlotLinks(slot, `const copy = fs.copyFileSync;
+    fs.copyFileSync = (source, destination, ...args) => {
+      if (destination === slot) {
+        fs.writeFileSync(destination, '{', { flag: 'wx' });
         throw Object.assign(new Error('test slot file write failed'), { code: 'EIO' });
       }
-      return write(fd, ...args);
+      return copy(source, destination, ...args);
     };`);
   const handIn = value => jsonLine(request('tools/call', { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor(value) } }));
   const expected = { status: 0, stdout: jsonLine(internalError(1)), stderr: '' };
@@ -671,18 +664,18 @@ test('a failed fallback slot file write leaves the partial file and later calls 
   assert.deepEqual(listing(dirname(path)), ['run.json', 'slot-1.json']);
 });
 
-test('losing the fallback open with no readable slot file returns the fixed internal error', t => {
+test('losing the fallback copy with no readable slot file returns the fixed internal error', t => {
   const fx = fixture(t);
   const { runKey, tickets } = createRun(fx.vault, choices);
   const path = recordPath(fx.vault, runKey);
   const slot = slotPath(path);
   const before = runSnapshot(path);
-  const nodeArgs = withoutSlotLinks(slot, `const open = fs.openSync;
-    fs.openSync = (path, ...args) => {
-      if (path === slot && args[0] === 'wx') {
+  const nodeArgs = withoutSlotLinks(slot, `const copy = fs.copyFileSync;
+    fs.copyFileSync = (source, destination, ...args) => {
+      if (destination === slot) {
         throw Object.assign(new Error('test publication race left no slot file'), { code: 'EEXIST' });
       }
-      return open(path, ...args);
+      return copy(source, destination, ...args);
     };`);
   const params = { name: 'hand_in', arguments: { ticket: tickets.readers[0], result: resultFor() } };
   assert.deepEqual(child(fx, SERVER, { input: jsonLine(request('tools/call', params)), nodeArgs }), {

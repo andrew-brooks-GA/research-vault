@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from 'node:timers';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1353,4 +1355,24 @@ test('a title cleaned at its length limit round-trips through capture', async t 
   const file = join(fx.vault, 'notes', '2026-01-02-' + title + '.md');
   assert.equal(readEntry(file).data.title, title);
   assert.ok(readFileSync(file, 'utf8').split('\n').includes('title: ' + title));
+});
+
+test('a plan whose claim ran out while it waited writes no entry', { timeout: 5000 }, async t => {
+  const fx = await fixture(t);
+  await handIn(fx);
+  const before = entries(fx);
+  const now = new Date(NOW);
+  const answer = await ask(fx, { now, lockWaitMs: 2000, lockPollMs: 1, captureEvent(point) {
+    if (point !== 'before-lock') return;
+    const lock = takeWriterLock(fx.vault, 'other-writer', now);
+    assert.equal(lock.stage, undefined);
+    nextTurn(() => {
+      now.setTime(NOW.getTime() + CLAIM_MS + 1);
+      lock.release();
+    });
+  } });
+  assert.deepEqual(entries(fx), before);
+  assert.equal(existsSync(receipt(fx)), false);
+  assert.equal(existsSync(join(fx.folder, RESULT)), false);
+  assert.equal(answer.status, 'more');
 });

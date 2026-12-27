@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, existsSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, openSync, writeFileSync, mkdirSync, existsSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { symlinkSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { readUsage } from '../bin/lib/usagelog.ts';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv, testHome, noNetworkArgs } from './helpers.mjs';
 import { citationWarnings } from '../hooks/post-tool-use.ts';
@@ -421,6 +423,7 @@ test('PostToolUse on a vault edit writes only the fixed entry and the manifest, 
   const tmp = join(scratch, 'tmp');
   mkdirSync(tmp);
   const netLog = join(scratch, 'net.log');
+  mkdirSync(join(vault, '.capture-operations'));
   const roots = [root, testHome, tmp];
   const before = roots.map(inventory);
   const r = spawnSync(process.execPath, [...noNetworkArgs, HOOK], {
@@ -573,7 +576,10 @@ test('PostToolUse reports a finding for an entry edited through a link to the va
   writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mistyped'));
   const before = inventory(root);
   const context = editedContext(root, vault, join(link, 'sources', '2026-07-10-fresh.md'));
-  assert.deepEqual(changed(before, inventory(root)), [join('research', '.vault-manifest.json')]);
+  assert.deepEqual(changed(before, inventory(root)), [
+    join('research', '.capture-operations'),
+    join('research', '.vault-manifest.json'),
+  ]);
   assert.equal(context, `research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`);
 });
 
@@ -666,4 +672,70 @@ test('PostToolUse still gives citation advice for a file that gates.exclude take
   const r = spawnSync(process.execPath, [HOOK], { env: testEnv(), cwd: root, input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: join(root, 'other/b.md') }, cwd: root }), encoding: 'utf8', timeout: 20_000 });
   assert.equal(r.status, 0, r.stderr);
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /^research-vault: UNCOVERED https:\/\/e\.com\/missing in other\/b\.md$/m);
+});
+
+function unboundEditedVault(t) {
+  const root = realpathSync(tmpVault('rv-post-edit-lock-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'vault');
+  const id = put(vault, 'source', '2026-07-10-fresh', { source_type: 'article', source_url: 'https://example.org/fresh' });
+  return { root, vault, entry: join(vault, 'sources', id + '.md') };
+}
+
+async function editWithNoWait(t, root, vault, entry) {
+  const input = join(root, 'edit.json');
+  writeFileSync(input, editEvent(root, entry));
+  const output = join(root, 'hook-output.json');
+  const inputDescriptor = openSync(input, 'r');
+  const outputDescriptor = openSync(output, 'wx');
+  let child;
+  try {
+    child = spawn(process.execPath, [HOOK], {
+      cwd: root, env: testEnv({ RESEARCH_VAULT_PATH: vault, RESEARCH_VAULT_LOCK_WAIT_MS: '0' }),
+      stdio: [inputDescriptor, outputDescriptor, 'inherit'], timeout: 20000, killSignal: 'SIGKILL',
+    });
+  } finally {
+    closeSync(inputDescriptor);
+    closeSync(outputDescriptor);
+  }
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  const [status] = await once(child, 'close');
+  assert.equal(status, 0);
+  const stdout = readFileSync(output, 'utf8');
+  return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
+}
+
+test("the post-edit hook says that it skipped its fix, and still names the edited entry's findings", async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+  const lock = takeWriterLock(vault, 'test-writer', new Date());
+  assert.equal(lock.stage, undefined);
+  try {
+    const before = inventory(vault);
+    const context = await editWithNoWait(t, root, vault, entry);
+    assert.deepEqual(inventory(vault), before);
+    assert.match(context, /^research-vault: lint --fix and the manifest were skipped after this edit: writer lock /m);
+    assert.match(context, /^research-vault: ENCODING_CRLF .*2026-07-10-fresh\.md:/m);
+  } finally { lock.release(); }
+});
+
+test('the post-edit hook does not blame another writer for a folder it cannot write', async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  const operations = join(vault, '.capture-operations');
+  mkdirSync(operations);
+  chmodSync(operations, 0o500);
+  try {
+    try {
+      accessSync(operations, constants.W_OK);
+      t.skip('directory write modes do not bind this user');
+      return;
+    } catch (error) {
+      assert.equal(error.code, 'EACCES');
+    }
+    const before = inventory(vault);
+    const context = await editWithNoWait(t, root, vault, entry);
+    assert.deepEqual(inventory(vault), before);
+    assert.match(context, /were skipped after this edit: writer lock .*cannot be made \(EACCES\)/);
+    assert.ok(context.includes('needs write access to ' + operations));
+  } finally { chmodSync(operations, 0o700); }
 });

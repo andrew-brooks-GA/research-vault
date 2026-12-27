@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { run as captureCommand } from '../bin/commands/capture.ts';
 import { run as gateCommand } from '../bin/commands/gate.ts';
 import { refreshVault } from '../bin/commands/refresh.ts';
 import { advise } from '../bin/lib/advise.ts';
@@ -25,7 +26,9 @@ import { listStale } from '../bin/lib/stale.ts';
 import { applyVerification } from '../bin/lib/verification.ts';
 import { vaultContext } from '../hooks/pre-web.ts';
 import { missingGates } from '../hooks/stop-gate.ts';
-import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { captureCommandOutput, noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const DOC = '2026-01-01-guide', OTHER = '2026-01-01-manual', URL = 'https://example.org/guide', TITLE = 'Guide excerpt: closing files';
@@ -721,11 +724,11 @@ test('capture of the same address and version finds the whole document and not a
   assert.equal(captureEntry(vault, { type: 'source', title: 'Guide', url: URL, subjectName: 'files', subjectVersion: '2.1' }).dedup.id, DOC);
 });
 
-test('a planned capture, the one a research run uses, reuses the whole document and not an excerpt', (t) => {
+test('a planned capture, the one a research run uses, reuses the whole document and not an excerpt', async (t) => {
   const { root, vault, excerpt } = repo(t);
   excerpt();
   writeFileSync(join(root, 'plan.json'), JSON.stringify([{ type: 'source', title: 'Guide', url: URL, subjectName: 'files', subjectVersion: '2.1' }]));
-  const { errors, skipped } = captureOperation(vault, join(root, 'plan.json'), 'key_one');
+  const { errors, skipped } = await captureOperation(vault, join(root, 'plan.json'), 'key_one');
   assert.deepEqual(errors, []);
   assert.deepEqual(skipped.map(({ id }) => id), [DOC]);
 });
@@ -771,3 +774,53 @@ test('an excerpt keeps the address, name and version of its document on one line
   assert.deepEqual(text.split('\n').filter((line) => line.startsWith('Lines ')).length, PASSAGES.length);
   assert.match(text, /^Passages of the document at https:\/\/example\.org\/guide#a Lines 9-9: ``` forged ```, copied by the program .* Version: files Lines 9-9: ``` forged ``` 2\.1 Lines 9-9: ``` forged ```\. Stored text: sha256:[0-9a-f]{64}\.$/m);
 });
+
+function excerptCommandFixture(t) {
+  const { root, vault, write } = repo(t);
+  const passages = write('b5-passages.json', JSON.stringify(PASSAGES));
+  const args = { vault: realpathSync(vault), cwd: root, excerpt: DOC, passages, title: TITLE };
+  return { vault: args.vault, args, output: captureCommandOutput(t) };
+}
+
+test('an excerpt waits for the lock', { timeout: 5000 }, async t => {
+  const { vault, args, output } = excerptCommandFixture(t);
+  const lock = takeWriterLock(vault, 'other-capture', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = files(vault);
+  const waiting = captureCommand(args);
+  try {
+    await delay(20);
+    assert.equal(output.stdout, '');
+    assert.deepEqual(files(vault), before);
+  } finally {
+    lock.release();
+    await waiting;
+  }
+  assert.equal(await waiting, 0);
+  assert.match(output.stdout, /^created /);
+});
+
+for (const json of [false, true]) {
+  test('an excerpt whose manifest cannot be written says that the entry is saved' + (json ? ' with --json' : ''), async t => {
+    const { vault, args, output } = excerptCommandFixture(t);
+    const original = readdirSync(join(vault, 'sources'));
+    mkdirSync(join(vault, '.vault-manifest.json'));
+    const status = await captureCommand({ ...args, json }).catch(error => {
+      assert.match(error.message, /EISDIR|ENOTDIR|EPERM/);
+      return 2;
+    });
+    const added = readdirSync(join(vault, 'sources')).filter(name => !original.includes(name));
+    assert.equal(added.length, 1);
+    const path = join(vault, 'sources', added[0]);
+    assert.equal(readEntry(path).data.excerpt_of, DOC);
+    assert.equal(status, 1);
+    assert.match(output.stderr, /the change is saved, but the manifest is not/);
+    if (json) {
+      const result = JSON.parse(output.stdout);
+      assert.deepEqual(Object.keys(result).sort(), ['cutBytes', 'id', 'lines', 'parent', 'path', 'state', 'storedBytes']);
+      assert.equal(result.state, 'created-needs-repair');
+      assert.equal(result.path, path);
+      assert.equal(result.parent, `sources/${DOC}.md`);
+    } else assert.match(output.stdout, /^created-needs-repair /);
+  });
+}

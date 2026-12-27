@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import fs, { cpSync, mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
-import { runInit, refreshDocs, profileHint } from '../bin/commands/init.ts';
+import { run as initRun, runInit, refreshDocs, profileHint } from '../bin/commands/init.ts';
+import { run as captureRun } from '../bin/commands/capture.ts';
+import { takeWriterLock, writerLockPlace } from '../bin/lib/writer-lock.ts';
 import { configPath } from '../bin/lib/resolve.ts';
 
 const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
@@ -337,8 +341,7 @@ test('refreshDocs refuses a non-vault target', () => {
 // not know survives refreshDocs and lint --check byte for byte, and lint stays clean.
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { REPO_ROOT, put, testEnv } from './helpers.mjs';
-import { lintAndReport } from '../bin/commands/lint.ts';
+import { REPO_ROOT, put, testEnv, parseArgs, captureCommandOutput, lintAndReport } from './helpers.mjs';
 import { ENTRY_FOLDERS } from '../bin/lib/fsutil.ts';
 
 test('refreshDocs and lint --check leave every entry of an existing vault unchanged, unknown field included', () => {
@@ -429,4 +432,79 @@ test('runInit rethrows the index containment error and leaves the link target un
   assert.ok(lstatSync(index).isSymbolicLink());
   assert.deepEqual(readdirSync(outside), names);
   assert.equal(readFileSync(sentinel, 'utf8'), 'keep');
+});
+
+function snapshotVault(vault) {
+  return readdirSync(vault, { recursive: true }).sort().map(name => {
+    const path = join(vault, name);
+    return [name, lstatSync(path).isDirectory() ? null : readFileSync(path)];
+  });
+}
+
+test('init --force writes nothing while another writer holds the lock', { timeout: 15000 }, async t => {
+  const vault = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-busy-')));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  assert.equal(runInit({ vaultPath: vault }).created, true);
+  writeFileSync(join(vault, 'README.md'), 'keep this README');
+  const lock = takeWriterLock(vault, 'other', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = snapshotVault(vault);
+  try {
+    const isolated = testEnv();
+    for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'XDG_CONFIG_HOME']) {
+      const saved = process.env[key];
+      t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
+      process.env[key] = isolated[key];
+    }
+    const output = captureCommandOutput(t);
+    assert.equal(await initRun(parseArgs(['init', '--force', '--vault', vault])), 2, output.stderr);
+    assert.match(output.stderr, /^writer lock /);
+    assert.deepEqual(snapshotVault(vault), before);
+  } finally {
+    lock.release();
+  }
+});
+
+test('an init that finds the vault made by another init leaves it alone', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-race-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const existing = join(root, 'existing');
+  const vault = join(root, 'vault');
+  assert.equal(runInit({ vaultPath: existing }).created, true);
+  mkdirSync(join(existing, '.capture-operations'), { recursive: true });
+  writeFileSync(join(existing, 'README.md'), 'another initializer made this README');
+  const before = snapshotVault(existing);
+  const originalMkdir = fs.mkdirSync;
+  const replacement = t.mock.method(fs, 'mkdirSync', (path, options) => {
+    const result = originalMkdir(path, options);
+    if (path === vault) cpSync(existing, vault, { recursive: true });
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = runInit({ vaultPath: vault });
+    assert.equal(result.created, false);
+    assert.match(result.reason, /target vault is non-empty/);
+    assert.deepEqual(snapshotVault(vault), before);
+  } finally {
+    replacement.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('the recovery command accepts the folder of an init that was killed', { timeout: 15000 }, async t => {
+  const vault = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-recovery-')));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const ended = spawn(process.execPath, ['-e', ''], { env: testEnv(), stdio: 'ignore', timeout: 10000 });
+  t.after(() => { if (ended.exitCode === null && ended.signalCode === null) ended.kill(); });
+  assert.equal((await once(ended, 'exit'))[0], 0);
+  const { lock } = writerLockPlace(vault);
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({
+    operationId: 'init', pid: ended.pid, host: hostname(), vault, started: '2026-12-27T00:00:00.000Z',
+  }));
+  const output = captureCommandOutput(t);
+  assert.equal(await captureRun(parseArgs(['capture', '--remove-writer-lock', '--vault', vault])), 0, output.stderr);
+  assert.deepEqual(snapshotVault(vault), [['.capture-operations', null]]);
+  assert.equal(runInit({ vaultPath: vault }).created, true);
 });

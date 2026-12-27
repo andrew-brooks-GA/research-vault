@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { createFile, replaceFile } from './atomic-file.ts';
 import { assertInsideWorkspaceFolder, isInside } from './containment.ts';
 import { sha256Hex } from './hash.ts';
 import { isLessonWorkspace } from './lesson-format.ts';
@@ -67,14 +68,14 @@ function limited(text: string) {
   return { text: cut ? new TextDecoder().decode(bytes.subarray(0, FIT_TEXT_BYTES), { stream: true }) : text, cut };
 }
 
-// Publish a complete record in one filesystem operation so the CLI never sees a partial write.
-function completeFile(dir: string, body: string, publish: (temp: string) => void): void {
+function fitFileOptions(dir: string) {
+  return { mode: PRIVATE_FILE, temporary: join(dir, `.${randomUUID()}.tmp`) };
+}
+
+function completeFile(path: string, body: string): void {
+  const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR });
-  const temp = join(dir, `.${randomUUID()}.tmp`);
-  writeFileSync(temp, body, { flag: 'wx', mode: PRIVATE_FILE });
-  try { publish(temp); } finally {
-    try { unlinkSync(temp); } catch (err) { if (errorCode(err) !== 'ENOENT') throw err; }
-  }
+  replaceFile(path, body, fitFileOptions(dir));
 }
 
 function checkedRubricFolder(workspace: string, path: string, { checkFile = false } = {}) {
@@ -118,8 +119,8 @@ export function rubricMatches(workspace: string, path: string, expected: Buffer)
 }
 
 export function storeRubric(workspace: string, path: string, text: string): void {
-  const { folder } = checkedRubricFolder(workspace, path, { checkFile: true });
-  completeFile(folder, text, (temp) => renameSync(temp, path));
+  checkedRubricFolder(workspace, path, { checkFile: true });
+  completeFile(path, text);
 }
 
 export function removeRubric(workspace: string, path: string): void {
@@ -136,7 +137,7 @@ export function storeFitPrompt(agent: unknown, prompt: unknown): void {
   const { text, cut } = limited(prompt);
   const parsed = cut ? null : parsePrompt(text);
   const record = { prompt: text, exact: parsed !== null, cut, recordedAt: Date.now(), rubricSha256: parsed ? rubricDigest(parsed.rubric) : undefined };
-  completeFile(dir, JSON.stringify(record), (temp) => renameSync(temp, join(dir, agent + PROMPT_SUFFIX)));
+  completeFile(join(dir, agent + PROMPT_SUFFIX), JSON.stringify(record));
 }
 
 function readFitRecord(dir: string, name: string) {
@@ -155,12 +156,12 @@ export function storeFitReply(agent: unknown, reply: unknown, route: Route): voi
   if (typeof agent !== 'string' || !AGENT_ID.test(agent) || typeof reply !== 'string' || !reply) return;
   const dir = join(fitStore(), 'agents');
   const record = { ...limited(reply), route, rubricSha256: replyRubricDigest(dir, agent) };
-  completeFile(dir, JSON.stringify(record), (temp) => {
-    for (let index = 1; ; index++) {
-      try { linkSync(temp, join(dir, `${agent}.reply-${index}.json`)); return; }
-      catch (err) { if (errorCode(err) !== 'EEXIST') throw err; }
-    }
-  });
+  const body = JSON.stringify(record);
+  mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR });
+  for (let index = 1; ; index++) {
+    try { createFile(join(dir, `${agent}.reply-${index}.json`), body, fitFileOptions(dir)); return; }
+    catch (err) { if (errorCode(err) !== 'EEXIST') throw err; }
+  }
 }
 
 export type FitReply = { agent: string; text: string; cut: boolean };
@@ -224,7 +225,7 @@ export function restartFitReaders(hash: string, workspace: string, page: string,
   const records = fitReaderRecords(hash, workspace, page, expectedDigest);
   if (!records?.mismatched.size) return;
   const { mismatched, superseded } = records;
-  completeFile(superseded, [...mismatched].join('\n'), (temp) => renameSync(temp, join(superseded, `${randomUUID()}.txt`)));
+  completeFile(join(superseded, `${randomUUID()}.txt`), [...mismatched].join('\n'));
 }
 
 export function runFitHook(handle: (event: unknown) => void): void {

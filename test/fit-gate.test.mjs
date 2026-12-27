@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -55,6 +56,37 @@ function send(ctx, agent, reply = GOOD, alterPrompt = (prompt) => prompt) {
   dispatch(ctx, agent, alterPrompt);
   storeFitReply(agent, reply, 'SubagentStop');
 }
+
+function failFitFileCall(t, method, faultPath, code) {
+  const original = fs[method];
+  const mock = t.mock.method(fs, method, (...args) => {
+    if (faultPath(...args)) throw Object.assign(new Error(`injected ${method} failure`), { code });
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test('a fit reply that cannot be linked leaves no file for the reader', t => {
+  workspace(t);
+  const dir = join(process.env.XDG_STATE_HOME, 'research-vault', 'fit', 'agents');
+  storeFitPrompt('reader', 'keep this prompt');
+  const prompt = readFileSync(join(dir, 'reader.prompt.json'));
+  const destination = join(dir, 'reader.reply-1.json');
+  failFitFileCall(t, 'linkSync', (_source, target) => target === destination, 'ENOTSUP');
+  assert.throws(() => storeFitReply('reader', GOOD, 'SubagentStop'), { code: 'ENOTSUP' });
+  assert.deepEqual(readdirSync(dir), ['reader.prompt.json']);
+  assert.deepEqual(readFileSync(join(dir, 'reader.prompt.json')), prompt);
+});
+
+test('a fit reply whose clean-up fails is still stored', t => {
+  workspace(t);
+  const dir = join(process.env.XDG_STATE_HOME, 'research-vault', 'fit', 'agents');
+  const destination = join(dir, 'reader.reply-1.json');
+  failFitFileCall(t, 'unlinkSync', path => dirname(path) === dir && path.endsWith('.tmp') && existsSync(destination), 'EACCES');
+  storeFitReply('reader', GOOD, 'SubagentStop');
+  assert.deepEqual(JSON.parse(readFileSync(destination, 'utf8')), { text: GOOD, cut: false, route: 'SubagentStop' });
+});
 
 function dispatch(ctx, agent, alterPrompt = (prompt) => prompt) {
   const [rubric, hash] = rubricLines(ctx);

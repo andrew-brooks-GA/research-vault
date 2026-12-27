@@ -7,13 +7,13 @@ import { buildResearchPlan, citationSetsMatch, fencedBlock, literalMarkdown, pla
 import { tmpVault } from './helpers.mjs';
 
 for (const [name, body] of [['with a body', '  An example.\nMore detail.\n  '], ['without a body', '']]) {
-  test(`the planned body matches the bytes capture stores ${name}`, t => {
+  test(`the planned body matches the bytes capture stores ${name}`, async t => {
     const vault = tmpVault('rv-plan-body-');
     t.after(() => rmSync(vault, { recursive: true, force: true }));
     const path = join(vault, 'plan.json');
     const title = 'Open issue';
     writeFileSync(path, JSON.stringify([{ type: 'question', title, question: 'What is open?', ...(body && { body }) }]));
-    const operation = captureOperation(vault, path, 'body-test', { now: '2026-01-02' });
+    const operation = await captureOperation(vault, path, 'body-test', { now: '2026-01-02' });
     assert.deepEqual(operation.errors, []);
     const bytes = readFileSync(join(vault, 'questions', '2026-01-02-open-issue.md'));
     const boundary = Buffer.from('\n---\n');

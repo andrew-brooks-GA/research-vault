@@ -6,9 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildManifest, lastVerified, writeManifest, writeFolderManifest, danglingEdges, matchRows } from '../bin/lib/manifest.ts';
+import { run as manifestRun } from '../bin/commands/manifest.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { traverse } from '../bin/lib/graph.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
-import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, captureCommandOutput } from './helpers.mjs';
 
 const VAULT = fileURLToPath(new URL('./fixtures/vault', import.meta.url));
 
@@ -583,4 +585,26 @@ test('S-13: the shrink guard takes a listed row whose type names an Object.proto
     writeManifest(dir);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8')).entries.map(e => e.id), ['2026-01-01-s'], type);
   }
+});
+
+test('manifest --rebuild lists an entry written while it waited', { timeout: 5000 }, async t => {
+  const vault = realpathSync(tmpVault('rv-manifest-wait-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  captureCommandOutput(t);
+  const lock = takeWriterLock(vault, 'other', new Date());
+  assert.equal(lock.stage, undefined);
+  let pending;
+  let manifestWhileHeld;
+  try {
+    pending = manifestRun({ vault, rebuild: true });
+    await new Promise(resolve => setImmediate(resolve));
+    manifestWhileHeld = readdirSync(vault).includes('.vault-manifest.json');
+    put(vault, 'source', '2026-01-01-written-while-waiting');
+  } finally {
+    lock.release();
+  }
+  assert.equal(await pending, 0);
+  const manifest = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.entries.map(entry => entry.id), ['2026-01-01-written-while-waiting']);
+  assert.equal(manifestWhileHeld, false);
 });
