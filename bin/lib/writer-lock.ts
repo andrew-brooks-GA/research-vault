@@ -82,11 +82,14 @@ function localProcess(pid: number) {
   }
 }
 
-function inspectLock(vault: string, lock: string) {
+function inspectLock(vault: string, lock: string, allowMissing = false) {
   const owner = join(lock, 'owner.json');
   const dir = captureOperationsFolder(vault);
-  if (!lstatSync(dir).isDirectory()) return { problem: 'expected a real operations directory, no links' };
-  const folder = lstatSync(lock, { bigint: true });
+  const parent = lstatSync(dir, { throwIfNoEntry: !allowMissing });
+  if (!parent) return { absent: true };
+  if (!parent.isDirectory()) return { problem: 'expected a real operations directory, no links' };
+  const folder = lstatSync(lock, { bigint: true, throwIfNoEntry: !allowMissing });
+  if (!folder) return { absent: true };
   if (!folder.isDirectory()) return { problem: 'expected real directories, no links' };
   assertInsideVault(vault, dir);
   assertInsideVault(vault, lock);
@@ -150,14 +153,14 @@ function judgeOwner(bytes: Buffer | undefined) {
   const runs = localProcess(pid);
   const state = runs === undefined ? 'cannot be checked' : runs ? 'runs' : 'does not run';
   const detail = secretSafe(`operation ${screenText(operationId)}, started ${screenText(started)}, ${where}. PID ${pid} ${state} on this machine`);
-  if (!check && runs !== false) return { problem: `${detail}. Wait and retry.` };
+  if (!check && runs !== false) return { problem: `${detail}. Wait and retry.`, running: runs === true };
   return { detail, check };
 }
 
 type Inspection = ReturnType<typeof inspectLock>;
 
 function unchanged(first: Inspection, next: Inspection) {
-  return !next.problem && first.identity === next.identity
+  return !next.absent && !next.problem && first.identity === next.identity
     && (first.bytes ? next.bytes && first.bytes.equals(next.bytes) : !next.bytes);
 }
 
@@ -198,39 +201,48 @@ function removeChecked(vault: string, lock: string, prefix: string, first: Inspe
 }
 
 // Both a blocked writer and explicit removal judge the same snapshot. Only removal mutates it.
-function checkLock(path: string, remove: boolean, acknowledged: boolean): string | undefined {
+type PresentLock = { state: 'running' | 'left'; line: string };
+
+function checkLock(path: string, remove: boolean, acknowledged: boolean, allowMissing = false): PresentLock | undefined {
   const vault = resolve(path);
   const lock = join(captureOperationsFolder(vault), 'writer.lock');
   const prefix = `writer lock ${secretSafe(screenText(lock, WORKSPACE_TEXT_MAX))}`;
+  const left = (line: string): PresentLock => ({ state: 'left', line });
   try {
-    const first = inspectLock(vault, lock);
-    if (first.problem) return `${prefix}: ${first.problem}`;
+    const first = inspectLock(vault, lock, allowMissing);
+    if (first.absent) return undefined;
+    if (first.problem) return left(`${prefix}: ${first.problem}`);
     const decision = judgeOwner(first.bytes);
-    if (decision.problem) return `${prefix}: ${decision.problem}`;
+    if (decision.problem) return { state: decision.running ? 'running' : 'left', line: `${prefix}: ${decision.problem}` };
     if (!remove || (decision.check && !acknowledged)) {
       const advice = decision.check
         ? 'Check every machine with vault access for writers. Only then run'
         : 'To remove the lock run';
       const command = `research-vault capture --remove-writer-lock --vault ${shellQuote(vault)}${decision.check ? ' --ack-no-writers' : ''}`;
       const line = `${prefix}: ${decision.detail}. Stop all writers and other removals. ${advice} ${command}`;
-      if (secretSafe(screenText(line, WORKSPACE_TEXT_MAX)) !== line) return `${prefix}: ${decision.detail}. Cannot safely print the command.`;
-      return line;
+      if (secretSafe(screenText(line, WORKSPACE_TEXT_MAX)) !== line) return left(`${prefix}: ${decision.detail}. Cannot safely print the command.`);
+      return left(line);
     }
-    return removeChecked(vault, lock, prefix, first);
+    const line = removeChecked(vault, lock, prefix, first);
+    return line === undefined ? undefined : left(line);
   } catch (error) {
-    return `${prefix}: cannot ${remove ? 'remove' : 'inspect'} lock (${errorCode(error) ?? 'I/O error'})`;
+    return left(`${prefix}: cannot ${remove ? 'remove' : 'inspect'} lock (${errorCode(error) ?? 'I/O error'})`);
   }
 }
 
 export function writerLockRefusal(vault: string, failure: LockFailure): string {
   if (failure.stage === 'mkdir' && errorCode(failure.error) === 'EEXIST') {
-    return checkLock(vault, false, false) ?? 'writer lock unavailable';
+    return checkLock(vault, false, false)?.line ?? 'writer lock unavailable';
   }
   return `writer lock ${screenText(failure.lock, Infinity)}: failed at ${failure.stage} (${errorCode(failure.error) ?? 'I/O error'})`;
 }
 
 export function removeWriterLock(vault: string, acknowledged: boolean) {
-  return checkLock(vault, true, acknowledged);
+  return checkLock(vault, true, acknowledged)?.line;
+}
+
+export function writerLockState(vault: string): { state: 'free' } | PresentLock {
+  return checkLock(vault, false, false, true) ?? { state: 'free' };
 }
 
 const MS_PER_SECOND = 1000;

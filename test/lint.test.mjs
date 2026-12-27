@@ -328,6 +328,20 @@ test('lint emits ENCODING_BOM and ENCODING_CRLF directly (not just via the fix p
   assert.ok(codes.includes('ENCODING_CRLF'), 'expected ENCODING_CRLF: ' + codes.join(','));
 });
 
+test('lint --check reports a missing manifest as stale', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  rmSync(join(dir, '.vault-manifest.json'), { force: true });
+  assert.ok(lintAndReport(dir, { check: true }).violations.some(v => v.code === 'MANIFEST_STALE'));
+});
+
+test('lint --check reports a manifest that is not JSON as stale', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, '.vault-manifest.json'), 'invalid JSON');
+  assert.ok(lintAndReport(dir, { check: true }).violations.some(v => v.code === 'MANIFEST_STALE'));
+});
+
 test('lint --check flags MANIFEST_STALE when only backlinks go stale (not just entries)', () => {
   const dir = freshVault();
   lintAndReport(dir, { check: false });

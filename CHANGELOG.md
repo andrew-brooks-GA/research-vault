@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **`doctor`, a read-only check (`bin/lib/doctor.ts`):** prints which vault was found and why, the binding and whether it is acknowledged, the state of the writer lock, entries that cannot be parsed, whether the manifest is current, sources captured twice at one address and version, damaged lines of the claims ledger, and temporary files an interrupted write left. The command itself writes nothing; the launcher may fill Node's compile cache, as for every command. It exits 1 when it finds a problem. `--json` prints the same as data.
 - **One malformed entry (`bin/lib/malformed.ts`):** `search`, `related`, the session-start line and the lookup before a web request leave out an entry whose frontmatter cannot be parsed or has a field of the wrong shape, answer from the rest, and name it with the command to run. With an entry whose frontmatter had no closing line, the two commands exited 2 (`search --semantic` exited 1) and the two hooks printed nothing. Commands that write or judge are to stop at such an entry as before.
 
 ## [0.24.2] - 2026-12-26

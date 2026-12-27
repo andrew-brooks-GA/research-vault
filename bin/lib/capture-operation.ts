@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { entryReferences, prepareEntry } from './capture-entry.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
-import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
+import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS, atomicTemporaryKind } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { normalizeUrl, subjectVersionKey, verKey } from './ids.ts';
 import { sha256Hex, sha256Tagged } from './hash.ts';
@@ -378,7 +378,7 @@ function unlinkAbandonedEntryTemps(vault: string): void {
     if (!isInside(vault, folder)) continue;
     let names: string[] = [];
     try { names = fs.readdirSync(folder); } catch {}
-    for (const fileName of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(fileName)) { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
+    for (const fileName of names) if (atomicTemporaryKind(fileName) === 'operation') { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
   }
 }
 

@@ -21,6 +21,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'manifest', load: () => import('./commands/manifest.ts'), options: ['', 'rebuild topics'] },
   { name: 'compile', load: () => import('./commands/compile.ts'), options: ['', 'stdout'] },
   { name: 'advise', load: () => import('./commands/advise.ts'), options: ['', 'json'] },
+  { name: 'doctor', load: () => import('./commands/doctor.ts'), options: ['cwd', 'json'] },
   { name: 'obsidian', load: () => import('./commands/obsidian.ts'), options: ['out', ''] },
   { name: 'refresh', load: () => import('./commands/refresh.ts'), options: ['id', 'dry-run json'] },
   { name: 'export', load: () => import('./commands/export.ts'), options: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'] },

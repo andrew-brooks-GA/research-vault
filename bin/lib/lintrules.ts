@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, lstatSync } from 'node:fs';
+import { readFileSync, lstatSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkEntries, readEntry, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
@@ -7,11 +7,11 @@ import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
 import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { excerptProblem } from './excerpt.ts';
-import { isUnverifiedSource, buildManifest, writeManifest } from './manifest.ts';
+import { isUnverifiedSource, buildManifest, writeManifest, manifestState, MANIFEST_FILENAME } from './manifest.ts';
 import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
 import { textValue, tryTextValue } from './escape.ts';
-import { isRecord, parseJson } from './unknowns.ts';
+import { isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 
@@ -327,17 +327,9 @@ export function lintAndReport(vaultPath: VaultRoot, { check = false, now, schema
   // An incomplete graph must never replace (or be compared with) the stored manifest.
   if (violations.some((violation: Finding) => violation.code === 'PARSE' || violation.code === 'FIELD_SHAPE')) return { violations, warnings };
   if (check) {
-    const norm = (manifest: Readonly<Record<string, unknown>>) => { const { generated, ...rest } = manifest; return JSON.stringify(rest); };
-    const fresh = norm(buildManifest(vaultPath, now));
-    const mfPath = join(vaultPath, '.vault-manifest.json');
-    assertInsideVault(vaultPath, mfPath);
-    let stored;
-    if (existsSync(mfPath)) {
-      const text = readFileSync(mfPath, 'utf8');
-      try { stored = parseJson(text); } catch { /* invalid JSON is stale */ }
+    if (manifestState(vaultPath, now) !== 'current') {
+      violations.push({ file: join(vaultPath, MANIFEST_FILENAME), code: 'MANIFEST_STALE', msg: 'manifest out of date (run lint)' });
     }
-    const cur = isRecord(stored) ? norm(stored) : null;
-    if (cur !== fresh) violations.push({ file: mfPath, code: 'MANIFEST_STALE', msg: 'manifest out of date (run lint)' });
   } else {
     writeManifest(vaultPath, buildManifest(vaultPath, now));
   }

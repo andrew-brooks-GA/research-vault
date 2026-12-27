@@ -22,6 +22,13 @@ export const TYPE_FOLDER: Record<'source' | 'note' | 'synthesis' | 'snippet' | '
 export const FOLDER_TYPE: Record<string, string> = Object.fromEntries(Object.entries(TYPE_FOLDER).map(([type, folder]: [string, string]) => [folder, type]));
 export const ENTRY_FOLDERS: string[] = Object.values(TYPE_FOLDER);
 
+const TEMPORARY_NAME = /^(?<prefix>\.rv-atomic-|.+\.md\.)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/s;
+
+export function atomicTemporaryKind(name: string): 'atomic' | 'operation' | null {
+  const prefix = TEMPORARY_NAME.exec(name)?.groups?.prefix;
+  return prefix === undefined ? null : prefix === '.rv-atomic-' ? 'atomic' : 'operation';
+}
+
 export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLink?: (path: string) => void } = {}): string[] {
   const files = [];
   for (const folder of ENTRY_FOLDERS) {
