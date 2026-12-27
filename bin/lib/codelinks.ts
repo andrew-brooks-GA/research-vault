@@ -9,8 +9,8 @@
 // The unit of a linked declaration runs from its leading comment block to the line before the
 // next column-0 declaration's own comment block, so a column-0 statement between two declarations
 // belongs to the unit above it, and a file header contiguous with the citing comment is part of
-// the first unit. Pin values are stripped before hashing, so moving a pin leaves the unit hash
-// unchanged. The gate requires a record for the new pinned version.
+// the first unit. Hashing removes the equals sign and value only from pins in comment text
+// whose trimmed value looks like a version. The gate requires a record for the new pinned version.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
@@ -90,7 +90,31 @@ export const LANGS: Record<string, CodeLanguage> = {
 export const LINK_RE: RegExp = new RegExp(`(${ID_RE.source})(?:@([a-z][a-z0-9-]*)=(\\S+))?`, 'g');
 const PIN_KEY_GROUP = 2;
 const PIN_VERSION_GROUP = 3;
-const PIN_RE = new RegExp(`(${ID_RE.source}@[a-z][a-z0-9-]*)=\\S+`, 'g');
+
+// A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
+const VERSION_SHAPE_RE = /^v?\d{1,8}(?:\.\d{1,8}){0,3}(?:[-+._~][0-9A-Za-z.+_~-]{0,16})?$/;
+
+type CommentLink = Pick<CodeLink, 'id' | 'key' | 'version'> & { valueSpan: UnitRange | null };
+
+// The links in one comment line's text, the one reading of a pin for the extractor and the hash:
+// `version` is the value without trailing sentence punctuation, `valueSpan` the offsets in the
+// comment text of the equals sign and the whole value run.
+function readCommentLinks(comment: string | undefined): CommentLink[] {
+  if (comment === undefined) return [];
+  return Array.from(comment.matchAll(LINK_RE), match => {
+    const id = match[1];
+    if (id === undefined) throw new Error('readCommentLinks: expected a link id');
+    const key = match[PIN_KEY_GROUP] ?? null;
+    const rawVersion = match[PIN_VERSION_GROUP];
+    const end = match.index + match[0].length;
+    return {
+      id,
+      key,
+      version: rawVersion?.replace(/[.,;:)]+$/, '') ?? null,
+      valueSpan: key !== null && rawVersion !== undefined ? { start: end - rawVersion.length - 1, end } : null,
+    };
+  });
+}
 
 // Project row over shipped row; a file with neither is a configuration error, not a file of rows.
 export function langFor(ext: string, cfg?: { code?: { languages?: CodeConfig['languages'] | null } | null } | null): CodeLanguage {
@@ -128,17 +152,14 @@ export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCod
   const lines = text.split('\n');
   const out: ExtractedCodeLink[] = [];
   lines.forEach((line: string, commentIndex: number) => {
-    const comment = lang.comment.exec(line)?.[1];
-    const links = comment === undefined ? [] : [...comment.matchAll(LINK_RE)];
+    const links = readCommentLinks(lang.comment.exec(line)?.[1]);
     if (!links.length) return;
     let nextIndex = commentIndex + 1;
     let next = lines[nextIndex];
     while (next !== undefined && (isBlank(next) || isComment(lang, next))) next = lines[++nextIndex];
     const symbol = next === undefined ? null : symbolOf(lang, next);
-    for (const match of links) {
-      const id = match[1];
-      if (id === undefined) throw new Error('extractCodeLinks: expected a link id');
-      out.push({ line: commentIndex + 1, id, key: match[PIN_KEY_GROUP] ?? null, version: match[PIN_VERSION_GROUP]?.replace(/[.,;:)]+$/, '') ?? null,
+    for (const { id, key, version } of links) {
+      out.push({ line: commentIndex + 1, id, key, version,
         ...(symbol !== null ? { symbol, declLine: nextIndex + 1 } : { symbol, declLine: null }) });
     }
   });
@@ -181,10 +202,28 @@ export function unitRange(text: string, lang: CodeLanguage, declLine: number): U
   return { start, end };
 }
 
-// The unit's text as hashed: its lines joined with \n, with the `=<version>` of every pin removed.
+// One line as hashed: a line the comment pattern does not match is kept as written.
+function stripCommentPinValues(line: string, commentPattern: RegExp): string {
+  const comment = commentPattern.exec(line);
+  const span = comment?.indices?.[1];
+  if (!span) return line;
+  const [commentStart] = span;
+  let stripped = '';
+  let cursor = 0;
+  for (const { version, valueSpan } of readCommentLinks(comment?.[1])) {
+    if (version === null || !valueSpan || !VERSION_SHAPE_RE.test(version)) continue;
+    stripped += line.slice(cursor, commentStart + valueSpan.start);
+    cursor = commentStart + valueSpan.end;
+  }
+  return stripped + line.slice(cursor);
+}
+
+// Join the unit's lines with \n. Omit the equals sign and full value run of a pin in comment
+// text only if its value looks like a version after trimming trailing sentence punctuation.
 export function unitText(text: string, lang: CodeLanguage, declLine: number): string {
   const { start, end } = unitRange(text, lang, declLine);
-  return text.split('\n').slice(start - 1, end).join('\n').replace(PIN_RE, '$1');
+  const commentPattern = new RegExp(lang.comment, lang.comment.hasIndices ? lang.comment.flags : lang.comment.flags + 'd');
+  return text.split('\n').slice(start - 1, end).map(line => stripCommentPinValues(line, commentPattern)).join('\n');
 }
 
 // One unit per distinct declaration with an attached link, `sym:<name>` (a repeated name gets `#`
@@ -231,8 +270,6 @@ export function codeUnitHashes(text: string, lang: CodeLanguage): Record<string,
   return Object.fromEntries(codeCut(text, lang).units.map(({ id, hashInput }) => [id, sha256Hex(hashInput)]));
 }
 
-// A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
-const VERSION_SHAPE_RE = /^v?\d{1,8}(?:\.\d{1,8}){0,3}(?:[-+._~][0-9A-Za-z.+_~-]{0,16})?$/;
 export const VERSION_HIDDEN: '(hidden: not a version)' = '(hidden: not a version)';
 
 // The declared version per key of code.versions: the first capture group of the first match of

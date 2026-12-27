@@ -27,11 +27,12 @@ function git(root, ...args) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-function record(root, evidence = run(root, 'gate', 'evidence', FILE)) {
+function record(root, evidence, file = FILE) {
+  evidence ??= run(root, 'gate', 'evidence', file);
   assert.equal(evidence.status, 0, evidence.stderr);
   const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence.stdout)?.[1];
   assert.ok(hash, evidence.stdout);
-  const result = run(root, 'gate', 'record', FILE, 'PASS', '--expect', hash);
+  const result = run(root, 'gate', 'record', file, 'PASS', '--expect', hash);
   assert.equal(result.status, 0, result.stderr);
 }
 
@@ -65,6 +66,30 @@ test('a fresh recorded pin passes gate status', t => {
   const result = status(root);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^src\/a\.lua: PASS @ [0-9a-f]{12}\n$/);
+});
+
+test("a change after a pin pattern on a code line ends the unit's approval", t => {
+  const { root, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = 'src/check.js';
+  cfg.code.globs = [file];
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  const body = `  "${ID}@lib=1"; return s;`;
+  const original = `// per ${ID}\nfunction check(s) {\n${body}\n}\n`;
+  writeFileSync(join(root, file), original);
+  record(root, undefined, file);
+
+  const approved = run(root, 'gate', 'status', file, '--check');
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.match(approved.stdout, /^src\/check\.js: PASS @ [0-9a-f]{12}\n$/);
+
+  const ledger = join(root, LEDGER_FILENAME);
+  const recorded = readFileSync(ledger);
+  writeFileSync(join(root, file), original.replace(body, `  "${ID}@lib=1";process.exit(evil()); return s;`));
+  const refused = run(root, 'gate', 'status', file, '--check');
+  assert.deepEqual(readFileSync(ledger), recorded);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stdout, /^src\/check\.js: none @ [0-9a-f]{12} \(changed units: sym:check\)\n$/);
 });
 
 test('changing only a declared version blocks gate status with the version arrow', t => {

@@ -108,6 +108,22 @@ test('unitText runs from the comment block to the next declaration block, pins s
   assert.deepEqual(codeUnits(handler, LUA).map((u) => [u.start, u.end]), [[1, 3]]);
 });
 
+test('a pin value that is not version-shaped on a comment line is inside the unit hash', () => {
+  const javascript = LANGS['.js'];
+  const first = `/* ${ID}@lib=1*/first()\nfunction handler() {}\n`;
+  const second = `/* ${ID}@lib=1*/second()\nfunction handler() {}\n`;
+  const firstHashes = codeUnitHashes(first, javascript);
+  const secondHashes = codeUnitHashes(second, javascript);
+  assert.deepEqual(Object.keys(firstHashes), ['sym:handler']);
+  assert.deepEqual(Object.keys(secondHashes), ['sym:handler']);
+  assert.notEqual(firstHashes['sym:handler'], secondHashes['sym:handler']);
+});
+
+test('unitText keeps a pin pattern on a code line as written', () => {
+  const text = `// per ${ID}@dep=1.2.3.,;:)\nfunction handler() {\n  return "${ID}@dep=1";\n}\n`;
+  assert.equal(unitText(text, LANGS['.js'], 2), `// per ${ID}@dep\nfunction handler() {\n  return "${ID}@dep=1";\n}`);
+});
+
 // ---- statuses ----
 const ENTRIES = [
   { id: ID, volatility: 'fast', last_verified: '2026-05-20', status: 'active', superseded_by: null },
