@@ -2,6 +2,7 @@
 // so any edit to the draft invalidates the record. Also derives a draft's evidence list
 // from what it cites, and finds the files the gate covers. A code file the binding's
 // code.globs name is keyed by linked symbol (spec 15); everything else as before.
+import { compareText } from './ordering.ts';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, appendFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { join, resolve, relative, dirname, extname, isAbsolute, matchesGlob, sep } from 'node:path';
@@ -540,7 +541,7 @@ export function createGate(setup: GateSetup) {
       const { id, body } = readEntry(abs);
       if (hit.has(id)) bodies.set(id, bodyText(body));
     }
-    const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => left.id.localeCompare(right.id)).map((entry: ManifestEntry) => ({
+    const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => compareText(left.id, right.id)).map((entry: ManifestEntry) => ({
       id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
       noBody: BODY_TYPES.has(entry.type) && (bodies.get(entry.id) ?? '').length < MIN_BODY_CHARS,
       ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),

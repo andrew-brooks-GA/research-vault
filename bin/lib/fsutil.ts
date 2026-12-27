@@ -1,3 +1,4 @@
+import { compareText } from './ordering.ts';
 import { readdirSync, readFileSync, writeFileSync, lstatSync, renameSync, linkSync, unlinkSync, openSync, closeSync, copyFileSync, constants } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -33,7 +34,7 @@ export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLin
       continue;
     }
     const entries = readdirSync(dir, { withFileTypes: true });
-    entries.sort((left: Dirent, right: Dirent) => left.name < right.name ? -1 : Number(left.name > right.name));
+    entries.sort((left: Dirent, right: Dirent) => compareText(left.name, right.name));
     for (const entry of entries) {
       if (!entry.name.endsWith('.md') || entry.name === 'INDEX.md') continue;
       const abs = join(dir, entry.name);

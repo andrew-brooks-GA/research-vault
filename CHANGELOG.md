@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Tests, one compile cache for a run (`test/helpers.mjs`):** the test environment gives child processes one compile cache folder for the whole `npm test` run, where its default was to disable the cache. A coverage run is started with the cache disabled. A hook or command started with `NODE_COMPILE_CACHE` set makes no cache folder of its own.
 - **Tests, a linked temporary folder (`scripts/run-tests.mjs`):** except on Windows, `npm test` gives the tests a temporary folder behind a symbolic link. The test on an unreadable nested binding expects the resolved path; it had failed the macOS job of the CI run for 0.24.2.
+- **Order without a locale (`bin/lib/ordering.ts`):** the manifest and every list that was sorted with `localeCompare` are sorted by code unit and no longer by the machine's locale. With a Czech locale an id ending in `-chat` came after one ending in `-h`, and `lint --check` with an English locale then reported the manifest as stale. A manifest in such an order is reported as stale until `lint` writes it again.
 
 ## [0.24.2] - 2026-12-26
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,6 +172,47 @@ test('matchRows matches a Symbol title as text', () => {
 test('two buildManifest runs are byte-identical except generated', () => {
   const norm = m => { const { generated, ...rest } = m; return JSON.stringify(rest); };
   assert.equal(norm(buildManifest(VAULT)), norm(buildManifest(VAULT)));
+});
+
+test('the manifest has one order in a Czech locale and in an English one', t => {
+  const dir = realpathSync(tmpVault('rv-manifest-order-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'note', '2026-01-01-c', { related: ['2026-01-01-h', '2026-01-01-chat'] });
+  put(dir, 'note', '2026-01-01-chat', { related: ['2026-01-01-h'] });
+  put(dir, 'note', '2026-01-01-h', { related: ['2026-01-01-c'] });
+
+  const script = `
+    import { buildManifest, writeManifest } from '../bin/lib/manifest.ts';
+    const vault = process.argv[1];
+    writeManifest(vault, buildManifest(vault, new Date('2026-01-02T00:00:00Z')));
+    console.log(new Intl.Collator().resolvedOptions().locale);
+  `;
+  const results = ['cs_CZ.UTF-8', 'en_US.UTF-8'].map(locale => {
+    const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script, dir], {
+      cwd: new URL('.', import.meta.url), env: testEnv({ LC_ALL: locale }), encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL',
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    return { locale: child.stdout.trim(), bytes: readFileSync(join(dir, '.vault-manifest.json')) };
+  });
+  if (results[0].locale === results[1].locale) {
+    t.skip(`both processes resolved to ${results[0].locale}`);
+    return;
+  }
+
+  const expectedIds = ['2026-01-01-c', '2026-01-01-chat', '2026-01-01-h'];
+  const expectedEdges = [
+    { from: '2026-01-01-c', rel: 'related', to: '2026-01-01-chat' },
+    { from: '2026-01-01-c', rel: 'related', to: '2026-01-01-h' },
+    { from: '2026-01-01-chat', rel: 'related', to: '2026-01-01-h' },
+    { from: '2026-01-01-h', rel: 'related', to: '2026-01-01-c' },
+  ];
+  for (const { locale, bytes } of results) {
+    const { entries, edges } = JSON.parse(bytes);
+    assert.deepEqual(entries.map(entry => entry.id), expectedIds, `entries under ${locale}`);
+    assert.deepEqual(edges, expectedEdges, `edges under ${locale}`);
+  }
+  assert.deepEqual(results[0].bytes, results[1].bytes);
 });
 
 test('manifest row carries summary for note/synthesis, null elsewhere', () => {

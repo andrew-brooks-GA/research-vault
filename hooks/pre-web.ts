@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Optional, non-load-bearing: before WebFetch/WebSearch, search the vault for the query or URL and
 // hand the matches to the model as context. Never blocks the call; silent when no vault; always exits 0.
+import { compareText } from '../bin/lib/ordering.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { walkEntries, readEntry } from '../bin/lib/fsutil.ts';
 import { staleness } from '../bin/lib/stale.ts';
@@ -67,13 +68,13 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
     const score = terms.filter((term: string) => hay.includes(term)).length;
     if (score >= min) hits.push({ e: entry, score });
   }
-  freshness.sort((left, right) => left.id.localeCompare(right.id));
+  freshness.sort((left, right) => compareText(left.id, right.id));
   const stale = new Set(freshness.filter((row) => staleness(row, schema, now)).map((row) => row.id));
   hits.sort((leftHit: WebHit, rightHit: WebHit) => rightHit.score - leftHit.score);
   const line = (entry: WebEntry) => `- ${screenText(entry.id)} [${screenText(entry.data.type)}${stale.has(entry.id) ? ', STALE' : ''}] ${screenText(entry.data.title)}`;
   const top = hits.slice(0, QUERY_HITS_MAX);
   // The usage log (spec 29): what was asked, what was surfaced. Free text only behind usage.text.
-  urlHits.sort((leftEntry: WebEntry, rightEntry: WebEntry) => leftEntry.id.localeCompare(rightEntry.id));
+  urlHits.sort((leftEntry: WebEntry, rightEntry: WebEntry) => compareText(leftEntry.id, rightEntry.id));
   const ids = urlHits.length ? urlHits.map((urlEntry: WebEntry) => urlEntry.id) : top.map((hit: WebHit) => hit.e.id);
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
