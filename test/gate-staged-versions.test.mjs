@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { reviewRequest } from '../bin/lib/codex-review.ts';
@@ -451,7 +451,7 @@ test('gate staged reports an unreadable nested binding when a staged versions fi
   assert.deepEqual(snapshot(root), before);
   assert.equal(git('ls-files', '--stage'), index);
   assert.deepEqual([status, stdout], [2, '']);
-  assert.ok(stderr.startsWith(`error: ${join(root, 'sub', '.research-vault.json')}: invalid .research-vault.json:`), stderr);
+  assert.ok(stderr.startsWith(`error: ${join(realpathSync(root), 'sub', '.research-vault.json')}: invalid .research-vault.json:`), stderr);
 });
 
 test('gate staged passes over an unreadable binding that no staged path lies under', TIME_LIMIT, (t) => {

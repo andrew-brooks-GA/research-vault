@@ -1,3 +1,4 @@
+import { compareText } from '../lib/ordering.ts';
 import { buildManifest, writeManifest, danglingEdges } from '../lib/manifest.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
@@ -25,7 +26,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       const topic = textValue(rawTopic);
       counts.set(topic, (counts.get(topic) ?? 0) + 1);
     }
-    process.stdout.write([...counts].sort(([leftTopic]: [string, number], [rightTopic]: [string, number]) => leftTopic.localeCompare(rightTopic)).map(([topic, count]: [string, number]) => `${screenText(topic)} ${count}\n`).join(''));
+    process.stdout.write([...counts].sort(([leftTopic]: [string, number], [rightTopic]: [string, number]) => compareText(leftTopic, rightTopic)).map(([topic, count]: [string, number]) => `${screenText(topic)} ${count}\n`).join(''));
   } else if (!args.rebuild) process.stdout.write(JSON.stringify(manifest, null, JSON_INDENT) + '\n');
   return EXIT_OK;
 }

@@ -1,3 +1,4 @@
+import { compareText } from './ordering.ts';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { buildManifest, isUnverifiedSource } from './manifest.ts';
@@ -100,7 +101,7 @@ function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
       }
       via.push({ id: node.id, reason, path });
     }
-    if (via.length) out.push({ id: entry.id, via: via.sort((left, right) => left.id.localeCompare(right.id)) });
+    if (via.length) out.push({ id: entry.id, via: via.sort((left, right) => compareText(left.id, right.id)) });
   }
   return out;
 }
@@ -184,7 +185,7 @@ function listUsage(vaultPath: string, manifest: Manifest) {
       }
     } else if (kind === 'cited' && ev.id) count(cited, String(ev.id));
   }
-  const entries = manifest.entries.filter(entry => surfaced.has(entry.id) || cited.has(entry.id)).map(countedEntry => ({ id: countedEntry.id, surfaced: surfaced.get(countedEntry.id) ?? 0, cited: cited.get(countedEntry.id) ?? 0 })).sort((left, right) => left.id.localeCompare(right.id));
+  const entries = manifest.entries.filter(entry => surfaced.has(entry.id) || cited.has(entry.id)).map(countedEntry => ({ id: countedEntry.id, surfaced: surfaced.get(countedEntry.id) ?? 0, cited: cited.get(countedEntry.id) ?? 0 })).sort((left, right) => compareText(left.id, right.id));
   const cold = manifest.entries.filter(uncitedCandidate => uncitedCandidate.type === 'source' && uncitedCandidate.status !== 'superseded' && !cited.has(uncitedCandidate.id));
   const asked = (coldSource: ManifestEntry) => coldSource.topics.some(topic => typeof topic === 'string' && topics.has(topic));
   // fromEntries defines each topic as an own key, `__proto__` too.

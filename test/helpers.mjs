@@ -25,7 +25,7 @@ process.once('exit', () => {
 
 const gitConfig = join(testHome, 'gitconfig');
 writeFileSync(gitConfig, '');
-const isolatedEnv = { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', NODE_DISABLE_COMPILE_CACHE: '1' };
+const isolatedEnv = { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' };
 for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME']) {
   const dir = join(testHome, key);
   mkdirSync(dir);
@@ -43,6 +43,10 @@ export function testEnv(overrides = {}) {
     if (inherited.delete(envKey(key))) env[key] = value;
   }
   Object.assign(env, isolatedEnv);
+  const cache = process.env.NODE_COMPILE_CACHE;
+  const overridesCacheDisable = Object.keys(overrides).some((key) => envKey(key) === 'NODE_DISABLE_COMPILE_CACHE');
+  if (cache && !overridesCacheDisable) env.NODE_COMPILE_CACHE = cache;
+  else env.NODE_DISABLE_COMPILE_CACHE = '1';
   for (const [key, value] of Object.entries(overrides)) {
     const target = windows ? Object.keys(env).find((k) => envKey(k) === envKey(key)) ?? key : key;
     if (value === undefined) delete env[target];

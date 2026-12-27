@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
@@ -277,7 +277,7 @@ test('stagedGates reports changed lesson dependencies in page dependency order',
 test('code evidence cites links and has an empty units array without a linked declaration', (t) => {
   const { file, vault, code } = codeDraft(t, `local help = "https://example.org/plain-string"\n\n-- per ${CITED_SOURCE}\n`);
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { code, now: NOW })), [
-    ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true }]],
+    ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true, bytes: statSync(join(vault, 'sources', `${CITED_SOURCE}.md`)).size }]],
     ['uncovered', []],
     ['units', []],
   ]);
@@ -286,7 +286,7 @@ test('code evidence cites links and has an empty units array without a linked de
 test('code evidence lists the linked declaration ranges and statuses in source order', (t) => {
   const { file, vault, code } = codeDraft(t, LINKED_CODE);
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { code, now: NOW })), [
-    ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true }]],
+    ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true, bytes: statSync(join(vault, 'sources', `${CITED_SOURCE}.md`)).size }]],
     ['uncovered', [{ type: 'id', value: UNCOVERED_ID }]],
     ['units', [
       { unit: 'sym:show', start: 1, end: 4, status: 'ok', approval: 'pending' },
@@ -308,6 +308,7 @@ test('block page evidence lists only its existing images', async (t) => {
   assert.deepEqual(Object.entries(teachGate.evidenceFor(page, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, page)), [
     ...expected,
+    ['size', { units: 13, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
     ['reviewHash', 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8'],
   ]);
 });
@@ -323,6 +324,7 @@ test('block page evidence includes an empty images array when no image exists', 
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
+    ['size', { units: 2, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
     ['reviewHash', '2a6ecaf016461674613b8e2562c825c1d678d053dcbf3afa207cfbc7eccc0bdc'],
   ]);
 });
@@ -338,6 +340,7 @@ test('Markdown evidence omits the images field', async (t) => {
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
+    ['size', { units: 1, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
     ['reviewHash', '594faa4b5fe341f4d586a066646e6b7bbcd4bc77cd2e8e1f06d91738f8964282'],
   ]);
 });

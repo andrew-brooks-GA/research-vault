@@ -16,6 +16,7 @@ import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
 import { buildPacket } from '../lib/packet.ts';
+import { evidenceSize, renderEvidenceSize } from '../lib/evidence-size.ts';
 import { screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
@@ -193,8 +194,10 @@ function evidencePolicy(
     }
   }
   const dispatch = changed?.length && !packet && !prepared.code ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
+  const size = evidenceSize(evidence, round.asked);
   if (json) {
-    return result(EXIT_OK, { stream: 'json', value: { ...evidence, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
+    const { wholeFileUnits: _wholeFileUnits, ...list } = evidence;
+    return result(EXIT_OK, { stream: 'json', value: { ...list, size, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
   }
   let text = renderEvidence(evidence);
   text += changed ? teachGate.renderChangedUnits(repoRoot, absoluteFile, changed, evidence.units) : renderVerification(evidence.units);
@@ -203,6 +206,7 @@ function evidencePolicy(
   text += `review hash: ${roundReviewHash}\n`;
   const output = [stdout(text)];
   if (kept.length) output.push(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
+  output.push(stderr(`${renderEvidenceSize(size)}\n`));
   return { exitCode: EXIT_OK, output };
 }
 

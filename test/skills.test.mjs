@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLOATING } from '../bin/lib/fill.ts';
+import { renderEvidenceSize } from '../bin/lib/evidence-size.ts';
 import { slugify } from '../bin/lib/ids.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
 import { context, extract } from '../scripts/deps.ts';
@@ -69,6 +70,17 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
   for (const s of ['check --check', 'gate evidence', 'subagent_type: research-vault:claims-reviewer', 'GATE-LOG.md', 'gate record']) {
     assert.ok(body.includes(s), `skill body lacks ${s}`);
   }
+});
+
+// Source-scan guard: the size diagnostic must point to an actual step in the installed skill.
+test('the claims-gate skill has the section the size line names', () => {
+  const line = renderEvidenceSize({
+    units: 1, entries: 1, bytes: 1_000_001, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [],
+  });
+  const section = line.match(/"([^"]+)"/)?.[1];
+  assert.ok(section, `no quoted section name in ${line}`);
+  const steps = read('skills/research-claims-gate/SKILL.md').matchAll(/^\d+[a-z]?\. \*\*([^*]+)\.\*\*/gm);
+  assert.ok(Array.from(steps, ([, title]) => title).includes(section), `skill has no bold step named ${section}`);
 });
 
 test('research-capture skill lists every authority_basis value (spec 14 D6)', () => {

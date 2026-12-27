@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync, readlinkSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -537,7 +537,148 @@ function batchFixture(t, text) {
 function snapshotBatchVault(dir) {
   return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map(entry => {
     const path = join(dir, entry.name);
+    if (entry.isSymbolicLink()) return [entry.name, { link: readlinkSync(path) }];
     return [entry.name, entry.isDirectory() ? snapshotBatchVault(path) : readFileSync(path)];
+  });
+}
+
+const storedBatchConflict = 'entry id 2026-06-12-batch-collision already exists in questions/ with other content; give this entry a more specific title';
+
+test('batch: a note whose id is taken by a note with other content is an error of its item and nothing is written', t => {
+  const note = { type: 'note', title: 'One two three four five six original', sources: ['2026-01-01-a'], body: 'First body.' };
+  const { dir, root, plan } = batchFixture(t, JSON.stringify([note]));
+  const capture = () => {
+    const reply = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'capture', '--vault', dir, '--batch', plan],
+      { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(reply.error);
+    return reply;
+  };
+  const first = capture();
+  assert.equal(first.status, 0, first.stderr);
+  const id = JSON.parse(first.stdout).created[0].id;
+  assert.match(id, /^\d{4}-\d{2}-\d{2}-one-two-three-four-five-six$/);
+  writeFileSync(plan, JSON.stringify([{ ...note, title: 'One two three four five six revised', body: 'Second body.' }]));
+  const before = snapshotBatchVault(dir);
+  const reply = capture();
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.equal(reply.status, 1, reply.stdout);
+  assert.deepEqual(JSON.parse(reply.stdout), {
+    created: [], skipped: [], errors: [{ index: 0, error: `entry id ${id} already exists in notes/ with other content; give this entry a more specific title` }],
+  });
+});
+
+test('batch: two items of one plan with one id and other content are refused at the second', t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([
+    { type: 'question', title: 'Batch collision', body: 'First body.' },
+    { type: 'question', title: 'Batch collision', body: 'Second body.' },
+  ]));
+  const before = snapshotBatchVault(dir);
+  const reply = runBatch(dir, plan, NOW);
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(reply, {
+    created: [], skipped: [],
+    errors: [{ index: 1, error: 'entry id 2026-06-12-batch-collision is already taken by an earlier item of this plan with other content; give this entry a more specific title' }],
+  });
+});
+
+test('batch: with --continue the other items are written and the stored entry keeps its bytes', t => {
+  const stored = { type: 'question', title: 'Batch collision', body: 'First body.' };
+  const { dir, plan } = batchFixture(t, JSON.stringify([stored]));
+  assert.deepEqual(runBatch(dir, plan, NOW).errors, []);
+  const before = snapshotBatchVault(dir);
+  writeFileSync(plan, JSON.stringify([{ ...stored, body: 'Second body.' }, { type: 'question', title: 'Other question' }]));
+  const reply = runBatch(dir, plan, { ...NOW, continue: true });
+  const sibling = join(dir, 'questions', '2026-06-12-other-question.md');
+  assert.deepEqual(reply, {
+    errors: [{ index: 0, error: storedBatchConflict }], skipped: [],
+    created: [{ id: '2026-06-12-other-question', path: sibling }],
+  });
+  assert.equal(readEntry(sibling).data.title, 'Other question');
+  const stableFiles = snapshot => snapshot.filter(([name]) => name !== '.vault-manifest.json').map(([name, contents]) =>
+    [name, name === 'questions' ? contents.filter(([file]) => file !== '2026-06-12-other-question.md') : contents]);
+  assert.deepEqual(stableFiles(snapshotBatchVault(dir)), stableFiles(before));
+});
+
+test('batch: a plan captured twice is skipped the second time', t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([
+    { type: 'question', title: 'How steady?', body: 'The same text.' },
+    { type: 'note', title: 'Steady answer', sources: ['2026-01-01-a'], related: ['2026-06-12-how-steady'] },
+  ]));
+  assert.deepEqual(runBatch(dir, plan, NOW).errors, []);
+  const before = snapshotBatchVault(dir);
+  const reply = runBatch(dir, plan, NOW);
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(reply, {
+    created: [], errors: [],
+    skipped: [
+      { index: 0, id: '2026-06-12-how-steady', reason: 'entry id 2026-06-12-how-steady already exists in questions/ (supersede via verify, do not overwrite)' },
+      { index: 1, id: '2026-06-12-steady-answer', reason: 'entry id 2026-06-12-steady-answer already exists in notes/ (supersede via verify, do not overwrite)' },
+    ],
+  });
+});
+
+test('batch: a question that appears with other content during the write is an error and keeps its bytes', async t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Batch collision"}]');
+  const { default: fs } = await import('node:fs');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const open = fs.openSync;
+  const folder = join(dir, 'questions');
+  mkdirSync(folder, { recursive: true });
+  const destination = join(folder, '2026-06-12-batch-collision.md');
+  let beforePublication;
+  t.mock.method(fs, 'openSync', (name, flags, ...rest) => {
+    if (!beforePublication && dirname(name) === folder && String(name).includes('.rv-atomic-') && flags === 'wx') {
+      writeFileSync(destination, 'Winner bytes.');
+      beforePublication = snapshotBatchVault(dir);
+    }
+    return open(name, flags, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const reply = runBatch(dir, plan, NOW);
+  assert.ok(beforePublication);
+  assert.deepEqual(snapshotBatchVault(dir), beforePublication);
+  assert.deepEqual(reply, { created: [], skipped: [], errors: [{ index: 0, error: storedBatchConflict }] });
+});
+
+for (const [name, linkedFolder] of [
+  ['batch: an id taken by a link that leads outside the vault is an error, and the outside file is not read or changed', false],
+  ['batch: an id taken in a folder that is a link leading outside the vault is an error, and the outside folder is not changed', true],
+]) {
+  test(name, { skip: process.platform === 'win32' && 'symlink creation can require Windows privileges' }, async t => {
+    const { dir, root, plan } = batchFixture(t, '[{"type":"question","title":"Batch collision"}]');
+    const outside = join(root, 'outside');
+    const folder = join(dir, 'questions');
+    const filename = '2026-06-12-batch-collision.md';
+    const outsidePath = join(outside, filename);
+    const entryPath = join(folder, filename);
+    mkdirSync(outside);
+    writeFileSync(outsidePath, 'Outside bytes.');
+    if (linkedFolder) {
+      symlinkSync(outside, folder, 'dir');
+    } else {
+      mkdirSync(folder, { recursive: true });
+      symlinkSync(outsidePath, entryPath, 'file');
+    }
+    const before = snapshotBatchVault(root);
+    const { default: fs } = await import('node:fs');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const read = fs.readFileSync;
+    const outsideReads = [];
+    t.mock.method(fs, 'readFileSync', (path, ...options) => {
+      if (path === entryPath || path === outsidePath) outsideReads.push(path);
+      return read(path, ...options);
+    });
+    syncBuiltinESMExports();
+    let reply;
+    try { reply = runBatch(dir, plan, NOW); }
+    finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.deepEqual(snapshotBatchVault(root), before);
+    assert.deepEqual(outsideReads, []);
+    assert.deepEqual(reply, {
+      created: [], skipped: [],
+      errors: [{ index: 0, error: `entry id 2026-06-12-batch-collision is taken in questions/ by something that cannot be compared: ${join('questions', filename)}: path is outside the vault or cannot be resolved` }],
+    });
   });
 }
 

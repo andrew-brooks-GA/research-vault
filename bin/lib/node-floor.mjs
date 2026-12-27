@@ -33,7 +33,8 @@ export function launch(metaUrl, cache) {
     process.stderr.write('research-vault: install as a plugin or git clone, not through npm (node_modules).\n');
     process.exit(1);
   }
-  if (!cache || process.env.NODE_DISABLE_COMPILE_CACHE !== undefined || typeof module.enableCompileCache !== 'function') return;
+  if (!cache || process.env.NODE_DISABLE_COMPILE_CACHE !== undefined || process.env.NODE_COMPILE_CACHE
+    || typeof module.enableCompileCache !== 'function') return;
   try {
     const platform = process.platform;
     let root = platform === 'win32' ? process.env.LOCALAPPDATA

@@ -1,3 +1,4 @@
+import { compareText } from './ordering.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { textValue } from './escape.ts';
@@ -77,7 +78,7 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
     }
     records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? textValue(data.summary) : ''), meta });
   }
-  records.sort((left: ExportRecord, right: ExportRecord) => left.meta.id.localeCompare(right.meta.id));
+  records.sort((left: ExportRecord, right: ExportRecord) => compareText(left.meta.id, right.meta.id));
   if (chunk === null) return records;
   return records.flatMap((record: ExportRecord) => {
     const ws = windows(record.output, chunk, overlap);

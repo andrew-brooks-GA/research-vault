@@ -1,5 +1,6 @@
 // research-teach lesson parser and the `teach lint` checks for lessons, reference docs and the
 // workspace store (spec 12 "Lesson lint"). Pure over files; the verb lives in bin/commands/teach.ts.
+import { compareText } from './ordering.ts';
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1223,7 +1224,7 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   };
   const groups = new Map<number, Candidate[]>(lines.map((pathLine: PathLine) => [pathLine.n, []]));
   const noLine = [];
-  for (const candidate of [...cands.values()].sort((left: { row: CandidateEntry }, right: { row: CandidateEntry }) => left.row.id.localeCompare(right.row.id))) {
+  for (const candidate of [...cands.values()].sort((left: { row: CandidateEntry }, right: { row: CandidateEntry }) => compareText(left.row.id, right.row.id))) {
     let best: { line: PathLine; rank: number; qs: string[] } | null = null;
     for (const pathLine of lines) {
       for (const [rank, rankedTerm] of lineTerms(pathLine)) {
@@ -1243,7 +1244,7 @@ export function pathCandidates({ lines, floor, cites, manifest, topics, aliases 
   const covered = (term: string) => lines.some((pathLine: PathLine) => pathLine.terms.includes(term) || pathLine.tool === term || topicSlug(pathLine.title).includes(topicSlug(term)));
   const known = new Set(floor.knownTerms ?? []);
   const uncovered = missionTerms.filter((term: string) => !covered(term) && (!known.has(term) || hits.get(term)?.size)).map((uncoveredTerm: string) => ({
-    term: uncoveredTerm, hits: [...(hits.get(uncoveredTerm) ?? [])].sort(([leftId]: [string, QueryHit[]], [rightId]: [string, QueryHit[]]) => leftId.localeCompare(rightId)).map(([id, hs]: [string, QueryHit[]]) => {
+    term: uncoveredTerm, hits: [...(hits.get(uncoveredTerm) ?? [])].sort(([leftId]: [string, QueryHit[]], [rightId]: [string, QueryHit[]]) => compareText(leftId, rightId)).map(([id, hs]: [string, QueryHit[]]) => {
       const entry = pool.get(id);
       if (!entry) throw new Error('pathCandidates: expected the term hit in the pool');
       const hitEntry = entry.row;
