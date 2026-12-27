@@ -27,9 +27,12 @@ function damagedVault(t, extra = {}) {
   const path = join(vault, 'sources', `${badId}.md`);
   return { vault, path };
 }
-function invoke(vault, args) {
-  const r = spawnSync(process.execPath, [cli, ...args, '--vault', vault], { cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 15000 });
-  assert.ifError(r.error);
+function childDiagnostic({ status, signal, stderr }) {
+  return `status=${status}, signal=${signal}, stderr=${stderr}`;
+}
+function invoke(vault, args, cwd = vault) {
+  const r = spawnSync(process.execPath, [cli, ...args, '--vault', vault], { cwd, env: testEnv(), encoding: 'utf8', timeout: 15000 });
+  if (r.error) assert.fail(`${r.error.message}\n${childDiagnostic(r)}`);
   return r;
 }
 const readers = [
@@ -610,7 +613,7 @@ test('lint prints an ordinary finding byte for byte even when its path exceeds 3
 });
 
 test('lint caps the displayed finding path at 4096 code points', t => {
-  const root = tmpVault();
+  const root = realpathSync.native(tmpVault());
   t.after(() => rmSync(root, { recursive: true, force: true }));
   let vault = join(root, '\u{1f600}');
   mkdirSync(vault);
@@ -639,12 +642,18 @@ test('lint caps the displayed finding path at 4096 code points', t => {
   };
   inFolder(() => writeFileSync(name, 'broken\n'));
   try {
-    const output = invoke(vault, ['lint']);
-    const report = JSON.parse(invoke(vault, ['lint', '--json']).stdout);
+    // Check mode exercises the same renderers without needing room for writer lock files.
+    const output = invoke(vault, ['lint', '--check'], root);
+    const json = invoke(vault, ['lint', '--check', '--json'], root);
+    assert.equal(json.status, 1, childDiagnostic(json));
+    assert.equal(json.signal, null, childDiagnostic(json));
+    let report;
+    assert.doesNotThrow(() => { report = JSON.parse(json.stdout); }, childDiagnostic(json));
     const chars = [...file];
     const display = chars.length > 4096 ? chars.slice(0, 4095).join('') + '\u2026' : file;
-    assert.equal(output.status, 1);
-    assert.ok(output.stdout.startsWith('PARSE  ' + display + ': '));
+    assert.equal(output.status, 1, childDiagnostic(output));
+    assert.equal(output.signal, null, childDiagnostic(output));
+    assert.ok(output.stdout.startsWith('PARSE  ' + display + ': '), childDiagnostic(output));
     assert.deepEqual(report.violations.map(v => v.file), [file]);
   } finally {
     inFolder(() => rmSync(name));
