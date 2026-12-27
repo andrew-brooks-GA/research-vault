@@ -836,7 +836,7 @@ test('a review leaves the synthesis, notes and open question unchanged', async t
 test('overlapping review steps have one claim winner and one lock-busy answer', async t => {
   const fx = await plan(fixture(t));
   assert.equal(await handIn(fx), ACCEPTED);
-  const replies = await Promise.all([step(fx), step(fx)]);
+  const replies = await Promise.all([step(fx, { leaseWaitMs: 0 }), step(fx, { leaseWaitMs: 0 })]);
   const winner = replies.find(reply => reply.status === 'complete');
   const loser = replies.find(reply => reply.status === 'lock-busy');
   assert.deepEqual(winner?.review, { status: 'passed', findings: [] });

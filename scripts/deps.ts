@@ -601,6 +601,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference names the step time limit', 'starts no new page after 240 seconds'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock poll interval', 'every 100 milliseconds'],
   ['bin/lib/research-claim.ts', 'docs/REFERENCE.md', 'the reference names the run claim lifetime', 'A claim expires after 10 minutes'],
+  ['bin/lib/research-claim.ts', 'docs/REFERENCE.md', 'the reference names the run lease wait', /LEASE_WAIT_SECONDS = 120\b|up to 120 seconds/],
   ['bin/lib/research-claim.ts', 'test/research-claim.test.mjs', 'the claim tests use the claim lifetime', 'A claim expires after 10 minutes'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the step lock records the sources operation ID', '<run key>-sources'],
   ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the research command reference names the verification row by_id',

@@ -30,7 +30,7 @@ import { assertInsideWorkspaceFolder } from './containment.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
-import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
+import { CLAIM_LENGTH_MS, createLease, holdsLease, LEASE_POLL_MS, LEASE_WAIT_MS, nextClaim, releaseLease } from './research-claim.ts';
 import { LOCK_BUSY, LOCK_POLL_MS, LOCK_WAIT_MS, withWriterLock as waitForWriterLock } from './writer-lock.ts';
 
 type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
@@ -134,7 +134,7 @@ const DEFER_FETCH = new Error('deferred fetch');
 // A version-2 run met an entry that is not a plain source where a page's source should be (plan step 4).
 const NOT_RUN_SOURCE = new Error('not a source of the run');
 const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
-type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
+type Point = 'waiting-for-claim' | 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
   | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-page-quotes-file' | 'after-review-row'
   | PublicationPoint | PlanPoint;
 export type StepOptions = TicketOptions & {
@@ -145,6 +145,8 @@ export type StepOptions = TicketOptions & {
   lockWarning?: (line: string) => void;
   lockWaitMs?: number;
   lockPollMs?: number;
+  leaseWaitMs?: number;
+  leasePollMs?: number;
   monotonicNow?: () => number;
   sleep?: (ms: number) => Promise<void>;
   event?: (point: Point) => void;
@@ -535,7 +537,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const flow = stepFlow(checked, wallClock);
   if ('fault' in flow) return flow.fault;
   const { read, planOf, reviewOf, after } = flow;
-  const work = async (): Promise<StepAnswer> => {
+  const work = async (): Promise<StepAnswer | { refusal: StepRefusal }> => {
   const readSlots = () => readResearchSlots(run, record, read);
   // A version-2 answer always carries its review and publication state, and whether work is left comes from the same
   // reading of the run's files as that state. A candidate that waits for its reviewer is no work.
@@ -568,8 +570,22 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   // The claim is chosen, and then the work is decided on again: a caller that only decided first could take a free
   // lease for work another caller finished meanwhile. The lease chosen here is checked again under the writer lock.
   const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
-  const candidate = nextClaim(run, claimClock(), latestExpiry);
-  if (!candidate) return currentAnswer('lock-busy');
+  let slot = nextClaim(run, claimClock(), latestExpiry);
+  if (!slot) {
+    const waitUntil = Math.min(deadline, monotonicNow() + lowered(options.leaseWaitMs, LEASE_WAIT_MS));
+    const pollMs = Math.max(1, lowered(options.leasePollMs, LEASE_POLL_MS));
+    while (!slot) {
+      const remaining = waitUntil - monotonicNow();
+      if (remaining <= 0) return currentAnswer('lock-busy');
+      options.event?.('waiting-for-claim');
+      await (options.sleep ?? sleep)(Math.min(pollMs, remaining));
+      const rechecked = checkRunTicket(ticket, 'run_step', { ...options, now: new Date(claimClock()) });
+      if (rechecked.reason !== undefined) return { refusal: rechecked.reason };
+      if (monotonicNow() >= waitUntil) return currentAnswer('lock-busy');
+      slot = nextClaim(run, claimClock(), latestExpiry);
+    }
+  }
+  const candidate = slot;
   options.event?.('after-claim-choice');
   const { slots: initialSlots, research: initial, plan, finishedAnswer } = decide();
   if (finishedAnswer) return finishedAnswer;

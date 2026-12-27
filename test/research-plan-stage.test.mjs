@@ -983,7 +983,7 @@ test('two simultaneous plan steps use one claim and one capture', async t => {
   const fx = await fixture(t);
   await handIn(fx);
   let second;
-  const first = await ask(fx, { event(point) { if (point === 'after-plan-file') second = ask(fx); } });
+  const first = await ask(fx, { event(point) { if (point === 'after-plan-file') second = ask(fx, { leaseWaitMs: 0 }); } });
   assert.deepEqual(first.plan, plan('complete', { created: 3 }));
   const losing = await second;
   assert.equal(losing.status, 'lock-busy');
