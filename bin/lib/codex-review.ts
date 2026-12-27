@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { PACKAGE_ROOT } from './host-install.ts';
 import { resolveVault } from './resolve.ts';
-import { ledgerRoot, renderEvidence } from './gate.ts';
+import { REVIEW_VERDICTS } from './gate-contract.ts';
+import { ledgerRoot } from './gate-ledger.ts';
+import { renderEvidence } from './gate-render.ts';
 import type { createGate } from './gate.ts';
 import { checkCitations, extractCitations } from './citations.ts';
 import { buildManifest } from './manifest.ts';
@@ -49,7 +51,9 @@ type ReviewRequest = {
   units: string[];
   vaultPath: string;
 };
-type ReviewVerdict = 'PASS' | 'FAIL-as-sent' | 'READS' | 'REVISE';
+const LESSON_VERDICTS: readonly ['READS', 'REVISE'] = ['READS', 'REVISE'];
+type ReviewVerdict = (typeof REVIEW_VERDICTS | typeof LESSON_VERDICTS)[number];
+const REVIEW_VERDICT_LINE = new RegExp(`^VERDICT:\\s*(${[...REVIEW_VERDICTS, ...LESSON_VERDICTS].join('|')})\\b`, 'gm');
 type ReviewReport = {
   format: 1;
   host: 'codex';
@@ -136,8 +140,8 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     const response = events.flatMap(({ type, item }: Record<string, unknown>) =>
       type === 'item.completed' && isRecord(item) && item.type === 'agent_message' ? [item] : []).at(-1)?.text ?? '';
     if (typeof response !== 'string') throw new Error('Codex review returned an error');
-    const verdicts = [...response.matchAll(/^VERDICT:\s*(PASS|FAIL-as-sent|READS|REVISE)\b/gm)].map((match: RegExpMatchArray) => match[1]);
-    const allowed: ReviewVerdict[] = request.role === 'claims-reviewer' ? ['PASS', 'FAIL-as-sent'] : ['READS', 'REVISE'];
+    const verdicts = [...response.matchAll(REVIEW_VERDICT_LINE)].map((match: RegExpMatchArray) => match[1]);
+    const allowed: readonly ReviewVerdict[] = request.role === 'claims-reviewer' ? REVIEW_VERDICTS : LESSON_VERDICTS;
     const verdict = allowed.find((allowedVerdict: ReviewVerdict) => allowedVerdict === verdicts[0]);
     if (verdicts.length !== 1 || !verdict) throw new Error('missing, conflicting or invalid reviewer verdict');
     if (hash(readFileSync(request.file)) !== request.draftHash) throw new Error('draft changed during review; result not recorded');

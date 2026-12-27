@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Gate modules:** `bin/lib/gate.ts` is split by responsibility and the gate's words have one definition. No behaviour changes.
+
 ## [0.25.0] - 2026-12-27
 
 - **Tests:** the lint path display test runs in check mode on deep vaults and reports the child's exit status, signal and stderr when it fails.

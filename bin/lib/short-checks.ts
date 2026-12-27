@@ -3,7 +3,8 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isInsideWorkspaceFolder } from './containment.ts';
-import { appendLedgerRow, contentHash, ledgerRoot, ledgerRows } from './gate.ts';
+import { appendLedgerRow, ledgerRoot, ledgerRows } from './gate-ledger.ts';
+import { contentHash } from './gate-format.ts';
 import { teachGate } from './teach-gate.ts';
 import { HTTP } from './http-status.ts';
 import { isLessonWorkspace } from './lesson-format.ts';

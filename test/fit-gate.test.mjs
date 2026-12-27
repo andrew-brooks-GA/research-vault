@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
 import { fitHash, fitSubject, lessonFits, prepareRubric, recordFit } from '../bin/lib/fit.ts';
 import { storeFitPrompt, storeFitReply } from '../bin/lib/fit-store.ts';
-import { appendLedgerRow, ledgerRows } from '../bin/lib/gate.ts';
+import { appendLedgerRow, ledgerRows } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { testEnv } from './helpers.mjs';
 

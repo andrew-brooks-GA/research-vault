@@ -7,11 +7,13 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { VERDICTS, renderEvidence, renderVerification, ledgerRoot, appendLedgerRow } from '../lib/gate.ts';
+import { FAIL_AS_SENT, isVerdict, VERDICTS } from '../lib/gate-contract.ts';
+import { renderEvidence, renderVerification } from '../lib/gate-render.ts';
+import { appendLedgerRow, ledgerRoot, PACKET_EVENT } from '../lib/gate-ledger.ts';
 import { passing } from '../lib/gate-decision.ts';
 import { teachGate } from '../lib/teach-gate.ts';
-import type { RoundFields } from '../lib/gate.ts';
-import { PACKET_EVENT, dispatchHash, prepareRound, roundFields, roundHash, verdictExcerpts, verdictPins, worklist } from '../lib/gate-kept.ts';
+import type { RoundFields } from '../lib/gate-round.ts';
+import { dispatchHash, prepareRound, roundFields, roundHash, verdictExcerpts, verdictPins, worklist } from '../lib/gate-round.ts';
 import { pinEvidencePrints } from '../lib/pin-evidence.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
@@ -49,7 +51,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | record <file> FAIL-as-sent [note] --reply <file> --dispatch <hash> [--extra ids] | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]`;
+const USAGE = `usage: research-vault gate evidence <draft> [--extra ids] [--changed] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> <${VERDICTS.join('|')}> [note] [--expect <hash>] | record <file> ${FAIL_AS_SENT} [note] --reply <file> --dispatch <hash> [--extra ids] | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]`;
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -96,13 +98,13 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
     case 'record': {
       const expect = textFlag(args, 'expect');
       // --expect (or --expect=<hash>) is refused unless it is a SHA-256 in hex.
-      if (verdict === undefined || !VERDICTS.includes(verdict) || ('expect' in args && !SHA256_HEX.test(expect ?? ''))) return usage;
+      if (verdict === undefined || !isVerdict(verdict) || ('expect' in args && !SHA256_HEX.test(expect ?? ''))) return usage;
       const replyFile = textFlag(args, 'reply');
       const dispatch = textFlag(args, 'dispatch');
       let reply;
       // --reply and --dispatch go together, and only with a failed round.
       if ('reply' in args || 'dispatch' in args) {
-        if (!replyFile || verdict !== 'FAIL-as-sent' || !dispatch || !SHA256_HEX.test(dispatch)) return usage;
+        if (!replyFile || verdict !== FAIL_AS_SENT || !dispatch || !SHA256_HEX.test(dispatch)) return usage;
         reply = { file: replyFile, dispatch, extra: csvList(args.extra) };
       }
       return { subcommand, ...draft, verdict, note, expect, reply };
@@ -178,7 +180,7 @@ function evidencePolicy(
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
   const { reviewHash, sha256 } = prepared.state;
   // With --changed, the list of a Markdown draft or a short page holds only the citations in the changed units
-  // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-kept.ts).
+  // (evidenceFor), and a unit whose support a failed round keeps is not among them (gate-round.ts).
   const { round, evidence } = prepared.read(changedOnly, extra);
   const changed = changedOnly ? round.asked : null;
   const kept = Object.keys(round.kept);
@@ -255,7 +257,7 @@ function recordPolicy(
     hasPins ||= whole.pins.length > 0;
     selects ||= hasPins || Object.keys(whole.excerpts).length > 0;
   }
-  if (verdict !== 'FAIL-as-sent') {
+  if (verdict !== FAIL_AS_SENT) {
     // Said before the hashes are compared, since a changed excerpt also gives another hash.
     const { problem: fallen, excerpts } = verdictExcerpts(teachGate, repoRoot, absoluteFile, vaultPath, reviewed);
     if (fallen) {

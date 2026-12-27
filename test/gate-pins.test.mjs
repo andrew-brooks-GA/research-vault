@@ -6,9 +6,9 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
 import { run as gateRun } from '../bin/commands/gate.ts';
-import { reviewerHash } from '../bin/lib/gate.ts';
+import { reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { dispatchHash } from '../bin/lib/gate-kept.ts';
+import { dispatchHash } from '../bin/lib/gate-round.ts';
 
 const NOW = new Date('2026-02-01T00:00:00Z');
 const PROCESS_TIMEOUT = 10_000;

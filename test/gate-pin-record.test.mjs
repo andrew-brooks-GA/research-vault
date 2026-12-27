@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { pinEvidencePrints } from '../bin/lib/pin-evidence.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { codeRepo, REPO_ROOT, testEnv } from './helpers.mjs';

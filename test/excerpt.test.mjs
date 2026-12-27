@@ -17,7 +17,7 @@ import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { buildExport } from '../bin/lib/exportjsonl.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';

@@ -5,7 +5,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { TYPE_FOLDER } from '../bin/lib/fsutil.ts';
-import { coreGate, LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { coreGate } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 

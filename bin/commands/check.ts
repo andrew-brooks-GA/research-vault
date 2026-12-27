@@ -18,7 +18,7 @@ import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
 import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
-import { ledgerRoot } from '../lib/gate.ts';
+import { ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';

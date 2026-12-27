@@ -27,7 +27,7 @@ import { changedParts, keptHashes, readerBrief } from '../lib/short-reader.ts';
 import { replayPage, REPLAY_TIMEOUT_MS, spaceText } from '../lib/short-replay.ts';
 import type { ReplayRow } from '../lib/short-replay.ts';
 import { assertStorable, storeRun } from '../lib/short-run.ts';
-import { appendLedgerRow } from '../lib/gate.ts';
+import { appendLedgerRow } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';

@@ -12,7 +12,7 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
-import { relativeFile } from '../bin/lib/gate.ts';
+import { relativeFile } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';

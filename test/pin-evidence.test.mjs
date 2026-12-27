@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { codeRepo, fixtureVault, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const source = {

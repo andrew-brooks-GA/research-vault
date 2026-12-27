@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import { isInside } from './containment.ts';
 import { atomicTemporaryKind } from './atomic-file.ts';
 import { ENTRY_FOLDERS } from './fsutil.ts';
-import { inspectLedger, LEDGER_FILENAME } from './gate.ts';
+import { inspectLedger, LEDGER_FILENAME } from './gate-ledger.ts';
 import { subjectVersionKey } from './ids.ts';
 import type { MalformedEntry } from './malformed.ts';
 import { buildManifest, manifestState } from './manifest.ts';

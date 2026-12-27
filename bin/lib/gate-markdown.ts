@@ -81,3 +81,5 @@ export const markdownProvider: GateFormatProvider = ({ text }) => {
   if (!ranges.length) return undefined;
   return { units: proseHashInputs(text, ranges), ranges };
 };
+
+export type UnitRange = Readonly<MarkdownUnit>;

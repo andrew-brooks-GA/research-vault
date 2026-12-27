@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { codeRepo, LUA_A, REPO_ROOT, testEnv } from './helpers.mjs';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');

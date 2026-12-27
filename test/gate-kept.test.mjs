@@ -1,4 +1,4 @@
-// What a failed claims round keeps (bin/lib/gate-kept.ts): which units a reviewer's reply settles, when they are left
+// What a failed claims round keeps (bin/lib/gate-round.ts): which units a reviewer's reply settles, when they are left
 // out of the next round, and that they never stand in for a passing verdict.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,9 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from '../bin/commands/gate.ts';
-import { coreGate, LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate.ts';
+import { coreGate } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { dispatchHash, readReply, roundOf } from '../bin/lib/gate-kept.ts';
+import { dispatchHash, roundOf } from '../bin/lib/gate-round.ts';
+import { readReply } from '../bin/lib/gate-reply.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
 import { shortRefusal, shortSubject } from '../bin/lib/short-checks.ts';
 import { codeRepo, fixtureVault, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';

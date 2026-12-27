@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { testEnv } from './helpers.mjs';
 import { readBrand } from '../bin/lib/brand.ts';
 import { isInside } from '../bin/lib/containment.ts';
-import { ledgerRoot } from '../bin/lib/gate.ts';
+import { ledgerRoot } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';

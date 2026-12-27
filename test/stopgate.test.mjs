@@ -6,7 +6,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
-import { contentHash, LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { contentHash } from '../bin/lib/gate-format.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.ts';
 

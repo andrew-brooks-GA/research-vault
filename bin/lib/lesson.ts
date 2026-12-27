@@ -29,7 +29,7 @@ import { builtPages, courseFindings, pageNumber } from './short-course.ts';
 import { bodyText } from './stored-body.ts';
 import { lintShortFolder, SHORT_DIR } from './short-lesson.ts';
 import { learnerChecks, learnerParts } from './short-advice.ts';
-import { ledgerRoot, ledgerRows } from './gate.ts';
+import { ledgerRoot, ledgerRows } from './gate-ledger.ts';
 import { teachGate } from './teach-gate.ts';
 import type { StoredTexts } from './short-lesson.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';

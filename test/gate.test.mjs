@@ -16,7 +16,10 @@ import { run as gateRun } from '../bin/commands/gate.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { mdUnits, LEDGER_FILENAME, contentHash, reviewerHash, renderEvidence } from '../bin/lib/gate.ts';
+import { mdUnits } from '../bin/lib/gate-markdown.ts';
+import { LEDGER_FILENAME, reviewerHash } from '../bin/lib/gate-ledger.ts';
+import { contentHash } from '../bin/lib/gate-format.ts';
+import { renderEvidence } from '../bin/lib/gate-render.ts';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gate');
 
@@ -54,7 +57,7 @@ function draft(content = 'draft body\n') {
 }
 
 test('appendLedgerRow appends exactly one JSON line after the existing lines', async (t) => {
-  const { appendLedgerRow } = await import('../bin/lib/gate.ts');
+  const { appendLedgerRow } = await import('../bin/lib/gate-ledger.ts');
   const root = tmpVault('rv-gate-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, LEDGER_FILENAME);
@@ -69,7 +72,7 @@ test('appendLedgerRow appends exactly one JSON line after the existing lines', a
 });
 
 test('ledgerRows reads rows of both event names in file order', async (t) => {
-  const { ledgerRows: readLedgerRows } = await import('../bin/lib/gate.ts');
+  const { ledgerRows: readLedgerRows } = await import('../bin/lib/gate-ledger.ts');
   const root = tmpVault('rv-gate-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const rows = [{ event: 'fit', verdict: 'FITS' }, { event: 'claims', verdict: 'PASS' }];
@@ -2581,7 +2584,7 @@ test('repeated Markdown headings keep their suffixes without rescanning prior un
     const { mdUnits } = await import(url);
     const headings = mdUnits('# Repeat\n'.repeat(8000));
     return [headings.slice(0, 3).map(unit => unit.unit), headings.at(-1).unit.length];
-  }, new URL('../bin/lib/gate.ts', import.meta.url).href);
+  }, new URL('../bin/lib/gate-markdown.ts', import.meta.url).href);
   assert.deepEqual(result, [['sec:repeat', 'sec:repeat#', 'sec:repeat##'], 'sec:repeat'.length + 7999]);
 });
 
@@ -2688,7 +2691,7 @@ for (const place of ['inside', 'outside']) {
 
 test('ledger file reports a symbolic link substituted at open', async (t) => {
   if (!fs.constants.O_NOFOLLOW) return t.skip('O_NOFOLLOW unavailable');
-  const { appendLedgerRow } = await import('../bin/lib/gate.ts');
+  const { appendLedgerRow } = await import('../bin/lib/gate-ledger.ts');
   const { root, file } = draft();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, LEDGER_FILENAME);

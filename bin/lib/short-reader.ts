@@ -3,7 +3,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { displayPath, escapePathControls } from './containment.ts';
-import { contentHash } from './gate.ts';
+import { contentHash } from './gate-format.ts';
 import { lessonIdOf, lessonNumberOf, readPath } from './lesson-format.ts';
 import { shortSubject } from './short-checks.ts';
 import type { ShortSubject } from './short-checks.ts';
