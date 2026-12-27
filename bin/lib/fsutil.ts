@@ -15,13 +15,20 @@ const FILE_PERMISSIONS_MASK = 0o7777;
 
 type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined; includeRaw?: boolean };
 type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string };
-type ShapedEntry = Entry & { data: ShapedFields };
+export type ShapedEntry = Entry & { data: ShapedFields };
 type EntryData = Parameters<typeof serializeFrontmatter>[0];
 type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: number };
 
 export const TYPE_FOLDER: Record<'source' | 'note' | 'synthesis' | 'snippet' | 'experiment' | 'question', string> = { source:'sources', note:'notes', synthesis:'synthesis', snippet:'snippets', experiment:'experiments', question:'questions' };
 export const FOLDER_TYPE: Record<string, string> = Object.fromEntries(Object.entries(TYPE_FOLDER).map(([type, folder]: [string, string]) => [folder, type]));
 export const ENTRY_FOLDERS: string[] = Object.values(TYPE_FOLDER);
+
+const TEMPORARY_NAME = /^(?<prefix>\.rv-atomic-|.+\.md\.)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/s;
+
+export function atomicTemporaryKind(name: string): 'atomic' | 'operation' | null {
+  const prefix = TEMPORARY_NAME.exec(name)?.groups?.prefix;
+  return prefix === undefined ? null : prefix === '.rv-atomic-' ? 'atomic' : 'operation';
+}
 
 export function walkEntries(vaultPath: string, { onSkippedLink }: { onSkippedLink?: (path: string) => void } = {}): string[] {
   const files = [];

@@ -83,21 +83,27 @@ function readProjectConfig(path: string): string {
   return bytes.toString('utf8');
 }
 
-// Walk up from startDir; the nearest .research-vault.json wins. Returns { path, raw } or null.
-export function findProjectConfig(startDir: string, hooks: ReadHooks = {}): { path: string; raw: string } | null {
+// Walk up from startDir; the nearest .research-vault.json wins.
+export function findProjectConfigPath(startDir: string, hooks: ReadHooks = {}): string | null {
   const exists = hooks.existsSync ?? realExists;
-  const read = hooks.readFileSync ?? (hooks.existsSync === undefined ? readProjectConfig : realRead);
   const ws = hooks.workspaceDir;
   let dir = startDir;
   for (;;) {
     const candidate = join(dir, PROJECT_CONFIG_FILENAME);
     // Configs inherited from above the workspace are still discovered normally.
     const inside = !ws || !isInside(ws, candidate, undefined, null) || isInside(ws, candidate);
-    if (inside && exists(candidate)) return { path: candidate, raw: read(candidate, 'utf8') };
+    if (inside && exists(candidate)) return candidate;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+export function findProjectConfig(startDir: string, hooks: ReadHooks = {}): { path: string; raw: string } | null {
+  const path = findProjectConfigPath(startDir, hooks);
+  if (!path) return null;
+  const read = hooks.readFileSync ?? (hooks.existsSync === undefined ? readProjectConfig : realRead);
+  return { path, raw: read(path, 'utf8') };
 }
 
 function assertEnum(value: string, field: string, allowed: readonly string[]): void {

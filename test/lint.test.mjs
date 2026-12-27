@@ -32,13 +32,12 @@ function invoke(vault, args) {
   return r;
 }
 const readers = [
-  ['search', '--text', 'good'],
   ['capture', '--type', 'source', '--title', 'New', '--source-type', 'article', '--url', 'https://example.org/new'],
   ['check', 'sources/2026-01-01-good.md'],
   ['verify', '--id', badId, '--method', 'human-spot-check', '--result', 'confirmed'],
-  ['related', badId], ['compile'], ['export'],
+  ['compile'], ['export'],
 ];
-for (const args of [...readers.slice(0, 3), ['lint', '--check']]) {
+for (const args of [...readers.slice(0, 2), ['lint', '--check']]) {
   test(`bad-entry parse failure names the path: ${args[0]}`, t => {
     const { vault, path } = damagedVault(t);
     writeFileSync(path, 'not frontmatter\n');
@@ -327,6 +326,20 @@ test('lint emits ENCODING_BOM and ENCODING_CRLF directly (not just via the fix p
   const codes = lintVault(dir, REPO_ROOT).violations.map(v => v.code);
   assert.ok(codes.includes('ENCODING_BOM'), 'expected ENCODING_BOM: ' + codes.join(','));
   assert.ok(codes.includes('ENCODING_CRLF'), 'expected ENCODING_CRLF: ' + codes.join(','));
+});
+
+test('lint --check reports a missing manifest as stale', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  rmSync(join(dir, '.vault-manifest.json'), { force: true });
+  assert.ok(lintAndReport(dir, { check: true }).violations.some(v => v.code === 'MANIFEST_STALE'));
+});
+
+test('lint --check reports a manifest that is not JSON as stale', t => {
+  const dir = freshVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, '.vault-manifest.json'), 'invalid JSON');
+  assert.ok(lintAndReport(dir, { check: true }).violations.some(v => v.code === 'MANIFEST_STALE'));
 });
 
 test('lint --check flags MANIFEST_STALE when only backlinks go stale (not just entries)', () => {

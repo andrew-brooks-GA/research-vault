@@ -817,3 +817,19 @@ test('replaying a receipt that reused an old-form source records the conflict wi
   after.delete(receiptPath);
   assert.deepEqual(after, before);
 });
+
+test('an operation deletes the abandoned temporary file of an operation and leaves one of an ordinary write', t => {
+  const f = fixture();
+  const root = fs.realpathSync(f.root);
+  assert.match(relative(fs.realpathSync(tmpdir()), root), /^rv-op \$; [^/\\]+$/);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = join(f.vault, 'questions');
+  fs.mkdirSync(folder);
+  const operation = join(folder, 'abandoned.md.12345678-1234-1234-1234-123456789abc.tmp');
+  const atomic = join(folder, '.rv-atomic-12345678-1234-1234-1234-123456789abc.tmp');
+  fs.writeFileSync(operation, 'abandoned operation');
+  fs.writeFileSync(atomic, 'ordinary write');
+  assert.equal(f.run().operation.phase, 'complete');
+  assert.equal(fs.existsSync(operation), false);
+  assert.equal(fs.readFileSync(atomic, 'utf8'), 'ordinary write');
+});

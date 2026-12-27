@@ -3,7 +3,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { buildManifest, matchRows } from '../lib/manifest.ts';
-import { walkEntries, readEntry } from '../lib/fsutil.ts';
+import { walkEntries } from '../lib/fsutil.ts';
+import { malformedNotice, readUnlessMalformed } from '../lib/malformed.ts';
+import type { MalformedEntry, OnMalformed } from '../lib/malformed.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { staleness } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
@@ -20,7 +22,7 @@ import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
 type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
-type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown };
+type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown; onMalformed?: OnMalformed };
 type ManifestRow = ReturnType<typeof buildManifest>['entries'][number];
 type SemanticHit = { score: number; chunk: { index: number; start: number; end: number; total: number } };
 type RankedRow = ManifestRow & SemanticHit;
@@ -58,16 +60,19 @@ export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>
 
 export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
   const schema = loadSchema(pluginRoot, { vaultPath });
-  let rows = buildManifest(vaultPath, filters.usageNow).entries;
+  const { onMalformed } = filters;
+  let rows = buildManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
   if (!filters.includeSuperseded) rows = rows.filter((row: ManifestRow) => row.status !== 'superseded');
   rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
   if (filters.body) {
     const needle = filters.body.toLowerCase();
     const bodyById = new Map<string, string>();
+    // The manifest pass already collected these entries for the notice.
+    const skipMalformed = onMalformed && (() => {});
     for (const abs of walkEntries(vaultPath)) {
-      const entry = readEntry(abs, { folderChecked: true });
-      bodyById.set(entry.id, (entry.body || '').toLowerCase());
+      const entry = readUnlessMalformed(abs, vaultPath, skipMalformed);
+      if (entry) bodyById.set(entry.id, (entry.body || '').toLowerCase());
     }
     rows = rows.filter((row: ManifestRow) => (bodyById.get(row.id) || '').includes(needle));
   }
@@ -88,7 +93,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     throw new Error('embedding index was built for another endpoint or model; run embed again');
   }
   const schema = loadSchema(pluginRoot, { vaultPath });
-  const rows = matchRows(buildManifest(vaultPath, filters.usageNow).entries.filter((row: ManifestRow) => row.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
+  const rows = matchRows(buildManifest(vaultPath, filters.usageNow, { onMalformed: filters.onMalformed }).entries.filter((row: ManifestRow) => row.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
   if (qv === undefined) throw new Error('semanticSearch: expected a query vector');
@@ -112,6 +117,11 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
   return ranked.sort((left: RankedRow, right: RankedRow) => right.score - left.score).slice(0, Number(filters.limit) || SEMANTIC_RESULT_DEFAULT_LIMIT);
 }
 
+function warnMalformed(entries: readonly MalformedEntry[]): void {
+  const notice = malformedNotice(entries);
+  if (notice) process.stderr.write(`search: ${notice}\n`);
+}
+
 function warnUsageRefusal(error: unknown): void {
   if (error !== null && (typeof error === 'object' || typeof error === 'function') && 'code' in error && error.code === VAULT_PATH_OUTSIDE) {
     process.stderr.write(`search: usage log was not written because it resolves outside the vault (${USAGE_LOG})\n`);
@@ -131,7 +141,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const text = textFlag(args, 'text');
   const body = textFlag(args, 'body');
   const sort = textFlag(args, 'sort');
-  const rows = searchVault(vaultPath, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, text, body, includeSuperseded: !!args['include-superseded'], sort, now, usageNow });
+  const malformed: MalformedEntry[] = [];
+  const rows = searchVault(vaultPath, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, text, body, includeSuperseded: !!args['include-superseded'], sort, now, usageNow, onMalformed: (entry) => malformed.push(entry) });
+  warnMalformed(malformed);
   // The usage log (spec 29): the facets and the ids returned; --text only behind usage.text.
   try {
     const cwd = textFlag(args, 'cwd') ?? process.cwd();
@@ -155,13 +167,15 @@ async function runSemantic(args: ReturnType<typeof parseArgs>, now: string, usag
   const gate = embeddingGate('search', { cwd, 'ack-data-egress': !!args['ack-data-egress'] });
   if (!gate) return EXIT_FAIL;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
+  const malformed: MalformedEntry[] = [];
   let rows;
   try {
-    rows = await semanticSearch(vaultPath, gate.cfg, semantic, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, limit: args.limit, now, usageNow }, { fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
+    rows = await semanticSearch(vaultPath, gate.cfg, semantic, { type: args.type, domain: args.domain, topic: args.topic, series: args.series, limit: args.limit, now, usageNow, onMalformed: (entry) => malformed.push(entry) }, { fetch: typeof args.fetch === 'function' ? args.fetch : undefined });
   } catch (searchError) {
     if (!(searchError instanceof Error)) throw searchError;
     process.stderr.write(`search refused: ${screenText(searchError.message, REFUSAL_TEXT_MAX)}\n`); return EXIT_FAIL;
   }
+  warnMalformed(malformed);
   try {
     const usage = loadProjectConfig(cwd ?? process.cwd(), { schema: loadSchema(PLUGIN_ROOT) })?.config?.usage;
     appendUsage(vaultPath, { kind: 'queried', via: 'search', semantic: true, type: args.type, topic: args.topic, outcome: rows.length ? 'hits' : 'no-match', ids: rows.map((row: RankedRow) => row.id), text: usage?.text === true ? semantic : undefined }, usageNow);

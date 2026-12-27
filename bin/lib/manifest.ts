@@ -4,7 +4,9 @@ import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
-import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { walkEntries, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { readUnlessMalformed } from './malformed.ts';
+import type { OnMalformed } from './malformed.ts';
 import { excerptProblem } from './excerpt.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -90,13 +92,15 @@ export function lastVerified(verifications?: ShapedFields['verifications'] | nul
     .map((verification: Readonly<Record<string, unknown>>) => verification.date).sort().pop() || null;
 }
 
-export function buildManifest(vaultPath: string, now: unknown = new Date()): Manifest {
+export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed }: { onMalformed?: OnMalformed | undefined } = {}): Manifest {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('buildManifest: now must be a Date');
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const { id, data } = readEntry(abs, { vaultPath });
+    const entry = readUnlessMalformed(abs, vaultPath, onMalformed);
+    if (!entry) continue;
+    const { id, data } = entry;
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,
@@ -153,6 +157,19 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
 }
 
 // Edges whose `to` names no entry: what lint reports as DANGLING_REF, for the command that writes.
+export const MANIFEST_FILENAME = '.vault-manifest.json';
+
+export function manifestState(vaultPath: string, now: unknown, fresh = buildManifest(vaultPath, now)): 'current' | 'stale' | 'missing' {
+  const comparable = ({ generated, ...rest }: Readonly<Record<string, unknown>>) => JSON.stringify(rest);
+  const path = join(vaultPath, MANIFEST_FILENAME);
+  assertInsideVault(vaultPath, path);
+  if (!existsSync(path)) return 'missing';
+  const text = readFileSync(path, 'utf8');
+  let stored: unknown;
+  try { stored = parseJson(text); } catch { return 'stale'; }
+  return isRecord(stored) && comparable(stored) === comparable(fresh) ? 'current' : 'stale';
+}
+
 export function danglingEdges(manifest: ManifestEntries & { edges: readonly ManifestEdge[] }): ManifestEdge[] {
   const ids = new Set(manifest.entries.map((entry: { id: string }) => entry.id));
   return manifest.edges.filter((edge: ManifestEdge) => !ids.has(edge.to));
@@ -194,7 +211,7 @@ export function writeFolderManifest(dir: string, manifest: ManifestEntries & Rea
 }
 
 function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>>): void {
-  const path = join(vaultPath, '.vault-manifest.json');
+  const path = join(vaultPath, MANIFEST_FILENAME);
   assertInsideVault(vaultPath, path);
   refuseShrink(vaultPath, path, manifest);
   const text = JSON.stringify(manifest, null, JSON_INDENT);

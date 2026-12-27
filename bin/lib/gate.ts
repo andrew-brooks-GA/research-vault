@@ -164,12 +164,12 @@ function checkLedgerFile(ledger: string, stat: Stats): void {
 }
 
 // Read the existing lines and, for an append, finish a cut line on the same descriptor.
-function readLedger(repoRoot: string, append?: string): string {
+function readLedger(repoRoot: string, append?: string): string | null {
   const ledger = join(repoRoot, LEDGER_FILENAME);
   const stat = lstatSync(ledger, { throwIfNoEntry: false });
   if (stat) checkLedgerFile(ledger, stat);
   assertInsideVault(repoRoot, ledger);
-  if (!stat && append === undefined) return '';
+  if (!stat && append === undefined) return null;
   const mode = append === undefined ? constants.O_RDONLY : constants.O_RDWR | constants.O_CREAT | constants.O_APPEND;
   let fd: number;
   try {
@@ -189,13 +189,23 @@ function readLedger(repoRoot: string, append?: string): string {
   } finally { closeSync(fd); }
 }
 
+export function inspectLedger(repoRoot: string): { rows: LedgerRow[]; damagedLines: number[] } | null {
+  const text = readLedger(repoRoot);
+  if (text === null) return null;
+  const rows: LedgerRow[] = [];
+  const damagedLines: number[] = [];
+  for (const [index, line] of text.split('\n').entries()) {
+    if (!line.trim()) continue;
+    let row: unknown;
+    try { row = parseJson(line); } catch { /* the line is damaged */ }
+    if (isRecord(row)) rows.push(row);
+    else damagedLines.push(index + 1);
+  }
+  return { rows, damagedLines };
+}
+
 export function ledgerRows(repoRoot: string): LedgerRow[] {
-  return readLedger(repoRoot).split('\n').filter(Boolean).flatMap((line: string) => {
-    try {
-      const row = parseJson(line);
-      return isRecord(row) ? [row] : [];
-    } catch { return []; }
-  });
+  return inspectLedger(repoRoot)?.rows ?? [];
 }
 
 export function appendLedgerRow(repoRoot: string, row: LedgerRow): void {
