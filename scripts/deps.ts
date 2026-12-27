@@ -787,6 +787,7 @@ export const COUPLINGS: Coupling[] = [
       ['bin/lib/writer-lock.ts', endpoint, 'the vault writer lock layout', literal])),
   ...['mkdir', 'path'].map<Coupling>(stage =>
     ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the writer lock refusal stage', `'${stage}'`]),
+  ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the refusal line of a fault in taking the lock', 'failed at'],
   ...["'quote-matched'", "'inconclusive'", "'confirmed'", "'body'", "'page'", 'foundIn']
     .map<Coupling>(literal => ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the tests pin the inherited quote evidence', literal]),
   ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the test pins the inherited reason for an unfound quote',

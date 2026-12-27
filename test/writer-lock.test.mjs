@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { syncBuiltinESMExports } from 'node:module';
 import { runInit } from '../bin/commands/init.ts';
 import fs, { realpathSync, lstatSync, readdirSync, readlinkSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as writerLock from '../bin/lib/writer-lock.ts';
 import os, { hostname } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
@@ -885,4 +885,77 @@ test('a lock record that cannot be looked at is reported as an owner failure alo
   assert.deepEqual(readdirSync(lock), ['owner.json']);
   assert.equal(readRecord(lock).operationId, 'test');
   assert.deepEqual(refused, { kind: 'failed', line: `writer lock ${lock}: failed at owner (EACCES)` });
+});
+
+async function refusedWrite(vault) {
+  let called = false;
+  const answer = await writerLock.writeToVault(vault, 'test', () => { called = true; }, { waitMs: 0 });
+  assert.equal(called, false);
+  return answer;
+}
+function failLockCreation(t, lock, code) {
+  intercept(t, fs, 'mkdirSync', (mkdir, path, ...args) => {
+    if (path === lock) throw Object.assign(new Error('injected failure'), { code });
+    return mkdir(path, ...args);
+  });
+}
+
+test('a writer that cannot make the lock removes the operations folder it made', async t => {
+  const vault = fixture(t);
+  const lock = lockIn(vault);
+  writeFileSync(join(vault, 'keep.md'), 'kept bytes');
+  const before = snapshot(vault);
+  failLockCreation(t, lock, 'ENOSPC');
+  const answer = await refusedWrite(vault);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(answer, { refused: { kind: 'failed', line: `writer lock ${lock}: failed at mkdir (ENOSPC)` } });
+});
+
+test('a writer that cannot write its owner record removes the operations folder it made', async t => {
+  const vault = fixture(t);
+  const lock = lockIn(vault);
+  const before = snapshot(vault);
+  intercept(t, fs, 'openSync', (open, path, ...args) => {
+    if (typeof path === 'string' && dirname(path) === lock) throw Object.assign(new Error('injected failure'), { code: 'EIO' });
+    return open(path, ...args);
+  });
+  const answer = await refusedWrite(vault);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(answer, { refused: { kind: 'failed', line: `writer lock ${lock}: failed at owner (EIO)` } });
+});
+
+test('a writer that cannot make the lock leaves an operations folder that was there', async t => {
+  const vault = fixture(t);
+  mkdirSync(join(vault, '.capture-operations'));
+  const before = snapshot(vault);
+  failLockCreation(t, lockIn(vault), 'ENOSPC');
+  await refusedWrite(vault);
+  assert.deepEqual(snapshot(vault), before);
+});
+
+test('a writer that meets a held lock leaves the operations folder it made', async t => {
+  const vault = fixture(t);
+  failLockCreation(t, lockIn(vault), 'EEXIST');
+  const answer = await refusedWrite(vault);
+  assert.equal(answer.refused.kind, 'held');
+  assert.deepEqual(snapshot(vault), [['.capture-operations', null]]);
+});
+
+test('a writer that cannot check the operations folder it made removes that folder', async t => {
+  const vault = fixture(t);
+  const operations = join(vault, '.capture-operations');
+  writeFileSync(join(vault, 'keep.md'), 'kept bytes');
+  const before = snapshot(vault);
+  let failed = false;
+  intercept(t, fs, 'lstatSync', (look, path, ...args) => {
+    if (path === operations && !failed) {
+      failed = true;
+      throw Object.assign(new Error('injected failure'), { code: 'EIO' });
+    }
+    return look(path, ...args);
+  });
+  const answer = await refusedWrite(vault);
+  assert.equal(failed, true);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(answer, { refused: { kind: 'failed', line: `writer lock ${lockIn(vault)}: failed at directory (EIO)` } });
 });

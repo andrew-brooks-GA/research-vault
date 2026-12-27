@@ -33,19 +33,41 @@ export const writerLockPlace = (vault: string): LockPlace => ({
 
 const ownedRecords = new Map<string, Buffer>();
 
-function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
-  const dir = dirname(lock);
+function removeEmptyFolder(root: string, folder: string): void {
+  try { assertInsideVault(root, folder); rmdirSync(folder); } catch {}
+}
+
+// Returns whether this call made the folder.
+function makeLockParent(root: string, parent: string): boolean {
+  if (resolve(root) === resolve(parent)) return false;
+  assertInsideVault(root, dirname(parent));
+  return mkdirSync(parent, { recursive: true, mode: LOCK_MODE }) !== undefined;
+}
+
+function checkLockParent(root: string, parent: string): void {
+  if (resolve(root) === resolve(parent)) return;
+  assertInsideVault(root, parent);
+  if (!lstatSync(parent).isDirectory()) {
+    throw Object.assign(new Error('expected a real lock parent, no links'), { code: VAULT_PATH_OUTSIDE });
+  }
+}
+
+function takeLock(place: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
+  const { root, lock } = place;
+  const parent = dirname(lock);
+  let madeParent: boolean;
+  try { madeParent = makeLockParent(root, parent); }
+  catch (error) { return { stage: 'directory', error, lock }; }
+  const taken = takeLockFolder(place, operationId, clock, beforeOwner);
+  // After a held lock another writer can be about to use the folder.
+  if (madeParent && taken.stage !== undefined && !heldFailure(taken)) removeEmptyFolder(root, parent);
+  return taken;
+}
+
+function takeLockFolder({ root, lock }: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
   const owner = join(lock, 'owner.json');
-  try {
-    if (resolve(root) !== resolve(dir)) {
-      assertInsideVault(root, dirname(dir));
-      mkdirSync(dir, { recursive: true, mode: LOCK_MODE });
-      assertInsideVault(root, dir);
-      if (!lstatSync(dir).isDirectory()) {
-        throw Object.assign(new Error('expected a real lock parent, no links'), { code: VAULT_PATH_OUTSIDE });
-      }
-    }
-  } catch (error) { return { stage: 'directory', error, lock }; }
+  try { checkLockParent(root, dirname(lock)); }
+  catch (error) { return { stage: 'directory', error, lock }; }
   try { assertInsideVault(root, lock); }
   catch {
     // A contender can create the directory between the realpath and lstat checks. Resolve it again before mkdir.
@@ -63,9 +85,6 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
     }
     return { stage: 'mkdir', error, lock };
   }
-  const removeDirectory = () => {
-    try { assertInsideVault(root, lock); rmdirSync(lock); } catch {}
-  };
   let record: string;
   try {
     beforeOwner?.();
@@ -75,7 +94,7 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
     writeAtomic(owner, record, { vaultPath: root, mode: OWNER_MODE });
   } catch (error) {
     try { assertInsideVault(root, owner); unlinkSync(owner); } catch {}
-    removeDirectory();
+    removeEmptyFolder(root, lock);
     return { stage: 'owner', error, lock };
   }
   const expected = Buffer.from(record);
@@ -86,7 +105,7 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
       assertInsideVault(root, lock);
       if (!readOwner(root, owner, expected.length).bytes?.equals(expected)) return;
       unlinkSync(owner);
-      removeDirectory();
+      removeEmptyFolder(root, lock);
     } catch {}
   };
   return { lock, release };
