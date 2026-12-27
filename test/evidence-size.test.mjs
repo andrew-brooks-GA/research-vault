@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { renderEvidenceSize } from '../bin/lib/evidence-size.ts';
 import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -10,6 +11,13 @@ const SOURCE = '2026-01-01-direct';
 const BEHIND = '2026-01-01-indirect';
 const NOTE = '2026-01-01-note';
 const UNCITED_DRAFT = `# Title\n\n## Without citations\n\nAn introduction.\n\n## With citations\n\nSee ${SOURCE}.\n`;
+
+test("a list over 1000000 bytes names the skill's section, and one of exactly 1000000 bytes does not", () => {
+  const counts = { units: 1, entries: 1, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] };
+  const notice = '; over 1000000 bytes, see "A large list" in the research-claims-gate skill';
+  assert.equal(renderEvidenceSize({ ...counts, bytes: 1_000_001 }), `gate: evidence size: 1 unit, 1 entry, 1000001 bytes${notice}`);
+  assert.equal(renderEvidenceSize({ ...counts, bytes: 1_000_000 }), 'gate: evidence size: 1 unit, 1 entry, 1000000 bytes');
+});
 
 function fixture(t, text = UNCITED_DRAFT) {
   const root = realpathSync(tmpVault('rv-evidence-size-'));

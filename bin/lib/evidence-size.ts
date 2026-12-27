@@ -39,5 +39,6 @@ export function renderEvidenceSize({ units, entries, bytes, behindNotes, wholeFi
     line += `; ${unitCount(wholeFileUnits.length)} with no citation took the whole file's evidence: ${names}`;
     if (remaining > 0) line += ` and ${remaining} more`;
   }
+  if (bytes > LARGE_EVIDENCE_BYTES) line += `; over ${LARGE_EVIDENCE_BYTES} bytes, see "A large list" in the research-claims-gate skill`;
   return line;
 }
