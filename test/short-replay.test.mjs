@@ -154,7 +154,7 @@ test('CLI teach replay takes --network, and for a page that opens no container e
 });
 
 // Runs dockerRun in a process of its own, with a docker that writes each call to a file and does `start` for a start.
-function standIn(t, start, timeoutMs, { remove = 'exit 0', before = '' } = {}) {
+function standIn(t, start, timeoutMs, { remove = 'exit 0', before = '', cleanupTimeoutMs } = {}) {
   const bin = mkdtempSync(join(tmpdir(), 'rv-replay-docker-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const calls = join(bin, 'calls');
@@ -163,10 +163,10 @@ function standIn(t, start, timeoutMs, { remove = 'exit 0', before = '' } = {}) {
   chmodSync(join(bin, 'docker'), 0o755);
   const code = `import { dockerRun } from ${JSON.stringify(pathToFileURL(join(REPO_ROOT, 'bin', 'lib', 'short-replay.ts')).href)};
     ${before}
-    process.stdout.write(JSON.stringify(dockerRun({ image: 'img', shell: 'sh' }, 'true', { network: false, timeoutMs: ${timeoutMs} })));`;
+    process.stdout.write(JSON.stringify(dockerRun({ image: 'img', shell: 'sh' }, 'true', { network: false, timeoutMs: ${timeoutMs}, cleanupTimeoutMs: ${cleanupTimeoutMs} })));`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: testEnv({ PATH: `${bin}:${process.env.PATH}`, TMPDIR: bin }), stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => child.kill('SIGKILL'));
-  return { bin, child, calls: () => readFileSync(calls, 'utf8').trimEnd().split('\n') };
+  return { bin, child, callFile: calls, calls: () => readFileSync(calls, 'utf8').trimEnd().split('\n') };
 }
 // Waits at most 10 seconds, so that a run in which it never comes ends too.
 async function until(come) {
@@ -210,22 +210,71 @@ test('dockerRun ends at its time limit when the docker client ignores SIGTERM', 
   assert.match(calls().at(-1), /^rm -f -v /);
 });
 
-// Waits out the 30 seconds that a removal has.
+const HANGING_REMOVAL = 'echo "$$" > "$0.pid"; exec sleep 50';
+const TEST_CLEANUP_TIMEOUT_MS = 2_000;
+
+function removalPid(bin) {
+  const pidFile = join(bin, 'docker.pid');
+  return existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
+}
+
+function signalRemoval(pid, signal) {
+  if (pid <= 0) return false;
+  try { return process.kill(pid, signal); }
+  catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+    return false;
+  }
+}
+
 test('the process that removes a stopped replay\'s container ends a docker rm that hangs', { ...DOCKER, timeout: 60000 }, async (t) => {
-  const { bin, child, calls } = standIn(t, 'sleep 3', 20_000, { remove: 'echo "pid $$" >> "$0.pid"; exec sleep 50' });
+  const { bin, child, calls } = standIn(t, 'sleep 3', 20_000, { remove: HANGING_REMOVAL, cleanupTimeoutMs: TEST_CLEANUP_TIMEOUT_MS });
   await until(() => calls().at(-1).startsWith('start '));
   child.kill('SIGTERM');
   await once(child, 'exit');
-  const pidFile = join(bin, 'docker.pid');
-  await until(() => existsSync(pidFile));
-  const pid = Number(/\d+/.exec(readFileSync(pidFile, 'utf8'))[0]);
-  const alive = () => { try { return process.kill(pid, 0); } catch { return false; } };
-  assert.equal(alive(), true);
-  for (const end = Date.now() + 40_000; alive() && Date.now() < end;) await delay(200);
-  const left = alive();
-  if (left) process.kill(pid, 'SIGKILL');
-  assert.equal(left, false);
+  await until(() => removalPid(bin) > 0);
+  const pid = removalPid(bin);
+  for (const end = Date.now() + 20_000; signalRemoval(pid, 0) && Date.now() < end;) await delay(200);
+  assert.equal(signalRemoval(pid, 'SIGKILL'), false, 'the guard did not end docker rm within 20 s');
 });
+
+test('dockerRun reports a removal that hangs past the limit it was given', { ...DOCKER, timeout: 60000 }, async (t) => {
+  const { bin, child, calls } = standIn(t, 'exit 0', 20_000, { remove: HANGING_REMOVAL, cleanupTimeoutMs: TEST_CLEANUP_TIMEOUT_MS });
+  let printed = '';
+  child.stdout.on('data', (chunk) => { printed += chunk; });
+  try {
+    const result = await once(child, 'close', { signal: AbortSignal.timeout(15_000) }).catch((error) => {
+      if (error.name !== 'AbortError') throw error;
+      assert.fail('the run did not end within 15 s');
+    });
+    assert.deepEqual(result, [0, null]);
+    assert.match(calls().at(-1), /^rm -f -v /);
+    assert.match(JSON.parse(printed).problem, /^the container .* could not be removed \(.*ETIMEDOUT\)$/);
+  } finally {
+    child.kill('SIGKILL');
+    signalRemoval(removalPid(bin), 'SIGKILL');
+  }
+});
+
+for (const cleanupTimeoutMs of [0, -1, 1.5]) {
+  test(`dockerRun refuses a cleanup limit of ${cleanupTimeoutMs} before it starts anything`, DOCKER, async (t) => {
+    const before = `import { writeFileSync } from 'node:fs';
+      process.execPath = process.env.TMPDIR + '/guard';
+      writeFileSync(process.execPath, '#!/bin/sh\\ntouch "$0.started"\\n', { mode: 0o755 });
+      // Report the error while letting a spawned guard finish and write its marker.
+      process.on('uncaughtException', (error) => {
+        process.stdout.write(error.message);
+        process.exitCode = 1;
+      });`;
+    const { bin, child, callFile } = standIn(t, 'exit 0', 20_000, { before, cleanupTimeoutMs });
+    let printed = '';
+    child.stdout.on('data', (chunk) => { printed += chunk; });
+    await once(child, 'close');
+    assert.equal(existsSync(join(bin, 'guard.started')), false, 'the guard started');
+    assert.equal(readFileSync(callFile).length, 0, 'docker was called');
+    assert.equal(printed, 'cleanupTimeoutMs must be a whole number of milliseconds, 1 or more');
+  });
+}
 
 test('dockerRun gives its result when the process that guards the container cannot be started', DOCKER, async (t) => {
   const { child, calls } = standIn(t, 'echo ran', 20_000, { before: "process.execPath = '/no/such/node';" });
