@@ -5,6 +5,7 @@
 // - an edit to a citation-bearing doc in a bound repo (references.globs or a gated file) reports its
 //   uncovered or stale citations to the model, so capture happens before the claims gate; a code.globs
 //   file reports its code rows, and a code.versions file every link whose pin now differs from it (spec 15).
+import { startTrace } from '../bin/lib/trace.ts';
 import { readFileSync } from 'node:fs';
 import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,6 +102,7 @@ function checkedGlobs(globs: unknown): string[] | undefined {
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
+  startTrace('post-tool-use', 'hook');
   const now = new Date();
   let input = '';
   process.stdin.on('data', (chunk: string | Buffer) => input += chunk);

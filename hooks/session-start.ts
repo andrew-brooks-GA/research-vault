@@ -3,6 +3,7 @@
 // research-teach workspace in the bound repo (only when the vault resolved from .research-vault.json) that has stale reference docs or an attempt,
 // and, in a checkout of this plugin whose claims reviewer is not the running plugin's, one line that says so (issue 72 item 13).
 // Silent when no vault exists; never blocks; always exits 0.
+import { startTrace } from '../bin/lib/trace.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname, basename, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,6 +58,7 @@ export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
+  startTrace('session-start', 'hook');
   let input = '';
   process.stdin.on('data', (chunk: Buffer | string) => input += chunk);
   process.stdin.on('end', () => {

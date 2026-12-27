@@ -242,6 +242,8 @@ Ids are `<date>-<slug>`, and a title whose slug would be empty (no ASCII letter 
 
 Four operations require a command rather than prose, by design: `lint` (correctness is checked, not asserted), `init`, `refresh` (network opt-in) and `export` (leaves the vault).
 
+**Times and counts.** Set `RESEARCH_VAULT_TRACE=1` to print elapsed milliseconds and call counts on standard error for the phases that ran: `load`, `command`, `entry-read` and `git`. The total starts at process launch, and phases can overlap. Entry-read attempts include failures. The read totals count each read that returned text and its UTF-8 bytes, including repeat reads. Set `RESEARCH_VAULT_TRACE_LOG=<absolute path>` to append one JSON line per hook with a timestamp, hook name, total milliseconds, read count and byte count. Trace lines contain no query, entry ID, title or path.
+
 ## Lesson fit gate
 
 The gate judges non-review workspace pages in `drafts/` or `lessons/` with an assigned `PATH.md` line. Both locations use the same `lessons/<id>.html` ledger key for claims and fit. `gate evidence`, `gate record`, `gate status`, and `check --check` accept draft pages. The Stop hook lists changed pages missing a fit verdict. `gate staged` checks the claims verdict on staged drafts and prints their staged paths. With Codex as the host, `gate fit` prints a refusal for missing reader replies on lessons whose rubrics have reader lines, so those lessons cannot be published or exported yet.
