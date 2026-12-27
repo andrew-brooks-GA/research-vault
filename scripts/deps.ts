@@ -187,7 +187,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-contract.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
   ['bin/lib/research-plan-stage.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies PLAN_STATUSES', 'pending'],
   ['bin/lib/research-contract.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies ITEM_KINDS', "'added'"],
-  ['bin/lib/research-contract.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
+  ['scripts/generated-blocks.ts', 'workflows/research-orchestrate-protected.js', 'the workflow holds the generated judge item explanations', 'judge-item-codes'],
+  ['scripts/generated-blocks.ts', 'test/generated-blocks.test.mjs', 'the test exercises the named generated block', 'judge-item-codes'],
+  ['scripts/generated-blocks.ts', 'AGENTS.md', 'the contribution instructions name the generated-block command', 'node scripts/generated-blocks.mjs'],
+  ['workflows/research-orchestrate-protected.js', 'test/generated-blocks.test.mjs', 'the test pins the judge prompt explanations byte for byte', "id-taken means the entry would conflict at its destination."],
   ['bin/lib/research-publication.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies the publication states', 'unselected'],
   ['workflows/research-orchestrate-protected.js', 'test/clerk-schema.test.mjs', 'the test pins the clerk schema fields', 'sameDocument'],
   ['workflows/research-orchestrate-protected.js', 'test/workflow-answers.mjs', 'the test helper projects the fields of the workflow step result', 'sameDocument'],
@@ -641,10 +644,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'test/research-verdict.test.mjs', 'the verdict tests read the stored verdict by name', 'verdict.json'],
   ['bin/lib/research-state.ts', 'bin/lib/research-run.ts', 'the conditional cancel looks for the stored verdict by name', 'verdict.json'],
   ...['changed', 'unchanged', 'bad-keep', 'bad-replaces'].flatMap(code => [
-    ...['workflows/research-orchestrate-protected.js', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
-      ['bin/lib/research-contract.ts', endpoint, 'the clerk schema copies, and the tests compare, an item code of a correction\'s plan', `'${code}'`]),
+    ['bin/lib/research-contract.ts', 'test/research-correction.test.mjs', 'the tests compare an item code of a correction\'s plan', `'${code}'`] satisfies Coupling,
     ['bin/lib/research-contract.ts', 'bin/lib/research-candidate.ts', 'the stage refuses a correction with a code the plan result accepts', `'${code}'`] satisfies Coupling,
   ]),
+  ['bin/lib/research-contract.ts', 'workflows/research-orchestrate-protected.js', 'the clerk schema copies the changed item code of a correction\'s plan', "'changed'"],
   ...["'skipped-late'", "'due'", "'refused'", "'candidate'", "'stopped'"].flatMap(value =>
     ['workflows/research-orchestrate-protected.js', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
       ['bin/lib/research-publication.ts', endpoint, 'the clerk schema copies, and the tests compare, a value of `correction`', value])),

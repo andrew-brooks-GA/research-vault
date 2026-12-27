@@ -37,6 +37,7 @@ jobs:
       - run: node bin/research-vault.mjs init --vault ./ci-vault
       - run: node bin/research-vault.mjs lint --vault ./ci-vault --check
       - run: node scripts/check-agentsmd-drift.mjs
+      - run: node scripts/generated-blocks.mjs
       - run: node scripts/check-encoding.mjs
       - run: npm run lint:self
       - run: npm run typecheck
