@@ -2,6 +2,7 @@
 // select. The fixture is a shorter form of the one in test/research-recover.test.mjs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -213,13 +214,18 @@ test('wrong arguments to research withheld print one fixed refusal', async t => 
 });
 
 // Spec 60: a version-5 run whose synthesis is decided `supported-except`, with too little time left for a correction round.
-async function inPart(t, change) {
+const publishInPart = fx => step(fx, { now: new Date(NOW.getTime() + 241 * 60_000) });
+async function decidedInPart(t, change) {
   const judged = proposal();
   judged.synthesis = { ...judged.synthesis, answer: [{ p: 'A paragraph that stays', refs: [] }, { p: 'A disputed zqpart paragraph', refs: ['c0'] }], evidence: [{ quote: 'c0' }] };
   const fx = await candidate(t, judged, 5);
   const draft = JSON.parse(readFileSync(join(fx.folder, 'candidate-1.json'), 'utf8')).entries[3].text.split('\n');
   await decide(fx, result => { result.decisions[3].decision = 'supported-except'; change(result, start => draft.findIndex(line => line.startsWith(start)) + 1); });
-  await step(fx, { now: new Date(NOW.getTime() + 241 * 60_000) });
+  return fx;
+}
+async function inPart(t, change) {
+  const fx = await decidedInPart(t, change);
+  await publishInPart(fx);
   return fx;
 }
 
@@ -241,3 +247,30 @@ test('for a synthesis written in part withheld prints the ids of the entries it 
   assert.deepEqual(headings(text), ['== note 2: flagged ==', '== synthesis 1: supported-except, with these parts taken out ==']);
   assert.ok(text.endsWith('taken out ==\nentries it no longer names: 2026-01-02-further-detail\n\n'), text);
 });
+
+for (const [name, changeFindings] of [
+  ['a synthesis decided supported-except is withheld when a stored finding has an unknown code', findings => [{ ...findings[0], code: 'unknown-code' }]],
+  ['a synthesis decided supported-except is withheld when a stored finding is on a line with no unit', findings => [{ ...findings[0], line: 999 }]],
+  ['findings stored as something other than a list withhold a synthesis decided supported-except', findings => findings[0]],
+]) {
+  test(name, async t => {
+    const fx = await decidedInPart(t, (result, lineOf) => {
+      result.findings.push({ kind: 'synthesis', index: 1, code: 'exceeds-evidence', line: lineOf('A disputed'), reason: 'wider-scope' });
+    });
+    const verdictPath = join(fx.folder, 'verdict.json');
+    const saved = JSON.parse(readFileSync(verdictPath, 'utf8'));
+    saved.result.findings = changeFindings(saved.result.findings);
+    saved.resultSha256 = createHash('sha256').update(JSON.stringify(saved.result)).digest('hex');
+    writeFileSync(verdictPath, JSON.stringify(saved));
+
+    const synthesisFolder = join(fx.vault, 'synthesis');
+    mkdirSync(synthesisFolder, { recursive: true });
+    const before = readdirSync(synthesisFolder).sort();
+    const { entries } = JSON.parse(readFileSync(join(fx.folder, 'candidate-1.json'), 'utf8'));
+    const expectedNote = entries.find(entry => entry.kind === 'note' && entry.index === 1).text;
+    const answer = await publishInPart(fx);
+    assert.deepEqual(readdirSync(synthesisFolder).sort(), before);
+    assert.deepEqual(readFileSync(join(fx.vault, PATHS.note)), Buffer.from(expectedNote));
+    assert.deepEqual(answer.decisions, { supported: 3, flagged: 0, notReviewed: 0, withheld: 1, supportedExcept: 1 });
+  });
+}

@@ -111,13 +111,18 @@ export function selection(candidate: Candidate, decisions: readonly Decision[],
 const statementsOf = (findings: readonly Finding[]): number =>
   new Set(findings.flatMap(({ group }) => group ?? [])).size + findings.filter(({ group }) => group === undefined).length;
 
+const hasUnit = (unit: number | undefined): unit is number => unit !== undefined;
+
 // The synthesis of a round without what its review disputed: the units its findings are on and the entries it names that
 // are not selected. It is a function of the candidate, the verdict and the run's stored files, so every reader of
 // the run derives the same file. Its last section gives counts and reason codes, and no text of the draft.
 function synthesisInPart(ctx: CandidateRun, review: ReviewedCandidate, verdict: StoredVerdict, kept: ReadonlySet<string>): SynthesisInPart | undefined {
+  if (verdict.unreadableFindings) return undefined;
   const { candidate } = review;
   const findings = verdict.findings.filter(finding => finding.kind === 'synthesis');
-  const units = new Set(findings.flatMap(({ line }) => review.units.get(line) ?? []));
+  const foundUnits = findings.map(({ line }) => review.units.get(line));
+  if (!foundUnits.every(hasUnit)) return undefined;
+  const units = new Set(foundUnits);
   const left = candidate.entries.filter(entry => entry.kind !== 'synthesis' && candidate.contributing.includes(entry.id) && !kept.has(entry.id))
     .map(({ kind, index }) => ({ kind, index }));
   const removed = { statements: statementsOf(findings), entries: left.length };
@@ -130,8 +135,9 @@ function synthesisInPart(ctx: CandidateRun, review: ReviewedCandidate, verdict: 
 
 // The stored verdict of a round, read once: its decisions when the file is the verdict of this candidate, with one
 // decision for each entry that was not kept, and the SHA-256 of the file's bytes. The first round has no kept entry. `undefined` when there is none; `invalid` otherwise.
-// The reviewer's note is not read here: no answer of this file carries it. The file can be edited by hand, so a
-// finding with an unknown code is left out, and so is a reason that is not in the list.
+// The reviewer's note is not read here: no answer of this file carries it. An unknown reason is omitted. If the
+// stored findings are unreadable in whole or in part, the verdict keeps the findings it could read and a synthesis
+// decided `supported-except` is withheld. It is also withheld if any finding on it has no unit to remove.
 type Finding = { kind: EntryKind; index: number; line: number; code: string; reason?: string; against?: Against; group?: number };
 export function storedFinding(row: unknown): Finding | undefined {
   if (!isPlainObject(row) || !isDraftKind(row.kind) || typeof row.index !== 'number' || typeof row.line !== 'number' || typeof row.code !== 'string'
@@ -140,7 +146,8 @@ export function storedFinding(row: unknown): Finding | undefined {
   return { kind: row.kind, index: row.index, line: row.line, code: row.code, ...(typeof row.reason === 'string' && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
     ...(against ? { against } : {}), ...(typeof row.group === 'number' ? { group: row.group } : {}) };
 }
-export type StoredVerdict = { decisions: Decision[]; findings: Finding[]; entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
+export type StoredVerdict = { decisions: Decision[]; findings: Finding[]; unreadableFindings?: true;
+  entries: NamedEntry[]; sha256: string; reviewer: string; instructions: number };
 export function storedVerdict(run: string, candidate: Candidate, hash: string, round: Round = 1): StoredVerdict | 'invalid' | undefined {
   let bytes;
   try {
@@ -161,11 +168,15 @@ export function storedVerdict(run: string, candidate: Candidate, hash: string, r
   }
   const entries = new Set(candidate.entries.filter(entry => !isKept(candidate, entry)).map(key));
   if (decisions.length !== entries.size || new Set(decisions.map(key)).size !== entries.size || decisions.some(row => !entries.has(key(row)))) return 'invalid';
-  const findings = (Array.isArray(saved.result.findings) ? Array.from<unknown>(saved.result.findings) : []).flatMap(row => storedFinding(row) ?? []);
+  const storedFindings = saved.result.findings;
+  const findingRows = Array.isArray(storedFindings) ? Array.from<unknown>(storedFindings) : [];
+  const findings = findingRows.map(storedFinding).filter(finding => finding !== undefined);
+  const unreadableFindings = findings.length !== findingRows.length || ('findings' in saved.result && !Array.isArray(storedFindings));
   const named = (Array.isArray(saved.entries) ? Array.from<unknown>(saved.entries) : []).flatMap((row): NamedEntry[] =>
     isPlainObject(row) && typeof row.handle === 'string' && typeof row.folder === 'string' && typeof row.name === 'string' && typeof row.sha256 === 'string'
       ? [{ handle: row.handle, folder: row.folder, name: row.name, sha256: row.sha256 }] : []);
-  return { decisions, findings, entries: named, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
+  return { decisions, findings, ...(unreadableFindings ? { unreadableFindings: true } : {}),
+    entries: named, sha256: sha256Hex(bytes), reviewer: saved.reviewer, instructions: saved.instructions };
 }
 
 // Whether a selected entry is in the vault now with the bytes that were reviewed.

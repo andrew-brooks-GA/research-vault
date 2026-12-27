@@ -674,6 +674,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-claim.ts', 'test/research-recover.test.mjs', 'the recovery tests write a held lease by name', 'step-lease-'],
   ...['not-a-terminal', 'no-verdict', 'state-io', 'held back for what it names', 'unpublished: ', 'with these parts taken out', 'entries it no longer names: '].map<Coupling>(literal =>
     ['bin/lib/research-withheld.ts', 'test/research-withheld.test.mjs', 'the tests of the withheld entries compare the refusals and the fixed words of the output', literal]),
+  ['bin/lib/research-verdict.ts', 'test/research-withheld.test.mjs', 'the tests update the stored result hash when replacing findings', 'resultSha256'],
+  ...['supportedExcept', 'withheld'].map<Coupling>(literal =>
+    ['bin/lib/research-publication.ts', 'test/research-withheld.test.mjs', 'the tests check the decision counts when a synthesis is withheld', literal]),
   ...['not-covered', 'other-candidate', 'bad-decision'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'test/research-verdict.test.mjs', 'the verdict tests compare the reason of a refused hand-in', literal]),
   ['bin/lib/research-plan-stage.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests stop the stage before the plan result', 'after-candidate'],
