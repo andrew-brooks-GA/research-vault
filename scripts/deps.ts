@@ -1339,6 +1339,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/check.ts', 'test/check-verification.test.mjs', 'the code approval field of a check row', 'approval'],
   ['bin/commands/check.ts', 'test/check-verification.test.mjs', 'the pin verification field of a check row', 'verification'],
   ['bin/commands/check.ts', 'test/check-verification.test.mjs', 'the verify count in the JSON summary', 'verify'],
+  ['bin/commands/check.ts', 'test/gate-staged-versions.test.mjs', 'the no-path worktree check pins the displayed stale code rows'],
   ['bin/lib/gate.ts', 'test/check-verification.test.mjs', 'the read-only check test names the claims ledger', '.research-vault-ledger.jsonl'],
   ['bin/lib/citations.ts', 'bin/commands/check.ts', 'the row fields unverified and candidates that checkCitations sets and check renders', 'candidates'],
   ['bin/lib/projectconfig.ts', 'bin/commands/check.ts', 'check slices off the original glob, so the quotedGlob refusal must begin with that glob as given', /quoted\.slice\(glob\.length\)|`\$\{quoted\} looks quoted; remove the quotes`/],

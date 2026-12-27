@@ -16,7 +16,7 @@ import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
-import { langFor, codeFiles, codePathsRoot, matchingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
 import { ledgerRoot } from '../lib/gate.ts';
 import { teachGate } from '../lib/teach-gate.ts';
@@ -144,12 +144,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   const hit = loadProjectConfig(cwd, { schema });
   const cfg = hit?.config;
   const repoRoot = hit ? dirname(hit.path) : cwd;
-  const rootsByDirectory = new Map<string, string>();
-  const codeRootFor = (directory: string) => {
-    const cached = rootsByDirectory.get(directory);
+  const preferredRootsByDirectory = new Map<string, string>();
+  const preferredCodeRoot = (directory: string) => {
+    const cached = preferredRootsByDirectory.get(directory);
     if (cached !== undefined) return cached;
     const root = codePathsRoot(repoRoot, linkedWorktreeTop(directory));
-    rootsByDirectory.set(directory, root);
+    preferredRootsByDirectory.set(directory, root);
     return root;
   };
   let globs = args._.slice(1);
@@ -196,7 +196,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // --check it fails the gate, since a check of nothing must not pass.
   const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
   const expanded = patterns.map((glob: string, index: number) => {
-    const root = fromBinding && index >= referenceGlobCount ? codeRootFor(cwd) : base;
+    const root = fromBinding && index >= referenceGlobCount ? preferredCodeRoot(cwd) : base;
     return { glob, all: expandFiles([glob], root, isFitScratchPath) };
   });
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
@@ -228,15 +228,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   let versions: Versions | null = null;
   if (cfg?.code) {
     for (const file of files) {
-      const root = codeRootFor(dirname(file));
-      const match = matchingCodeFile(filesAt(root), root, file);
+      const match = findWorkingCodeFile(repoRoot, preferredCodeRoot(dirname(file)), file, filesAt);
       if (match !== null) {
-        codeByFile.set(file, { root, extension: extname(match) });
-        versions ??= versionsAt(root);
+        codeByFile.set(file, { root: match.root, extension: extname(match.file) });
+        versions ??= versionsAt(match.root);
       }
     }
     if (versions === null) {
-      const root = codeRootFor(cwd);
+      const root = preferredCodeRoot(cwd);
       filesAt(root);
       versions = versionsAt(root);
     }

@@ -159,6 +159,21 @@ export function matchingCodeFile(files: ReadonlySet<string>, codeRoot: string, f
   return files.has(rootedFile) && realLocation(rootedFile) === realFile ? rootedFile : null;
 }
 
+// File-based checks prefer a matching worktree glob and fall back to the binding's own matches.
+export function findWorkingCodeFile(
+  bindingRoot: string,
+  preferredRoot: string,
+  file: string,
+  filesAt: (root: string) => ReadonlySet<string>,
+): { root: string; file: string } | null {
+  const roots = preferredRoot === bindingRoot ? [bindingRoot] : [preferredRoot, bindingRoot];
+  for (const root of roots) {
+    const match = matchingCodeFile(filesAt(root), root, file);
+    if (match !== null) return { root, file: match };
+  }
+  return null;
+}
+
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);
 const isBlank = (line: string): boolean => line.trim() === '';
 const symbolOf = (lang: CodeLanguage, line: string): string | null => lang.decl.exec(line)?.slice(1).find(Boolean) ?? null;

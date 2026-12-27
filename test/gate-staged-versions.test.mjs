@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { reviewRequest } from '../bin/lib/codex-review.ts';
@@ -192,6 +192,66 @@ function assertStalePin([status, stdout, stderr]) {
   assert.equal(status, 1, stderr || stdout);
   assert.match(stdout, /dep 1\.2\.3 -> 9\.9\.9/);
 }
+
+function boundFolderWithWorktrees(t) {
+  const source = checkout(temporaryFolder(t, 'rv-worktree-source-'));
+  source.git('init', '-q', '-b', 'main');
+  source.stage('src/show.lua', code('dep', '1.2.3'));
+  source.stage('deps.txt', 'dep 1.2.3\n');
+  source.git('commit', '-qm', 'Add pinned declaration');
+
+  const bound = checkout(temporaryFolder(t, 'rv-bound-worktrees-'));
+  bound.git('clone', '--bare', '--quiet', source.root, 'repo.git');
+  bound.git('--git-dir=repo.git', 'worktree', 'add', '--quiet', 'main', 'main');
+  bound.git('--git-dir=repo.git', 'worktree', 'add', '--quiet', '-b', 'feat', 'feat', 'main');
+  fixtureVault(join(bound.root, 'research'));
+  bound.write('.research-vault.json', JSON.stringify({
+    vault: 'research',
+    code: { globs: ['*/src/*.lua'], versions: { dep: versionFile('dep', 'main/deps.txt') } },
+  }));
+  bound.review('main/src/show.lua');
+  bound.review('feat/src/show.lua');
+  bound.write('main/deps.txt', 'dep 9.9.9\n');
+  return bound;
+}
+
+test("gate status on a worktree file that the binding's glob names from the binding's folder compares its pin with the binding's versions file", TIME_LIMIT, (t) => {
+  const bound = boundFolderWithWorktrees(t);
+  const before = snapshot(bound.root);
+  const result = bound.cli('gate', 'status', '--check', 'main/src/show.lua');
+  assert.deepEqual(snapshot(bound.root), before);
+  assertStalePin(result);
+});
+
+test("check with no path finds the worktree files that the binding's glob names from the binding's folder", TIME_LIMIT, (t) => {
+  const bound = boundFolderWithWorktrees(t);
+  const before = snapshot(bound.root);
+  const [status, stdout, stderr] = bound.cli('check', '--check');
+  assert.deepEqual(snapshot(bound.root), before);
+  assert.equal(status, 1, stderr || stdout);
+  assert.deepEqual(stdout.split('\n').filter(line => line.startsWith('STALE ')), [
+    'STALE     feat/src/show.lua:1 show  2026-01-01-fx-doc  (dep 1.2.3 -> 9.9.9)',
+    'STALE     main/src/show.lua:1 show  2026-01-01-fx-doc  (dep 1.2.3 -> 9.9.9)',
+  ]);
+});
+
+test("gate status on a file reached through a link into a worktree's folder keeps the binding's folder", TIME_LIMIT, (t) => {
+  const { main, worktree } = repositoryWithWorktree(t);
+  const link = join(main.root, 'sub');
+  symlinkSync(join(worktree.root, 'src'), link, 'junction');
+  main.write('.research-vault.json', JSON.stringify({
+    vault: 'research',
+    code: { globs: ['sub/*.lua'], versions: { dep: versionFile('dep', 'deps.txt') } },
+  }));
+  main.review('sub/show.lua');
+  main.write('deps.txt', 'dep 9.9.9\n');
+  const before = snapshot(main.root);
+  const target = readlinkSync(link);
+  const result = main.cli('gate', 'status', '--check', 'sub/show.lua');
+  assert.deepEqual(snapshot(main.root), before);
+  assert.equal(readlinkSync(link), target);
+  assertStalePin(result);
+});
 
 test('gate status on a worktree file reached through a symbolic link gives the verdict of its physical path', TIME_LIMIT, (t) => {
   const { main, worktree, file, linkedWorktree } = linkedWorktreeWithStalePin(t);
