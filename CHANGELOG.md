@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Advisory reads (`bin/lib/manifest-stamp.ts`):** `search`, `related`, `advise`, `check` without `--check`, the session-start hook and the post-edit hook's report on a document take the manifest from the stored file while its stamp holds, and build it when it does not. `lint`, `check --check`, the claims gate and the commands that write an entry still build it. An edit in place that changes none of a file's times, size and inode number can go unnoticed by the first group until the manifest is next written.
 - **Manifest stamp (`bin/lib/manifest-stamp.ts`):** a command that writes `.vault-manifest.json` also tries to write `_index/manifest-stamp.json`: the plugin version and hashes of the schema, the manifest and each entry file's path, times, size and inode number. The format of `.vault-manifest.json` does not change. A stamp that cannot be written does not stop the command.
 - **Advise, one link index (`bin/lib/graph.ts`):** `advise` makes the index of the vault's references once and walks it for each note and synthesis, where it made one for each walk.
 

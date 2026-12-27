@@ -2,7 +2,8 @@ import { statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
-import { buildManifest, matchRows } from '../lib/manifest.ts';
+import { matchRows } from '../lib/manifest.ts';
+import { advisoryManifest } from '../lib/manifest-stamp.ts';
 import { walkEntries } from '../lib/fsutil.ts';
 import { malformedNotice, readUnlessMalformed } from '../lib/malformed.ts';
 import type { MalformedEntry, OnMalformed } from '../lib/malformed.ts';
@@ -23,7 +24,7 @@ import { JSON_INDENT } from '../lib/units.ts';
 
 type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
 type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown; onMalformed?: OnMalformed };
-type ManifestRow = ReturnType<typeof buildManifest>['entries'][number];
+type ManifestRow = ReturnType<typeof advisoryManifest>['entries'][number];
 type SemanticHit = { score: number; chunk: { index: number; start: number; end: number; total: number } };
 type RankedRow = ManifestRow & SemanticHit;
 
@@ -61,7 +62,7 @@ export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>
 export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
   const schema = loadSchema(pluginRoot, { vaultPath });
   const { onMalformed } = filters;
-  let rows = buildManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
+  let rows = advisoryManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
   if (!filters.includeSuperseded) rows = rows.filter((row: ManifestRow) => row.status !== 'superseded');
   rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
@@ -93,7 +94,7 @@ export async function semanticSearch(vaultPath: string, cfg: AcknowledgedEgress,
     throw new Error('embedding index was built for another endpoint or model; run embed again');
   }
   const schema = loadSchema(pluginRoot, { vaultPath });
-  const rows = matchRows(buildManifest(vaultPath, filters.usageNow, { onMalformed: filters.onMalformed }).entries.filter((row: ManifestRow) => row.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
+  const rows = matchRows(advisoryManifest(vaultPath, filters.usageNow, { onMalformed: filters.onMalformed }).entries.filter((row: ManifestRow) => row.status !== 'superseded'), filters, schema.taxonomy.topic_aliases);
   process.stderr.write(`search: sending the query to ${display}\n`);
   const [qv] = await embedTexts(cfg, [query], { fetch });
   if (qv === undefined) throw new Error('semanticSearch: expected a query vector');

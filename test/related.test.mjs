@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpVault, put, testEnv } from './helpers.mjs';
+import { editStored, lintAndReport, tmpVault, put, testEnv } from './helpers.mjs';
 
 const S = '2026-01-01-s', N = '2026-01-02-n', Y = '2026-01-03-y', Q = '2026-01-04-q', P = '2026-01-05-p', O = '2026-01-06-o';
 const { traverse } = graph;
@@ -305,4 +305,20 @@ test("related --format mermaid: an edge's from id from a file name stays on its 
   const r = spawnSync(process.execPath, [cli, 'related', id, '--vault', dir, '--format', 'mermaid', '--direction', 'out'], { env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, `graph TD\n  2026-01-07-from 2026-01-01-forged -->|sources| 2026-01-02-evil -->|related| ${N}\n`);
+});
+
+test('related prints the stored title while the stamp holds', t => {
+  const vault = realpathSync(tmpVault('rv-related-stamp-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-stamped', {
+    source_type: 'article', source_url: 'https://example.org/related', title: 'Entry title',
+  });
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries[0].title = 'Stored title'; });
+
+  const result = runRelated(vault, id);
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.equal(JSON.parse(result.stdout).nodes[0].title, 'Stored title');
 });

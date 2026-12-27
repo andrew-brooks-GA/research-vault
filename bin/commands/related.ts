@@ -1,7 +1,7 @@
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sameWords } from '../lib/fsutil.ts';
-import { buildManifest } from '../lib/manifest.ts';
+import { advisoryManifest } from '../lib/manifest-stamp.ts';
 import { malformedNotice } from '../lib/malformed.ts';
 import type { MalformedEntry } from '../lib/malformed.ts';
 import { displayPath } from '../lib/containment.ts';
@@ -17,7 +17,7 @@ import { JSON_INDENT } from '../lib/units.ts';
 type TraverseOptions = NonNullable<Parameters<typeof traverse>[2]>;
 type Direction = NonNullable<TraverseOptions['direction']>;
 type RelatedOptions = TraverseOptions & { now?: unknown; malformed?: MalformedEntry[] };
-type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
+type ManifestEntry = ReturnType<typeof advisoryManifest>['entries'][number];
 type Traversal = ReturnType<typeof traverse>;
 type TraversalNode = Traversal['nodes'][number];
 type Edge = Traversal['edges'][number];
@@ -39,7 +39,7 @@ const DIRECTIONS: Direction[] = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
 export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now, malformed }: RelatedOptions = {}): RelatedResult {
-  const manifest = buildManifest(vaultPath, now, { onMalformed: malformed && ((entry) => malformed.push(entry)) });
+  const manifest = advisoryManifest(vaultPath, now, { onMalformed: malformed && ((entry) => malformed.push(entry)) });
   if (id === undefined) throw new Error('related requires an entry id');
   const omitted = malformed?.find((entry) => basename(entry.path, '.md') === id);
   if (omitted) throw new Error(`${displayPath(omitted.path)}: ${screenText(omitted.problem)}`);

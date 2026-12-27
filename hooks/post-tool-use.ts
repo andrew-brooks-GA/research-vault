@@ -15,7 +15,7 @@ import { fixVault, lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.t
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
-import { buildManifest } from '../bin/lib/manifest.ts';
+import { advisoryManifest } from '../bin/lib/manifest-stamp.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
@@ -67,11 +67,11 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
   } else if (code.includes(file)) {
     // S-11: screen the filename and code-link fields, and the reason, which can include
     // a pin from the code, a version from a version file or a replacement id from a vault entry.
-    const rows = checkCodeLinks(read(file), buildManifest(vaultPath, manifestNow).entries, loadSchema(PLUGIN_ROOT), readVersions(cfg, repoRoot), now);
+    const rows = checkCodeLinks(read(file), advisoryManifest(vaultPath, manifestNow).entries, loadSchema(PLUGIN_ROOT), readVersions(cfg, repoRoot), now);
     lines = rows.filter((codeRow) => codeRow.status !== 'ok')
       .map((codeRow) => `research-vault: ${codeRow.status.toUpperCase()} ${screenText(codeRow.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}:${codeRow.line}${codeRow.symbol ? ` ${screenText(codeRow.symbol)}` : ''}${codeRow.reason ? `  (${screenText(codeRow.reason)})` : ''}`);
   } else {
-    const entries = buildManifest(vaultPath, manifestNow).entries;
+    const entries = advisoryManifest(vaultPath, manifestNow).entries;
     const citations = extractCitations(readFileSync(file, 'utf8'));
     const rows = checkCitations(citations, entries, loadSchema(PLUGIN_ROOT), now);
     lines = rows.filter((citationRow) => citationRow.status !== 'ok').map((citationRow) => `research-vault: ${citationRow.status.toUpperCase()} ${screenText(citationRow.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);

@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
 import { DEPENDENCY_RELS } from '../bin/lib/graph.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
-import { REPO_ROOT, tmpVault, put, testEnv, lintAndReport } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, lintAndReport, editStored } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.ts';
 import { listStale } from '../bin/lib/stale.ts';
 import { applyVerification } from '../bin/commands/verify.ts';
@@ -517,4 +517,23 @@ test('S-13: advise reports usage, orphans, cold sources and aliasable topics for
     assert.equal(run(name), plain, name);
     assert.equal(Object.hasOwn(Object.prototype, 'queried'), false, `${name}: a topic counter landed on Object.prototype`);
   }
+});
+
+test('advise --json reports the stored summary as missing while the stamp holds', t => {
+  const vault = tmpVault('rv-advise-stamp-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'note', '2026-01-01-stamped', {
+    summary: 'An entry summary.', sources: [], confidence: 'medium',
+  });
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries[0].summary = null; });
+
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'),
+    'advise', '--json', '--vault', vault], {
+    cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.deepEqual(JSON.parse(result.stdout).missingSummaries, [id]);
 });

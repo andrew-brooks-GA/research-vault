@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { displayPath } from '../bin/lib/containment.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
-import { buildManifest } from '../bin/lib/manifest.ts';
+import { advisoryManifest } from '../bin/lib/manifest-stamp.ts';
 import { malformedNotice } from '../bin/lib/malformed.ts';
 import type { MalformedEntry } from '../bin/lib/malformed.ts';
 import { listStale } from '../bin/lib/stale.ts';
@@ -26,7 +26,7 @@ import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { isoDay } from '../bin/lib/time.ts';
 
 type CitationInput = Parameters<typeof checkCitations>[0][number];
-type WorkspaceContext = { manifest: ReturnType<typeof buildManifest>; schema: () => ReturnType<typeof loadSchema> };
+type WorkspaceContext = { manifest: ReturnType<typeof advisoryManifest>; schema: () => ReturnType<typeof loadSchema> };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TASK_SUMMARY_DISPLAY_MAX = 4096;
@@ -35,7 +35,7 @@ const TASK_SUMMARY_DISPLAY_MAX = 4096;
 // A reference doc counts as stale when any data-cite id, or any URL or id the citation scan finds, is stale.
 export function workspaceBrief(wsDir: string, vaultPath: string, now: Date, name: string = basename(wsDir), context?: WorkspaceContext): string {
   const idx = teachIndex(wsDir);
-  const entries = (context?.manifest ?? buildManifest(vaultPath, now)).entries;
+  const entries = (context?.manifest ?? advisoryManifest(vaultPath, now)).entries;
   const schema = context ? context.schema() : loadSchema(PLUGIN_ROOT, { vaultPath });
   const staleReferenceCount = idx.reference.filter((referenceDoc) => {
     const cites = [...referenceDoc.cites.map((value): CitationInput => ({ type: 'id', value })), ...extractCitations(readFileSync(join(wsDir, referenceDoc.file), 'utf8'))];
@@ -74,7 +74,7 @@ export function main(): void {
         // Preserve listStale's UTC day cutoff while retaining the full timestamp for citations.
         const today = isoDay(now);
         const malformed: MalformedEntry[] = [];
-        const manifest = buildManifest(vaultPath, now, { onMalformed: (entry) => malformed.push(entry) });
+        const manifest = advisoryManifest(vaultPath, now, { onMalformed: (entry) => malformed.push(entry) });
         process.stdout.write(`research-vault: ${manifest.entries.length} entries; ${listStale(vaultPath, { now: today, manifest }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
         const notice = malformedNotice(malformed, 'hook');
         if (notice) process.stdout.write(`research-vault: ${notice}\n`);

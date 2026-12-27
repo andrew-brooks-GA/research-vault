@@ -8,7 +8,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { readUsage } from '../bin/lib/usagelog.ts';
-import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv, testHome, noNetworkArgs } from './helpers.mjs';
+import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv, testHome, noNetworkArgs, editStored, lintAndReport } from './helpers.mjs';
 import { citationWarnings } from '../hooks/post-tool-use.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'post-tool-use.mjs');
@@ -800,4 +800,20 @@ test('the post-edit hook does not blame another writer for a folder it cannot wr
     assert.match(context, /were skipped after this edit: writer lock .*cannot be made \(EACCES\)/);
     assert.ok(context.includes('needs write access to ' + operations));
   } finally { chmodSync(operations, 0o700); }
+});
+
+test('PostToolUse reports a citation missing from the stored manifest', t => {
+  const { root, vault } = boundVault(t);
+  const id = '2026-07-10-fresh';
+  const document = join(root, 'd.md');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'research', references: { globs: ['d.md'] },
+  }));
+  writeFileSync(document, `See ${id}.\n`);
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries = []; });
+
+  const out = runPostToolUse(root, vault, editEvent(root, document));
+  const context = out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
+  assert.ok(context.split('\n').includes(`research-vault: UNCOVERED ${id} in d.md`), context);
 });

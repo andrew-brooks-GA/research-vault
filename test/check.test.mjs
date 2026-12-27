@@ -10,6 +10,7 @@ import { checkCitations, renderReport, run } from '../bin/commands/check.ts';
 import { expandFiles } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { runInit } from '../bin/commands/init.ts';
+import { editStored, lintAndReport, tmpVault } from './helpers.mjs';
 
 const SCHEMA = {
   taxonomy: { volatility: { fast: { refresh_after_days: 90 }, stable: { refresh_after_days: 1095 }, volatile: { refresh_after_days: 0 } } },
@@ -736,4 +737,33 @@ test('--now decides the freshness day when the clock gives a different day', asy
 test('empty --now= uses today for freshness', async (t) => {
   const { stdout } = await checkAcrossMidnight(t, '2026-04-02', { now: '' });
   assert.equal(stdout, 'STALE     docs/d.md  2026-01-01-clock  (2026-01-01-clock, fast)\ncheck: 1 file(s); 0 ok, 1 stale, 0 uncovered\n');
+});
+
+function checkStampedCitation(t, flags) {
+  const cwd = tmpVault('rv-check-stamp-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'vault');
+  const id = put(vault, 'source', '2026-01-01-stamped', {
+    source_type: 'article', source_url: 'https://example.org/check', volatility: 'stable',
+  });
+  writeFileSync(join(cwd, 'd.md'), `See ${id}.\n`);
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries = []; });
+
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'),
+    'check', 'd.md', '--json', '--now', '2026-01-02', '--vault', vault, ...flags], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  return JSON.parse(result.stdout).rows.map(row => [row.value, row.status]);
+}
+
+test('check --json reports a citation missing from the stored manifest', t => {
+  assert.deepEqual(checkStampedCitation(t, []), [['2026-01-01-stamped', 'uncovered']]);
+});
+
+test('check --check --json reads a citation missing from the stored manifest', t => {
+  assert.deepEqual(checkStampedCitation(t, ['--check']), [['2026-01-01-stamped', 'ok']]);
 });
