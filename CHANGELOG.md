@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Protected research, faults listed at hand-in:** `hand_in` answers a judge's proposal with every taken id, unfound quote and other faulty item found, before a proposal is used up. It lists what the checks reach in one pass.
 
 - **Research, shared words (`bin/lib/research-contract.ts`):** the run's step statuses, plan item codes and refusal codes are defined in one module, and the type check covers the refusals.
+- **Protected research, the clerk's schema (`workflows/research-orchestrate-protected.js`):** the schema of the run clerk's answer names only the fields the script reads and serialises to 1,749 characters, where it was 4,322. Claude Code documents a limit of 4,096 characters, without descriptions, for the schema of a subagent that starts in auto mode from 16 February 2027. The script's `step` result has the same fields as the schema. A test keeps every schema of the script within 2,048 characters.
+- **Protected research, started by name (`workflows/research-orchestrate-protected.js`):** the protected workflow moved from the research-orchestrate skill's folder to the plugin's `workflows/` folder, and the skill starts it as `research-vault:research-orchestrate-protected` with its `args`, in place of passing the script's text. The skill says when to pass the text all the same. Started with no `args`, the script answers `args-missing` before its first agent call.
 
 ## [0.24.2] - 2026-12-26
 

@@ -12,6 +12,7 @@ import { checkQuotes } from '../bin/lib/quotes.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { researchReport, runResearchStep } from '../bin/lib/research-step.ts';
 import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { fieldsTheScriptReads } from './workflow-answers.mjs';
 
 const recover = async (fx, options) => (await import('../bin/lib/research-publication.ts')).recoverPublication(fx.runKey, { flag: fx.vault, now: NOW, lockWaitMs: 0, ...options });
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -342,7 +343,7 @@ test('a recovery lease is exactly one claim long, so a later recovery reads it',
 // Runs the Workflow script itself with every agent answered here: the clerk gives the step answers of a real run.
 async function workflowResult(fx, answers) {
   const AsyncFunction = (async () => {}).constructor;
-  const script = readFileSync(join(REPO_ROOT, 'skills', 'research-orchestrate', 'protected-workflow'), 'utf8').replace(/^export /, '');
+  const script = readFileSync(join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js'), 'utf8').replace(/^export /, '');
   const program = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', script);
   const agent = async (task, { label, phase }) => label === 'clerk' ? { result: 'answer', answer: answers[phase] } : { status: 'handed-in' };
   return program(agent, tasks => Promise.all(tasks.map(work => work())), null, () => {}, () => {}, { question: 'Why?', runKey: fx.runKey, tickets: fx.tickets,
@@ -383,7 +384,7 @@ test('the session\'s channels carry nothing of a withheld entry, a note or a vau
   const published = await step(fx);
   assert.deepEqual([published.publication, published.review], [{ status: 'complete' }, DECIDED]);
   const workflow = await workflowResult(fx, { Check: { ...sources, status: 'waiting' }, Sources: sources, Plan: planned, Review: published });
-  assert.deepEqual([workflow.code, workflow.step], ['complete', published]);
+  assert.deepEqual([workflow.code, workflow.step], ['complete', fieldsTheScriptReads(published)]);
   const reported = cli(fx, 'report', fx.runKey);
   assert.equal(JSON.parse(reported.stdout).findings.length, 1);
 

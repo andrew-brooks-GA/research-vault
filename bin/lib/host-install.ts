@@ -37,7 +37,6 @@ const MANIFEST = '.research-vault-host/codex-install.json';
 const PAYLOAD = '.research-vault-host/codex/package';
 const ORCHESTRATE_SKILL = 'skills/research-orchestrate/SKILL.md';
 const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
-const PROTECTED_WORKFLOW = 'skills/research-orchestrate/protected-workflow';
 const FRONTMATTER_OPEN_LENGTH = 4;
 const FRONTMATTER_CLOSE_LENGTH = 5;
 const COMMAND_EXTENSION_LENGTH = 3;
@@ -135,7 +134,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
   const pkg = parseJson(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   if (!isRecord(pkg) || pkg.name !== 'research-vault') throw new Error('not a research-vault package');
   const files = new Map<string, Buffer>();
-  const source = 'bin schema hooks agents skills commands scripts vault-template .claude-plugin package.json docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md'.split(' ').flatMap((sourceRoot: string) => sourceFiles(packageRoot, sourceRoot));
+  const source = 'bin schema hooks agents skills workflows commands scripts vault-template .claude-plugin package.json docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md'.split(' ').flatMap((sourceRoot: string) => sourceFiles(packageRoot, sourceRoot));
   for (const name of source) files.set(`${PAYLOAD}/${name}`, readFileSync(join(packageRoot, name)));
   const pinned = Object.fromEntries([...files].map(([name, body]: [string, Buffer]) => [name.slice(PAYLOAD.length + 1), sha(body)]));
   const root = join(project, PAYLOAD);
@@ -143,7 +142,6 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
   const code = `#!/usr/bin/env node\nimport { readFileSync } from 'node:fs';\nimport { createHash } from 'node:crypto';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nimport { spawnSync } from 'node:child_process';\nconst root = join(dirname(fileURLToPath(import.meta.url)), 'package');\nconst pinned = ${json(pinned)};\ntry {\n  for (const [file, expected] of Object.entries(pinned)) {\n    if (createHash('sha256').update(readFileSync(join(root, file))).digest('hex') !== expected) throw new Error('installed package changed: ' + file + '; reinstall before running');\n  }\n  const result = spawnSync(process.execPath, [join(root, 'bin/research-vault.mjs'), ...process.argv.slice(2)], { stdio: 'inherit' });\n  if (result.error) throw result.error;\n  process.exitCode = result.status ?? 2;\n} catch (err) { process.stderr.write('research-vault: ' + err.message + '\\n'); process.exitCode = 2; }\n`;
   files.set('.research-vault-host/codex/run.mjs', Buffer.from(code));
   for (const name of source.filter((sourcePath: string) => sourcePath.startsWith('skills/'))) {
-    if (name === PROTECTED_WORKFLOW) continue;
     const destination = `.agents/${name}`;
     const text = readFileSync(join(packageRoot, name));
     if (name === ORCHESTRATE_WORKFLOW) files.set(destination, Buffer.from(generatedWorkflow(text.toString(), launcher)));

@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FILLS, FAILURES, PAGE_STATUSES } from '../bin/lib/research-pages.ts';
-import { DRAFT_KINDS, ITEM_CODES, ITEM_KINDS, LINT_CODE, LINT_FAILED, PLAN_STATUSES } from '../bin/lib/research-plan-stage.ts';
-import { FINDING_CODES, REVIEW_REPAIR_CODES, REVIEW_STATUSES } from '../bin/lib/research-review.ts';
-import { CORRECTIONS, DEGRADED, OUTCOMES, PUBLICATION_CODES, PUBLICATION_STATES, REVIEW_STATES } from '../bin/lib/research-publication.ts';
+import { join } from 'node:path';
+import { ITEM_CODES, ITEM_KINDS, PLAN_STATUSES } from '../bin/lib/research-plan-stage.ts';
+import { REVIEW_STATUSES } from '../bin/lib/research-review.ts';
+import { CORRECTIONS, PUBLICATION_STATES, REVIEW_STATES } from '../bin/lib/research-publication.ts';
 import { STEP_STATUSES } from '../bin/lib/research-step.ts';
+import { fieldsTheScriptReads } from './workflow-answers.mjs';
+import { REPO_ROOT } from './helpers.mjs';
 
-const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
+const path = join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js');
 const args = {
   question: 'What does the cache retain?', runKey: 'sample-run-key',
   tickets: { step: 'clerk-ticket', readers: ['first-reader-ticket', 'second-reader-ticket'], judge: 'judge-ticket', reviewer: 'reviewer-ticket' },
@@ -31,14 +33,18 @@ const nothingFound = { status: 'nothing-found' };
 const secret = 'caught-marker';
 const failure = new Error(secret);
 const setupMissing = { protected: false, code: 'setup-missing', runKey: args.runKey };
-const stop = (code, step) => ({ protected: true, code, runKey: args.runKey, ...(step ? { step } : {}) });
+const stop = (code, step) => ({ protected: true, code, runKey: args.runKey, ...(step ? { step: fieldsTheScriptReads(step) } : {}) });
 const roles = { Check: 'run-clerk', Read: 'page-reader', Sources: 'run-clerk', Judge: 'claim-judge', Plan: 'run-clerk', reviewer: 'run-reviewer', Review: 'run-clerk' };
 const tags = ['Check', 'Read', 'Read', 'Sources', 'Judge', 'Plan', 'reviewer', 'Review'];
 const AsyncFunction = (async () => {}).constructor;
 
-async function run(overrides = {}, input = {}) {
-  const program = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow',
+function compileWorkflow() {
+  return new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow',
     readFileSync(path, 'utf8').replace(/^export /, ''));
+}
+
+async function run(overrides = {}, input = {}) {
+  const program = compileWorkflow();
   const replies = { Check: [waiting], Read: [handedIn, handedIn], Sources: [answer()], Judge: [handedIn],
     Plan: [plan], reviewer: [handedIn], Review: [complete], ...overrides };
   const calls = [];
@@ -62,7 +68,7 @@ async function run(overrides = {}, input = {}) {
   return { calls, events, result };
 }
 
-// Guard the extensionless source against constructs outside the Workflow tool's script interface.
+// Guard the workflow source against constructs outside the Workflow tool's script interface.
 test('source scan: the protected workflow uses the Workflow script interface', () => {
   const script = readFileSync(path, 'utf8');
   assert.match(script, /^export const meta = \{/);
@@ -74,6 +80,13 @@ test('source scan: the protected workflow uses the Workflow script interface', (
   assert.deepEqual([...new Set(calls)].filter(name => !allowed.has(name)), []);
   const titles = [...script.slice(0, script.indexOf('\n}\n')).matchAll(/title: '([^']+)'/g)].map(([, title]) => title);
   assert.deepEqual(titles, ['Check', 'Read', 'Sources', 'Judge', 'Plan', 'Review']);
+});
+
+test('the protected workflow started with no args starts no agent and answers args-missing', async t => {
+  const agent = t.mock.fn();
+  const result = await compileWorkflow()(agent, undefined, undefined, undefined, undefined, undefined);
+  assert.equal(agent.mock.callCount(), 0);
+  assert.deepEqual(result, { protected: false, code: 'args-missing' });
 });
 
 test('a protected run checks setup, reads both lanes together, and records a review in phase order', async () => {
@@ -117,7 +130,7 @@ test('each protected call names its Opus role, phase and label and accepts only 
     assert.equal(options.agentType, `research-vault:${roles[tag]}`);
     assert.equal(options.phase, tag === 'reviewer' ? 'Review' : tag);
     assert.ok(options.label?.trim());
-    assert.deepEqual(inspectSchema(options.schema), roles[tag] === 'run-clerk' ? [LINT_CODE.source] : []);
+    assert.deepEqual(inspectSchema(options.schema), []);
   }
 });
 
@@ -210,14 +223,6 @@ test('when all readers fail Sources gives up every slot and the run stops before
   assert.deepEqual(result, stop('no-pages', empty));
 });
 
-test('Sources stops with the last valid step when a page row omits quotesFound', async () => {
-  const incomplete = answer();
-  delete incomplete.pages[0].quotesFound;
-  const { calls, result } = await run({ Sources: [incomplete] });
-  assert.deepEqual(result, stop('sources-stopped', waiting));
-  assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 4));
-});
-
 test('a run with only failed pages stops before calling the protected judge', async () => {
   const failed = answer('complete', 1);
   failed.pages = [{ i: 0, status: 'failed', code: 'policy-refused', quotesChecked: 0, quotesFound: 0 }];
@@ -231,7 +236,7 @@ const refused = answer('complete', 1, { status: 'refused', proposal: 1, items: [
 test('a refused plan gives the next judge the step’s exact refused items', async () => {
   const marker = 'OTHER_STEP_FIELD_MARKER';
   const { calls, result } = await run({ Judge: [handedIn, handedIn], Plan: [{ ...refused,
-    plan: { ...refused.plan, lint: [{ code: marker, count: 1 }] } }, plan] });
+    plan: { ...refused.plan, extra: marker } }, plan] });
   const judges = calls.filter(({ tag }) => tag === 'Judge');
   assert.equal(judges.length, 2);
   assert.ok(!judges[0].task.includes(JSON.stringify(refused.plan.items)));
@@ -245,21 +250,6 @@ test('a refused plan with an unknown item code stops with the last valid step be
   const { calls, result } = await run({ Judge: [handedIn, handedIn], Plan: [invalid, plan] });
   assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 6));
   assert.deepEqual(result, stop('plan-stopped', answer()));
-});
-
-test('a plan lint row with code lint-failed lets the run finish Review', async () => {
-  const withLint = { ...plan, plan: { ...plan.plan, lint: [{ code: 'lint-failed', count: 1 }] } };
-  const reviewed = { ...withLint, review: complete.review };
-  const { calls, result } = await run({ Plan: [withLint], Review: [reviewed] });
-  assert.deepEqual(result, stop('complete', reviewed));
-  assert.deepEqual(calls.map(call => call.tag), tags);
-});
-
-test('Plan stops with the last valid step when a lint row has code lower-case', async () => {
-  const invalid = { ...plan, plan: { ...plan.plan, lint: [{ code: 'lower-case', count: 1 }] } };
-  const { calls, result } = await run({ Plan: [invalid] });
-  assert.deepEqual(result, stop('plan-stopped', answer()));
-  assert.deepEqual(calls.map(call => call.tag), tags.slice(0, 6));
 });
 
 test('three refused plans stop without calling the reviewer', async () => {
@@ -327,7 +317,7 @@ for (const [name, reply] of [
   ['reports refused with a valid answer', { result: 'refused', answer: complete }],
   ['reports error with a valid answer', { result: 'error', answer: complete }],
   ['reports an answer with only a step status and a review status', clerkAnswer({ status: 'complete', review: { status: 'passed' } })],
-  ['reports an answer with a string count', clerkAnswer({ ...complete, counts: { ...complete.counts, pages: '1' } })],
+  ['reports an answer with a string count', clerkAnswer({ ...complete, counts: { ...complete.counts, captured: '1' } })],
 ]) {
   test(`Review stops with the last valid step when its clerk ${name}`, async () => {
     const { calls, result } = await run({ Review: [reply] });
@@ -335,13 +325,6 @@ for (const [name, reply] of [
     assert.deepEqual(calls.map(call => call.tag), tags);
   });
 }
-
-test('Review stops with the last valid step when a passed review omits findings', async () => {
-  const incomplete = { ...complete, review: { status: 'passed' } };
-  const { calls, result } = await run({ Review: [incomplete] });
-  assert.deepEqual(result, stop('review-stopped', plan));
-  assert.deepEqual(calls.map(call => call.tag), tags);
-});
 
 for (const [stage, code] of [['Judge', 'plan-stopped'], ['reviewer', 'review-stopped']]) {
   test(`a throwing ${stage} stops its phase without another call or leaking the thrown marker`, async () => {
@@ -391,38 +374,30 @@ test('the clerk schema requires a result enum and allows optional step JSON', as
   });
 });
 
-test('a recorded failed review finishes the workflow with its findings intact', async () => {
+test('a recorded failed review finishes the workflow without its findings in the result', async () => {
   const failed = { ...plan, review: { status: 'failed', findings: [{ kind: 'note', index: 1, line: 4, code: 'misquoted' }] } };
   const { result } = await run({ Review: [failed] });
+  assert.equal(Object.hasOwn(result.step.review, 'findings'), false);
   assert.deepEqual(result, stop('complete', failed));
 });
 
-test('a review that needs repair stops with the step’s repair code', async () => {
+test('a review that needs repair stops the workflow without its repair code in the result', async () => {
   const repair = { ...plan, review: { status: 'needs-repair', findings: [], code: 'reviewer-missing' } };
   const { calls, result } = await run({ Review: [repair] });
+  assert.equal(Object.hasOwn(result.step.review, 'code'), false);
   assert.deepEqual(result, stop('review-stopped', repair));
   assert.deepEqual(calls.map(call => call.tag), tags);
 });
 
 for (const [name, select, expected] of [
   ['step statuses', schema => schema.status, STEP_STATUSES],
-  ['page statuses', schema => schema.pages.items.properties.status, PAGE_STATUSES],
-  ['page failure codes', schema => schema.pages.items.properties.code, Object.keys(FAILURES)],
-  ['page fill codes', schema => schema.pages.items.properties.fill, Object.keys(FILLS)],
   ['plan statuses', schema => schema.plan.properties.status, PLAN_STATUSES],
   ['plan item kinds', schema => schema.plan.properties.items.items.properties.kind, ITEM_KINDS],
   ['plan item codes', schema => schema.plan.properties.items.items.properties.code, [...ITEM_CODES]],
-  ['the fixed lint failure code', schema => schema.plan.properties.lint.items.properties.code.anyOf[1], [LINT_FAILED]],
   // The one schema serves both kinds of run: a version-2 run's review is `decided` where a version-1 run's passed or failed.
   ['review statuses', schema => schema.review.properties.status, [...REVIEW_STATUSES, 'decided']],
   ['publication statuses', schema => schema.publication.properties.status, PUBLICATION_STATES],
-  ['publication codes', schema => schema.publication.properties.code, PUBLICATION_CODES],
-  ['outcomes', schema => schema.outcome, OUTCOMES],
-  ['degraded codes', schema => schema.degraded, DEGRADED],
   ['correction values', schema => schema.correction, CORRECTIONS],
-  ['review repair codes', schema => schema.review.properties.code, REVIEW_REPAIR_CODES],
-  ['review finding kinds', schema => schema.review.properties.findings.items.properties.kind, DRAFT_KINDS],
-  ['review finding codes', schema => schema.review.properties.findings.items.properties.code, FINDING_CODES],
 ]) {
   test(`the clerk schema copies ${name} from the research code`, async () => {
     const { calls } = await run();
@@ -431,14 +406,9 @@ for (const [name, select, expected] of [
 }
 
 for (const [name, select, fields] of [
-  ['the answer', schema => schema, ['rounds']],
-  ['pages[]', schema => schema.pages.items.properties, ['i', 'quotesChecked', 'quotesFound', 'sameAs']],
   ['counts', schema => schema.counts.properties,
-    ['pages', 'captured', 'reused', 'sameDocument', 'failed', 'filled', 'quotesChecked', 'quotesFound']],
-  ['plan', schema => schema.plan.properties, ['proposal', 'created', 'reused']],
+    ['captured', 'reused', 'sameDocument']],
   ['plan.items[]', schema => schema.plan.properties.items.items.properties, ['index']],
-  ['plan.lint[]', schema => schema.plan.properties.lint.items.properties, ['count']],
-  ['review.findings[]', schema => schema.review.properties.findings.items.properties, ['index', 'line']],
 ]) {
   for (const field of fields) {
     test(`the clerk schema requires an integer for ${name}.${field}`, async () => {
