@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Capture under the writer lock:** a capture looks for a duplicate and writes under the vault's writer lock. It reports `created`, `created-needs-repair`, `reused`, `conflict` or `failed`, for each row of a batch and with `--json`, and a batch lists the items it did not write.
 - **Writer lock, waiting:** `capture --operation-id` and `teach replay --store` wait up to 30 seconds for the lock, where they tried once, and a protected run checks its claim and its evidence again after the wait. `RESEARCH_VAULT_LOCK_WAIT_MS` changes the time. `LOCK_BUSY` is `retryable` when the holder runs.
 - **Writer lock, a dead holder:** on Linux, a writer that waits clears a lock whose holder has ended on this machine. It goes by the kernel's boot id, the process namespaces and the process's start time, not by the host name. Any other lock is left for `capture --remove-writer-lock`, which now asks for `--ack-no-writers` when the holder ran in another boot or namespace.
 - **Writer lock, contention:** a writer that met the lock at the moment another one took it could stop with `path is outside the vault or cannot be resolved`. It now treats the lock as held.

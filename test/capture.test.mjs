@@ -6,7 +6,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import https from 'node:https';
 import net from 'node:net';
-import { REPO_ROOT, testEnv, parseArgs } from './helpers.mjs';
+import { captureCommandOutput, REPO_ROOT, testEnv, parseArgs } from './helpers.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { tmpdir } from 'node:os';
 import nodePath, { dirname, join } from 'node:path';
 import { run, runBatch } from '../bin/commands/capture.ts';
@@ -71,7 +73,7 @@ for (const [result, oldText, reason] of [
     assert.ifError(reply.error);
     assert.deepEqual(snapshotTree(dir), before);
     assert.equal(reply.status, 1, reply.stderr);
-    assert.deepEqual(JSON.parse(reply.stdout), { result, id: '2026-01-01-statement', reason });
+    assert.deepEqual(JSON.parse(reply.stdout), { state: result === 'duplicate' ? 'reused' : 'conflict', result, id: '2026-01-01-statement', reason });
   });
 }
 
@@ -144,7 +146,7 @@ test('capture --batch retries an unhashed item with the advised JSON fields', { 
     { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.ifError(result.error);
   assert.deepEqual(snapshotTree(dir), before);
-  assert.deepEqual(JSON.parse(result.stdout), { errors: [{ index: 0, error: planError }], created: [], skipped: [] });
+  assert.deepEqual(JSON.parse(result.stdout), { errors: [{ index: 0, state: 'conflict', error: planError }], created: [], skipped: [], notWritten: [] });
   assert.equal(result.status, 1);
   const [item] = JSON.parse(readFileSync(plan, 'utf8'));
   writeFileSync(plan, JSON.stringify([{ ...item, subjectName: 'Mission', subjectVersion: '2', title: 'Revised' }]));
@@ -178,7 +180,7 @@ test('capture --batch reports a missing hash after losing publication', async t 
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const result = runBatch(dir, plan, { now: '2026-01-01', ackDataEgress: true });
   assert.deepEqual(snapshotTree(dir), before);
-  assert.deepEqual(result, { errors: [{ index: 0, error: planError }], created: [], skipped: [] });
+  assert.deepEqual(result, { errors: [{ index: 0, state: 'conflict', error: planError }], created: [], skipped: [], notWritten: [] });
 });
 
 // Hand-write an entry to disk (mimicking a non-tooling writer that bypasses fail-fast
@@ -199,6 +201,7 @@ function handWrite(dir, folder, type, id, extra) {
 function freshVault() {
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-')), 'v');
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
+  mkdirSync(join(dir, '.capture-operations'));
   return dir;
 }
 
@@ -280,7 +283,7 @@ for (const [kind, content] of [['numeric', 5], ['object', { a: 1 }]]) {
       { cwd: dirname(dir), env: testEnv(), encoding: 'utf8', timeout: 20000 });
     assert.ifError(r.error);
     assert.equal(r.status, 1, r.stderr);
-    assert.deepEqual(JSON.parse(r.stdout), { errors: [{ index: 0, error: 'content must be a string' }], created: [], skipped: [] });
+    assert.deepEqual(JSON.parse(r.stdout), { errors: [{ index: 0, state: 'failed', error: 'content must be a string' }], created: [], skipped: [], notWritten: [] });
     assert.deepEqual(snapshotTree(dir), before);
   });
 }
@@ -878,7 +881,7 @@ for (const [name, json] of [
     assert.deepEqual(snapshotTree(dir), before);
     assert.equal(reply.status, 1, reply.stderr);
     const reason = `entry id ${id} already exists in questions/ with other content; give this entry a more specific title`;
-    if (json) assert.deepEqual(JSON.parse(reply.stdout), { result: 'conflict', id, reason });
+    if (json) assert.deepEqual(JSON.parse(reply.stdout), { state: 'conflict', result: 'conflict', id, reason });
     else assert.equal(reply.stdout, `conflict of ${id} (${reason})\n`);
   });
 }
@@ -1264,3 +1267,129 @@ for (const [type, folder, flags, fields] of [
     assert.deepEqual(Object.fromEntries(Object.keys(fields).map(key => [key, data[key]])), fields);
   });
 }
+
+function plainCaptureFixture(t) {
+  const vault = realpathSync(freshVault());
+  t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+  const opts = { vault, type: 'source', title: 'B5 capture', url: 'https://example.org/b5' };
+  return { vault, opts, output: captureCommandOutput(t) };
+}
+
+test('a capture that waited reuses the source another writer stored meanwhile', { timeout: 5000 }, async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  const lock = takeWriterLock(vault, 'other-capture', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = snapshotTree(vault);
+  const waiting = run(opts);
+  try {
+    await delay(20);
+    assert.equal(output.stdout, '');
+    assert.deepEqual(snapshotTree(vault), before);
+    captureEntry(vault, { ...opts, title: 'Other title', now: '2026-01-01' });
+  } finally {
+    lock.release();
+    await waiting;
+  }
+  assert.equal(await waiting, 1);
+  assert.match(output.stdout, /^duplicate of 2026-01-01-other-title /);
+  assert.equal(buildAddressCount(vault, opts.url), 1);
+});
+
+function buildAddressCount(vault, url) {
+  return readdirSync(join(vault, 'sources')).filter(name =>
+    readEntry(join(vault, 'sources', name)).data.source_url === url).length;
+}
+
+test('a capture whose manifest cannot be written says that the entry is saved', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  mkdirSync(join(vault, '.vault-manifest.json'));
+  const status = await run({ ...opts, json: false }).catch(error => {
+    assert.match(error.message, /EISDIR|ENOTDIR|EPERM/);
+    return 2;
+  });
+  assert.equal(buildAddressCount(vault, opts.url), 1);
+  assert.equal(status, 1);
+  assert.match(output.stdout, /^created-needs-repair /);
+  assert.match(output.stderr, /the change is saved, but the manifest is not: .*manifest --rebuild; do not repeat the command/);
+});
+
+test('capture --json names a created entry', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  const id = new Date().toISOString().slice(0, 10) + '-b5-capture';
+  const path = join(vault, 'sources', id + '.md');
+  assert.equal(await run({ ...opts, json: true }), 0);
+  assert.equal(readEntry(path).data.source_url, opts.url);
+  assert.match(output.stdout, /^\{/);
+  assert.deepEqual(JSON.parse(output.stdout), { state: 'created', id, path });
+});
+
+test('capture --json names a reused entry', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  captureEntry(vault, { ...opts, now: '2026-01-01' });
+  const before = snapshotTree(vault);
+  assert.equal(await run({ ...opts, json: true }), 1);
+  assert.deepEqual(snapshotTree(vault), before);
+  assert.deepEqual(JSON.parse(output.stdout), {
+    state: 'reused', result: 'duplicate', id: '2026-01-01-b5-capture', reason: 'existing entry with same url',
+  });
+});
+
+test('capture --json names a conflict', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  captureEntry(vault, { ...opts, content: 'first', now: '2026-01-01' });
+  const before = snapshotTree(vault);
+  assert.equal(await run({ ...opts, content: 'second', json: true }), 1);
+  assert.deepEqual(snapshotTree(vault), before);
+  assert.deepEqual(JSON.parse(output.stdout), {
+    state: 'conflict', result: 'ambiguous', id: '2026-01-01-b5-capture',
+    reason: 'content changed at same url+version — verify (edit / new version / supersede)',
+  });
+});
+
+test('capture --json names a failure', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  const before = snapshotTree(vault);
+  assert.equal(await run({ ...opts, title: '', json: true }).catch(error => {
+    assert.equal(error.message, 'title required');
+    return 2;
+  }), 2);
+  assert.deepEqual(snapshotTree(vault), before);
+  assert.deepEqual(output.stdout && JSON.parse(output.stdout), { state: 'failed', error: 'title required' });
+});
+
+test('capture --json gives an object when an option file cannot be read', async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  const missing = join(dirname(vault), 'missing.txt');
+  const before = snapshotTree(vault);
+  const status = await run({ ...opts, 'content-file': missing, json: true }).catch(error => {
+    assert.equal(error.code, 'ENOENT');
+    return 2;
+  });
+  assert.equal(status, 2);
+  assert.deepEqual(snapshotTree(vault), before);
+  assert.deepEqual(output.stdout && JSON.parse(output.stdout), {
+    state: 'failed', error: `ENOENT: no such file or directory, open '${missing}'`,
+  });
+});
+
+test('a capture that meets a held lock past its wait writes nothing', { timeout: 5000 }, async t => {
+  const { vault, opts, output } = plainCaptureFixture(t);
+  const lock = takeWriterLock(vault, 'other-capture', new Date());
+  assert.equal(lock.stage, undefined);
+  const previous = process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+  process.env.RESEARCH_VAULT_LOCK_WAIT_MS = '0';
+  try {
+    const before = snapshotTree(vault);
+    const status = await run({ ...opts, json: true });
+    assert.deepEqual(snapshotTree(vault), before);
+    assert.equal(status, 1);
+    assert.match(output.stderr, /^capture: nothing written: writer lock /);
+    assert.deepEqual(JSON.parse(output.stdout), {
+      state: 'failed', error: output.stderr.trimEnd().slice('capture: nothing written: '.length),
+    });
+  } finally {
+    lock.release();
+    if (previous === undefined) delete process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+    else process.env.RESEARCH_VAULT_LOCK_WAIT_MS = previous;
+  }
+});

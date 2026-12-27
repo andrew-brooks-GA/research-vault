@@ -194,13 +194,14 @@ test('capture --batch reports a refused URL-list redirect and leaves the vault u
   const { dir, snapshot, fetch, lookups, requests } = redirectVault();
   const list = join(dir, 'urls.txt');
   writeFileSync(list, START + '\n');
+  mkdirSync(join(dir, '.capture-operations'));
   const before = snapshot();
   const out = await ingest(dir, list, { fetch });
   assert.deepEqual({ lookups, requests }, { lookups: ['start.example'], requests: [START] });
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(out, {
-    created: [], skipped: [],
-    errors: [{ index: 0, error: 'blocked source: blocked.example (domain): test policy; --force captures anyway' }],
+    created: [], skipped: [], notWritten: [],
+    errors: [{ index: 0, state: 'failed', error: 'blocked source: blocked.example (domain): test policy; --force captures anyway' }],
   });
 });
 

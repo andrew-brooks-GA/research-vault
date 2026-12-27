@@ -523,3 +523,11 @@ test('the check wrapper of the teach skill runs teach check in the workspace', {
   assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
   assert.deepEqual(JSON.parse(stdout), [join(root, 'work space'), 'teach', 'check', '--hints', '7']);
 });
+
+// Guard the Write prompt's recovery instructions against losing the id of a saved entry.
+test('the unprotected workflow keeps an entry that was saved without its manifest', () => {
+  const script = read(WORKFLOW);
+  assert.match(script, /"created <path>".*"created-needs-repair <path>".*status captured/);
+  assert.match(script, /A command that prints "nothing written: writer lock".*recovery set to that line/);
+  assert.match(script, /A command that prints "the change is saved, but the manifest is not": the entry is there, so keep its id and never capture it again\. Run .*manifest --rebuild.* once\. If that fails, stop with status failed and recovery set to its error\. A capture is then done\. Run a fill or a quote check once more, for its output\./);
+});

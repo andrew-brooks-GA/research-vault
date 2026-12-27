@@ -222,3 +222,16 @@ export function codeRepo({ code = true } = {}) {
   writeFileSync(join(root, 'deps.txt'), '# deps\ndep 1.2.3\n');
   return { root, vault, cfg };
 }
+
+export function captureCommandOutput(t) {
+  const output = { stdout: '', stderr: '' };
+  for (const stream of ['stdout', 'stderr']) {
+    const write = process[stream].write.bind(process[stream]);
+    t.mock.method(process[stream], 'write', (chunk, ...args) => {
+      if (typeof chunk !== 'string') return write(chunk, ...args);
+      output[stream] += chunk;
+      return true;
+    });
+  }
+  return output;
+}

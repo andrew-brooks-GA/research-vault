@@ -1302,7 +1302,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/obsidian.ts', 'commands/research-obsidian.md', "the '_obsidian' default", '_obsidian'],
   ['bin/commands/obsidian.ts', 'SECURITY.md', 'the Obsidian view checks every destination against the resolved output directory', 'outside the output directory or cannot be resolved'],
   ['bin/lib/files.ts', 'vault-template/.gitignore', 'SKIP_DIRS and the ignore list both name _index and _obsidian', '_obsidian'],
-  ['bin/lib/writer-lock.ts', 'vault-template/.gitignore', 'the receipt and lock directory the opt-in path writes is ignored', '.capture-operations'],
+  ['bin/lib/writer-lock.ts', 'vault-template/.gitignore', 'the receipt and lock directory created by capture is ignored', '.capture-operations'],
   ['skills/research-orchestrate/workflow', 'vault-template/.gitignore', 'the run directory the Write step writes plans to is ignored', '.research-tasks'],
   ['skills/research-orchestrate/SKILL.md', 'vault-template/.gitignore', 'unprotected recovery names the ignored run directory', '.research-tasks'],
   ['bin/lib/files.ts', '.gitignore', 'SKIP_DIRS and the ignore list both name _index and _obsidian', '_obsidian'],
@@ -1628,6 +1628,14 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/quotes.ts', 'test/fetchsource.test.mjs', 'the quote-check failure reason for a refused address is asserted', 'blocked source: '],
   ['bin/commands/capture.ts', 'test/fetchsource.test.mjs', 'the blocked batch item diagnostic is asserted', '--force captures anyway'],
   ['bin/commands/capture.ts', 'test/batch.test.mjs', 'the non-text contentFile refusal is asserted', 'contentFile must be a path'],
+  ...['docs/REFERENCE.md', 'skills/research-capture/SKILL.md', 'skills/research-orchestrate/workflow',
+    'test/capture.test.mjs', 'test/batch.test.mjs', 'test/excerpt.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/capture-entry.ts', endpoint, 'the saved-entry state when the manifest needs repair', 'created-needs-repair']),
+  ['bin/lib/manifest.ts', 'skills/research-orchestrate/workflow', 'the workflow repairs the manifest once and keeps the saved entry', 'the change is saved, but the manifest is not'],
+  ['bin/commands/capture.ts', 'skills/research-orchestrate/workflow', 'the workflow stops on a lock refusal', 'nothing written: '],
+  ...['docs/REFERENCE.md', 'test/batch.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/commands/capture.ts', endpoint, 'the batch lists the items it did not write', 'notWritten']),
+  ['bin/lib/capture-entry.ts', 'docs/RELIABILITY.md', 'the saved-entry state when the manifest needs repair', 'created-needs-repair'],
   ['bin/commands/capture.ts', 'test/batch.test.mjs', 'the non-object plan item refusal is asserted', 'item must be a JSON object'],
   ['bin/commands/refresh.ts', 'test/fetchsource.test.mjs', 'the refresh result for a refused address is asserted', 'unreachable'],
   ['bin/lib/quotes.ts', 'skills/research-orchestrate/workflow', 'the Write prompt names the fields verify --quotes prints', 'foundIn'],

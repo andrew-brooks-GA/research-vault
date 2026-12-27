@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -96,6 +96,7 @@ test('CLI does not truncate large piped stdout (process.exit after write)', () =
 test('the CLI escapes non-ASCII and control code points when its error screen cannot load', (t) => {
   const cwd = tmpVault('rv-error-fallback-');
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, '.capture-operations'));
   const preload = join(cwd, 'no-error-screen.mjs');
   const source = new URL('../bin/research-vault.ts', import.meta.url);
   writeFileSync(preload, `import { registerHooks } from 'node:module';
@@ -113,7 +114,7 @@ registerHooks({ resolve(specifier, context, next) {
   assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, {
     status: 2, stdout: '', stderr: 'error: invalid type: bad\\u{a}\\u{1b}\\u{e9}\\u{1f600}\n',
   });
-  assert.deepEqual(readdirSync(cwd), ['no-error-screen.mjs']);
+  assert.deepEqual(readdirSync(cwd).sort(), ['.capture-operations', 'no-error-screen.mjs']);
 });
 
 function referenceRows(reference = readFileSync(join(REPO_ROOT, 'docs', 'REFERENCE.md'), 'utf8')) {

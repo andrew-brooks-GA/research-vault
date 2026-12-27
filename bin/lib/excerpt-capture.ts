@@ -7,17 +7,20 @@ import type { LineRange } from './excerpt.ts';
 import { readEntry, sameWords, TYPE_FOLDER, writeEntry } from './fsutil.ts';
 import { sha256Tagged } from './hash.ts';
 import { entryIdOrNull, makeId } from './ids.ts';
-import { buildManifest, writeManifest } from './manifest.ts';
+import { buildManifest, rebuildManifest } from './manifest.ts';
 import { matchText, quoteRefusal, quoteText } from './quotes.ts';
-import type { VaultRoot } from './resolve.ts';
+import type { HeldVault } from './writer-lock.ts';
+import { manifestRepair } from './capture-entry.ts';
+import type { SavedCapture } from './capture-entry.ts';
 import { fieldOrder, loadSchema } from './schema.ts';
 import { screenText } from './screen.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay } from './time.ts';
-import { isRecord } from './unknowns.ts';
+import { errorCode, isRecord } from './unknowns.ts';
 
 type ExcerptOptions = { title: string; summary?: string | undefined; now?: Date | undefined; pluginRoot: string };
-type ExcerptResult = { refused: string[] } | { id: string; path: string; parent: string; lines: string[]; cutBytes: number; storedBytes: number };
+type ExcerptResult = { state: 'failed' | 'conflict'; refused: string[] } |
+  (SavedCapture & { id: string; path: string; parent: string; lines: string[]; cutBytes: number; storedBytes: number });
 type Stored = ReturnType<typeof storedLines>;
 // The entry's file as a person sees it: its name, and how many lines stand in it before the body.
 type SeenLines = { file: string; before: number };
@@ -55,8 +58,8 @@ function merged(ranges: readonly LineRange[]): LineRange[] {
   return out;
 }
 
-export function captureExcerpt(vaultPath: VaultRoot, parentId: string, passages: unknown, { title, summary, now = new Date(), pluginRoot }: ExcerptOptions): ExcerptResult {
-  const refuse = (reason: string): ExcerptResult => ({ refused: [reason] });
+export function captureExcerpt(vaultPath: HeldVault, parentId: string, passages: unknown, { title, summary, now = new Date(), pluginRoot }: ExcerptOptions): ExcerptResult {
+  const refuse = (reason: string, state: 'failed' | 'conflict' = 'failed'): ExcerptResult => ({ state, refused: [reason] });
   const parentFile = sourceFile(vaultPath, parentId);
   const parent = parentFile && readEntry(parentFile, { vaultPath, includeRaw: true });
   if (!parent || parent.data.type !== 'source') return refuse(`not a source entry of this vault: ${screenText(parentId)}${sameWords(vaultPath, parentId, 'source')}`);
@@ -70,7 +73,7 @@ export function captureExcerpt(vaultPath: VaultRoot, parentId: string, passages:
   const seen: SeenLines = { file: `${TYPE_FOLDER.source}/${parentId}.md`, before: lineBreaks(parent.raw) - lineBreaks(parent.body) };
   const found = passages.map((item: unknown) => paragraphOf(item, stored, seen));
   const refused = found.flatMap((ranges: LineRange[] | string, i: number) => typeof ranges === 'string' ? [`passage ${i + 1}: ${ranges}`] : []);
-  if (refused.length) return { refused };
+  if (refused.length) return { state: 'failed', refused };
   const ranges = merged(found.flatMap((ranges: LineRange[] | string) => typeof ranges === 'string' ? [] : ranges));
   const cut = ranges.map((range: LineRange) => cutText(stored.lines, range)).join('\n');
   if (cut.trim().length < MIN_BODY_CHARS) return refuse(`the passages and their paragraphs hold fewer than ${MIN_BODY_CHARS} characters; add the text around them`);
@@ -78,7 +81,8 @@ export function captureExcerpt(vaultPath: VaultRoot, parentId: string, passages:
   const day = isoDay(now);
   const id = entryIdOrNull(makeId(day, title));
   if (id === null) return refuse('the title gives no valid entry id');
-  if (Object.values(TYPE_FOLDER).some((folder: string) => existsSync(join(vaultPath, folder, `${id}.md`)))) return refuse(`id taken: ${id}; give the excerpt a title with other first words`);
+  const taken = () => refuse(`id taken: ${id}; give the excerpt a title with other first words`, 'conflict');
+  if (Object.values(TYPE_FOLDER).some((folder: string) => existsSync(join(vaultPath, folder, `${id}.md`)))) return taken();
 
   // Everything the parent says of the document holds for its passages, its checks included and no other one.
   const { updated: _updated, attachments: _attachments, ...inherited } = parent.data;
@@ -90,8 +94,15 @@ export function captureExcerpt(vaultPath: VaultRoot, parentId: string, passages:
   };
   const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
   buildManifest(vaultPath, now); // An entry that cannot be read stops the command here, before a file is written.
-  writeEntry(path, data, excerptBody(title, parentId, parent, ranges), fieldOrder(loadSchema(pluginRoot, { vaultPath }), 'source'), vaultPath, { exclusive: true });
-  writeManifest(vaultPath, buildManifest(vaultPath, now));
+  try {
+    writeEntry(path, data, excerptBody(title, parentId, parent, ranges), fieldOrder(loadSchema(pluginRoot, { vaultPath }), 'source'), vaultPath, { exclusive: true });
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') return taken();
+    throw error;
+  }
   const shown = ranges.map(({ from, to }: LineRange) => rangeText({ from: from + seen.before, to: to + seen.before }));
-  return { id, path, parent: seen.file, lines: shown, cutBytes: Buffer.byteLength(cut), storedBytes: Buffer.byteLength(cutText(stored.lines, stored)) };
+  const result = { id, path, parent: seen.file, lines: shown, cutBytes: Buffer.byteLength(cut), storedBytes: Buffer.byteLength(cutText(stored.lines, stored)) };
+  try { rebuildManifest(vaultPath, now); }
+  catch (error) { return { ...result, ...manifestRepair(error) }; }
+  return { ...result, state: 'created' };
 }

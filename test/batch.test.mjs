@@ -2,11 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync, readlinkSync, symlinkSync } from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { REPO_ROOT, testEnv } from './helpers.mjs';
+import { captureCommandOutput, REPO_ROOT, testEnv } from './helpers.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { runBatch, run, ingest } from '../bin/commands/capture.ts';
+import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
@@ -18,6 +23,7 @@ import { writeBlocklist } from './blocklist.test.mjs';
 function freshVault() {
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-batch-')), 'v');
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
+  mkdirSync(join(dir, '.capture-operations'));
   return dir;
 }
 
@@ -75,7 +81,7 @@ test('batch: --continue keeps an unhashed item error before a write failure', as
   const before = snapshotBatchVault(dir);
   const reply = runBatch(dir, plan, { ...NOW, continue: true, ackDataEgress: true });
   assert.deepEqual(snapshotBatchVault(dir), before);
-  assert.deepEqual(reply.errors.map(item => item.index), [0, -1]);
+  assert.deepEqual(reply.errors.map(item => item.index), [0, 1]);
   assert.match(reply.errors[0].error, /^unhashed of 2026-06-12-first/);
   assert.match(reply.errors[1].error, /write failed at .*second.md.*injected failure/);
 });
@@ -99,9 +105,9 @@ test('batch: reports an invalid programmatic entry id and still skips a duplicat
   ]));
   const before = snapshotTree(parent);
   assert.deepEqual(runBatch(dir, plan, { now: '../../x' }), {
-    errors: [{ index: 0, error: 'invalid entry id: ../../x-probe-title: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)' }],
-    created: [],
-    skipped: [{ index: 1, id: '2026-01-01-a', reason: 'existing entry with same url' }],
+    errors: [{ index: 0, state: 'failed', error: 'invalid entry id: ../../x-probe-title: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)' }],
+    notWritten: [], created: [],
+    skipped: [{ index: 1, state: 'reused', id: '2026-01-01-a', reason: 'existing entry with same url' }],
   });
   assert.deepEqual(snapshotTree(parent), before);
 });
@@ -314,7 +320,7 @@ test('batch: null summary and series are omitted from a captured source', t => {
   ]));
   const path = join(dir, 'sources', '2026-06-12-null-scalars.md');
   assert.deepEqual(runBatch(dir, plan, NOW), {
-    errors: [], created: [{ id: '2026-06-12-null-scalars', path }], skipped: [],
+    errors: [], notWritten: [], created: [{ index: 0, state: 'created', id: '2026-06-12-null-scalars', path }], skipped: [],
   });
   const entry = readFileSync(path, 'utf8');
   assert.doesNotMatch(entry, /^summary:/m);
@@ -396,12 +402,12 @@ test('ingest: a URL list fetches each line, fails the item on a thrown fetch, wr
   const dir = freshVault();
   const file = writeUrls();
   const r = await ingest(dir, file, { ...NOW, fetch: fakeFetch });
-  assert.deepEqual(r.errors, [{ index: 2, error: 'fetch failed: boom' }]);
+  assert.deepEqual(r.errors, [{ index: 2, state: 'failed', error: 'fetch failed: boom' }]);
   assert.deepEqual(r.created, []);
   assert.ok(!existsSync(join(dir, 'sources', '2026-06-12-one-page.md')));
   const c = await ingest(dir, file, { ...NOW, fetch: fakeFetch, continue: true });
   assert.deepEqual(c.created.map(x => x.id), ['2026-06-12-one-page', makeId('2026-06-12', 'https://b.example.com/two')]);
-  assert.deepEqual(c.errors, [{ index: 2, error: 'fetch failed: boom' }]);
+  assert.deepEqual(c.errors, [{ index: 2, state: 'failed', error: 'fetch failed: boom' }]);
   const one = readFileSync(join(dir, 'sources', '2026-06-12-one-page.md'), 'utf8');
   assert.ok(one.includes(`content_hash: "${sha256Tagged(BODY_A)}"`));
   assert.ok(!one.includes('<html'), 'no body stored without --store-body');
@@ -432,8 +438,8 @@ test('ingest reports a malformed blocklist for every URL without fetching or wri
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(readdirSync(sources).sort(), before);
   assert.deepEqual(out, {
-    errors: [{ index: 0, error }, { index: 1, error }, { index: 2, error }],
-    created: [], skipped: [],
+    errors: [{ index: 0, state: 'failed', error }, { index: 1, state: 'failed', error }, { index: 2, state: 'failed', error }],
+    notWritten: [], created: [], skipped: [],
   });
 });
 
@@ -517,7 +523,7 @@ test('R08 round2 batch reclassifies publication races per item', async t => {
       assert.deepEqual(r.skipped, []);
     } else {
       assert.deepEqual(r.errors, []);
-      assert.deepEqual(r.skipped, [{ index: 0, id: '2026-06-12-racer', reason: 'existing entry with same url' }]);
+      assert.deepEqual(r.skipped, [{ index: 0, state: 'reused', id: '2026-06-12-racer', reason: 'existing entry with same url' }]);
     }
     assert.equal(existsSync(join(dir, 'questions/2026-06-12-later.md')), !conflict || keepGoing);
     assert.equal(r.created.length, !conflict || keepGoing ? 1 : 0);
@@ -563,7 +569,7 @@ test('batch: a note whose id is taken by a note with other content is an error o
   assert.deepEqual(snapshotBatchVault(dir), before);
   assert.equal(reply.status, 1, reply.stdout);
   assert.deepEqual(JSON.parse(reply.stdout), {
-    created: [], skipped: [], errors: [{ index: 0, error: `entry id ${id} already exists in notes/ with other content; give this entry a more specific title` }],
+    notWritten: [], created: [], skipped: [], errors: [{ index: 0, state: 'conflict', error: `entry id ${id} already exists in notes/ with other content; give this entry a more specific title` }],
   });
 });
 
@@ -576,8 +582,8 @@ test('batch: two items of one plan with one id and other content are refused at 
   const reply = runBatch(dir, plan, NOW);
   assert.deepEqual(snapshotBatchVault(dir), before);
   assert.deepEqual(reply, {
-    created: [], skipped: [],
-    errors: [{ index: 1, error: 'entry id 2026-06-12-batch-collision is already taken by an earlier item of this plan with other content; give this entry a more specific title' }],
+    notWritten: [{ index: 0, state: 'failed', reason: 'another item of the plan was refused' }], created: [], skipped: [],
+    errors: [{ index: 1, state: 'conflict', error: 'entry id 2026-06-12-batch-collision is already taken by an earlier item of this plan with other content; give this entry a more specific title' }],
   });
 });
 
@@ -590,8 +596,8 @@ test('batch: with --continue the other items are written and the stored entry ke
   const reply = runBatch(dir, plan, { ...NOW, continue: true });
   const sibling = join(dir, 'questions', '2026-06-12-other-question.md');
   assert.deepEqual(reply, {
-    errors: [{ index: 0, error: storedBatchConflict }], skipped: [],
-    created: [{ id: '2026-06-12-other-question', path: sibling }],
+    errors: [{ index: 0, state: 'conflict', error: storedBatchConflict }], skipped: [], notWritten: [],
+    created: [{ index: 1, state: 'created', id: '2026-06-12-other-question', path: sibling }],
   });
   assert.equal(readEntry(sibling).data.title, 'Other question');
   const stableFiles = snapshot => snapshot.filter(([name]) => name !== '.vault-manifest.json').map(([name, contents]) =>
@@ -609,10 +615,10 @@ test('batch: a plan captured twice is skipped the second time', t => {
   const reply = runBatch(dir, plan, NOW);
   assert.deepEqual(snapshotBatchVault(dir), before);
   assert.deepEqual(reply, {
-    created: [], errors: [],
+    created: [], errors: [], notWritten: [],
     skipped: [
-      { index: 0, id: '2026-06-12-how-steady', reason: 'entry id 2026-06-12-how-steady already exists in questions/ (supersede via verify, do not overwrite)' },
-      { index: 1, id: '2026-06-12-steady-answer', reason: 'entry id 2026-06-12-steady-answer already exists in notes/ (supersede via verify, do not overwrite)' },
+      { index: 0, state: 'reused', id: '2026-06-12-how-steady', reason: 'entry id 2026-06-12-how-steady already exists in questions/ (supersede via verify, do not overwrite)' },
+      { index: 1, state: 'reused', id: '2026-06-12-steady-answer', reason: 'entry id 2026-06-12-steady-answer already exists in notes/ (supersede via verify, do not overwrite)' },
     ],
   });
 });
@@ -638,7 +644,7 @@ test('batch: a question that appears with other content during the write is an e
   const reply = runBatch(dir, plan, NOW);
   assert.ok(beforePublication);
   assert.deepEqual(snapshotBatchVault(dir), beforePublication);
-  assert.deepEqual(reply, { created: [], skipped: [], errors: [{ index: 0, error: storedBatchConflict }] });
+  assert.deepEqual(reply, { notWritten: [], created: [], skipped: [], errors: [{ index: 0, state: 'conflict', error: storedBatchConflict }] });
 });
 
 for (const [name, linkedFolder] of [
@@ -676,8 +682,8 @@ for (const [name, linkedFolder] of [
     assert.deepEqual(snapshotBatchVault(root), before);
     assert.deepEqual(outsideReads, []);
     assert.deepEqual(reply, {
-      created: [], skipped: [],
-      errors: [{ index: 0, error: `entry id 2026-06-12-batch-collision is taken in questions/ by something that cannot be compared: ${join('questions', filename)}: path is outside the vault or cannot be resolved` }],
+      notWritten: [], created: [], skipped: [],
+      errors: [{ index: 0, state: 'failed', error: `entry id 2026-06-12-batch-collision is taken in questions/ by something that cannot be compared: ${join('questions', filename)}: path is outside the vault or cannot be resolved` }],
     });
   });
 }
@@ -686,7 +692,8 @@ test('batch refuses a null second item and holds back the valid first item', t =
   const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Good item"},null]');
   const before = snapshotBatchVault(dir);
   assert.deepEqual(runBatch(dir, plan, NOW), {
-    errors: [{ index: 1, error: 'item must be a JSON object' }], created: [], skipped: [],
+    errors: [{ index: 1, state: 'failed', error: 'item must be a JSON object' }], created: [], skipped: [],
+    notWritten: [{ index: 0, state: 'failed', reason: 'another item of the plan was refused' }],
   });
   assert.deepEqual(snapshotBatchVault(dir), before);
 });
@@ -695,7 +702,7 @@ test('batch reports the JSON parse error for a malformed plan without writing', 
   const { dir, plan } = batchFixture(t, '[');
   const before = snapshotBatchVault(dir);
   assert.deepEqual(runBatch(dir, plan, NOW), {
-    errors: [{ index: -1, error: 'cannot read plan: Unexpected end of JSON input' }], created: [], skipped: [],
+    errors: [{ index: -1, state: 'failed', error: 'cannot read plan: Unexpected end of JSON input' }], notWritten: [], created: [], skipped: [],
   });
   assert.deepEqual(snapshotBatchVault(dir), before);
 });
@@ -704,7 +711,7 @@ test('batch refuses a JSON object at the root of a plan without writing', t => {
   const { dir, plan } = batchFixture(t, '{"type":"question","title":"Object plan"}');
   const before = snapshotBatchVault(dir);
   assert.deepEqual(runBatch(dir, plan, NOW), {
-    errors: [{ index: -1, error: 'plan must be a non-empty JSON array' }], created: [], skipped: [],
+    errors: [{ index: -1, state: 'failed', error: 'plan must be a non-empty JSON array' }], notWritten: [], created: [], skipped: [],
   });
   assert.deepEqual(snapshotBatchVault(dir), before);
 });
@@ -713,8 +720,8 @@ test('batch reports a numeric domain using the controlled-value refusal without 
   const { dir, plan } = batchFixture(t, '[{"type":"question","title":"Numeric domain","domain":7}]');
   const before = snapshotBatchVault(dir);
   assert.deepEqual(runBatch(dir, plan, NOW), {
-    errors: [{ index: 0, error: 'unknown domain: 7 (allowed: software-engineering, systems-infrastructure, data-ml, security, learning, llm-assisted-dev, meta, natural-science, humanities, business-finance, health-fitness, language-learning, arts-crafts)' }],
-    created: [], skipped: [],
+    errors: [{ index: 0, state: 'failed', error: 'unknown domain: 7 (allowed: software-engineering, systems-infrastructure, data-ml, security, learning, llm-assisted-dev, meta, natural-science, humanities, business-finance, health-fitness, language-learning, arts-crafts)' }],
+    notWritten: [], created: [], skipped: [],
   });
   assert.deepEqual(snapshotBatchVault(dir), before);
 });
@@ -725,7 +732,7 @@ test('batch refuses contentFile: true without writing to the vault', t => {
   const result = runBatch(dir, plan, NOW);
   assert.deepEqual(snapshotBatchVault(dir), before);
   assert.deepEqual(result, {
-    errors: [{ index: 0, error: 'contentFile must be a path' }], created: [], skipped: [],
+    errors: [{ index: 0, state: 'failed', error: 'contentFile must be a path' }], notWritten: [], created: [], skipped: [],
   });
 });
 
@@ -735,7 +742,7 @@ test('batch refuses contentFile: 7 without writing to the vault', t => {
   const result = runBatch(dir, plan, NOW);
   assert.deepEqual(snapshotBatchVault(dir), before);
   assert.deepEqual(result, {
-    errors: [{ index: 0, error: 'contentFile must be a path' }], created: [], skipped: [],
+    errors: [{ index: 0, state: 'failed', error: 'contentFile must be a path' }], notWritten: [], created: [], skipped: [],
   });
 });
 
@@ -743,7 +750,7 @@ test('batch captures a source with inline content when contentFile is null', t =
   const { dir, plan } = batchFixture(t, '[{"type":"source","title":"Inline source","url":"https://example.org/inline","contentFile":null,"content":"Inline content.","storeBody":true}]');
   const path = join(dir, 'sources', '2026-06-12-inline-source.md');
   assert.deepEqual(runBatch(dir, plan, { ...NOW, ackDataEgress: true }), {
-    errors: [], created: [{ id: '2026-06-12-inline-source', path }], skipped: [],
+    errors: [], notWritten: [], created: [{ index: 0, state: 'created', id: '2026-06-12-inline-source', path }], skipped: [],
   });
   assert.match(readEntry(path).body, /Inline content\./);
 });
@@ -756,7 +763,7 @@ test('URL-list ingest reports an HTTP failure status without writing', async t =
   writeFileSync(list, 'https://example.org/gone\n');
   const before = snapshotBatchVault(dir);
   const result = await ingest(dir, list, { ...NOW, fetch: async () => ({ status: 410, body: BODY_A }) });
-  assert.deepEqual(result, { errors: [{ index: 0, error: 'fetch failed: http 410' }], created: [], skipped: [] });
+  assert.deepEqual(result, { errors: [{ index: 0, state: 'failed', error: 'fetch failed: http 410' }], notWritten: [], created: [], skipped: [] });
   assert.deepEqual(snapshotBatchVault(dir), before);
 });
 
@@ -765,10 +772,10 @@ test('batch reports every unresolved reference in one item without writing', t =
   const before = snapshotBatchVault(dir);
   assert.deepEqual(runBatch(dir, plan, NOW), {
     errors: [
-      { index: 0, error: 'unresolved reference: first-missing' },
-      { index: 0, error: 'unresolved reference: second-missing' },
+      { index: 0, state: 'failed', error: 'unresolved reference: first-missing' },
+      { index: 0, state: 'failed', error: 'unresolved reference: second-missing' },
     ],
-    created: [],
+    notWritten: [], created: [],
     skipped: [],
   });
   assert.deepEqual(snapshotBatchVault(dir), before);
@@ -799,4 +806,105 @@ test('capture --batch uses one clock read for both entries and the manifest', { 
   const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
   assert.equal(manifest.generated, '2026-06-12');
   assert.equal(readFileSync(reads, 'utf8'), '1');
+});
+
+const BATCH_SOURCE = { type: 'source', title: 'B5 batch source', url: 'https://example.org/b5-batch' };
+
+test('a batch that waited reports a source stored meanwhile as reused', { timeout: 5000 }, async t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([BATCH_SOURCE]));
+  const output = captureCommandOutput(t);
+  const lock = takeWriterLock(dir, 'other-capture', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = snapshotBatchVault(dir);
+  const waiting = run({ vault: dir, batch: plan });
+  try {
+    await delay(20);
+    assert.equal(output.stdout, '');
+    assert.deepEqual(snapshotBatchVault(dir), before);
+    captureEntry(dir, { ...BATCH_SOURCE, title: 'Other title', now: '2026-01-01' });
+  } finally {
+    lock.release();
+    await waiting;
+  }
+  assert.equal(await waiting, 0);
+  assert.deepEqual(JSON.parse(output.stdout), {
+    created: [], errors: [], notWritten: [],
+    skipped: [{ index: 0, state: 'reused', id: '2026-01-01-other-title', reason: 'existing entry with same url' }],
+  });
+  assert.equal(buildManifest(dir).entries.filter(row => row.source_url === BATCH_SOURCE.url).length, 1);
+});
+
+test('a batch whose manifest cannot be written still lists what it created', async t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([BATCH_SOURCE]));
+  const output = captureCommandOutput(t);
+  const id = new Date().toISOString().slice(0, 10) + '-b5-batch-source';
+  const path = join(dir, 'sources', id + '.md');
+  mkdirSync(join(dir, '.vault-manifest.json'));
+  const status = await run({ vault: dir, batch: plan }).catch(error => {
+    assert.match(error.message, /EISDIR|ENOTDIR|EPERM/);
+    return 2;
+  });
+  assert.equal(readEntry(path).data.source_url, BATCH_SOURCE.url);
+  assert.equal(status, 1);
+  const result = JSON.parse(output.stdout);
+  assert.deepEqual(result.created, [{ index: 0, id, path, state: 'created-needs-repair' }]);
+  assert.deepEqual(result.errors.map(({ index, state }) => ({ index, state })), [{ index: -1, state: 'created-needs-repair' }]);
+  assert.match(result.errors[0].error, /the change is saved, but the manifest is not/);
+});
+
+test('a repeated item is not called reused when another item stops the batch', t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([BATCH_SOURCE, BATCH_SOURCE, null]));
+  const before = snapshotBatchVault(dir);
+  const result = runBatch(dir, plan, NOW);
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result.skipped, []);
+  assert.deepEqual(result.notWritten, [
+    { index: 0, state: 'failed', reason: 'another item of the plan was refused' },
+    { index: 1, state: 'failed', reason: 'item 0, which this item repeats, was not written' },
+  ]);
+});
+
+function refuseBatchLink(t) {
+  const link = fs.linkSync;
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    if (String(to).endsWith('-b5-batch-source.md')) throw Object.assign(new Error('injected link failure'), { code: 'EIO' });
+    return link(from, to);
+  });
+  syncBuiltinESMExports();
+}
+
+test('a repeated item is not called reused when the write of its original fails', t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([BATCH_SOURCE, BATCH_SOURCE]));
+  const before = snapshotBatchVault(dir);
+  refuseBatchLink(t);
+  let result;
+  try { result = runBatch(dir, plan, NOW); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result.skipped, []);
+  assert.deepEqual(result.notWritten, [{ index: 1, state: 'failed', reason: 'item 0, which this item repeats, was not written' }]);
+});
+
+test('a batch that stopped names the items it did not reach', t => {
+  const { dir, plan } = batchFixture(t, JSON.stringify([BATCH_SOURCE, { type: 'question', title: 'Unreached' }]));
+  const before = snapshotBatchVault(dir);
+  refuseBatchLink(t);
+  let result;
+  try { result = runBatch(dir, plan, NOW); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result.notWritten, [{ index: 1, state: 'failed', reason: 'the batch stopped before this item' }]);
+});
+
+test('an address list is fetched with the lock free', async t => {
+  const { dir, root } = batchFixture(t, '[]');
+  const list = join(root, 'urls.txt');
+  writeFileSync(list, BATCH_SOURCE.url);
+  let heldDuringFetch;
+  const result = await ingest(dir, list, { ...NOW, async fetch() {
+    heldDuringFetch = existsSync(join(dir, '.capture-operations', 'writer.lock'));
+    return { status: 200, body: Buffer.from('<title>B5 batch source</title>') };
+  } });
+  assert.equal(heldDuringFetch, false);
+  assert.equal(result.created.length, 1);
 });

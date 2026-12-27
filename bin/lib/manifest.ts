@@ -8,6 +8,7 @@ import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
 import { excerptProblem } from './excerpt.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import type { HeldVault } from './writer-lock.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
@@ -186,6 +187,17 @@ function refuseShrink(vaultPath: string, path: string, manifest: ManifestEntries
 
 export function writeManifest(vaultPath: VaultRoot, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): void {
   writeManifestFile(vaultPath, manifest);
+}
+
+export const MANIFEST_NOT_WRITTEN = 'MANIFEST_NOT_WRITTEN';
+
+export function rebuildManifest(vault: HeldVault, now?: Date): void {
+  try { writeManifest(vault, buildManifest(vault, now)); }
+  catch (error) {
+    const problem = error instanceof Error ? error.message : String(error);
+    throw Object.assign(new Error(`the change is saved, but the manifest is not: ${problem}. Run research-vault manifest --rebuild; do not repeat the command`,
+      { cause: error }), { code: MANIFEST_NOT_WRITTEN });
+  }
 }
 
 // Write a manifest for a folder such as an evidence packet. For a vault, use writeManifest.

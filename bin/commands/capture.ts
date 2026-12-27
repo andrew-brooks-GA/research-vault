@@ -1,18 +1,19 @@
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { assertInsideVault, displayPath } from '../lib/containment.ts';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { displayPath } from '../lib/containment.ts';
 import { loadSchema } from '../lib/schema.ts';
-import { buildManifest, writeManifest } from '../lib/manifest.ts';
-import { writeEntry } from '../lib/fsutil.ts';
+import { buildManifest, rebuildManifest } from '../lib/manifest.ts';
 import { hasVaultContent, resolveVault, reportFallback } from '../lib/resolve.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
-import { captureEntry, isPublicationCollision, prepareEntry } from '../lib/capture-entry.ts';
-import { commandLockWait, removeWriterLock } from '../lib/writer-lock.ts';
+import { captureEntry, dedupState, ID_TAKEN, isPublicationCollision, manifestRepair, prepareEntry, writePreparedEntry } from '../lib/capture-entry.ts';
+import type { SavedCapture } from '../lib/capture-entry.ts';
+import { commandLockWait, removeWriterLock, writeToVault } from '../lib/writer-lock.ts';
+import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { captureExcerpt } from '../lib/excerpt-capture.ts';
@@ -41,12 +42,19 @@ type IngestOptions = BatchOptions & {
   fetch?: ((url: string, opts: { checkUrl: ReturnType<typeof sourceBlockCheck> }) =>
     PromiseLike<{ status?: unknown; body: Buffer; url?: string | undefined }>) | undefined;
 };
-type BatchError = { index: number; error: unknown };
+type BatchError = { index: number; state: 'failed' | 'conflict' | 'created-needs-repair'; error: unknown };
+type Created = Pick<Prepared, 'id' | 'path'> & { index: number; state: SavedCapture['state'] };
+type Reused = { index: number; id: string; reason: string; state: 'reused' };
 type BatchResult = {
   errors: BatchError[];
-  created: Pick<Prepared, 'id' | 'path'>[];
-  skipped: { index: number; id: string; reason: string }[];
+  created: Created[];
+  skipped: Reused[];
+  notWritten: { index: number; state: 'failed'; reason: string }[];
 };
+
+type BatchReply = BatchResult & { lockRefusal?: LockRefusal };
+const emptyBatch = (errors: BatchError[] = []): BatchResult => ({ errors, created: [], skipped: [], notWritten: [] });
+const batchFailed = (index: number, error: unknown, state: BatchError['state'] = 'failed'): BatchError => ({ index, state, error });
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Keep ordinary diagnostics and URLs longer than the default screen limit in full.
@@ -92,19 +100,19 @@ function mdSpec(dir: string, name: string, storeBody: unknown) {
   return { type: 'source', title, url, contentBytes: bytes, content: text, storeBody, sourceAuthor: fm.author || fm.source_author };
 }
 
-export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: IngestOptions = {}): Promise<BatchResult> {
+export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: IngestOptions = {}): Promise<BatchReply> {
   const specs: unknown[] = [], errors: BatchError[] = [];
   if (statSync(path).isDirectory()) {
     readdirSync(path).filter((filename: string) => filename.endsWith('.md')).sort().forEach((name: string, index: number) => {
-      try { specs[index] = mdSpec(path, name, cliOpts.storeBody); } catch (sourceError) { errors.push({ index, error: errorMessage(sourceError) }); }
+      try { specs[index] = mdSpec(path, name, cliOpts.storeBody); } catch (sourceError) { errors.push(batchFailed(index, errorMessage(sourceError))); }
     });
   } else {
     const fetch = cliOpts.fetch || (cliOpts.allowNetwork ? fetchSource : null);
-    if (!fetch) return { errors: [{ index: -1, error: NETWORK_OFF }], created: [], skipped: [] };
+    if (!fetch) return emptyBatch([batchFailed(-1, NETWORK_OFF)]);
     const urls = readFileSync(path, 'utf8').split('\n').map((rawLine: string) => rawLine.trim()).filter((line: string) => line && !line.startsWith('#'));
     let checkUrl;
     try { checkUrl = sourceBlockCheck(loadBlocklist(vaultPath)); }
-    catch (blocklistError) { return { errors: urls.map((_: string, index: number) => ({ index, error: errorMessage(blocklistError) })), created: [], skipped: [] }; }
+    catch (blocklistError) { return emptyBatch(urls.map((_, index) => batchFailed(index, errorMessage(blocklistError)))); }
     for (const [index, url] of urls.entries()) {
       try {
         const { status, body, url: read } = await fetch(url, { checkUrl });
@@ -119,22 +127,22 @@ export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: Ingest
               (block.scope !== 'url' && block.scope !== 'domain') || typeof block.reason !== 'string')
             throw new Error('ingest: expected a block on a blocked-source rejection');
           const { pattern, scope, reason } = block;
-          errors.push({ index, error: `${blockedSourceMessage({ pattern, scope, reason }, screenText)}; --force captures anyway` });
+          errors.push(batchFailed(index, `${blockedSourceMessage({ pattern, scope, reason }, screenText)}; --force captures anyway`));
         } else {
-          errors.push({ index, error: `fetch failed: ${errorMessage(caught)}` });
+          errors.push(batchFailed(index, `fetch failed: ${errorMessage(caught)}`));
         }
       }
     }
   }
-  return runSpecs(vaultPath, specs, cliOpts, ingestRetry, errors);
+  return lockedBatch(vaultPath, cliOpts.clock, held => runSpecs(held, specs, cliOpts, ingestRetry, errors));
 }
 
-export function runBatch(vaultPath: VaultRoot, planPath: string, cliOpts: BatchOptions = {}): BatchResult {
+export function runBatch(vaultPath: HeldVault, planPath: string, cliOpts: BatchOptions = {}): BatchResult {
   let plan: unknown;
   try { plan = parseJson(readFileSync(planPath, 'utf8')); }
-  catch (error) { return { errors: [{ index: -1, error: `cannot read plan: ${errorMessage(error)}` }], created: [], skipped: [] }; }
+  catch (error) { return emptyBatch([batchFailed(-1, `cannot read plan: ${errorMessage(error)}`)]); }
   if (!Array.isArray(plan) || plan.length === 0)
-    return { errors: [{ index: -1, error: 'plan must be a non-empty JSON array' }], created: [], skipped: [] };
+    return emptyBatch([batchFailed(-1, 'plan must be a non-empty JSON array')]);
   return runSpecs(vaultPath, plan, cliOpts, planRetry);
 }
 
@@ -148,65 +156,107 @@ function batchConflict({ kind, id, reason }: Dedup, retry: string): string {
   return kind === 'unhashed' ? `${kind} of ${id} (existing source has no content hash. ${retry})` : `${reason} (existing: ${id})`;
 }
 
-// Validate every spec, then write; `cliOpts.continue` writes the specs that validated when others failed.
-function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: BatchOptions, retry: string, errors: BatchError[] = []): BatchResult {
-  const context = cliOpts.clock === undefined ? {} : { now: cliOpts.clock };
-  const skipped: BatchResult['skipped'] = [], pending: (Prepared & { index: number; spec: Record<string, unknown> })[] = [];
+type Pending = Prepared & { index: number; options: CaptureOptions };
+type Repeat = Reused & { original: number };
+const rejected = (error: unknown) => errorCode(error) === ID_TAKEN ? 'conflict' : 'failed';
+
+function writeBatch(vault: HeldVault, pending: Pending[], result: BatchResult, cliOpts: BatchOptions, retry: string): void {
+  for (const prep of pending) {
+    const { id, path, index } = prep;
+    try {
+      writePreparedEntry(vault, prep);
+      result.created.push({ index, state: 'created', id, path });
+    } catch (error) {
+      if (!isPublicationCollision(error, prep)) {
+        result.errors.push(batchFailed(index, `write failed at ${path}: ${errorMessage(error)}`));
+        break;
+      }
+      try {
+        const raced = prepareEntry(vault, { ...prep.options, now: prep.data.created }, cliOpts.clock ? { now: cliOpts.clock } : {});
+        if (!raced.dedup) throw error;
+        const state = dedupState(raced.dedup.kind);
+        if (state === 'reused') result.skipped.push({ index, state, id: raced.dedup.id, reason: raced.dedup.reason });
+        else result.errors.push(batchFailed(index, batchConflict(raced.dedup, retry), state));
+      } catch (retryError) {
+        result.errors.push(batchFailed(index, errorMessage(retryError), rejected(retryError)));
+      }
+      if (!cliOpts.continue && result.errors.some(row => row.index === index)) break;
+    }
+  }
+}
+
+function finishBatch(result: BatchResult, pending: Pending[], repeats: Repeat[], refused: boolean): BatchResult {
+  const completed = new Set(result.created.map(row => row.index));
+  const reached = new Set([...completed, ...result.skipped.map(row => row.index), ...result.errors.map(row => row.index)]);
+  const reason = refused ? 'another item of the plan was refused' : 'the batch stopped before this item';
+  for (const { index } of pending) {
+    if (!reached.has(index)) result.notWritten.push({ index, state: 'failed', reason });
+  }
+  for (const { original, ...reused } of repeats) {
+    if (completed.has(original)) result.skipped.push(reused);
+    else result.notWritten.push({ index: reused.index, state: 'failed', reason: `item ${original}, which this item repeats, was not written` });
+  }
+  result.skipped.sort((left, right) => left.index - right.index);
+  result.notWritten.sort((left, right) => left.index - right.index);
+  return result;
+}
+
+// Validate every spec before writing. A planned repeat only becomes reused once its original is on disk.
+function runSpecs(vault: HeldVault, plan: readonly unknown[], cliOpts: BatchOptions, retry: string, errors: BatchError[] = []): BatchResult {
+  const pending: Pending[] = [], repeats: Repeat[] = [];
+  const result = emptyBatch(errors);
   let manifestEntries: ReturnType<typeof buildManifest>['entries'] | undefined;
-  const loadEntries = () => manifestEntries ??= buildManifest(vaultPath, context.now).entries;
-  const planning = { ...context, pending, get manifestEntries() { return loadEntries(); } };
+  const loadEntries = () => manifestEntries ??= buildManifest(vault, cliOpts.clock).entries;
+  const planning = { ...(cliOpts.clock === undefined ? {} : { now: cliOpts.clock }), pending, get manifestEntries() { return loadEntries(); } };
   plan.forEach((spec: unknown, index: number) => {
     try {
       if (!isRecord(spec)) throw new Error('item must be a JSON object');
-      const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), planning);
-      if (prep.dedup) {
-        if (prep.dedup.kind !== 'duplicate') errors.push({ index, error: batchConflict(prep.dedup, retry) });
-        else skipped.push({ index, id: prep.dedup.id, reason: prep.dedup.reason });
+      const options = specToOpts(spec, cliOpts);
+      const prep = prepareEntry(vault, options, planning);
+      if (!prep.dedup) {
+        pending.push({ ...prep, index, options });
         return;
       }
-      pending.push({ ...prep, index, spec });
+      const state = dedupState(prep.dedup.kind);
+      if (state === 'conflict') errors.push(batchFailed(index, batchConflict(prep.dedup, retry), state));
+      else {
+        const reused = { index, state, id: prep.dedup.id, reason: prep.dedup.reason };
+        const original = pending.find(item => item === prep.repeated);
+        if (original) repeats.push({ ...reused, original: original.index });
+        else result.skipped.push(reused);
+      }
     } catch (prepareError) {
       // prepareEntry names every unresolved reference; the batch keeps one error line per reference.
       const refs = (isRecord(prepareError) && prepareError.unresolved) || [null];
       if (!Array.isArray(refs) && typeof refs !== 'string') throw new Error('runSpecs: expected unresolved references');
-      for (const ref of refs) errors.push({ index, error: ref ? `unresolved reference: ${ref}` : errorMessage(prepareError) });
+      for (const ref of refs) errors.push(batchFailed(index, ref ? `unresolved reference: ${ref}` : errorMessage(prepareError), rejected(prepareError)));
     }
   });
-  if (!pending.length || (errors.length && !cliOpts.continue)) return { errors, created: [], skipped };
-  // Keep the pre-write manifest check even if no item needed it to validate references.
-  loadEntries();
-
-  const created = [];
-  let failing = null;
-  try {
-    for (const prep of pending) {
-      failing = prep;
-      const folder = join(vaultPath, prep.folder);
-      assertInsideVault(vaultPath, folder);
-      mkdirSync(folder, { recursive: true });
-      try {
-        writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
-      } catch (writeError) {
-        if (!isPublicationCollision(writeError, prep)) throw writeError;
-        try {
-          const raced = prepareEntry(vaultPath, { ...specToOpts(prep.spec, cliOpts), now: prep.data.created }, context);
-          if (!raced.dedup) throw writeError;
-          if (raced.dedup.kind !== 'duplicate') throw new Error(batchConflict(raced.dedup, retry));
-          skipped.push({ index: prep.index, id: raced.dedup.id, reason: raced.dedup.reason });
-        } catch (error) {
-          errors.push({ index: prep.index, error: errorMessage(error) });
-          if (!cliOpts.continue) break;
-        }
-        continue;
-      }
-      created.push({ id: prep.id, path: prep.path });
+  const refused = errors.length > 0 && !cliOpts.continue;
+  if (pending.length && !refused) {
+    try {
+      // Keep the pre-write manifest check even if no item needed it to validate references.
+      loadEntries();
+      writeBatch(vault, pending, result, cliOpts, retry);
+    } catch (error) {
+      errors.push(batchFailed(-1, errorMessage(error)));
     }
-  } catch (publishError) {
-    errors.push({ index: -1, error: `write failed at ${failing ? failing.path : '?'}: ${errorMessage(publishError)}` });
-  } finally {
-    if (created.length) writeManifest(vaultPath, buildManifest(vaultPath, context.now));
+    if (result.created.length) {
+      try { rebuildManifest(vault, cliOpts.clock); }
+      catch (error) {
+        const { state, error: message } = manifestRepair(error);
+        for (const row of result.created) row.state = state;
+        errors.push(batchFailed(-1, message, state));
+      }
+    }
   }
-  return { errors, created, skipped };
+  return finishBatch(result, pending, repeats, refused);
+}
+
+async function lockedBatch(vault: VaultRoot, clock: Date | undefined, work: (held: HeldVault) => BatchResult): Promise<BatchReply> {
+  const outcome = await writeToVault(vault, 'capture-batch', work, clock === undefined ? {} : { now: clock });
+  if (!outcome.refused) return outcome.result;
+  return { ...emptyBatch([batchFailed(-1, outcome.refused.line)]), lockRefusal: outcome.refused };
 }
 
 function captureDefaults(cwd: string): Record<string, unknown> {
@@ -215,29 +265,79 @@ function captureDefaults(cwd: string): Record<string, unknown> {
     return hit ? (hit.config.defaults || {}) : {};
   } catch (error) {
     const errorRecord: Record<string, unknown> = isRecord(error) ? error : {};
-    const text = `${errorRecord.message}`.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
-      .map((line: string) => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
+    const text = displayDiagnostic(`${errorRecord.message}`);
     process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
     return {};
   }
 }
 
+type Args = ReturnType<typeof parseArgs>;
+
+function printJson(value: unknown): void {
+  process.stdout.write(JSON.stringify(value, null, JSON_INDENT) + '\n');
+}
+
+function lockExit(refused: LockRefusal): number {
+  process.stderr.write(`capture: nothing written: ${refused.line}\n`);
+  return refused.kind === 'held' ? EXIT_FAIL : EXIT_ERROR;
+}
+
+function reportCaptureRefusal(args: Args, refused: LockRefusal): number {
+  if (args.json) printJson({ state: 'failed', error: refused.line });
+  return lockExit(refused);
+}
+
+function printSaved(args: Args, saved: { id: string; path: string } & SavedCapture, details?: { parent: string; lines: string[]; cutBytes: number; storedBytes: number }): number {
+  const { state, id, path, error } = saved;
+  if (args.json) printJson({ state, id, path, ...details });
+  else {
+    process.stdout.write(`${state} ${displayPath(path)}\n`);
+    if (details) process.stdout.write(`lines ${details.lines.join(', ')} of ${details.parent}: ${details.cutBytes} of ${details.storedBytes} bytes\n`);
+  }
+  if (error) process.stderr.write(`error: ${displayDiagnostic(error)}\n`);
+  return state === 'created' ? EXIT_OK : EXIT_FAIL;
+}
+
+function displayDiagnostic(message: string): string {
+  return message.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
+    .map(line => screenText(line, DISPLAY_LINE_MAX)).filter(Boolean).join('\n  ');
+}
+
+async function captureJsonErrors(args: Args, work: () => Promise<number>): Promise<number> {
+  try { return await work(); }
+  catch (error) {
+    if (!args.json) throw error;
+    const message = String(errorMessage(error) ?? error);
+    printJson({ state: rejected(error), error: message });
+    process.stderr.write(`error: ${displayDiagnostic(message)}\n`);
+    return EXIT_ERROR;
+  }
+}
+
 // Before every other form of the command, so that none of them runs when flags of two are given.
-function runExcerpt(args: ReturnType<typeof parseArgs>): number {
+async function runExcerpt(args: Args): Promise<number> {
   const excerpt = textFlag(args, 'excerpt'), passages = textFlag(args, 'passages'), title = textFlag(args, 'title');
   if (!excerpt || !passages || !title || EXCERPT_ALONE.some((flag: string) => Object.hasOwn(args, flag))) {
     process.stderr.write('usage: research-vault capture --excerpt <source id> --passages <file.json> --title <title> [--summary <text>]\n');
     return EXIT_ERROR;
   }
-  const resolved = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
-  reportFallback(resolved);
-  const cut = captureExcerpt(resolved.path, excerpt, parseJson(readFileSync(passages, 'utf8')), { title, summary: textFlag(args, 'summary'), pluginRoot: PLUGIN_ROOT });
-  if ('refused' in cut) {
-    process.stderr.write(cut.refused.map((reason: string) => `capture: ${reason}\n`).join('') + 'capture: nothing written\n');
-    return EXIT_FAIL;
-  }
-  process.stdout.write(`created ${displayPath(cut.path)}\nlines ${cut.lines.join(', ')} of ${cut.parent}: ${cut.cutBytes} of ${cut.storedBytes} bytes\n`);
-  return EXIT_OK;
+  return captureJsonErrors(args, async () => {
+    const resolved = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
+    reportFallback(resolved);
+    const input = parseJson(readFileSync(passages, 'utf8'));
+    const now = new Date();
+    const outcome = await writeToVault(resolved.path, 'capture-excerpt',
+      held => captureExcerpt(held, excerpt, input, { title, summary: textFlag(args, 'summary'), pluginRoot: PLUGIN_ROOT, now }), { now });
+    if (outcome.refused) return reportCaptureRefusal(args, outcome.refused);
+    const cut = outcome.result;
+    if ('refused' in cut) {
+      if (args.json) printJson(cut);
+      process.stderr.write(cut.refused.map(reason => `capture: ${reason}\n`).join('') + 'capture: nothing written\n');
+      return EXIT_FAIL;
+    }
+    const { parent, lines, cutBytes, storedBytes } = cut;
+    return printSaved(args, cut, { parent, lines, cutBytes, storedBytes });
+  });
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
@@ -274,12 +374,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write(JSON.stringify(result, null, JSON_INDENT) + '\n');
     return result.errors.length || result.operation?.phase !== 'complete' ? EXIT_FAIL : EXIT_OK;
   }
-  const cwd = textFlag(args, 'cwd') ?? process.cwd();
-  const resolved = resolveVault({ flag: args.vault ?? null, cwd });
-  const vaultPath = resolved.path;
-  reportFallback(resolved);
   const batch = textFlag(args, 'batch');
   const fill = batch ? undefined : textFlag(args, 'fill');
+  if (!batch && !fill) return captureJsonErrors(args, () => runSingle(args));
+  const resolved = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
+  const vaultPath = resolved.path;
+  reportFallback(resolved);
   if (fill) {
     // The fill uses its own clock for the verification and manifest.
     const fillOutcome: { id: unknown; result: string; reason?: unknown; fetchedFrom?: string } = await fillSource(vaultPath, fill, {
@@ -291,20 +391,31 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${fillOutcome.reason ? `  (${screenText(fillOutcome.reason, reasonMax)})` : ''}${fillOutcome.fetchedFrom ? `  (read from ${screenText(fillOutcome.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
     return ['filled', 'kept', 'discarded'].includes(fillOutcome.result) ? EXIT_OK : EXIT_FAIL;
   }
+  if (!batch) throw new Error('capture: expected a batch path');
   const clock = new Date();
-  const now = isoDay(clock);
-  if (batch) {
-    const batchOptions = { ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now, clock };
-    const batchOutcome = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json') ? await ingest(vaultPath, batch, batchOptions) : runBatch(vaultPath, batch, batchOptions);
-    process.stdout.write(JSON.stringify(batchOutcome, null, JSON_INDENT) + '\n');
-    return batchOutcome.errors.length ? EXIT_FAIL : EXIT_OK;
-  }
+  const batchOptions = {
+    ackDataEgress: !!args['ack-data-egress'], storeBody: !!args['store-body'], continue: !!args.continue,
+    allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined, now: isoDay(clock), clock,
+  };
+  const { lockRefusal, ...report } = (existsSync(batch) && statSync(batch).isDirectory()) || !batch.endsWith('.json')
+    ? await ingest(vaultPath, batch, batchOptions)
+    : await lockedBatch(vaultPath, clock, held => runBatch(held, batch, batchOptions));
+  printJson(report);
+  if (lockRefusal) return lockExit(lockRefusal);
+  return report.errors.length ? EXIT_FAIL : EXIT_OK;
+}
+
+async function runSingle(args: Args): Promise<number> {
+  const cwd = textFlag(args, 'cwd') ?? process.cwd();
+  const resolved = resolveVault({ flag: args.vault ?? null, cwd });
+  reportFallback(resolved);
   const defaults = captureDefaults(cwd);
   const contentFile = textFlag(args, 'content-file');
   const cfBuf = contentFile ? readFileSync(contentFile) : null;
   const defaultTopics = defaults.topics;
   const bodyFile = textFlag(args, 'body-file');
-  const captureOutcome = captureEntry(vaultPath, {
+  const clock = new Date();
+  const options = {
     type: textFlag(args, 'type'), title: textFlag(args, 'title'), url: textFlag(args, 'url'), sourceType: textFlag(args, 'source-type'),
     subjectName: textFlag(args, 'subject-name'), subjectVersion: textFlag(args, 'subject-version'), series: textFlag(args, 'series'),
     domain: textFlag(args, 'domain') ?? defaults.domain,
@@ -321,14 +432,16 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     task: textFlag(args, 'task'), outcome: textFlag(args, 'outcome'), state: textFlag(args, 'state'), answerSummary: textFlag(args, 'answer-summary'),
     scaffold: !!args.scaffold, force: !!args.force,
     body: bodyFile ? readFileSync(bodyFile, 'utf8') : undefined,
-    now,
-  }, { now: clock });
+    now: isoDay(clock),
+  };
+  const outcome = await writeToVault(resolved.path, 'capture', held => captureEntry(held, options, { now: clock }), { now: clock });
+  if (outcome.refused) return reportCaptureRefusal(args, outcome.refused);
+  const captureOutcome = outcome.result;
   if (captureOutcome.dedup) {
     const { kind, id, reason } = captureOutcome.dedup;
     const advice = kind === 'unhashed' || kind === 'conflict' ? '' : '; run verify instead.';
-    process.stdout.write(args.json ? JSON.stringify({ result: kind, id, reason }) + '\n' : `${kind} of ${screenText(id)} (${screenText(reason, DISPLAY_LINE_MAX)})${advice}\n`);
+    process.stdout.write(args.json ? JSON.stringify({ state: captureOutcome.state, result: kind, id, reason }) + '\n' : `${kind} of ${screenText(id)} (${screenText(reason, DISPLAY_LINE_MAX)})${advice}\n`);
     return EXIT_FAIL;
   }
-  process.stdout.write(`created ${displayPath(captureOutcome.path)}\n`);
-  return EXIT_OK;
+  return printSaved(args, captureOutcome);
 }

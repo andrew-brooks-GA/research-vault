@@ -281,7 +281,7 @@ export function capturedAt(lookup: CapturedSourceLookup, id: string, page: Pick<
   return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
 }
 
-function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
+function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
   const { run, vault } = ctx;
   const progress = readProgress(run, page.i);
   // A saved source is read, and for a version-2 run checked, where the fill and the quote check next use it.
@@ -308,7 +308,7 @@ function capturePage(ctx: Context, page: ResearchPage, url: URL): Source | Failu
       } catch (error) { return captureFailure(error); }
       ctx.assertClaim();
       saveProgress(run, page.i, { ...progress, captureIntent: prepared.id });
-      try { return publishPreparedEntry(vault, prepared, captureOptions, context); }
+      try { return publishPreparedEntry(held, prepared, captureOptions, context); }
       catch (error) {
         if (capturedAt(ctx.capturedSource, prepared.id, page)) throw error;
         return captureFailure(error);
@@ -451,9 +451,9 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
     catch (error) { if (error !== NOT_RUN_SOURCE) throw error; }
   }
   try {
-    const source = await ctx.locked(() => {
+    const source = await ctx.locked(held => {
       if (readPageRow(run, i)) return;
-      const result = capturePage(ctx, page, url);
+      const result = capturePage(held, ctx, page, url);
       if (typeof result !== 'string') return result;
       publishPage(run, failure(i, result));
       return undefined;
