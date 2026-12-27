@@ -5,6 +5,7 @@ import type { Refusal } from './research-contract.ts';
 import type { EvidenceOptions } from './research-evidence.ts';
 import { checkHandInTicket, checkResult, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
+import { isoDay } from './time.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 const LINE_BYTES_MAX = 1048576;
@@ -78,8 +79,11 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return handInAnswer(await handInCorrection(args.ticket, ticket, args.result, options));
   }
   if (ticket.judge) {
-    const { handInProposal } = await import('./research-proposal.ts');
-    return handInAnswer(handInProposal(ticket, args.result));
+    const { handInProposal, noPreflight } = await import('./research-proposal.ts');
+    if (!isReviewFirst(ticket.record.schemaVersion)) return handInAnswer(handInProposal(ticket, args.result, noPreflight));
+    const { proposalPreflight } = await import('./research-preflight.ts');
+    const preflight = proposalPreflight({ ...ticket, now: isoDay(new Date(ticket.record.created)) });
+    return handInAnswer(handInProposal(ticket, args.result, preflight));
   }
   if (ticket.kind === 'v') {
     // The verdict of a run of version 2 or more decides each entry of a candidate (spec 58 part one); version 1's is for the whole run.

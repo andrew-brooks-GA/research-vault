@@ -575,6 +575,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-plan.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan builder', 'bin/lib/research-plan.ts'],
   ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the research reference lists the refusal vocabulary checked by the contract test'],
   ['bin/lib/research-contract.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the research contract', 'bin/lib/research-contract.ts'],
+  ['bin/lib/research-preflight.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the proposal preflight', 'bin/lib/research-preflight.ts'],
+  ['bin/lib/research-preflight.ts', 'test/research-preflight.test.mjs', 'the Desk refusal has a fixed item list prefix', 'bad-proposal '],
+  ['bin/lib/research-contract.ts', 'test/research-preflight.test.mjs', 'the Desk refusal lists fixed proposal item codes', 'quote-not-found'],
+  ['bin/lib/research-preflight.ts', 'docs/REFERENCE.md', 'the reference documents the item list in a preflight refusal', 'bad-proposal '],
   ['bin/lib/research-plan-stage.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan stage', 'bin/lib/research-plan-stage.ts'],
   ...['WARN_SYNTHESIS_MONOLITHIC', 'WARN_SYNTHESIS_NO_NOTE_COVERAGE', 'WARN_TOPIC_ALIAS'].map<Coupling>(literal =>
     ['bin/lib/lintrules.ts', 'test/research-plan-stage.test.mjs', 'the plan reports the lint rule code', literal]),

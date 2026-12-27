@@ -549,7 +549,8 @@ test('an added quote that is not found refuses the proposal, its inputs file sta
   const fx = await withSources(t);
   const missed = proposal();
   missed.added[0].quote = 'A privateResearchMarker sentence absent from all the sources.';
-  await handIn(fx, missed);
+  // A faulty proposal stored before Desk had a preflight still goes through the plan checks.
+  store(fx, 'proposal-1.json', { kind: 'proposal', result: missed, resultSha256: sha256(JSON.stringify(missed)) });
   assert.deepEqual((await step(fx)).plan, planOf('refused', [{ kind: 'added', index: 0, code: 'quote-not-found' }]));
   const { added } = saved(fx, 'inputs-1.json');
   assert.deepEqual([added[0].found, added[0].lines, added[0].context], [false, [], null]);

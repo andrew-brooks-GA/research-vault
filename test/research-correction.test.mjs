@@ -63,6 +63,9 @@ const correct = (fx, result = correction(), options) => deskCall(fx, 'hand_in', 
 const file = (fx, name) => join(fx.folder, name);
 const saved = (fx, name) => JSON.parse(readFileSync(file(fx, name), 'utf8'));
 const has = (fx, name) => existsSync(file(fx, name));
+// Store an older client's hand-in so the plan stage checks it independently of Desk's preflight.
+const storeProposal = (fx, slot, result) =>
+  writeFileSync(file(fx, `proposal-${slot}.json`), JSON.stringify({ kind: 'proposal', resultSha256: sha256(JSON.stringify(result)), result }) + '\n');
 const snapshot = root => readdirSync(root, { recursive: true }).sort().map(name => {
   const path = join(root, name);
   return lstatSync(path).isFile() ? [name, readFileSync(path).toString('hex')] : [name];
@@ -88,8 +91,9 @@ async function candidate(t, { version = 4, proposals = [proposal()], config } = 
     summary: 'The reader summary.', authorityTier: 'primary', authorityBasis: 'official-docs' }];
   assert.deepEqual(await deskCall(fx, 'hand_in', { ticket: fx.tickets.readers[0], result: { pages } }), ACCEPTED);
   await step(fx);
-  for (const result of proposals) {
-    assert.deepEqual(await deskCall(fx, 'hand_in', { ticket: fx.tickets.judge, result }), ACCEPTED);
+  for (const [index, result] of proposals.entries()) {
+    if (index + 1 < proposals.length) storeProposal(fx, index + 1, result);
+    else assert.deepEqual(await deskCall(fx, 'hand_in', { ticket: fx.tickets.judge, result }), ACCEPTED);
     await step(fx);
   }
   assert.equal((await step(fx)).plan.status, 'complete');
@@ -114,7 +118,7 @@ const due = async (t, options) => decide(await candidate(t, options));
 
 // A correction handed in and refused by its preparation: the item codes, and no second candidate or plan.
 async function refusedPlan(fx, result, items, slot = 4) {
-  assert.deepEqual(await correct(fx, result), ACCEPTED);
+  storeProposal(fx, slot, result);
   const answer = await step(fx);
   assert.deepEqual([answer.plan.status, answer.plan.proposal, answer.plan.items], ['refused', slot, items]);
   assert.deepEqual(saved(fx, `plan-result-${slot}.json`), { status: 'refused', items });

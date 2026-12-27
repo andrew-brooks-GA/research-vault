@@ -92,6 +92,10 @@ export function matchText(lines: readonly string[]): (quote: string) => Match | 
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
+export function storedQuoteFinder(body: string): ((quote: string) => Match | undefined) | undefined {
+  return bodyText(body).length >= MIN_BODY_CHARS ? matchText(body.split('\n')) : undefined;
+}
+
 export const quoteText = (item: unknown): string => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
 const wordCount = (quote: string) => quote ? quote.split(' ').length : 0;
 export function quoteRefusal(quote: string): string | null {
@@ -133,8 +137,8 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || isoDay(clock);
-  const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
-  const matchBody = stored ? matchText(entry.body.split('\n')) : undefined;
+  const matchBody = storedQuoteFinder(entry.body);
+  const stored = matchBody !== undefined;
   const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
   const source = opts.withSource ? { source: sourceIdentity(entry) } : {};
@@ -208,12 +212,16 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     }
     out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context });
   }
-  if (added.length) {
-    entry.data.verifications = [...rows, ...added];
-    // Only a quote found on the page as fetched now says the page still reads so.
-    if (added.some((addedRow: Verification) => addedRow.result === 'confirmed')) entry.data.updated = now;
-    writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
-    writeManifest(vaultPath, buildManifest(vaultPath, clock));
-  }
+  recordQuoteRows(vaultPath, path, entry, rows, added, now, clock, opts.pluginRoot || PLUGIN_ROOT);
   return out;
+}
+
+function recordQuoteRows(vaultPath: VaultRoot, path: string, entry: { data: ShapedFields; body: string }, rows: readonly Verification[],
+  added: Verification[], now: string, clock: Date, pluginRoot: string): void {
+  if (!added.length) return;
+  entry.data.verifications = [...rows, ...added];
+  // Only a quote found on the page as fetched now says the page still reads so.
+  if (added.some(row => row.result === 'confirmed')) entry.data.updated = now;
+  writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(pluginRoot, { vaultPath }), 'source'));
+  writeManifest(vaultPath, buildManifest(vaultPath, clock));
 }

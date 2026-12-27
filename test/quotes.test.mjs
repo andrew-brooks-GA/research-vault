@@ -276,3 +276,12 @@ test('checkQuotes uses an object’s quote even when its JSON value is a list', 
   const [out] = await checkQuotes(dir, ID, [{ quote: ['Repeat me here please.'] }], NOW);
   assert.deepEqual(out.lines, [6, 7, 9]);
 });
+
+test('the stored quote finder finds a quote over adjacent lines, and gives no finder for a body with too little text', async () => {
+  const { storedQuoteFinder } = await import('../bin/lib/quotes.ts');
+  assert.equal(typeof storedQuoteFinder, 'function');
+  const find = storedQuoteFinder(BODY);
+  const { lines, end } = find('A sentence that begins on this line and ends on the next one here.');
+  assert.deepEqual({ lines, end }, { lines: [4], end: 5 });
+  assert.equal(storedQuoteFinder('# Empty\n\nA few words.\n'), undefined);
+});

@@ -8,7 +8,7 @@ import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readd
 import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
-import { handInProposal, PROPOSAL_LIMITS } from '../bin/lib/research-proposal.ts';
+import { handInProposal, noPreflight, PROPOSAL_LIMITS } from '../bin/lib/research-proposal.ts';
 import { cancelRun, checkHandInTicket, createRun } from '../bin/lib/research-run.ts';
 import { testEnv, tmpVault, watchFileOpens } from './helpers.mjs';
 
@@ -60,7 +60,7 @@ function proposal() {
 }
 
 function run(vault, now = NOW) {
-  const issued = createRun(vault, { question: 'What do the references say?', slots: 1, storeText: true, liveCheck: false }, now);
+  const issued = createRun(vault, { question: 'What do the references say?', slots: 1, storeText: true, liveCheck: false }, now, undefined, { version: 1 });
   return { ...issued, folder: join(vault, '.research-tasks', issued.runKey) };
 }
 
@@ -963,12 +963,12 @@ test('two overlapping library hand-ins publish one proposal and refuse the losin
       if (destination === file(fx, FIRST) && winner === undefined) {
         fs.linkSync = publish;
         syncBuiltinESMExports();
-        winner = handInProposal(checked, second);
+        winner = handInProposal(checked, second, noPreflight);
       }
       return publish(source, destination);
     };
     syncBuiltinESMExports();
-    loser = handInProposal(checked, first);
+    loser = handInProposal(checked, first, noPreflight);
   } finally {
     fs.linkSync = publish;
     syncBuiltinESMExports();

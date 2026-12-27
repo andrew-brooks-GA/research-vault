@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, faults listed at hand-in:** `hand_in` answers a judge's proposal with every taken id, unfound quote and other faulty item found, before a proposal is used up. It lists what the checks reach in one pass.
+
 - **Research, shared words (`bin/lib/research-contract.ts`):** the run's step statuses, plan item codes and refusal codes are defined in one module, and the type check covers the refusals.
 
 ## [0.24.2] - 2026-12-26

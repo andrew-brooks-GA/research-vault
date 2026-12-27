@@ -6,7 +6,8 @@
 import type { Refusal } from './research-contract.ts';
 import { reviewCandidate } from './research-candidate.ts';
 import { CORRECTION_ROUND, PROPOSAL_LIMITS, storeCorrection } from './research-proposal.ts';
-import { correctionState } from './research-publication.ts';
+import { correctionPreflight } from './research-preflight.ts';
+import { correctionState, storedVerdict } from './research-publication.ts';
 import { checkHandInTicket, resultTooLarge, runFile } from './research-run.ts';
 import { PUBLICATION_FILE } from './research-state.ts';
 import { isoDay } from './time.ts';
@@ -26,10 +27,14 @@ function store(ticket: string, checked: Ticket, input: unknown, options: Verdict
   if (again.reason !== undefined) return again.reason;
   if (runFile(checked.run, PUBLICATION_FILE).entry) return 'closed';
   const { ctx, correction } = standing(checked, options);
+  const first = reviewCandidate(ctx);
+  if (typeof first === 'string') return first;
+  const verdict = storedVerdict(checked.run, first.candidate, first.hash);
+  if (verdict === undefined) return 'not-ready';
+  if (verdict === 'invalid') return 'changed';
   // `pending` is a correction that waits for its plan: the same one again is accepted and another is refused.
   if (correction !== 'due' && correction !== 'refused' && correction !== 'pending') return 'not-ready';
-  const first = reviewCandidate(ctx);
-  return typeof first === 'string' ? first : storeCorrection(checked, input, first);
+  return storeCorrection(checked, input, first, correctionPreflight(ctx, first, verdict));
 }
 
 export async function handInCorrection(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<'accepted' | Refusal> {
