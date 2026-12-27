@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - **Manifest stamp (`bin/lib/manifest-stamp.ts`):** a command that writes `.vault-manifest.json` also tries to write `_index/manifest-stamp.json`: the plugin version and hashes of the schema, the manifest and each entry file's path, times, size and inode number. The format of `.vault-manifest.json` does not change. A stamp that cannot be written does not stop the command.
+- **Advise, one link index (`bin/lib/graph.ts`):** `advise` makes the index of the vault's references once and walks it for each note and synthesis, where it made one for each walk.
 
 ## [0.25.0] - 2026-12-27
 

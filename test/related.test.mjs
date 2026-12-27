@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runInit } from '../bin/commands/init.ts';
 import { relatedTo, run } from '../bin/commands/related.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { traverse } from '../bin/lib/graph.ts';
+import * as graph from '../bin/lib/graph.ts';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,6 +11,27 @@ import { fileURLToPath } from 'node:url';
 import { tmpVault, put, testEnv } from './helpers.mjs';
 
 const S = '2026-01-01-s', N = '2026-01-02-n', Y = '2026-01-03-y', Q = '2026-01-04-q', P = '2026-01-05-p', O = '2026-01-06-o';
+const { traverse } = graph;
+
+test('one link index answers walks from two starts', () => {
+  const manifest = {
+    entries: [{ id: 'first' }, { id: 'second' }, { id: 'source' }],
+    edges: [
+      { from: 'first', rel: 'sources', to: 'source' },
+      { from: 'second', rel: 'related', to: 'first' },
+      { from: 'second', rel: 'sources', to: 'source' },
+    ],
+  };
+  assert.equal(typeof graph.linkIndex, 'function');
+  const index = graph.linkIndex(manifest, ['sources']);
+  const first = graph.reach(index, 'first', { direction: 'out' });
+  const second = graph.reach(index, 'second', { direction: 'out' });
+
+  assert.deepEqual(first.nodes, [{ id: 'first', distance: 0 }, { id: 'source', distance: 1 }]);
+  assert.deepEqual({ ...first.parents }, { source: 'first' });
+  assert.deepEqual(second.nodes, [{ id: 'second', distance: 0 }, { id: 'source', distance: 1 }]);
+  assert.deepEqual({ ...second.parents }, { source: 'second' });
+});
 
 // Chain fixture (no cycle): S <- N <- Y <- Q, P -> S, O superseded_by Y.
 function chain({ yRelatedN = false } = {}) {

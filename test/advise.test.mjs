@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { advise, OPEN_QUESTION_DAYS } from '../bin/lib/advise.ts';
+import { DEPENDENCY_RELS } from '../bin/lib/graph.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { REPO_ROOT, tmpVault, put, testEnv, lintAndReport } from './helpers.mjs';
 import { run as adviseRun } from '../bin/commands/advise.ts';
@@ -130,6 +131,26 @@ const ver = date => [{ date, by_type: 'human', by_id: '', method: 'human-spot-ch
 const STALE = { volatility: 'fast', verifications: ver('2026-01-01') };
 const FRESH = { volatility: 'fast', verifications: ver('2026-07-10') };
 const evidence = dir => advise(dir, REPO_ROOT, { now: NOW }).staleEvidence;
+
+test('advise goes through the references once for several notes', t => {
+  const dir = tmpVault('rv-advise-link-index-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = '2026-01-01-s';
+  src(dir, source, STALE);
+  for (const id of ['2026-02-01-a', '2026-02-01-b', '2026-02-01-c']) {
+    put(dir, 'note', id, { sources: [source], confidence: 'medium', ...FRESH });
+  }
+
+  let comparisons = 0;
+  const includes = DEPENDENCY_RELS.includes;
+  DEPENDENCY_RELS.includes = function (relation) {
+    comparisons++;
+    return includes.call(this, relation);
+  };
+  t.after(() => { delete DEPENDENCY_RELS.includes; });
+  evidence(dir);
+  assert.equal(comparisons, 3);
+});
 
 test('advise uses the pinned day for open question ages and stale ids', t => {
   const dir = tmpVault('rv-advise-pinned-now-');
