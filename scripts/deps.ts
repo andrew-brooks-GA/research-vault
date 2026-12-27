@@ -53,6 +53,7 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 export const COUPLINGS: Coupling[] = [
   ['bin/lib/ordering.ts', 'CHANGELOG.md', 'the changelog describes the shared string order', 'code unit'],
   ['bin/lib/manifest.ts', 'test/manifest.test.mjs', 'the locale test compares the stored manifest bytes', '.vault-manifest.json'],
+  ['bin/lib/manifest.ts', 'test/held-vault-type.test.mjs', 'the compiler diagnostic for a vault manifest write requires a held vault', 'HeldVault'],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the fit gate checks the reader’s answer and verdict form and the reserved negative words MISSED, MISFIT and CANNOT TELL'],
   ['agents/fit-reader.md', 'bin/lib/fit-store.ts', 'the prompt recorder checks the reader’s three-line prompt format', 'Fit hash: '],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the reader may use an absence quote for lines marked as absence by the rubric', '(absence)'],

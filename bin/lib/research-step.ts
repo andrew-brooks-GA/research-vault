@@ -260,7 +260,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     } catch { return undefined; }
     return entry(sourceId).data;
   };
-  const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
+  const repairManifest = (held: HeldVault) => writeManifest(held, buildManifest(held, clock));
   return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
 }
 
@@ -284,7 +284,7 @@ function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL
   const intent = progress.captureIntent;
   let source: Source;
   if (intent && capturedAt(ctx.capturedSource, intent, page)) {
-    ctx.repairManifest();
+    ctx.repairManifest(held);
     source = { status: 'captured', sourceId: intent };
   } else {
     const { domain, topics, authorityTier, authorityBasis, summary, subjectName, subjectVersion } = page;
@@ -338,7 +338,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     const intent = progress.fillIntent;
     if (intent?.sourceId === sourceId && data.content_hash === intent.hash
         && rows[intent.rows]?.method === 'refetched-source' && rows[intent.rows]?.by_id === BY_ID) {
-      ctx.repairManifest();
+      ctx.repairManifest(held);
       return 'filled';
     }
     if (data.source_url !== url) return 'other-address';
@@ -370,7 +370,7 @@ async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, 
   // After a stop, a live quote check can reread a page that has changed.
   const intent = progress.quoteIntent;
   ctx.assertClaim();
-  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest();
+  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest(held);
   saveProgress(run, page.i, { ...progress, quoteIntent: { sourceId, rows } });
   const live = fetch && record.liveCheck && data.source_url === url;
   const items = page.claims.map(({ n, quote }) => ({ n, quote }));

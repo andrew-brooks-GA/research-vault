@@ -16,7 +16,7 @@ import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
 import { captureOperationsFolder, lockRefusal, waitForWriterLock, writerLockState } from './writer-lock.ts';
-import type { LockWait } from './writer-lock.ts';
+import type { HeldVault, LockWait } from './writer-lock.ts';
 import { JSON_INDENT } from './units.ts';
 
 type PlanInput = { spec: Record<string, unknown>; bytes: Buffer | null };
@@ -520,13 +520,13 @@ function writePendingEntriesAndReceipts(capture: CaptureInputs, state: CaptureSt
   return true;
 }
 
-function writeOperationManifest(vaultPath: VaultRoot, capture: CaptureInputs, receipt: Receipt, errors: Fault[]): void {
-  const { vault, clock, event } = capture;
+function writeOperationManifest(vault: HeldVault, capture: CaptureInputs, receipt: Receipt, errors: Fault[]): void {
+  const { clock, event } = capture;
   try {
     event('manifest', receipt);
     const manifest = buildManifest(vault, clock);
     if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
-    writeManifest(vaultPath, manifest);
+    writeManifest(vault, manifest);
     receipt.manifest = 'complete';
   } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
 }

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal:** the type of `writeManifest` asks for a vault whose lock was taken.
 - **Lint and the post-edit hook under the writer lock:** `lint`, `lint --fix` and the hook wait for other writers. `lint --check` takes no lock. The hook says when it skipped its fix and why.
 - **Fill and quote checks:** `capture --fill` and `verify --quotes` read the page with the lock free and read the source again before they write.
 - **Verify under the writer lock:** `verify` reads and writes its entry under the lock, so that it does not lose another writer's row. `manifest --rebuild` and `init` take the lock too, and the recovery command accepts the folder of an `init` that was killed.
