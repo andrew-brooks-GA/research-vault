@@ -6,5 +6,11 @@
   "homepage": "https://github.com/andrew-brooks-GA/research-vault",
   "repository": "https://github.com/andrew-brooks-GA/research-vault",
   "license": "MIT",
-  "keywords": ["research", "knowledge-base", "freshness", "citations"]
+  "keywords": ["research", "knowledge-base", "freshness", "citations"],
+  "mcpServers": {
+    "desk": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/desk.mjs"]
+    }
+  }
 }

@@ -556,7 +556,7 @@ test('Codex ships the protected workflow only in the pinned payload and installs
   const script = 'workflows/research-orchestrate-protected.js';
   assert.ok(files.has('.research-vault-host/codex/package/' + script));
   assert.equal([...files.keys()].some(path => path.startsWith('.agents/') && path.endsWith('/research-orchestrate-protected.js')), false);
-  assert.equal([...files.keys()].some(path => /(?:^|\/)mcp\/desk\.mjs$|(?:^|\/)\.mcp\.json$/.test(path)), false);
+  assert.equal([...files.keys()].some(path => /(?:^|\/)mcp\/desk\.mjs$/.test(path)), false);
   for (const role of ['page-reader', 'run-clerk', 'claim-judge', 'run-reviewer']) {
     assert.equal(files.has(`.codex/agents/research-vault-${role}.toml`), false);
   }

@@ -279,9 +279,9 @@ test('the registered desk server answers initialize and tools/list without touch
     HOME: home, USERPROFILE: home, LOCALAPPDATA: home, XDG_CACHE_HOME: home, NODE_DISABLE_COMPILE_CACHE: undefined,
     RV_TEST_NET_LOG: network,
   });
-  const registration = JSON.parse(readFileSync(join(REPO_ROOT, '.mcp.json'), 'utf8'));
-  assert.deepEqual(registration, { mcpServers: { desk: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/mcp/desk.mjs'] } } });
-  const [server] = registration.mcpServers.desk.args.map(arg => arg.replace('${CLAUDE_PLUGIN_ROOT}', () => REPO_ROOT));
+  const { mcpServers } = JSON.parse(readFileSync(join(REPO_ROOT, '.claude-plugin/plugin.json'), 'utf8'));
+  assert.deepEqual(mcpServers, { desk: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/mcp/desk.mjs'] } });
+  const [server] = mcpServers.desk.args.map(arg => arg.replace('${CLAUDE_PLUGIN_ROOT}', () => REPO_ROOT));
   const input = jsonLine(request('initialize')) + jsonLine(request('tools/list', {}, 2));
   const result = child(fx, server, { input, nodeArgs: [...noNetworkArgs, ...resolverTripwire({ vault: fx.vault, home })] });
   assert.equal(result.status, 0, result.stderr);
