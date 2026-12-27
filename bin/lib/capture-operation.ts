@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { atomicTemporaryKind, publishRecoverably } from './atomic-file.ts';
 import { entryReferences, prepareEntry } from './capture-entry.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
@@ -371,14 +371,14 @@ function acquireOperationLock(capture: CaptureInputs, errors: Fault[]): { lock: 
 }
 
 function unlinkAbandonedEntryTemps(vault: string): void {
-  // Issue 72 item 1: a writer killed between link and unlink leaves `<id>.md.<uuid>.tmp` beside the entry. Only this
-  // file writes that name, and we hold the lock, so such a file is a dead writer's; the entry is a separate link.
+  // Issue 72 item 1: recoverable publication can leave a temporary name beside the entry.
+  // We hold the lock, so such a file is a dead writer's; the entry is a separate link.
   for (const entryFolder of ENTRY_FOLDERS) {
     const folder = join(vault, entryFolder);
     if (!isInside(vault, folder)) continue;
     let names: string[] = [];
     try { names = fs.readdirSync(folder); } catch {}
-    for (const fileName of names) if (/\.md\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(fileName)) { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
+    for (const fileName of names) if (atomicTemporaryKind(fileName) === 'operation') { try { unlinkInside(vault, join(folder, fileName)); } catch {} }
   }
 }
 
@@ -500,25 +500,21 @@ function reconcileOperationEntries(capture: CaptureInputs, receipt: Receipt, ren
 function writePendingEntriesAndReceipts(capture: CaptureInputs, state: CaptureState, receipt: Receipt, rendered: RenderedEntry[]): boolean {
   const { vault, event } = capture;
   const { errors } = state;
+  const check = (path: string) => assertInsideVault(vault, path);
   for (const row of receipt.results) {
     if (row.state !== 'pending') continue;
-    const path = join(vault, row.path), temporary = `${path}.${randomUUID()}.tmp`;
+    const path = join(vault, row.path);
     try {
       event('artifact', row);
       const folder = dirname(path);
-      assertInsideVault(vault, folder);
+      check(folder);
       fs.mkdirSync(folder, { recursive: true });
       // Issue 72 item 2: the default mode, as capture without --operation-id writes an entry.
-      assertInsideVault(vault, temporary);
-      fs.writeFileSync(temporary, planItem(rendered, row.index).text, { flag: 'wx' });
-      // link is exclusive: EEXIST never replaces another writer's destination.
-      assertInsideVault(vault, temporary);
-      assertInsideVault(vault, path);
-      fs.linkSync(temporary, path);
-      row.state = 'created';
-      event('published', row);
+      publishRecoverably(path, planItem(rendered, row.index).text, check, () => {
+        row.state = 'created';
+        event('published', row);
+      });
     } catch (publicationError) { errors.push(fault(errorCode(publicationError) === 'EEXIST' ? 'DESTINATION_CONFLICT' : 'ARTIFACT_IO', row.index, publicationError)); break; }
-    finally { try { unlinkInside(vault, temporary); } catch {} }
     if (!tryWriteOperationReceipt(capture, state, receipt, row.index)) return false;
   }
   return true;

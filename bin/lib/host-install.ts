@@ -1,8 +1,9 @@
 // Project-local Codex installation. Source Claude scaffolding is never rewritten.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, openSync, closeSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, openSync, closeSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { replaceFile } from './atomic-file.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from './research-warning.ts';
@@ -219,12 +220,7 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
       if (body === undefined) { if (existsSync(target)) rmSync(target); }
       else {
         mkdirSync(dirname(target), { recursive: true });
-        const temp = `${target}.rv-install-${process.pid}`;
-        const tempFd = openSync(temp, 'wx'); // Do not remove a pre-existing, unowned temp file on EEXIST.
-        try {
-          try { writeFileSync(tempFd, body); } finally { closeSync(tempFd); }
-          renameSync(temp, target);
-        } finally { if (existsSync(temp)) rmSync(temp); }
+        replaceFile(target, body, { temporary: `${target}.rv-install-${process.pid}` });
       }
     }
   } catch (err) {

@@ -1,7 +1,8 @@
-import { constants, fstatSync, readFileSync, readSync, realpathSync, lstatSync, mkdirSync, writeFileSync, renameSync, rmSync, openSync, closeSync } from 'node:fs';
+import { constants, fstatSync, readFileSync, readSync, realpathSync, lstatSync, mkdirSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { replaceFile } from './atomic-file.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -114,22 +115,12 @@ export function isBindingAcknowledged(binding: string, options: LocationOptions 
 function writeRecord(bindings: BindingRow[], options: LocationOptions) {
   const destination = trustedBindingsPath(options);
   const folder = path.dirname(destination);
-  const check = () => assertInsideWorkspaceFolder(path.dirname(folder), folder, destination, { regular: true });
-  check();
+  const check = (candidate: string) => assertInsideWorkspaceFolder(path.dirname(folder), folder, candidate, { regular: true });
+  check(destination);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  check();
+  check(destination);
   const temporary = path.join(folder, `.trusted-bindings-${randomUUID()}.tmp`);
-  let created = false;
-  try {
-    const fd = openSync(temporary, 'wx', TRUST_RECORD_MODE);
-    created = true;
-    try { writeFileSync(fd, JSON.stringify({ version: 1, bindings }, null, JSON_INDENT) + '\n'); }
-    finally { closeSync(fd); }
-    check();
-    renameSync(temporary, destination);
-  } finally {
-    if (created) rmSync(temporary, { force: true });
-  }
+  replaceFile(destination, JSON.stringify({ version: 1, bindings }, null, JSON_INDENT) + '\n', { check, mode: TRUST_RECORD_MODE, temporary });
 }
 
 export function acknowledgeBinding(binding: string, options: AcknowledgeOptions = {}): void {

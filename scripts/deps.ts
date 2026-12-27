@@ -64,6 +64,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fit-store.ts', 'docs/REFERENCE.md', 'the prompt and numbered reply records are documented', '.prompt.json'],
   ['bin/lib/fit-store.ts', 'docs/REFERENCE.md', 'the hooks document the oversized rubric diagnostic', 'too large'],
   ['bin/lib/fit-store.ts', 'test/fit-gate.test.mjs', 'the gate test checks the file limit marker in both hook records', 'too large'],
+  ['bin/lib/fit-store.ts', 'test/fit-gate.test.mjs', 'the publication tests address the first numbered fit reply', '.reply-'],
   ['bin/lib/resolve.ts', 'SECURITY.md', 'the per-user fit store uses the shared platform resolver and state override', 'XDG_STATE_HOME'],
   ['bin/lib/resolve.ts', 'docs/REFERENCE.md', 'the macOS and Windows fit stores use a sibling of the default vault', 'research-vault-state'],
   ['bin/lib/resolve.ts', 'test/resolve.test.mjs', 'the resolver test pins the macOS and Windows fit store paths', 'research-vault-state'],
@@ -803,7 +804,9 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/trust.ts', 'test/research-evidence.test.mjs', 'the vault selection check observes the user configuration and binding trust record', literal]),
   ...['schema/taxonomy.json', 'schema/frontmatter.schema.json'].map<Coupling>(literal =>
     ['bin/lib/schema.ts', 'test/research-evidence.test.mjs', 'the evidence and vault selection check permit the bundled schemas', literal]),
-  ['bin/lib/fsutil.ts', 'test/research-evidence.test.mjs', 'the read allowlist permits the temporary counter file', '.rv-atomic-'],
+  ['bin/lib/atomic-file.ts', 'test/research-evidence.test.mjs', 'the read allowlist permits the temporary counter file', '.rv-atomic-'],
+  ['bin/lib/atomic-file.ts', 'test/atomic-file.test.mjs', 'recoverable publication keeps the temporary name beside the entry until notification', '.tmp'],
+  ['bin/lib/atomic-file.ts', 'test/desk.test.mjs', 'the slot fallback tests inject faults in the exclusive copy', 'copyFileSync'],
   ...['.capture-operations', 'writer.lock', 'owner.json'].map<Coupling>(literal =>
     ['bin/lib/writer-lock.ts', 'test/research-evidence.test.mjs', 'the evidence tests hold the vault writer lock', literal]),
   ['bin/lib/research-claim.ts', 'test/research-evidence.test.mjs', 'the evidence test sets up a held lease', 'step-lease-'],
@@ -879,7 +882,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/lesson.ts', 'docs/REFERENCE.md', 'extra quiz script lint code', 'LESSON_QUIZ_SCRIPT_EXTRA'],
   ['bin/commands/init.ts', 'README.md', 'environment hint is printed only when later discovery would not find the initialized vault', 'RESEARCH_VAULT_PATH'],
   ['bin/commands/init.ts', 'commands/research-init.md', 'environment hint is printed only when later discovery would not find the initialized vault', 'RESEARCH_VAULT_PATH'],
-  ['bin/lib/fsutil.ts', 'vault-template/.gitignore', 'Random atomic-write leftovers use .rv-atomic-*.tmp', '.rv-atomic-'],
+  ['bin/lib/atomic-file.ts', 'vault-template/.gitignore', 'Random atomic-write leftovers use .rv-atomic-*.tmp', '.rv-atomic-'],
   ['bin/lib/validate.ts', 'schema/frontmatter.schema.json', 'collection containers, edge members and verification row maps validated at the entry boundary', 'verifications'],
   ['bin/lib/validate.ts', 'test/schema.test.mjs', 'the source_url string diagnostic is asserted verbatim', 'source_url'],
   ['bin/lib/validate.ts', 'test/fill.test.mjs', 'the fill refusal includes the source_url string diagnostic verbatim', 'source_url'],
