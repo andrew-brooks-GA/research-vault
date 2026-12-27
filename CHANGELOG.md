@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Desk server registration (`.claude-plugin/plugin.json`):** the plugin declares its `desk` server under `mcpServers` in `plugin.json`, and the `.mcp.json` file at the repository root is gone. Claude Code also read that file as the project's own configuration in a checkout of this repository, where the plugin's path variable is not substituted. The names of the server and its tools are meant to stay.
 - **Teach replay, tests (`bin/lib/short-replay.ts`):** the limit on removing a container can be passed to `dockerRun`, so the test of a removal that hangs no longer waits 30 seconds. `teach replay` passes none and keeps the limit of 30 seconds.
 - **`npm run check` (`scripts/check.mjs`):** runs the type check, the linter, the template lint, the drift check, the encoding check and `gate staged --check` at once, reports each, and then runs the tests. When one of the six fails it prints that check's output and does not start the tests.
+- **CI (`.github/workflows/ci.yml`):** the type check, the linter, the encoding check, the drift check and the template lint run in a job of their own, and the test job waits for it. The test job runs the suite under coverage on Linux and without it on macOS; Linux used to do both. The push trigger is limited to the branch `master`; the pull-request trigger stays. The release workflow does not change.
 
 ## [0.24.2] - 2026-12-26
 
