@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Advise, one link index (`bin/lib/graph.ts`):** `advise` makes the index of the vault's references once and walks it for each note and synthesis, where it made one for each walk.
+
 ## [0.25.0] - 2026-12-27
 
 - **Tests:** the lint path display test runs in check mode on deep vaults and reports the child's exit status, signal and stderr when it fails.

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { buildManifest, isUnverifiedSource } from './manifest.ts';
 import { listStale, staleness } from './stale.ts';
-import { traverse, DEPENDENCY_RELS } from './graph.ts';
+import { DEPENDENCY_RELS, linkIndex, reach } from './graph.ts';
 import { loadSchema } from './schema.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { subjectVersionKey } from './ids.ts';
@@ -74,6 +74,7 @@ function listQuoteResidue(vaultPath: string) {
 // or superseded entry. The dependent's own staleness is reported under `stale`, not here.
 function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
   const rows = new Map(manifest.entries.map(entry => [entry.id, entry]));
+  const index = linkIndex(manifest, DEPENDENCY_RELS);
   const assessed = new Map<string, StaleEvidenceReason | null>();
   const reasonFor = (id: string) => {
     if (!assessed.has(id)) {
@@ -86,7 +87,7 @@ function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
   const out = [];
   for (const entry of manifest.entries) {
     if (!(entry.type === 'note' || entry.type === 'synthesis') || entry.status !== 'active') continue;
-    const traversal = traverse(manifest, entry.id, { direction: 'out', depth: Infinity, rels: DEPENDENCY_RELS });
+    const traversal = reach(index, entry.id, { direction: 'out', depth: Infinity });
     const via = [];
     for (const node of traversal.nodes) {
       if (node.distance === 0 || node.missing) continue; // dangling refs are lint's job
