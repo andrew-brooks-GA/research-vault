@@ -11,7 +11,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
-import { captureEntry, prepareEntry } from '../lib/capture-entry.ts';
+import { captureEntry, isPublicationCollision, prepareEntry } from '../lib/capture-entry.ts';
 import { removeWriterLock } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
@@ -144,18 +144,21 @@ const planRetry = 'Edit the JSON item: set subjectName, an unused subjectVersion
 const ingestRetry = `Use single capture with --type source --url <url> --content-file <file holding the page's text> --store-body --ack-data-egress --subject-name <name> --subject-version <unused version> --title <title giving an unused id>`;
 
 function batchConflict({ kind, id, reason }: Dedup, retry: string): string {
+  if (kind === 'conflict') return reason;
   return kind === 'unhashed' ? `${kind} of ${id} (existing source has no content hash. ${retry})` : `${reason} (existing: ${id})`;
 }
 
 // Validate every spec, then write; `cliOpts.continue` writes the specs that validated when others failed.
 function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: BatchOptions, retry: string, errors: BatchError[] = []): BatchResult {
   const context = cliOpts.clock === undefined ? {} : { now: cliOpts.clock };
-  const manifestEntries = buildManifest(vaultPath, context.now).entries;
   const skipped: BatchResult['skipped'] = [], pending: (Prepared & { index: number; spec: Record<string, unknown> })[] = [];
+  let manifestEntries: ReturnType<typeof buildManifest>['entries'] | undefined;
+  const loadEntries = () => manifestEntries ??= buildManifest(vaultPath, context.now).entries;
+  const planning = { ...context, pending, get manifestEntries() { return loadEntries(); } };
   plan.forEach((spec: unknown, index: number) => {
     try {
       if (!isRecord(spec)) throw new Error('item must be a JSON object');
-      const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), { ...context, manifestEntries, pending });
+      const prep = prepareEntry(vaultPath, specToOpts(spec, cliOpts), planning);
       if (prep.dedup) {
         if (prep.dedup.kind !== 'duplicate') errors.push({ index, error: batchConflict(prep.dedup, retry) });
         else skipped.push({ index, id: prep.dedup.id, reason: prep.dedup.reason });
@@ -169,7 +172,9 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       for (const ref of refs) errors.push({ index, error: ref ? `unresolved reference: ${ref}` : errorMessage(prepareError) });
     }
   });
-  if (errors.length && !cliOpts.continue) return { errors, created: [], skipped };
+  if (!pending.length || (errors.length && !cliOpts.continue)) return { errors, created: [], skipped };
+  // Keep the pre-write manifest check even if no item needed it to validate references.
+  loadEntries();
 
   const created = [];
   let failing = null;
@@ -182,7 +187,7 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       try {
         writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
       } catch (writeError) {
-        if (errorCode(writeError) !== 'EEXIST') throw writeError;
+        if (!isPublicationCollision(writeError, prep)) throw writeError;
         try {
           const raced = prepareEntry(vaultPath, { ...specToOpts(prep.spec, cliOpts), now: prep.data.created }, context);
           if (!raced.dedup) throw writeError;
@@ -318,9 +323,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }, { now: clock });
   if (captureOutcome.dedup) {
     const { kind, id, reason } = captureOutcome.dedup;
-    const advice = kind === 'unhashed' ? '' : '; run verify instead.';
-    // The existing entry's id comes from its file name and passes screenText (S-11).
-    process.stdout.write(args.json ? JSON.stringify({ result: kind, id, reason }) + '\n' : `${kind} of ${screenText(id)} (${reason})${advice}\n`);
+    const advice = kind === 'unhashed' || kind === 'conflict' ? '' : '; run verify instead.';
+    process.stdout.write(args.json ? JSON.stringify({ result: kind, id, reason }) + '\n' : `${kind} of ${screenText(id)} (${screenText(reason, DISPLAY_LINE_MAX)})${advice}\n`);
     return EXIT_FAIL;
   }
   process.stdout.write(`created ${displayPath(captureOutcome.path)}\n`);

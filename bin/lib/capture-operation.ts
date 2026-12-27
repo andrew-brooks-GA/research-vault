@@ -3,8 +3,7 @@ import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { entryReferences, prepareEntry } from './capture-entry.ts';
-import { serializeFrontmatter } from './frontmatter.ts';
+import { entryReferences, entryText, prepareEntry } from './capture-entry.ts';
 import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { normalizeUrl, subjectVersionKey, verKey } from './ids.ts';
@@ -132,7 +131,7 @@ function render(vault: string, item: PlanInput, date: unknown, opts: OperationOp
   if (prep.dedup) throw new Error('render: expected a prepared entry');
   for (const [field, value] of Object.entries({ sources: prep.data.sources, contributing_ids: prep.data.contributing_ids })) if (value !== undefined && !value.length) throw new Error(`${field} must be non-empty`);
   if (spec.subjectVersion && !spec.subjectName) throw new Error('subjectVersion requires subjectName');
-  return { ...prep, text: serializeFrontmatter(prep.data, prep.body, prep.order) };
+  return { ...prep, text: entryText(prep) };
 }
 // A source entry at the planned source's URL and version, and whether it may stand for the planned one. prepare() reuses
 // a source by these rules, and a replay checks a reused source again by them (issue 72 item 5).
@@ -145,7 +144,7 @@ function sameSource(candidate: SourceCandidate, planned: RenderedEntry, plannedU
 }
 const suitable = (candidate: SourceCandidate, planned: RenderedEntry, spec: PlanInput['spec']): boolean => candidate.data.status === 'active' && !(planned.data.content_hash && planned.data.content_hash !== candidate.data.content_hash) && !(spec.storeBody && planned.body !== candidate.body);
 function readAllEntries(vault: string) {
-  return walkEntries(vault).map((path: string) => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path, 'utf8') }));
+  return walkEntries(vault).map((path: string) => ({ ...readEntry(path, { folderChecked: true }), path, text: fs.readFileSync(path) }));
 }
 type AvailableEntry = ReturnType<typeof readAllEntries>[number] | RenderedEntry;
 // Every reference of a planned entry names exactly one entry among those on disk and those planned before it.
@@ -169,7 +168,8 @@ function prepare(vault: string, inputs: PlanInput[], date: string, opts: Operati
       const collision = available.filter((idCandidate: AvailableEntry) => idCandidate.id === planned.id);
       const first = collision[0];
       if (!reused && first) {
-        if (collision.length !== 1 || first.text !== planned.text || first.data.type !== planned.data.type) {
+        const existingBytes = typeof first.text === 'string' ? Buffer.from(first.text) : first.text;
+        if (collision.length !== 1 || !existingBytes.equals(Buffer.from(planned.text)) || first.data.type !== planned.data.type) {
           throw Object.assign(new Error(`destination conflict: ${planned.id}`), { code: 'DESTINATION_CONFLICT' });
         }
         reused = first;
@@ -483,12 +483,12 @@ function reconcileOperationEntries(capture: CaptureInputs, receipt: Receipt, ren
         assertInsideVault(vault, path);
         const stat = fs.lstatSync(path);
         if (!stat.isFile()) throw new Error('destination is not a regular file');
-        const text = fs.readFileSync(path, 'utf8'), entry = readEntry(path), planned = planItem(rendered, row.index);
+        const bytes = fs.readFileSync(path), entry = readEntry(path), planned = planItem(rendered, row.index);
         // Issue 72 item 5: this operation did not write a reused source, so it is checked again by the rules prepare()
         // reused it by, and an edit that keeps it suitable, such as a verification, is no conflict. Any other row,
         // a question reused because its bytes were the same among them, keeps its bytes.
         if (row.state === 'reused' && planned.data.type === 'source') { if (!sameSource(entry, planned) || !suitable(entry, planned, planItem(inputs, row.index).spec)) throw new Error('reused source no longer suitable'); }
-        else if (sha256Tagged(text) !== row.fingerprint) throw new Error('destination fingerprint changed');
+        else if (sha256Tagged(bytes) !== row.fingerprint) throw new Error('destination fingerprint changed');
         found = true;
       } catch (destinationReadError) { if (errorCode(destinationReadError) !== 'ENOENT' || row.state !== 'pending') throw destinationReadError; }
       if (found && row.state === 'pending') row.state = 'created';

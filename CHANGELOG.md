@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gate, size of the evidence list (`bin/lib/evidence-size.ts`, issue #185):** `gate evidence` prints one line on standard error with the number of units and entries on its list, their bytes, how many entries and bytes are there only because a note rests on them, and the units with no citation that took the whole file's evidence. With `--json` the same is in `size`, and each entry has `bytes` and, where it applies, `behindNote`. The list on standard output does not change.
 
 - **Claims gate skill, a large evidence list (issue #185):** the skill has a step for a list over 1,000,000 bytes: evidence comments for units that took the whole file's evidence, an excerpt for a long source cited directly, then a split into files measured one by one. `gate evidence` names the step when its list is over that size.
+- **Capture, a taken id (`bin/lib/capture-entry.ts`):** when an entry other than a source has the id of a stored entry, or of an earlier item of the plan, and its text differs, `capture --batch` reports an error for the item and exits 1. It used to list the item under `skipped` with the reason that the id already exists. A single capture prints `conflict of <id>` in place of `duplicate of <id>`. An entry with the same text is still a duplicate.
 
 ## [0.24.2] - 2026-12-26
 

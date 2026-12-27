@@ -855,6 +855,34 @@ test('a source whose title gives a taken id is refused as id taken, at the CLI a
   assert.deepEqual(files(), [...before, ...['asked-once.md', 'release-notes.md', 'rerun-page.md'].map(e => readdirSync(join(dir, e === 'asked-once.md' ? 'questions' : 'sources')).find(f => f.endsWith(e)))].sort());
 });
 
+for (const [name, json] of [
+  ['capture names a conflict when the id is taken by an entry with other content, and leaves that entry as it was', false],
+  ['capture --json gives the result conflict with the id and the reason', true],
+]) {
+  test(name, t => {
+    const dir = realpathSync(freshVault());
+    const root = dirname(dir);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const capture = (...args) => {
+      const reply = spawnSync(process.execPath, [CLI, 'capture', '--vault', dir, '--type', 'question', '--title', 'Taken question', ...args],
+        { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+      assert.ifError(reply.error);
+      return reply;
+    };
+    const first = capture();
+    assert.equal(first.status, 0, first.stderr);
+    const id = nodePath.basename(first.stdout.trim(), '.md');
+    assert.match(id, /^\d{4}-\d{2}-\d{2}-taken-question$/);
+    const before = snapshotTree(dir);
+    const reply = capture('--question', 'A different question?', ...(json ? ['--json'] : []));
+    assert.deepEqual(snapshotTree(dir), before);
+    assert.equal(reply.status, 1, reply.stderr);
+    const reason = `entry id ${id} already exists in questions/ with other content; give this entry a more specific title`;
+    if (json) assert.deepEqual(JSON.parse(reply.stdout), { result: 'conflict', id, reason });
+    else assert.equal(reply.stdout, `conflict of ${id} (${reason})\n`);
+  });
+}
+
 test('R08 ordinary capture preserves the winner when the destination appears before publication', async t => {
   const { default: fs } = await import('node:fs');
   const { syncBuiltinESMExports } = await import('node:module');
@@ -875,7 +903,7 @@ test('R08 ordinary capture preserves the winner when the destination appears bef
   const result = captureEntry(dir, { type: 'question', title: 'Race', now: '2026-01-01' });
   assert.equal(raced, true);
   assert.equal(readFileSync(path, 'utf8'), 'winner');
-  assert.equal(result.dedup.reason, 'entry id 2026-01-01-race already exists in questions/ (supersede via verify, do not overwrite)');
+  assert.equal(result.dedup.reason, 'entry id 2026-01-01-race already exists in questions/ with other content; give this entry a more specific title');
   assert.deepEqual(readdirSync(join(dir, 'questions')), ['2026-01-01-race.md']);
 });
 

@@ -1,19 +1,20 @@
 // Entry preparation and skeleton loading shared by legacy capture and capture-operation.ts.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { entryIdOrNull, makeId, normalizeUrl, normalizeUrlSafe, subjectVersionKey, verKey } from './ids.ts';
 import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { TYPE_FOLDER, writeEntry } from './fsutil.ts';
+import { serializeFrontmatter } from './frontmatter.ts';
 import { fencedBlock, sourceHeading } from './stored-body.ts';
 import { assertControlledValues } from './validate.ts';
 import { csvList } from './args.ts';
 import { loadBlocklist, matchBlock } from './blocklist.ts';
 import { screenText } from './screen.ts';
-import { assertInsideVault } from './containment.ts';
+import { assertInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import { isoDay } from './time.ts';
@@ -68,7 +69,8 @@ type CaptureData = {
 };
 
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
-type PendingEntry = { id: string; folder: string; data: Pick<CaptureData, 'source_url' | 'subject' | 'content_hash'> };
+type EntryTextInput = { data: CaptureData; body: string; order: readonly string[] };
+type PendingEntry = { id: string; folder: string } & EntryTextInput;
 type CaptureContext = {
   pending?: readonly PendingEntry[];
   manifestEntries?: readonly ManifestEntry[];
@@ -76,8 +78,10 @@ type CaptureContext = {
   now?: Date;
 };
 type PreparedEntry =
-  | { dedup: { id: string; kind: 'duplicate' | 'ambiguous' | 'unhashed'; reason: string } }
+  | { dedup: { id: string; kind: 'duplicate' | 'ambiguous' | 'unhashed' | 'conflict'; reason: string } }
   | { id: EntryId; path: string; folder: string; data: CaptureData; body: string; order: string[]; dedup: null };
+
+type Prepared = Extract<PreparedEntry, { dedup: null }>;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -92,6 +96,39 @@ export function entryReferences(data: EntryReferences): string[] {
 
 function entryPath(vaultPath: string, folder: string, id: EntryId): string {
   return join(vaultPath, folder, `${id}.md`);
+}
+
+export function entryText({ data, body, order }: EntryTextInput): string {
+  return serializeFrontmatter(data, body, order);
+}
+
+function entryNameExists(path: string): boolean {
+  try { return lstatSync(path, { throwIfNoEntry: false }) !== undefined; }
+  catch (error) {
+    if (errorCode(error) === 'ENOTDIR' || errorCode(error) === 'ENAMETOOLONG') return false;
+    throw error;
+  }
+}
+
+function storedEntryBytes(vaultPath: string, { id, folder, path }: Prepared): Buffer {
+  try {
+    assertInsideVault(vaultPath, path);
+    if (!statSync(path).isFile()) throw new Error('expected a regular file');
+    return readFileSync(path);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`entry id ${id} is taken in ${folder}/ by something that cannot be compared: ${reason}`, { cause: error });
+  }
+}
+
+function compareTakenEntry(vaultPath: string, prep: Prepared, taken: string | undefined, pendingMatch?: PendingEntry): PreparedEntry {
+  const { id, folder } = prep;
+  const stored = pendingMatch ? Buffer.from(entryText(pendingMatch)) : storedEntryBytes(vaultPath, prep);
+  if (stored.equals(Buffer.from(entryText(prep)))) {
+    return { dedup: { id, kind: 'duplicate', reason: `entry id ${id} already exists${taken ? ` in ${taken}/` : ''} (supersede via verify, do not overwrite)` } };
+  }
+  const holder = pendingMatch ? 'is already taken by an earlier item of this plan' : `already exists in ${folder}/`;
+  return { dedup: { id, kind: 'conflict', reason: `entry id ${id} ${holder} with other content; give this entry a more specific title` } };
 }
 
 function hasTypeFolder(type: unknown): type is keyof typeof TYPE_FOLDER {
@@ -134,8 +171,8 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     throw new Error('contentBytes must be a string or bytes');
 
   const pending = ctx.pending || [];
-  let manifestEntries = ctx.manifestEntries;
-  const entries = (): readonly ManifestEntry[] => (manifestEntries ??= buildManifest(vaultPath, clock).entries);
+  let manifestEntries: readonly ManifestEntry[] | undefined;
+  const entries = (): readonly ManifestEntry[] => (manifestEntries ??= ctx.manifestEntries ?? buildManifest(vaultPath, clock).entries);
   const hashInput = contentBytes ?? (typeof content === 'string' && content || null);
   const newHash = hashInput != null
     ? sha256Tagged(typeof hashInput === 'string' || Buffer.isBuffer(hashInput) ? hashInput : Buffer.from(hashInput))
@@ -170,14 +207,14 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   if (id === null) throw new Error(`invalid entry id: ${screenText(madeId)}: now must be a day (expected a nonempty id with no leading dot and no slash, backslash or control character)`);
   const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
-  const taken = Object.values(TYPE_FOLDER).find((candidateFolder: string) => existsSync(entryPath(vaultPath, candidateFolder, id)));
+  const hasEntryName = type === 'source' ? existsSync : entryNameExists;
+  const taken = ctx.ignoreExisting ? undefined : Object.values(TYPE_FOLDER).find((candidateFolder: string) => hasEntryName(entryPath(vaultPath, candidateFolder, id)));
   const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find((stagedEntry: PendingEntry) => stagedEntry.id === id) : undefined;
   const where = taken || pendingMatch?.folder;
   if (!ctx.ignoreExisting && where) {
     // Issue 72 item 7: a source gets here only at a URL and version that no entry holds, and an entry in another folder
     // is of another type, so the id belongs to another entry: an error, not a duplicate to skip.
     if (opts.type === 'source' || where !== folder) throw new Error(`id taken: entry id ${id} already exists in ${where}/ and is another entry; give this entry a more specific title`);
-    return { dedup: { id, kind: 'duplicate', reason: `entry id ${id} already exists${taken ? ` in ${taken}/` : ''} (supersede via verify, do not overwrite)` } };
   }
   const stage = schema.taxonomy.stage_by_folder[folder];
   if (!stage) throw new Error('prepareEntry: expected a stage for the entry folder');
@@ -237,22 +274,29 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     if (skel) body += `\n${skel}\n`;
     if (opts.storeBody && opts.content) body += type === 'source' ? `${fencedBlock(String(opts.content))}\n` : `\n${opts.content}\n`;
   }
+  const prep: Prepared = { id, path, folder, data, body, order, dedup: null };
+  if (where) return compareTakenEntry(vaultPath, prep, taken, pendingMatch);
   // Each edge must name a vault entry or an earlier item of the batch; with ignoreExisting the caller checks its own.
   if (!ctx.ignoreExisting) {
     const unresolved = entryReferences(data)
       .filter((ref: string) => !entries().some((manifestEntry: ManifestEntry) => manifestEntry.id === ref) && !pending.some((pendingTarget: PendingEntry) => pendingTarget.id === ref));
     if (unresolved.length) throw Object.assign(new Error(`unresolved reference: ${unresolved[0]}`), { unresolved });
   }
-  return { id, path, folder, data, body, order, dedup: null };
+  return prep;
 }
 
-type Prepared = Extract<PreparedEntry, { dedup: null }>;
 type CaptureResult = Pick<Prepared, 'id' | 'path' | 'dedup'> | Extract<ReturnType<typeof prepareEntry>, { dedup: object }>;
 
 export function captureEntry(vaultPath: VaultRoot, opts: CaptureOptions, context: CaptureContext = {}): CaptureResult {
   const prep = prepareEntry(vaultPath, opts, context);
   if (prep.dedup) return { dedup: prep.dedup };
   return publishPreparedEntry(vaultPath, prep, opts, context);
+}
+
+export function isPublicationCollision(error: unknown, prep: Prepared): boolean {
+  const code = errorCode(error);
+  // The writer can detect a link at the destination before the exclusive publish reports EEXIST.
+  return code === 'EEXIST' || (code === VAULT_PATH_OUTSIDE && prep.data.type !== 'source');
 }
 
 export function publishPreparedEntry(vaultPath: VaultRoot, prep: Prepared, opts: CaptureOptions,
@@ -263,7 +307,7 @@ export function publishPreparedEntry(vaultPath: VaultRoot, prep: Prepared, opts:
   try {
     writeEntry(prep.path, prep.data, prep.body, prep.order, vaultPath, { exclusive: true });
   } catch (error) {
-    if (errorCode(error) !== 'EEXIST') throw error;
+    if (!isPublicationCollision(error, prep)) throw error;
     // Reuse the ordinary duplicate/id-taken classification after losing publication.
     const raced = prepareEntry(vaultPath, { ...opts, now: prep.data.created }, context);
     if (raced.dedup) return { dedup: raced.dedup };
