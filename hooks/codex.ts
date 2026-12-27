@@ -11,6 +11,7 @@ import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { MIB } from '../bin/lib/units.ts';
 import { MS_PER_SECOND } from '../bin/lib/time.ts';
+import { hookLockWait, LOCK_WAIT_MS } from '../bin/lib/writer-lock.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HANDLERS = { SessionStart: 'session-start.mjs', PreToolUse: 'pre-web.mjs', PostToolUse: 'post-tool-use.mjs', Stop: 'stop-gate.mjs' };
@@ -50,8 +51,10 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
   const cwd = eventCwd(evt.cwd);
   const messages: string[] = [], context: string[] = [];
   const start = now();
-  const call = invoke ?? ((file: string, payload: HookPayload, timeout: number) => {
-    const result = spawnSync(process.execPath, [file, ...(event === 'Dependencies' ? ['--hook'] : [])], { input: JSON.stringify(payload), encoding: 'utf8', cwd, timeout, maxBuffer: MIB });
+  const editWait = event === 'PostToolUse' ? hookLockWait() : undefined;
+  const call: InvokeHook = invoke ?? ((file, payload, timeout, waitMs) => {
+    const env = waitMs === undefined ? process.env : { ...process.env, RESEARCH_VAULT_LOCK_WAIT_MS: String(waitMs) };
+    const result = spawnSync(process.execPath, [file, ...(event === 'Dependencies' ? ['--hook'] : [])], { input: JSON.stringify(payload), encoding: 'utf8', cwd, env, timeout, maxBuffer: MIB });
     if (result.error || result.status !== 0) throw new Error(result.error?.message || result.stderr || 'hook handler failed');
     return result.stdout.trim();
   });
@@ -66,9 +69,11 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
     payloads = paths.map((file_path: string) => ({ ...evt, cwd, tool_name: 'Write', tool_input: { file_path } }));
   }
   for (const payload of payloads) {
-    const remaining = HOOK_BUDGET_MS - (now() - start);
+    const elapsed = now() - start;
+    const remaining = HOOK_BUDGET_MS - elapsed;
     if (remaining <= 0) throw new Error('hook time budget exhausted; run lint/check explicitly');
-    const output = call(file, payload, remaining);
+    const waitMs = editWait === undefined ? undefined : Math.min(editWait, Math.max(0, LOCK_WAIT_MS - elapsed));
+    const output = call(file, payload, remaining, waitMs);
     if (!output) continue;
     let data: unknown;
     try { data = parseJson(output); } catch {
@@ -107,5 +112,5 @@ export function main(): void {
 
 type CodexEvent = Record<string, unknown>;
 type HookPayload = CodexEvent & { cwd: string };
-type InvokeHook = (file: string, payload: HookPayload, timeout: number) => string;
+type InvokeHook = (file: string, payload: HookPayload, timeout: number, waitMs?: number) => string;
 type AdapterOptions = { invoke?: InvokeHook; now?: () => number };

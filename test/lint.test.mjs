@@ -5,15 +5,16 @@ import { mkdtempSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lintVault, fixVault } from '../bin/lib/lintrules.ts';
-import { lintAndReport } from '../bin/commands/lint.ts';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS } from '../bin/lib/validate.ts';
 import { writeBlocklist } from './blocklist.test.mjs';
 import { BLOCKLIST } from '../bin/lib/blocklist.ts';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
+import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { REPO_ROOT, tmpVault, put, testEnv, vaultSnapshot, lintAndReport } from './helpers.mjs';
+import { run } from '../bin/commands/lint.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 
 const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
@@ -463,17 +464,13 @@ for (const mode of ['verification', 'quotes', 'answer', 'fill']) {
     const manifest = join(vault, '.vault-manifest.json');
     writeFileSync(manifest, '{"sentinel":true}\n');
     mkdirSync(join(vault, '.capture-operations'));
-    const snapshot = () => Object.fromEntries(readdirSync(vault, { recursive: true, withFileTypes: true }).map(d => {
-      const p = join(d.parentPath, d.name);
-      return [p, d.isDirectory() ? null : readFileSync(p).toString('base64')];
-    }));
     for (const bad of ['not frontmatter\n', '---\nverifications: nope\n---\n']) {
       writeFileSync(path, bad);
-      const before = snapshot();
+      const before = vaultSnapshot(vault);
       const r = invoke(vault, args);
       assert.equal(r.status, 2);
       assert.ok(r.stderr.includes('sources/' + badId + '.md'), r.stderr);
-      assert.deepEqual(snapshot(), before, 'entry and manifest bytes and all folder names must stay unchanged');
+      assert.deepEqual(vaultSnapshot(vault), before, 'entry and manifest bytes and all folder names must stay unchanged');
     }
   });
 }
@@ -926,4 +923,24 @@ test('lint reports a non-string reference from a schema-declared edge field', t 
   assert.deepEqual(lintVault(dir, root).violations.filter(v => v.code === 'DANGLING_REF'), [
     { file, code: 'DANGLING_REF', msg: 'extra_refs -> missing id 42' },
   ]);
+});
+
+test('lint --check finishes while the lock is held and writes nothing', async t => {
+  const vault = realpathSync(tmpVault());
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  lintAndReport(vault);
+  const lock = takeWriterLock(vault, 'test-writer', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = vaultSnapshot(vault);
+  const previous = process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+  process.env.RESEARCH_VAULT_LOCK_WAIT_MS = '0';
+  try {
+    const status = await run({ _: ['lint'], vault, check: true });
+    assert.deepEqual(vaultSnapshot(vault), before);
+    assert.equal(status, 0);
+  } finally {
+    lock.release();
+    if (previous === undefined) delete process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+    else process.env.RESEARCH_VAULT_LOCK_WAIT_MS = previous;
+  }
 });

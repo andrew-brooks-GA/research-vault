@@ -600,6 +600,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/research.ts', 'CHANGELOG.md', 'the research step processes judge proposals', 'research step'],
   ...['docs/REFERENCE.md', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'resumable capture and stored replay accept the same lock wait override', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
+  ...['hooks/codex.ts', 'test/codex-hooks.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'the adapter passes the wait override for each post-edit handler', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names the skipped fix and manifest rebuild', 'were skipped after this edit'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { entryIdOrNull } from './ids.ts';
-import { lintAndReport } from './lintrules.ts';
+import { lintAndCompare } from './lintrules.ts';
 import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
@@ -266,7 +266,7 @@ export function planLintCounts(codes: Iterable<string>): LintRow[] {
 export function lintCreated(vault: PlanContext['vault'], created: Operation['created'], now: Date): LintRow[] {
   try {
     const paths = new Set(created.map(row => row.path));
-    const { violations, warnings } = lintAndReport(vault, { check: true, now });
+    const { violations, warnings } = lintAndCompare(vault, { now });
     return planLintCounts([...violations, ...warnings].filter(row => paths.has(row.file)).map(row => row.code));
   } catch { return lintFailed(); }
 }

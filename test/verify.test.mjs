@@ -10,13 +10,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.ts';
 import { advise } from '../bin/lib/advise.ts';
-import { REPO_ROOT, tmpVault, put, testEnv, captureCommandOutput } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, captureCommandOutput, lintAndReport } from './helpers.mjs';
 import { listStale, staleness } from '../bin/lib/stale.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
-import { lintAndReport } from '../bin/commands/lint.ts';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 
 function freshVault() {

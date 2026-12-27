@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdirSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editedPaths, adaptCodex } from '../hooks/codex.ts';
@@ -153,4 +153,28 @@ test('Codex rejects a truthy non-string file_path before resolving it', () => {
   const evt = { tool_input: { file_path: 5 } };
   assert.throws(() => adaptCodex('PostToolUse', evt, { invoke }), { message: 'invalid edited path' });
   assert.equal(calls, 0);
+});
+
+test('the Codex adapter shares one waiting time among the files of an edit', t => {
+  const cwd = realpathSync(tmpVault('rv-codex-wait-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, '.research-vault.json'), '{"vault":"research"}');
+  mkdirSync(join(cwd, 'research'));
+  const patch = ['*** Begin Patch', ...Array.from({ length: 5 }, (_, index) =>
+    `*** Update File: research/entry-${index}.md`), '*** End Patch'].join('\n');
+  const waits = [];
+  let clock = 0;
+  const previous = process.env;
+  process.env = testEnv({ RESEARCH_VAULT_LOCK_WAIT_MS: '5000' });
+  try {
+    adaptCodex('PostToolUse', { cwd, tool_name: 'apply_patch', tool_input: { patch } }, {
+      now: () => clock,
+      invoke: (_file, _payload, _timeout, waitMs) => {
+        waits.push(waitMs);
+        clock += 3000;
+        return '';
+      },
+    });
+  } finally { process.env = previous; }
+  assert.deepEqual(waits, [5000, 2000, 0, 0, 0]);
 });

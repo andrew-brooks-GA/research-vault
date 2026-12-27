@@ -6,11 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv } from './helpers.mjs';
+import { REPO_ROOT, testEnv, lintAndReport } from './helpers.mjs';
 import { refreshVault, run } from '../bin/commands/refresh.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { lintAndReport } from '../bin/commands/lint.ts';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 

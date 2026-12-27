@@ -341,8 +341,7 @@ test('refreshDocs refuses a non-vault target', () => {
 // not know survives refreshDocs and lint --check byte for byte, and lint stays clean.
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { REPO_ROOT, put, testEnv, parseArgs, captureCommandOutput } from './helpers.mjs';
-import { lintAndReport } from '../bin/commands/lint.ts';
+import { REPO_ROOT, put, testEnv, parseArgs, captureCommandOutput, lintAndReport } from './helpers.mjs';
 import { ENTRY_FOLDERS } from '../bin/lib/fsutil.ts';
 
 test('refreshDocs and lint --check leave every entry of an existing vault unchanged, unknown field included', () => {

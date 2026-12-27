@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { writeEntry, walkEntries } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
-import { lintAndReport } from '../bin/commands/lint.ts';
 import { buildExport, toJsonl } from '../bin/lib/exportjsonl.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { applyVerification } from '../bin/commands/verify.ts';
@@ -14,7 +13,7 @@ import { run } from '../bin/commands/export.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv, tmpVault, parseArgs } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault, parseArgs, lintAndReport } from './helpers.mjs';
 
 // Hand-write an entry directly to disk (mirroring capture/lint tests) so we can build
 // question entries with controlled state/answer_summary the fixture vault lacks.

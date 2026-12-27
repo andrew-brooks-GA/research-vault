@@ -10,7 +10,7 @@ import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import { isInside } from '../bin/lib/containment.ts';
-import { fixVault, lintAndReport } from '../bin/lib/lintrules.ts';
+import { fixVault, lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
@@ -24,6 +24,8 @@ import { screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { isoDay } from '../bin/lib/time.ts';
+import { hookLockWait, writeToVault } from '../bin/lib/writer-lock.ts';
+import type { VaultRoot } from '../bin/lib/resolve.ts';
 
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type CitationConfig = {
@@ -99,12 +101,43 @@ function checkedGlobs(globs: unknown): string[] | undefined {
   return globs;
 }
 
+async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: Date): Promise<string> {
+  const lines: string[] = [];
+  const write = await writeToVault(vaultPath, 'post-edit', held => {
+    const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
+    const { fixed } = fixVault(held, PLUGIN_ROOT, { schema });
+    if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
+    try { return lintAndRebuild(held, { now, schema }); }
+    catch { return undefined; } // The fix count is still available if lint cannot finish.
+  }, { now, waitMs: hookLockWait() });
+
+  let findings = write.result;
+  if (write.refused) {
+    lines.push(`research-vault: lint --fix and the manifest were skipped after this edit: ${write.refused.line}`);
+    try { findings = lintAndCompare(vaultPath, { now }); }
+    catch { /* the refusal is still available if lint cannot finish */ }
+  }
+  if (findings) {
+    const { violations, warnings } = findings;
+    const editedFile = resolve(editedPath);
+    for (const rows of [violations, warnings]) {
+      const label = rows === warnings ? 'warning ' : '';
+      for (const { code, file, msg } of rows) {
+        if (extname(file) === '.md' && isInside(file, editedFile) && isInside(editedFile, file)) {
+          lines.push(`research-vault: ${label}${screenText(code)}  ${screenText(file, OUTPUT_TEXT_MAX)}: ${screenText(msg, OUTPUT_TEXT_MAX)}`);
+        }
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
   const now = new Date();
   let input = '';
   process.stdin.on('data', (chunk: string | Buffer) => input += chunk);
-  process.stdin.on('end', () => {
+  process.stdin.on('end', async () => {
     try {
       const evt = parseJson(input || '{}');
       if (!isRecord(evt)) process.exit(EXIT_OK);
@@ -116,23 +149,7 @@ export function main(): void {
       const inVault = isInside(vaultPath, editedPath);
       let ctx = '';
       if (inVault) {
-        const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
-        const { fixed } = fixVault(vaultPath, PLUGIN_ROOT, { schema });
-        const lines = [];
-        if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
-        try {
-          const { violations, warnings } = lintAndReport(vaultPath, { check: false, now, schema }); // rebuild manifest
-          const editedFile = resolve(editedPath);
-          for (const findings of [violations, warnings]) {
-            const label = findings === warnings ? 'warning ' : '';
-            for (const { code, file, msg } of findings) {
-              if (extname(file) === '.md' && isInside(file, editedFile) && isInside(editedFile, file)) {
-                lines.push(`research-vault: ${label}${screenText(code)}  ${screenText(file, OUTPUT_TEXT_MAX)}: ${screenText(msg, OUTPUT_TEXT_MAX)}`);
-              }
-            }
-          }
-        } catch { /* the fix count is still available if lint cannot finish */ }
-        ctx = lines.join('\n');
+        ctx = await vaultEditContext(vaultPath, editedPath, now);
       } else {
         const hit = loadProjectConfig(dirname(resolve(editedPath)), { schema: loadSchema(PLUGIN_ROOT) });
         if (hit) {

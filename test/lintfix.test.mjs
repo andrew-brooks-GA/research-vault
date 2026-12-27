@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, vaultSnapshot } from './helpers.mjs';
 import { fixVault } from '../bin/lib/lintrules.ts';
 import { run } from '../bin/commands/lint.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 
 function runWithHeldDate(vault) {
@@ -125,7 +126,7 @@ test('lint --fix --topics rewrites aliased topics through built-in and vault pai
 });
 
 test('R08 fixVault replaces entries and leaves the old temporary name untouched', async t => {
-  const { linkSync, rmSync } = await import('node:fs');
+  const { linkSync, rmSync, realpathSync } = await import('node:fs');
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-fix-atomic-')), 'v');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
@@ -142,7 +143,7 @@ test('R08 fixVault replaces entries and leaves the old temporary name untouched'
 
 test('R08 round2 lint --fix preserves private entry permissions', async t => {
   if (process.platform === 'win32') return t.skip('POSIX permission bits unavailable on Windows');
-  const { chmodSync, statSync, rmSync } = await import('node:fs');
+  const { chmodSync, statSync, rmSync, realpathSync } = await import('node:fs');
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-mode-')), 'v');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(fileURLToPath(new URL('./fixtures/vault', import.meta.url)), dir, { recursive: true });
@@ -178,3 +179,27 @@ for (const [description, frontmatter, expected] of [
     assert.deepEqual(parseFrontmatter(readFileSync(f, 'utf8')).data.extra, expected);
   });
 }
+
+test('lint --fix leaves entries alone while another writer holds the lock', async t => {
+  const vault = realpathSync(tmpVault());
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-held', { source_type: 'article', source_url: 'https://example.org/held' });
+  const entry = join(vault, 'sources', id + '.md');
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+  const lock = takeWriterLock(vault, 'test-writer', new Date());
+  assert.equal(lock.stage, undefined);
+  const before = vaultSnapshot(vault);
+  t.mock.method(process.stderr, 'write', () => true);
+  const previous = process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+  process.env.RESEARCH_VAULT_LOCK_WAIT_MS = '0';
+  try {
+    const status = await run({ _: ['lint'], vault, fix: true });
+    assert.deepEqual(vaultSnapshot(vault), before);
+    assert.equal(status, 1);
+    assert.match(process.stderr.write.mock.calls[0].arguments[0], /^lint: nothing written: writer lock /);
+  } finally {
+    lock.release();
+    if (previous === undefined) delete process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+    else process.env.RESEARCH_VAULT_LOCK_WAIT_MS = previous;
+  }
+});
