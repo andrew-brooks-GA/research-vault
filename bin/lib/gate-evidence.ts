@@ -1,11 +1,12 @@
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { checkCitations, extractCitations } from './citations.ts';
+import { checkCitations, extractCitations, hasProseLine } from './citations.ts';
 import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstStatus } from './codelinks.ts';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import type { CodeContext, GateDecision } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
 import type { GateCut, GatePin, GateRange } from './gate-format.ts';
+import { HEADING_RE } from './gate-markdown.ts';
 import type { MarkdownUnit, UnitRange } from './gate-markdown.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { buildManifest } from './manifest.ts';
@@ -36,50 +37,115 @@ export type EvidenceOptions = {
 };
 type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; bytes: number; behindNote?: true; excerptOf?: string };
 export type EvidenceImage = { path: string; sha256: string };
-export type EvidenceUnit = MarkdownUnit & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
+type EvidenceBasis = 'own' | 'section' | 'parent' | 'none' | 'whole-draft';
+type Basis = { basis: EvidenceBasis; from?: string };
+export type EvidenceUnit = MarkdownUnit & Basis & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
 export type Evidence = {
   entries: EvidenceEntry[];
   uncovered: Citation[];
   units?: EvidenceUnit[];
   images?: EvidenceImage[];
   wholeFileUnits?: string[];
+  uncitedUnits?: string[];
   codeAgeExemptIds?: ReadonlySet<string>;
 };
 
 const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
-// The citations of a Markdown draft or a short page inside the `changed` units' line ranges. A changed row with none takes
-// its section's, from the section's lines outside rows. A changed unit with none, or no changed unit,
-// gives the whole file's: the list is never empty for want of a citation in range. A short page's `rest` (its head
-// and the markup between the steps) with none adds nothing beside a changed step, and alone gives the whole page's.
-type ChangedCites = { cites: Citation[]; wholeFileUnits: string[] };
+const WHOLE_DRAFT_MARKER = '<!-- evidence: all -->';
+type UnitSelection = Basis & { unit: string; section: string; row: boolean; text: string; citations: readonly Citation[] };
+type ResolvedUnit = Readonly<UnitSelection & {
+  entries: readonly string[];
+  uncovered: readonly string[];
+  behindNotes: readonly string[];
+  pins: readonly GatePin[];
+}>;
 
-function changedCites(text: string, ranges: readonly GateRange[], changed: readonly string[] | null): ChangedCites {
-  const all = extractCitations(text);
-  if (!changed || !ranges.length) return { cites: all, wholeFileUnits: [] };
-  const lines = text.split(/\r?\n/);
-  const rowLines = new Set(ranges.filter(range => range.row).map(row => row.start));
-  const cut = (range: GateRange, rows: boolean) => extractCitations(lines.slice(range.start - 1, range.end).filter((_: string, lineOffset: number) => rows || !rowLines.has(range.start + lineOffset)).join('\n'));
-  const out: Citation[] = [];
-  const uncited = new Set<string>();
-  const skipped = new Set<string>();
-  for (const changedRange of ranges.filter(candidate => changed.includes(candidate.unit))) {
-    let cites = cut(changedRange, true);
-    if (!cites.length && changedRange.row) {
-      const section = ranges.find(candidate => !candidate.row && candidate.start <= changedRange.start && changedRange.end <= candidate.end);
-      if (!section) throw new Error('changedCites: expected a section for the table row');
-      cites = cut(section, false);
+function markdownEvidence(cut: GateCut, all: readonly Citation[]): UnitSelection[] {
+  const ranges = new Map(cut.ranges.map(range => [range.unit, range]));
+  const parents: { unit: string; level: number; citations: readonly Citation[] }[] = [];
+  let section: UnitSelection | undefined;
+  return cut.units.map(({ id: unit, hashInput }) => {
+    const text = hashInput.toString();
+    const own = extractCitations(text);
+    if (ranges.get(unit)?.row && section) {
+      const row = { unit, section: section.unit, row: true, text };
+      if (own.length) return { ...row, basis: 'own', citations: own };
+      if (section.basis === 'none') return { ...row, basis: 'none', citations: [] };
+      return { ...row, basis: 'section', from: section.unit, citations: section.citations };
     }
-    if (cites.length) out.push(...cites);
-    else (changedRange.skippedWhenUncited ? skipped : uncited).add(changedRange.unit);
-  }
-  if (uncited.size) return { cites: all, wholeFileUnits: [...uncited] };
-  if (out.length) return { cites: out, wholeFileUnits: [] };
-  return { cites: all, wholeFileUnits: [...skipped] };
+    const level = HEADING_RE.test(text.split('\n', 1)[0] ?? '') ? /^#+/.exec(text)?.[0].length : undefined;
+    while (level !== undefined && (parents.at(-1)?.level ?? 0) >= level) parents.pop();
+    const parent = level === undefined ? undefined : parents.findLast(candidate => candidate.citations.length > 0);
+    const fields = { unit, section: unit, row: false, text };
+    const whole = text.includes(WHOLE_DRAFT_MARKER) && hasProseLine(text, WHOLE_DRAFT_MARKER);
+    if (whole) section = { ...fields, basis: 'whole-draft', citations: all };
+    else if (own.length) section = { ...fields, basis: 'own', citations: own };
+    else if (parent) section = { ...fields, basis: 'parent', from: parent.unit, citations: parent.citations };
+    else section = { ...fields, basis: 'none', citations: [] };
+    if (level !== undefined) parents.push({ unit, level, citations: whole ? [] : own });
+    return section;
+  });
+}
+
+function otherEvidence(text: string, cut: GateCut, all: readonly Citation[]): UnitSelection[] {
+  const lines = text.split(/\r?\n/);
+  const ranges = Map.groupBy(cut.ranges, range => range.unit);
+  return cut.units.map(({ id: unit }) => {
+    const segments = ranges.get(unit) ?? [];
+    const parts = segments.map(({ start, end }) => lines.slice(start - 1, end).join('\n'));
+    const citations = parts.flatMap(extractCitations);
+    const fields = { unit, section: unit, row: false, text: parts.length ? parts.join('\n') : text };
+    if (citations.length) return { ...fields, basis: 'own', citations };
+    if (segments[0]?.skippedWhenUncited) return { ...fields, basis: 'none', citations: [] };
+    return { ...fields, basis: 'whole-draft', citations: all };
+  });
+}
+
+function evidenceSelection(text: string, cut: GateCut, all: readonly Citation[]) {
+  const units = cut.markdown ? markdownEvidence(cut, all) : otherEvidence(text, cut, all);
+  const select = (asked: readonly string[] | null): UnitSelection[] => {
+    const names = asked && new Set(asked);
+    const selected = names ? units.filter(unit => names.has(unit.unit)) : units;
+    // A short page's uncited rest adds nothing beside a step and takes the whole page's evidence when alone.
+    if (!cut.markdown && selected.length === 1 && selected[0]?.basis === 'none') {
+      return [{ ...selected[0], basis: 'whole-draft', citations: all }];
+    }
+    return selected;
+  };
+  const citations = (selected: readonly UnitSelection[], extra: readonly string[]) => [
+    ...selected.flatMap(unit => unit.citations), ...extra.map((value): Citation => ({ type: 'id', value })),
+  ];
+  return { select, citations };
+}
+
+type VaultView = ReturnType<typeof readVault>;
+
+// Keep citation resolution for a round together so URLs and explicitly cited excerpts are considered as a set.
+function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: readonly string[], all = extractCitations(text)) {
+  const selection = evidenceSelection(text, cut, all);
+  const pins = new Map(cut.units.map(({ id, pins }) => [id, pins ?? []]));
+  return {
+    units(asked: readonly string[] | null): ResolvedUnit[] {
+      return selection.select(asked).map(unit => {
+        let resolved: ReturnType<VaultView['list']> | undefined;
+        const list = () => resolved ??= view.list(unit.citations, all);
+        return {
+          ...unit, pins: pins.get(unit.unit) ?? [],
+          get entries() { return [...list().hit.keys()]; },
+          get uncovered() { return list().uncovered.map(citation => citation.value); },
+          get behindNotes() { return list().behindNotes; },
+        };
+      });
+    },
+    union(units: readonly ResolvedUnit[], whole = false, extraIds = extra) {
+      return view.list(whole ? [...all, ...selection.citations([], extraIds)] : selection.citations(units, extraIds), all);
+    },
+  };
 }
 
 // The vault as an evidence list is derived from it on one day.
-function vaultReader(vaultPath: string, now: Date, pluginRoot: string) {
+function readVault(vaultPath: string, now: Date, pluginRoot: string) {
   const manifest = buildManifest(vaultPath, now);
   const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
   const day = isoDay(now);
@@ -87,7 +153,7 @@ function vaultReader(vaultPath: string, now: Date, pluginRoot: string) {
   const stale = new Map(listStale(vaultPath, { manifest, now: day }).map(row => [row.id, row]));
   // `draft` is all the draft cites: an excerpt it names is selected for the whole of it (checkCitations).
   // An excerpt is on a list only through a citation: a note made from one that is not there yet brings the whole source.
-  const list = (cites: Citation[], draft: readonly Citation[]) => {
+  const list = (cites: readonly Citation[], draft: readonly Citation[]) => {
     const hit = new Map<string, ManifestEntry>();
     const uncovered: Citation[] = [];
     for (const checked of checkCitations(cites, manifest.entries, schema, day, undefined, draft)) {
@@ -112,7 +178,7 @@ function vaultReader(vaultPath: string, now: Date, pluginRoot: string) {
       }
       sourcesByNote.set(noteEntry.id, sources);
     }
-    return { hit, uncovered, sourcesByNote, cited };
+    return { hit, uncovered, sourcesByNote, behindNotes: [...hit.keys()].filter(id => !cited.has(id)) };
   };
   return { manifest, schema, day, stale, list };
 }
@@ -157,16 +223,18 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
   // are units, and what identifies an entry as it was judged: its file's bytes and whether it is stale. `ranges` are
   // the line ranges of units that have a list of their own; a lesson of data-block elements has one list and no ranges.
   function unitEvidence(draftPath: string, vaultPath: string, now: Date): UnitEvidence {
-    const { manifest, stale, list } = vaultReader(vaultPath, now, pluginRoot);
+    const view = readVault(vaultPath, now, pluginRoot);
+    const { manifest, stale } = view;
     const fallen = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry.excerpt_problem]));
     const text = readFileSync(draftPath, 'utf8');
-    const { ranges } = draftCut(text, draftPath);
+    const cut = draftCut(text, draftPath);
+    const { ranges } = cut;
+    const round = resolveEvidence(text, cut, view, []);
     const files = new Map(walkEntries(vaultPath).map((abs: string): [string, string] => [readEntry(abs).id, abs]));
     return {
       ranges: ranges.map(evidenceRange),
       list: (units: readonly string[], extra: readonly string[] = []) => {
-        const { cites } = changedCites(text, ranges, units);
-        const { hit, uncovered } = list([...cites, ...extra.map((value: string): Citation => ({ type: 'id', value }))], extractCitations(text));
+        const { hit, uncovered } = round.union(round.units(units), !ranges.length || (!cut.markdown && !units.length), extra);
         return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ value }: Citation) => value).sort() };
       },
       fingerprint: (id: string) => {
@@ -179,7 +247,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
   // `code` ({ lang, versions }) marks a code file: its citations are its links, and the result
   // gains `units`, one per linked declaration with its line range and the worst status of its links.
   // A caller that already has the draft bytes and their decision can pass both for the unit's approval and pins.
-  // `changed` (unit names, from `gate evidence --changed`) narrows the citations of a Markdown draft or a short page (changedCites).
+  // `changed` (unit names, from `gate evidence --changed`) narrows the citations of a Markdown draft or a short page (resolveEvidence).
   function evidenceFor(draftPath: string, vaultPath: string, options: EvidenceOptions = {}): Evidence {
     const { extra = [], code = null, changed = null, now = new Date(), decision, content, includeCodeAgeExemptions } = options;
     if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
@@ -187,12 +255,15 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     const text = bytes.toString('utf8');
     const links = code ? extractCodeLinks(text, code.lang) : null;
     const cut = code ? null : draftCut(text, draftPath);
-    const selection: ChangedCites = links
-      ? { cites: links.map(link => ({ type: 'id', value: link.id })), wholeFileUnits: [] }
-      : changedCites(text, cut?.ranges ?? [], changed);
-    const cites = [...selection.cites, ...extra.map((value: string): Citation => ({ type: 'id', value }))];
-    const { manifest, schema, day, stale, list } = vaultReader(vaultPath, now, pluginRoot);
-    const { hit, uncovered, sourcesByNote, cited } = list(cites, links ? cites : extractCitations(text));
+    const view = readVault(vaultPath, now, pluginRoot);
+    const { manifest, schema, day, stale } = view;
+    const resolved = cut && resolveEvidence(text, cut, view, extra);
+    const selected = resolved?.units(changed) ?? [];
+    const { hit, uncovered, sourcesByNote, behindNotes } = resolved
+      ? resolved.union(selected, !cut?.markdown && (!changed?.length || !cut?.ranges.length))
+      : view.list([...(links ?? []).map(({ id }): Citation => ({ type: 'id', value: id })),
+        ...extra.map((value): Citation => ({ type: 'id', value }))], []);
+    const indirect = new Set(behindNotes);
     // A verdict ends with the excerpts it rests on, so the draft has to name them.
     const unnamed = extra.find((id: string) => hit.get(id)?.excerpt_of);
     if (unnamed !== undefined) throw new Error(`${screenText(unnamed)} is an excerpt: cite it in the draft and not with --extra`);
@@ -208,12 +279,13 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
         id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
         noBody: BODY_TYPES.has(entry.type) && file.body.length < MIN_BODY_CHARS,
         bytes: file.bytes,
-        ...(!cited.has(entry.id) && { behindNote: true }),
+        ...(indirect.has(entry.id) && { behindNote: true }),
         ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),
       };
     });
-    const { wholeFileUnits } = selection;
-    const out: Evidence = { entries, uncovered, ...(wholeFileUnits.length && { wholeFileUnits }) };
+    const wholeFileUnits = cut?.ranges.length ? selected.filter(unit => unit.basis === 'whole-draft').map(unit => unit.unit) : [];
+    const uncitedUnits = selected.filter(unit => unit.basis === 'none').map(unit => unit.unit);
+    const out: Evidence = { entries, uncovered, ...(wholeFileUnits.length && { wholeFileUnits }), ...(uncitedUnits.length && { uncitedUnits }) };
     if (code && links) {
       const page = resolve(draftPath);
       const { approval, verification } = decision ?? decisionForCode(page, bytes, code, vaultPath);
@@ -226,12 +298,19 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       out.units = units.map(({ unit, start, end }) => {
         const verify = pinsByUnit.get(unit)?.map(({ id, key, version }) => ({ id, key, version }));
         const status = worstStatus((rowsByUnit.get(unit) ?? []).map(item => item.row));
-        return { unit, start, end, status, approval: pending.has(unit) ? 'pending' : 'approved', ...(verify?.length && { verify }) };
+        return { unit, start, end, status, basis: 'whole-draft', approval: pending.has(unit) ? 'pending' : 'approved', ...(verify?.length && { verify }) };
       });
     } else if (cut?.evidenceImages) {
       out.images = cut.evidenceImages.map(({ path, bytes }) => ({ path, sha256: contentHash(bytes) }));
     } else if (cut?.ranges.length) {
-      out.units = cut.ranges.map(range => ({ ...evidenceRange(range), status: 'prose' }));
+      const byUnit = new Map(resolved?.units(null).map(unit => [unit.unit, unit]));
+      for (const unit of selected) byUnit.set(unit.unit, unit);
+      out.units = cut.ranges.map(range => {
+        const evidence = byUnit.get(range.unit);
+        if (!evidence) throw new Error('evidenceFor: expected evidence basis for the unit');
+        const { basis, from } = evidence;
+        return { ...evidenceRange(range), status: 'prose', basis, ...(from !== undefined && { from }) };
+      });
     }
     return out;
   }
@@ -244,9 +323,12 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       const abs = resolve(repoRoot, filePath);
       if (isCode(repoRoot, abs)) return 0;
       const text = (content ?? readFileSync(abs)).toString('utf8');
-      const { ranges } = draftCut(text, abs);
-      const { cites } = changedCites(text, ranges, units?.length ? units : null);
-      const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(pluginRoot), isoDay(now));
+      const cut = draftCut(text, abs);
+      const all = extractCitations(text);
+      const selection = evidenceSelection(text, cut, all);
+      const cites = !cut.markdown && (!units?.length || !cut.ranges.length) ? all
+        : selection.citations(selection.select(units ?? null), []);
+      const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(pluginRoot), isoDay(now), undefined, all);
       return new Set(rows.filter((checked: ReturnType<typeof checkCitations>[number]) => checked.status === 'uncovered' && checked.type === 'id').map((checked: ReturnType<typeof checkCitations>[number]) => checked.value)).size;
     } catch { return 0; }
   }

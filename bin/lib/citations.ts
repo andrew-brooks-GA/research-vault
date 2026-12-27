@@ -75,6 +75,10 @@ function splitCode(text: string) {
   return { prose: rest, code: code.join('\n') };
 }
 
+export function hasProseLine(text: string, line: string): boolean {
+  return splitCode(text).prose.split('\n').includes(line);
+}
+
 function extractAll(text: string) {
   const seen = new Set<string>();
   const out: Citation[] = [];

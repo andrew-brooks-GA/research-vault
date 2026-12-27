@@ -75,7 +75,7 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
 // Source-scan guard: the size diagnostic must point to an actual step in the installed skill.
 test('the claims-gate skill has the section the size line names', () => {
   const line = renderEvidenceSize({
-    units: 1, entries: 1, bytes: 1_000_001, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [],
+    units: 1, entries: 1, bytes: 1_000_001, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [],
   });
   const section = line.match(/"([^"]+)"/)?.[1];
   assert.ok(section, `no quoted section name in ${line}`);

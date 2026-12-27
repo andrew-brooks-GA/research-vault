@@ -15,6 +15,7 @@ export type GateRange = { unit: string; start: number; end: number; row?: true; 
 export type GateCut = {
   units: readonly GateUnit[];
   ranges: readonly GateRange[];
+  markdown?: true;
   evidenceImages?: readonly { path: string; bytes: Buffer }[];
 };
 export type GateFormatProvider = (draft: GateDraft) => GateCut | undefined;

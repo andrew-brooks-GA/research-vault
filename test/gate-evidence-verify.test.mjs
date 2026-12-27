@@ -72,9 +72,9 @@ test('unrecorded fresh pins follow their ok unit lines', t => {
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed')), [
     ...ENTRIES,
     'changed units: sym:show, sym:hide',
-    'unit sym:show src/a.lua:1-4 ok',
+    'unit sym:show src/a.lua:1-4 ok evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
-    'unit sym:hide src/a.lua:6-9 ok',
+    'unit sym:hide src/a.lua:6-9 ok evidence:whole-draft',
     'verify sym:hide 2026-01-01-fx-experiment@other=1.2.3',
   ]);
 });
@@ -96,14 +96,14 @@ test('moving one pin reopens only its verification and preserves both content ap
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed')), [
     ...ENTRIES,
     'changed units: sym:show',
-    'unit sym:show src/a.lua:1-4 ok',
+    'unit sym:show src/a.lua:1-4 ok evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=2.0.0',
   ]);
   const { units } = JSON.parse(gate(root, 'evidence', CODE_FILE, '--changed', '--json'));
   assert.deepEqual(units, [
-    { unit: 'sym:show', start: 1, end: 4, status: 'ok', approval: 'approved',
+    { unit: 'sym:show', start: 1, end: 4, status: 'ok', basis: 'whole-draft', approval: 'approved',
       verify: [{ id: '2026-01-01-fx-doc', key: 'dep', version: '2.0.0' }] },
-    { unit: 'sym:hide', start: 6, end: 9, status: 'ok', approval: 'approved' },
+    { unit: 'sym:hide', start: 6, end: 9, status: 'ok', basis: 'whole-draft', approval: 'approved' },
   ]);
 });
 
@@ -130,7 +130,7 @@ test('an unrecorded stale pin follows its existing stale unit line', t => {
   const lines = evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed'));
   const stale = lines.findIndex(line => line.startsWith('unit sym:show '));
   assert.deepEqual(lines.slice(stale, stale + 2), [
-    'unit sym:show src/a.lua:1-4 stale (dep 1.2.3 -> 2.0.0)',
+    'unit sym:show src/a.lua:1-4 stale (dep 1.2.3 -> 2.0.0) evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
   ]);
 });
@@ -159,7 +159,8 @@ review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
       "unit": "sec:claim",
       "start": 1,
       "end": 3,
-      "status": "prose"
+      "status": "prose",
+      "basis": "own"
     }
   ],
   "size": {
@@ -170,7 +171,8 @@ review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
       "entries": 0,
       "bytes": 0
     },
-    "wholeFileUnits": []
+    "wholeFileUnits": [],
+    "uncitedUnits": []
   },
   "reviewHash": "fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3"
 }

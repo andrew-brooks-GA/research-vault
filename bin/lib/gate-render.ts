@@ -30,7 +30,9 @@ export function renderChangedUnits(ledgerKey: () => string, changed: readonly st
   let out = `changed units: ${changed.map(screenName).join(', ') || 'none'}\n`;
   for (const evidenceUnit of units ?? []) {
     if (!changed.includes(evidenceUnit.unit)) continue;
-    out += `unit ${screenName(evidenceUnit.unit)} ${screenName(ledgerKey())}:${evidenceUnit.start}-${evidenceUnit.end} ${screenText(evidenceUnit.status, DISPLAY_MAX)}\n`;
+    const basis = evidenceUnit.from ?? evidenceUnit.basis;
+    const source = basis ? ` evidence:${screenName(basis)}` : '';
+    out += `unit ${screenName(evidenceUnit.unit)} ${screenName(ledgerKey())}:${evidenceUnit.start}-${evidenceUnit.end} ${screenText(evidenceUnit.status, DISPLAY_MAX)}${source}\n`;
     out += renderVerification([evidenceUnit]);
   }
   return out;

@@ -79,7 +79,7 @@ export function proseHashInputs(text: string, ranges: readonly MarkdownUnit[]): 
 export const markdownProvider: GateFormatProvider = ({ text }) => {
   const ranges = mdUnits(text);
   if (!ranges.length) return undefined;
-  return { units: proseHashInputs(text, ranges), ranges };
+  return { units: proseHashInputs(text, ranges), ranges, markdown: true };
 };
 
 export type UnitRange = Readonly<MarkdownUnit>;

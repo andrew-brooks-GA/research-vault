@@ -319,7 +319,7 @@ test('gate evidence in a worktree that inherits the binding reports a matching p
   const { worktree, file } = worktreeWithUpdatedVersion(t);
   const [status, stdout, stderr] = worktree.cli('gate', 'evidence', '--changed', file);
   assert.equal(status, 0, stderr);
-  assert.equal(stdout.split('\n').find(line => line.startsWith('unit sym:show ')), 'unit sym:show wt/src/show.lua:1-4 ok');
+  assert.equal(stdout.split('\n').find(line => line.startsWith('unit sym:show ')), 'unit sym:show wt/src/show.lua:1-4 ok evidence:whole-draft');
 });
 
 test('host review codex in a worktree that inherits the binding accepts a matching pin for review', TIME_LIMIT, (t) => {

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 const TASKS = [
   {
     task: 'build a short lesson',
-    ceiling: 6763,
+    ceiling: 6730,
     files: [
       'skills/research-teach/SKILL.md', // the skill the request loads
       'skills/research-teach/SHORT-FORMAT.md', // SKILL.md, Steps of a session, 1: "follow [SHORT-FORMAT.md]"
@@ -18,7 +18,7 @@ const TASKS = [
   },
   {
     task: 'build a long lesson',
-    ceiling: 21211,
+    ceiling: 21178,
     files: [
       'skills/research-teach/SKILL.md', // the skill the request loads
       'skills/research-teach/PROBE-EVIDENCE.md', // SKILL.md, Steps of a session, 3, "in either format"

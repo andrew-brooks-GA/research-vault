@@ -210,7 +210,7 @@ function evidencePolicy(
   const dispatch = changed?.length && !packet && !prepared.code ? dispatchHash(teachGate.ledgerKey(repoRoot, absoluteFile), reviewHash, changed, extra, teachGate.unitEvidence(absoluteFile, vaultPath, now)) : null;
   const size = evidenceSize(evidence, round.asked);
   if (json) {
-    const { wholeFileUnits: _wholeFileUnits, ...list } = evidence;
+    const { wholeFileUnits: _wholeFileUnits, uncitedUnits: _uncitedUnits, ...list } = evidence;
     return result(EXIT_OK, { stream: 'json', value: { ...list, size, ...(changed && { changed }), ...(packet && { packet }), ...(kept.length && { kept }), ...(dispatch && { dispatchHash: dispatch }), reviewHash: roundReviewHash } });
   }
   let text = renderEvidence(evidence);

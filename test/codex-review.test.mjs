@@ -95,7 +95,7 @@ test('the Codex prompt screens the file key on its unit range line', t => {
   writeFileSync(draft, '# Claim\n');
   const request = reviewRequest(teachGate, { draft, vault });
   assert.equal(request.prompt.split('Evidence (read ONLY these vault entries):\n')[1],
-    'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose\n');
+    'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose evidence:none\n');
 });
 
 test('S-23: host review codex starts the codex CLI with RESEARCH_VAULT_ALLOW_NETWORK unset', t => {

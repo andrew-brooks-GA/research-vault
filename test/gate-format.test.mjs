@@ -56,6 +56,7 @@ test('the Markdown provider cuts sections and table rows with separate hash inpu
       { unit: 'sec:places/lake', start: 4, end: 4, row: true },
       { unit: 'sec:places#', start: 6, end: 7 },
     ],
+    markdown: true,
   });
 });
 

@@ -723,7 +723,7 @@ test('a Markdown table row is its own unit keyed by its first cell, and gate evi
   writeFileSync(join(root, 'docs', 'ref.md'), md('Scaffold a vault.'));
   const r = gateCli(root, vault, 'evidence', 'docs/ref.md', '--changed');
   assert.equal(r.code, 0, r.err);
-  assert.equal(listed(r.out), 'changed units: sec:commands/init\nunit sec:commands/init docs/ref.md:9-9 prose\n');
+  assert.equal(listed(r.out), 'changed units: sec:commands/init\nunit sec:commands/init docs/ref.md:9-9 prose evidence:none\n');
   // Prose outside the table still reopens the section, and only the section.
   writeFileSync(join(root, 'docs', 'ref.md'), md('Scaffold.').replace('Intro.', 'Intro, revised.'));
   assert.deepEqual(teachGate.changedUnits(root, join(root, 'docs', 'ref.md')), ['sec:commands']);
@@ -765,7 +765,7 @@ test('a Markdown draft is cut into its own sections whatever data-block HTML it 
   writeFileSync(file, md('One rule, revised.'));
   assert.deepEqual(teachGate.changedUnits(root, file), ['sec:rules']);
   const r = gateCli(root, vault, 'evidence', 'docs/format.md', '--changed');
-  assert.equal(listed(r.out), 'changed units: sec:rules\nunit sec:rules docs/format.md:12-14 prose\n', r.err);
+  assert.equal(listed(r.out), 'changed units: sec:rules\nunit sec:rules docs/format.md:12-14 prose evidence:none\n', r.err);
   // Regenerate the persisted ledger pins: node /tmp/rv-unit-pins.mjs (script above the spec 13 test).
   // A Markdown file with no data-block text keeps the hashes its ledger rows were keyed to.
   assert.deepEqual(teachGate.unitHashes('# A\n\ntext\n\n## B\n\n| k | v |\n|---|---|\n| x | y |\n', null, join(root, 'a.md')), {
@@ -933,9 +933,9 @@ test('CLI gate evidence --changed on a code file prints the entry lines, the cha
     '2026-01-01-fx-experiment [experiment, active]',
     '2026-01-01-old [note, active, STALE]',
     'changed units: sym:ns.behind, sym:ns.two',
-    'unit sym:ns.behind src/c.lua:1-3 stale (dep 1.0.0 -> 1.2.3)',
+    'unit sym:ns.behind src/c.lua:1-3 stale (dep 1.0.0 -> 1.2.3) evidence:whole-draft',
     'verify sym:ns.behind 2026-01-01-fx-doc@dep=1.0.0',
-    'unit sym:ns.two src/c.lua:5-9 stale (time)',
+    'unit sym:ns.two src/c.lua:5-9 stale (time) evidence:whole-draft',
   ].join('\n') + '\n');
   const rec = codeCli(root, 'record', 'src/c.lua', 'PASS');
   assert.equal(rec.code, 0, rec.err);
@@ -1175,7 +1175,7 @@ test('gate evidence --changed screens the file key on a unit range line', (t) =>
   writeFileSync(join(root, file), '# Claim\n');
   const result = gateCli(root, vault, 'evidence', file, '--changed');
   assert.equal(result.code, 0, result.err);
-  assert.equal(listed(result.out), 'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose\n');
+  assert.equal(listed(result.out), 'changed units: sec:claim\nunit sec:claim "ab.md" [name screened]:1-1 prose evidence:none\n');
 });
 
 test('gate evidence --changed screens a code symbol on its unit range line', (t) => {
@@ -1186,7 +1186,7 @@ test('gate evidence --changed screens a code symbol on its unit range line', (t)
   writeFileSync(join(root, 'src/a.lua'), '-- 2026-01-01-fx-doc\nlocal function f\u200bg()\nend\n');
   const result = gateCli(root, vault, 'evidence', 'src/a.lua', '--changed');
   assert.equal(result.code, 0, result.err);
-  assert.equal(listed(result.out), '2026-01-01-fx-doc [source, active]\nchanged units: "sym:fg" [name screened]\nunit "sym:fg" [name screened] src/a.lua:1-3 ok\n');
+  assert.equal(listed(result.out), '2026-01-01-fx-doc [source, active]\nchanged units: "sym:fg" [name screened]\nunit "sym:fg" [name screened] src/a.lua:1-3 ok evidence:whole-draft\n');
   const json = gateCli(root, vault, 'evidence', 'src/a.lua', '--changed', '--json');
   assert.equal(json.code, 0, json.err);
   assert.deepEqual(JSON.parse(json.out).units.map(({ unit }) => unit), ['sym:f\u200bg']);
@@ -1203,7 +1203,7 @@ test('gate evidence --changed does not carry a multiline captured value into a c
   assert.equal(result.code, 0, result.err);
   assert.doesNotMatch(result.out, /^unit sym:forged src\/a\.lua:99-99 ok/m);
   assert.deepEqual(result.out.split('\n').filter((line) => line.startsWith('unit ')), [
-    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> (hidden: not a version))',
+    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> (hidden: not a version)) evidence:whole-draft',
   ]);
   const json = gateCli(root, vault, 'evidence', 'src/a.lua', '--changed', '--json');
   assert.equal(json.code, 0, json.err);
@@ -1599,7 +1599,7 @@ test('gate evidence --changed on a short page lists what the changed step cites 
   const { root, file, edit, evidence } = shortRepo(t);
   teachGate.recordVerdict(root, file, 'PASS');
   edit('It lists.', 'It lists them.');
-  assert.equal(evidence(), '2026-01-01-fx-experiment [experiment, active]\nchanged units: sec:ls-a-lists-files\nunit sec:ls-a-lists-files learn/short/0001-first.html:8-13 prose\n');
+  assert.equal(evidence(), '2026-01-01-fx-experiment [experiment, active]\nchanged units: sec:ls-a-lists-files\nunit sec:ls-a-lists-files learn/short/0001-first.html:8-13 prose evidence:own\n');
 });
 
 test('the changed rest of a short page adds no evidence beside a changed step, and alone lists the whole page\'s', (t) => {
@@ -1706,7 +1706,7 @@ const evIds = (out) => out.split('\n').filter((l) => /^\d{4}-/.test(l));
 
 test('gate evidence --changed lists the changed section\'s comment ids and --extra, and no unchanged section\'s ids', () => {
   const { ev } = evRepo('Alpha text.', 'Alpha text, revised.');
-  assert.equal(listed(ev('--changed')), '2026-01-01-fx-doc [source, active]\nchanged units: sec:alpha\nunit sec:alpha docs/ev.md:3-6 prose\n');
+  assert.equal(listed(ev('--changed')), '2026-01-01-fx-doc [source, active]\nchanged units: sec:alpha\nunit sec:alpha docs/ev.md:3-6 prose evidence:own\n');
   assert.deepEqual(evIds(ev('--changed', '--extra', '2026-01-01-old')), ['2026-01-01-fx-doc [source, active]', '2026-01-01-old [note, active, STALE]']);
 });
 
@@ -1717,11 +1717,11 @@ test('gate evidence --changed: a changed row lists its own ids; a changed row wi
   assert.match(out, /^changed units: sec:beta\/init$/m);
 });
 
-test('gate evidence --changed: a changed unit with no citation in range, or no changed unit, lists the whole file\'s', () => {
-  assert.deepEqual(evIds(evRepo('Delta text.', 'Delta text, revised.').ev('--changed')), EV_ALL);
-  assert.deepEqual(evIds(evRepo('| x | y |', '| x | z |').ev('--changed')), EV_ALL, 'a row with no id in a section with none');
+test('gate evidence --changed lists no entries for uncited units or an empty Markdown worklist', () => {
+  assert.deepEqual(evIds(evRepo('Delta text.', 'Delta text, revised.').ev('--changed')), []);
+  assert.deepEqual(evIds(evRepo('| x | y |', '| x | z |').ev('--changed')), [], 'a row with no id in a section with none');
   const none = evRepo().ev('--changed');
-  assert.deepEqual(evIds(none), EV_ALL);
+  assert.deepEqual(evIds(none), []);
   assert.match(none, /^changed units: none$/m);
 });
 

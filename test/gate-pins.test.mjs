@@ -289,8 +289,8 @@ test('code evidence lists the linked declaration ranges and statuses in source o
     ['entries', [{ id: CITED_SOURCE, type: 'source', status: 'active', stale: false, noBody: true, bytes: statSync(join(vault, 'sources', `${CITED_SOURCE}.md`)).size }]],
     ['uncovered', [{ type: 'id', value: UNCOVERED_ID }]],
     ['units', [
-      { unit: 'sym:show', start: 1, end: 4, status: 'ok', approval: 'pending' },
-      { unit: 'sym:hide', start: 6, end: 9, status: 'uncovered', approval: 'pending' },
+      { unit: 'sym:show', start: 1, end: 4, status: 'ok', basis: 'whole-draft', approval: 'pending' },
+      { unit: 'sym:hide', start: 6, end: 9, status: 'uncovered', basis: 'whole-draft', approval: 'pending' },
     ]],
   ]);
 });
@@ -308,7 +308,7 @@ test('block page evidence lists only its existing images', async (t) => {
   assert.deepEqual(Object.entries(teachGate.evidenceFor(page, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, page)), [
     ...expected,
-    ['size', { units: 13, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
+    ['size', { units: 13, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] }],
     ['reviewHash', 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8'],
   ]);
 });
@@ -324,7 +324,7 @@ test('block page evidence includes an empty images array when no image exists', 
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
-    ['size', { units: 2, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
+    ['size', { units: 2, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] }],
     ['reviewHash', '2a6ecaf016461674613b8e2562c825c1d678d053dcbf3afa207cfbc7eccc0bdc'],
   ]);
 });
@@ -335,12 +335,13 @@ test('Markdown evidence omits the images field', async (t) => {
   const expected = [
     ['entries', []],
     ['uncovered', []],
-    ['units', [{ unit: 'sec:files', start: 1, end: 3, status: 'prose' }]],
+    ['uncitedUnits', ['sec:files']],
+    ['units', [{ unit: 'sec:files', start: 1, end: 3, status: 'prose', basis: 'none' }]],
   ];
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
-    ...expected,
-    ['size', { units: 1, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] }],
+    ...expected.filter(([field]) => field !== 'uncitedUnits'),
+    ['size', { units: 1, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: ['sec:files'] }],
     ['reviewHash', '594faa4b5fe341f4d586a066646e6b7bbcd4bc77cd2e8e1f06d91738f8964282'],
   ]);
 });
