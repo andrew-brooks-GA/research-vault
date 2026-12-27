@@ -687,6 +687,19 @@ test('LESSON_CITE_NUMBER: an authored [n] must be the id\'s position in the sour
   assert.ok(f.every((x) => x.warning === false));
 });
 
+test("LESSON_CITE_NUMBER: an authored [0] for an id that is not in the sources list is reported", (t) => {
+  const dir = copyFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const relativePath = 'lessons/0001-good.html';
+  const page = join(dir, relativePath);
+  const good = readFileSync(page, 'utf8');
+  writeFileSync(page, good.replace('Called with 7, fx returns 42. <a data-cite="2026-01-01-fx-experiment">[3]</a>',
+    'Called with 7, fx returns 42. <a data-cite="2026-01-01-fx-gone">[0]</a>'));
+  assert.deepEqual(lintFile(dir, relativePath).map(({ code, message }) => `${code} ${message}`), [
+    'LESSON_CITE_NUMBER data-cite 2026-01-01-fx-gone is numbered [0] but is not in the sources list',
+  ]);
+});
+
 test('a short lesson resolves the lesson field of a learning record', () => {
   const dir = copyFixture();
   renameSync(join(dir, 'lessons', '0001-good.html'), join(dir, 'lessons', '0001-gone.html'));

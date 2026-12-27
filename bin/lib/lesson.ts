@@ -777,8 +777,13 @@ function sourceNumberFindings(blocks: Blocks, add: AddFinding): string[] {
     for (const sourceMatch of citedBlock.html.matchAll(/<a\b[^>]*\bdata-cite\s*=\s*(["'])([^"']+)\1[^>]*>\s*\[(\d+)\]\s*<\/a>/gi)) {
       const cite = captured(sourceMatch[SOURCE_LINK_CITE_GROUP], 'lintLesson');
       const sourceNumber = captured(sourceMatch[SOURCE_LINK_NUMBER_GROUP], 'lintLesson');
-      const position = sourceOrder.indexOf(cite) + 1;
-      if (Number(sourceNumber) !== position) add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${sourceNumber}] but is ${position ? `source ${position}` : 'not'} in the sources list`);
+      const sourceIndex = sourceOrder.indexOf(cite);
+      const sourceIsAbsent = sourceIndex === -1;
+      const writtenNumber = Number(sourceNumber);
+      if (sourceIsAbsent || writtenNumber !== sourceIndex + 1) {
+        const sourceDescription = sourceIsAbsent ? 'not' : `source ${sourceIndex + 1}`;
+        add('LESSON_CITE_NUMBER', `data-cite ${cite} is numbered [${sourceNumber}] but is ${sourceDescription} in the sources list`);
+      }
     }
   }
   return sourceOrder;
