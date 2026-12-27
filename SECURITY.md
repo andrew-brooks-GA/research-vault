@@ -44,9 +44,18 @@ Binding lookup by the hooks and by every command except `trust` reads a `.resear
 
 ## Local writers
 
-Resumable capture, stored replay and research steps share `.capture-operations/writer.lock`. No writer takes over an abandoned lock. A refusal reports the path and, when available, the operation, start time, host and PID from `owner.json` and the local PID check. Treat these as unauthenticated diagnostics. Process IDs can be reused, host names can coincide and a permission denial counts as running.
+Resumable capture, stored replay and research steps share `.capture-operations/writer.lock`. The writer makes `.capture-operations` with mode 0700. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated.
 
-Use `research-vault capture --remove-writer-lock --vault <path>` only for a dead local writer. For another or absent host or an empty lock, check every machine with vault access for writers before adding `--ack-no-writers`. A running PID blocks removal only when the recorded host matches this machine. Otherwise recovery cannot tell whether the writer runs and relies on your acknowledgement. Recovery checks containment and refuses links below the vault and unexpected contents. It renames the directory to a unique sibling, rechecks directory and owner identity and owner bytes there, and deletes only under that name. A replacement lock can lose its name during inspection and keeps the unique name if another writer takes the original. Keep writers and other recoveries stopped during recovery. See [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
+A waiting writer can clear the lock when it can establish that its holder ended. That check rests on four assumptions.
+
+1. Equal Linux boot IDs from `boot_id` identify one running kernel. A virtual machine copied while running could violate that assumption.
+2. Equal device and inode numbers identify one PID namespace while it exists. If its numbers are reused, the holder ended with the earlier namespace.
+3. A PID names one process at a time in that namespace. If the PID is absent or belongs to a process with different start ticks, the former holder has ended. A zombie remains present.
+4. Both start times use the same time namespace. Its device and inode are compared when the kernel provides them.
+
+Locks from another boot or namespace and locks with missing or unreadable process identity require manual recovery. An interrupted write on a platform that provides no process identity can leave such a lock. Run `capture --remove-writer-lock --vault <path>` for manual recovery. Follow the rules for `--ack-no-writers` in [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
+
+A remover claims the lock by making a sibling `-claim-` directory keyed by the owner bytes, then rechecks the lock's identity and contents. It renames the lock to a unique sibling and checks it again before cleanup. If the renamed lock changed, recovery tries to restore it and reports its displaced path if the original name is occupied. Earlier recovery commands that make no claim and manual changes to the lock directories can interfere with this protocol. Stop all writers and other removals before running recovery by hand.
 
 One local process writes your entries without a per-run prompt: the advisory `PostToolUse` hook re-runs `lint --fix` and a manifest rebuild on the vault after a vault-file edit. The entry walk used by lint, the hook, the manifest and search skips a linked type folder or entry file whose target is outside the vault or cannot be resolved. `lint` reports each skip as `WARN_ENTRY_LINK_SKIPPED`. The hook's entry, manifest and usage-log writes use the vault destination checks below. The hook opens no network connection, and the `lint` correctness gate does not depend on it.
 

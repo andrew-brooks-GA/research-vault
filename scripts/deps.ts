@@ -841,6 +841,14 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'docs/RELIABILITY.md', 'test/writer-lock.test.mjs']
     .flatMap(endpoint => ['no writer runs on any machine that can reach the vault', 'inspect the folder', 'delete it by hand'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'manual recovery when unexpected files block removal', literal])),
+  ...['SECURITY.md', 'docs/REFERENCE.md', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'the sibling directory that claims a lock for removal', '-claim-']),
+  ['bin/lib/process-identity.ts', 'SECURITY.md', 'the kernel boot identity source', 'boot_id'],
+  ['bin/lib/process-identity.ts', 'test/writer-lock.test.mjs', 'the process identity records the start ticks', 'startTicks'],
+  ...['has ended', 'another boot or another process namespace'].map<Coupling>(literal =>
+    ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the diagnostics distinguish ended and elsewhere holders', literal]),
+  ['bin/lib/writer-lock.ts', 'test/vault-root-type.test.mjs', 'the resolver type guard allows one held vault alias', 'heldVault' + 'Brand'],
+  ['bin/lib/writer-lock.ts', 'test/held-vault-type.test.mjs', 'the writer lock owns the held vault predicate', 'holdsLock'],
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the displaced writer cannot release a replacement lock', 'displaced lock'],
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the optional host of the owner record', 'host'],
   ['bin/lib/writer-lock.ts', 'test/capture-operation.test.mjs', 'a missing owner names no process', 'holds no owner'],

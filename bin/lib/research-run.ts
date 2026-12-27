@@ -297,8 +297,8 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
 // the writer lock's LOCK_BUSY and makes no marker. The lock's owner record names <run key>-cancel.
 // With `unlessVerdict` (spec 58 D4) no marker is made when a verdict is stored, and the answer says so: a cancel made
 // on a report that showed no verdict must not strand one that was accepted meanwhile.
-export async function cancelRun(vault: string, runKey: string, wait: LockWait = {}, { unlessVerdict = false } = {}): Promise<'verdict-stored' | undefined> {
-  const realVault = realpathSync.native(vault);
+export async function cancelRun(vault: VaultRoot, runKey: string, wait: LockWait = {}, { unlessVerdict = false } = {}): Promise<'verdict-stored' | undefined> {
+  const realVault = realVaultPath(vault);
   const run = runFolder(realVault, runKey);
   readRunFile(realVault, run);
   return withWriterLock(realVault, runKey + '-cancel', wait, () => {

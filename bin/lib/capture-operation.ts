@@ -12,6 +12,7 @@ import { sha256Hex, sha256Tagged } from './hash.ts';
 import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
 import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
+import { realVaultPath } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
@@ -303,7 +304,7 @@ type CaptureState = {
 };
 
 type CaptureInputs = {
-  vault: string;
+  vault: VaultRoot;
   key: string;
   inputs: PlanInput[];
   inputDigest: string;
@@ -327,7 +328,7 @@ function operationOutput(state: CaptureState, extra: OutputExtra = {}): Operatio
 function loadOperationInputs(vaultPath: VaultRoot, planPath: string, key: unknown, options: OperationOptions,
   clock: Date, event: CaptureInputs['event']): CaptureInputs {
   if (!operationKey(key)) throw new Error('invalid operation key');
-  const vault = fs.realpathSync(vaultPath);
+  const vault = realVaultPath(vaultPath);
   const loaded = loadPlan(resolve(planPath), options);
   const schemaDigest = digest(loadSchema(options.pluginRoot || PLUGIN_ROOT, { vaultPath: vault }));
   const receiptPath = join(captureOperationsFolder(vault), `${key}.json`);

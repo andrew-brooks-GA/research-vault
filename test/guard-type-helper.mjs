@@ -48,11 +48,17 @@ function hasAlias(source, watchedTypes) {
   return false;
 }
 
+export function hasTypeAlias(file, source, watchedTypes, allowedAliases = []) {
+  const checked = source.split('\n')
+    .filter(line => !allowedAliases.some(alias => alias.file === file && alias.line === line)).join('\n');
+  return hasAlias(readCode(checked), watchedTypes);
+}
+
 export function guardType({
   ownerFile, ownerName, typeName, watchedTypes, watchedRenames = watchedTypes, brand,
   privatePredicate, predicateSignature, checkAsyncExport = true,
   assertionTarget = String.raw`${RegExp.escape(typeName)}\b`, checkOwnerAssertions = true,
-  extraScan,
+  extraScan, allowedAliases = [],
 }, fixtures) {
   const predicate = new RegExp(String.raw`(?::|=>)\s*(?:asserts\s+)?[\w$]+\s+is\b(?:(?!\n\s*${declaration.source})[^{};=])*?${watchedTypes.source}`, 'g');
   const rename = new RegExp(String.raw`\b(?:import|export)\s*(?:type\b\s*)?(?:[\w$]+\s*,\s*)?\{[^{}]*(${watchedRenames.source})\s+as\s+(?!\1(?![\w$]))[\w$]+`);
@@ -64,7 +70,7 @@ export function guardType({
 
   const scans = {
     predicate: (source) => countPredicates(source) > 0,
-    alias: (source) => hasAlias(readCode(source), watchedTypes),
+    alias: (source, file) => hasTypeAlias(file, source, watchedTypes, allowedAliases),
     rename: (source) => rename.test(readCode(source)),
     assertion: (source) => assertion.test(readCode(source)),
     brand: (source) => source.includes(brand),
@@ -72,12 +78,12 @@ export function guardType({
 
   let trackedFiles;
   for (const [name, scan] of Object.entries(scans)) {
-    const includeOwner = name === 'assertion' && checkOwnerAssertions;
+    const includeOwner = (name === 'assertion' && checkOwnerAssertions) || (name === 'alias' && allowedAliases.length > 0);
     const scope = includeOwner ? 'in tracked TypeScript' : `outside the ${ownerName}`;
     test(`source scan: no ${typeName} ${name} ${scope}`, { timeout: 10000 }, () => {
       trackedFiles ??= listTrackedFiles('*.ts').filter((file) => file.endsWith('.ts'));
       assert.ok(trackedFiles.includes(ownerFile), `The ${ownerName} is missing from the tracked TypeScript files`);
-      const findings = trackedFiles.filter((file) => (includeOwner || file !== ownerFile) && scan(readSource(file)));
+      const findings = trackedFiles.filter((file) => (includeOwner || file !== ownerFile) && scan(readSource(file), file));
       assert.deepEqual(findings, [], `${typeName} ${name} found ${scope}`);
     });
   }
