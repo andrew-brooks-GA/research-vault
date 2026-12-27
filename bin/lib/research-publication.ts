@@ -24,8 +24,8 @@ import type { ClaimSlot, RecoveryLease } from './research-claim.ts';
 import { createRunFile, givesReasons, hasCorrectionRound, isPlainObject, isReviewFirst, loadRun, readRunJson, replaceRunJson, runFile, supportsInPart } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { isoDay, MS_PER_MINUTE } from './time.ts';
-import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
-import type { LockWait } from './writer-lock.ts';
+import { boundedLockWait, LOCK_BUSY, withWriterLock } from './writer-lock.ts';
+import type { HeldVault, LockWait, LockWaitOptions } from './writer-lock.ts';
 import { publicationOperationId, PUBLICATION_FILE, PUBLICATION_RESULT_FILE } from './research-state.ts';
 import { FINDING_CODES } from './research-review.ts';
 import { againstShape, DECISIONS, REASONS, verdictFile } from './research-verdict.ts';
@@ -348,8 +348,8 @@ export function publicationState(ctx: CandidateRun, clock: Date) {
 }
 
 export type PublicationPoint = 'in-record-lock' | 'after-record' | 'after-capture' | 'after-ledger-row' | 'after-result';
-type StepContext = CandidateRun & { locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>; open: () => boolean; clock: () => Date; created: Date;
-  options: { event?: (point: PublicationPoint) => void; lockWarning?: (line: string) => void; captureEvent?: NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']> } };
+type StepContext = CandidateRun & { locked: <Value>(work: (held: HeldVault) => Value | Promise<Value>) => Promise<Value>; assertClaim: () => void; open: () => boolean; clock: () => Date; created: Date;
+  options: LockWaitOptions & { event?: (point: PublicationPoint) => void; lockWarning?: (line: string) => void; captureEvent?: NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']> } };
 
 // One step of publication, under the writer lock and the claim. The record is made only after a check under the
 // lock that the run is neither cancelled nor expired: a marker made first means no record. Whether a correction round is
@@ -425,14 +425,33 @@ export async function publishSelection(ctx: StepContext, retry = false): Promise
     return 'done';
   };
   const repair = (code: PublicationCode) => store({ publication: 'needs-repair', code, lint: [] });
-  // What a publication checks before it writes: the evidence the review read, and every candidate id's place.
-  if (candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed')) return repair('input-changed');
-  if (checkDestinations(ctx.vault, candidate, new Set(), record.rows) !== undefined) return repair('destination-changed');
+  // Repeat the checks after acquiring the lock because the evidence or destinations can change during the wait.
+  const checkInputs = (): PublicationCode | undefined => {
+    if (candidate.binding.sources.some(source => boundSource(ctx.vault, candidate, source.id) === 'changed')) return 'input-changed';
+    if (checkDestinations(ctx.vault, candidate, new Set(), record.rows) !== undefined) return 'destination-changed';
+    return undefined;
+  };
+  const before = checkInputs();
+  if (before) return repair(before);
   const specs = record.rows.map(row => planned[row.position]);
   await ctx.locked(() => { if (!runFile(ctx.run, PLAN_FILE).entry) createRunFile(ctx.run, PLAN_FILE, specs); });
-  const operation = captureOperation(ctx.vault, runFile(ctx.run, PLAN_FILE).path, record.operationId, { now: ctx.now,
-    ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}),
-    frozen: record.rows.map(row => ({ id: row.id, path: row.path, fingerprint: `sha256:${row.sha256}` })) });
+  const changedWhileWaiting = new Error('publication inputs changed while waiting for the writer lock');
+  let changed: PublicationCode | undefined;
+  let operation;
+  try {
+    operation = await captureOperation(ctx.vault, runFile(ctx.run, PLAN_FILE).path, record.operationId, { now: ctx.now,
+      lockWait: { now: ctx.clock(), ...boundedLockWait(ctx.options) },
+      whenHeld() {
+        ctx.assertClaim();
+        changed = checkInputs();
+        if (changed) throw changedWhileWaiting;
+      },
+      ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}),
+      frozen: record.rows.map(row => ({ id: row.id, path: row.path, fingerprint: `sha256:${row.sha256}` })) });
+  } catch (error) {
+    if (error === changedWhileWaiting && changed) return repair(changed);
+    throw error;
+  }
   const busy = operation.errors.find(fault => fault.code === 'LOCK_BUSY');
   if (busy) {
     if (typeof busy.error === 'string') ctx.options.lockWarning?.(busy.error);
@@ -453,7 +472,7 @@ export async function publishSelection(ctx: StepContext, retry = false): Promise
 }
 
 const CLAIM_LOST = new Error('research recovery claim lost');
-type RecoveryOptions = TicketOptions & { lockWaitMs?: number; lockPollMs?: number; event?: (point: PublicationPoint | 'waiting-for-writer-lock') => void };
+type RecoveryOptions = TicketOptions & Pick<StepContext['options'], 'captureEvent' | 'lockWaitMs' | 'lockPollMs'> & { event?: (point: PublicationPoint | 'waiting-for-writer-lock') => void };
 // What `research recover` answers: codes, counts and the ids of the entries that are written. No text of an entry.
 export type RecoveryAnswer = Partial<PublicationAnswer> & { code?: 'no-run' | 'old-run' | 'nothing-to-recover' | 'lock-busy' | 'cancelled' | 'expired'; written?: string[] };
 
@@ -484,7 +503,7 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
   if (stopped) return answer(stopped);
   const wait: LockWait = { ...(options.now ? { now: options.now } : {}), ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }),
     ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }), waiting: () => options.event?.('waiting-for-writer-lock') };
-  const section = <Value>(work: () => Value | Promise<Value>) => withWriterLock(vault, runKey + '-recover', wait, work);
+  const section = <Value>(work: (held: HeldVault) => Value | Promise<Value>) => withWriterLock(vault, runKey + '-recover', wait, work);
   let claim: { slot: ClaimSlot; lease: RecoveryLease } | undefined;
   let finished = false;
   try {
@@ -508,13 +527,14 @@ export async function recoverPublication(runKey: string, options: RecoveryOption
   if (!claim) return answer('lock-busy');
   const { slot, lease } = claim;
   const holds = () => holdsLease(run, slot, lease, clock());
-  const locked = <Value>(work: () => Value | Promise<Value>) => section(() => {
-    if (!holds()) throw CLAIM_LOST;
-    return work();
+  const assertClaim = () => { if (!holds()) throw CLAIM_LOST; };
+  const locked = <Value>(work: (held: HeldVault) => Value | Promise<Value>) => section(held => {
+    assertClaim();
+    return work(held);
   });
   let busy = false;
   try {
-    const publisher = { ...ctx, locked, open: () => closed() === undefined, clock: () => new Date(clock()), created, options };
+    const publisher = { ...ctx, locked, assertClaim, open: () => closed() === undefined, clock: () => new Date(clock()), created, options };
     await advancePublication(publisher, true);
     busy = await publishSelection(publisher, true) === 'lock-busy';
   } catch (error) {

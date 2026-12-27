@@ -62,7 +62,7 @@ test('a linked writer lock outside the vault leaves the outside target unchanged
 });
 
 const cli = { timeout: 30000 };
-const child = (...args) => spawnSync(process.execPath, args, { env: testEnv(), encoding: 'utf8', timeout: 10000 });
+const child = (...args) => spawnSync(process.execPath, args, { env: testEnv({ RESEARCH_VAULT_LOCK_WAIT_MS: '0' }), encoding: 'utf8', timeout: 10000 });
 function snapshot(folder) {
   return readdirSync(folder, { recursive: true }).sort().map(name => {
     const path = join(folder, name);
@@ -497,7 +497,7 @@ const enter = vault => withWriterLock(vault, 'next', { waitMs: 0 }, () => readRe
 
 test('a waiting writer takes over the lock of a killed process', linuxIdentity, async t => {
   const { vault, lock, original } = await deadHolder(t);
-  const warning = writerLock.writerLockRefusal(vault, { stage: 'mkdir', error: { code: 'EEXIST' }, lock });
+  const warning = writerLock.lockRefusal(vault, { stage: 'mkdir', error: { code: 'EEXIST' }, lock }).line;
   assert.equal(await enter(vault), 'next');
   assert.match(warning, new RegExp(`The process that held it, PID ${original.pid}, has ended`));
   assert.equal(existsSync(lock), false);
@@ -777,4 +777,34 @@ test('the start ticks are read past a command name with spaces and parentheses',
   assert.equal(result.status, 0, result.stderr);
   const { expected, actual } = JSON.parse(result.stdout);
   assert.equal(actual, expected);
+});
+
+test('RESEARCH_VAULT_LOCK_WAIT_MS outside its range is ignored', t => {
+  const key = 'RESEARCH_VAULT_LOCK_WAIT_MS';
+  const previous = process.env[key];
+  t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  for (const [value, expected] of [['', 30_000], ['-1', 30_000], ['1e3', 30_000], ['600001', 30_000], ['0', 0], ['600000', 600_000]]) {
+    process.env[key] = value;
+    assert.equal(writerLock.commandLockWait(), expected, JSON.stringify(value));
+  }
+});
+
+test('a lock folder that cannot be written is named as a matter of permission', async t => {
+  const vault = fixture(t);
+  const folder = join(vault, '.capture-operations');
+  const before = snapshot(vault);
+  const original = fs.mkdirSync;
+  const mkdir = t.mock.method(fs, 'mkdirSync', (path, options) => {
+    if (path === folder) throw Object.assign(new Error('injected denial'), { code: 'EACCES' });
+    return original(path, options);
+  });
+  syncBuiltinESMExports();
+  let called = false;
+  let answer;
+  try { answer = await writerLock.writeToVault(vault, 'test', () => { called = true; }); }
+  finally { mkdir.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(called, false);
+  assert.deepEqual(snapshot(vault), before);
+  assert.deepEqual(answer, { refused: { kind: 'permission',
+    line: `writer lock ${join(folder, 'writer.lock')}: cannot be made (EACCES). Every user who writes to this vault needs write access to ${folder}` } });
 });

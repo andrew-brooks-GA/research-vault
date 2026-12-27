@@ -12,7 +12,7 @@ import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { captureEntry, prepareEntry } from '../lib/capture-entry.ts';
-import { removeWriterLock } from '../lib/writer-lock.ts';
+import { commandLockWait, removeWriterLock } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { captureExcerpt } from '../lib/excerpt-capture.ts';
@@ -263,7 +263,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     }
     const selected = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
     // The operation uses its own clock for the lock, entries and manifest.
-    const result = captureOperation(selected.path, batch, operationId, { ackDataEgress: !!args['ack-data-egress'] });
+    const result = await captureOperation(selected.path, batch, operationId, {
+      ackDataEgress: !!args['ack-data-egress'], lockWait: { waitMs: commandLockWait() },
+    });
     process.stdout.write(JSON.stringify(result, null, JSON_INDENT) + '\n');
     return result.errors.length || result.operation?.phase !== 'complete' ? EXIT_FAIL : EXIT_OK;
   }

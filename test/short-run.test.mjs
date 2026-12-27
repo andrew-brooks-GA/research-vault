@@ -17,7 +17,7 @@ const block = (command, out, marks = '') => `<pre class="run">${command}</pre>${
 const page = (...blocks) => `<section data-step="open"><pre class="run" data-silent>docker run --rm -it img:1 sh</pre></section><section data-step="idea">${blocks.join('')}</section>`;
 const HI = page(block('echo hi', 'hi'), block('echo two; false', 'two'));
 
-function course(t, html, { bound = true, imageId = IMAGE_ID } = {}) {
+function course(t, html, { bound = true, imageId = IMAGE_ID, lockWait } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-short-run-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ws = join(root, 'ws');
@@ -32,7 +32,7 @@ function course(t, html, { bound = true, imageId = IMAGE_ID } = {}) {
   const calls = join(root, 'calls');
   writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "$1" >> "${calls}"\ncase "$1" in\n  cp) cp "$2" "${bin}/script" ;;\n  inspect) echo "${imageId}" ;;\n  start) sh "${bin}/script" ;;\nesac\n`);
   chmodSync(join(bin, 'docker'), 0o755);
-  const replay = (...flags) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'replay', join(ws, PAGE), ...flags], { encoding: 'utf8', env: testEnv({ PATH: `${bin}:${process.env.PATH}` }), timeout: 30000 });
+  const replay = (...flags) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'replay', join(ws, PAGE), ...flags], { encoding: 'utf8', env: testEnv({ PATH: `${bin}:${process.env.PATH}`, RESEARCH_VAULT_LOCK_WAIT_MS: lockWait }), timeout: 30000 });
   const store = () => replay('--store');
   // Every entry file by its path in the vault, with its bytes.
   const entries = () => Object.fromEntries(['snippets', 'experiments'].flatMap((folder) => (existsSync(join(vault, folder)) ? readdirSync(join(vault, folder)) : []).map((name) => [`${folder}/${name}`, readFileSync(join(vault, folder, name), 'utf8')])));
@@ -251,7 +251,7 @@ test('a store that stops between the two entries is made good by the next run', 
 });
 
 test('CLI teach replay --store stores nothing while another command holds the vault\'s writer lock, and leaves the lock', CLI, (t) => {
-  const { vault, store, entries } = course(t, HI);
+  const { vault, store, entries } = course(t, HI, { lockWait: '0' });
   const lock = join(vault, '.capture-operations', 'writer.lock');
   mkdirSync(lock, { recursive: true });
   writeFileSync(join(lock, 'owner.json'), JSON.stringify({
@@ -326,4 +326,28 @@ test('one route replays the second command in the opening', CLI, (t) => {
   const result = replay();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^ok 1: echo hi$/m);
+});
+
+test('stored replay waits for a lock that is released', { timeout: 5000 }, async t => {
+  const { ws, vault, entries } = course(t, HI);
+  const { storeRun } = await import('../bin/lib/short-run.ts');
+  const { takeWriterLock } = await import('../bin/lib/writer-lock.ts');
+  const { setImmediate: nextTurn } = await import('node:timers/promises');
+  const now = new Date('2026-01-02T00:00:00Z');
+  const lock = takeWriterLock(vault, 'other-writer', now);
+  assert.equal(lock.stage, undefined);
+  const before = entries();
+  const recorded = [];
+  const subject = { workspace: ws, file: PAGE, abs: join(ws, PAGE) };
+  const run = { opening: 'docker run --rm -it img:1 sh', route: { image: 'img:1', shell: 'sh' },
+    imageId: IMAGE_ID, network: false, rows: [] };
+  const pending = Promise.resolve().then(() => storeRun(subject, vault, run, 'aabbccdd', now, row => recorded.push(row), () => {}));
+  try {
+    await nextTurn();
+    assert.deepEqual(entries(), before);
+    assert.deepEqual(recorded, []);
+  } finally { lock.release(); }
+  const stored = await pending;
+  assert.deepEqual([stored.snippet, stored.experiment], ['2026-01-02-replay-commands-aabbccdd-lesson-0001-page', '2026-01-02-replay-output-aabbccdd-lesson-0001-page']);
+  assert.deepEqual(recorded.at(-1), stored);
 });

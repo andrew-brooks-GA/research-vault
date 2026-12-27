@@ -279,7 +279,7 @@ test('pre-web and search omit ids and titles from an outside type folder', t => 
   }
 });
 
-test('compile and capture operations refuse outside output folders', t => {
+test('compile and capture operations refuse outside output folders', async t => {
   const { root, vault, outside } = fixture(t);
   link(t, outside, join(vault, '_index'), 'dir');
   const compile = runCli(vault, 'compile');
@@ -289,17 +289,17 @@ test('compile and capture operations refuse outside output folders', t => {
   link(t, outside, join(vault, '.capture-operations'), 'dir');
   const plan = join(root, 'plan.json');
   writeFileSync(plan, JSON.stringify([{ type: 'question', title: 'Fixture question' }]));
-  const capture = captureOperation(vault, plan, 'fixture');
+  const capture = await captureOperation(vault, plan, 'fixture');
   assert.equal(capture.errors[0]?.code, 'RECEIPT_IO');
   assert.ok(namesPath(capture.errors[0].error, join('.capture-operations', 'fixture.json')));
   assert.deepEqual(readdirSync(outside), []);
 });
 
-test('capture operation refuses a linked destination inside the vault', t => {
+test('capture operation refuses a linked destination inside the vault', async t => {
   const { root, vault } = fixture(t);
   const plan = join(root, 'plan.json');
   writeFileSync(plan, JSON.stringify([{ type: 'question', title: 'Fixture question' }]));
-  const initial = captureOperation(vault, plan, 'fixture', {
+  const initial = await captureOperation(vault, plan, 'fixture', {
     event: event => { if (event === 'manifest') throw new Error('fixture manifest interruption'); },
   });
   assert.equal(initial.operation.phase, 'needs-repair');
@@ -309,7 +309,7 @@ test('capture operation refuses a linked destination inside the vault', t => {
   renameSync(path, target);
   if (!link(t, target, path, 'file')) return;
 
-  const result = captureOperation(vault, plan, 'fixture');
+  const result = await captureOperation(vault, plan, 'fixture');
   assert.equal(result.errors[0]?.code, 'DESTINATION_CONFLICT');
   assert.equal(result.errors[0]?.error, 'destination is not a regular file');
   assert.deepEqual(readFileSync(target), bytes);

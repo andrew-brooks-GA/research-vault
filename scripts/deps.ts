@@ -579,6 +579,9 @@ export const COUPLINGS: Coupling[] = [
     .map<Coupling>(literal => ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'frontmatter text refuses the specified words and number alphabet', literal]),
   ['bin/lib/research-run.ts', 'test/research-run.test.mjs', 'start refuses invalid frontmatter before writing a run', 'contains a prohibited frontmatter form'],
   ['bin/commands/research.ts', 'CHANGELOG.md', 'the research step processes judge proposals', 'research step'],
+  ...['docs/REFERENCE.md', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'resumable capture and stored replay accept the same lock wait override', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
+  ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code policy-refused', 'policy-refused'],

@@ -44,7 +44,7 @@ Binding lookup by the hooks and by every command except `trust` reads a `.resear
 
 ## Local writers
 
-Resumable capture, stored replay and research steps share `.capture-operations/writer.lock`. The writer makes `.capture-operations` with mode 0700. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated.
+Resumable capture, stored replay and research steps share `.capture-operations/writer.lock`. The writer makes `.capture-operations` with mode 0700. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated. Resumable captures and stored replays wait for the lock as described under [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
 
 A waiting writer can clear the lock when it can establish that its holder ended. That check rests on four assumptions.
 

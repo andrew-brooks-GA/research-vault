@@ -27,7 +27,8 @@ import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
-import { LOCK_BUSY, LOCK_POLL_MS, LOCK_WAIT_MS, withWriterLock as waitForWriterLock } from './writer-lock.ts';
+import { boundedLockWait, LOCK_BUSY, withWriterLock as runWithWriterLock } from './writer-lock.ts';
+import type { HeldVault } from './writer-lock.ts';
 
 type PublicRow = Omit<Extract<FinalRow, Source>, 'sourceId'> | Omit<Extract<FinalRow, { status: 'same-document' }>, 'sourceId'>
   | Extract<FinalRow, { status: 'failed' }> | ({ i: number; status: 'pending' } & QuoteCounts);
@@ -173,13 +174,13 @@ type Checked = Extract<ReturnType<typeof checkRunTicket>, { run: string }>;
 function writerSection({ vault, runKey }: Checked, options: StepOptions, monotonicNow: () => number) {
   const wait = {
     ...(options.now ? { now: options.now } : {}), monotonicNow,
-    waitMs: lowered(options.lockWaitMs, LOCK_WAIT_MS), pollMs: lowered(options.lockPollMs, LOCK_POLL_MS),
+    ...boundedLockWait(options),
     waiting: () => options.event?.('waiting-for-writer-lock'),
     ...(options.lockWarning ? { lockWarning: options.lockWarning } : {}),
   };
   // The step's own writer sections record <run key>-sources in owner.json.
-  return <Result>(work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> =>
-    waitForWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
+  return <Result>(work: (held: HeldVault) => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> =>
+    runWithWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
 }
 
 function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void) {
@@ -189,12 +190,12 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
   const now = isoDay(created);
   const limit = lowered(options.fetchLimit, REQUEST_LIMIT);
 
-  function locked<Result>(work: () => Result | Promise<Result>): Promise<Result> {
+  function locked<Result>(work: (held: HeldVault) => Result | Promise<Result>): Promise<Result> {
     assertClaim();
     options.event?.('before-write-lock');
-    return withWriterLock(() => {
+    return withWriterLock(held => {
       assertClaim();
-      return work();
+      return work(held);
     }, assertClaim);
   }
 
@@ -265,7 +266,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     return entry(sourceId).data;
   };
   const repairManifest = () => writeManifest(vault, buildManifest(vault, clock));
-  return { ...checked, options, created, now, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
+  return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
 }
 
 type Context = ReturnType<typeof stepContext>;
@@ -597,7 +598,7 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
           if (monotonicNow() >= deadline) return answer('more', rows, plan);
           if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.verdict);
           else {
-            const publisher = { ...after.run, locked: ctx.locked, options, clock: wallClock, created: ctx.created,
+            const publisher = { ...after.run, locked: ctx.locked, assertClaim, options, clock: wallClock, created: ctx.created,
               open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
             await advancePublication(publisher);
             if (monotonicNow() >= deadline) return answer('more', rows, plan);

@@ -96,7 +96,7 @@ Run the same three steps inline and sequentially as the only writer: vault searc
 
 To resume an interrupted run, use its run key and its plan files: take the highest-numbered plan file that exists and never write a new plan over an existing file.
 
-- **`LOCK_BUSY`** (check this first). The capture could not acquire `<vault>/.capture-operations/writer.lock`. The report sets `recoveryStateCreated` to `true` if it loaded a receipt for that operation id before trying the lock. Show the refusal to the user and leave recovery to them. Retry the original command once the lock is free. Never remove a lock because it is old.
+- **`LOCK_BUSY`** (check this first): the capture waited and the lock is still held. Show the user the error text, which says what to do, and stop.
 - **`RECEIPT_IO` or `INPUT_CHANGED`**: stop, and report the error and `<vault>/.capture-operations/<operation id>.json`.
 - **Capture stopped part-way** (neither of those two codes, and `recoveryStateCreated` true, or the receipt `<vault>/.capture-operations/<operation id>.json` exists and its `phase` is not `complete`): run the same command again with the same plan file, the same operation id and the same flags. Do not correct the plan under that id.
 - **Capture refused the plan** (neither of those two codes, `recoveryStateCreated` false and no receipt for that operation id): correct the plan and capture it as the next file under the next operation id.

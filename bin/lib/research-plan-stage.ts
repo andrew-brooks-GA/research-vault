@@ -12,8 +12,10 @@ import { DRAFT_KINDS, planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanPro
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, runJsonReader } from './research-run.ts';
 import { isIntegerInRange, parseJson } from './unknowns.ts';
+import { boundedLockWait } from './writer-lock.ts';
+import type { HeldVault, LockWaitOptions } from './writer-lock.ts';
 
-type Operation = ReturnType<typeof captureOperation>;
+type Operation = Awaited<ReturnType<typeof captureOperation>>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
 export { DRAFT_KINDS };
@@ -52,9 +54,10 @@ export type PlanPoint = 'after-plan-file' | 'after-plan-capture' | 'after-plan-r
 export type PlanCaptureEvent = NonNullable<NonNullable<Parameters<typeof captureOperation>[3]>['event']>;
 export type PlanContext = {
   run: string; vault: Parameters<typeof captureOperation>[0]; runKey: string; now: string;
-  record: { question: string }; options: { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  record: { question: string }; options: LockWaitOptions & { lockWarning?: (line: string) => void; event?: (point: PlanPoint) => void; captureEvent?: PlanCaptureEvent }; created: Date;
+  clock: Date;
   assertClaim: () => void;
-  locked: <Value>(work: () => Value | Promise<Value>) => Promise<Value>;
+  locked: <Value>(work: (held: HeldVault) => Value | Promise<Value>) => Promise<Value>;
   entry: (id: string) => { data: SourceTags };
 };
 const planFile = (slot: number) => `plan-${slot}.json`; // plan-<k>.json (first: plan-1.json)
@@ -327,8 +330,9 @@ export async function runPlanStage(ctx: PlanContext, slot: number, finished: Pro
 
   // captureOperation takes the writer lock itself. A killed writer can leave that lock behind.
   ctx.assertClaim();
-  const operation = captureOperation(ctx.vault, prepared.path, operationId(ctx.runKey, slot),
-    { now: ctx.now, ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}) });
+  const operation = await captureOperation(ctx.vault, prepared.path, operationId(ctx.runKey, slot),
+    { now: ctx.now, lockWait: { now: ctx.clock, ...boundedLockWait(ctx.options) }, whenHeld: ctx.assertClaim,
+      ...(ctx.options.captureEvent ? { event: ctx.options.captureEvent } : {}) });
   const { errors } = operation;
   if (!errors.length && operation.operation?.phase === 'complete') {
     ctx.options.event?.('after-plan-capture');

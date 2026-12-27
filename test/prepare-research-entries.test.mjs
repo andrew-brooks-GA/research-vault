@@ -149,17 +149,17 @@ test('prepareResearchEntries gives each entry of a research plan its written-out
 
 // A compatibility check: it holds before prepareResearchEntries exists. With the test above it shows that
 // preparation and publication write the same bytes, each against the literals.
-test('captureOperation publishes the same research plan as the same written-out bytes', t => {
+test('captureOperation publishes the same research plan as the same written-out bytes', async t => {
   const { root, vault } = vaultWithSource(t);
-  const published = publish(root, vault, PLAN);
+  const published = await publish(root, vault, PLAN);
   assert.deepEqual(published.errors, []);
   for (const { path, text } of EXPECTED) assert.equal(fs.readFileSync(join(vault, path), 'utf8'), text, path);
 });
 
 // A compatibility check as well: leaving entries out of a plan does not change the bytes of the one kept.
-test('captureOperation publishes one note of the plan alone as the bytes it has in the whole plan', t => {
+test('captureOperation publishes one note of the plan alone as the bytes it has in the whole plan', async t => {
   const { root, vault } = vaultWithSource(t);
-  const published = publish(root, vault, [SECOND_NOTE]);
+  const published = await publish(root, vault, [SECOND_NOTE]);
   assert.deepEqual(published.errors, []);
   const expected = EXPECTED[SECOND_NOTE_POSITION];
   assert.equal(fs.readFileSync(join(vault, expected.path), 'utf8'), expected.text);
@@ -277,7 +277,7 @@ test('prepareResearchEntries resolves a reference to an entry planned before it 
 test('prepareResearchEntries returns the schema digest in the form the operation stores in its receipt', async t => {
   const { root, vault } = vaultWithSource(t);
   const { schemaDigest } = await prepare(vault, PLAN, { now: NOW });
-  const { operation } = publish(root, vault, PLAN);
+  const { operation } = await publish(root, vault, PLAN);
   assert.equal(schemaDigest, operation.schemaDigest);
 });
 

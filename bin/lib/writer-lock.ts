@@ -363,12 +363,21 @@ export function writerLockState(vault: string): { state: 'free' } | { state: 'ru
   return checkLock(vault, false, false) ?? { state: 'free' };
 }
 
-export function writerLockRefusal(vault: string, failure: LockFailure): string {
+export type LockRefusal = { kind: 'held' | 'permission' | 'outside' | 'failed'; line: string };
+
+export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
+  const code = errorCode(failure.error) ?? 'I/O error';
+  const prefix = `writer lock ${screenText(failure.lock, Infinity)}`;
   if (heldFailure(failure)) {
     const state = writerLockState(vault);
-    return state.state === 'free' ? 'writer lock unavailable' : state.line;
+    return { kind: 'held', line: state.state === 'free' ? 'writer lock unavailable' : state.line };
   }
-  return `writer lock ${screenText(failure.lock, Infinity)}: failed at ${failure.stage} (${errorCode(failure.error) ?? 'I/O error'})`;
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    const folder = screenText(captureOperationsFolder(vault), Infinity);
+    return { kind: 'permission', line: `${prefix}: cannot be made (${code}). Every user who writes to this vault needs write access to ${folder}` };
+  }
+  if (code === VAULT_PATH_OUTSIDE) return { kind: 'outside', line: `${prefix}: path is outside the vault or cannot be resolved` };
+  return { kind: 'failed', line: `${prefix}: failed at ${failure.stage} (${code})` };
 }
 
 export function removeWriterLock(vault: string, acknowledged: boolean) {
@@ -387,26 +396,64 @@ export type LockWait = {
   waiting?: () => void; lockWarning?: (line: string) => void;
 };
 
-// Takes the vault's writer lock for `work`, waiting and polling while another writer holds it. Past the wait it
-// hands the lock's refusal line to `lockWarning` and throws LOCK_BUSY. The step, and `research cancel`, share it.
-export async function withWriterLock<Result>(vault: VaultRoot, operationId: string, wait: LockWait,
-  work: () => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> {
+const COMMAND_WAIT_MS = 30_000;
+const MAXIMUM_WAIT_MS = 600_000;
+
+export function commandLockWait(): number {
+  const text = process.env.RESEARCH_VAULT_LOCK_WAIT_MS;
+  if (text === undefined || !/^\d+$/.test(text)) return COMMAND_WAIT_MS;
+  const wait = Number(text);
+  return isIntegerInRange(wait, 0, MAXIMUM_WAIT_MS) ? wait : COMMAND_WAIT_MS;
+}
+
+export function hookLockWait(): number {
+  return Math.min(commandLockWait(), LOCK_WAIT_MS);
+}
+
+export type LockWaitOptions = { lockWaitMs?: number; lockPollMs?: number };
+
+export function boundedLockWait({ lockWaitMs, lockPollMs }: LockWaitOptions): { waitMs: number; pollMs: number } {
+  return {
+    waitMs: isIntegerInRange(lockWaitMs, 0, LOCK_WAIT_MS) ? lockWaitMs : LOCK_WAIT_MS,
+    pollMs: isIntegerInRange(lockPollMs, 0, LOCK_POLL_MS) ? lockPollMs : LOCK_POLL_MS,
+  };
+}
+
+export async function waitForWriterLock(vault: VaultRoot, operationId: string, wait: LockWait,
+  beforeOwner?: () => void): Promise<ReturnType<typeof tryWriterLock>> {
   const monotonicNow = wait.monotonicNow ?? (() => performance.now());
   const until = monotonicNow() + (wait.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
     const acquired = tryWriterLock(vault, operationId, wait.now ?? new Date(), beforeOwner);
-    if (acquired.stage === undefined) {
-      try { return await work(); }
-      finally { acquired.release(); }
-    }
-    if (!heldFailure(acquired)) throw acquired.error;
+    if (acquired.stage === undefined || !heldFailure(acquired)) return acquired;
     const left = until - monotonicNow();
-    if (left > 0) {
-      wait.waiting?.();
-      await delay(Math.min(left, wait.pollMs ?? LOCK_POLL_MS));
-      if (monotonicNow() < until) continue;
-    }
-    wait.lockWarning?.(writerLockRefusal(vault, acquired));
-    throw LOCK_BUSY;
+    if (left <= 0) return acquired;
+    wait.waiting?.();
+    await delay(Math.min(left, wait.pollMs ?? LOCK_POLL_MS));
+    if (monotonicNow() >= until) return acquired;
   }
+}
+
+async function underWriterLock<Result>(acquired: LockTaken & { held: HeldVault }, work: (held: HeldVault) => Result | Promise<Result>): Promise<Result> {
+  try { return await work(acquired.held); }
+  finally { acquired.release(); }
+}
+
+// The research commands keep their throwing contract and report a held lock through lockWarning.
+export async function withWriterLock<Result>(vault: VaultRoot, operationId: string, wait: LockWait,
+  work: (held: HeldVault) => Result | Promise<Result>, beforeOwner?: () => void): Promise<Result> {
+  const acquired = await waitForWriterLock(vault, operationId, wait, beforeOwner);
+  if (acquired.stage === undefined) return underWriterLock(acquired, work);
+  if (!heldFailure(acquired)) throw acquired.error;
+  wait.lockWarning?.(lockRefusal(vault, acquired).line);
+  throw LOCK_BUSY;
+}
+
+export type VaultWrite<Result> = { refused: LockRefusal; result?: undefined } | { refused?: undefined; result: Result };
+
+export async function writeToVault<Result>(vault: VaultRoot, operationId: string, work: (held: HeldVault) => Result | Promise<Result>,
+  wait: LockWait = {}): Promise<VaultWrite<Result>> {
+  const acquired = await waitForWriterLock(vault, operationId, { waitMs: commandLockWait(), ...wait });
+  if (acquired.stage !== undefined) return { refused: lockRefusal(vault, acquired) };
+  return { result: await underWriterLock(acquired, work) };
 }

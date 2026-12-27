@@ -721,11 +721,11 @@ test('capture of the same address and version finds the whole document and not a
   assert.equal(captureEntry(vault, { type: 'source', title: 'Guide', url: URL, subjectName: 'files', subjectVersion: '2.1' }).dedup.id, DOC);
 });
 
-test('a planned capture, the one a research run uses, reuses the whole document and not an excerpt', (t) => {
+test('a planned capture, the one a research run uses, reuses the whole document and not an excerpt', async (t) => {
   const { root, vault, excerpt } = repo(t);
   excerpt();
   writeFileSync(join(root, 'plan.json'), JSON.stringify([{ type: 'source', title: 'Guide', url: URL, subjectName: 'files', subjectVersion: '2.1' }]));
-  const { errors, skipped } = captureOperation(vault, join(root, 'plan.json'), 'key_one');
+  const { errors, skipped } = await captureOperation(vault, join(root, 'plan.json'), 'key_one');
   assert.deepEqual(errors, []);
   assert.deepEqual(skipped.map(({ id }) => id), [DOC]);
 });

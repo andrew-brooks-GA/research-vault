@@ -20,7 +20,7 @@ import { staleness } from './stale.ts';
 import { fencedBlock } from './stored-body.ts';
 import { isoDay } from './time.ts';
 import { applyVerification } from './verification.ts';
-import { takeWriterLock, writerLockRefusal } from './writer-lock.ts';
+import { writeToVault } from './writer-lock.ts';
 
 type ReplayedRun = { opening: string; route: ReplayRoute; imageId: string; network: boolean; rows: readonly ReplayRow[] };
 type RunKind = 'commands' | 'output';
@@ -86,15 +86,13 @@ export function assertStorable(subject: ShortSubject, vaultPath: string): void {
 // Stores a passing run, or keeps the pair a row of the page names when it is the same run. `record` writes the page's
 // replay row with the pair's ids. A pending row precedes a new pair, so that whatever stops this later, the next
 // run knows both ids and marks what was written as superseded. Every other pair the page's rows name is superseded.
-export function storeRun(subject: ShortSubject, vaultPath: VaultRoot, run: ReplayedRun, runId: string, now: Date, record: (stored: StoredRun) => void, say: (line: string) => void): StoredRun {
-  const lock = takeWriterLock(vaultPath, runId, now);
-  if (lock.stage !== undefined) throw new Error(writerLockRefusal(vaultPath, lock));
-  try {
-    const { entries } = buildManifest(vaultPath, now);
-    const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
-    const confirm = (id: string, notes: string) => applyVerification(vaultPath, { id, method: PROBE, result: 'confirmed', byId: RUN_AGENT, notes, clock: now });
-    const read = (kind: RunKind, id: string) => readEntry(entryFile(vaultPath, kind, id), { vaultPath });
-    const earlier = storedRuns(subject, vaultPath);
+export async function storeRun(subject: ShortSubject, vaultPath: VaultRoot, run: ReplayedRun, runId: string, now: Date, record: (stored: StoredRun) => void, say: (line: string) => void): Promise<StoredRun> {
+  const stored = await writeToVault(vaultPath, runId, held => {
+    const { entries } = buildManifest(held, now);
+    const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
+    const confirm = (id: string, notes: string) => applyVerification(held, { id, method: PROBE, result: 'confirmed', byId: RUN_AGENT, notes, clock: now });
+    const read = (kind: RunKind, id: string) => readEntry(entryFile(held, kind, id), { vaultPath: held });
+    const earlier = storedRuns(subject, held);
     let current = earlier.findLast(({ run: sealed, snippet, experiment }: StoredRun) =>
       runEntry(entries, snippet, 'commands', subject) && runEntry(entries, experiment, 'output', subject) &&
       seal(run, [read('commands', snippet).body, read('output', experiment).body]) === sealed);
@@ -110,15 +108,15 @@ export function storeRun(subject: ShortSubject, vaultPath: VaultRoot, run: Repla
       const context = { now };
       const common = { ...loadProjectConfig(subject.workspace, { schema, workspaceDir: subject.workspace })?.config.defaults, byId: RUN_AGENT, now: isoDay(now) };
       const commands = { ...common, ...texts.commands, type: 'snippet', language: run.route.shell, tested: true };
-      const snippet = prepareEntry(vaultPath, commands, context);
+      const snippet = prepareEntry(held, commands, context);
       if (snippet.dedup) throw new Error(snippet.dedup.reason);
       const output = { ...common, ...texts.output, type: 'experiment', provider: 'local', modelId: 'none', outcome: 'success', related: snippet.id, task: `Run the commands of ${subject.file} in a clean container and compare what each prints with the page` };
-      const experiment = prepareEntry(vaultPath, output, { ...context, pending: [snippet] });
+      const experiment = prepareEntry(held, output, { ...context, pending: [snippet] });
       if (experiment.dedup) throw new Error(experiment.dedup.reason);
       current = { run: seal(run, [snippet.body, experiment.body]), snippet: snippet.id, experiment: experiment.id };
       record({ ...current, pending: true });
       for (const [prepared, options] of [[snippet, commands], [experiment, output]] as const) {
-        const { dedup } = publishPreparedEntry(vaultPath, prepared, options, context);
+        const { dedup } = publishPreparedEntry(held, prepared, options, context);
         if (dedup) throw new Error(dedup.reason);
         confirm(prepared.id, 'teach replay ran the commands in a new container; every output it compares was what the page shows.');
         say(`stored ${prepared.id}`);
@@ -128,7 +126,7 @@ export function storeRun(subject: ShortSubject, vaultPath: VaultRoot, run: Repla
     const replaced = new Set<string>();
     const supersede = (id: string, by: string, kind: RunKind) => {
       if (id === by || replaced.has(id) || !runEntry(entries, id, kind, subject)) return;
-      applyVerification(vaultPath, { id, method: PROBE, result: 'outdated', supersededBy: by, byId: RUN_AGENT, notes: 'teach replay stored a later run of the lesson that differs.', clock: now });
+      applyVerification(held, { id, method: PROBE, result: 'outdated', supersededBy: by, byId: RUN_AGENT, notes: 'teach replay stored a later run of the lesson that differs.', clock: now });
       replaced.add(id);
       say(`superseded ${id} by ${by}`);
     };
@@ -137,5 +135,7 @@ export function storeRun(subject: ShortSubject, vaultPath: VaultRoot, run: Repla
       supersede(experiment, current.experiment, 'output');
     }
     return current;
-  } finally { lock.release(); }
+  }, { now });
+  if (stored.refused) throw new Error(stored.refused.line);
+  return stored.result;
 }
