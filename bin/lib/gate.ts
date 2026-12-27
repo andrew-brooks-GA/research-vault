@@ -724,8 +724,8 @@ export function createGate(setup: GateSetup) {
     const own = [...staged].filter((stagedFile: string) => (dirty.has(stagedFile) || !existsSync(stagedFile) || statSync(stagedFile).isFile()) && gates(stagedFile, () => blob(stagedFile)));
     // Only an HTML page references an image, a script or a requirements file. The pages are those git tracks, since nothing
     // of an untracked one is committed; one that differs or is gone is read from the index, and one a sparse checkout
-    // leaves out is passed over. The globs are matched before the page is read. A binding that cannot be used stops the
-    // command only when a page under it references something staged, so it stops no unrelated commit.
+    // leaves out is passed over. The globs are matched before the page is read. In this scan, an unusable binding stops
+    // the command only when a page under it references something staged, so it stops no unrelated commit.
     const tracked = indexEntries.map(entry => entry.path);
     const isGated = (pagePath: string) => gates(pagePath, () => read(pagePath) ?? Buffer.alloc(0));
     const mayBeGated = (pagePath: string) => { try { return isGated(pagePath); } catch { return true; } };
@@ -734,13 +734,16 @@ export function createGate(setup: GateSetup) {
     const affectedCode = (file: string) => {
       if (isSkippedDirectory(dirname(file))) return false;
       let binding;
-      // Unreadable bindings are still reported by the existing checks for staged files and page dependencies.
+      // A tracked file alone does not make its binding relevant to the staged changes.
       try { binding = bindingOf(file); } catch { return false; }
       const { globRoot, config, keys } = binding;
       return keys.size > 0 && matchesCodePath(globRoot, file, config) && hasAffectedPin(file, config, keys, read(file, true));
     };
     const pages = new Set([...own, ...others]);
     if (affected.size) {
+      // Check the binding before looking for pinned code: an unreadable binding cannot tell us which paths declare
+      // versions, and a deleted path or the old name of a rename may be absent from both staged and tracked.
+      for (const file of affected) bindingOf(file).getVault();
       for (const file of tracked) {
         if (!pages.has(file) && affectedCode(file)) pages.add(file);
       }

@@ -104,6 +104,17 @@ function refusesMissingVersions({ root, git, check }) {
   assert.equal(git('ls-files', '--stage'), index);
 }
 
+function repositoryWithUnreadableBinding(t) {
+  const context = repository(t);
+  const { git, write } = context;
+  write('sub/.research-vault.json', '{');
+  write('sub/package.json', '{"version":"1.2.3"}\n');
+  write('sub/show.lua', code('dep', '1.2.3'));
+  git('add', '-f', '--', 'sub');
+  git('commit', '-qm', 'Nested package');
+  return context;
+}
+
 test('gate staged reports no files with a clean index', TIME_LIMIT, (t) => {
   const { check } = repository(t);
   assert.deepEqual(check(), [0, NO_FILES, '']);
@@ -188,6 +199,25 @@ test('gate staged refuses a deleted versions file', TIME_LIMIT, (t) => {
   const context = repository(t);
   context.git('rm', 'deps.txt');
   refusesMissingVersions(context);
+});
+
+test('gate staged reports an unreadable nested binding when a staged versions file lies under it', TIME_LIMIT, (t) => {
+  const { root, git, check } = repositoryWithUnreadableBinding(t);
+  git('rm', '--', 'sub/package.json');
+  assert.equal(git('diff', '--cached', '--name-status'), 'D\tsub/package.json\n');
+  const before = snapshot(root);
+  const index = git('ls-files', '--stage');
+  const [status, stdout, stderr] = check();
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(git('ls-files', '--stage'), index);
+  assert.deepEqual([status, stdout], [2, '']);
+  assert.ok(stderr.startsWith(`error: ${join(root, 'sub', '.research-vault.json')}: invalid .research-vault.json:`), stderr);
+});
+
+test('gate staged passes over an unreadable binding that no staged path lies under', TIME_LIMIT, (t) => {
+  const { stage, check } = repositoryWithUnreadableBinding(t);
+  stage('outside.txt', 'An unrelated change.\n');
+  assert.deepEqual(check(), [0, NO_FILES, '']);
 });
 
 test('gate staged cannot use an untracked replacement for a deleted versions file', TIME_LIMIT, (t) => {
