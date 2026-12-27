@@ -8,20 +8,6 @@ import { testEnv } from './helpers.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-// Source-scan guard: the CI test job needs the pinned tooling before it runs tests.
-test('the CI test job installs tooling with scripts disabled before npm test', () => {
-  const config = read('.github/workflows/ci.yml').replace(/#[^\n]*/g, '');
-  const job = config.match(/^  test:[ \t]*\n((?:^ *$\n|^ {4}[^\n]*(?:\n|$))*)/m)?.[1];
-  assert.ok(job, 'missing test job');
-  const steps = [...job.matchAll(/^ {6}- [^\n]*(?:\n {8,}[^\n]*)*/gm)].map(([step]) => step);
-  const tests = steps.findIndex(step => /^ {6}- run: npm test[ \t]*$/m.test(step));
-  assert.ok(tests >= 0, 'missing npm test step');
-  const install = steps.slice(0, tests).find(step => /^ {6}- run: npm ci --ignore-scripts[ \t]*$/m.test(step));
-  assert.ok(install, 'expected npm ci --ignore-scripts before npm test');
-  assert.match(install, /^ {8}working-directory: tooling[ \t]*$/m);
-  assert.doesNotMatch(install, /^ {8}(?:if|continue-on-error|"if"|"continue-on-error"|'if'|'continue-on-error')[ \t]*:/m);
-});
-
 // Configuration scans: guard release eligibility and commit identity, not GitHub execution.
 const releaseConfig = () => read('.github/workflows/release.yml').replace(/#[^\n]*/g, '');
 
@@ -77,7 +63,7 @@ test('documented Node floors agree with package engines', () => {
     assert.ok(matches.length, `${path}: missing Node floor`);
     for (const match of matches) assert.equal(match[1], floor, `${path}: Node floor`);
   }
-  assert.equal(read('docs/REFERENCE.md').match(/A second job, `floor-smoke`, on Linux with Node (\d+(?:\.\d+){0,2}) runs/)?.[1], floor, 'docs/REFERENCE.md: Node floor');
+  assert.equal(read('docs/REFERENCE.md').match(/`floor-smoke`, on Linux with Node (\d+(?:\.\d+){0,2})\b/)?.[1], floor, 'docs/REFERENCE.md: Node floor');
   const badge = read('README.md').match(/!\[Node ≥(\d+(?:\.\d+){0,2})\]\(https:\/\/img\.shields\.io\/badge\/node-%E2%89%A5(\d+(?:\.\d+){0,2})-[^)]+\)/);
   assert.ok(badge, 'README.md: missing Node badge');
   assert.equal(badge[1], floor, 'README.md: badge alt Node floor');
@@ -85,28 +71,89 @@ test('documented Node floors agree with package engines', () => {
   assert.equal(read('AGENTS.md').match(/`engines` >=(\d+(?:\.\d+){0,2})/)?.[1], floor, 'AGENTS.md: Node floor');
 });
 
-// Configuration scan: the CI test job runs its tooling steps on both systems and their failures count.
-function ciTestJob() {
-  const config = read('.github/workflows/ci.yml').replace(/#[^\n]*/g, '');
-  const job = config.match(/^  test:[ \t]*\n((?:^(?: {4}.*| *)\n)*)/m)?.[1];
-  assert.ok(job, 'missing CI test job');
+// Configuration scans guard the CI triggers, job order, suite steps and failure handling.
+const ciConfig = () => read('.github/workflows/ci.yml').replace(/[ \t]*#[^\n]*/g, '');
+const condition = /^(?:if|"if"|'if')[ \t]*:/m;
+const conditionOrContinue = /^(?:if|continue-on-error|"if"|"continue-on-error"|'if'|'continue-on-error')[ \t]*:/m;
+const runs = (step, command) => step.split('\n').includes(`run: ${command}`);
+
+function ciJob(name) {
+  const job = ciConfig().match(new RegExp(`^  ${name}:[ \\t]*\\n((?:^(?: {4}.*| *)\\n)*)`, 'm'))?.[1];
+  assert.ok(job, `missing CI ${name} job`);
   return job;
 }
 
-function ciTestSteps() {
-  const steps = ciTestJob().split(/^    steps:[ \t]*$/m)[1] ?? '';
+function ciSteps(job) {
+  const steps = job.split(/^    steps:[ \t]*$/m)[1] ?? '';
   return [...steps.matchAll(/^      - ([^\n]*(?:\n {8}[^\n]*)*)/gm)]
     .map(([, step]) => step.replace(/^ {8}(?=\S)/gm, '').trim());
 }
 
+function toolingInstallIndex(steps) {
+  const index = steps.findIndex((step) => runs(step, 'npm ci --ignore-scripts'));
+  assert.ok(index >= 0, 'missing npm ci --ignore-scripts step');
+  assert.match(steps[index], /^working-directory: tooling[ \t]*$/m);
+  assert.doesNotMatch(steps[index], conditionOrContinue);
+  return index;
+}
+
+test('CI runs for pushes to master and for pull requests only', () => {
+  const trigger = ciConfig().match(/^on:[^\n]*(?:\n(?: +\S[^\n]*| *$))*/m)?.[0];
+  assert.equal(trigger?.trimEnd(), 'on:\n  push:\n    branches: [master]\n  pull_request:');
+});
+
+test('the CI test job waits for the checks job', () => {
+  assert.match(ciJob('test'), /^    needs: checks[ \t]*$/m);
+});
+
+test('the CI checks job runs the five fast checks after installing tooling', () => {
+  const steps = ciSteps(ciJob('checks'));
+  const install = toolingInstallIndex(steps);
+  assert.deepEqual(steps.slice(install + 1), [
+    'run: npm run typecheck',
+    'run: npm run lint',
+    'run: node scripts/check-encoding.mjs',
+    'run: node scripts/check-agentsmd-drift.mjs',
+    'run: npm run lint:self',
+  ]);
+});
+
+test('neither the checks job nor a step of it has a condition or continue-on-error', () => {
+  const job = ciJob('checks');
+  const fields = job.replace(/^ {4}(?=\S)/gm, '');
+  assert.doesNotMatch(fields, conditionOrContinue);
+  for (const step of ciSteps(job)) assert.doesNotMatch(step, conditionOrContinue);
+});
+
+test('the CI test job has one suite step for Linux and one for the other systems', () => {
+  const steps = ciSteps(ciJob('test'));
+  for (const [command, when] of [
+    ['npm run coverage', "runner.os == 'Linux'"],
+    ['npm test', "runner.os != 'Linux'"],
+  ]) {
+    const suite = steps.filter((step) => runs(step, command));
+    assert.equal(suite.length, 1, `expected exactly one ${command} step`);
+    const conditions = suite[0].split('\n').filter((line) => condition.test(line));
+    assert.deepEqual(conditions, [`if: ${when}`], command);
+  }
+});
+
+test('CI installs the tooling before each step that runs the suite', () => {
+  const steps = ciSteps(ciJob('test'));
+  const install = toolingInstallIndex(steps);
+  for (const command of ['npm run coverage', 'npm test']) {
+    assert.ok(steps.findIndex((step) => runs(step, command)) > install, `expected the tooling install before ${command}`);
+  }
+});
+
 function ciTestMatrix() {
-  const matrix = ciTestJob().match(/^    strategy:[ \t]*\n(?:^(?: {6,}[^\n]*| *)\n)*?^      matrix:[ \t]*\n((?:^(?: {8,}[^\n]*| *)\n)*)/m)?.[1];
+  const matrix = ciJob('test').match(/^    strategy:[ \t]*\n(?:^(?: {6,}[^\n]*| *)\n)*?^      matrix:[ \t]*\n((?:^(?: {8,}[^\n]*| *)\n)*)/m)?.[1];
   assert.ok(matrix, 'missing CI test job matrix');
   return matrix;
 }
 
 test('the CI test job has no job-level condition', () => {
-  assert.doesNotMatch(ciTestJob(), /^    (?:if|"if"|'if')[ \t]*:/m);
+  assert.doesNotMatch(ciJob('test'), /^    (?:if|"if"|'if')[ \t]*:/m);
 });
 
 test('the CI test job matrix includes Ubuntu and macOS', () => {
@@ -117,7 +164,7 @@ test('the CI test job matrix includes Ubuntu and macOS', () => {
 });
 
 test('the CI test job selects its runner from the operating-system matrix', () => {
-  assert.equal(ciTestJob().match(/^    runs-on:[ \t]*([^\n]*)/m)?.[1].trim(), '${{ matrix.os }}');
+  assert.equal(ciJob('test').match(/^    runs-on:[ \t]*([^\n]*)/m)?.[1].trim(), '${{ matrix.os }}');
 });
 
 test('the CI test job matrix has no exclude key', () => {
@@ -125,26 +172,14 @@ test('the CI test job matrix has no exclude key', () => {
 });
 
 test('the CI test job has no job-level continue-on-error', () => {
-  assert.doesNotMatch(ciTestJob(), /^    (?:continue-on-error|"continue-on-error"|'continue-on-error')[ \t]*:/m);
+  assert.doesNotMatch(ciJob('test'), /^    (?:continue-on-error|"continue-on-error"|'continue-on-error')[ \t]*:/m);
 });
 
 test('no CI test job step has continue-on-error', () => {
-  const steps = ciTestSteps();
+  const steps = ciSteps(ciJob('test'));
   assert.ok(steps.length, 'missing CI test job steps');
   for (const step of steps) assert.doesNotMatch(step, /^(?:continue-on-error|"continue-on-error"|'continue-on-error')[ \t]*:/m);
 });
-
-for (const command of ['npm run typecheck', 'npm run lint']) {
-  test(`CI runs ${command} after installing tooling on every matrix system`, () => {
-    const steps = ciTestSteps();
-    const find = (run) => steps.findIndex((step) => step.split('\n').includes(`run: ${run}`));
-    const install = find('npm ci --ignore-scripts');
-    const index = find(command);
-    assert.ok(index >= 0, `missing step: ${command}`);
-    assert.ok(install >= 0 && install < index, `${command} must follow the tooling install`);
-    assert.doesNotMatch(steps[index], /^(?:if|"if"|'if')[ \t]*:/m);
-  });
-}
 
 // Source-scan guard: every external action in workflow YAML must use a full commit SHA.
 test('every action a workflow uses is pinned by a full commit SHA', () => {

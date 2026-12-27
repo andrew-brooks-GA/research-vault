@@ -1,5 +1,8 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
 permissions:
   contents: read
 # On master, a run in progress is never cancelled. A queued run can be replaced
@@ -8,7 +11,26 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: tooling
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: node scripts/check-encoding.mjs
+      - run: node scripts/check-agentsmd-drift.mjs
+      - run: npm run lint:self
   test:
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -30,17 +52,14 @@ jobs:
       # They never pull it themselves.
       - run: docker pull alpine:3
         if: runner.os == 'Linux'
-      - run: npm test
-      # Report once on Linux; both systems already run the suite without coverage.
+      # Linux runs the suite under coverage only. macOS runs it without, and so also the test that is skipped
+      # under coverage: "lint --check stays clean when entry frontmatter together exceeds the heap limit".
       - run: npm run coverage
         if: runner.os == 'Linux'
+      - run: npm test
+        if: runner.os != 'Linux'
       - run: node bin/research-vault.mjs init --vault ./ci-vault
       - run: node bin/research-vault.mjs lint --vault ./ci-vault --check
-      - run: node scripts/check-agentsmd-drift.mjs
-      - run: node scripts/check-encoding.mjs
-      - run: npm run lint:self
-      - run: npm run typecheck
-      - run: npm run lint
   floor-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 5
