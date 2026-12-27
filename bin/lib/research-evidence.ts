@@ -1,3 +1,4 @@
+import { PAGE_UNREACHABLE, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -175,16 +176,12 @@ function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewi
   return { ...base, ...source, fill: row.fill };
 }
 
-const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
-
-const STORED_MISS_SEPARATOR = '; ';
-
 // The page view lists `'not-found'`, `'too-short'` and its last two reasons as `'blocked'` or `'other'`.
 function evidenceReason(saved: string): string {
   const afterStoredMiss = STORED_MISS + STORED_MISS_SEPARATOR;
   const reason = saved.startsWith(afterStoredMiss) ? saved.slice(afterStoredMiss.length) : saved;
   if (reason.startsWith('blocked source: ')) return 'blocked';
-  if (reason.startsWith('page unreachable: ') || reason.startsWith('no fetchable source_url')
+  if (reason.startsWith(PAGE_UNREACHABLE) || reason.startsWith('no fetchable source_url')
       || reason.startsWith('source_url is not https') || reason.startsWith('the page gave no text')) return 'page-unreachable';
   if (reason.startsWith(STORED_MISS)
       || reason.startsWith('not on one line or over adjacent lines of the fetched page')) return 'not-found';

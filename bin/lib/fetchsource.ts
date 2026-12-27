@@ -116,7 +116,7 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
           try {
             ok({ redirect: new URL(res.headers.location, url).toString() });
           } catch {
-            fail(new Error('malformed redirect Location'));
+            fail(Object.assign(new Error('malformed redirect Location'), { code: 'FETCH_REDIRECT' }));
           }
           // There is no connection to reuse. Close this hop before following the redirect.
           hop.destroy();
@@ -126,13 +126,13 @@ function once(url: string, { request, lookup, signal, checkUrl }: HopOptions): P
         let len = 0;
         res.on('data', (chunk: Buffer) => {
           len += chunk.length;
-          if (len > MAX_BODY) { hop.destroy(new Error('body exceeds max size')); return; }
+          if (len > MAX_BODY) { hop.destroy(Object.assign(new Error('body exceeds max size'), { code: 'FETCH_BODY_TOO_LARGE' })); return; }
           chunks.push(chunk);
         });
         // `body` is for capture's ingest (spec 31); refresh reads only status and hash.
         res.on('end', () => { const body = Buffer.concat(chunks); ok({ status, hash: sha256Tagged(body), body }); });
       });
-      req.on('timeout', () => hop.destroy(new Error('request timeout')));
+      req.on('timeout', () => hop.destroy(Object.assign(new Error('request timeout'), { code: 'FETCH_TIMEOUT' })));
       req.on('error', fail);
       req.end();
     }).catch(fail);
@@ -161,16 +161,16 @@ export async function fetchSource(url: string, opts: FetchOptions): Promise<Fetc
   let maxRedirects = opts.maxRedirects ?? REDIRECTS_DEFAULT_MAX;
   const controller = new AbortController();
   const totalTimeoutMs = opts.totalTimeoutMs ?? TOTAL_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(new Error(`fetch deadline exceeded (${totalTimeoutMs} ms)`)), totalTimeoutMs);
+  const timer = setTimeout(() => controller.abort(Object.assign(new Error(`fetch deadline exceeded (${totalTimeoutMs} ms)`), { code: 'FETCH_TIMEOUT' })), totalTimeoutMs);
   try {
     let current = rawFileUrl(url);
     if (current !== url) checkUrl?.(url);
     for (;;) {
       const hopResult = await once(current, { request, lookup, signal: controller.signal, checkUrl });
       if (hopResult.redirect === undefined) return { ...hopResult, url: current };
-      if (maxRedirects-- <= 0) throw new Error('too many redirects');
+      if (maxRedirects-- <= 0) throw Object.assign(new Error('too many redirects'), { code: 'FETCH_REDIRECT' });
       const next = new URL(hopResult.redirect);
-      if (next.protocol !== 'https:') throw new Error(`refused redirect scheme downgrade: ${next.protocol}`);
+      if (next.protocol !== 'https:') throw Object.assign(new Error(`refused redirect scheme downgrade: ${next.protocol}`), { code: 'FETCH_REDIRECT' });
       assertSafeUrl(next.toString());
       current = next.toString();
     }

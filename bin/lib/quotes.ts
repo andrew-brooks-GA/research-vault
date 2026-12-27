@@ -52,7 +52,9 @@ const QUOTE_CONTEXT_LINES = 2;
 const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
-const STORED_MISS_SEPARATOR = '; ';
+export const PAGE_UNREACHABLE = 'page unreachable: ';
+export const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
+export const STORED_MISS_SEPARATOR = '; ';
 // Split at most this many live lines before normalizing or matching a page.
 const LIVE_LINES_MAX = 20_000;
 const QUOTE_WORDS_MIN = 4;
@@ -171,10 +173,10 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
         return (page = blocked(block));
       }
       const message = err instanceof Error || isRecord(err) ? err.message : undefined;
-      return (page = { error: `page unreachable: ${screenText(message)}` });
+      return (page = { error: `${PAGE_UNREACHABLE}${screenText(message)}` });
     }
     const status = response.status;
-    if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `page unreachable: http ${status}` });
+    if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `${PAGE_UNREACHABLE}http ${status}` });
     const body = response.body;
     if (body == null) throw new Error('checkQuotes: expected a successful fetch body');
     return (page = opts.preparedPage ?? prepareLiveQuotes(body, new URL(response.url || sourceUrl).pathname, items));
@@ -190,7 +192,7 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
     const short = quoteRefusal(quote);
     if (short) { out.push({ ...base, found: false, refused: true, reason: short }); continue; }
     let hit = matchBody?.(quote);
-    let foundIn: 'body' | 'page' = 'body', reason = 'not on one line or over adjacent lines of the stored text';
+    let foundIn: 'body' | 'page' = 'body', reason = STORED_MISS;
     if (!hit && fetch) {
       const fetchedPage = await readPage(fetch);
       if ('error' in fetchedPage) reason = stored ? `${reason}${STORED_MISS_SEPARATOR}${fetchedPage.error}` : fetchedPage.error;

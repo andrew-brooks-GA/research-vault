@@ -801,10 +801,15 @@ export const COUPLINGS: Coupling[] = [
     [literal === "'kept'" ? 'bin/lib/research-pages.ts' : 'bin/lib/research-step.ts', 'test/research-evidence.test.mjs',
       'evidence tests pin the final page row, quote file or interruption point', literal]),
   ['bin/lib/quotes.ts', 'test/research-evidence.test.mjs', 'the evidence tests pin the quote location field', 'foundIn'],
-  ...['not on one line or over adjacent lines of the stored text', 'not on one line or over adjacent lines of the fetched page',
-    'a quote is one whole sentence of four words and twenty characters or more', 'blocked source: ', 'page unreachable: ',
+  ...['not on one line or over adjacent lines of the fetched page',
+    'a quote is one whole sentence of four words and twenty characters or more', 'blocked source: ',
     'no fetchable source_url', 'source_url is not https', 'the page gave no text'].map<Coupling>(literal =>
     ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'Desk maps the quote checker’s diagnostic prefix to a fixed reason', literal]),
+  ...['test/quotes.test.mjs', 'test/research-step.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/quotes.ts', endpoint, 'the tests pin the diagnostic prefix for a failed live quote fetch', 'page unreachable: ']),
+  ...['timeout', 'connection', 'server-busy', 'no-such-host', 'not-found', 'not-allowed', 'http-error', 'redirect',
+    'body-too-large', 'other'].map<Coupling>(literal =>
+    ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the reference lists the page fetch cause', literal]),
   ['bin/lib/research-step.ts', 'bin/lib/research-evidence.ts', 'Desk maps the step’s saved reason for missing stored text', 'source holds no stored text'],
   ['bin/lib/research-evidence.ts', 'docs/REFERENCE.md', 'the evidence page lists the fixed not-found reason',
     "`'not-found'`, `'too-short'`"],
@@ -824,12 +829,8 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/writer-lock.ts', 'test/research-evidence.test.mjs', 'the evidence tests hold the vault writer lock', literal]),
   ['bin/lib/research-claim.ts', 'test/research-evidence.test.mjs', 'the evidence test sets up a held lease', 'step-lease-'],
   ['bin/lib/research-pages.ts', 'test/research-pages.test.mjs', 'the differential test preserves the original page normalization and same-document selection', 'page.maybeSameAs = '],
-  ['bin/lib/ssrfguard.ts', 'test/research-step.test.mjs', 'the evidence test pins the saved address refusal',
-    'refused private/non-public address '],
   ...["'blocked'", "'page-unreachable'"].map<Coupling>(literal =>
     ['bin/lib/research-evidence.ts', 'test/research-step.test.mjs', 'the live quote tests pin the fixed reasons for a block or fetch refusal', literal]),
-  ['bin/lib/quotes.ts', 'bin/lib/research-evidence.ts', 'a live fetch failure after a stored miss uses this separator',
-    "STORED_MISS_SEPARATOR = '; '"],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'capture recovery uses the version only with a subject name', 'subjectName'],
   ['bin/lib/research-step.ts', 'test/research-step.test.mjs', 'capture recovery compares the stored source address returned by its lookup', 'source_url'],
   ...['061C', '200E', '200F', '202A', '202E', '2066', '2069', 'E0000', 'E007F'].map<Coupling>(literal =>
@@ -1586,6 +1587,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/advise.ts', 'hooks/pre-web.ts', "the queried event's kind and ids that the usage report counts", "'queried'"],
   ['bin/lib/advise.ts', 'hooks/post-tool-use.ts', "the cited event's kind and id that the usage report counts", "'cited'"],
   ['bin/commands/capture.ts', 'skills/research-orchestrate/workflow', 'the --batch camelCase keys', 'contributingIds'],
+  ...['FETCH_TIMEOUT', 'FETCH_REDIRECT', 'FETCH_BODY_TOO_LARGE'].flatMap(literal =>
+    ['bin/lib/fetch-cause.ts', 'test/fetch-cause.test.mjs'].map<Coupling>(endpoint =>
+      ['bin/lib/fetchsource.ts', endpoint, 'the fetcher sets the error code used to classify a failed fetch', literal])),
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the fetch deadline diagnostic is asserted', 'fetch deadline exceeded'],
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the default fetch deadline is asserted in milliseconds', '60000'],
   ['bin/lib/fetchsource.ts', 'test/fetchsource.test.mjs', 'the malformed redirect diagnostic is asserted', 'malformed redirect Location'],
