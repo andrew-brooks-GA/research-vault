@@ -8,7 +8,8 @@ import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
 import { BLOCKLIST, loadBlocklist, matchBlock } from './blocklist.ts';
 import { excerptProblem } from './excerpt.ts';
-import { isUnverifiedSource, buildManifest, writeManifest, manifestState, MANIFEST_FILENAME } from './manifest.ts';
+import { isUnverifiedSource, manifestState, MANIFEST_FILENAME } from './manifest.ts';
+import { publishManifest, snapshotManifest } from './manifest-stamp.ts';
 import { assertInsideVault, escapePathControls } from './containment.ts';
 import { screenText } from './screen.ts';
 import { textValue, tryTextValue } from './escape.ts';
@@ -344,6 +345,6 @@ export function lintAndCompare(vaultPath: VaultRoot, { now, schema }: LintOption
   });
 }
 
-export function lintAndRebuild(held: HeldVault, { now, schema }: LintOptions = {}): LintFindings {
-  return lintWithManifest(held, schema, () => writeManifest(held, buildManifest(held, now)));
+export function lintAndRebuild(held: HeldVault, { now = new Date(), schema }: LintOptions = {}): LintFindings {
+  return lintWithManifest(held, schema, () => publishManifest(held, snapshotManifest(held, now)));
 }

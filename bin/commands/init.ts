@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { generateAgentsMd } from '../lib/agentsmd.ts';
 import { checkProjectVault, resolveVault, realVaultPath, hasVaultContent } from '../lib/resolve.ts';
-import { buildManifest, writeManifest } from '../lib/manifest.ts';
+import { publishManifest, snapshotManifest } from '../lib/manifest-stamp.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
 import { scaffoldProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
@@ -74,7 +74,7 @@ function scaffoldVault(vaultPath: HeldVault, pluginRoot: string, now: unknown): 
     mkdirSync(path, { recursive: true });
   }
   writeVaultDocs(vaultPath, pluginRoot);
-  writeManifest(vaultPath, buildManifest(vaultPath, now));
+  publishManifest(vaultPath, snapshotManifest(vaultPath, now));
   try { compileVault(vaultPath, now); } catch (error) { if (errorCode(error) === VAULT_PATH_OUTSIDE) throw error; }
 }
 

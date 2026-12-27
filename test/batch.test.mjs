@@ -601,8 +601,12 @@ test('batch: with --continue the other items are written and the stored entry ke
     created: [{ index: 1, state: 'created', id: '2026-06-12-other-question', path: sibling }],
   });
   assert.equal(readEntry(sibling).data.title, 'Other question');
+  const allowedChanges = new Map([
+    ['questions', '2026-06-12-other-question.md'],
+    ['_index', 'manifest-stamp.json'],
+  ]);
   const stableFiles = snapshot => snapshot.filter(([name]) => name !== '.vault-manifest.json').map(([name, contents]) =>
-    [name, name === 'questions' ? contents.filter(([file]) => file !== '2026-06-12-other-question.md') : contents]);
+    [name, allowedChanges.has(name) ? contents.filter(([file]) => file !== allowedChanges.get(name)) : contents]);
   assert.deepEqual(stableFiles(snapshotBatchVault(dir)), stableFiles(before));
 });
 

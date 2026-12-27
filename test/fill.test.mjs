@@ -228,12 +228,14 @@ function savedFill(t) {
   const capture = (status, ...args) => {
     const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'capture', '--vault', dir, ...args],
       { env: testEnv(), encoding: 'utf8', timeout: 10000 });
-    assert.equal(result.status, status, result.stderr || result.stdout);
+    const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+    assert.equal(result.status, status, diagnostic);
+    assert.equal(result.error, undefined, diagnostic);
     return result.stdout;
   };
   const source = ['--type', 'source', '--title', 'Saved page', '--url', 'https://example.org/saved', '--subject-name', 'Page', '--subject-version', '1'];
   const id = basename(capture(0, ...source).trim(), '.md');
-  const other = () => snapshot(dir, [join('sources', id + '.md'), '.vault-manifest.json']);
+  const other = () => snapshot(dir, [join('sources', id + '.md'), '.vault-manifest.json', join('_index', 'manifest-stamp.json')]);
   const before = other();
   const fill = (...args) => {
     const result = JSON.parse(capture(0, '--fill', id, '--json', ...args));

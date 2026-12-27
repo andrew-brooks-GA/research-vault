@@ -1,6 +1,7 @@
 // Shared temp-vault builder for graph tests: hand-writes lint-shaped entries by id.
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
@@ -88,6 +89,34 @@ export async function inTestWorker(t, work, workerData) {
 }
 
 export function tmpVault(prefix = 'rv-graph-') { return mkdtempSync(join(tmpdir(), prefix)); }
+
+export function editStored(vault, edit) {
+  const manifestPath = join(vault, '.vault-manifest.json');
+  const stampPath = join(vault, '_index', 'manifest-stamp.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  edit(manifest);
+  const text = JSON.stringify(manifest, null, 2);
+  const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+  stamp.manifest = 'sha256:' + createHash('sha256').update(text).digest('hex');
+  writeFileSync(manifestPath, text);
+  writeFileSync(stampPath, JSON.stringify(stamp));
+}
+
+export function holdFacts(t, facts) {
+  const stat = fs.statSync;
+  fs.statSync = (path, ...options) => {
+    if (typeof path === 'string' && path.endsWith('.md') && options[0]?.bigint === true) {
+      const held = typeof facts === 'function' ? facts(path) : facts;
+      if (held) return { ...held };
+    }
+    return stat(path, ...options);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.statSync = stat;
+    syncBuiltinESMExports();
+  });
+}
 
 export function lintAndReport(vault, { check = false, ...options } = {}) {
   return check ? lintAndCompare(vault, options) : lintAndRebuild(vault, options);

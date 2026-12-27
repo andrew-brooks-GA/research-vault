@@ -415,7 +415,7 @@ const changed = (before, after) => [...new Set([...before.keys(), ...after.keys(
 // in the vault, and it opens no network connection. The hook runs with no network variable and with noNetworkArgs,
 // which logs and refuses a socket connect, dns.lookup or fetch; the repository around the vault, the isolated HOME and a
 // TMPDIR of its own are compared whole, by path and bytes, before and after.
-test('PostToolUse on a vault edit writes only the fixed entry and the manifest, and opens no connection', { timeout: 60000 }, () => {
+test('PostToolUse on a vault edit writes only the fixed entry, manifest and stamp, and opens no connection', { timeout: 60000 }, () => {
   const { root, vault } = repo();
   const entry = join(vault, 'sources', '2026-07-10-fresh.md');
   writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
@@ -431,12 +431,12 @@ test('PostToolUse on a vault edit writes only the fixed entry and the manifest, 
     env: testEnv({ RV_TEST_NET_LOG: netLog, TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
     input: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: entry }, cwd: root }),
   });
-  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.status, 0, `status=${r.status}, signal=${r.signal}, stderr=${r.stderr}`);
   assert.equal(readFileSync(netLog, 'utf8'), 'loaded\n', 'no socket, lookup or fetch');
   const after = roots.map(inventory);
   const diffs = roots.map((_, i) => changed(before[i], after[i]));
   console.log(`changed: ${JSON.stringify(diffs)}`);
-  assert.deepEqual(diffs, [[join('research', '.vault-manifest.json'), join('research', 'sources', '2026-07-10-fresh.md')], [], []]);
+  assert.deepEqual(diffs, [[join('research', '.vault-manifest.json'), join('research', '_index'), join('research', '_index', 'manifest-stamp.json'), join('research', 'sources', '2026-07-10-fresh.md')], [], []]);
   assert.doesNotMatch(readFileSync(entry, 'utf8'), /\r/, 'the entry was fixed');
 });
 
@@ -466,8 +466,9 @@ function runPostToolUse(root, vault, input, args = []) {
   const result = spawnSync(process.execPath, [...args, HOOK], {
     cwd: root, env: testEnv({ RESEARCH_VAULT_PATH: vault }), input, encoding: 'utf8', timeout: 20000,
   });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
   return result.stdout;
 }
 
@@ -579,6 +580,8 @@ test('PostToolUse reports a finding for an entry edited through a link to the va
   assert.deepEqual(changed(before, inventory(root)), [
     join('research', '.capture-operations'),
     join('research', '.vault-manifest.json'),
+    join('research', '_index'),
+    join('research', '_index', 'manifest-stamp.json'),
   ]);
   assert.equal(context, `research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`);
 });

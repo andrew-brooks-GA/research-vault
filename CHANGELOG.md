@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Manifest stamp (`bin/lib/manifest-stamp.ts`):** a command that writes `.vault-manifest.json` also tries to write `_index/manifest-stamp.json`: the plugin version and hashes of the schema, the manifest and each entry file's path, times, size and inode number. The format of `.vault-manifest.json` does not change. A stamp that cannot be written does not stop the command.
+
 ## [0.25.0] - 2026-12-27
 
 - **Tests:** the lint path display test runs in check mode on deep vaults and reports the child's exit status, signal and stderr when it fails.
