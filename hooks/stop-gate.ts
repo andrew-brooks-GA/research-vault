@@ -12,7 +12,7 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
-import { relativeFile } from '../bin/lib/gate-ledger.ts';
+import { ledgerReader, relativeFile } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';
@@ -58,9 +58,10 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
   const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path))).map(({ file }) => file);
   const out: MissingGate[] = [];
+  const ledger = ledgerReader();
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
-    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath });
+    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger });
     changedStatuses.set(gatedFile, status);
     const { verdict, sha256, units } = status;
     const file = relativeFile(repoRoot, gatedFile);
@@ -69,7 +70,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       const missing = teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
       out.push({ file, sha256, ...(missing && { missing }) });
     }
-    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath)) out.push({ file, gate: 'fit' });
+    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
   const keys = versionFiles.filter(({ file }) => changed.has(file)).map(({ key }) => key);
   if (keys.length) {
@@ -87,7 +88,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
         out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
       }
       if (!candidates.length) continue;
-      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, code: { lang, versions } });
+      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, code: { lang, versions } });
       // The generic finding already asks for a claims round and record.
       const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
       for (const { unit, link } of candidates) {

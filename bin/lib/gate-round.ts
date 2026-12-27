@@ -1,32 +1,29 @@
 // What a failed claims round still settles: the units whose every row in the reviewer's table is supported keep that,
 // so the next round is asked only about the rest. It narrows the reviewer's worklist and nothing else: gate status,
 // gate staged, publish, serve, export and a protected run read passing rows only, and never this.
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
 import type { ExcerptPrints } from './excerpt.ts';
 import { CLAIMS_EVENT, FAIL_AS_SENT } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
-import { installedReviewerHashes, ledgerRows, PACKET_EVENT, reviewerHash } from './gate-ledger.ts';
+import { claimsRows, installedReviewerHashes, ledgerReader, ledgerRows, PACKET_EVENT, reviewerHash } from './gate-ledger.ts';
+import type { ReadLedger } from './gate-ledger.ts';
 import { isRepeated, readReply } from './gate-reply.ts';
 import { readPinRecords, endedUnits, isPassingRow } from './gate-decision.ts';
 import type { CodeContext, GateDecision, PinRecord, UnitExcerpts, UnitPins } from './gate-decision.ts';
-import type { CodeLanguage, DraftState, GateCut, GatePin, GateUnit } from './gate-format.ts';
+import type { DraftState, GateCut, GatePin, GateUnit, UnitHashes } from './gate-format.ts';
 import type { Evidence, EvidenceOptions, UnitEvidence } from './gate-evidence.ts';
 import { pinEvidencePrints } from './pin-evidence.ts';
 import type { PinEvidencePrints } from './pin-evidence.ts';
 import { isRecord } from './unknowns.ts';
 
 type Gate = {
-  changedUnits: (root: string, file: string, options: { vaultPath: string }) => string[];
-  draftCut: (content: Buffer, page: string, language: CodeLanguage) => GateCut;
-  draftReview: (root: string, file: string, options: { code: CodeContext; vaultPath: string }, print: PinEvidencePrints) =>
+  draftReview: (root: string, file: string, options: { code: CodeContext | null; vaultPath: string; ledger: ReadLedger }, print: PinEvidencePrints) =>
     { content: Buffer; cut: GateCut; decision: GateDecision; state: DraftState };
-  draftState: (root: string, file: string) => DraftState;
   evidenceFor: (file: string, vaultPath: string, options: EvidenceOptions) => Evidence;
   ledgerKey: (root: string, file: string) => string;
-  passedWith: (root: string, file: string, unit: string, hash: string, print: ExcerptPrints) => Record<string, string>;
+  passedWith: (root: string, file: string, unit: string, hash: string, print: ExcerptPrints, ledger: ReadLedger) => Record<string, string>;
   unitEvidence: (file: string, vaultPath: string, now: Date) => UnitEvidence;
   workingCodeContext: (root: string, file: string) => CodeContext | null;
 };
@@ -77,11 +74,10 @@ function evidenceStands(unit: string, { evidence }: KeptSupport, vault: UnitEvid
 
 // The units no passing row covers, less those a failed round keeps. With nothing left to ask, all of them are asked:
 // a pass always comes from a round that reviewed something.
-export function worklist(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date): Worklist {
-  const pending = gate.changedUnits(repoRoot, filePath, { vaultPath });
+function worklist(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, pending: string[], units: UnitHashes, ledger: ReadLedger): Worklist {
   const reviewer = reviewerHash();
-  const support = reviewer ? recordedSupport(ledgerRows(repoRoot), gate.ledgerKey(repoRoot, filePath), reviewer) : new Map<string, KeptSupport>();
-  const { units } = gate.draftState(repoRoot, filePath);
+  const file = gate.ledgerKey(repoRoot, filePath);
+  const support = reviewer ? recordedSupport(claimsRows(ledger(repoRoot), file).rows, file, reviewer) : new Map<string, KeptSupport>();
   const candidates = [...support].filter(([unit, { hash }]: [string, KeptSupport]) => pending.includes(unit) && units[unit] === hash && !isRepeated(unit, Object.keys(units)));
   if (!candidates.length) return { changed: pending, kept: {} };
   const vault = gate.unitEvidence(resolve(repoRoot, filePath), vaultPath, now);
@@ -112,10 +108,9 @@ export function dispatchHash(file: string, reviewHash: string, changed: readonly
 // round's whole list. A unit whose rows name an entry that was not on the list keeps nothing. A unit a finding names
 // is decided by this round too, though it was not asked about. A reply that cannot be read says nothing of what was
 // asked, so its row ends the support of earlier rounds (recordedSupport).
-export function roundFields(gate: Gate, repoRoot: string, filePath: string, reply: string, changed: readonly string[], extra: readonly string[], vault: UnitEvidence): RoundFields & { problem?: string } {
-  const { units, sha256 } = gate.draftState(repoRoot, filePath);
+export function roundFields(repoRoot: string, { units, sha256 }: DraftState, reply: string, changed: readonly string[], extra: readonly string[], vault: UnitEvidence, ledger: ReadLedger): RoundFields & { problem?: string } {
   // By content and not by file: a copy or a renamed draft has the packet's round too.
-  if (ledgerRows(repoRoot).some((row: LedgerRow) => row.event === PACKET_EVENT && row.sha256 === sha256)) return { problem: 'an evidence packet was made for this content, and a round on a packet keeps nothing' };
+  if (ledgerRows(repoRoot, ledger).some((row: LedgerRow) => row.event === PACKET_EVENT && row.sha256 === sha256)) return { problem: 'an evidence packet was made for this content, and a round on a packet keeps nothing' };
   const read = readReply(reply, changed, Object.keys(units), vault.ranges);
   if ('problem' in read) return { problem: read.problem };
   const whole = vault.list(changed, extra).ids;
@@ -147,28 +142,31 @@ function roundPins(cutUnits: readonly GateUnit[], print: PinEvidencePrints, aske
   });
 }
 
-export function prepareRound(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, printPin = pinEvidencePrints(vaultPath)) {
+export function prepareRound(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, printPin = pinEvidencePrints(vaultPath), { ledger = ledgerReader(), code: resolved }: { ledger?: ReadLedger; code?: CodeContext | null } = {}) {
   const abs = resolve(repoRoot, filePath);
-  const code = gate.workingCodeContext(repoRoot, abs);
-  const review = code && gate.draftReview(repoRoot, abs, { code, vaultPath }, printPin);
-  const state = review ? review.state : gate.draftState(repoRoot, abs);
+  const code = resolved === undefined ? gate.workingCodeContext(repoRoot, abs) : resolved;
+  const review = gate.draftReview(repoRoot, abs, { code, vaultPath, ledger }, printPin);
+  const { state } = review;
+  let work: Worklist | undefined;
+  const narrowedWorklist = () => work ??= (code ? { changed: review.decision.units, kept: {} }
+    : worklist(gate, repoRoot, abs, vaultPath, now, review.decision.units, state.units, ledger));
   const print = excerptPrints(vaultPath);
   let codeEvidence: Evidence | undefined;
   function read(narrowed: boolean, extra: readonly string[] = []) {
     const { changed, kept }: Worklist = !narrowed ? { changed: Object.keys(state.units), kept: {} }
-      : review ? { changed: review.decision.units, kept: {} } : worklist(gate, repoRoot, abs, vaultPath, now);
+      : narrowedWorklist();
     const options = { extra, changed: narrowed ? changed : null, code, now,
-      content: review?.content, decision: review?.decision };
+      content: review.content, decision: review.decision };
     // Code citations are the same for a narrowed round and a whole-draft round.
     const evidence = code && !extra.length
       ? codeEvidence ??= gate.evidenceFor(abs, vaultPath, options)
       : gate.evidenceFor(abs, vaultPath, options);
-    const pins = review ? roundPins(review.cut.units, printPin, changed) : [];
+    const pins = code ? roundPins(review.cut.units, printPin, changed) : [];
     const round: Round = { asked: changed, kept, excerpts: Object.fromEntries(evidence.entries
       .filter(({ excerptOf }) => excerptOf).map(({ id }) => [id, print(id) ?? ''])), pins };
     return { evidence, round };
   }
-  return { state, code, read };
+  return { state, code, read, worklist: narrowedWorklist, cut: review.cut };
 }
 
 export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, narrowed: boolean, printPin?: PinEvidencePrints): Round {
@@ -178,14 +176,14 @@ export function roundOf(gate: Gate, repoRoot: string, filePath: string, vaultPat
 // The excerpts each unit's passing verdict rests on, for the row that records it: those on the list of this round for
 // the units it was asked about, those among the evidence a failed round kept for the units left out of it, and for the
 // rest those of the row that passed them. `problem` names one that does not stand: no verdict can rest on it.
-export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, { asked, kept, excerpts }: Round): { excerpts?: UnitExcerpts; problem?: string } {
+export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, { asked, kept, excerpts }: Round, units: UnitHashes, ledger: ReadLedger): { excerpts?: UnitExcerpts; problem?: string } {
   const print = excerptPrints(vaultPath);
   const held: UnitExcerpts = {};
-  for (const [unit, hash] of Object.entries(gate.draftState(repoRoot, filePath).units)) {
+  for (const [unit, hash] of Object.entries(units)) {
     const support = Object.hasOwn(kept, unit) ? kept[unit] : undefined;
     const own = asked.includes(unit) ? excerpts
       : support ? Object.fromEntries(Object.keys(support.evidence).filter((id: string) => isExcerpt(vaultPath, id)).map((id: string) => [id, print(id) ?? '']))
-        : gate.passedWith(repoRoot, filePath, unit, hash, print);
+        : gate.passedWith(repoRoot, filePath, unit, hash, print, ledger);
     if (Object.keys(own).length) held[unit] = own;
   }
   for (const id of new Set([...Object.keys(excerpts), ...Object.values(held).flatMap((own: Record<string, string>) => Object.keys(own))])) {
@@ -198,23 +196,22 @@ export function verdictExcerpts(gate: Gate, repoRoot: string, filePath: string, 
 // A manual verdict confirms the current prints. A reviewed verdict confirms the prints bound to its round,
 // and takes the pins of each unit left out from the latest standing row that covers its hash.
 export function verdictPins(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, {
-  reviewed, manualLanguage, printPin,
-}: { reviewed: Round; manualLanguage: CodeLanguage | null; printPin: PinEvidencePrints }): UnitPins | undefined {
-  const abs = resolve(repoRoot, filePath);
-  const confirmed = manualLanguage ? roundPins(gate.draftCut(readFileSync(abs), abs, manualLanguage).units, printPin) : reviewed.pins;
+  reviewed, manual, printPin, units, cut, ledger,
+}: { reviewed: Round; manual: boolean; printPin: PinEvidencePrints; units: UnitHashes; cut: GateCut; ledger: ReadLedger }): UnitPins | undefined {
+  const confirmed = manual ? roundPins(cut.units, printPin) : reviewed.pins;
   const held = new Map<string, PinRecord[]>();
   for (const { unit, pins } of confirmed) {
     const items = pins.flatMap(({ id, key, version, evidence }) => evidence === null ? [] : [{ id, key, version, evidence }]);
     if (items.length) held.set(unit, items);
   }
-  if (!manualLanguage) {
+  if (!manual) {
     const asked = new Set(reviewed.asked);
-    const leftOut = Object.entries(gate.draftState(repoRoot, filePath).units).filter(([unit]) => !asked.has(unit));
+    const leftOut = Object.entries(units).filter(([unit]) => !asked.has(unit));
     if (leftOut.length) {
       const file = gate.ledgerKey(repoRoot, filePath);
       const reviewers = installedReviewerHashes();
       const print = excerptPrints(vaultPath);
-      const passingRows = ledgerRows(repoRoot).reverse().flatMap(row =>
+      const passingRows = claimsRows(ledger(repoRoot), file).rows.reverse().flatMap(row =>
         isPassingRow(row, file, reviewers) && isRecord(row.units)
           ? [{ units: row.units, ended: endedUnits(row, print), pins: isRecord(row.pins) ? row.pins : {} }]
           : []);

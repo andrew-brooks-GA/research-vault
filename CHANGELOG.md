@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Gate ledger:** a ledger line that cannot be read no longer passes unnoticed: verdicts recorded before it do not count until it is mended. Recording takes a lock.
+
 - **Gate modules:** `bin/lib/gate.ts` is split by responsibility and the gate's words have one definition. No behaviour changes.
 
 ## [0.25.0] - 2026-12-27

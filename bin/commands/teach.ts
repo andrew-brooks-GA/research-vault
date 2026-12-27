@@ -27,7 +27,9 @@ import { changedParts, keptHashes, readerBrief } from '../lib/short-reader.ts';
 import { replayPage, REPLAY_TIMEOUT_MS, spaceText } from '../lib/short-replay.ts';
 import type { ReplayRow } from '../lib/short-replay.ts';
 import { assertStorable, storeRun } from '../lib/short-run.ts';
-import { appendLedgerRow } from '../lib/gate-ledger.ts';
+import { LEDGER_BUSY } from '../lib/gate-contract.ts';
+import type { ReadLedger } from '../lib/gate-ledger.ts';
+import { appendLedgerRow, ledgerReader } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
 import { readLabs, secretHits } from '../lib/labs.ts';
@@ -143,7 +145,8 @@ const shortVault = ({ workspace: ws }: ShortSubject, args: Args) => resolveVault
 function checkShort(subject: ShortSubject, vaultPath: VaultRoot, now: Date) {
   if (!existsSync(vaultPath)) throw new Error(`no vault at ${displayPath(vaultPath)}`);
   const content = readFileSync(subject.abs);
-  const all = workspaceFindings(subject.workspace, vaultPath, now);
+  const ledger = ledgerReader();
+  const all = workspaceFindings(subject.workspace, vaultPath, now, undefined, ledger);
   const findings = all.filter(({ code, file, warning }: Finding) => !warning && (code === 'SHORT_ASSET_COPY' || file === subject.file || file === REDACTED));
   const shared = [COURSE_FILE, MISSION_FILE];
   const warnings = all.filter(({ code, file, warning }: Finding) => warning && (file === subject.file || code.startsWith('WARN_SHORT_') && shared.includes(file)));
@@ -151,7 +154,7 @@ function checkShort(subject: ShortSubject, vaultPath: VaultRoot, now: Date) {
   const ledgerWarning = warnings.find(({ ledgerError }) => ledgerError);
   let state;
   try {
-    state = shortState(subject, vaultPath, content);
+    state = shortState(subject, vaultPath, content, { ledger });
   } catch (error) {
     // The page may use the same unreadable ledger as the mission.
     if (!ledgerWarning) throw error;
@@ -161,7 +164,7 @@ function checkShort(subject: ShortSubject, vaultPath: VaultRoot, now: Date) {
   const secrets = all.filter(({ code, file }: Finding) => code === 'LESSON_SECRET' && ([MISSION_FILE, 'PATH.md', REDACTED].includes(file) || file.startsWith(`${SHORT_DIR}/`)));
   const learnerReady = lstatSync(join(subject.workspace, MISSION_FILE), { throwIfNoEntry: false })?.isFile() === true
     && !all.some(({ code }) => code === 'WARN_SHORT_LEARNER');
-  return { vaultPath, content, state, warnings, secrets, ledgerWarning, checks: shortChecks(state, findings.length, learnerReady) };
+  return { vaultPath, content, ledger, state, warnings, secrets, ledgerWarning, checks: shortChecks(state, findings.length, learnerReady) };
 }
 
 // `teach status <short page>`: one line a check, `ok` or `open`, then teach lint's warnings on the page, the course page
@@ -225,12 +228,12 @@ function reader(subject: ShortSubject, word: string, args: Args, now: Date): num
     return EXIT_FAIL;
   };
   if (!result.state) return refuse('cannot read the page ledger');
-  const { vaultPath, content, state, secrets, checks } = result;
+  const { vaultPath, content, ledger, state, secrets, checks } = result;
   const { sha256 } = state;
   if (word === FIXED) {
     if (state.reader === 'none') return refuse('no verdict is recorded for the page');
     // Before the checks below: a changed command also leaves the replay open, and running it again is not the remedy.
-    const before = partsAsRead(subject, vaultPath);
+    const before = partsAsRead(subject, vaultPath, { ledger });
     if (before === null) return refuse('no prompt was printed before the verdict, so there is nothing to compare the page with');
     const changed = changedParts(before, content.toString('utf8'));
     if (changed.length) return refuse(`the fixes changed ${changed.join(', ')}; put back what the reader was given`);
@@ -239,17 +242,17 @@ function reader(subject: ShortSubject, word: string, args: Args, now: Date): num
   const open = checks.find(({ name, holds }) => !holds && (name === 'lint' || name === 'replay'));
   if (open) return refuse(`${open.name}: ${open.says} (next: ${open.next})`);
   if (word === FIXED) {
-    recordShort(subject, vaultPath, { event: 'reader-fixed', sha256 }, now);
+    recordShort(subject, vaultPath, { event: 'reader-fixed', sha256 }, now, ledger);
     out(`recorded the reader's fixes for ${subject.file}`);
   } else if (word) {
     if (state.given === 'never') return refuse('the page was not given to a reader (teach reader <page> prints the prompt)');
     if (state.given === 'changed since') return refuse('the page changed after its prompt was printed; record the verdict before any fix, on the page the reader had');
-    recordShort(subject, vaultPath, { event: 'reader', sha256, verdict: word }, now);
+    recordShort(subject, vaultPath, { event: 'reader', sha256, verdict: word }, now, ledger);
     out(`recorded reader ${word} for ${subject.file}`);
   } else {
     if (secrets[0]) return refuse(`${secrets[0].file} holds what looks like a secret (teach lint names the line), and the prompt is made from it`);
     const brief = readerBrief(subject);
-    recordShort(subject, vaultPath, { event: 'reader-sent', sha256, parts: keptHashes(content.toString('utf8')) }, now);
+    recordShort(subject, vaultPath, { event: 'reader-sent', sha256, parts: keptHashes(content.toString('utf8')) }, now, ledger);
     out(brief);
   }
   return EXIT_OK;
@@ -261,13 +264,13 @@ function publishShort(ws: string, page: string, args: Args, now: Date): string {
   if (!subject || subject.file !== page) throw new Error(`no short lesson page ${displayPath(page)}`);
   const result = checkShort(subject, shortVault(subject, args), now);
   if (!result.state) throw new Error(result.ledgerWarning.message);
-  const { vaultPath, state, checks } = result;
+  const { vaultPath, ledger, state, checks } = result;
   const open = checks.find(({ holds }) => !holds);
   if (open) throw new Error(`${open.name}: ${open.says} (next: ${open.next})`);
   // First, so that a course page that cannot be written leaves no publish row. When the row then cannot be written, the
   // page links a lesson whose checks held, teach lint calls it stale, and publishing again ends that.
-  const course = writeCourse(ws, vaultPath, subject.file);
-  recordShort(subject, vaultPath, { event: 'publish', sha256: state.sha256 }, now);
+  const course = writeCourse(ws, vaultPath, subject.file, { ledger });
+  recordShort(subject, vaultPath, { event: 'publish', sha256: state.sha256 }, now, ledger);
   return `published ${subject.file}\n${course === 'by hand' ? `${COURSE_BY_HAND}; add the lesson to it, or move it out of ${SHORT_DIR}/ and run teach course` : `${course} ${COURSE_FILE}`}`;
 }
 
@@ -278,7 +281,8 @@ function learner(ws: string, args: Args, now: Date): number {
     if (!lstatSync(mission).isFile()) return usage();
     if (!statSync(vaultPath).isDirectory()) return usage();
     accessSync(vaultPath, constants.R_OK | constants.X_OK);
-    const stored = storedTexts({ vaultPath, entries: buildManifest(vaultPath, now).entries });
+    const ledger = ledgerReader();
+    const stored = storedTexts({ vaultPath, ledger, entries: buildManifest(vaultPath, now).entries });
     const { checks, root, row, ledgerCause, captures } = stored.learner(mission);
     if (ledgerCause) throw ledgerCause;
     if (args.confirm === true) {
@@ -288,7 +292,7 @@ function learner(ws: string, args: Args, now: Date): number {
       }
       const confirmation = checks.at(-1);
       if (confirmation && checks.every((check) => check === confirmation || check.holds)) {
-        appendLedgerRow(root, { ts: now.toISOString(), ...row });
+        appendLedgerRow(root, { ts: now.toISOString(), ...row }, { reader: ledger, now });
         confirmation.holds = true;
       }
     }
@@ -297,6 +301,10 @@ function learner(ws: string, args: Args, now: Date): number {
     out([...checks.map(({ holds, name }) => `${holds ? 'ok' : 'open'} ${name}`), ...steps.map((step) => `next: ${step}`)].join('\n'));
     return open ? EXIT_FAIL : EXIT_OK;
   } catch (error) {
+    if (error instanceof Error && errorCode(error) === LEDGER_BUSY) {
+      process.stderr.write(`teach learner: ${error.message}\n`);
+      return EXIT_FAIL;
+    }
     let problem = 'cannot read the mission or vault or access the ledger';
     if (error instanceof Error && 'ledgerRefusal' in error && typeof error.ledgerRefusal === 'string') {
       const screened = screenText(error.message, WORKSPACE_TEXT_MAX);
@@ -378,11 +386,11 @@ function labRules(lab: LabConfig) {
   return { docs, uses, bypass };
 }
 
-function workspaceFindings(ws: string, vaultPath: string, now: Date, lab?: LabConfig): Finding[] {
+function workspaceFindings(ws: string, vaultPath: string, now: Date, lab?: LabConfig, ledger: ReadLedger = ledgerReader()): Finding[] {
   const schema = loadSchema(PLUGIN_ROOT, { vaultPath });
   return lintWorkspace(ws, {
     workspaceDir: ws, vaultPath, entries: buildManifest(vaultPath, now).entries,
-    schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now, env: process.env, lab: labRules(lab),
+    schema, teachSchema: loadTeachSchema(PLUGIN_ROOT), now, ledger, env: process.env, lab: labRules(lab),
   });
 }
 
@@ -741,8 +749,9 @@ export function publishLesson(ws: string, selector: string, vaultPath: string): 
   ensureAbsent();
   const subject = fitSubject(draft);
   if (!subject && !lessonPage(draft)?.review) throw new Error(DRAFT_PATH_UNASSIGNED);
-  if (!teachGate.hasVerdict(draft, vaultPath, ws)) throw new Error('draft needs a current claims verdict');
-  if (subject && !lessonFits(draft, vaultPath)) throw new Error('draft needs a current FITS verdict from the fit gate');
+  const ledger = ledgerReader();
+  if (!teachGate.hasVerdict(draft, vaultPath, ws, { ledger })) throw new Error('draft needs a current claims verdict');
+  if (subject && !lessonFits(draft, vaultPath, { ledger })) throw new Error('draft needs a current FITS verdict from the fit gate');
 
   assertInsideWorkspaceFolder(ws, drafts, draft, { regular: true });
   assertInsideWorkspaceFolder(ws, lessons, published);

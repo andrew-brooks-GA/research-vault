@@ -3,7 +3,8 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isInsideWorkspaceFolder } from './containment.ts';
-import { appendLedgerRow, ledgerRoot, ledgerRows } from './gate-ledger.ts';
+import type { ReadLedger } from './gate-ledger.ts';
+import { appendLedgerRow, ledgerReader, ledgerRoot, ledgerRows } from './gate-ledger.ts';
 import { contentHash } from './gate-format.ts';
 import { teachGate } from './teach-gate.ts';
 import { HTTP } from './http-status.ts';
@@ -50,9 +51,11 @@ const ledgerOf = (subject: ShortSubject, vaultPath: string) => {
   return { root, file: teachGate.ledgerKey(root, subject.abs) };
 };
 
-function pageRows(subject: ShortSubject, vaultPath: string) {
+type LedgerOptions = { ledger?: ReadLedger };
+
+function pageRows(subject: ShortSubject, vaultPath: string, { ledger }: LedgerOptions = {}) {
   const { root, file } = ledgerOf(subject, vaultPath);
-  return { root, rows: ledgerRows(root).filter((row) => row.file === file) };
+  return { root, rows: ledgerRows(root, ledger).filter((row) => row.file === file) };
 }
 
 const publicationOf = (rows: ReturnType<typeof ledgerRows>, sha256: string): Publication => {
@@ -60,8 +63,8 @@ const publicationOf = (rows: ReturnType<typeof ledgerRows>, sha256: string): Pub
   return published.some((row) => row.sha256 === sha256) ? 'current' : published.length ? 'changed' : 'never';
 };
 // A page with no ledger was never published.
-export const publication = (subject: ShortSubject, vaultPath: string | null | undefined, content: Buffer): Publication =>
-  vaultPath && hasLedger(subject, vaultPath) ? publicationOf(pageRows(subject, vaultPath).rows, contentHash(content)) : 'never';
+export const publication = (subject: ShortSubject, vaultPath: string | null | undefined, content: Buffer, options?: LedgerOptions): Publication =>
+  vaultPath && hasLedger(subject, vaultPath) ? publicationOf(pageRows(subject, vaultPath, options).rows, contentHash(content)) : 'never';
 
 // What a ledger row says of a stored pair: the run, less an output marked data-varies, and the text of the two entries.
 // So a pair whose text was edited since, or that joins two runs, is not taken for the run.
@@ -113,8 +116,8 @@ function storageProblem(vaultPath: string, row: Record<string, unknown>, blocks:
 // The recorded checks against `content`, the page's bytes. A replay counts for the same commands and outputs, and the
 // latest one decides. The reader counts for the page, not its bytes: it has one round, which ends when its fixes were
 // compared (reader-fixed). A STALLS on the bytes it was given for stays open. The claims verdict is gate status's own.
-export function shortState(subject: ShortSubject, vaultPath: string, content: Buffer): ShortState {
-  const { root, rows } = pageRows(subject, vaultPath);
+export function shortState(subject: ShortSubject, vaultPath: string, content: Buffer, { ledger = ledgerReader() }: LedgerOptions = {}): ShortState {
+  const { root, rows } = pageRows(subject, vaultPath, { ledger });
   const sha256 = contentHash(content);
   const source = content.toString('utf8');
   const blocks = shortBlocks(source);
@@ -128,7 +131,7 @@ export function shortState(subject: ShortSubject, vaultPath: string, content: Bu
   const readAt = rows.findLastIndex((row) => row.event === 'reader');
   // A verdict with no prompt printed before it is from before prompts were: it holds by the rule it was recorded under.
   const settled = rows.findLastIndex((row) => row.event === 'reader-fixed') > readAt || !rows.slice(0, Math.max(readAt, 0)).some((row) => row.event === 'reader-sent');
-  const { verdict } = teachGate.gateStatus(root, subject.abs, { workspaceDir: subject.workspace, content, vaultPath });
+  const { verdict } = teachGate.gateStatus(root, subject.abs, { workspaceDir: subject.workspace, content, vaultPath, ledger });
   return {
     sha256,
     replay: !handsOn ? 'not needed' : !replayed ? 'none' : replayed.verdict === 'PASS' ? 'PASS' : 'FAIL',
@@ -143,17 +146,17 @@ export function shortState(subject: ShortSubject, vaultPath: string, content: Bu
 
 // The hashes of the kept parts of the page the latest verdict was given for, or null when no prompt was printed for those
 // bytes before it.
-export function partsAsRead(subject: ShortSubject, vaultPath: string): unknown {
-  const { rows } = pageRows(subject, vaultPath);
+export function partsAsRead(subject: ShortSubject, vaultPath: string, options?: LedgerOptions): unknown {
+  const { rows } = pageRows(subject, vaultPath, options);
   const readAt = rows.findLastIndex((row) => row.event === 'reader');
   const sent = rows.slice(0, Math.max(readAt, 0)).findLast((row) => row.event === 'reader-sent');
   return sent && sent.sha256 === rows[readAt]?.sha256 ? sent.parts : null;
 }
 
-export function recordShort(subject: ShortSubject, vaultPath: string, row: ShortEvent, now: Date): void {
+export function recordShort(subject: ShortSubject, vaultPath: string, row: ShortEvent, now: Date, reader?: ReturnType<typeof ledgerReader>): void {
   const { root, file } = ledgerOf(subject, vaultPath);
   const { event, ...rest } = row;
-  appendLedgerRow(root, { ts: now.toISOString(), event, file, ...rest });
+  appendLedgerRow(root, { ts: now.toISOString(), event, file, ...rest }, { reader, now });
 }
 
 // The runs of this page that rows of its ledger name, oldest first.
@@ -186,11 +189,11 @@ export function shortChecks(state: ShortState, lintFindings: number, learnerRead
 }
 
 // A page over the size limit is refused before it is parsed. A hands-on page also needs a supported route and a passing replay.
-export function shortRefusal(subject: ShortSubject, vaultPath: string, content: Buffer): string | null {
+export function shortRefusal(subject: ShortSubject, vaultPath: string, content: Buffer, options?: LedgerOptions): string | null {
   const tooLarge = overShortMax(content);
   if (tooLarge) return tooLarge;
   let state: ShortState;
-  try { state = shortState(subject, vaultPath, content); } catch { return 'its recorded checks cannot be read'; }
+  try { state = shortState(subject, vaultPath, content, options); } catch { return 'its recorded checks cannot be read'; }
   if (state.claims === null) return 'needs a PASS or MERIT for its present content';
   try {
     const issue = shortRouteFindings(content.toString('utf8'), subject.workspace)[0];

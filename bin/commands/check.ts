@@ -17,6 +17,7 @@ import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
 import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { ledgerReader } from '../lib/gate-ledger.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
 import { ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
@@ -144,6 +145,7 @@ function expandBoundCodeGlob(glob: string, bindingRoot: string, worktreeRoot: st
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode> {
+  const ledger = ledgerReader();
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const schema = loadSchema(PLUGIN_ROOT);
@@ -261,7 +263,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
       const links = extractCodeLinks(text, lang);
       const rows = checkCodeLinks(links, entries, schema, versions, now);
       const root = ledgerRoot(abs, vaultPath);
-      const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, code: { lang, versions } });
+      const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, ledger, code: { lang, versions } });
       return { file, code: true, rows: withCodeApproval(codeRowsWithUnits(rows, links, codeUnits(text, lang)), decision) };
     }
     const { citations, skipped } = extractCitationsDetailed(text);

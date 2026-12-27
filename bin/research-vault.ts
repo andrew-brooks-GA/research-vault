@@ -71,6 +71,7 @@ export async function main(): Promise<void> {
         return `\\u{${point.toString(FALLBACK_HEX_RADIX)}}`;
       });
     process.stderr.write(`error: ${text}\n`);
-    process.exitCode = EXIT_ERROR;
+    const { LEDGER_BUSY } = await import('./lib/gate-contract.ts');
+    process.exitCode = err instanceof Error && 'code' in err && err.code === LEDGER_BUSY ? EXIT_FAIL : EXIT_ERROR;
   }
 }

@@ -8,8 +8,8 @@ import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import type { CodeContext, GateDecision } from './gate-decision.ts';
 import type { ManifestCache } from './gate-evidence.ts';
-import { relativeFile } from './gate-ledger.ts';
-import type { ConfigReadOptions } from './gate-ledger.ts';
+import { ledgerReader, relativeFile } from './gate-ledger.ts';
+import type { ConfigReadOptions, ReadLedger } from './gate-ledger.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { loadSchema } from './schema.ts';
@@ -17,7 +17,7 @@ import { screenName } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.
-export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null };
+export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null; ledger?: ReadLedger };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
@@ -26,7 +26,7 @@ type GateConfig = {
 };
 export type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
-  pending: string[];
+  pending: string[]; damaged?: number;
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
 type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
@@ -122,7 +122,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   // The index is the one git finds from cwd, so a worktree that inherits the binding above it is
   // judged by its own index, with the binding's globs and versions paths resolved at its own top; the ledger key stays
   // relative to the bound root, as `gate record` writes it.
-  function stagedGates(bindingRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = bindingRoot, now: Date = new Date(), flag?: unknown): StagedGate[] {
+  function stagedGates(bindingRoot: string, vaultPath: string, cfg?: GateConfig | null, cwd: string = bindingRoot, now: Date = new Date(), flag?: unknown, { ledger = ledgerReader() }: GateOptions = {}): StagedGate[] {
     function git(args: readonly string[], encoding?: BufferEncoding): string;
     function git(args: readonly string[], encoding: 'buffer'): Buffer;
     function git(args: readonly string[], encoding?: NonNullable<GitOptions['encoding']>): string | Buffer {
@@ -276,7 +276,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code });
+      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger });
       const missing = verdict || code ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
       return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };

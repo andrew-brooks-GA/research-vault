@@ -10,3 +10,8 @@ export const CLAIMS_EVENT = 'claims';
 export function isVerdict(value: unknown): value is (typeof VERDICTS)[number] {
   return VERDICTS.some(verdict => verdict === value);
 }
+
+export const LEDGER_BUSY = 'LEDGER_BUSY';
+export const ROW_FORMAT = 2;
+export const CLAIMS_PROVISIONAL = 'claims-provisional';
+export const CLAIMS_UNUSABLE = 'claims-unusable';

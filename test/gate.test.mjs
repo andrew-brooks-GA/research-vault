@@ -129,7 +129,7 @@ test('recordVerdict appends a row keyed to the current hash and gateStatus finds
   assert.ok(!('note' in teachGate.recordVerdict(root, file, 'MERIT')), 'note omitted when absent');
 });
 
-test('gateStatus skips a malformed ledger line', () => {
+test('gateStatus keeps a verdict recorded after a damaged ledger line', () => {
   const { root, file } = draft('hello\n');
   appendFileSync(join(root, LEDGER_FILENAME), '{not json\n');
   teachGate.recordVerdict(root, file, 'PASS');

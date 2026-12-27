@@ -14,8 +14,8 @@ import { createGateFiles } from './gate-files.ts';
 import type { GateFileSetup, GateOptions, GateStatus } from './gate-files.ts';
 import { contentHash, cutDraft, draftStateFor, hashUnits, withReviewHash } from './gate-format.ts';
 import type { CodeLanguage, DraftState, GateCut, GateFormatProvider, UnitHashes } from './gate-format.ts';
-import { installedReviewerHashes, ledgerRoot, ledgerRows, relativeFile } from './gate-ledger.ts';
-import type { LedgerRow } from './gate-ledger.ts';
+import { claimsRows, installedReviewerHashes, ledgerRoot, ledgerRows, readLedgerState, relativeFile } from './gate-ledger.ts';
+import type { LedgerRow, ReadLedger } from './gate-ledger.ts';
 import { markdownProvider } from './gate-markdown.ts';
 import { createGateRecorder } from './gate-record.ts';
 import { renderChangedUnits as renderUnits } from './gate-render.ts';
@@ -61,9 +61,9 @@ export function createGate(setup: GateSetup) {
       isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
   }
 
-  function buildSnapshot(repoRoot: string | null, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string, printPin: PinEvidencePrints = vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath)): GateSnapshot {
+  function buildSnapshot(repoRoot: string | null, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string, printPin: PinEvidencePrints = vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath), ledger: ReadLedger = readLedgerState): GateSnapshot & { damaged: number | undefined } {
     const file = repoRoot === null ? page : ledgerKey(repoRoot, page);
-    const rows = repoRoot === null ? [] : ledgerRows(repoRoot);
+    const { rows, damaged } = repoRoot === null ? { rows: [], damaged: undefined } : claimsRows(ledger(repoRoot), file);
     const reviewerHashes = installedReviewerHashes();
     const excerptIds = new Set<string>();
     for (const row of rows) {
@@ -79,7 +79,7 @@ export function createGate(setup: GateSetup) {
     }));
     const pinIds = new Set(units.flatMap(unit => (unit.pins ?? []).map(pin => pin.id)));
     const pinEvidence = new Map([...pinIds].map(id => [id, printPin(id)]));
-    return { file, sha256: contentHash(content), units, rows, reviewerHashes, excerptPrints: prints,
+    return { file, sha256: contentHash(content), units, rows, damaged, reviewerHashes, excerptPrints: prints,
       acceptsLegacyWholePass: acceptsLegacyWholePass(page), versions, pinEvidence };
   }
 
@@ -88,7 +88,7 @@ export function createGate(setup: GateSetup) {
     const content = opts?.content ?? readFileSync(page);
     const code = opts?.code === undefined ? workingCodeContext(repoRoot, page, opts) : opts.code;
     const cut = draftCut(content, page, code?.lang);
-    const snapshot = buildSnapshot(repoRoot, page, content, cut, code?.versions ?? null, opts?.vaultPath, printPin);
+    const snapshot = buildSnapshot(repoRoot, page, content, cut, code?.versions ?? null, opts?.vaultPath, printPin, opts?.ledger);
     return { content, cut, snapshot, decision: gateDecision(snapshot, pinProblem) };
   }
 
@@ -106,9 +106,9 @@ export function createGate(setup: GateSetup) {
 
   // The excerpts the last standing passing row that covers a unit names for it: a row of that unit, or else of another with
   // the same text.
-  function passedWith(repoRoot: string, filePath: string, unitId: string, unitHash: string, print: ExcerptPrints): Record<string, string> {
+  function passedWith(repoRoot: string, filePath: string, unitId: string, unitHash: string, print: ExcerptPrints, ledger: ReadLedger = readLedgerState): Record<string, string> {
     const file = ledgerKey(repoRoot, filePath);
-    const rows = ledgerRows(repoRoot);
+    const { rows } = claimsRows(ledger(repoRoot), file);
     const hashes = installedReviewerHashes();
     const passed = rows.filter((row: LedgerRow) => isPassingRow(row, file, hashes)).reverse().flatMap((row: LedgerRow) => {
       const ended = endedUnits(row, print);
@@ -129,11 +129,12 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256 }, decision } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256, damaged }, decision } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
     return {
       file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
+      ...(!verdict && damaged !== undefined && { damaged }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
@@ -142,9 +143,9 @@ export function createGate(setup: GateSetup) {
 
   // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
   // false when no ledger resolves or the file cannot be read. `teach next` and `teach export` ask this.
-  function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null): boolean {
+  function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null, { ledger }: GateOptions = {}): boolean {
     try {
-      const opts = { workspaceDir, vaultPath };
+      const opts = { workspaceDir, vaultPath, ...(ledger && { ledger }) };
       const root = ledgerRoot(file, vaultPath, opts);
       return Boolean(root && gateStatus(root, file, opts).verdict);
     } catch { return false; }
@@ -158,7 +159,7 @@ export function createGate(setup: GateSetup) {
   const { codeLang, findWorkspaces, gatedFiles, stagedGates, workingCodeContext } = createGateFiles({
     pluginRoot: PLUGIN_ROOT, files, pageDeps: (text, page) => setup.dependencies.pageDeps(text, page), ledgerKey, gateStatus, missingEvidence,
   });
-  const recordVerdict = createGateRecorder({ codeLang, draftCut, buildSnapshot, ledgerKey });
+  const { recordVerdict, verdictRow } = createGateRecorder({ codeLang, draftCut, buildSnapshot, ledgerKey });
 
   function renderChangedUnits(repoRoot: string, filePath: string, changed: readonly string[], units?: EvidenceUnit[]): string {
     return renderUnits(() => ledgerKey(repoRoot, filePath), changed, units);
@@ -166,7 +167,7 @@ export function createGate(setup: GateSetup) {
 
   return {
     changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass, workingCodeContext,
-    hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, referencedImages, referencedScripts,
+    hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, verdictRow, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };
 }

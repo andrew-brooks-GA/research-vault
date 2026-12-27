@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { isInsideWorkspaceFolder } from './containment.ts';
 import { FIT_PATH_LINE_BREAK_RE, fitReplies, removeRubric, restartFitReaders, rubricMatches, rubricPath, storeRubric } from './fit-store.ts';
 import type { FitReply } from './fit-store.ts';
+import type { ReadLedger } from './gate-ledger.ts';
 import { appendLedgerRow, ledgerRoot, ledgerRows } from './gate-ledger.ts';
 import { contentHash } from './gate-format.ts';
 import { teachGate } from './teach-gate.ts';
@@ -39,11 +40,13 @@ const ANSWER_EVIDENCE = /^ - "(.+)" - (\S.*)$/;
 const NEGATIVE_WORDS = /(?<![\p{L}\p{N}])(?:MISSED|MISFIT|CANNOT\s+TELL)(?![\p{L}\p{N}])/iu;
 const QUOTED_PHRASE = /"(?:\\.|[^"\\])*"|“[^”]*”/gu;
 
+type LedgerOptions = { ledger?: ReadLedger };
+
 type FitRefusal = { refusal: string[] };
 
-function recordedFitVerdict(root: string, page: string, hash: string): Verdict | null {
+function recordedFitVerdict(root: string, page: string, hash: string, { ledger }: LedgerOptions = {}): Verdict | null {
   const key = teachGate.ledgerKey(root, page);
-  const rows = ledgerRows(root).filter(({ event, fit }) => event === 'fit' && fit === hash);
+  const rows = ledgerRows(root, ledger).filter(({ event, fit }) => event === 'fit' && fit === hash);
   if (rows.some(({ verdict }) => verdict === 'MISFIT')) return 'MISFIT';
   return rows.findLast(({ file }) => file === key)?.verdict === 'FITS' ? 'FITS' : null;
 }
@@ -215,22 +218,22 @@ export function recordFit(root: string, subject: Subject, now = new Date()) {
   }
   const verdict: Verdict = misses.length ? 'MISFIT' : 'FITS';
   const file = teachGate.ledgerKey(root, subject.abs);
-  appendLedgerRow(root, { ts: now.toISOString(), event: 'fit', file, sha256: contentHash(page), fit, verdict, code, readers: readers.map(({ row }) => row) });
+  appendLedgerRow(root, { ts: now.toISOString(), event: 'fit', file, sha256: contentHash(page), fit, verdict, code, readers: readers.map(({ row }) => row) }, { now });
   let cleanupWarning;
   try { removeRubric(subject.workspace, path); }
   catch (err) { cleanupWarning = `gate fit: could not remove rubric scratch: ${show(err instanceof Error ? err.message : 'unknown error')}`; }
   return { verdict, lines: [`recorded fit ${verdict} for ${screenName(file)} @ ${fit.slice(0, FIT_HASH_DISPLAY_DIGITS)}`, ...misses], cleanupWarning };
 }
 
-export function fitStatus(root: string, subject: Subject): { hash: string; verdict: Verdict | null } {
+export function fitStatus(root: string, subject: Subject, options?: LedgerOptions): { hash: string; verdict: Verdict | null } {
   const hash = fitHash(subject);
-  return { hash, verdict: recordedFitVerdict(root, subject.abs, hash) };
+  return { hash, verdict: recordedFitVerdict(root, subject.abs, hash, options) };
 }
 
-export function lessonFits(page: string, vaultPath: string): boolean {
+export function lessonFits(page: string, vaultPath: string, options?: LedgerOptions): boolean {
   try {
     const subject = fitSubject(page);
     const root = subject && ledgerRoot(subject.abs, vaultPath, { workspaceDir: subject.workspace });
-    return Boolean(subject && root && fitStatus(root, subject).verdict === 'FITS');
+    return Boolean(subject && root && fitStatus(root, subject, options).verdict === 'FITS');
   } catch { return false; }
 }
