@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
-import { isInside } from '../bin/lib/containment.ts';
+import { displayPath, isInside } from '../bin/lib/containment.ts';
 import { fixVault, lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
@@ -115,7 +115,7 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
   let findings = write.result;
   if (write.refused) {
     const reason = write.refused.acknowledgementRequired
-      ? "writer lock recovery requires the user's acknowledgement. The user must check every machine with vault access for writers and consult Writer lock recovery in docs/REFERENCE.md."
+      ? `Tell the user: Writer lock recovery for the vault at ${displayPath(vaultPath)} needs your attention. Check every machine with vault access for writers and consult Writer lock recovery in ${displayPath(join(PLUGIN_ROOT, 'docs', 'REFERENCE.md'))}.`
       : write.refused.line;
     lines.push(`research-vault: lint --fix and the manifest were skipped after this edit: ${reason}`);
     try { findings = lintAndCompare(vaultPath, { now }); }

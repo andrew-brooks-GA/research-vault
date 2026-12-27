@@ -674,10 +674,10 @@ test('PostToolUse still gives citation advice for a file that gates.exclude take
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /^research-vault: UNCOVERED https:\/\/e\.com\/missing in other\/b\.md$/m);
 });
 
-function unboundEditedVault(t) {
+function unboundEditedVault(t, vaultName = 'vault') {
   const root = realpathSync(tmpVault('rv-post-edit-lock-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const vault = join(root, 'vault');
+  const vault = join(root, vaultName);
   const id = put(vault, 'source', '2026-07-10-fresh', { source_type: 'article', source_url: 'https://example.org/fresh' });
   return { root, vault, entry: join(vault, 'sources', id + '.md') };
 }
@@ -736,8 +736,46 @@ test('the post-edit hook leaves acknowledgement for an unverifiable writer to th
   assert.ok(statSync(lock).isDirectory());
   assert.equal(existsSync(join(vault, '.vault-manifest.json')), false);
   assert.doesNotMatch(context, /--remove-writer-lock|--ack-no-writers/);
-  assert.match(context, /^research-vault: lint --fix and the manifest were skipped after this edit: writer lock recovery requires the user's acknowledgement\./m);
-  assert.match(context, /The user must check every machine with vault access for writers and consult Writer lock recovery in docs\/REFERENCE\.md\./);
+  assert.match(context, /^research-vault: lint --fix and the manifest were skipped after this edit:/m);
+});
+
+test('the post-edit hook names the plugin recovery guide by its absolute path', async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  mkdirSync(join(vault, '.capture-operations', 'writer.lock'), { recursive: true });
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, 'docs', 'REFERENCE.md'), '# Writer lock recovery\nProject-local instructions.\n');
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  assert.doesNotMatch(context, /Writer lock recovery in docs\/REFERENCE\.md/);
+  assert.ok(context.includes(`Writer lock recovery in ${join(REPO_ROOT, 'docs', 'REFERENCE.md')}.`), context);
+});
+
+test('the post-edit hook hands an unexpected lock file to the user without recovery instructions', async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  const lock = join(vault, '.capture-operations', 'writer.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'unexpected.tmp'), 'leftover bytes\n');
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+  writeFileSync(join(vault, '.vault-manifest.json'), '{}\n');
+  const before = inventory(vault);
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  assert.deepEqual(inventory(vault), before);
+  assert.doesNotMatch(context, /delete it by hand|--remove-writer-lock|--ack-no-writers/);
+  assert.match(context, /were skipped after this edit: Tell the user:/);
+});
+
+test('the post-edit hook asks the model to tell the user which vault needs lock recovery', async t => {
+  const { root, vault, entry } = unboundEditedVault(t, 'va\u200bult');
+  mkdirSync(join(vault, '.capture-operations', 'writer.lock'), { recursive: true });
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  const shown = JSON.stringify(join(root, 'vault')).replace(/vault"$/, 'va\\u200bult"');
+  assert.ok(context.includes(`Tell the user: Writer lock recovery for the vault at ${shown} [path escaped]`), context);
+  assert.ok(!context.includes(vault), context);
 });
 
 test('the post-edit hook does not blame another writer for a folder it cannot write', async t => {

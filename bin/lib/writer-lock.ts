@@ -147,7 +147,10 @@ function inspectLock({ root, lock }: LockPlace) {
   assertInsideVault(root, lock);
   const names = readdirSync(lock);
   if (names.some(name => name !== 'owner.json')) {
-    return { problem: 'unexpected files in the lock directory. Check that no writer runs on any machine that can reach the vault, inspect the folder contents, then delete it by hand.' };
+    return {
+      problem: 'unexpected files in the lock directory. Check that no writer runs on any machine that can reach the vault, inspect the folder contents, then delete it by hand.',
+      acknowledgementRequired: true,
+    };
   }
   const identity = `${folder.dev}/${folder.ino}/${folder.birthtimeNs}`;
   if (!names.length) return { identity };
@@ -360,7 +363,9 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean, require
   const left = (line: string, acknowledgementRequired = false): LockState => ({ state: 'left', line, acknowledgementRequired });
   try {
     const first = inspectLock(place);
-    if (first.problem) return left(requireInit ? NOT_AN_EXISTING_VAULT : `${prefix}: ${first.problem}`);
+    if (first.problem) {
+      return requireInit ? left(NOT_AN_EXISTING_VAULT) : left(`${prefix}: ${first.problem}`, first.acknowledgementRequired);
+    }
     const parsed = parseOwner(first.bytes);
     if (requireInit && parsed.owner?.operationId !== 'init') return left(NOT_AN_EXISTING_VAULT);
     const decision = judgeOwner(parsed);

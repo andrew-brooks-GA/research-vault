@@ -674,8 +674,8 @@ export const COUPLINGS: Coupling[] = [
   ...['hooks/codex.ts', 'test/codex-hooks.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'the adapter passes the wait override for each post-edit handler', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names the skipped fix and manifest rebuild', 'were skipped after this edit'],
-  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context leaves lock recovery acknowledgement to the user', "writer lock recovery requires the user's acknowledgement"],
-  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points the user to the recovery instructions', 'Writer lock recovery in docs'],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context asks the model to identify the affected vault to the user', 'Tell the user: Writer lock recovery for the vault at'],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points to the recovery guide under the plugin root', "'docs', 'REFERENCE.md'"],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],
@@ -943,6 +943,7 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'docs/RELIABILITY.md', 'test/writer-lock.test.mjs']
     .flatMap(endpoint => ['no writer runs on any machine that can reach the vault', 'inspect the folder', 'delete it by hand'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'manual recovery when unexpected files block removal', literal])),
+  ['bin/lib/writer-lock.ts', 'test/posttooluse.test.mjs', 'the post-edit context omits the manual deletion instruction', 'delete it by hand'],
   ...['SECURITY.md', 'docs/REFERENCE.md', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'the sibling directory that claims a lock for removal', '-claim-']),
   ['bin/lib/process-identity.ts', 'SECURITY.md', 'the kernel boot identity source', 'boot_id'],

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Repeat security review, writer lock.** The post-edit hook asks the model to tell the user which vault needs attention, gives the plugin’s absolute recovery guide path, and uses the same notice when the lock folder contains unexpected files.
 - **Security review, writer lock:** The post-edit hook reports when recovery needs the user’s acknowledgement and points to the recovery guide. Documented how a lock in a repository vault can delay edits and writes, and corrected the capture protocol comment to describe the shared writer lock.
 - **Security review, malformed entries:** Session-start and pre-web report how many entries could not be parsed and point to `lint --check`. The file names and parser messages are kept in the CLI diagnostics.
 - **Internal:** the type of `writeManifest` asks for a vault whose lock was taken.
