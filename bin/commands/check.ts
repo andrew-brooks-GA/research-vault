@@ -136,6 +136,13 @@ function withCodeApproval(
   });
 }
 
+function expandBoundCodeGlob(glob: string, bindingRoot: string, worktreeRoot: string): string[] {
+  const matches = expandFiles([glob], worktreeRoot, isFitScratchPath);
+  if (worktreeRoot === bindingRoot) return matches;
+  const bindingMatches = expandFiles([glob], bindingRoot, isFitScratchPath);
+  return [...matches, ...bindingMatches.filter(insideFileFilter(worktreeRoot))];
+}
+
 export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode> {
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
@@ -160,7 +167,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   let fromBinding = false;
   let referenceGlobCount = 0;
   // No positional globs: fall back to the bound repo's `.research-vault.json` references.globs
-  // plus code.globs. Reference globs start at the binding; code globs can start at an inheriting worktree.
+  // plus code.globs. An inheriting worktree also expands code globs at its own top.
   if (!globs.length) {
     const references = cfg?.references?.globs ?? [];
     if (!Array.isArray(references) || !references.every((referenceGlob: unknown) => typeof referenceGlob === 'string')) throw new Error('check: expected reference globs');
@@ -196,8 +203,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // --check it fails the gate, since a check of nothing must not pass.
   const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
   const expanded = patterns.map((glob: string, index: number) => {
-    const root = fromBinding && index >= referenceGlobCount ? preferredCodeRoot(cwd) : base;
-    return { glob, all: expandFiles([glob], root, isFitScratchPath) };
+    const all = fromBinding && index >= referenceGlobCount
+      ? expandBoundCodeGlob(glob, repoRoot, preferredCodeRoot(cwd))
+      : expandFiles([glob], base, isFitScratchPath);
+    return { glob, all };
   });
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
   const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);

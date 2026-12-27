@@ -215,6 +215,29 @@ function boundFolderWithWorktrees(t) {
   return bound;
 }
 
+function boundFolderWithBothCodeGlobRoots(t) {
+  const bound = boundFolderWithWorktrees(t);
+  const worktree = checkout(join(bound.root, 'main'));
+  worktree.write('main/deps.txt', 'dep 1.2.3\n');
+  worktree.write('pkg/src/a.lua', code('dep', '1.2.3'));
+  return { bound, worktree };
+}
+
+test("check with no path inside a worktree lists the worktree file that the binding's glob names from the binding's folder", TIME_LIMIT, (t) => {
+  const { bound, worktree } = boundFolderWithBothCodeGlobRoots(t);
+  const before = snapshot(bound.root);
+  const [status, stdout, stderr] = worktree.cli('check', '--check');
+  assert.deepEqual(snapshot(bound.root), before);
+  assert.equal(status, 1, stderr || stdout);
+  assert.ok(stdout.split('\n').includes('STALE     src/show.lua:1 show  2026-01-01-fx-doc  (dep 1.2.3 -> 9.9.9)'), stdout);
+});
+
+test('check with no path inside a worktree leaves out the files of other checkouts', TIME_LIMIT, (t) => {
+  const { worktree } = boundFolderWithBothCodeGlobRoots(t);
+  const [, stdout] = worktree.cli('check', '--check');
+  assert.doesNotMatch(stdout, /^\S+\s+\.\.\/feat\/src\/show\.lua:1 /m);
+});
+
 test("gate status on a worktree file that the binding's glob names from the binding's folder compares its pin with the binding's versions file", TIME_LIMIT, (t) => {
   const bound = boundFolderWithWorktrees(t);
   const before = snapshot(bound.root);
