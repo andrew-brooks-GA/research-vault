@@ -918,3 +918,31 @@ test('a resumable capture that cannot read its lock record back says that the lo
   assert.deepEqual(result, { created: [], skipped: [], recoveryStateCreated: false, errors: [{ code: 'RECEIPT_IO', phase: 'lock', retryable: false,
     error: `writer lock ${lock}: failed at owner (EIO). The lock and its owner.json are still there. Stop all writers and other removals. To remove the lock run research-vault capture --remove-writer-lock --vault '${f.vault}'` }] });
 });
+
+test('a capture that leaves its lock folder is not retryable and writes nothing', async t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const lock = join(f.vault, '.capture-operations', 'writer.lock');
+  fs.writeFileSync(join(f.vault, 'README.md'), 'kept bytes');
+  const before = vaultFiles(f.vault);
+  const { openSync, rmdirSync } = fs.default;
+  const open = t.mock.method(fs.default, 'openSync', (path, ...args) => {
+    if (String(path).startsWith(lock + sep)) fail('EAGAIN');
+    return openSync(path, ...args);
+  });
+  const remove = t.mock.method(fs.default, 'rmdirSync', (path, ...args) => {
+    if (path === lock) fail('EIO');
+    return rmdirSync(path, ...args);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try { result = await f.run(); }
+  finally { open.mock.restore(); remove.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(vaultFiles(f.vault), before);
+  assert.deepEqual(fs.readdirSync(lock), []);
+  assert.equal(result.recoveryStateCreated, false);
+  assert.deepEqual(result.errors, [{ code: 'RECEIPT_IO', phase: 'lock', retryable: false, error: `writer lock ${lock}: failed at owner (EAGAIN). `
+    + `The lock folder could not be removed (EIO). writer lock ${lock}: holds no owner.json and names no process. `
+    + 'Stop all writers and other removals. Check every machine with vault access for writers. '
+    + `Only then run research-vault capture --remove-writer-lock --vault '${f.vault}' --ack-no-writers` }]);
+});

@@ -788,6 +788,11 @@ export const COUPLINGS: Coupling[] = [
   ...['mkdir', 'path'].map<Coupling>(stage =>
     ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the writer lock refusal stage', `'${stage}'`]),
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the refusal line of a fault in taking the lock', 'failed at'],
+  ['bin/lib/writer-lock.ts', 'test/capture-operation.test.mjs', 'the refusal line of a fault in taking the lock', 'failed at'],
+  ...['docs/REFERENCE.md', 'docs/RELIABILITY.md', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'a refusal names the lock folder its own writer left', 'lock folder could not be removed']),
+  ...['docs/REFERENCE.md', 'test/init.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'an empty lock without vault content is deleted by hand', 'delete only the empty lock folder by hand']),
   ...["'quote-matched'", "'inconclusive'", "'confirmed'", "'body'", "'page'", 'foundIn']
     .map<Coupling>(literal => ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the tests pin the inherited quote evidence', literal]),
   ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the test pins the inherited reason for an unfound quote',

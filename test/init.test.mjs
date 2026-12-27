@@ -508,3 +508,35 @@ test('the recovery command accepts the folder of an init that was killed', { tim
   assert.deepEqual(snapshotVault(vault), [['.capture-operations', null]]);
   assert.equal(runInit({ vaultPath: vault }).created, true);
 });
+
+const LEFT_LOCK = [['.capture-operations', null], [join('.capture-operations', 'writer.lock'), null]];
+const emptyLockLine = lock => `writer lock ${lock}: holds no owner.json and names no process. `
+  + 'The vault folder has no vault content, and the recovery command refuses such a lock there. '
+  + 'Check that no writer runs on any machine that can reach the vault, then delete only the empty lock folder by hand.';
+
+test('an init that leaves its lock folder in a new vault says to delete that folder by hand', t => {
+  const vault = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-left-')));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const { lock } = writerLockPlace(vault);
+  const { openSync, rmdirSync } = fs;
+  const refuse = code => { throw Object.assign(new Error('injected failure'), { code }); };
+  const open = t.mock.method(fs, 'openSync', (path, ...args) => dirname(String(path)) === lock ? refuse('EIO') : openSync(path, ...args));
+  const remove = t.mock.method(fs, 'rmdirSync', (path, ...args) => path === lock ? refuse('EROFS') : rmdirSync(path, ...args));
+  syncBuiltinESMExports();
+  let result;
+  try { result = runInit({ vaultPath: vault }); }
+  finally { open.mock.restore(); remove.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(snapshotVault(vault), LEFT_LOCK);
+  assert.deepEqual(result, { created: false, vaultPath: vault, exitCode: 2,
+    reason: `writer lock ${lock}: failed at owner (EIO). The lock folder could not be removed (EROFS). ${emptyLockLine(lock)}` });
+});
+
+test('an init that meets an empty lock in a new vault says to delete that folder by hand', t => {
+  const vault = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-empty-')));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const { lock } = writerLockPlace(vault);
+  mkdirSync(lock, { recursive: true });
+  const result = runInit({ vaultPath: vault });
+  assert.deepEqual(snapshotVault(vault), LEFT_LOCK);
+  assert.deepEqual(result, { created: false, vaultPath: vault, exitCode: 2, reason: emptyLockLine(lock) });
+});
