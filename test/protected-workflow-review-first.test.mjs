@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fieldsTheScriptReads } from './workflow-answers.mjs';
 
 const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
 const args = {
@@ -30,7 +31,7 @@ const nothingFound = { status: 'nothing-found' };
 const secret = 'caught-marker';
 const failure = new Error(secret);
 const setupMissing = { protected: false, code: 'setup-missing', runKey: args.runKey };
-const stop = (code, step) => ({ protected: true, code, runKey: args.runKey, ...(step ? { step } : {}) });
+const stop = (code, step) => ({ protected: true, code, runKey: args.runKey, ...(step ? { step: fieldsTheScriptReads(step) } : {}) });
 const roles = { Check: 'run-clerk', Read: 'page-reader', Sources: 'run-clerk', Judge: 'claim-judge', Plan: 'run-clerk', reviewer: 'run-reviewer', Review: 'run-clerk',
   'correcting judge': 'claim-judge', 'second reviewer': 'run-reviewer' };
 const labelled = ['reviewer', 'correcting judge', 'second reviewer'];
@@ -85,10 +86,12 @@ test('a version-2 run gives the reviewer the instruction that decides each entry
   }
 });
 
-test('a version-2 run calls the clerk while the publication is unselected or pending, and returns complete with the outcome and the counts', async () => {
+test('a version-2 run calls the clerk while the publication is unselected or pending, and returns complete', async () => {
   const published = { ...after({ status: 'complete' }), outcome: 'notes' };
   const { result, events } = await run({ Review: [after({ status: 'unselected' }), after({ status: 'pending' }), published] }, { version: 2 });
-  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: fieldsTheScriptReads(published) });
+  assert.equal(Object.hasOwn(result.step, 'outcome'), false);
+  assert.equal(Object.hasOwn(result.step, 'decisions'), false);
   assert.equal(events.filter(tag => tag === 'Review').length, 3);
   assert.equal(events.filter(tag => tag === 'reviewer').length, 1);
 });
@@ -100,7 +103,7 @@ for (const [what, last, code] of [
 ]) {
   test(`a version-2 run that ends with ${what} returns ${code} after one more clerk call`, async () => {
     const { result, events } = await run({ Review: [last] }, { version: 2 });
-    assert.deepEqual(result, { protected: true, code, runKey: args.runKey, step: last });
+    assert.deepEqual(result, { protected: true, code, runKey: args.runKey, step: fieldsTheScriptReads(last) });
     assert.equal(events.filter(tag => tag === 'Review').length, 1);
   });
 }
@@ -121,7 +124,7 @@ test('a version-2 run stops calling the clerk at its step limit while the public
 test('a version-3 run gives the reviewer the fields of a finding, every reason, and what against, group and note are; a version-2 run is told none of it', async () => {
   const published = { ...after({ status: 'complete' }), outcome: 'notes' };
   const { result, calls } = await run({ Review: [published] }, { version: 3 });
-  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: fieldsTheScriptReads(published) });
   const [instruction, old] = [reviewerPrompt({ calls }), reviewerPrompt(await run({ Review: [published] }, { version: 2 }))];
   const added = ['{kind, index, line, code, reason}', '{page, line}', '{page, claim}', '{entry, line}', 'the same group', 'from 1 to 50', 'at most 300 code points',
     'one finding for each place', 'in your own words', 'Copy no text of a page into it',
@@ -204,7 +207,7 @@ test('a version-4 run starts the correcting judge when a round is due and the se
     assert.deepEqual(task.match(/[a-z-]+-ticket/g), [ticket]);
     assert.deepEqual([options.agentType, options.model, options.phase], [`research-vault:${roles[tag]}`, 'opus', 'Review']);
   }
-  assert.deepEqual(outcome.result, { protected: true, code: 'complete', runKey: args.runKey, step: delivered });
+  assert.deepEqual(outcome.result, { protected: true, code: 'complete', runKey: args.runKey, step: fieldsTheScriptReads(delivered) });
 });
 
 test('a refused correction starts the correcting judge a second time with the refused items, and never a third time', async () => {
@@ -251,7 +254,7 @@ for (const correction of ['none', 'skipped-late']) {
     const published = { ...after({ status: 'complete' }), outcome: 'notes', correction, rounds: 1 };
     const outcome = await correct([round(correction), published]);
     assert.deepEqual(afterReview(outcome), ['Review', 'Review']);
-    assert.deepEqual(outcome.result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+    assert.deepEqual(outcome.result, { protected: true, code: 'complete', runKey: args.runKey, step: fieldsTheScriptReads(published) });
   });
 }
 
@@ -282,11 +285,12 @@ test('the second reviewer is told to give no decision for a kept entry and to de
 
 // Spec 60 D12: a version-5 run's synthesis can be supported except for parts of it.
 const IN_PART = { ...CORRECTING, version: 5 };
-test('the script takes a clerk answer with the outcome answered-in-part, the count supportedExcept and what was removed', async () => {
+test('a step answer with the outcome answered-in-part completes the run and none of its detail reaches the result', async () => {
   const published = { ...after({ status: 'complete' }), outcome: 'answered-in-part', decisions: { ...counts, supportedExcept: 1 }, removed: { statements: 2, entries: 1 },
     correction: 'skipped-late', rounds: 1 };
   const { result } = await correct([published], {}, IN_PART);
-  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: published });
+  for (const key of ['outcome', 'decisions', 'removed']) assert.equal(Object.hasOwn(result.step, key), false, key);
+  assert.deepEqual(result, { protected: true, code: 'complete', runKey: args.runKey, step: fieldsTheScriptReads(published) });
 });
 
 test('both reviewers of a version-5 run are told when to decide supported-except, what the server then takes out and when to flag instead; those of a version-4 run are told none of it', async () => {

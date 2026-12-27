@@ -12,6 +12,7 @@ import { checkQuotes } from '../bin/lib/quotes.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { researchReport, runResearchStep } from '../bin/lib/research-step.ts';
 import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { fieldsTheScriptReads } from './workflow-answers.mjs';
 
 const recover = async (fx, options) => (await import('../bin/lib/research-publication.ts')).recoverPublication(fx.runKey, { flag: fx.vault, now: NOW, lockWaitMs: 0, ...options });
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
@@ -383,7 +384,7 @@ test('the session\'s channels carry nothing of a withheld entry, a note or a vau
   const published = await step(fx);
   assert.deepEqual([published.publication, published.review], [{ status: 'complete' }, DECIDED]);
   const workflow = await workflowResult(fx, { Check: { ...sources, status: 'waiting' }, Sources: sources, Plan: planned, Review: published });
-  assert.deepEqual([workflow.code, workflow.step], ['complete', published]);
+  assert.deepEqual([workflow.code, workflow.step], ['complete', fieldsTheScriptReads(published)]);
   const reported = cli(fx, 'report', fx.runKey);
   assert.equal(JSON.parse(reported.stdout).findings.length, 1);
 

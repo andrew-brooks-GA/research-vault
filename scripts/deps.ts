@@ -182,23 +182,18 @@ export const COUPLINGS: Coupling[] = [
   ...['run_step', 'hand_in', 'read_evidence'].map<Coupling>(tool =>
     ['bin/lib/desk.ts', 'skills/research-orchestrate/protected-workflow', 'a protected task names its Desk tool', tool]),
   ['bin/lib/research-step.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PAGE_STATUSES', 'same-document'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page failure codes', 'invalid-address'],
-  ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page fill codes', 'other-address'],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PLAN_STATUSES', 'pending'],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_KINDS', "'added'"],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies DRAFT_KINDS', "'synthesis'"],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
-  ...['unselected', 'destination-changed', 'questions-only', 'named-entry-changed'].map<Coupling>(literal =>
-    ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
+  ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states', 'unselected'],
+  ['skills/research-orchestrate/protected-workflow', 'test/clerk-schema.test.mjs', 'the test pins the clerk schema fields', 'sameDocument'],
+  ['skills/research-orchestrate/protected-workflow', 'test/workflow-answers.mjs', 'the test helper projects the fields of the workflow step result', 'sameDocument'],
   ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction names two refusals of the hand-in', literal]),
   ...['dropped-qualification', 'single-account', 'says-otherwise', '300 code points', 'from 1 to 50'].map<Coupling>(literal =>
     ['bin/lib/research-verdict.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer\'s instruction copies REASONS and the limits of a group and a note', literal]),
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema uses the lint code pattern and its fixed failure code', 'lint-failed'],
   ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_STATUSES', 'passed'],
-  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies REVIEW_REPAIR_CODES', 'reviewer-missing'],
-  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies FINDING_CODES and the reviewer task explains them', 'misquoted'],
+  ['bin/lib/research-review.ts', 'skills/research-orchestrate/protected-workflow', 'the reviewer task explains FINDING_CODES', 'misquoted'],
   ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the reader prompt describes the hand-in shape, text rules and limits', '262144'],
   ['bin/lib/research-proposal.ts', 'skills/research-orchestrate/protected-workflow', 'the judge prompt describes the proposal shape, text rules and limits', 'other-section'],
   ['bin/lib/research-evidence.ts', 'skills/research-orchestrate/protected-workflow', 'the judge and reviewer prompts use the evidence views and their paging arguments', 'next'],
@@ -633,7 +628,6 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'test/research-correction.test.mjs', 'the tests read the stored second verdict by name', 'verdict-2.json'],
   ['bin/lib/research-evidence.ts', 'test/research-correction.test.mjs', 'the tests read the second reviewer\'s call count by name', 'review-evidence-count-2.json'],
   ['bin/lib/research-verdict.ts', 'test/research-correction.test.mjs', 'the tests compare the refusal of a decision on a kept entry', 'kept-entry'],
-  ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the number of verdicts a publication rests on', 'rounds'],
   ...['judge2', 'reviewer2'].map<Coupling>(ticket =>
     ['bin/lib/research-run.ts', 'skills/research-orchestrate/protected-workflow', 'the script gives a correction round\'s agent the ticket that start prints under this name', ticket]),
   ...['keep', 'replaces', 'no-proposal-left'].map<Coupling>(literal =>
@@ -645,9 +639,9 @@ export const COUPLINGS: Coupling[] = [
     'bin/lib/research-withheld.ts', 'test/research-verdict.test.mjs', 'test/research-correction.test.mjs', 'test/research-withheld.test.mjs',
     'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/research-verdict.ts', endpoint, 'the decision for a synthesis that is supported in part is given, explained or compared by this name', 'supported-except']),
-  ...['skills/research-orchestrate/protected-workflow', 'skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'test/research-correction.test.mjs',
+  ...['skills/research-orchestrate/SKILL.md', 'docs/REFERENCE.md', 'test/research-correction.test.mjs',
     'test/protected-workflow-review-first.test.mjs'].map<Coupling>(endpoint =>
-    ['bin/lib/research-publication.ts', endpoint, 'the outcome of a synthesis written in part is copied, explained or compared by this name', 'answered-in-part']),
+    ['bin/lib/research-publication.ts', endpoint, 'the outcome of a synthesis written in part is explained or compared by this name', 'answered-in-part']),
   ...['rounds', 'earlier', 'skipped-late'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/SKILL.md', 'the close-out reads the round\'s fields and values of the report', literal]),
   ...['firstVerdict', "'replaced'", "'dropped'", 'after-ledger-row'].map<Coupling>(literal =>
