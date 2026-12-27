@@ -99,6 +99,7 @@ type Citation = ReturnType<typeof extractCitations>[number];
 type EvidenceOptions = {
   extra?: readonly string[] | undefined;
   code?: CodeContext | null | undefined;
+  includeCodeAgeExemptions?: boolean;
   content?: Buffer | undefined;
   decision?: GateDecision | undefined;
   changed?: readonly string[] | null | undefined;
@@ -112,6 +113,7 @@ type Evidence = {
   uncovered: Citation[];
   units?: EvidenceUnit[];
   images?: EvidenceImage[];
+  codeAgeExemptIds?: ReadonlySet<string>;
 };
 type RenderEvidenceInput = {
   entries: readonly { id: unknown; type: unknown; status: unknown; stale: unknown; noBody: unknown }[];
@@ -239,7 +241,7 @@ function vaultReader(vaultPath: string, now: Date) {
   const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
   const day = isoDay(now);
   const schema = loadSchema(PLUGIN_ROOT);
-  const stale = new Set(listStale(vaultPath, { manifest, now: day }).map((staleRow: ReturnType<typeof listStale>[number]) => staleRow.id));
+  const stale = new Map(listStale(vaultPath, { manifest, now: day }).map(row => [row.id, row]));
   // `draft` is all the draft cites: an excerpt it names is selected for the whole of it (checkCitations).
   // An excerpt is on a list only through a citation: a note made from one that is not there yet brings the whole source.
   const list = (cites: Citation[], draft: readonly Citation[]) => {
@@ -253,17 +255,47 @@ function vaultReader(vaultPath: string, now: Date) {
       } else if (!uncovered.some((citation: Citation) => citation.type === checked.type && citation.value === checked.value)) uncovered.push({ type: checked.type, value: checked.value });
     }
     // The sources behind a listed note (spec 52 point 1). One step: a note named by a note is listed and not followed.
+    const sourcesByNote = new Map<string, string[]>();
     for (const noteEntry of [...hit.values()]) {
       if (noteEntry.type !== 'note') continue;
+      const sources: string[] = [];
       for (const id of noteEntry.sources || []) {
         const cited = byId.get(id);
         const source = cited?.excerpt_of && !hit.has(id) ? byId.get(cited.excerpt_of) : cited;
-        if (source) hit.set(source.id, source);
+        if (!source) continue;
+        hit.set(source.id, source);
+        sources.push(source.id);
       }
+      sourcesByNote.set(noteEntry.id, sources);
     }
-    return { hit, uncovered };
+    return { hit, uncovered, sourcesByNote };
   };
   return { manifest, schema, day, stale, list };
+}
+
+function codeAgeExemptions(
+  rows: ReturnType<typeof checkCodeLinks>,
+  extra: readonly string[],
+  sourcesByNote: ReadonlyMap<string, readonly string[]>,
+  stale: ReadonlyMap<string, ReturnType<typeof listStale>[number]>,
+): ReadonlySet<string> {
+  const namedExtras = new Set(extra);
+  const eligible = new Set<string>();
+  for (const [id, links] of Map.groupBy(rows, row => row.value)) {
+    if (!namedExtras.has(id) && links.every(row => row.key !== null && row.status === 'ok')) eligible.add(id);
+  }
+  // A source needs its own matching links. If a note brings it onto the list too,
+  // that note must also qualify. Follow only the edges actually used to build the list.
+  const blocked = [...sourcesByNote.keys()].filter(id => !eligible.has(id));
+  for (const note of blocked) {
+    for (const source of sourcesByNote.get(note) ?? []) {
+      if (eligible.delete(source) && sourcesByNote.has(source)) blocked.push(source);
+    }
+  }
+  return new Set([...eligible].filter(id => {
+    const assessment = stale.get(id);
+    return assessment !== undefined && 'ageDays' in assessment;
+  }));
 }
 
 function evidenceRange({ unit, start, end, row }: GateRange): UnitRange {
@@ -483,7 +515,7 @@ export function createGate(setup: GateSetup) {
   // A caller that already has the draft bytes and their decision can pass both for the unit's approval and pins.
   // `changed` (unit names, from `gate evidence --changed`) narrows the citations of a Markdown draft or a short page (changedCites).
   function evidenceFor(draftPath: string, vaultPath: string, options: EvidenceOptions = {}): Evidence {
-    const { extra = [], code = null, changed = null, now = new Date(), decision, content } = options;
+    const { extra = [], code = null, changed = null, now = new Date(), decision, content, includeCodeAgeExemptions } = options;
     if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
     const bytes = content ?? readFileSync(draftPath);
     const text = bytes.toString('utf8');
@@ -491,7 +523,7 @@ export function createGate(setup: GateSetup) {
     const cut = code ? null : draftCut(text, draftPath);
     const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, cut?.ranges ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
     const { manifest, schema, day, stale, list } = vaultReader(vaultPath, now);
-    const { hit, uncovered } = list(cites, links ? cites : extractCitations(text));
+    const { hit, uncovered, sourcesByNote } = list(cites, links ? cites : extractCitations(text));
     // A verdict ends with the excerpts it rests on, so the draft has to name them.
     const unnamed = extra.find((id: string) => hit.get(id)?.excerpt_of);
     if (unnamed !== undefined) throw new Error(`${screenText(unnamed)} is an excerpt: cite it in the draft and not with --extra`);
@@ -511,6 +543,7 @@ export function createGate(setup: GateSetup) {
       const { approval, verification } = decision ?? gateDecision(
         buildSnapshot(ledgerRoot(page, vaultPath), page, bytes, draftCut(bytes, page, code.lang), code.versions, vaultPath), pinProblem);
       const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
+      if (includeCodeAgeExemptions) out.codeAgeExemptIds = codeAgeExemptions(rows, extra, sourcesByNote, stale);
       const pending = new Set(approval.pending);
       const pinsByUnit = Map.groupBy(verification, pin => pin.unit);
       const units = codeUnits(text, code.lang);

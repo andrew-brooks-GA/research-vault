@@ -19,6 +19,28 @@ function setup(t) {
   return { root, vault, draft, out: join(root, 'review.json') };
 }
 const response = text => ({ status: 0, stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }) + '\n' + JSON.stringify({ type: 'turn.completed' }), stderr: '' });
+const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+
+function reviewWithFakeCodex({ root, draft, vault, out }, ...flags) {
+  const bin = join(root, 'bin');
+  const marker = join(root, 'codex-input');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nset -e\n/bin/cat > "$RV_CODEX_INPUT"\n' +
+    `printf '%s\\n' '${response('VERDICT: PASS').stdout}'\n`, { mode: 0o700 });
+  const result = spawnSync(process.execPath, [cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault, ...flags], {
+    cwd: root, env: testEnv({ PATH: bin, RV_CODEX_INPUT: marker }), encoding: 'utf8', timeout: 30000,
+  });
+  return { result, marker };
+}
+
+function setupPinnedReview(t) {
+  const { root, vault } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const draft = join(root, 'src/a.lua');
+  const entry = put(vault, 'source', '2020-01-01-pinned-doc', { source_type: 'article', volatility: 'fast' });
+  writeFileSync(draft, `-- per ${entry}@dep=1.2.3\nlocal function example()\n  return 1\nend\n`);
+  return { root, vault, draft, out: join(root, 'review.json') };
+}
 
 test('fresh Codex review declares exact evidence and preserves policy, without writing a ledger', t => {
   const options = setup(t);
@@ -86,7 +108,6 @@ test('S-23: host review codex starts the codex CLI with RESEARCH_VAULT_ALLOW_NET
     'printf \'%s\' "${RESEARCH_VAULT_ALLOW_NETWORK-unset}" > "$RV_CODEX_NETWORK"\n' +
     '/bin/cat > "$RV_CODEX_INPUT"\n' +
     `printf '%s\\n' '${response('VERDICT: PASS').stdout}'\n`, { mode: 0o700 });
-  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
   const result = spawnSync(process.execPath, [cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault], {
     cwd: root, env: testEnv({ PATH: bin, RV_CODEX_NETWORK: network, RV_CODEX_INPUT: input }), encoding: 'utf8', timeout: 30000,
   });
@@ -97,18 +118,34 @@ test('S-23: host review codex starts the codex CLI with RESEARCH_VAULT_ALLOW_NET
 });
 
 test('host review codex reports the --out path and ledger status on stderr', t => {
-  const { root, draft, vault, out } = setup(t);
-  const bin = join(root, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'codex'), '#!/bin/sh\n/bin/cat > /dev/null\n' +
-    `printf '%s\\n' '${response('VERDICT: PASS').stdout}'\n`, { mode: 0o700 });
-  const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault], {
-    cwd: root, env: testEnv({ PATH: bin }), encoding: 'utf8', timeout: 30000,
-  });
+  const options = setup(t);
+  const { result } = reviewWithFakeCodex(options);
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stderr.split('\n').find(line => line.startsWith('Codex review report: ')),
-    `Codex review report: ${out}; ledger unchanged`);
+    `Codex review report: ${options.out}; ledger unchanged`);
+});
+
+test('host review codex reviews a code file whose pinned entry is past its window when the pin equals the declared version', t => {
+  const options = setupPinnedReview(t);
+  const { root, draft, vault, out } = options;
+  const check = spawnSync(process.execPath, [cli, 'check', draft, '--vault', vault, '--check'], {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(check.status, 0, check.error?.message ?? check.stderr);
+
+  const { result, marker } = reviewWithFakeCodex(options);
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.ok(existsSync(marker));
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).verdict, 'PASS');
+});
+
+test('host review codex still refuses a stale entry behind a matching pin when --extra also names it', t => {
+  const options = setupPinnedReview(t);
+  const { result, marker } = reviewWithFakeCodex(options, '--extra', '2020-01-01-pinned-doc');
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.match(result.stderr, /review evidence is stale or superseded; verify it first/);
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(options.out), false);
 });
 
 test("S-23: SECURITY.md's inventory says what host review codex hands to codex and that RESEARCH_VAULT_ALLOW_NETWORK does not gate it", () => {

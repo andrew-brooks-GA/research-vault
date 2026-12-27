@@ -104,9 +104,11 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
     if (!changed.length) throw new Error('no changed units; check the existing gate status instead');
     if (changed.some((unit: string) => !isPlainName(unit))) throw new Error('review draft has a changed unit whose name cannot be printed as it is; give it a plain name');
     units = changed;
-    const data = gate.evidenceFor(file, vaultPath, { extra, changed, code, content: bytes, decision, now });
+    const data = gate.evidenceFor(file, vaultPath, { extra, changed, code, content: bytes, decision, now, includeCodeAgeExemptions: true });
     if (data.uncovered?.length) throw new Error('review evidence is uncovered');
-    if (data.entries.some((entry: { stale: boolean; status: unknown }) => entry.stale || entry.status === 'superseded')) throw new Error('review evidence is stale or superseded; verify it first');
+    if (data.entries.some(entry => entry.status === 'superseded' || (entry.stale && !data.codeAgeExemptIds?.has(entry.id)))) {
+      throw new Error('review evidence is stale or superseded; verify it first');
+    }
     if (data.units?.some((unit: { status: string }) => !['ok', 'prose'].includes(unit.status))) throw new Error('code evidence is not clean; run check --check');
     corpus = walkEntries(vaultPath);
     evidence = renderEvidence(data) + gate.renderChangedUnits(root, file, changed, data.units);
