@@ -174,7 +174,7 @@ function isInitializeResult(line: string): boolean {
 
 async function checkMcp(check: Check, run: RunEntry, packageFolder: string): Promise<void> {
   await check('MCP initialize', () => {
-    const manifest = registration(join(packageFolder, '.mcp.json'));
+    const manifest = registration(join(packageFolder, '.claude-plugin/plugin.json'));
     if (!isRecord(manifest) || !isRecord(manifest.mcpServers)) throw new Error('expected an mcpServers object');
     const entry = nodeEntry(manifest.mcpServers.desk);
     const request = {

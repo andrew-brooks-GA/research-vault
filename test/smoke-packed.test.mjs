@@ -58,7 +58,7 @@ function runFixture(folder, {
       { type: 'command', command: 'node', args: hookArgs },
     ] }] },
   }));
-  write(packed, '.mcp.json', JSON.stringify({
+  write(packed, '.claude-plugin/plugin.json', JSON.stringify({
     mcpServers: { desk: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/fixture-server.mjs'] } },
   }));
   write(packed, 'fixture-server.mjs', server);
@@ -91,6 +91,18 @@ test('the packed repository starts the CLI, hooks and MCP server', { timeout: li
   ]) {
     assert.ok(result.stdout.split('\n').includes(`${name}: PASS`), `missing passing check for ${name}`);
   }
+});
+
+test('the smoke check starts the MCP server that plugin.json names', { timeout: limit }, t => {
+  const folder = temp(t);
+  const marker = join(folder, 'mcp-started');
+  const result = runFixture(folder, { server: `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(marker)}, 'started');
+    ${initializeServer}
+  ` });
+  assert.match(result.stdout, /^MCP initialize: PASS$/m, result.stderr);
+  assert.equal(readFileSync(marker, 'utf8'), 'started');
 });
 
 test('a failed hook is reported and later checks still run', { timeout: limit }, t => {
