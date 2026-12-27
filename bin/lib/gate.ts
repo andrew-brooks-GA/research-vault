@@ -18,7 +18,7 @@ import type { GitOptions } from './git.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, codePathsRoot, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem, requireContainedCodeVault } from './codelinks.ts';
+import { langFor, codeFiles, codePathsRoot, matchingCodeFile, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem, requireContainedCodeVault } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
 import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
@@ -363,7 +363,8 @@ export function createGate(setup: GateSetup) {
     const abs = resolve(repoRoot, filePath);
     const codeRoot = codePathsRoot(repoRoot, linkedWorktreeTop(dirname(abs)));
     // ponytail: expands code.globs per call; switch to path.matchesGlob if large repos make this slow.
-    return codeFiles(cfg, repoRoot, isSkippedDirectory, codeRoot).includes(abs) ? { cfg, codeRoot, lang: langFor(extname(abs), cfg) } : null;
+    const file = matchingCodeFile(new Set(codeFiles(cfg, repoRoot, isSkippedDirectory, codeRoot)), codeRoot, abs);
+    return file === null ? null : { cfg, codeRoot, lang: langFor(extname(file), cfg) };
   }
 
   function workingCodeContext(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null): CodeContext | null {

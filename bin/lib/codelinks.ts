@@ -12,12 +12,12 @@
 // the first unit. Hashing removes the equals sign and value only from pins in comment text
 // whose trimmed value looks like a version. The gate requires a record for the new pinned version.
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { staleness } from './stale.ts';
 import { expandFiles } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
-import { isInside } from './containment.ts';
+import { isInside, realLocation } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
@@ -147,6 +147,16 @@ export function codeFiles(
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   requireContainedCodeVault(root, cfg.vault);
   return expandFiles(cfg.code.globs, codeRoot, isSkippedDirectory);
+}
+
+// Match a file reached through an alias using the spelling of the glob expansion's root.
+export function matchingCodeFile(files: ReadonlySet<string>, codeRoot: string, file: string): string | null {
+  if (files.has(file)) return file;
+  const realRoot = realLocation(codeRoot);
+  const realFile = realLocation(file);
+  if (realRoot === null || realFile === null) return null;
+  const rootedFile = resolve(codeRoot, relative(realRoot, realFile));
+  return files.has(rootedFile) && realLocation(rootedFile) === realFile ? rootedFile : null;
 }
 
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);

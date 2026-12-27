@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { reviewRequest } from '../bin/lib/codex-review.ts';
@@ -25,9 +25,10 @@ function checkout(root) {
     assert.equal(status, 0, stderr);
     return stdout;
   };
-  const git = (...args) => ok(run('git', [
+  const gitResult = (...args) => run('git', [
     '-c', 'user.name=Gate test', '-c', 'user.email=gate@example.invalid', '-c', 'commit.gpgsign=false', ...args,
-  ]));
+  ]);
+  const git = (...args) => ok(gitResult(...args));
   const cli = (...args) => run(process.execPath, [CLI, ...args]);
   const gate = (...args) => cli('gate', ...args);
   const check = () => gate('staged', '--check');
@@ -45,10 +46,10 @@ function checkout(root) {
     assert.ok(hash, 'gate evidence printed a review hash');
     ok(gate('record', file, 'PASS', '--expect', hash));
   };
-  return { root, git, cli, check, write, stage, review };
+  return { root, git, gitResult, cli, check, write, stage, review };
 }
 
-function repository(t, { nested = false, otherKey = false, trackVersions = true, commit = true, versionsFile = 'deps.txt', ignoredBinding = false } = {}) {
+function repository(t, { nested = false, otherKey = false, trackVersions = true, commit = true, versionsFile = 'deps.txt', ignoredBinding = false, codeGlobs = ['**/*.lua'] } = {}) {
   const root = tmpVault('rv-staged-versions-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const main = checkout(root);
@@ -58,7 +59,7 @@ function repository(t, { nested = false, otherKey = false, trackVersions = true,
   fixtureVault(join(root, 'research'));
   write('.research-vault.json', JSON.stringify({
     vault: 'research', gates: { globs: ['*.md'] },
-    code: { globs: ['**/*.lua'], versions: { dep: versionFile('dep', versionsFile), ...(otherKey && { other: versionFile('other', 'other.txt') }) } },
+    code: { globs: codeGlobs, versions: { dep: versionFile('dep', versionsFile), ...(otherKey && { other: versionFile('other', 'other.txt') }) } },
   }));
   write(versionsFile, 'dep 1.2.3\n');
   if (nested) {
@@ -112,7 +113,7 @@ test("gate status in a worktree that inherits the binding compares a pin with th
   assert.doesNotMatch(stdout, / -> /);
 });
 
-test("gate status on a code file in a separate repository below the bound root resolves code globs at the binding's folder", TIME_LIMIT, (t) => {
+function repositoryWithVendor(t) {
   const main = repository(t);
   const bindingFile = '.research-vault.json';
   const binding = JSON.parse(readFileSync(join(main.root, bindingFile), 'utf8'));
@@ -125,10 +126,103 @@ test("gate status on a code file in a separate repository below the bound root r
   vendor.git('init', '-q');
   vendor.git('add', '--', file, 'deps.txt');
   vendor.git('commit', '-qm', 'Add vendored code');
+  return { main, vendor, file: 'vendor/lib/src/show.lua' };
+}
 
-  const [status, stdout, stderr] = main.cli('gate', 'status', 'vendor/lib/src/show.lua');
+test("gate status on a code file in a separate repository below the bound root resolves code globs at the binding's folder", TIME_LIMIT, (t) => {
+  const { main, file } = repositoryWithVendor(t);
+  const [status, stdout, stderr] = main.cli('gate', 'status', file);
   assert.equal(status, 0, stderr);
   assert.match(stdout, / \(changed units: sym:show\)\n$/);
+});
+
+function temporaryFolder(t, prefix) {
+  const folder = tmpVault(prefix);
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+test('check and gate status run from a pre-commit hook of a linked worktree still refuse a stale pin', TIME_LIMIT, (t) => {
+  const main = repository(t, { codeGlobs: ['src/*.lua'] });
+  const folder = temporaryFolder(t, 'rv-worktree-hook-');
+  const worktree = checkout(join(folder, 'wt'));
+  main.git('worktree', 'add', '--detach', '--quiet', worktree.root);
+  worktree.stage('deps.txt', 'dep 9.9.9\n');
+  const hooks = join(folder, 'hooks');
+  mkdirSync(hooks);
+  const statuses = join(folder, 'statuses');
+  const node = `${shellQuote(process.execPath)} ${shellQuote(CLI)}`;
+  writeFileSync(join(hooks, 'pre-commit'), `#!/bin/sh
+${node} check --check src/show.lua
+check_status=$?
+${node} gate status --check src/show.lua
+gate_status=$?
+printf '%s\\n' "$check_status" "$gate_status" > ${shellQuote(statuses)}
+if [ "$check_status" -ne 0 ] || [ "$gate_status" -ne 0 ]; then exit 1; fi
+`, { mode: 0o755 });
+  const before = snapshot(worktree.root);
+  const index = worktree.git('ls-files', '--stage');
+  const head = worktree.git('rev-parse', 'HEAD');
+  const [status] = worktree.gitResult('-c', `core.hooksPath=${hooks}`, 'commit', '-qm', 'Bump dependency');
+  assert.equal(readFileSync(statuses, 'utf8'), '1\n1\n');
+  assert.equal(status, 1);
+  assert.equal(worktree.git('rev-parse', 'HEAD'), head);
+  assert.equal(worktree.git('ls-files', '--stage'), index);
+  assert.deepEqual(snapshot(worktree.root), before);
+});
+
+function linkedPath(t, root) {
+  const link = join(temporaryFolder(t, 'rv-bound-link-'), 'link');
+  symlinkSync(root, link, 'junction');
+  return link;
+}
+
+function linkedWorktreeWithStalePin(t) {
+  const { main, worktree } = repositoryWithWorktree(t);
+  const file = 'src/show.lua';
+  worktree.review(file);
+  main.write('deps.txt', 'dep 9.9.9\n');
+  worktree.write('deps.txt', 'dep 9.9.9\n');
+  return { main, worktree, file, linkedWorktree: join(linkedPath(t, main.root), 'wt') };
+}
+
+function assertStalePin([status, stdout, stderr]) {
+  assert.equal(status, 1, stderr || stdout);
+  assert.match(stdout, /dep 1\.2\.3 -> 9\.9\.9/);
+}
+
+test('gate status on a worktree file reached through a symbolic link gives the verdict of its physical path', TIME_LIMIT, (t) => {
+  const { main, worktree, file, linkedWorktree } = linkedWorktreeWithStalePin(t);
+  const before = snapshot(main.root);
+  assertStalePin(main.cli('gate', 'status', '--check', join(worktree.root, file)));
+  assertStalePin(main.cli('gate', 'status', '--check', join(linkedWorktree, file)));
+  assert.deepEqual(snapshot(main.root), before);
+});
+
+test("gate status on a file of a separate repository reached through a symbolic link keeps the binding's folder", TIME_LIMIT, (t) => {
+  const { main, vendor, file } = repositoryWithVendor(t);
+  main.review(file);
+  main.write('deps.txt', 'dep 9.9.9\n');
+  vendor.write('deps.txt', 'dep 9.9.9\n');
+  const before = snapshot(main.root);
+  assertStalePin(main.cli('gate', 'status', '--check', join(linkedPath(t, main.root), file)));
+  assert.deepEqual(snapshot(main.root), before);
+});
+
+test('check with a worktree cwd reached through a symbolic link refuses a stale pin', TIME_LIMIT, (t) => {
+  const { main, file, linkedWorktree } = linkedWorktreeWithStalePin(t);
+  const before = snapshot(main.root);
+  assertStalePin(main.cli('check', '--check', '--cwd', linkedWorktree, file));
+  assert.deepEqual(snapshot(main.root), before);
+});
+
+test('check from the physical folder with an absolute path through a symbolic link refuses a stale pin', TIME_LIMIT, (t) => {
+  const { main, file, linkedWorktree } = linkedWorktreeWithStalePin(t);
+  const before = snapshot(main.root);
+  assertStalePin(main.cli('check', '--check', join(linkedWorktree, file)));
+  assert.deepEqual(snapshot(main.root), before);
 });
 
 test("check in a worktree that inherits the binding compares a pin with the worktree's versions file", TIME_LIMIT, (t) => {

@@ -16,7 +16,7 @@ import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
-import { langFor, codeFiles, codePathsRoot, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { langFor, codeFiles, codePathsRoot, matchingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
 import { ledgerRoot } from '../lib/gate.ts';
 import { teachGate } from '../lib/teach-gate.ts';
@@ -209,7 +209,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
   const codeByRoot = new Map<string, Set<string>>();
   const versionsByRoot = new Map<string, Versions>();
-  const codeRootByFile = new Map<string, string>();
+  const codeByFile = new Map<string, { root: string; extension: string }>();
   function filesAt(root: string) {
     const cached = codeByRoot.get(root);
     if (cached) return cached;
@@ -229,8 +229,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   if (cfg?.code) {
     for (const file of files) {
       const root = codeRootFor(dirname(file));
-      if (filesAt(root).has(file)) {
-        codeRootByFile.set(file, root);
+      const match = matchingCodeFile(filesAt(root), root, file);
+      if (match !== null) {
+        codeByFile.set(file, { root, extension: extname(match) });
         versions ??= versionsAt(root);
       }
     }
@@ -245,10 +246,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     const file = relative(cwd, abs).replace(/\\/g, '/');
     const content = readFileSync(abs);
     const text = content.toString('utf8');
-    const codeRoot = codeRootByFile.get(abs);
-    if (codeRoot !== undefined) {
-      const versions = versionsAt(codeRoot);
-      const lang = langFor(extname(abs), cfg);
+    const code = codeByFile.get(abs);
+    if (code !== undefined) {
+      const versions = versionsAt(code.root);
+      const lang = langFor(code.extension, cfg);
       const links = extractCodeLinks(text, lang);
       const rows = checkCodeLinks(links, entries, schema, versions, now);
       const root = ledgerRoot(abs, vaultPath);
