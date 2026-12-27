@@ -3,7 +3,9 @@ import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
-import { walkEntries, readEntry, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { walkEntries, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { readUnlessMalformed } from './malformed.ts';
+import type { OnMalformed } from './malformed.ts';
 import { excerptProblem } from './excerpt.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -89,13 +91,15 @@ export function lastVerified(verifications?: ShapedFields['verifications'] | nul
     .map((verification: Readonly<Record<string, unknown>>) => verification.date).sort().pop() || null;
 }
 
-export function buildManifest(vaultPath: string, now: unknown = new Date()): Manifest {
+export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed }: { onMalformed?: OnMalformed | undefined } = {}): Manifest {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('buildManifest: now must be a Date');
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const { id, data } = readEntry(abs, { vaultPath });
+    const entry = readUnlessMalformed(abs, vaultPath, onMalformed);
+    if (!entry) continue;
+    const { id, data } = entry;
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,

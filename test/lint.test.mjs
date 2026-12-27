@@ -32,13 +32,12 @@ function invoke(vault, args) {
   return r;
 }
 const readers = [
-  ['search', '--text', 'good'],
   ['capture', '--type', 'source', '--title', 'New', '--source-type', 'article', '--url', 'https://example.org/new'],
   ['check', 'sources/2026-01-01-good.md'],
   ['verify', '--id', badId, '--method', 'human-spot-check', '--result', 'confirmed'],
-  ['related', badId], ['compile'], ['export'],
+  ['compile'], ['export'],
 ];
-for (const args of [...readers.slice(0, 3), ['lint', '--check']]) {
+for (const args of [...readers.slice(0, 2), ['lint', '--check']]) {
   test(`bad-entry parse failure names the path: ${args[0]}`, t => {
     const { vault, path } = damagedVault(t);
     writeFileSync(path, 'not frontmatter\n');

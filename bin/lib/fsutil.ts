@@ -14,7 +14,7 @@ const FILE_PERMISSIONS_MASK = 0o7777;
 
 type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined; includeRaw?: boolean };
 type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string };
-type ShapedEntry = Entry & { data: ShapedFields };
+export type ShapedEntry = Entry & { data: ShapedFields };
 type EntryData = Parameters<typeof serializeFrontmatter>[0];
 type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: number };
 

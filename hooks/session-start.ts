@@ -10,6 +10,8 @@ import { displayPath } from '../bin/lib/containment.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
+import { malformedNotice } from '../bin/lib/malformed.ts';
+import type { MalformedEntry } from '../bin/lib/malformed.ts';
 import { listStale } from '../bin/lib/stale.ts';
 import { reviewerHash, contentHash } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -69,8 +71,11 @@ export function main(): void {
         const now = new Date();
         // Preserve listStale's UTC day cutoff while retaining the full timestamp for citations.
         const today = isoDay(now);
-        const manifest = buildManifest(vaultPath, now);
+        const malformed: MalformedEntry[] = [];
+        const manifest = buildManifest(vaultPath, now, { onMalformed: (entry) => malformed.push(entry) });
         process.stdout.write(`research-vault: ${manifest.entries.length} entries; ${listStale(vaultPath, { now: today, manifest }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
+        const notice = malformedNotice(malformed);
+        if (notice) process.stdout.write(`research-vault: ${notice}\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);
         if (hit) {

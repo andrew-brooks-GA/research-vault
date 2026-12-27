@@ -51,6 +51,18 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/malformed.ts', 'docs/REFERENCE.md', 'the readers document which entries they leave out', 'cannot be parsed'],
+  ['bin/lib/malformed.ts', 'test/malformed.test.mjs', 'the readers show one notice for the malformed entries', 'cannot be parsed'],
+  ['bin/lib/malformed.ts', 'test/malformed.test.mjs', 'the notice names the command for diagnosing the entry', 'Run lint --check.'],
+  ['bin/lib/frontmatter.ts', 'test/malformed.test.mjs', 'the readers report the parser message for unclosed frontmatter', 'missing or malformed frontmatter'],
+  ['bin/lib/validate.ts', 'test/malformed.test.mjs', 'the readers report a field that should be a list', /must be (?:\$\{shape\}|a list)/],
+  ['bin/lib/embed.ts', 'test/malformed.test.mjs', 'semantic search reads windows from this index path', 'embeddings.jsonl'],
+  ['bin/commands/search.ts', 'test/malformed.test.mjs', 'search prefixes the malformed-entry notice', 'search: '],
+  ['bin/commands/related.ts', 'test/malformed.test.mjs', 'related prefixes the malformed-entry notice', 'related: '],
+  ['hooks/session-start.ts', 'test/malformed.test.mjs', 'the session summary still reports the entry and stale counts', /research-vault: .*entries; .*stale;/],
+  ['hooks/pre-web.ts', 'test/malformed.test.mjs', 'the hook prefixes the malformed-entry notice', 'research-vault: '],
+  ['hooks/pre-web.ts', 'test/malformed.test.mjs', 'the hook keeps its query context before the notice', 'Vault entries matching this query:'],
+  ['hooks/pre-web.ts', 'test/malformed.test.mjs', 'the hook keeps its no-match context before the notice', 'no entry matches ['],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the fit gate checks the reader’s answer and verdict form and the reserved negative words MISSED, MISFIT and CANNOT TELL'],
   ['agents/fit-reader.md', 'bin/lib/fit-store.ts', 'the prompt recorder checks the reader’s three-line prompt format', 'Fit hash: '],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the reader may use an absence quote for lines marked as absence by the rubric', '(absence)'],

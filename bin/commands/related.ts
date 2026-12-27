@@ -1,7 +1,10 @@
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sameWords } from '../lib/fsutil.ts';
 import { buildManifest } from '../lib/manifest.ts';
+import { malformedNotice } from '../lib/malformed.ts';
+import type { MalformedEntry } from '../lib/malformed.ts';
+import { displayPath } from '../lib/containment.ts';
 import { traverse } from '../lib/graph.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { resolveVault } from '../lib/resolve.ts';
@@ -13,7 +16,7 @@ import { JSON_INDENT } from '../lib/units.ts';
 
 type TraverseOptions = NonNullable<Parameters<typeof traverse>[2]>;
 type Direction = NonNullable<TraverseOptions['direction']>;
-type RelatedOptions = TraverseOptions & { now?: unknown };
+type RelatedOptions = TraverseOptions & { now?: unknown; malformed?: MalformedEntry[] };
 type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type Traversal = ReturnType<typeof traverse>;
 type TraversalNode = Traversal['nodes'][number];
@@ -35,10 +38,12 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIRECTIONS: Direction[] = ['out', 'in', 'both'];
 const USAGE = 'usage: related <id> [--depth N] [--direction out|in|both] [--rel a,b] [--format mermaid]';
 
-export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now }: RelatedOptions = {}): RelatedResult {
-  const manifest = buildManifest(vaultPath, now);
-  const rows = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
+export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1, direction = 'both', rels = null, now, malformed }: RelatedOptions = {}): RelatedResult {
+  const manifest = buildManifest(vaultPath, now, { onMalformed: malformed && ((entry) => malformed.push(entry)) });
   if (id === undefined) throw new Error('related requires an entry id');
+  const omitted = malformed?.find((entry) => basename(entry.path, '.md') === id);
+  if (omitted) throw new Error(`${displayPath(omitted.path)}: ${screenText(omitted.problem)}`);
+  const rows = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
   if (!rows.has(id)) throw new Error(`not found: ${id}${sameWords(vaultPath, id)}`);
   // Depth-1 unfiltered compatibility arrays; --depth/--direction/--rel do not affect them.
   const forward = [...new Set(manifest.edges.filter((edge: Edge) => edge.from === id).map((edge: Edge) => edge.to))].sort();
@@ -57,7 +62,8 @@ export function relatedTo(vaultPath: string, id: string | undefined, { depth = 1
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const fail = (msg: string) => { process.stderr.write(`${msg}\n${USAGE}\n`); return EXIT_ERROR; };
-  const opts: RelatedOptions = { now };
+  const malformed: MalformedEntry[] = [];
+  const opts: RelatedOptions = { now, malformed };
   if ('depth' in args) {
     opts.depth = Number(args.depth);
     if (!Number.isInteger(opts.depth) || opts.depth < 1) return fail('--depth must be an integer >= 1');
@@ -78,6 +84,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   const id = args._[1];
   const neighborhood = relatedTo(vaultPath, id, opts);
+  const notice = malformedNotice(malformed);
+  if (notice) process.stderr.write(`related: ${notice}\n`);
   // Mermaid is text: ids and relations from entries pass screenText (S-11). The default JSON is data,
   // escaped by JSON.stringify, and not screened.
   if (args.format === 'mermaid') {

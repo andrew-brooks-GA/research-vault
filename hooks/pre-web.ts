@@ -2,7 +2,10 @@
 // Optional, non-load-bearing: before WebFetch/WebSearch, search the vault for the query or URL and
 // hand the matches to the model as context. Never blocks the call; silent when no vault; always exits 0.
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
-import { walkEntries, readEntry } from '../bin/lib/fsutil.ts';
+import { walkEntries } from '../bin/lib/fsutil.ts';
+import type { ShapedEntry } from '../bin/lib/fsutil.ts';
+import { malformedNotice, readUnlessMalformed } from '../bin/lib/malformed.ts';
+import type { MalformedEntry } from '../bin/lib/malformed.ts';
 import { staleness } from '../bin/lib/stale.ts';
 import { lastVerified } from '../bin/lib/manifest.ts';
 import { termsOf } from '../bin/lib/terms.ts';
@@ -14,7 +17,6 @@ import { normalizeUrlSafe, verKey } from '../bin/lib/ids.ts';
 import { screenText } from '../bin/lib/screen.ts';
 import { textValue } from '../bin/lib/escape.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
-import type { ShapedFields } from '../bin/lib/validate.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -22,8 +24,7 @@ import { isoDay } from '../bin/lib/time.ts';
 
 type WebInput = { query?: unknown; prompt?: unknown; url?: unknown };
 type WebOptions = { now?: Date; text?: boolean; schema?: ReturnType<typeof loadSchema> };
-type WebEntry = ReturnType<typeof readEntry> & { data: ShapedFields };
-type WebHit = { e: WebEntry; score: number };
+type WebHit = { e: ShapedEntry; score: number };
 type FreshnessRow = Parameters<typeof staleness>[0] & { id: string };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,7 +40,6 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   // Every value from the vault or the query passes screenText (S-11): one line each, no hidden characters.
   let block: ReturnType<typeof matchBlock> = null;
   try { block = url ? matchBlock(loadBlocklist(vaultPath), toolInput.url) : null; } catch { /* lint reports the list */ }
-  const withBlock = (rest: string) => [block && `research-vault: this URL is on the vault's source blocklist (${screenText(block.pattern)}, ${screenText(block.scope)}): ${screenText(block.reason)}.`, rest].filter(Boolean).join('\n');
   const text = [toolInput.query, toolInput.prompt, toolInput.url].filter(Boolean).join(' ');
   const terms = termsOf(text).slice(0, QUERY_TERMS_MAX);
   // ponytail: term-count scoring over title+topics+summary; swap for the manifest search index if it proves too coarse.
@@ -50,9 +50,11 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
   const edgeFields = [...schema.fields.edge_fields.backlink, ...schema.fields.edge_fields.reference_only];
   const freshness: FreshnessRow[] = [];
   const hits: WebHit[] = [];
-  const urlHits: WebEntry[] = [];
+  const urlHits: ShapedEntry[] = [];
+  const malformed: MalformedEntry[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const entry = readEntry(abs, { vaultPath });
+    const entry = readUnlessMalformed(abs, vaultPath, (omitted) => malformed.push(omitted));
+    if (!entry) continue;
     // Keep the freshness inputs and edge check from the manifest pass. Matching needs the raw
     // values and walk order, including the distinction between a false summary and the string 'false'.
     freshness.push({ id: entry.id, volatility: entry.data.volatility || null, last_verified: lastVerified(entry.data.verifications) });
@@ -67,25 +69,31 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
     const score = terms.filter((term: string) => hay.includes(term)).length;
     if (score >= min) hits.push({ e: entry, score });
   }
+  const notice = malformedNotice(malformed);
+  const withNotices = (rest: string) => [
+    block && `research-vault: this URL is on the vault's source blocklist (${screenText(block.pattern)}, ${screenText(block.scope)}): ${screenText(block.reason)}.`,
+    rest,
+    notice && `research-vault: ${notice}`,
+  ].filter(Boolean).join('\n');
   freshness.sort((left, right) => left.id.localeCompare(right.id));
   const stale = new Set(freshness.filter((row) => staleness(row, schema, now)).map((row) => row.id));
   hits.sort((leftHit: WebHit, rightHit: WebHit) => rightHit.score - leftHit.score);
-  const line = (entry: WebEntry) => `- ${screenText(entry.id)} [${screenText(entry.data.type)}${stale.has(entry.id) ? ', STALE' : ''}] ${screenText(entry.data.title)}`;
+  const line = (entry: ShapedEntry) => `- ${screenText(entry.id)} [${screenText(entry.data.type)}${stale.has(entry.id) ? ', STALE' : ''}] ${screenText(entry.data.title)}`;
   const top = hits.slice(0, QUERY_HITS_MAX);
   // The usage log (spec 29): what was asked, what was surfaced. Free text only behind usage.text.
-  urlHits.sort((leftEntry: WebEntry, rightEntry: WebEntry) => leftEntry.id.localeCompare(rightEntry.id));
-  const ids = urlHits.length ? urlHits.map((urlEntry: WebEntry) => urlEntry.id) : top.map((hit: WebHit) => hit.e.id);
+  urlHits.sort((leftEntry: ShapedEntry, rightEntry: ShapedEntry) => leftEntry.id.localeCompare(rightEntry.id));
+  const ids = urlHits.length ? urlHits.map((urlEntry: ShapedEntry) => urlEntry.id) : top.map((hit: WebHit) => hit.e.id);
   try { appendUsage(vaultPath, { kind: 'queried', via: 'pre-web', tool: toolName, outcome: urlHits.length ? 'url-hit' : ids.length ? 'hits' : 'no-match', ids, text: opts.text ? terms.join(' ') : undefined }, opts.now); } catch { /* never change the hook's answer */ }
   const [urlHit] = urlHits;
   if (urlHit) {
-    if (urlHits.length === 1) return withBlock(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: it is due for verification)' : ''}. A URL citation with the same normalized URL resolves to that entry. At the same URL and version, capture reports a duplicate, or unhashed when storing text against a source without a content hash.`);
-    return withBlock(`research-vault: this URL is captured as more than one entry: ${urlHits.map((urlEntry: WebEntry) => {
+    if (urlHits.length === 1) return withNotices(`research-vault: this URL is already captured as ${screenText(urlHit.id)}${stale.has(urlHit.id) ? ' (STALE: it is due for verification)' : ''}. A URL citation with the same normalized URL resolves to that entry. At the same URL and version, capture reports a duplicate, or unhashed when storing text against a source without a content hash.`);
+    return withNotices(`research-vault: this URL is captured as more than one entry: ${urlHits.map((urlEntry: ShapedEntry) => {
       const subject = urlEntry.data.subject;
       return `${screenText(urlEntry.id)} (${screenText(verKey(isRecord(subject) ? subject.version : undefined) ?? 'no version')}, ${stale.has(urlEntry.id) ? 'STALE' : 'fresh'})`;
     }).join(', ')}; a citation by id selects a specific entry.`);
   }
-  if (top.length) return withBlock(`Vault entries matching this query:\n${top.map((hit: WebHit) => line(hit.e)).join('\n')}`);
-  return withBlock(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');
+  if (top.length) return withNotices(`Vault entries matching this query:\n${top.map((hit: WebHit) => line(hit.e)).join('\n')}`);
+  return withNotices(terms.length ? `research-vault: no entry matches [${screenText(terms.join(', '))}].` : '');
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
