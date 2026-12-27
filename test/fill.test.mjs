@@ -2,11 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, statSync, readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, statSync, readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { REPO_ROOT, testEnv, tmpVault, put } from './helpers.mjs';
+import { run as captureRun } from '../bin/commands/capture.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { htmlToText, mdToText, extractText } from '../bin/lib/extract.ts';
 import { fetchSource, rawFileUrl } from '../bin/lib/fetchsource.ts';
@@ -549,4 +550,54 @@ test('fillSource --discard refuses numeric notes alone without changing the vaul
   });
   assert.deepEqual(readFileSync(path), before);
   assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), ['sources', join('sources', '2026-01-01-numeric-notes.md')]);
+});
+
+function fillCommandFixture(t) {
+  const dir = realpathSync(tmpVault());
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = src(dir, '2026-01-01-fill-boundary');
+  mkdirSync(join(dir, '.capture-operations'));
+  const written = [];
+  const write = process.stdout.write;
+  t.mock.method(process.stdout, 'write', (chunk, ...args) => {
+    if (typeof chunk !== 'string' || !chunk.startsWith('{"id":')) return write.call(process.stdout, chunk, ...args);
+    written.push(JSON.parse(chunk));
+    return true;
+  });
+  const fill = fetch => captureRun({ vault: dir, fill: id, 'ack-data-egress': true, json: true, fetch });
+  return { dir, id, fill, written };
+}
+
+test('a fill keeps a verification added while its page was read', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  assert.equal(await fill(async () => {
+    src(dir, id, { verifications: [{ date: '2026-06-10', method: 'human-spot-check', result: 'confirmed', notes: 'Concurrent review' }] });
+    return page()();
+  }), 0);
+  assert.equal(entry(dir, id).data.verifications[0].notes, 'Concurrent review');
+});
+
+test('a fill reads its page with the lock free', async t => {
+  const { dir, fill } = fillCommandFixture(t);
+  const states = [];
+  assert.equal(await fill(async () => {
+    states.push(existsSync(join(dir, '.capture-operations', 'writer.lock')));
+    return page()();
+  }), 0);
+  assert.deepEqual(states, [false]);
+});
+
+test('a fill does not store the page of an address the source no longer has', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  let afterChange;
+  const exit = await fill(async () => {
+    src(dir, id, { source_url: 'https://example.org/another' });
+    afterChange = snapshot(dir);
+    return page()();
+  });
+  assert.equal(exit, 1);
+  assert.deepEqual(written, [{
+    id, result: 'unreachable', reason: "the source's address changed while its page was read",
+  }]);
+  assert.deepEqual(snapshot(dir), afterChange);
 });

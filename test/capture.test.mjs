@@ -1072,6 +1072,7 @@ test('capture --fill refuses without the network opt-in and leaves the source un
   const id = '2026-01-01-fill';
   handWrite(dir, 'sources', 'source', id, { source_type: 'article', source_url: 'https://8.8.8.8/article' });
   const path = join(dir, 'sources', `${id}.md`);
+  mkdirSync(join(dir, '.capture-operations'), { recursive: true });
   const before = readFileSync(path);
   const files = readdirSync(dir, { recursive: true }).sort();
   const request = t.mock.method(https, 'request', () => { throw new Error('test request'); });

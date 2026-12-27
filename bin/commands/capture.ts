@@ -17,7 +17,7 @@ import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { captureExcerpt } from '../lib/excerpt-capture.ts';
-import { fillSource } from '../lib/fill.ts';
+import { fillFromPage } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
@@ -374,14 +374,17 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const vaultPath = resolved.path;
   reportFallback(resolved);
   if (fill) {
-    // The fill uses its own clock for the verification and manifest.
-    const fillOutcome: { id: unknown; result: string; reason?: unknown; fetchedFrom?: string } = await fillSource(vaultPath, fill, {
+    const outcome = await fillFromPage(vaultPath, fill, {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: textFlag(args, 'content-file'),
       byId: textFlag(args, 'by-id'), allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
+    if (outcome.refused) return reportWriteRefusal('capture', outcome.refused);
+    const fillOutcome = outcome.result;
     // The text line's reason and fetched URL pass screenText (S-11). --json is data. A refusal can name several entries.
+    const reason = 'reason' in fillOutcome && fillOutcome.reason;
+    const fetchedFrom = 'fetchedFrom' in fillOutcome && fillOutcome.fetchedFrom;
     const reasonMax = fillOutcome.result === 'refused' ? DISPLAY_LINE_MAX : undefined;
-    process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${fillOutcome.reason ? `  (${screenText(fillOutcome.reason, reasonMax)})` : ''}${fillOutcome.fetchedFrom ? `  (read from ${screenText(fillOutcome.fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
+    process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${reason ? `  (${screenText(reason, reasonMax)})` : ''}${fetchedFrom ? `  (read from ${screenText(fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);
     return ['filled', 'kept', 'discarded'].includes(fillOutcome.result) ? EXIT_OK : EXIT_FAIL;
   }
   if (!batch) throw new Error('capture: expected a batch path');

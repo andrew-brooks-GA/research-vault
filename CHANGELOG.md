@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fill and quote checks:** `capture --fill` and `verify --quotes` read the page with the lock free and read the source again before they write.
 - **Verify under the writer lock:** `verify` reads and writes its entry under the lock, so that it does not lose another writer's row. `manifest --rebuild` and `init` take the lock too, and the recovery command accepts the folder of an `init` that was killed.
 - **Capture under the writer lock:** a capture looks for a duplicate and writes under the vault's writer lock. It reports `created`, `created-needs-repair`, `reused`, `conflict` or `failed`, for each row of a batch and with `--json`, and a batch lists the items it did not write.
 - **Writer lock, waiting:** `capture --operation-id` and `teach replay --store` wait up to 30 seconds for the lock, where they tried once, and a protected run checks its claim and its evidence again after the wait. `RESEARCH_VAULT_LOCK_WAIT_MS` changes the time. `LOCK_BUSY` is `retryable` when the holder runs.

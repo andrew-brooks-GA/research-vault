@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { sourceFile } from './excerpt.ts';
 import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
-import { buildManifest, writeManifest } from './manifest.ts';
+import { buildManifest, rebuildManifest } from './manifest.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
@@ -14,13 +14,20 @@ import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
 import { isoDay } from './time.ts';
+import { FETCH_ADDRESS_CHANGED, fetchOutcome, fetchProbe, replayFetch } from './deferred-fetch.ts';
+import { writeToVault } from './writer-lock.ts';
+import type { HeldVault, LockWait, VaultWrite } from './writer-lock.ts';
 
 type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'hash'> & {
   status?: number | undefined;
   url?: string;
 };
+type FillFetch = ((url: string, opts: { checkUrl: (url: string) => void }) => Promise<FillFetchResult>) & {
+  acceptsAddress?: (url: string | undefined) => boolean;
+};
 type FillOptions = {
   now?: string;
+  clock?: Date;
   cleanText?: (text: string) => string;
   preparedText?: ReturnType<typeof prepareFillText>;
   byId?: string | undefined;
@@ -30,7 +37,7 @@ type FillOptions = {
   replace?: boolean;
   ackDataEgress?: boolean;
   allowNetwork?: boolean;
-  fetch?: ((url: string, opts: { checkUrl: ReturnType<typeof sourceBlockCheck> }) => Promise<FillFetchResult>) | undefined;
+  fetch?: FillFetch | undefined;
 };
 type FillResult = { id: unknown } & (
   { result: 'refused' | 'unreachable'; reason: unknown } |
@@ -53,8 +60,8 @@ export function prepareFillText(body: Buffer, path: string, cleanText?: FillOpti
 
 // Page text for a source that holds none (spec 52 points 2, 3, 6 and 7). One result per call;
 // only `filled` and `discarded` change the entry.
-export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOptions = {}): Promise<FillResult> {
-  const clock = new Date();
+export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOptions = {}): Promise<FillResult> {
+  const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
   const refused = (reason: unknown): { id: unknown; result: 'refused'; reason: unknown } => ({ id, result: 'refused', reason });
   // The id comes from the command line and is joined into a path: an entry id and nothing else.
@@ -62,6 +69,8 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   if (!path) return refused(`not a source entry of this vault${sameWords(vaultPath, String(id), 'source')}`);
   const entry = readEntry(path);
   if (entry.data.type !== 'source') return refused('not a source entry of this vault');
+  const sourceUrl = entry.data.source_url;
+  if (opts.fetch?.acceptsAddress && !opts.fetch.acceptsAddress(sourceUrl)) return { id, result: 'unreachable', reason: FETCH_ADDRESS_CHANGED };
   if (entry.data.status !== 'active') return refused('not active');
   if (entry.data.excerpt_of) return refused('an excerpt; fill the source it is cut from');
   const now = opts.now || isoDay(clock);
@@ -88,7 +97,7 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   const write = (body: string, added: ReturnType<typeof row>) => {
     entry.data.verifications = [...rows, added];
     writeEntry(path, entry.data, sourceHeading(`${entry.data.title}`) + body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
-    writeManifest(vaultPath, buildManifest(vaultPath, clock));
+    rebuildManifest(vaultPath, clock);
   };
 
   if (opts.discard) {
@@ -114,7 +123,6 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
 
   const blocklist = loadBlocklist(vaultPath);
   const blocked = (url: unknown) => { const hit = matchBlock(blocklist, url); return hit && refused(blockedSourceMessage(hit)); };
-  const sourceUrl = entry.data.source_url;
   const block = blocked(sourceUrl) || blocked(rawFileUrl(sourceUrl));
   if (block) return block;
 
@@ -166,4 +174,19 @@ export async function fillSource(vaultPath: VaultRoot, id: unknown, opts: FillOp
   entry.data.updated = now;
   write(`${fencedBlock(text.text)}\n`, newRow);
   return { id, result: 'filled', textBytes, ...(fetchedFrom ? { fetchedFrom } : {}) };
+}
+
+export async function fillFromPage(vault: VaultRoot, id: unknown, options: FillOptions, wait: LockWait = {}): Promise<VaultWrite<FillResult>> {
+  const clock = options.clock ?? wait.now ?? new Date();
+  const opts = { ...options, clock };
+  const fetch = opts.fetch ?? (opts.allowNetwork ? fetchSource : undefined);
+  const locked = (fetch: FillOptions['fetch']) =>
+    writeToVault(vault, 'capture-fill', held => fillSource(held, id, { ...opts, fetch }), { ...wait, now: clock });
+  if (!fetch) return locked(undefined);
+  const probe = fetchProbe();
+  const first = await locked(probe.fetch);
+  const request = probe.request();
+  if (first.refused || !request) return first;
+  const reply = await fetchOutcome(() => fetch(request.address, { checkUrl: request.checkUrl }));
+  return locked(replayFetch(request.address, reply));
 }

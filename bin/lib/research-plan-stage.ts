@@ -170,7 +170,7 @@ export type AddedCheck = { page: number; sourceId: string; quote: string; source
 
 // Each added quote of a proposal, checked against the source its page maps to. With `withSource` each answer carries
 // the identity of the source as the check read it (the candidate stage of a version-2 run saves it).
-export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'vault' | 'runKey' | 'now'>, proposal: Proposal,
+export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'runKey' | 'now'>, held: HeldVault, proposal: Proposal,
   finished: ProposalSources, withSource = false): Promise<AddedCheck[]> {
   const checks: AddedCheck[] = [];
   for (const [index, { page, quote }] of proposal.added.entries()) {
@@ -178,7 +178,7 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'v
     const sourceId = addedSource(finished, page);
     let found;
     try {
-      [found] = await checkQuotes(ctx.vault, sourceId, [{ n: proposal.claims.length + index, quote }],
+      [found] = await checkQuotes(held, sourceId, [{ n: proposal.claims.length + index, quote }],
         { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, ...(withSource ? { withSource } : {}) });
     } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
@@ -192,15 +192,15 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'v
   return checks;
 }
 
-async function checkAdded(ctx: PlanContext, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
-  const checks = await checkAddedQuotes(ctx, proposal, finished);
+async function checkAdded(ctx: PlanContext, held: HeldVault, proposal: Proposal, finished: ProposalSources): Promise<Item[]> {
+  const checks = await checkAddedQuotes(ctx, held, proposal, finished);
   return checks.flatMap((check, index): Item[] => check.found ? [] : [{ kind: 'added', index, code: 'quote-not-found' }]);
 }
 
 type Prepared = { result: Result } | ({ path: string } & PlanLayout &
   ({ wrote: true; built: BuiltPlan } | { wrote: false }));
 
-async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<Prepared> {
+async function preparePlan(ctx: PlanContext, held: HeldVault, slot: number, finished: ProposalSources): Promise<Prepared> {
   const name = planFile(slot);
   try {
     const { path, entry } = runFile(ctx.run, name);
@@ -232,7 +232,7 @@ async function preparePlan(ctx: PlanContext, slot: number, finished: ProposalSou
     return { result: repair('input-changed') };
   }
   let missed;
-  try { missed = await checkAdded(ctx, proposal, finished); }
+  try { missed = await checkAdded(ctx, held, proposal, finished); }
   catch {
     ctx.assertClaim();
     return { result: repair('error') };
@@ -324,7 +324,7 @@ async function saveResult(ctx: PlanContext, slot: number, result: Result): Promi
 }
 
 export async function runPlanStage(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<'complete' | 'more' | 'lock-busy'> {
-  const prepared = await ctx.locked(() => preparePlan(ctx, slot, finished));
+  const prepared = await ctx.locked(held => preparePlan(ctx, held, slot, finished));
   if ('result' in prepared) return saveResult(ctx, slot, prepared.result);
   if (prepared.wrote) ctx.options.event?.('after-plan-file');
 

@@ -7,7 +7,7 @@ import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { assertControlledValues } from '../lib/validate.ts';
 import { listStale } from '../lib/stale.ts';
 import { readFileSync } from 'node:fs';
-import { checkQuotes } from '../lib/quotes.ts';
+import { findQuotes, recordQuotes } from '../lib/quotes.ts';
 import { networkAllowed } from '../lib/fetchsource.ts';
 import { screenText } from '../lib/screen.ts';
 import { applyVerification, findEntry } from '../lib/verification.ts';
@@ -70,9 +70,15 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const quotes = textFlag(args, 'quotes');
   if (quotes) {
     const { fetch } = args;
-    const out = await checkQuotes(vaultPath, id, parseJson(readFileSync(quotes, 'utf8')), {
+    const search = await findQuotes(vaultPath, id, parseJson(readFileSync(quotes, 'utf8')), {
       byId: textFlag(args, 'by-id'), runKey: textFlag(args, 'run'), allowNetwork: networkAllowed(), fetch: typeof fetch === 'function' ? fetch : undefined,
     });
+    let out;
+    if (search.found.some(item => item.row)) {
+      const outcome = await writeToVault(vaultPath, 'verify-quotes', held => recordQuotes(held, search), { now: search.clock });
+      if (outcome.refused) return reportWriteRefusal('verify', outcome.refused);
+      out = outcome.result;
+    } else out = search.found.map(item => item.result);
     process.stdout.write(JSON.stringify(out, null, 1) + '\n');
     return EXIT_OK;
   }

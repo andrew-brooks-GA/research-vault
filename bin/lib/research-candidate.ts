@@ -14,8 +14,9 @@ import { parseFrontmatter, serializeFrontmatter } from './frontmatter.ts';
 import { ENTRY_FOLDERS, readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
 import { entryIdOrNull, makeId } from './ids.ts';
-import { sourceIdentity } from './quotes.ts';
+import { sameSourceIdentity, sourceIdentity } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
+import type { HeldVault } from './writer-lock.ts';
 import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
 import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
@@ -136,8 +137,6 @@ function plainSource(vault: string, id: string) {
   } catch { return undefined; }
 }
 
-const sameIdentity = (left: SourceIdentity, right: SourceIdentity): boolean =>
-  left.sourceUrl === right.sourceUrl && left.subjectVersion === right.subjectVersion && left.bodySha256 === right.bodySha256;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 const text = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const exactKeys = (value: Record<string, unknown>, ...keys: string[]): boolean =>
@@ -232,7 +231,7 @@ function candidateAgrees(candidate: Candidate, specs: readonly BuiltSpec[], inpu
   if (candidate.binding.sources.length !== inputs.sources.length
       || !candidate.binding.sources.every((source, at) => {
         const saved = inputs.sources[at];
-        return saved !== undefined && source.id === saved.id && sameIdentity(source, saved);
+        return saved !== undefined && source.id === saved.id && sameSourceIdentity(source, saved);
       })) return false;
   if (candidate.entries.length !== specs.length) return false;
   const counts = { question: 0, note: 0, synthesis: 0 };
@@ -345,7 +344,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
       const added = addedQuotes[at];
       const source = inputs.sources.find(row => row.id === saved.sourceId);
       return added !== undefined && source !== undefined && saved.page === added.page && saved.quote === added.quote
-        && saved.sourceId === addedSource(research, added.page) && (saved.source === null || sameIdentity(saved.source, source));
+        && saved.sourceId === addedSource(research, added.page) && (saved.source === null || sameSourceIdentity(saved.source, source));
     })) return inconsistent();
   } catch (error) {
     return isBoundChange(error) ? changed() : inconsistent();
@@ -373,7 +372,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
 function sourcesChanged(vault: string, sources: readonly BoundSource[]): boolean {
   return sources.some(source => {
     const entry = plainSource(vault, source.id);
-    return !entry || !sameIdentity(sourceIdentity(entry), source);
+    return !entry || !sameSourceIdentity(sourceIdentity(entry), source);
   });
 }
 
@@ -382,7 +381,7 @@ const tagList = (value: unknown): string[] => Array.isArray(value) ? value.filte
 // The inputs of a new slot. The proposal and the evidence are read once, the added quotes are checked, and the file
 // that is written holds the hashes of what was read. Nothing of a later step reads those files another way.
 // A correction is given the first round's evidence: its files and sources as they were bound, and its added quotes.
-async function makeInputs(ctx: StageContext, slot: number, first: FirstRound | undefined, decisions: Decisions): Promise<{ wrote: true } | { stored: StoredResult }> {
+async function makeInputs(ctx: StageContext, held: HeldVault, slot: number, first: FirstRound | undefined, decisions: Decisions): Promise<{ wrote: true } | { stored: StoredResult }> {
   if (hasProhibitedFrontmatter(ctx.record.question)) return { stored: repair('invalid-value') };
   if (first && sourcesChanged(ctx.vault, first.sources)) return { stored: refused([SOURCE_CHANGED]) };
   const reader = boundReader(ctx.run, first?.candidate.binding.files);
@@ -404,7 +403,7 @@ async function makeInputs(ctx: StageContext, slot: number, first: FirstRound | u
   if (ids.some(id => !plainSource(ctx.vault, id))) return { stored: repair('input-changed') };
   let checks;
   const inherited = first?.added ?? [];
-  try { checks = await checkAddedQuotes(ctx, { ...proposal, added: proposal.added.slice(inherited.length) }, finished, true); }
+  try { checks = await checkAddedQuotes(ctx, held, { ...proposal, added: proposal.added.slice(inherited.length) }, finished, true); }
   catch {
     ctx.assertClaim();
     return { stored: repair('error') };
@@ -424,7 +423,7 @@ async function makeInputs(ctx: StageContext, slot: number, first: FirstRound | u
   // The identity the quote check read must be the identity saved for its source.
   if (added.some(row => {
     const source = sources.find(saved => saved.id === row.sourceId);
-    return !source || (row.source !== null && !sameIdentity(row.source, source));
+    return !source || (row.source !== null && !sameSourceIdentity(row.source, source));
   })) return { stored: repair('input-changed') };
   const read: Hashes = { ...first?.candidate.binding.files, ...reader.hashes() };
   const files: Hashes = {};
@@ -455,7 +454,7 @@ type Wrote = 'after-inputs-file' | 'after-plan-file' | 'after-candidate' | 'afte
 
 // One write of the stage, under the writer lock and the claim: the next file that is missing, or the plan result
 // that a fault before the candidate asks for. `done` when nothing is left to write, or when a fault is only answered.
-async function advance(ctx: StageContext, slot: number, { decisions, findings }: FirstVerdict): Promise<Wrote> {
+async function advance(ctx: StageContext, held: HeldVault, slot: number, { decisions, findings }: FirstVerdict): Promise<Wrote> {
   const state = readRunState(ctx.vault, ctx.run, ctx.runKey, roundOf(slot));
   if ('fault' in state || state.slot !== slot || state.planResult) return 'done';
   const first = firstRound(ctx, slot);
@@ -465,7 +464,7 @@ async function advance(ctx: StageContext, slot: number, { decisions, findings }:
     return 'after-plan-result';
   };
   if (!state.raw.inputs) {
-    const made = await makeInputs(ctx, slot, first, decisions);
+    const made = await makeInputs(ctx, held, slot, first, decisions);
     return 'stored' in made ? store(made.stored) : 'after-inputs-file';
   }
   const examined = examine(ctx, slot, state);
@@ -510,7 +509,7 @@ async function advance(ctx: StageContext, slot: number, { decisions, findings }:
 // is prepared against the first reviewer's `verdict`.
 export async function runCandidateStage(ctx: StageContext, slot: number, verdict: FirstVerdict = { decisions: [], findings: [] }): Promise<'complete'> {
   for (;;) {
-    const wrote = await ctx.locked(() => advance(ctx, slot, verdict));
+    const wrote = await ctx.locked(held => advance(ctx, held, slot, verdict));
     if (wrote === 'done') return 'complete';
     ctx.options.event?.(wrote);
     if (wrote === 'after-plan-result') return 'complete';
@@ -629,7 +628,7 @@ export const isKept = (candidate: Candidate, entry: EntryRef): boolean =>
 export function boundSource(vault: string, candidate: Candidate, sourceId: string) {
   const recorded = candidate.binding.sources.find(source => source.id === sourceId);
   const entry = recorded ? plainSource(vault, sourceId) : undefined;
-  if (!recorded || !entry || !sameIdentity(sourceIdentity(entry), recorded)) return 'changed';
+  if (!recorded || !entry || !sameSourceIdentity(sourceIdentity(entry), recorded)) return 'changed';
   return { body: entry.body, data: entry.data };
 }
 

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { sourceFile } from './excerpt.ts';
 import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
-import { buildManifest, writeManifest } from './manifest.ts';
+import { buildManifest, rebuildManifest } from './manifest.ts';
 import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
@@ -15,7 +15,7 @@ import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import { subjectVersionKey } from './ids.ts';
-import type { VaultRoot } from './resolve.ts';
+import type { HeldVault } from './writer-lock.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
 
@@ -42,10 +42,16 @@ export function sourceIdentity(entry: { data: { source_url?: string | undefined;
   const { source_url: sourceUrl, subject } = entry.data;
   return { sourceUrl: sourceUrl ?? null, subjectVersion: subjectVersionKey(subject), bodySha256: sha256Hex(entry.body) };
 }
+export const sameSourceIdentity = (left: SourceIdentity, right: SourceIdentity): boolean =>
+  left.sourceUrl === right.sourceUrl && left.subjectVersion === right.subjectVersion && left.bodySha256 === right.bodySha256;
+
 type QuoteResult = { n?: unknown; source?: SourceIdentity } & (
   | { found: false; refused?: true; reason: string }
   | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; rowAdded: boolean; context: string }
 );
+
+export type QuoteSearch = { id: string; source: SourceIdentity; clock: Date; now: string; pluginRoot: string;
+  found: { result: QuoteResult; row?: Verification }[] };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const QUOTE_CONTEXT_LINES = 2;
@@ -121,7 +127,7 @@ export function prepareLiveQuotes(body: Buffer, path: string, items: readonly un
 // for a quote found in the stored body (the line counts lines of the entry's body), and
 // `<quote hash 8>: <quote>` for one found on the fetched page (spec 54 item 5). The body and
 // `content_hash` are never changed.
-export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unknown, opts: QuoteOptions = {}): Promise<QuoteResult[]> {
+export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown, opts: QuoteOptions = {}): Promise<QuoteSearch> {
   const clock = new Date();
   buildManifest(vaultPath, clock);
   const path = sourceFile(vaultPath, String(id));
@@ -135,14 +141,14 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   const now = opts.now || isoDay(clock);
   const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
   const matchBody = stored ? matchText(entry.body.split('\n')) : undefined;
-  const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
+  const identity = sourceIdentity(entry);
+  const bodyHash = identity.bodySha256.slice(0, BODY_HASH_HEX_DIGITS);
+  const found: QuoteSearch['found'] = [];
+  const search = { id: String(id), source: identity, clock, now, pluginRoot: opts.pluginRoot || PLUGIN_ROOT, found };
   const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
-  const source = opts.withSource ? { source: sourceIdentity(entry) } : {};
+  const source = opts.withSource ? { source: identity } : {};
   // With the identity asked for, a source with no stored text is an answer and not a throw: each quote is not found.
-  if (!stored && !fetch && opts.withSource && Array.isArray(quotes)) {
-    return Array.from(quotes, (item: unknown): QuoteResult => ({ ...(item && typeof item === 'object' && 'n' in item ? { n: item.n } : {}), found: false, reason: 'this source holds no stored text', ...source }));
-  }
-  if (!stored && !fetch) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
+  if (!stored && !fetch && !opts.withSource) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
   const items: readonly unknown[] = quotes;
   let page: LivePage | undefined;
@@ -177,14 +183,16 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
   };
 
   const rows = entry.data.verifications || [];
-  const have = new Set(rows.filter((verification: Verification) => verification.method === 'quote-matched').map((verification: Verification) => /^[0-9a-f]{8}/.exec(`${verification.notes || ''}`)?.[0]));
-  const added: Verification[] = [];
-  const out: QuoteResult[] = [];
+  const have = recordedQuoteHashes(rows);
   for (const item of items) {
     const quote = quoteText(item);
     const base = { ...(item && typeof item === 'object' && 'n' in item ? { n: item.n } : {}), ...source };
+    if (!stored && !fetch) {
+      found.push({ result: { ...base, found: false, reason: 'this source holds no stored text' } });
+      continue;
+    }
     const short = quoteRefusal(quote);
-    if (short) { out.push({ ...base, found: false, refused: true, reason: short }); continue; }
+    if (short) { found.push({ result: { ...base, found: false, refused: true, reason: short } }); continue; }
     let hit = matchBody?.(quote);
     let foundIn: 'body' | 'page' = 'body', reason = 'not on one line or over adjacent lines of the stored text';
     if (!hit && fetch) {
@@ -196,24 +204,54 @@ export async function checkQuotes(vaultPath: VaultRoot, id: unknown, quotes: unk
         reason = stored ? 'not on one line or over adjacent lines of the stored text or of the fetched page' : 'not on one line or over adjacent lines of the fetched page';
       }
     }
-    if (!hit) { out.push({ ...base, found: false, reason }); continue; }
+    if (!hit) { found.push({ result: { ...base, found: false, reason } }); continue; }
     const { lines, context } = hit;
     const qh = sha256Hex(quote).slice(0, QUOTE_HASH_HEX_DIGITS);
-    const rowAdded = !have.has(qh);
-    if (rowAdded) {
-      have.add(qh);
-      added.push({ date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method: 'quote-matched',
-        result: foundIn === 'body' ? 'inconclusive' : 'confirmed',
-        notes: `${qh}${foundIn === 'body' ? ` L${lines[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, QUOTE_NOTE_EXCERPT_MAX)}` });
-    }
-    out.push({ ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded, context });
+    const result: QuoteResult = { ...base, found: true, foundIn, lines, occurrences: lines.length, rowAdded: false, context };
+    if (have.has(qh)) { found.push({ result }); continue; }
+    have.add(qh);
+    const row: Verification = { date: now, by_type: opts.byId ? 'agent' : 'human', by_id: opts.byId || '', method: 'quote-matched',
+      result: foundIn === 'body' ? 'inconclusive' : 'confirmed',
+      notes: `${qh}${foundIn === 'body' ? ` L${lines[0]}@${bodyHash}${opts.runKey ? ` ${opts.runKey}` : ''}` : ''}: ${quote.slice(0, QUOTE_NOTE_EXCERPT_MAX)}` };
+    found.push({ result, row });
   }
+  return search;
+}
+
+const quoteHash = (row: Verification): string | undefined => /^[0-9a-f]{8}/.exec(`${row.notes || ''}`)?.[0];
+const recordedQuoteHashes = (rows: readonly Verification[]) =>
+  new Set(rows.filter(row => row.method === 'quote-matched').map(quoteHash));
+
+export function recordQuotes(vault: HeldVault, search: QuoteSearch): QuoteResult[] {
+  const { id, source, clock, now, pluginRoot, found } = search;
+  if (!found.some(item => item.row)) return found.map(item => item.result);
+  const changed = () => new Error(`${id} changed while its quotes were checked; run the command again`);
+  const path = sourceFile(vault, id);
+  if (!path) throw changed();
+  const entry = readEntry(path);
+  if (entry.data.type !== 'source' || entry.data.excerpt_of || !sameSourceIdentity(sourceIdentity(entry), source)) throw changed();
+
+  const rows = entry.data.verifications || [];
+  const have = recordedQuoteHashes(rows);
+  const added: Verification[] = [];
+  const results = found.map(({ result, row }): QuoteResult => {
+    if (!row || !result.found) return result;
+    const hash = quoteHash(row);
+    if (have.has(hash)) return result;
+    have.add(hash);
+    added.push(row);
+    return { ...result, rowAdded: true };
+  });
   if (added.length) {
     entry.data.verifications = [...rows, ...added];
     // Only a quote found on the page as fetched now says the page still reads so.
-    if (added.some((addedRow: Verification) => addedRow.result === 'confirmed')) entry.data.updated = now;
-    writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
-    writeManifest(vaultPath, buildManifest(vaultPath, clock));
+    if (added.some(row => row.result === 'confirmed')) entry.data.updated = now;
+    writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(pluginRoot, { vaultPath: vault }), 'source'));
+    rebuildManifest(vault, clock);
   }
-  return out;
+  return results;
+}
+
+export async function checkQuotes(vault: HeldVault, id: unknown, quotes: unknown, opts?: QuoteOptions): Promise<QuoteResult[]> {
+  return recordQuotes(vault, await findQuotes(vault, id, quotes, opts));
 }
