@@ -19,11 +19,13 @@ export function readUnlessMalformed(absPath: string, vaultPath: string, onMalfor
   }
 }
 
-export function malformedNotice(entries: readonly MalformedEntry[]): string | null {
+export function malformedNotice(entries: readonly MalformedEntry[], format: 'cli' | 'hook' = 'cli'): string | null {
   const [first] = entries;
   if (!first) return null;
-  const reason = `${screenText(first.path)}: ${screenText(first.problem)}. Run lint --check.`;
-  return entries.length === 1
-    ? `1 entry is left out because it cannot be parsed: ${reason}`
-    : `${entries.length} entries are left out because they cannot be parsed, the first: ${reason}`;
+  const single = entries.length === 1;
+  const summary = single
+    ? '1 entry is left out because it cannot be parsed'
+    : `${entries.length} entries are left out because they cannot be parsed`;
+  const detail = format === 'hook' ? '' : `${single ? '' : ', the first'}: ${screenText(first.path)}: ${screenText(first.problem)}`;
+  return `${summary}${detail}. Run lint --check.`;
 }

@@ -71,7 +71,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
     const score = terms.filter((term: string) => hay.includes(term)).length;
     if (score >= min) hits.push({ e: entry, score });
   }
-  const notice = malformedNotice(malformed);
+  const notice = malformedNotice(malformed, 'hook');
   const withNotices = (rest: string) => [
     block && `research-vault: this URL is on the vault's source blocklist (${screenText(block.pattern)}, ${screenText(block.scope)}): ${screenText(block.reason)}.`,
     rest,

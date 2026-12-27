@@ -91,6 +91,20 @@ function webContext(result) {
   return JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
 }
 
+const hookBadId = '2026-01-01-filename-marker';
+const hookBadLine = 'Frontmatter line marker';
+const hookNotice = 'research-vault: 1 entry is left out because it cannot be parsed. Run lint --check.';
+
+function hookFixture(t) {
+  const sample = fixture(t, hookBadId);
+  writeFileSync(sample.path, `---\ntitle: Broken\n${hookBadLine}\n---\n`);
+  return sample;
+}
+
+function assertOmittedDetails(context) {
+  assert.deepEqual([hookBadId, hookBadLine].filter(marker => context.includes(marker)), [], context);
+}
+
 test('search answers from the entries it can parse and names the one it left out', t => {
   const sample = fixture(t);
   const result = command(sample, ['search', '--text', 'quartz', '--json']);
@@ -145,26 +159,29 @@ test("related refuses the id of a malformed entry with that entry's problem and 
   assert.equal(result.stderr, `error: ${badPath}: ${parseProblem}\n`);
 });
 
-test('session-start counts the entries it can parse and names the one it left out', t => {
-  const result = hook(fixture(t), 'session-start');
+test('session-start counts readable entries and omits malformed entry details', t => {
+  const result = hook(hookFixture(t), 'session-start');
   assert.equal(result.status, 0, result.stderr);
+  assertOmittedDetails(result.stdout);
   const lines = result.stdout.trimEnd().split('\n');
   assert.match(lines[0], /^research-vault: 2 entries; \d+ stale; /);
-  assert.equal(lines[1], `research-vault: ${oneNotice}`);
+  assert.equal(lines[1], hookNotice);
 });
 
-test('pre-web gives its matches and names the entry it left out', t => {
-  const context = webContext(web(fixture(t), { query: 'quartz' }));
+test('pre-web gives its matches and omits malformed entry details', t => {
+  const context = webContext(web(hookFixture(t), { query: 'quartz' }));
+  assertOmittedDetails(context);
   const lines = context.split('\n');
   assert.equal(lines[0], 'Vault entries matching this query:');
   assert.match(lines[1], /^- 2026-01-01-alpha .* Quartz alpha$/);
   assert.match(lines[2], /^- 2026-01-01-beta .* Quartz beta$/);
-  assert.equal(lines.at(-1), `research-vault: ${oneNotice}`);
+  assert.equal(lines.at(-1), hookNotice);
 });
 
-test('pre-web names the entry it left out when nothing matches', t => {
-  const context = webContext(web(fixture(t), { query: 'obsidian' }));
-  assert.equal(context, `research-vault: no entry matches [obsidian].\nresearch-vault: ${oneNotice}`);
+test('pre-web gives its no-match context and omits malformed entry details', t => {
+  const context = webContext(web(hookFixture(t), { query: 'obsidian' }));
+  assertOmittedDetails(context);
+  assert.equal(context, `research-vault: no entry matches [obsidian].\n${hookNotice}`);
 });
 
 test('an entry with a field of the wrong shape is left out in the same way', t => {

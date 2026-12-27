@@ -76,7 +76,7 @@ export function main(): void {
         const malformed: MalformedEntry[] = [];
         const manifest = buildManifest(vaultPath, now, { onMalformed: (entry) => malformed.push(entry) });
         process.stdout.write(`research-vault: ${manifest.entries.length} entries; ${listStale(vaultPath, { now: today, manifest }).length} stale; ${displayPath(vaultPath)} (${source})\n`);
-        const notice = malformedNotice(malformed);
+        const notice = malformedNotice(malformed, 'hook');
         if (notice) process.stdout.write(`research-vault: ${notice}\n`);
         // Walk only a bound repo: a config or default vault resolves from anywhere, including ~.
         const hit = source === 'project' && findProjectConfig(cwd);
