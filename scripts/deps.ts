@@ -81,6 +81,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/malformed.ts', 'test/malformed.test.mjs', 'the readers show one notice for the malformed entries', 'cannot be parsed'],
   ['bin/lib/malformed.ts', 'test/malformed.test.mjs', 'the notice names the command for diagnosing the entry', 'Run lint --check.'],
   ['bin/lib/frontmatter.ts', 'test/malformed.test.mjs', 'the readers report the parser message for unclosed frontmatter', 'missing or malformed frontmatter'],
+  ['bin/lib/frontmatter.ts', 'test/batch.test.mjs', 'duplicate-only capture reports the parser message for unclosed frontmatter', 'missing or malformed frontmatter'],
   ['bin/lib/validate.ts', 'test/malformed.test.mjs', 'the readers report a field that should be a list', /must be (?:\$\{shape\}|a list)/],
   ['bin/lib/embed.ts', 'test/malformed.test.mjs', 'semantic search reads windows from this index path', 'embeddings.jsonl'],
   ['bin/commands/search.ts', 'test/malformed.test.mjs', 'search prefixes the malformed-entry notice', 'search: '],

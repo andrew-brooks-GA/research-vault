@@ -172,9 +172,10 @@ function runSpecs(vaultPath: VaultRoot, plan: readonly unknown[], cliOpts: Batch
       for (const ref of refs) errors.push({ index, error: ref ? `unresolved reference: ${ref}` : errorMessage(prepareError) });
     }
   });
-  if (!pending.length || (errors.length && !cliOpts.continue)) return { errors, created: [], skipped };
-  // Keep the pre-write manifest check even if no item needed it to validate references.
+  if (errors.length && (!pending.length || !cliOpts.continue)) return { errors, created: [], skipped };
+  // Validate the vault even if every item was skipped as a duplicate.
   loadEntries();
+  if (!pending.length) return { errors, created: [], skipped };
 
   const created = [];
   let failing = null;

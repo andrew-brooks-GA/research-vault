@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, existsSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync, rmSync, readlinkSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { REPO_ROOT, testEnv } from './helpers.mjs';
 import { runBatch, run, ingest } from '../bin/commands/capture.ts';
+import { main } from '../bin/research-vault.ts';
 import { makeId } from '../bin/lib/ids.ts';
 import { sha256Tagged } from '../bin/lib/hash.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
@@ -615,6 +616,37 @@ test('batch: a plan captured twice is skipped the second time', t => {
       { index: 1, id: '2026-06-12-steady-answer', reason: 'entry id 2026-06-12-steady-answer already exists in notes/ (supersede via verify, do not overwrite)' },
     ],
   });
+});
+
+test('batch: an identical replay refuses a vault with a malformed entry without writes', async t => {
+  const { dir, root, plan } = batchFixture(t, JSON.stringify([{ type: 'question', title: 'Replay question' }]));
+  assert.match(relative(realpathSync(tmpdir()), root), /^rv-batch-[^/\\]+$/);
+  assert.equal(dir, join(root, 'v'));
+  const first = runBatch(dir, plan, NOW);
+  assert.deepEqual(first.errors, []);
+  assert.equal(first.created.length, 1);
+  mkdirSync(join(dir, 'notes'), { recursive: true });
+  writeFileSync(join(dir, 'notes', '2026-01-01-broken.md'), '---\ntitle: Broken\n');
+  const before = snapshotBatchVault(dir);
+
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(NOW.now) });
+  const argv = process.argv, exitCode = process.exitCode;
+  const stdout = t.mock.method(process.stdout, 'write', () => true);
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  let status;
+  try {
+    process.argv = [process.execPath, 'research-vault', 'capture', '--cwd', root, '--vault', dir, '--batch', plan];
+    await main();
+    status = process.exitCode;
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.equal(status, 2, stdout.mock.calls.map(call => call.arguments[0]).join(''));
+  assert.match(stderr.mock.calls.map(call => call.arguments[0]).join(''),
+    /notes[/\\]2026-01-01-broken\.md: missing or malformed frontmatter/);
 });
 
 test('batch: a question that appears with other content during the write is an error and keeps its bytes', async t => {
