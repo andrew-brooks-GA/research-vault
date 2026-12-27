@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, symlinkSync,
@@ -8,8 +7,9 @@ import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readd
 import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
-import { handInProposal, PROPOSAL_LIMITS } from '../bin/lib/research-proposal.ts';
+import { prepareProposalHandIn, noPreflight, PROPOSAL_LIMITS } from '../bin/lib/research-proposal.ts';
 import { cancelRun, checkHandInTicket, createRun } from '../bin/lib/research-run.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { testEnv, tmpVault, watchFileOpens } from './helpers.mjs';
 
 // Contract limits in code points: title 200, summary 300, question 600, claim 600,
@@ -60,7 +60,7 @@ function proposal() {
 }
 
 function run(vault, now = NOW) {
-  const issued = createRun(vault, { question: 'What do the references say?', slots: 1, storeText: true, liveCheck: false }, now);
+  const issued = createRun(vault, { question: 'What do the references say?', slots: 1, storeText: true, liveCheck: false }, now, undefined, { version: 1 });
   return { ...issued, folder: join(vault, '.research-tasks', issued.runKey) };
 }
 
@@ -954,6 +954,8 @@ test('two overlapping library hand-ins publish one proposal and refuse the losin
   const checked = checkHandInTicket(fx.tickets.judge, fx);
   assert.equal(checked.reason, undefined);
   const before = state(fx.vault);
+  const firstStore = prepareProposalHandIn(checked, first, noPreflight);
+  const secondStore = prepareProposalHandIn(checked, second, noPreflight);
   const publish = fs.linkSync;
   let winner;
   let loser;
@@ -963,12 +965,12 @@ test('two overlapping library hand-ins publish one proposal and refuse the losin
       if (destination === file(fx, FIRST) && winner === undefined) {
         fs.linkSync = publish;
         syncBuiltinESMExports();
-        winner = handInProposal(checked, second);
+        winner = secondStore();
       }
       return publish(source, destination);
     };
     syncBuiltinESMExports();
-    loser = handInProposal(checked, first);
+    loser = firstStore();
   } finally {
     fs.linkSync = publish;
     syncBuiltinESMExports();
@@ -984,37 +986,21 @@ test('two overlapping Desk hand-ins of the same proposal both accept and write o
   const fx = await finishedFixture(t, undefined, new Date());
   const result = proposal();
   const before = state(fx.vault);
-  const publish = fs.linkSync;
-  const script = `
-    import { readFileSync } from 'node:fs';
-    import { handleDeskMessage } from ${JSON.stringify(new URL('../bin/lib/desk.ts', import.meta.url).href)};
-    const { call, options } = JSON.parse(readFileSync(0, 'utf8'));
-    process.stdout.write(JSON.stringify(await handleDeskMessage(call, options)));
-  `;
-  let child;
-  // Run a second Desk caller while the first is paused just before exclusive publication.
-  const link = t.mock.method(fs, 'linkSync', (source, destination) => {
-    if (destination === file(fx, FIRST)) {
-      child = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
-        cwd: fx.cwd, env: testEnv({ RESEARCH_VAULT_PATH: fx.vault }), encoding: 'utf8', timeout: 10000,
-        input: JSON.stringify({ call: request('hand_in', { ticket: fx.tickets.judge, result }),
-          options: { cwd: fx.cwd, flag: fx.vault } }),
-      });
-    }
-    return publish(source, destination);
-  });
-  syncBuiltinESMExports();
-  let loser;
-  try { loser = await handIn(fx, result); }
-  finally {
-    link.mock.restore();
-    syncBuiltinESMExports();
+  const lock = takeWriterLock(fx.vault, 'test-overlapping-hand-ins', fx.now);
+  assert.equal(lock.stage, undefined);
+  function waitingHandIn() {
+    const waiting = Promise.withResolvers();
+    const answer = handIn(fx, result, { lockPollMs: 10, event: point => {
+      if (point === 'waiting-for-writer-lock') waiting.resolve('waiting');
+    } });
+    return { answer, waiting: Promise.race([waiting.promise, answer]) };
   }
-  assert.ok(child, 'a second caller reached the publication race');
-  if (child.error) throw child.error;
-  assert.equal(child.status, 0, child.stderr);
-  assert.deepEqual(JSON.parse(child.stdout).result, ACCEPTED);
-  assert.deepEqual(loser, ACCEPTED);
+  const first = waitingHandIn();
+  const second = waitingHandIn();
+  try {
+    assert.deepEqual(await Promise.all([first.waiting, second.waiting]), ['waiting', 'waiting']);
+  } finally { lock.release(); }
+  assert.deepEqual(await Promise.all([first.answer, second.answer]), [ACCEPTED, ACCEPTED]);
   assert.deepEqual(load(fx), envelope(result));
   const relative = file(fx, FIRST).slice(fx.vault.length + 1);
   assert.deepEqual(state(fx.vault).filter(([path]) => path !== relative), before);

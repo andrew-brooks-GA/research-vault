@@ -22,6 +22,7 @@ const NUMERIC_STATUS = '\\d+\\.\\d+ s';
 const NPM_SCRIPTS = ['typecheck', 'lint', 'lint:self'];
 const NODE_SCRIPTS = {
   'drift': 'scripts/check-agentsmd-drift.mjs',
+  'generated blocks': 'scripts/generated-blocks.mjs',
   'encoding': 'scripts/check-encoding.mjs',
   'gate staged': 'bin/research-vault.mjs',
 };
@@ -136,7 +137,7 @@ while (${condition}) {
 }
 `;
 
-test('npm run check starts its six fast checks together', { timeout: TEST_LIMIT_MS }, async (context) => {
+test('npm run check starts its seven fast checks together', { timeout: TEST_LIMIT_MS }, async (context) => {
   const markers = FAST_CHECKS.map(markerName);
   const bodies = Object.fromEntries(FAST_CHECKS.map((name) => [name, waitForMarkers(
     `${JSON.stringify(markers)}.some((other) => other !== marker && !existsSync('markers/' + other + '.pid'))`,
@@ -146,7 +147,7 @@ test('npm run check starts its six fast checks together', { timeout: TEST_LIMIT_
   for (const name of FAST_CHECKS) assert.match(stdout, reportLine('PASS', name));
 });
 
-test('npm run check starts the tests after all six fast checks have ended', { timeout: TEST_LIMIT_MS }, async (context) => {
+test('npm run check starts the tests after all seven fast checks have ended', { timeout: TEST_LIMIT_MS }, async (context) => {
   const bodies = Object.fromEntries(FAST_CHECKS.map((name) => [name,
     waitForMarkers("!existsSync('markers/test.pid')", ORDERING_HOLD_MS, 'break;')]));
   const markers = FAST_CHECKS.map(markerName);
@@ -159,13 +160,13 @@ writeFileSync('markers/ended-before-test', JSON.stringify(ended));
   assert.deepEqual(JSON.parse(readFileSync(join(directory, 'ended-before-test'), 'utf8')), markers);
 });
 
-test('npm run check reports seven passes and exits 0', { timeout: TEST_LIMIT_MS }, async (context) => {
+test('npm run check reports eight passes and exits 0', { timeout: TEST_LIMIT_MS }, async (context) => {
   const { cwd } = fixture(context);
   const { status, stdout, stderr } = await start(context, cwd, { throughNpm: true }).done;
   assert.equal(status, 0, stdout + stderr);
   const passed = Array.from(stdout.matchAll(/^PASS (.+) \d+\.\d+ s$/gm), ([, name]) => name);
   assert.deepEqual(passed, [...FAST_CHECKS, 'tests']);
-  assert.match(stdout, /check: 7 passed, 0 failed\s*$/);
+  assert.match(stdout, /check: 8 passed, 0 failed\s*$/);
 });
 
 const FAST_FAILURE = "console.log('fixture standard output'); console.error('fixture standard error'); process.exitCode = 1;";
@@ -185,7 +186,7 @@ test('the other fast checks still report when one fails', { timeout: TEST_LIMIT_
   assert.ok(existsSync(join(markers, 'typecheck.ended')));
   assert.match(stdout, reportLine('FAIL', 'typecheck'));
   for (const name of FAST_CHECKS.slice(1)) assert.match(stdout, reportLine('PASS', name));
-  assert.match(stdout, /check: 5 passed, 1 failed, tests not run\s*$/);
+  assert.match(stdout, /check: 6 passed, 1 failed, tests not run\s*$/);
 });
 
 test('no test starts when a fast check fails', { timeout: TEST_LIMIT_MS }, async (context) => {
@@ -203,7 +204,7 @@ test('a failed test run is reported and makes the exit status 1', { timeout: TES
   const { status, stdout } = await start(context, cwd).done;
   assert.ok(existsSync(join(markers, 'test.ended')));
   assert.match(stdout, reportLine('FAIL', 'tests'));
-  assert.match(stdout, /check: 6 passed, 1 failed\s*$/);
+  assert.match(stdout, /check: 7 passed, 1 failed\s*$/);
   assert.equal(status, 1);
 });
 

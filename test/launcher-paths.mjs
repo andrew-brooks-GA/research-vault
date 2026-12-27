@@ -16,6 +16,7 @@ export const javascriptFiles = new Map([
     'scripts/deps.mjs',
     'scripts/check-encoding.mjs',
     'scripts/check-agentsmd-drift.mjs',
+    'scripts/generated-blocks.mjs',
     'scripts/smoke-packed.mjs',
   ].map((file) => [file, file.replace(/\.mjs$/, '.ts')]),
 ]);

@@ -450,7 +450,10 @@ test('an added quote found in stored text is recorded for the run and used verba
   await handIn(fx, result);
   assert.equal((await withoutNetwork(t, () => ask(fx))).plan.status, 'complete');
   assert.equal(read(fx, 'notes', NOTE).body, '# Reference finding\n\n```text\nAnother privateResearchMarker sentence can be verified using stored text.\n```\nSource: 2025-12-01-first-source\n');
-  const row = read(fx, 'sources', SOURCE).data.verifications.at(-1);
+  const rows = read(fx, 'sources', SOURCE).data.verifications.filter(row => row.method === 'quote-matched');
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].notes.endsWith(QUOTE));
+  const row = rows[1];
   assert.deepEqual({ ...row, notes: undefined }, { date: DAY, by_type: 'agent', by_id: 'research-orchestrate',
     method: 'quote-matched', result: 'inconclusive', notes: undefined });
   assert.match(row.notes, /run-abcdef012345: Another privateResearchMarker sentence/);
@@ -985,7 +988,7 @@ test('two simultaneous plan steps use one claim and one capture', async t => {
   const fx = await fixture(t);
   await handIn(fx);
   let second;
-  const first = await ask(fx, { event(point) { if (point === 'after-plan-file') second = ask(fx); } });
+  const first = await ask(fx, { event(point) { if (point === 'after-plan-file') second = ask(fx, { leaseWaitMs: 0 }); } });
   assert.deepEqual(first.plan, plan('complete', { created: 3 }));
   const losing = await second;
   assert.equal(losing.status, 'lock-busy');
@@ -1160,11 +1163,12 @@ for (const [name, setup, expected, prepare] of [
     put(fx.vault, 'note', '2025-11-01-broken', { sources: ['2025-11-01-missing'], confidence: 'medium' });
   }],
   ['incomplete', {}, plan('needs-repair', { items: [item('plan', 0, 'incomplete')] })],
-  ['lock-busy', {}, plan('pending'), fx => { mkdirSync(fx.lock); }],
+  ['lock-busy', {}, plan('pending')],
 ]) {
   const status = name === 'lock-busy' ? 'lock-busy' : 'complete';
   test(`Desk prints only fixed plan data on first handling of ${name}`, { timeout: 15000 }, async t => {
     const fx = await outputFixture(t, setup, prepare);
+    if (name === 'lock-busy') mkdirSync(fx.lock);
     const args = { ticket: fx.tickets.step };
     const step = async () => {
       const { content } = await tool(fx, 'run_step', args);
@@ -1179,11 +1183,14 @@ for (const [name, setup, expected, prepare] of [
     assert.equal(existsSync(join(fx.folder, RESULT)), false);
     const answer = await step();
     assert.equal(answer.status, status);
-    assert.deepEqual(answer.plan, expected);
+    const next = { complete: 'review', refused: 'judge', 'needs-repair': 'stop', pending: 'step' }[expected.status];
+    assert.deepEqual(answer, { status, next, stage: next === 'review' ? 'review' : 'plan',
+      handIns: 1, items: expected.items, slots: ['handed-in'] });
   });
 
   test(`research step prints only fixed plan data on first handling of ${name}`, { timeout: 20000 }, async t => {
     const fx = await outputFixture(t, setup, prepare);
+    if (name === 'lock-busy') mkdirSync(fx.lock);
     const nodeArgs = name === 'incomplete' ? ['--import', 'data:text/javascript,' + encodeURIComponent(failPublication())] : [];
     const step = (exit, stepStatus) => {
       const before = stepStatus === 'lock-busy' ? snapshot(fx.vault) : undefined;
@@ -1245,7 +1252,9 @@ for (const [code, prepare, nodeArgs = []] of [
         quiet(stdout);
         answer = JSON.parse(stdout);
       }
-      assert.deepEqual(answer, {
+      const compact = { status: 'complete', next: 'stop', stage: 'plan', handIns: 1,
+        items: [item('plan', 0, code)], slots: ['handed-in'] };
+      assert.deepEqual(answer, surface === 'Desk' ? compact : {
         status: 'complete', pages: [{ i: 0, status: 'reused', fill: 'not-stored', quotesChecked: 1, quotesFound: 1 }],
         counts: { pages: 1, captured: 0, reused: 1, sameDocument: 0, failed: 0, filled: 0, quotesChecked: 1, quotesFound: 1 },
         plan: plan('needs-repair', { items: [item('plan', 0, code)] }),

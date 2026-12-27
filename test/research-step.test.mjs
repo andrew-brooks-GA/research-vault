@@ -11,7 +11,7 @@ import { readEntry } from '../bin/lib/fsutil.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
-import { capturedAt, runResearchStep } from '../bin/lib/research-step.ts';
+import { capturedAt, researchReport, runResearchStep } from '../bin/lib/research-step.ts';
 import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 // A sources-only step reports no plan.
@@ -259,8 +259,9 @@ for (const [name, url, code] of REFUSED_ADDRESSES) {
     await handIn(fx, [page({ url, title: MARKER })]);
     const fake = transport();
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code })]);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages, [statusRow('failed', 0, { code })]);
     noRequestOrEntry(fx, fake);
   });
 }
@@ -279,8 +280,9 @@ for (const [name, location, fill] of [
     await handIn(fx, [page()]);
     const fake = transport(address => address === ADDRESS ? { location } : { body: HTML });
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.equal(JSON.parse(reply.content[0].text).pages[0].fill, fill);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.equal(detail.pages[0].fill, fill);
     assert.deepEqual(fake.asked, [ADDRESS]);
     assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
   });
@@ -293,7 +295,7 @@ test('a live quote check with storage off makes no request to a redirect with a 
   const fake = transport(address => address === ADDRESS ? { location } : { body: HTML });
   const answer = await step(fx, fake);
   assert.deepEqual(fake.asked, [ADDRESS]);
-  assert.deepEqual(answer.pages, [statusRow('captured', 0, { fill: 'not-stored', quotesChecked: 1 })]);
+  assert.deepEqual(answer.pages, [statusRow('captured', 0, { fill: 'not-stored', quotesChecked: 1, cause: 'other' })]);
   assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
 });
 
@@ -459,6 +461,94 @@ test('storage consent allows one fill without a live request for a missing quote
   assert.equal(readJson(fx, 'quotes-0.json')[0].found, false);
 });
 
+test('a page whose first fetch is reset is fetched once more and stored', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page()]);
+  const fake = transport(() => {
+    if (fake.asked.length === 1) throw Object.assign(new Error('socket reset'), { code: 'ECONNRESET' });
+    return { body: HTML };
+  });
+  let elapsed = 0;
+  const answer = await step(fx, fake, { monotonicNow: () => elapsed, sleep: async ms => {
+    assert.equal(ms, 1000);
+    assert.equal(readJson(fx, 'fetch-count.json'), 2);
+    assert.equal(existsSync(fx.lock), false);
+    elapsed += ms;
+  } });
+  assert.deepEqual(fake.asked, [ADDRESS, ADDRESS]);
+  assert.equal(readJson(fx, 'fetch-count.json'), 2);
+  assert.equal(elapsed, 1000);
+  assert.deepEqual(answer.pages[0], statusRow('captured', 0, { fill: 'filled' }));
+  assert.ok(readEntry(entryPath(fx)).body.includes(QUOTE));
+});
+
+test('a page that fails twice keeps the cause of the second failure in its row and in the report', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page()]);
+  const fake = transport(() => ({ status: fake.asked.length === 1 ? 503 : 410 }));
+  const answer = await step(fx, fake, { sleep: async () => {} });
+  const expected = statusRow('captured', 0, { fill: 'unreachable', cause: 'not-found' });
+  assert.deepEqual(fake.asked, [ADDRESS, ADDRESS]);
+  assert.deepEqual(answer.pages[0], expected);
+  assert.deepEqual(readJson(fx, 'page-0.json'), { ...expected, sourceId: CAPTURED_ID });
+  assert.deepEqual(researchReport(fx.runKey, fx).pages[0], expected);
+});
+
+test('a page that answers 404 is asked for once', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page()]);
+  const fake = transport(() => ({ status: 404 }));
+  await step(fx, fake, { sleep: async () => {} });
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.equal(readJson(fx, 'fetch-count.json'), 1);
+});
+
+test('a retry is not made when the run has no fetch left', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page()]);
+  const fake = transport(() => ({ status: 503 }));
+  await step(fx, fake, { fetchLimit: 1, sleep: async () => {} });
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.equal(readJson(fx, 'fetch-count.json'), 1);
+});
+
+test('a stop between the fill and the quote check keeps the cause', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const fake = transport(() => ({ status: 404 }));
+  const stop = new Error('test interruption');
+  await assert.rejects(step(fx, fake, { event: point => {
+    if (point === 'before-write-lock' && existsSync(join(fx.folder, 'progress-0.json')) &&
+        readJson(fx, 'progress-0.json').fill === 'unreachable') throw stop;
+  } }), error => error === stop);
+  assert.equal(existsSync(join(fx.folder, 'quotes-0.json')), false);
+  assert.equal(existsSync(join(fx.folder, 'page-0.json')), false);
+  assert.equal(readJson(fx, 'progress-0.json').cause, 'not-found');
+  assert.equal((await step(fx, fake)).pages[0].cause, 'not-found');
+  assert.deepEqual(fake.asked, [ADDRESS]);
+});
+
+test("with page storage off, a live check that fails leaves no text of the error in any run file, in the report or in the judge's view", async t => {
+  const fx = fixture(t, { liveCheck: true });
+  const address = `https://docs.example.org/${MARKER}.html`;
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const fake = transport(() => {
+    throw Object.assign(new Error(`lookup failed for ${address}`), { code: 'ENOTFOUND' });
+  });
+  const answer = await step(fx, fake);
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.doesNotMatch(JSON.stringify(snapshot(fx.folder), (_key, value) =>
+    value?.type === 'Buffer' ? Buffer.from(value.data).toString('utf8') : value), new RegExp(MARKER));
+  assert.doesNotMatch(JSON.stringify(researchReport(fx.runKey, fx)), new RegExp(MARKER));
+  const reply = await call(fx, 'read_evidence', { ticket: fx.tickets.judge, view: 'page', page: 0 });
+  const text = reply.content[0].text;
+  assert.doesNotMatch(text, new RegExp(MARKER));
+  assert.equal(JSON.parse(text).claims[0].reason, 'page-unreachable');
+  assert.equal(answer.pages[0].cause, 'no-such-host');
+  assert.equal(readJson(fx, 'page-0.json').cause, 'no-such-host');
+  assert.equal(readJson(fx, 'quotes-0.json')[0].reason, 'page unreachable: no-such-host');
+});
+
 test('a fill stores cleaned extracted text and keeps the hash of the original bytes', async t => {
   const fx = fixture(t, { storeText: true });
   const fake = transport(() => ({ body: HIDDEN_HTML }));
@@ -568,7 +658,8 @@ test('judge evidence gives page-unreachable for a live quote check refused by th
   await handIn(fx, [page({ claims: [claim(MISSING)] })]);
   assert.equal((await step(fx, fake, { monotonicNow: () => 0 })).status, 'complete');
   assert.deepEqual(fake.asked, []);
-  assert.ok(readJson(fx, 'quotes-0.json')[0].reason.includes('page unreachable: refused private/non-public address ' + address));
+  assert.equal(readJson(fx, 'quotes-0.json')[0].reason,
+    'not on one line or over adjacent lines of the stored text; page unreachable: other');
   const reply = await call(fx, 'read_evidence', { ticket: fx.tickets.judge, view: 'page', page: 0 });
   const text = reply.content[0].text;
   assert.ok(!text.includes(address));
@@ -789,8 +880,10 @@ test('overlapping steps for one run request the page once and keep the ordinary 
   await opened.promise;
   const before = snapshot(fx.vault, true);
   const log = join(fx.cwd, 'desk.jsonl');
-  const second = await callStep(fx, {}, { transport: fake, env: testEnv({ ...fx.env, RESEARCH_VAULT_DESK_LOG: log }) });
-  assert.deepEqual(JSON.parse(second.content[0].text), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
+  const second = await callStep(fx, {}, { transport: fake, leaseWaitMs: 0, env: testEnv({ ...fx.env, RESEARCH_VAULT_DESK_LOG: log }) });
+  assert.deepEqual(JSON.parse(second.content[0].text), {
+    status: 'lock-busy', next: 'step', stage: 'sources', handIns: 0, items: [], slots: ['handed-in'],
+  });
   assert.equal(readFileSync(log, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   assert.deepEqual(snapshot(fx.vault, true), before);
   const expected = await step(baseline, transport());
@@ -810,7 +903,7 @@ test('of two takers that read the same free lease, the loser creates no run file
   const losingTransport = transport();
   let winner;
   const reads = [];
-  const loser = step(fx, losingTransport, { lockPollMs: 1, event: point => {
+  const loser = step(fx, losingTransport, { lockPollMs: 1, leaseWaitMs: 0, event: point => {
     if (point === 'after-claim-read') {
       reads.push(readdirSync(fx.folder).sort());
       winner = step(fx, winningTransport, { event: name => {
@@ -913,7 +1006,7 @@ test('an abandoned run claim blocks another step until its expiry', async t => {
   const expires = NOW.getTime() + 10 * 60_000;
   writeFileSync(join(fx.folder, 'step-lease-0.json'), JSON.stringify(expires));
   const fake = transport();
-  const clock = { monotonicNow: () => 0 };
+  const clock = { monotonicNow: () => 0, leaseWaitMs: 0 };
   const before = snapshot(fx.vault, true);
   assert.deepEqual(await step(fx, fake, clock), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
   assert.deepEqual(snapshot(fx.vault, true), before);
@@ -921,6 +1014,95 @@ test('an abandoned run claim blocks another step until its expiry', async t => {
   assert.equal((await step(fx, fake, { ...clock, now: new Date(expires) })).status, 'complete');
   assert.equal(readJson(fx, 'step-lease-0.json'), expires);
   assert.equal(readJson(fx, 'step-lease-1.json'), expires + 10 * 60_000);
+});
+
+async function heldClaim(t) {
+  const fx = fixture(t);
+  await handIn(fx, [page()]);
+  writeFileSync(join(fx.folder, 'step-lease-0.json'), JSON.stringify(NOW.getTime() + 10 * 60_000));
+  return fx;
+}
+
+test('a step that meets a live lease goes on when the lease is released during its wait', async t => {
+  const fx = await heldClaim(t);
+  const before = snapshot(fx.vault, true);
+  const events = [];
+  let elapsed = 0;
+  const answer = await step(fx, transport(), {
+    leaseWaitMs: 30, leasePollMs: 10, monotonicNow: () => elapsed,
+    event: point => events.push(point),
+    sleep: async ms => {
+      assert.equal(ms, 10);
+      assert.deepEqual(snapshot(fx.vault, true), before);
+      elapsed += ms;
+      writeFileSync(join(fx.folder, 'step-release-0.json'), 'true');
+    },
+  });
+  assert.equal(answer.status, 'complete');
+  assert.equal(events[0], 'waiting-for-claim');
+  assert.equal(elapsed, 10);
+  assert.equal(readJson(fx, 'page-0.json').sourceId, CAPTURED_ID);
+});
+
+test('a step that meets a live lease past its wait answers lock-busy and changes no file', async t => {
+  const fx = await heldClaim(t);
+  const before = snapshot(fx.vault, true);
+  const fake = transport();
+  let elapsed = 0;
+  let sleeps = 0;
+  const answer = await step(fx, fake, {
+    monotonicNow: () => elapsed,
+    sleep: async ms => {
+      assert.equal(ms, 1000);
+      elapsed += ms;
+      sleeps++;
+      assert.ok(elapsed <= 120_000);
+    },
+  });
+  assert.deepEqual(answer, { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(snapshot(fx.vault, true), before);
+  assert.deepEqual(fake.asked, []);
+  assert.equal(sleeps, 120);
+});
+
+test('a step whose run is cancelled while it waits is refused with cancelled and takes no lease', async t => {
+  const fx = await heldClaim(t);
+  const beforeCancel = snapshot(fx.vault, true);
+  const fake = transport();
+  let elapsed = 0;
+  let afterCancel;
+  const answer = await step(fx, fake, {
+    leaseWaitMs: 30, leasePollMs: 10, monotonicNow: () => elapsed,
+    sleep: async ms => {
+      assert.deepEqual(snapshot(fx.vault, true), beforeCancel);
+      elapsed += ms;
+      await cancelRun(fx.vault, fx.runKey, { now: NOW, waitMs: 0 });
+      afterCancel = snapshot(fx.vault, true);
+    },
+  });
+  assert.deepEqual(answer, { refusal: 'cancelled' });
+  assert.equal(existsSync(join(fx.folder, 'cancelled')), true);
+  assert.deepEqual(snapshot(fx.vault, true), afterCancel);
+  assert.deepEqual(fake.asked, []);
+});
+
+test('a step whose run expires while it waits is refused with expired and takes no lease', async t => {
+  const fx = await heldClaim(t);
+  const now = new Date(Date.parse(fx.expires) - 10);
+  writeFileSync(join(fx.folder, 'step-lease-0.json'), JSON.stringify(Date.parse(fx.expires)));
+  const before = snapshot(fx.vault, true);
+  const fake = transport();
+  let elapsed = 0;
+  const answer = await step(fx, fake, {
+    now, timeLimitMs: 10, monotonicNow: () => elapsed,
+    sleep: async ms => {
+      assert.equal(ms, 10);
+      elapsed += ms;
+    },
+  });
+  assert.deepEqual(answer, { refusal: 'expired' });
+  assert.deepEqual(snapshot(fx.vault, true), before);
+  assert.deepEqual(fake.asked, []);
 });
 
 test('a step that loses its run claim during a fetch returns more before writing the response', async t => {
@@ -1117,8 +1299,9 @@ test('the complete desk answer exposes neither reader fields nor the redirect ta
   const target = `https://cdn.example.org/${MARKER}`;
   const fake = transport(url => url === marked.url ? { location: target } : { body: HTML });
   const reply = await callStep(fx, {}, { transport: fake });
-  assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-  assert.equal(JSON.parse(reply.content[0].text).pages[0].fill, 'filled');
+  const detail = await step(fx, fake);
+  assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+  assert.equal(detail.pages[0].fill, 'filled');
   assert.deepEqual(fake.asked, [marked.url, target]);
 });
 
@@ -1129,8 +1312,9 @@ for (const live of [false, true]) {
     await handIn(fx, [page({ claims: [claim(PRIVATE_QUOTE)] })]);
     const fake = transport(() => ({ body: Buffer.from(`<p>${PRIVATE_QUOTE}</p>`) }));
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages,
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages,
       [statusRow('reused', 0, { fill: 'not-stored', quotesChecked: 1, quotesFound: 1 })]);
     assert.deepEqual(fake.asked, live ? [ADDRESS] : []);
     assert.equal(readJson(fx, 'quotes-0.json')[0].foundIn, live ? 'page' : 'body');
@@ -1154,8 +1338,9 @@ for (const [code, setup, extra] of [
     await handIn(fx, [markerPage(extra)]);
     const fake = transport();
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code })]);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages, [statusRow('failed', 0, { code })]);
     noRequestOrEntry(fx, fake);
   });
 }
@@ -1191,7 +1376,9 @@ test('a missing slot makes the desk step wait without changing the vault or fetc
   const before = snapshot(fx.vault, true);
   const fake = transport();
   const result = await callStep(fx, {}, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    status: 'waiting', next: 'read', stage: 'sources', handIns: 0, items: [], slots: ['handed-in', 'open'],
+  });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.equal(readFileSync(fx.env.RESEARCH_VAULT_DESK_LOG, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   noRequestOrEntry(fx, fake);
@@ -1203,9 +1390,9 @@ test('giving up an empty slot publishes its marker and closes it to later hand-i
   const result = await callStep(fx, { giveUp: [1] }, { transport: fake });
   assert.equal(JSON.parse(result.content[0].text).status, 'complete');
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
-  const before = snapshot(fx.vault, true);
+  const before = snapshot(fx.vault);
   assert.deepEqual(await call(fx, 'hand_in', { ticket: fx.tickets.readers[0], result: { pages: [page()] } }), refusal('slot-closed'));
-  assert.deepEqual(snapshot(fx.vault, true), before);
+  assert.deepEqual(snapshot(fx.vault), before);
   noRequestOrEntry(fx, fake);
 });
 
@@ -1213,7 +1400,9 @@ test('giving up one slot writes its marker while the step waits for another slot
   const fx = fixture(t, { slots: 2 });
   const fake = transport();
   const result = await callStep(fx, { giveUp: [1] }, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    status: 'waiting', next: 'read', stage: 'sources', handIns: 0, items: [], slots: ['given-up', 'open'],
+  });
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
   assert.equal(existsSync(join(fx.folder, 'slot-2.json')), false);
   assert.equal(readJson(fx, 'step-release-0.json'), true);
@@ -1226,7 +1415,8 @@ test('giving up a slot already handed in preserves that hand-in by bytes and sti
   const slot = join(fx.folder, 'slot-1.json');
   const before = readFileSync(slot);
   const result = await callStep(fx, { giveUp: [1] }, { transport: transport() });
-  assert.equal(JSON.parse(result.content[0].text).pages[0].status, 'captured');
+  assert.equal(JSON.parse(result.content[0].text).next, 'judge');
+  assert.equal((await step(fx, transport())).pages[0].status, 'captured');
   assert.deepEqual(readFileSync(slot), before);
 });
 
@@ -1302,9 +1492,8 @@ test('a different version published during capture causes a host-prefixed retry'
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
 
   const fake = transport();
-  const reply = await callStep(fx, {}, { transport: fake });
-  assert.equal(reply.code, undefined);
-  assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
+  const detail = await step(fx, fake);
+  assert.deepEqual(detail.pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
   const retriedId = '2026-01-02-docs-example-org-reference-guide';
   assert.equal(readJson(fx, 'page-0.json').sourceId, retriedId);
   const { title, subject } = readEntry(entryPath(fx, retriedId)).data;
@@ -1377,8 +1566,9 @@ test('a second occupied source id returns id-taken without leaking the title or 
   const fake = transport();
   const before = snapshot(join(fx.vault, 'notes'));
   const reply = await callStep(fx, {}, { transport: fake });
-  assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-  assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code: 'id-taken' })]);
+  const detail = await step(fx, fake);
+  assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+  assert.deepEqual(detail.pages, [statusRow('failed', 0, { code: 'id-taken' })]);
   assert.deepEqual(snapshot(join(fx.vault, 'notes')), before);
   noRequestOrEntry(fx, fake);
 });

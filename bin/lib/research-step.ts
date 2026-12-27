@@ -1,9 +1,11 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { prepareEntry, publishPreparedEntry } from './capture-entry.ts';
+import { fetchCause, isTransient } from './fetch-cause.ts';
+import type { FetchOutcome } from './fetch-cause.ts';
 import { checkFetchPolicy } from './fetch-policy.ts';
 import { fetchOutcome, fetchProbe, replayFetch } from './deferred-fetch.ts';
-import type { FetchOutcome } from './deferred-fetch.ts';
 import { fetchSource } from './fetchsource.ts';
 import { fillSource, prepareFillText } from './fill.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
@@ -11,24 +13,28 @@ import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
-import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
+import { checkQuotes, PAGE_UNREACHABLE, prepareLiveQuotes, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
+import { nextStep, slotStates } from './research-next.ts';
+import { CORRECTION_ROUND, proposalFile, roundSlots } from './research-proposal.ts';
+import { SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
+import type { FetchCause, ItemCode, Refusal, SlotState, StepRefusal, StepStatus } from './research-contract.ts';
 import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
-import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
+import { fillCode, finished, isFetchCause, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
   sourceStatus } from './research-pages.ts';
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
-import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
+import { checkedEntry, REVIEW_FILE, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
-import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runJsonReader, slotFileName } from './research-run.ts';
+import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runFile, runJsonReader, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
-import { CLAIM_LENGTH_MS, createLease, holdsLease, nextClaim, releaseLease } from './research-claim.ts';
+import { CLAIM_LENGTH_MS, createLease, holdsLease, LEASE_POLL_MS, LEASE_WAIT_MS, nextClaim, releaseLease } from './research-claim.ts';
 import { boundedLockWait, LOCK_BUSY, withWriterLock as runWithWriterLock } from './writer-lock.ts';
 import type { HeldVault } from './writer-lock.ts';
 
@@ -45,6 +51,7 @@ type Progress = {
   source?: Source;
   fillIntent?: { sourceId: string; rows: number; hash: string };
   fill?: FillCode;
+  cause?: FetchCause;
   quoteIntent?: { sourceId: string; rows: number };
   compared?: boolean;
 };
@@ -60,7 +67,7 @@ function readProgress(run: string, i: number): Progress {
   const row = readRunJson(run, progressFile(i));
   if (row === undefined) return {};
   if (!isRecord(row)) throw new Error('invalid research page progress');
-  const { captureIntent, source, fillIntent, fill, quoteIntent, compared } = row;
+  const { captureIntent, source, fillIntent, fill, cause, quoteIntent, compared } = row;
   const validIntent = (intent: unknown): intent is NonNullable<Progress['quoteIntent']> =>
     isRecord(intent) && id(intent.sourceId) && count(intent.rows);
   const out: Progress = {};
@@ -68,6 +75,7 @@ function readProgress(run: string, i: number): Progress {
   if (isRecord(source) && sourceStatus(source.status) && id(source.sourceId)) out.source = { status: source.status, sourceId: source.sourceId };
   if (validIntent(fillIntent) && 'hash' in fillIntent && typeof fillIntent.hash === 'string') out.fillIntent = { ...fillIntent, hash: fillIntent.hash };
   if (fillCode(fill)) out.fill = fill;
+  if (isFetchCause(cause)) out.cause = cause;
   if (validIntent(quoteIntent)) out.quoteIntent = quoteIntent;
   if (compared === true) out.compared = true;
   return out;
@@ -97,10 +105,6 @@ function quoteCounts(quotes: Evidence[]): QuoteCounts {
   return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
 }
 
-export const STEP_STATUSES: readonly ['complete', 'more', 'waiting', 'lock-busy'] =
-  ['complete', 'more', 'waiting', 'lock-busy'];
-type StepStatus = typeof STEP_STATUSES[number];
-
 function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefined)[],
   plan: ReturnType<typeof planState>, review: ReviewAnswer) {
   const pages = rows.map((row, i): PublicRow => {
@@ -108,8 +112,9 @@ function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefin
     const { status, quotesChecked, quotesFound } = row;
     const base = { i, quotesChecked, quotesFound };
     if (status === 'failed') return { ...base, status, code: row.code };
-    if (status === 'same-document') return { ...base, status, sameAs: row.sameAs };
-    return { ...base, status, fill: row.fill };
+    const source = { ...base, ...(row.cause === undefined ? {} : { cause: row.cause }) };
+    if (status === 'same-document') return { ...source, status, sameAs: row.sameAs };
+    return { ...source, status, fill: row.fill };
   });
   const counts = { pages: pages.length, captured: 0, reused: 0, sameDocument: 0, failed: 0, filled: 0,
     quotesChecked: 0, quotesFound: 0 };
@@ -131,7 +136,7 @@ const CLAIM_LOST = new Error('research step claim lost');
 // A version-2 run met an entry that is not a plain source where a page's source should be (plan step 4).
 const NOT_RUN_SOURCE = new Error('not a source of the run');
 const NO_REVIEW: ReviewAnswer = { status: 'none', findings: [] };
-type Point = 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
+type Point = 'waiting-for-claim' | 'after-claim-choice' | 'after-claim-read' | 'before-write-lock' | 'waiting-for-writer-lock'
   | 'after-capture-write' | 'after-fill-write' | 'after-quotes-write' | 'after-page-quotes-file' | 'after-review-row'
   | PublicationPoint | PlanPoint;
 export type StepOptions = TicketOptions & {
@@ -142,12 +147,14 @@ export type StepOptions = TicketOptions & {
   lockWarning?: (line: string) => void;
   lockWaitMs?: number;
   lockPollMs?: number;
+  leaseWaitMs?: number;
+  leasePollMs?: number;
   monotonicNow?: () => number;
+  sleep?: (ms: number) => Promise<void>;
   event?: (point: Point) => void;
   captureEvent?: PlanCaptureEvent;
 };
 type StepFetch = (address: string, opts: { checkUrl: (url: string) => void }) => ReturnType<typeof fetchSource>;
-type StepFetchOutcome = FetchOutcome<Awaited<ReturnType<StepFetch>>>;
 type StopFetch = 'other-address' | 'budget';
 const lowered = (value: number | undefined, maximum: number) => isIntegerInRange(value, 0, maximum) ? value : maximum;
 
@@ -184,7 +191,8 @@ function writerSection({ vault, runKey }: Checked, options: StepOptions, monoton
     runWithWriterLock(vault, runKey + '-sources', wait, work, beforeOwner);
 }
 
-function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void) {
+function stepContext(checked: Checked, options: StepOptions, withWriterLock: ReturnType<typeof writerSection>, assertClaim: () => void,
+  beforeDeadline: () => boolean) {
   const { run, vault, record } = checked;
   const clock = options.now ?? new Date();
   const created = new Date(record.created);
@@ -201,8 +209,8 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
   }
 
   async function withFetch<Result, Prepared>(url: string,
-    call: (held: HeldVault, fetch: StepFetch | undefined, outcome?: StepFetchOutcome, prepared?: Prepared) => Promise<Result>,
-    finish: (result: Result, stopped?: StopFetch, outcome?: StepFetchOutcome) => void,
+    call: (held: HeldVault, fetch: StepFetch | undefined, outcome?: FetchOutcome, prepared?: Prepared) => Promise<Result>,
+    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void,
     prepare: (reply: Awaited<ReturnType<StepFetch>>) => Prepared): Promise<void> {
     const probe = fetchProbe();
     const request = await locked(async held => {
@@ -220,12 +228,19 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
       return undefined;
     });
     if (!request) return;
-    assertClaim();
-    const outcome = await fetchOutcome(() => fetchSource(request.address, { ...options.transport, checkUrl: address => {
+    const read = () => {
       assertClaim();
-      checkFetchPolicy(address);
-      request.checkUrl(address);
-    } }));
+      return fetchOutcome(() => fetchSource(request.address, { ...options.transport, checkUrl: address => {
+        assertClaim();
+        checkFetchPolicy(address);
+        request.checkUrl(address);
+      } }));
+    };
+    let outcome = await read();
+    if (isTransient(fetchCause(outcome)) && beforeDeadline() && await locked(() => beforeDeadline() && chargeFetch(run, limit))) {
+      await (options.sleep ?? sleep)(MS_PER_SECOND);
+      outcome = await read();
+    }
     const replay = replayFetch(request.address, outcome);
     assertClaim();
     const prepared = 'reply' in outcome && (outcome.reply.status === undefined || outcome.reply.status < HTTP_ERROR_MIN) ? prepare(outcome.reply) : undefined;
@@ -356,12 +371,21 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     const progress = readProgress(run, i);
     if (progress.fill) return;
     const rejected = outcome && 'error' in outcome && errorCode(outcome.error) === 'policy-refused';
-    saveProgress(run, i, { ...progress, fill: stopped ?? (rejected && fill === 'unreachable' ? 'policy-refused' : fill) });
+    const cause = outcome && fetchCause(outcome);
+    saveProgress(run, i, { ...progress, ...(cause === undefined ? {} : { cause }),
+      fill: stopped ?? (rejected && fill === 'unreachable' ? 'policy-refused' : fill) });
   }, reply => prepareFillText(reply.body, new URL(reply.url).pathname, cleanHiddenCharacters));
 }
 
+function quoteReason(reason: string, cause: FetchCause | undefined): string {
+  const afterStoredMiss = STORED_MISS + STORED_MISS_SEPARATOR + PAGE_UNREACHABLE;
+  if (reason.startsWith(afterStoredMiss)) return afterStoredMiss + (cause ?? 'other');
+  if (reason.startsWith(PAGE_UNREACHABLE)) return PAGE_UNREACHABLE + (cause ?? 'other');
+  return reason;
+}
+
 async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined,
-  preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined): Promise<Evidence[]> {
+  preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined, cause: FetchCause | undefined): Promise<Evidence[]> {
   if (!page.claims.length) return [];
   const { run, runKey, record, now } = ctx;
   const data = ctx.entry(sourceId).data;
@@ -399,7 +423,7 @@ async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, 
   return page.claims.map((claim, i) => {
     const result = checked[i];
     if (!result) throw new Error('missing research quote result');
-    if (!result.found) return { ...claim, found: false, reason: result.reason };
+    if (!result.found) return { ...claim, found: false, reason: quoteReason(result.reason, cause) };
     const { found, foundIn, lines, occurrences, context } = result;
     return { ...claim, found, foundIn, lines: lines.slice(0, QUOTE_LINES_MAX), occurrences, context };
   });
@@ -409,21 +433,24 @@ async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source,
   const { run } = ctx;
   const { i } = page;
   const between = () => ctx.options.event?.('after-page-quotes-file');
-  await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (held, fetch, _outcome, preparedPage) => {
+  await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (held, fetch, outcome, preparedPage) => {
     if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
-    return quoteEvidence(ctx, held, page, source.sourceId, url, fetch, preparedPage);
-  }, evidence => {
+    return quoteEvidence(ctx, held, page, source.sourceId, url, fetch, preparedPage, outcome && fetchCause(outcome));
+  }, (evidence, _stopped, outcome) => {
     if (!evidence) return;
     const counts = quoteCounts(evidence);
+    const progress = readProgress(run, i);
+    const cause = (!ctx.record.storeText && outcome && fetchCause(outcome)) || progress.cause;
+    const fetchFailure = cause === undefined ? {} : { cause };
     if (sameAs !== undefined) {
       if (counts.quotesFound + counts.quotesFound > counts.quotesChecked) {
-        publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts }, evidence, between);
-      } else saveProgress(run, i, { ...readProgress(run, i), compared: true });
+        publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts, ...fetchFailure }, evidence, between);
+      } else saveProgress(run, i, { ...progress, ...fetchFailure, compared: true });
       return;
     }
-    const fill = readProgress(run, i).fill;
+    const { fill } = progress;
     if (!fill) throw new Error('missing research fill result');
-    publishPage(run, { i, ...source, fill, ...counts }, evidence, between);
+    publishPage(run, { i, ...source, fill, ...counts, ...fetchFailure }, evidence, between);
   }, reply => prepareLiveQuotes(reply.body, new URL(reply.url).pathname, page.claims));
 }
 
@@ -463,6 +490,11 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
   }
 }
 
+function repairAnswer(code: ItemCode) {
+  return stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
+    items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
+}
+
 // How a step reads a run's files and takes its plan and review state. A version-1 run uses today's readers. A
 // version-2 run (spec 58 part one, plan step 4) takes its plan state from the candidate module, has no review until
 // the verdict's step, and, once the newest slot has an inputs file, reads its slots and page rows through a reader
@@ -475,12 +507,10 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined, after: undefined };
   }
   const candidateRun = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };
-  const repair = (code: string) => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
-    items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
-  const changed = () => repair('input-changed');
+  const changed = () => repairAnswer('input-changed');
   const hashes = boundStepHashes(candidateRun);
   // A file the run's state needs is missing or unreadable: answered here, before a page is read or worked on.
-  if (hashes === 'state-io') return { fault: repair('state-io') };
+  if (hashes === 'state-io') return { fault: repairAnswer('state-io') };
   const read = hashes ? boundReader(run, hashes).read : runJsonReader(run);
   // After the plan a version-2 run has a review and a publication state of its own (spec 58 D1), and its work is
   // decided by its files: a verdict with no record, or an empty record with no result.
@@ -491,7 +521,22 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
 // A version-2 run answers `review` and `publication` as spec 58 D1 has them, with an outcome and counts when known.
 type StepAnswer = ReturnType<typeof stepAnswer> | (Omit<ReturnType<typeof stepAnswer>, 'review'> & PublicationAnswer);
 
-export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepAnswer | { refusal: string }> {
+type StepReading = { answer: StepAnswer; slots?: SlotState[]; handIns: number };
+
+function countHandIns(run: string): number {
+  let handIns = 0;
+  const { first } = roundSlots(1);
+  const { last } = roundSlots(CORRECTION_ROUND);
+  for (let slot = first; slot <= last; slot++) {
+    if (runFile(run, proposalFile(slot)).entry) handIns++;
+  }
+  for (const file of [REVIEW_FILE, VERDICT_FILE, SECOND_VERDICT_FILE]) {
+    if (runFile(run, file).entry) handIns++;
+  }
+  return handIns;
+}
+
+export async function stepReading(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepReading | { refusal: StepRefusal }> {
   const monotonicNow = options.monotonicNow ?? (() => performance.now());
   const started = monotonicNow();
   const deadline = started + lowered(options.timeLimitMs, CALL_LIMIT_SECONDS * MS_PER_SECOND);
@@ -501,27 +546,31 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const { run, record } = checked;
   if (!validGiveUp(giveUp, record.slots.length)) return { refusal: 'bad-arguments' };
   const givenUp = giveUp;
+  const recheck = () => checkRunTicket(ticket, 'run_step', { ...options, flag: checked.vault, now: new Date(claimClock()) }).reason;
   const wallClock = () => options.now ?? new Date();
   const flow = stepFlow(checked, wallClock);
-  if ('fault' in flow) return flow.fault;
+  if ('fault' in flow) return { answer: flow.fault, handIns: countHandIns(run) };
   const { read, planOf, reviewOf, after } = flow;
-  const work = async (): Promise<StepAnswer> => {
+  const work = async (): Promise<StepReading | { refusal: StepRefusal }> => {
   const readSlots = () => readResearchSlots(run, record, read);
   // A version-2 answer always carries its review and publication state, and whether work is left comes from the same
   // reading of the run's files as that state. A candidate that waits for its reviewer is no work.
   let work = false;
-  const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>): StepAnswer => {
-    if (!after) return stepAnswer(status, rows, plan, reviewOf(plan));
+  const answer = (status: StepStatus, slots: ReturnType<typeof readSlots>, rows: (FinalRow | undefined)[],
+    plan: ReturnType<typeof planState>): StepReading => {
+    const states = slotStates(slots);
+    const handIns = countHandIns(run);
+    if (!after) return { answer: stepAnswer(status, rows, plan, reviewOf(plan)), slots: states, handIns };
     const state = after.state();
     work = plan.status === 'complete' && state.work;
     // While a correction round runs, the plan that is answered is the correction's.
-    return { ...stepAnswer(status, rows, state.plan ?? plan, NO_REVIEW), ...state.answer };
+    return { answer: { ...stepAnswer(status, rows, state.plan ?? plan, NO_REVIEW), ...state.answer }, slots: states, handIns };
   };
   const unfinished = (current: StepAnswer) => after ? work : current.review.status === 'pending';
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();
     const rows = rowsFor(run, pagesFor(slots), read);
-    return answer(status, rows, planOf(!slots.some(slot => !slot) && finished(rows)));
+    return answer(status, slots, rows, planOf(!slots.some(slot => !slot) && finished(rows)));
   };
 
   // What there is to do, read from the run's files. A finished run is answered from them with no lease read.
@@ -529,8 +578,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     const slots = readSlots();
     const research = readFinishedResearch(run, slots, read);
     const plan = planOf(research?.finishedRows !== undefined);
-    const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', research.finishedRows, plan) : undefined;
-    return { slots, research, plan, finishedAnswer: current && !unfinished(current) ? current : undefined };
+    const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', slots, research.finishedRows, plan) : undefined;
+    return { slots, research, plan, finishedAnswer: current && !unfinished(current.answer) ? current : undefined };
   };
   const first = decide();
   if (first.finishedAnswer) return first.finishedAnswer;
@@ -538,19 +587,35 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   // The claim is chosen, and then the work is decided on again: a caller that only decided first could take a free
   // lease for work another caller finished meanwhile. The lease chosen here is checked again under the writer lock.
   const latestExpiry = Date.parse(record.expires) + CLAIM_LENGTH_MS;
-  const candidate = nextClaim(run, claimClock(), latestExpiry);
-  if (!candidate) return currentAnswer('lock-busy');
+  let slot = nextClaim(run, claimClock(), latestExpiry);
+  if (!slot) {
+    const waitUntil = Math.min(deadline, monotonicNow() + lowered(options.leaseWaitMs, LEASE_WAIT_MS));
+    const pollMs = Math.max(1, lowered(options.leasePollMs, LEASE_POLL_MS));
+    while (!slot) {
+      const remaining = waitUntil - monotonicNow();
+      if (remaining <= 0) return currentAnswer('lock-busy');
+      options.event?.('waiting-for-claim');
+      await (options.sleep ?? sleep)(Math.min(pollMs, remaining));
+      const refusal = recheck();
+      if (refusal !== undefined) return { refusal };
+      if (monotonicNow() >= waitUntil) return currentAnswer('lock-busy');
+      slot = nextClaim(run, claimClock(), latestExpiry);
+    }
+  }
+  const candidate = slot;
   options.event?.('after-claim-choice');
   const { slots: initialSlots, research: initial, plan, finishedAnswer } = decide();
   if (finishedAnswer) return finishedAnswer;
-  if (!initial && !givenUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planOf(false));
-  if (initial && monotonicNow() >= deadline) return answer('more', initial.rows, plan);
+  if (!initial && !givenUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', initialSlots, [], planOf(false));
+  if (initial && monotonicNow() >= deadline) return answer('more', initialSlots, initial.rows, plan);
 
   const withWriterLock = writerSection(checked, options, monotonicNow);
   try {
     options.event?.('after-claim-read');
     // Successive claims use different names. An expired owner cannot release a later claim.
     const claim = await withWriterLock(() => {
+      const refusal = recheck();
+      if (refusal !== undefined) return { refusal };
       const expires = Math.min(claimClock() + CLAIM_LENGTH_MS, latestExpiry);
       if (!createLease(run, candidate, expires)) throw LOCK_BUSY;
       return { slot: candidate, expires };
@@ -558,54 +623,61 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
       // The exclusive directory is held. A losing taker leaves neither owner metadata nor a lease.
       if (nextClaim(run, claimClock(), latestExpiry)?.file !== candidate.file) throw LOCK_BUSY;
     });
+    if ('refusal' in claim) return { refusal: claim.refusal };
     const holdsClaim = () => holdsLease(run, claim.slot, claim.expires, claimClock());
     const assertClaim = () => { if (!holdsClaim()) throw CLAIM_LOST; };
-    const ctx = stepContext(checked, options, withWriterLock, assertClaim);
+    const ctx = stepContext(checked, options, withWriterLock, assertClaim, () => monotonicNow() < deadline);
     try {
-      if (givenUp.length) await ctx.locked(() => {
-        for (const slot of givenUp) {
-          assertClaim();
-          if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
-        }
-      });
+      if (givenUp.length) {
+        const refusal = await ctx.locked(() => {
+          const closed = recheck();
+          if (closed !== undefined) return closed;
+          for (const slot of givenUp) {
+            assertClaim();
+            if (!readSlot(run, slot)) createRunFile(run, slotFileName(slot), { kind: 'given-up' });
+          }
+          return undefined;
+        });
+        if (refusal !== undefined) return { refusal };
+      }
       const slots = readSlots();
-      if (slots.some(slot => !slot)) return answer('waiting', [], planOf(false));
+      if (slots.some(slot => !slot)) return answer('waiting', slots, [], planOf(false));
       const pages = pagesFor(slots);
       const rows = rowsFor(run, pages, read);
       for (const page of pages) {
         if (rows[page.i]) continue;
-        if (monotonicNow() >= deadline) return answer('more', rows, planOf(false));
+        if (monotonicNow() >= deadline) return answer('more', slots, rows, planOf(false));
         await processPage(ctx, page, pages, rows);
         rows[page.i] = readPageRow(run, page.i);
       }
       let plan = planOf(true);
       if (plan.status === 'pending') {
-        if (!finished(rows) || monotonicNow() >= deadline) return answer('more', rows, plan);
+        if (!finished(rows) || monotonicNow() >= deadline) return answer('more', slots, rows, plan);
         // A version-2 run makes a candidate and writes no entry; version 1 writes its entries here.
         const status = ctx.reviewFirst ? await runCandidateStage(ctx, plan.proposal)
           : await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
         plan = planOf(true);
-        if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
+        if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, slots, rows, plan);
       }
       if (after) {
         const { work: left, prepare } = after.state();
         if (plan.status === 'complete' && left) {
-          if (monotonicNow() >= deadline) return answer('more', rows, plan);
+          if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
           if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.verdict);
           else {
             const publisher = { ...after.run, locked: ctx.locked, assertClaim, options, clock: wallClock, created: ctx.created,
               open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
             await advancePublication(publisher);
-            if (monotonicNow() >= deadline) return answer('more', rows, plan);
-            if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', rows, plan);
+            if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
+            if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', slots, rows, plan);
           }
         }
       } else if (reviewOf(plan).status === 'pending') {
-        if (monotonicNow() >= deadline) return answer('more', rows, plan);
+        if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
         await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
       }
-      const current = answer('complete', rows, plan);
-      return unfinished(current) ? { ...current, status: 'more' } : current;
+      const current = answer('complete', slots, rows, plan);
+      return unfinished(current.answer) ? { ...current, answer: { ...current.answer, status: 'more' } } : current;
     } finally {
       if (holdsClaim()) {
         try {
@@ -630,9 +702,14 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   } catch (error) {
     // A bound run file of a version-2 run changed: the plan is answered as needing repair, and no page row is given,
     // since a page row can be among the files that changed.
-    if (flow.changed && isBoundChange(error)) return flow.changed();
+    if (flow.changed && isBoundChange(error)) return { answer: flow.changed(), handIns: countHandIns(run) };
     throw error;
   }
+}
+
+export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}) {
+  const reading = await stepReading(ticket, giveUp, options);
+  return 'refusal' in reading ? reading : reading.answer;
 }
 
 const REPORT_TEXT_BYTES_MAX = 200_000;
@@ -670,29 +747,49 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
 
 export function researchReport(runKey: string, options: TicketOptions = {}) {
   const loaded = loadRun(runKey, options);
-  if (!loaded) return { refusal: 'no-run' };
-  const { vault, run, record } = loaded;
+  if (!loaded) return { refusal: 'no-run' } satisfies { refusal: Refusal };
+  const current = readReportState({ ...loaded, runKey }, () => options.now ?? new Date());
+  if ('fault' in current) return reportFault(runKey, current.fault);
+  const report: ReturnType<typeof assembleReport> & { refusal?: never } = assembleReport(runKey, loaded.record.schemaVersion, current,
+    loadReportEntries(loaded.vault, current.saved, current.state));
+  return report;
+}
 
-  const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());
-  if ('fault' in flow) return { runKey, ...flow.fault, status: 'unfinished' };
+type ReportRun = Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>;
+
+function readReportState(checked: ReportRun, clock: () => Date) {
+  const { run, record } = checked;
+  const flow = stepFlow(checked, clock);
+  if ('fault' in flow) return { fault: flow.fault };
   const { read, planOf, reviewOf } = flow;
-  let slots, rows: (FinalRow | undefined)[];
+  let slots, rows: (FinalRow | undefined)[], sourcesFinished, plan, review, state, saved;
   try {
     slots = readResearchSlots(run, record, read);
     rows = slots.every(Boolean) ? rowsFor(run, pagesFor(slots), read) : [];
+    sourcesFinished = slots.every(Boolean) && finished(rows);
+    plan = planOf(sourcesFinished);
+    review = reviewOf(plan);
+    state = flow.after?.state();
+    // A review-first run's entries and view come from publication.
+    saved = flow.changed ? undefined : completePlan(run, plan);
   } catch (error) {
-    if (flow.changed && isBoundChange(error)) return { runKey, ...flow.changed(), status: 'unfinished' };
-    throw error;
+    const code = isBoundChange(error) ? 'input-changed' : 'state-io';
+    return { fault: repairAnswer(code) };
   }
-  const sourcesFinished = slots.every(Boolean) && finished(rows);
-  const plan = planOf(sourcesFinished);
-  const review = reviewOf(plan);
-  const state = flow.after?.state();
-  // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
-  const saved = flow.changed ? undefined : completePlan(run, plan);
-  const entryData = loadReportEntries(vault, saved, state);
-  const report: ReturnType<typeof assembleReport> & { refusal?: never } =
-    assembleReport(runKey, { schemaVersion: record.schemaVersion, rows, sourcesFinished, plan, review, state, entryData });
+  return { slots: slotStates(slots), rows, sourcesFinished, plan, review, state, saved };
+}
+
+export function researchProgress(checked: ReportRun, clock: () => Date) {
+  const current = readReportState(checked, clock);
+  if ('fault' in current) return reportFault(checked.runKey, current.fault);
+  const { slots } = current;
+  return { slots, ...nextStep(reportAnswer(current)) };
+}
+
+function reportFault(runKey: string, fault: ReturnType<typeof repairAnswer>) {
+  const answer = { ...fault, status: 'unfinished' } satisfies Parameters<typeof nextStep>[0];
+  const report: { runKey: string; refusal?: never; slots?: never } & typeof answer & ReturnType<typeof nextStep> =
+    { runKey, ...answer, ...nextStep(answer) };
   return report;
 }
 
@@ -718,24 +815,28 @@ function loadReportEntries(vault: string, saved: ReturnType<typeof completePlan>
 }
 
 type ReportData = {
-  schemaVersion: Checked['record']['schemaVersion'];
+  slots: SlotState[];
   rows: (FinalRow | undefined)[];
   sourcesFinished: boolean;
   plan: ReturnType<typeof planState>;
   review: ReviewAnswer;
   state: ReportPublication;
-  entryData: ReturnType<typeof loadReportEntries>;
 };
 
-function assembleReport(runKey: string, { schemaVersion, rows, sourcesFinished, plan, review, state, entryData }: ReportData) {
-  const { entries, savedView, publishedEntries } = entryData;
+function reportAnswer({ slots, rows, sourcesFinished, plan, review, state }: ReportData) {
   const published = state?.answer ?? {};
   const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
   const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
+  return { ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, slots };
+}
+
+function assembleReport(runKey: string, schemaVersion: Checked['record']['schemaVersion'], current: ReportData,
+  { entries, savedView, publishedEntries }: ReturnType<typeof loadReportEntries>) {
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = schemaVersion === 1 ? { verdictScope: 'run' } : {};
-  return { runKey, ...verdictScope, ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, entries: {
-    sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
+  const answer = reportAnswer(current);
+  return { runKey, ...verdictScope, ...answer, ...nextStep(answer), entries: {
+    sources: [...new Set(current.rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),
     synthesis: entries.find(row => row.kind === 'synthesis')?.id ?? null,

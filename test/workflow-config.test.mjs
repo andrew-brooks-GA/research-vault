@@ -106,7 +106,7 @@ test('the CI test job waits for the checks job', () => {
   assert.match(ciJob('test'), /^    needs: checks[ \t]*$/m);
 });
 
-test('the CI checks job runs the five fast checks after installing tooling', () => {
+test('the CI checks job runs the six fast checks after installing tooling', () => {
   const steps = ciSteps(ciJob('checks'));
   const install = toolingInstallIndex(steps);
   assert.deepEqual(steps.slice(install + 1), [
@@ -114,6 +114,7 @@ test('the CI checks job runs the five fast checks after installing tooling', () 
     'run: npm run lint',
     'run: node scripts/check-encoding.mjs',
     'run: node scripts/check-agentsmd-drift.mjs',
+    'run: node scripts/generated-blocks.mjs',
     'run: npm run lint:self',
   ]);
 });

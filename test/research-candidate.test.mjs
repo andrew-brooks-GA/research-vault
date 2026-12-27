@@ -8,7 +8,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
-import { checkQuotes } from '../bin/lib/quotes.ts';
+import { checkQuotes as checkHeldQuotes } from '../bin/lib/quotes.ts';
+import { withWriterLock } from '../bin/lib/writer-lock.ts';
 import { createRun } from '../bin/lib/research-run.ts';
 import { researchReport, runResearchStep } from '../bin/lib/research-step.ts';
 import { put, tmpVault, watchFileOpens } from './helpers.mjs';
@@ -18,6 +19,7 @@ const candidateModule = () => import('../bin/lib/research-candidate.ts');
 
 const NOW = new Date('2026-01-02T23:59:00Z');
 const DAY = '2026-01-02';
+const checkQuotes = (vault, ...args) => withWriterLock(vault, 'fixture-quotes', { waitMs: 0 }, held => checkHeldQuotes(held, ...args));
 const RUN_KEY = 'run-abcdef012345';
 const QUOTE = 'The stored page says privateResearchMarker applies to the first example.';
 const ADDED = 'Another privateResearchMarker sentence can be verified using stored text.';
@@ -549,7 +551,8 @@ test('an added quote that is not found refuses the proposal, its inputs file sta
   const fx = await withSources(t);
   const missed = proposal();
   missed.added[0].quote = 'A privateResearchMarker sentence absent from all the sources.';
-  await handIn(fx, missed);
+  // A faulty proposal stored before Desk had a preflight still goes through the plan checks.
+  store(fx, 'proposal-1.json', { kind: 'proposal', result: missed, resultSha256: sha256(JSON.stringify(missed)) });
   assert.deepEqual((await step(fx)).plan, planOf('refused', [{ kind: 'added', index: 0, code: 'quote-not-found' }]));
   const { added } = saved(fx, 'inputs-1.json');
   assert.deepEqual([added[0].found, added[0].lines, added[0].context], [false, [], null]);

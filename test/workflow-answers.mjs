@@ -1,12 +1,5 @@
-// The workflow returns the part of a clerk's step answer that it reads.
-export function fieldsTheScriptReads({ status, counts, plan, review, publication, correction }) {
-  const { captured, reused, sameDocument } = counts;
-  return {
-    status,
-    counts: { captured, reused, sameDocument },
-    plan: { status: plan.status, items: plan.items.map(({ kind, index, code }) => ({ kind, index, code })) },
-    review: { status: review.status },
-    ...(publication === undefined ? {} : { publication: { status: publication.status } }),
-    ...(correction === undefined ? {} : { correction }),
-  };
+// Expected public fields of a workflow result when the clerk reply carries extra data.
+export function fieldsTheScriptReads({ status, next, stage, handIns, items, slots }) {
+  return { status, next, stage, handIns, items: items.map(({ kind, index, code }) => ({ kind, index, code })),
+    ...(slots === undefined ? {} : { slots }) };
 }

@@ -2,11 +2,14 @@
 // Spec 58 part one, plan step 3: the run's claim, which lets one caller at a time work on a run. The step takes it
 // with an integer lease, as it always has; a recovery (plan step 9) takes it with a lease that carries its own start.
 import { createRunFile, readRunJson } from './research-run.ts';
-import { MS_PER_MINUTE } from './time.ts';
+import { MS_PER_MINUTE, MS_PER_SECOND } from './time.ts';
 import { isIntegerInRange, isRecord } from './unknowns.ts';
 
 const CLAIM_LIMIT_MINUTES = 10; // A claim expires after 10 minutes.
 export const CLAIM_LENGTH_MS = CLAIM_LIMIT_MINUTES * MS_PER_MINUTE;
+const LEASE_WAIT_SECONDS = 120;
+export const LEASE_WAIT_MS = LEASE_WAIT_SECONDS * MS_PER_SECOND;
+export const LEASE_POLL_MS = MS_PER_SECOND;
 const claimFile = (i: number) => `step-lease-${i}.json`;
 const releaseFile = (i: number) => `step-release-${i}.json`;
 

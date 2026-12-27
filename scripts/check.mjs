@@ -24,6 +24,7 @@ const FAST_CHECKS = [
   ['lint', npm('run', 'lint')],
   ['lint:self', npm('run', 'lint:self')],
   ['drift', node('scripts/check-agentsmd-drift.mjs')],
+  ['generated blocks', node('scripts/generated-blocks.mjs')],
   ['encoding', node('scripts/check-encoding.mjs')],
   ['gate staged', node('bin/research-vault.mjs', 'gate', 'staged', '--check')],
 ];

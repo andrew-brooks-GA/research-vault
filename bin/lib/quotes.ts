@@ -58,7 +58,9 @@ const QUOTE_CONTEXT_LINES = 2;
 const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
-const STORED_MISS_SEPARATOR = '; ';
+export const PAGE_UNREACHABLE = 'page unreachable: ';
+export const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
+export const STORED_MISS_SEPARATOR = '; ';
 // Split at most this many live lines before normalizing or matching a page.
 const LIVE_LINES_MAX = 20_000;
 const QUOTE_WORDS_MIN = 4;
@@ -97,6 +99,10 @@ export function matchText(lines: readonly string[]): (quote: string) => Match | 
 
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
+
+export function storedQuoteFinder(body: string): ((quote: string) => Match | undefined) | undefined {
+  return bodyText(body).length >= MIN_BODY_CHARS ? matchText(body.split('\n')) : undefined;
+}
 
 export const quoteText = (item: unknown): string => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
 const wordCount = (quote: string) => quote ? quote.split(' ').length : 0;
@@ -139,8 +145,8 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || isoDay(clock);
-  const stored = bodyText(entry.body).length >= MIN_BODY_CHARS;
-  const matchBody = stored ? matchText(entry.body.split('\n')) : undefined;
+  const matchBody = storedQuoteFinder(entry.body);
+  const stored = matchBody !== undefined;
   const identity = sourceIdentity(entry);
   const bodyHash = identity.bodySha256.slice(0, BODY_HASH_HEX_DIGITS);
   const found: QuoteSearch['found'] = [];
@@ -173,10 +179,10 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
         return (page = blocked(block));
       }
       const message = err instanceof Error || isRecord(err) ? err.message : undefined;
-      return (page = { error: `page unreachable: ${screenText(message)}` });
+      return (page = { error: `${PAGE_UNREACHABLE}${screenText(message)}` });
     }
     const status = response.status;
-    if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `page unreachable: http ${status}` });
+    if (status !== undefined && status >= HTTP_ERROR_MIN) return (page = { error: `${PAGE_UNREACHABLE}http ${status}` });
     const body = response.body;
     if (body == null) throw new Error('checkQuotes: expected a successful fetch body');
     return (page = opts.preparedPage ?? prepareLiveQuotes(body, new URL(response.url || sourceUrl).pathname, items));
@@ -194,7 +200,7 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
     const short = quoteRefusal(quote);
     if (short) { found.push({ result: { ...base, found: false, refused: true, reason: short } }); continue; }
     let hit = matchBody?.(quote);
-    let foundIn: 'body' | 'page' = 'body', reason = 'not on one line or over adjacent lines of the stored text';
+    let foundIn: 'body' | 'page' = 'body', reason = STORED_MISS;
     if (!hit && fetch) {
       const fetchedPage = await readPage(fetch);
       if ('error' in fetchedPage) reason = stored ? `${reason}${STORED_MISS_SEPARATOR}${fetchedPage.error}` : fetchedPage.error;

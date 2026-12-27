@@ -1,7 +1,7 @@
 import { readSync } from 'node:fs';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
-import { cancelRun, createRun, ensurePlainRunFolder } from '../lib/research-run.ts';
+import { cancelRun, createRun, ensurePlainRunFolder, RUN_KEY } from '../lib/research-run.ts';
 import { LOCK_BUSY } from '../lib/writer-lock.ts';
 import { EXIT_ERROR, EXIT_FAIL, EXIT_OK } from '../lib/exit-codes.ts';
 import { displayPath } from '../lib/containment.ts';
@@ -51,6 +51,33 @@ async function step(args: ReturnType<typeof parseArgs>, runKey: string | undefin
   }
 }
 
+function researchValues() {
+  const { domain, authority_tier: authorityTier, authority_basis: authorityBasis } =
+    loadSchema(join(import.meta.dirname, '..', '..')).taxonomy;
+  return { domain, authorityTier, authorityBasis };
+}
+
+async function resume(runKey: string | undefined, valid: boolean, flag: string | undefined): Promise<number> {
+  if (!valid || runKey === undefined || !RUN_KEY.test(runKey)) {
+    process.stdout.write('refused: bad-arguments\n');
+    return EXIT_ERROR;
+  }
+  try {
+    const { resumeResearch } = await import('../lib/research-resume.ts');
+    const values = researchValues();
+    const answer = await resumeResearch(runKey, flag === undefined ? {} : { flag });
+    if (answer.refusal !== undefined) {
+      process.stdout.write(`refused: ${answer.refusal}\n`);
+      return EXIT_ERROR;
+    }
+    process.stdout.write(JSON.stringify({ ...answer, values }) + '\n');
+    return EXIT_OK;
+  } catch {
+    process.stderr.write('internal error\n');
+    return EXIT_ERROR;
+  }
+}
+
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const [, action, runKey, ...extra] = args._;
   const question = textFlag(args, 'question');
@@ -62,6 +89,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const unlessVerdict = args['unless-verdict'] === true;
   const withoutStartFlags = question === undefined && slots === undefined && storeText === undefined && liveCheck === undefined
     && (action === 'cancel' || !unlessVerdict);
+  if (action === 'resume') return resume(runKey, !extra.length && withoutStartFlags && giveUp === undefined && args.vault !== '',
+    textFlag(args, 'vault'));
   if (action === 'report') {
     if (runKey === undefined || extra.length || !withoutStartFlags || giveUp !== undefined || args.vault === '') {
       process.stdout.write('refused: bad-arguments\n');
@@ -124,9 +153,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (slots === undefined || !DIGITS.test(slots)) throw new Error('--slots must be an integer from 1 to 8');
     const choices = { question, slots: Number(slots), storeText: yesNo(storeText, 'store-text'), liveCheck: yesNo(liveCheck, 'live-check') };
     const { path: vault } = resolveVault({ flag: args.vault });
-    const { domain, authority_tier: authorityTier, authority_basis: authorityBasis } =
-      loadSchema(join(import.meta.dirname, '..', '..')).taxonomy;
-    const values = { domain, authorityTier, authorityBasis };
+    const values = researchValues();
     process.stdout.write(JSON.stringify({ ...createRun(vault, choices), values }) + '\n');
   } else if (action === 'cancel' && runKey !== undefined && !extra.length
     && withoutStartFlags) {
@@ -144,7 +171,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const { path: vault } = resolveVault({ flag: args.vault });
     process.stdout.write(displayPath(ensurePlainRunFolder(vault, runKey)) + '\n');
   } else {
-    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--unless-verdict] [--vault <path>] | research recover <run key> [--vault <path>] | research withheld <run key> [--vault <path>] | research folder <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
+    throw new Error('usage: research-vault research start --question <text> --slots <n> --store-text <yes|no> --live-check <yes|no> [--vault <path>] | research cancel <run key> [--unless-verdict] [--vault <path>] | research recover <run key> [--vault <path>] | research resume <run key> [--vault <path>] | research withheld <run key> [--vault <path>] | research folder <run key> [--vault <path>] | research step <run key> [--give-up <n>[,<n>...]] [--vault <path>] | research report <run key> [--vault <path>]');
   }
   return EXIT_OK;
 }

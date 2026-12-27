@@ -4,13 +4,14 @@ import { assertInsideWorkspaceFolder } from './containment.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
 import { coreGate, ledgerRoot, runReviewerHash } from './gate.ts';
+import type { Refusal } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { createRunFile, isPlainObject, readRunJson, RESULT_BYTES_MAX, resultTooLarge } from './research-run.ts';
 import { errorCode, isIntegerInRange } from './unknowns.ts';
 
-const REVIEW_FILE = 'review.json';
+export const REVIEW_FILE = 'review.json';
 const REVIEW_RESULT_FILE = 'review-result.json';
 const FINDINGS_MAX = 50;
 export const FINDING_CODES = ['unsupported', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted', 'other'];
@@ -98,7 +99,7 @@ function readVerdict(run: string) {
   return { resultSha256, verdict };
 }
 
-export function handInVerdict({ run, vault }: { run: string; vault: string }, input: unknown): string {
+export function handInVerdict({ run, vault }: { run: string; vault: string }, input: unknown): 'accepted' | Refusal {
   const plan = completePlan(run);
   if (!plan) return 'not-ready';
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
+import { DRAFT_KINDS } from './research-contract.ts';
+import type { DraftKind, Refusal } from './research-contract.ts';
 import { codePointLength, containsTicket, createRunFile, FRONTMATTER_START, hasProhibitedProse, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
   readRunJson, resultTooLarge, runFile, runJsonReader, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
 import type { checkHandInTicket, RunJsonReader } from './research-run.ts';
@@ -50,9 +52,8 @@ export type Round = 1 | typeof CORRECTION_ROUND;
 export const roundSlots = (round: Round): { first: number; last: number } => round === 1 ? { first: 1, last: PROPOSAL_LIMITS.slots }
   : { first: PROPOSAL_LIMITS.slots + 1, last: PROPOSAL_LIMITS.slots + PROPOSAL_LIMITS.correctionSlots };
 export const roundOf = (slot: number): Round => slot > PROPOSAL_LIMITS.slots ? CORRECTION_ROUND : 1;
-export const DRAFT_KINDS: readonly ['question', 'note', 'synthesis'] = ['question', 'note', 'synthesis'];
 // An entry as a reviewer names it: its kind and its one-based index within the kind.
-export type EntryRef = { kind: typeof DRAFT_KINDS[number]; index: number };
+export type EntryRef = { kind: DraftKind; index: number };
 
 type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
 type Finished = NonNullable<ReturnType<typeof readFinishedResearch>>;
@@ -310,7 +311,7 @@ function entryRef(value: unknown): EntryRef {
 
 type Kept = { keep: EntryRef };
 type Corrected<Entry> = Entry & { replaces?: EntryRef };
-type Correction = Pick<Proposal, 'added' | 'synthesis'> & {
+export type Correction = Pick<Proposal, 'added' | 'synthesis'> & {
   notes: (Kept | Corrected<Proposal['notes'][number]>)[]; questions: (Kept | Corrected<Proposal['questions'][number]>)[] };
 
 // A correction is a proposal without `claims`: the first proposal's claim verdicts and added quotes hold for it too, and
@@ -366,6 +367,11 @@ export function correctedProposal(first: Proposal, correction: Correction): Prop
     questions: whole(correction.questions, first.questions), synthesis: correction.synthesis };
 }
 export type ProposalSources = Finished & { finishedRows: Pages };
+export type ProposalEvidence = { finished: ProposalSources; read: RunJsonReader };
+export type ProposalPreflight = (proposal: Proposal, evidence: ProposalEvidence) => Refusal | undefined;
+export type CorrectionPreflight = (correction: Correction) => Refusal | undefined;
+export const noPreflight = (): undefined => undefined;
+
 type ProposalRun = Pick<Checked, 'run' | 'runKey' | 'vault'>;
 
 export const proposalFile = (slot: number) => `proposal-${slot}.json`; // proposal-<k>.json (first: proposal-1.json)
@@ -414,10 +420,11 @@ function planStatus(run: string, slot: number): string | undefined {
   return saved.status;
 }
 
-function storeProposal(run: string, result: Proposal | Correction, round: Round): string {
+function storeProposal(run: string, result: Proposal | Correction, round: Round, preflight: () => Refusal | undefined): 'accepted' | Refusal {
   const slots = roundSlots(round);
   const resultSha256 = sha256Hex(JSON.stringify(result));
   const saved = { kind: 'proposal', resultSha256, result };
+  let preflightRan = false;
   for (;;) {
     const newest = newestProposal(run, slots);
     const slot = newest?.slot ?? slots.first - 1;
@@ -428,19 +435,24 @@ function storeProposal(run: string, result: Proposal | Correction, round: Round)
       if (status !== 'refused' || runFile(run, candidateFile(slot)).entry) return 'slot-closed';
       if (slot === slots.last) return 'no-proposal-left';
     }
+    if (!preflightRan) {
+      const fault = preflight();
+      if (fault !== undefined) return fault;
+      preflightRan = true;
+    }
     if (createRunFile(run, proposalFile(slot + 1), saved)) return 'accepted';
   }
 }
 
-const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correction): string => {
-  try { return storeProposal(run, rebuild(), round); }
+function shapeHandIn<Result extends Proposal | Correction>(rebuild: () => Result): Result | Refusal {
+  try { return rebuild(); }
   catch (error) {
     if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
     throw error;
   }
-};
+}
 
-export function handInProposal(checked: Checked, input: unknown): string {
+export function prepareProposalHandIn(checked: Checked, input: unknown, preflight: ProposalPreflight): Refusal | (() => 'accepted' | Refusal) {
   const { run, record } = checked;
   const read = runJsonReader(run);
   const finished = readFinishedResearch(run, readResearchSlots(run, record, read), read);
@@ -448,11 +460,16 @@ export function handInProposal(checked: Checked, input: unknown): string {
   if (!finished?.finishedRows) return 'not-ready';
   const { finishedRows } = finished;
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
-  return storeShaped(run, 1, () => rebuildProposal(input, checked, finished, finishedRows, read));
+  const evidence: ProposalEvidence = { finished: { ...finished, finishedRows }, read };
+  const result = shapeHandIn(() => rebuildProposal(input, checked, finished, finishedRows, read));
+  if (typeof result === 'string') return result;
+  return () => storeProposal(run, result, 1, () => preflight(result, evidence));
 }
 
 // Stores a correction in the next slot of its round, against the first round's proposal and page rows. Whether a
 // correction may be handed in at all is the caller's to decide, under the writer lock.
-export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages }): string {
-  return storeShaped(checked.run, CORRECTION_ROUND, () => rebuildCorrection(input, checked, first.rows, first.proposal));
+export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages },
+  preflight: CorrectionPreflight): 'accepted' | Refusal {
+  const result = shapeHandIn(() => rebuildCorrection(input, checked, first.rows, first.proposal));
+  return typeof result === 'string' ? result : storeProposal(checked.run, result, CORRECTION_ROUND, () => preflight(result));
 }

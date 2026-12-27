@@ -43,6 +43,12 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
       }
     }
   } catch (error) { return { stage: 'directory', error, lock }; }
+  try { assertInsideVault(root, lock); }
+  catch {
+    // A contender can create the directory between the realpath and lstat checks. Resolve it again before mkdir.
+    try { assertInsideVault(root, lock); }
+    catch (error) { return { stage: 'path', error, lock }; }
+  }
   // Let mkdir decide whether a concurrent writer already owns this name.
   try { mkdirSync(lock, { mode: LOCK_MODE }); }
   catch (error) {

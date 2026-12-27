@@ -8,17 +8,18 @@ import { writeAtomic } from './fsutil.ts';
 import { RUN_KEY as PLAIN_RUN_KEY } from './packet.ts';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import type { Refusal, TicketRefusal } from './research-contract.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
-import { withWriterLock } from './writer-lock.ts';
+import { LOCK_BUSY, withWriterLock } from './writer-lock.ts';
 import type { LockWait } from './writer-lock.ts';
 
 export const RUN_FOLDER = '.research-tasks';
-const RUN_RECORD = 'run.json';
+export const RUN_RECORD = 'run.json';
 // The step ticket refusals include `wrong-tool`, `cancelled`, `expired` and `bad-arguments`.
 const RUN_CANCELLED = 'cancelled'; // research cancel writes an empty `cancelled` marker.
-const RUN_KEY = /^run-[a-z0-9]{12}$/;
+export const RUN_KEY = /^run-[a-z0-9]{12}$/;
 const TICKET_SHAPE = /(run-[a-z0-9]{12})\.(s|j2?|v2?|r([1-8]))\.[A-Za-z0-9_-]{43}/;
 const TICKET = new RegExp('^' + TICKET_SHAPE.source + '$');
 const HASH = /^[a-fA-F0-9]{64}$/;
@@ -85,12 +86,14 @@ export const RESULT_TEXT_LIMITS = Object.freeze({
 type WriteRunBytes = (fd: number, bytes: string) => void;
 type RunChoices = { question: string; slots: number; storeText: boolean; liveCheck: boolean };
 type TicketHash = { ticketSha256: string };
-type RunRecord = Omit<RunChoices, 'slots'> & {
+export type RunRecord = Omit<RunChoices, 'slots'> & {
   schemaVersion: RunVersion; vault: string; created: string; expires: string;
   slots: TicketHash[]; step: TicketHash; judge: TicketHash; reviewer: TicketHash;
   judge2?: TicketHash; reviewer2?: TicketHash;
 };
 export type TicketOptions = { flag?: string; cwd?: string; env?: NodeJS.ProcessEnv; now?: Date };
+export type RunLockOptions = TicketOptions & { lockWaitMs?: number; lockPollMs?: number; monotonicNow?: () => number;
+  event?: (point: 'waiting-for-writer-lock') => void };
 type ResultReason = 'unknown-field' | 'missing-field' | 'wrong-type' | 'too-long' | 'empty'
   | 'too-many-pages' | 'too-many-claims' | 'bad-text';
 
@@ -240,6 +243,18 @@ export function loadRun(runKey: string, options: TicketOptions): { vault: VaultR
   } catch { return undefined; }
 }
 
+export function issueRunTickets(runKey: string, version: RunVersion, slots: number) {
+  const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
+  const readers = Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`));
+  const tickets = { readers, step: issue('s'), judge: issue('j'), reviewer: issue('v'),
+    ...(hasCorrectionRound(version) ? { judge2: issue('j2'), reviewer2: issue('v2') } : {}) };
+  const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
+  const hashes = { slots: readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge), reviewer: hash(tickets.reviewer),
+    ...(tickets.judge2 !== undefined && tickets.reviewer2 !== undefined
+      ? { judge2: hash(tickets.judge2), reviewer2: hash(tickets.reviewer2) } : {}) };
+  return { tickets, hashes };
+}
+
 export function createRun(vault: string, choices: RunChoices, now = new Date(), runKeyBytes = randomBytes(RUN_KEY_BYTES),
   { writeRecord, version = DEFAULT_VERSION }: { writeRecord?: WriteRunBytes; version?: RunVersion } = {}) {
   const { question, slots, storeText, liveCheck } = choices;
@@ -254,14 +269,9 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
   runFile(run, RUN_RECORD);
   const created = now.toISOString();
   const expires = new Date(now.getTime() + RUN_MINUTES * MS_PER_MINUTE).toISOString();
-  const issue = (suffix: string) => `${runKey}.${suffix}.${randomBytes(TICKET_BYTES).toString('base64url')}`;
-  const tickets = { readers: Array.from({ length: slots }, (_, i) => issue(`r${i + 1}`)), step: issue('s'), judge: issue('j'), reviewer: issue('v') };
-  const correction = hasCorrectionRound(version) ? { judge2: issue('j2'), reviewer2: issue('v2') } : undefined;
-  const hash = (ticket: string): TicketHash => ({ ticketSha256: sha256Hex(ticket) });
+  const { tickets, hashes } = issueRunTickets(runKey, version, slots);
   const record: RunRecord = {
-    schemaVersion: version, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck,
-    slots: tickets.readers.map(hash), step: hash(tickets.step), judge: hash(tickets.judge), reviewer: hash(tickets.reviewer),
-    ...(correction && { judge2: hash(correction.judge2), reviewer2: hash(correction.reviewer2) }),
+    schemaVersion: version, vault: realVault, created, expires, question: question.trim(), storeText, liveCheck, ...hashes,
   };
   const tasks = dirname(run);
   let madeTasks = false;
@@ -289,7 +299,7 @@ export function createRun(vault: string, choices: RunChoices, now = new Date(), 
     }
     throw error;
   }
-  return { runKey, tickets: { ...tickets, ...correction }, expires, version };
+  return { runKey, tickets, expires, version };
 }
 
 // The marker is made under the vault's writer lock (spec 58 part one, plan step 3), so that a cancel and a section
@@ -320,7 +330,8 @@ export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
 }
 
 export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'read_evidence',
-  options: TicketOptions & { expectedRunKey?: string } = {}) {
+  options: TicketOptions & { expectedRunKey?: string } = {}):
+  { reason: TicketRefusal } | { reason?: never; run: string; slot: number; runKey: string; record: RunRecord; vault: VaultRoot; kind: string; ticketHash: string } {
   if (!ticket) return { reason: 'no-ticket' };
   const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
   if (!runKey || !kind || (options.expectedRunKey !== undefined && options.expectedRunKey !== runKey)) return { reason: 'bad-ticket' };
@@ -350,10 +361,39 @@ export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'r
   }
   if ((tool === 'run_step' && kind !== 's') || (tool === 'read_evidence' && !judgesOrReviews)
       || (tool === 'hand_in' && kind === 's')) return { reason: 'wrong-tool' };
-  // A cancel cannot stop a hand_in that passed its check before the marker was made.
-  if (runFile(run, RUN_CANCELLED).entry) return { reason: 'cancelled' };
-  if ((options.now?.getTime() ?? Date.now()) >= Date.parse(record.expires)) return { reason: 'expired' };
-  return { run, slot, runKey, record, vault, kind };
+  const closed = runClosure(run, record, options.now ?? new Date());
+  if (closed) return { reason: closed };
+  return { run, slot, runKey, record, vault, kind, ticketHash: issued.ticketSha256 };
+}
+
+export function runClosure(run: string, record: RunRecord, now: Date): 'cancelled' | 'expired' | undefined {
+  if (runFile(run, RUN_CANCELLED).entry) return 'cancelled';
+  if (now.getTime() >= Date.parse(record.expires)) return 'expired';
+  return undefined;
+}
+
+export function runLockWait(options: RunLockOptions): LockWait {
+  return {
+    ...(options.now ? { now: options.now } : {}), ...(options.monotonicNow ? { monotonicNow: options.monotonicNow } : {}),
+    ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }), ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }),
+    waiting: () => options.event?.('waiting-for-writer-lock'),
+  };
+}
+
+type HandInTicket = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
+
+// Recheck the ticket under the same lock that protects the hand-in's write.
+export async function handInUnderLock(ticket: string, checked: HandInTicket, owner: string, options: RunLockOptions,
+  work: (current: HandInTicket) => 'accepted' | Refusal): Promise<'accepted' | Refusal> {
+  try {
+    return await withWriterLock(checked.vault, `${checked.runKey}-${owner}`, runLockWait(options), () => {
+      const current = checkHandInTicket(ticket, { ...options, flag: checked.vault });
+      return current.reason ?? work(current);
+    });
+  } catch (error) {
+    if (error === LOCK_BUSY) return 'lock-busy';
+    throw error;
+  }
 }
 
 const RESULT_SHAPE = Symbol('hand-in result shape');
@@ -457,7 +497,8 @@ export function resultTooLarge(input: unknown, limit: number, countDeep = false)
 }
 
 // A run key selects the current hand-in rules. Saved slots can predate those rules.
-export function checkResult(input: unknown, runKey?: string) {
+export function checkResult(input: unknown, runKey?: string):
+  { reason: Refusal; result?: never } | { reason?: never; result: { pages: ReturnType<typeof readPage>[] } } {
   if (resultTooLarge(input, RESULT_BYTES_MAX)) return { reason: 'too-large' };
   try {
     // An extra top-level key gives bad-result unknown-field.
@@ -494,7 +535,7 @@ export function readSlot(run: string, slot: number, read: RunJsonReader = runJso
   throw new Error('invalid research slot file');
 }
 
-export function storeHandIn(run: string, slot: number, result: NonNullable<ReturnType<typeof checkResult>['result']>) {
+export function storeHandIn(run: string, slot: number, result: NonNullable<ReturnType<typeof checkResult>['result']>): 'accepted' | Refusal {
   const resultSha256 = sha256Hex(JSON.stringify(result));
   let existing = readSlot(run, slot);
   if (!existing) {

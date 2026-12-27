@@ -28,6 +28,7 @@ jobs:
       - run: npm run lint
       - run: node scripts/check-encoding.mjs
       - run: node scripts/check-agentsmd-drift.mjs
+      - run: node scripts/generated-blocks.mjs
       - run: npm run lint:self
   test:
     needs: checks

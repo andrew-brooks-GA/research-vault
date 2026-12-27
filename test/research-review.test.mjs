@@ -836,7 +836,7 @@ test('a review leaves the synthesis, notes and open question unchanged', async t
 test('overlapping review steps have one claim winner and one lock-busy answer', async t => {
   const fx = await plan(fixture(t));
   assert.equal(await handIn(fx), ACCEPTED);
-  const replies = await Promise.all([step(fx), step(fx)]);
+  const replies = await Promise.all([step(fx, { leaseWaitMs: 0 }), step(fx, { leaseWaitMs: 0 })]);
   const winner = replies.find(reply => reply.status === 'complete');
   const loser = replies.find(reply => reply.status === 'lock-busy');
   assert.deepEqual(winner?.review, { status: 'passed', findings: [] });
@@ -892,7 +892,11 @@ for (const [wanted, verdict, changed] of [['passed', PASS, false], ['failed', FA
       assertNoResearchText(fx, reply.stdout);
       assertNoResearchText(fx, reply.stderr);
       const output = JSON.parse(reply.stdout);
-      assert.equal((deskProcess ? JSON.parse(output.result.content[0].text) : output).review.status, wanted);
+      if (deskProcess) {
+        assert.deepEqual(JSON.parse(output.result.content[0].text), {
+          status: 'complete', next: changed ? 'stop' : 'done', stage: 'review', handIns: 2, items: [], slots: ['handed-in'],
+        });
+      } else assert.equal(output.review.status, wanted);
     });
   }
 }
@@ -912,7 +916,7 @@ test('a complete report uses exactly the specified keys at the top level, in ent
   const fx = await plan(fixture(t));
   const result = reportJson(fx);
   assert.deepEqual([result, result.entries, result.view].map(value => Object.keys(value).sort()), [
-    ['counts', 'entries', 'pages', 'plan', 'review', 'runKey', 'status', 'verdictScope', 'view'],
+    ['counts', 'entries', 'next', 'pages', 'plan', 'review', 'runKey', 'slots', 'stage', 'status', 'verdictScope', 'view'],
     ['notes', 'questions', 'reused', 'sources', 'synthesis'],
     ['notes', 'questions', 'synthesis'],
   ]);
@@ -1059,7 +1063,7 @@ test('report marks a pending plan unfinished without working or claiming the run
   assert.equal(result.status, 'unfinished');
   assert.equal(result.plan.status, 'pending');
   assert.deepEqual(result.entries.sources, [fx.ids.source]);
-  assert.deepEqual(Object.keys(result).sort(), ['counts', 'entries', 'pages', 'plan', 'review', 'runKey', 'status', 'verdictScope']);
+  assert.deepEqual(Object.keys(result).sort(), ['counts', 'entries', 'next', 'pages', 'plan', 'review', 'runKey', 'slots', 'stage', 'status', 'verdictScope']);
   assert.deepEqual(snapshot(fx.root), before);
 });
 
@@ -1070,7 +1074,7 @@ test('report marks a pending review unfinished without recording its verdict', b
   const result = reportJson(fx);
   assert.equal(result.status, 'unfinished');
   assert.deepEqual(result.review, { status: 'pending', findings: [] });
-  assert.deepEqual(Object.keys(result).sort(), ['counts', 'entries', 'pages', 'plan', 'review', 'runKey', 'status', 'verdictScope', 'view']);
+  assert.deepEqual(Object.keys(result).sort(), ['counts', 'entries', 'next', 'pages', 'plan', 'review', 'runKey', 'slots', 'stage', 'status', 'verdictScope', 'view']);
   assert.deepEqual(snapshot(fx.root), before);
 });
 

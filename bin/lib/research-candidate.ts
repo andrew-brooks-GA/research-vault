@@ -18,7 +18,9 @@ import { sameSourceIdentity, sourceIdentity } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import type { HeldVault } from './writer-lock.ts';
 import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
-import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
+import { isItemCode, ITEM_KINDS } from './research-contract.ts';
+import type { ItemCode } from './research-contract.ts';
+import { checkAddedQuotes } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
 import { addedSource, buildResearchPlan, planBody, planQuotes, withoutUnits } from './research-plan.ts';
 import type { BuiltPlan } from './research-plan.ts';
@@ -57,7 +59,7 @@ export type CandidateRun = {
 };
 type StageContext = PlanContext & CandidateRun;
 
-const repair = (code: string): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
+const repair = (code: ItemCode): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
 const refused = (items: Item[]): StoredResult => ({ status: 'refused', items });
 const SOURCE_CHANGED: Item = { kind: 'plan', index: 0, code: 'changed' }; // a bound source changed between the rounds
 const answer = (status: PlanAnswer['status'], proposal: number, items: Item[] = []): PlanAnswer =>
@@ -107,12 +109,12 @@ function boundNames(ctx: CandidateRun, slot: number, finished: ProposalSources, 
 }
 
 // The sources of the page rows that did not fail, `same-document` rows included, each once, in row order.
-function sourceIds(finished: ProposalSources): string[] {
+export function sourceIds(finished: ProposalSources): string[] {
   return [...new Set(finished.finishedRows.flatMap(row => row.status === 'failed' ? [] : [row.sourceId]))];
 }
 
 // Each saved quote of a page carries the number and the text of the reader's claim at its place.
-function quotesAgree(finished: ProposalSources, read: RunJsonReader): boolean {
+export function quotesAgree(finished: ProposalSources, read: RunJsonReader): boolean {
   return finished.finishedRows.every(row => {
     if (row.status === 'failed') return true;
     const saved = read(quotesFile(row.i));
@@ -127,7 +129,7 @@ function quotesAgree(finished: ProposalSources, read: RunJsonReader): boolean {
 }
 
 // A source of a run: a regular file in the real sources folder whose type is `source` and that is no excerpt.
-function plainSource(vault: string, id: string) {
+export function plainSource(vault: string, id: string) {
   const folder = join(vault, TYPE_FOLDER.source);
   const path = join(folder, id + '.md');
   try {
@@ -262,12 +264,12 @@ const firstRound = (ctx: CandidateRun, slot: number): FirstRound | string | unde
 type Decisions = readonly (EntryRef & { decision: string })[];
 type FirstVerdict = { decisions: Decisions; findings: readonly EntryRef[] };
 const place = ({ kind, index }: EntryRef): string => `${kind} ${index}`;
-const itemOf = ({ kind, index }: EntryRef, code: string): Item => ({ kind, index: index - 1, code });
+const itemOf = ({ kind, index }: EntryRef, code: ItemCode): Item => ({ kind, index: index - 1, code });
 const placesDecided = (decisions: Decisions, decision: string) => new Set(decisions.filter(row => row.decision === decision).map(place));
 
 // What a correction may not do with the first round's entries (spec 59 D6): keep one the first reviewer did not support,
 // one that does not exist or one of another kind, or replace one that does not exist, is kept, or is replaced already.
-function originItems(origins: readonly Origin[], decisions: Decisions): Item[] {
+export function originItems(origins: readonly Origin[], decisions: Decisions): Item[] {
   const known = new Set(decisions.map(place));
   const supported = placesDecided(decisions, 'supported');
   // The new synthesis replaces the first one.
@@ -284,7 +286,7 @@ function originItems(origins: readonly Origin[], decisions: Decisions): Item[] {
 
 // Against the rendered bytes: a kept entry has the first candidate's, and no other entry has those of one with a finding,
 // which every flagged entry has. A synthesis supported except for an entry it names can have none, and may come again.
-function renderedItems(entries: readonly CandidateEntry[], origins: readonly Origin[], first: FirstRound, findings: FirstVerdict['findings']): Item[] {
+export function renderedItems(entries: readonly CandidateEntry[], origins: readonly Origin[], first: FirstRound, findings: FirstVerdict['findings']): Item[] {
   const before = new Map(first.candidate.entries.map(entry => [place(entry), entry.sha256]));
   const refusedBytes = new Set(findings.map(finding => before.get(place(finding))));
   return origins.flatMap((row, at): Item[] => {
@@ -300,7 +302,7 @@ type Examined =
   | { inputs: Inputs; finished: ProposalSources; specs: BuiltSpec[]; units: BuiltPlan['units']; quotes: ReturnType<typeof planQuotes>; planBytes: Buffer; planStored: boolean; proposal: Proposal;
     correction?: Candidate['correction']; candidate?: Candidate; candidateHash?: string };
 
-const savedTags = (sources: readonly SavedSource[]) => (id: string) => {
+export const savedTags = (sources: readonly SavedSource[]) => (id: string) => {
   const saved = sources.find(source => source.id === id);
   if (!saved) throw new Error('missing saved source tags');
   return { domain: saved.domain, topics: saved.topics };
@@ -369,7 +371,7 @@ function examine(ctx: CandidateRun, slot: number, state: RunState): Examined {
 }
 
 // Whether any bound source is no longer the source that was bound: gone, an excerpt, or with another identity.
-function sourcesChanged(vault: string, sources: readonly BoundSource[]): boolean {
+export function sourcesChanged(vault: string, sources: readonly BoundSource[]): boolean {
   return sources.some(source => {
     const entry = plainSource(vault, source.id);
     return !entry || !sameSourceIdentity(sourceIdentity(entry), source);
@@ -438,7 +440,7 @@ async function makeInputs(ctx: StageContext, held: HeldVault, slot: number, firs
 }
 
 // The plan result for the faults of a preparation, by the kind each fault carries. The same fresh and resumed.
-function preparationResult(errors: readonly ResearchFault[], specs: readonly BuiltSpec[], runSources: readonly string[]): StoredResult {
+export function preparationResult(errors: readonly ResearchFault[], specs: readonly BuiltSpec[], runSources: readonly string[]): StoredResult {
   const reference = (fault: ResearchFault) => fault.kind === 'unresolved-reference' || fault.kind === 'ambiguous-reference';
   if (errors.some(fault => reference(fault) && fault.reference !== undefined && runSources.includes(fault.reference))) return repair('input-changed');
   if (errors.some(fault => fault.kind === 'vault-read')) return repair('error');
@@ -448,6 +450,16 @@ function preparationResult(errors: readonly ResearchFault[], specs: readonly Bui
     const index = specs.slice(0, fault.index).filter(earlier => earlier.type === spec.type).length;
     return [{ kind: spec.type, index, code: fault.kind === 'destination' ? 'id-taken' : fault.kind === 'invalid-value' ? 'invalid-value' : 'error' }];
   }));
+}
+
+export function candidateEntries(prepared: ReturnType<typeof prepareResearchEntries>, specs: readonly BuiltSpec[]): CandidateEntry[] {
+  const counts = { question: 0, note: 0, synthesis: 0 };
+  return prepared.entries.map((entry, at): CandidateEntry => {
+    const spec = specs[at];
+    if (!spec || entry.index !== at) throw new Error('missing research candidate entry');
+    return { kind: spec.type, index: ++counts[spec.type], id: entry.id, path: entry.path, text: entry.bytes.toString('utf8'),
+      sha256: entry.sha256, exists: entry.exists };
+  });
 }
 
 type Wrote = 'after-inputs-file' | 'after-plan-file' | 'after-candidate' | 'after-plan-result' | 'done';
@@ -483,13 +495,7 @@ async function advance(ctx: StageContext, held: HeldVault, slot: number, { decis
   const prepared = prepareResearchEntries(ctx.vault, specs, { now: ctx.now });
   if (prepared.errors.length) return store(preparationResult(prepared.errors, specs, sourceIds(finished)));
   if (sourcesChanged(ctx.vault, sources)) return store(first ? refused([SOURCE_CHANGED]) : repair('input-changed'));
-  const counts = { question: 0, note: 0, synthesis: 0 };
-  const entries = prepared.entries.map((entry, at): CandidateEntry => {
-    const spec = specs[at];
-    if (!spec || entry.index !== at) throw new Error('missing research candidate entry');
-    return { kind: spec.type, index: ++counts[spec.type], id: entry.id, path: entry.path, text: entry.bytes.toString('utf8'),
-      sha256: entry.sha256, exists: entry.exists };
-  });
+  const entries = candidateEntries(prepared, specs);
   if (first && correction) {
     const items = renderedItems(entries, correction.origins, first, findings);
     if (items.length) return store(refused(items));
@@ -523,7 +529,7 @@ function storedAnswer(result: Record<string, unknown>, proposal: number): PlanAn
   for (const row of Array.from<unknown>(items)) {
     if (!isPlainObject(row) || !exactKeys(row, 'kind', 'index', 'code')) return undefined;
     const kind = ITEM_KINDS.find(known => known === row.kind);
-    if (!kind || !isIntegerInRange(row.index, 0, Number.MAX_SAFE_INTEGER) || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) return undefined;
+    if (!kind || !isIntegerInRange(row.index, 0, Number.MAX_SAFE_INTEGER) || !isItemCode(row.code)) return undefined;
     rows.push({ kind, index: row.index, code: row.code });
   }
   return answer(status, proposal, rows);

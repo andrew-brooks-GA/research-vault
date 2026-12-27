@@ -1,8 +1,11 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import { DRAFT_KINDS } from './research-contract.ts';
+import type { Refusal } from './research-contract.ts';
 import type { EvidenceOptions } from './research-evidence.ts';
-import { checkHandInTicket, checkResult, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
+import { checkHandInTicket, checkResult, handInUnderLock, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
+import { isoDay } from './time.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 
 const LINE_BYTES_MAX = 1048576;
@@ -19,7 +22,7 @@ const TOOL_SCHEMAS = {
     properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry', 'correction'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
       words: { type: 'array', items: { type: 'string' } },
-      kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' } },
+      kind: { type: 'string', enum: DRAFT_KINDS }, index: { type: 'integer' }, handle: { type: 'string' } },
     required: ['ticket', 'view'],
   },
   run_step: {
@@ -40,11 +43,11 @@ function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
   return typeof name === 'string' && Object.hasOwn(TOOL_SCHEMAS, name);
 }
 
-function refused(reason: string): ToolResult {
+function refused(reason: Refusal): ToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
 
-function handInAnswer(stored: string): ToolResult {
+function handInAnswer(stored: 'accepted' | Refusal): ToolResult {
   return stored === 'accepted' ? { content: [{ type: 'text', text: 'accepted: hand_in' }] } : refused(stored);
 }
 
@@ -60,8 +63,8 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return { content: [{ type: 'text', text: answer.text }] };
   }
   if (name === 'run_step') {
-    const { runResearchStep } = await import('./research-step.ts');
-    const answer = await runResearchStep(args.ticket, args.giveUp, options);
+    const { workflowStep } = await import('./research-workflow-step.ts');
+    const answer = await workflowStep(args.ticket, args.giveUp, options);
     if ('refusal' in answer) return refused(answer.refusal);
     return { content: [{ type: 'text', text: JSON.stringify(answer) }] };
   }
@@ -76,8 +79,13 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return handInAnswer(await handInCorrection(args.ticket, ticket, args.result, options));
   }
   if (ticket.judge) {
-    const { handInProposal } = await import('./research-proposal.ts');
-    return handInAnswer(handInProposal(ticket, args.result));
+    const { prepareProposalHandIn, noPreflight } = await import('./research-proposal.ts');
+    const preflight = isReviewFirst(ticket.record.schemaVersion)
+      ? (await import('./research-preflight.ts')).proposalPreflight({ ...ticket, now: isoDay(new Date(ticket.record.created)) })
+      : noPreflight;
+    const prepared = prepareProposalHandIn(ticket, args.result, preflight);
+    if (typeof prepared === 'string') return refused(prepared);
+    return handInAnswer(await handInUnderLock(args.ticket, ticket, 'proposal', options, prepared));
   }
   if (ticket.kind === 'v') {
     // The verdict of a run of version 2 or more decides each entry of a candidate (spec 58 part one); version 1's is for the whole run.
@@ -86,11 +94,12 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
       return handInAnswer(await handInCandidateVerdict(args.ticket, ticket, args.result, options));
     }
     const { handInVerdict } = await import('./research-review.ts');
-    return handInAnswer(handInVerdict(ticket, args.result));
+    return handInAnswer(await handInUnderLock(args.ticket, ticket, 'verdict', options, current => handInVerdict(current, args.result)));
   }
   const checked = checkResult(args.result, ticket.runKey);
   if (checked.reason !== undefined) return refused(checked.reason);
-  return handInAnswer(storeHandIn(ticket.run, ticket.slot, checked.result));
+  const { result } = checked;
+  return handInAnswer(await handInUnderLock(args.ticket, ticket, 'reader', options, current => storeHandIn(current.run, current.slot, result)));
 }
 
 function logCall(path: string, tool: string, acceptedCall: boolean): void {

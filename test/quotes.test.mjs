@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
-import { checkQuotes } from '../bin/lib/quotes.ts';
+import { checkQuotes, findQuotes, recordQuotes } from '../bin/lib/quotes.ts';
 import { applyVerification, run as verifyRun } from '../bin/commands/verify.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { withWriterLock } from '../bin/lib/writer-lock.ts';
@@ -19,10 +19,17 @@ const entry = dir => readEntry(join(dir, 'sources', `${ID}.md`));
 const matched = dir => entry(dir).data.verifications.filter(v => v.method === 'quote-matched');
 const page = html => async () => { const body = Buffer.from(html); return { status: 200, hash: sha256Tagged(body), body }; };
 
+async function searchAndRecord(vault, ...args) {
+  const search = await findQuotes(vault, ...args);
+  if (!search.found.some(item => item.row)) return search.found.map(item => item.result);
+  return withWriterLock(realpathSync(vault), 'quote-test', { now: search.clock, waitMs: 0 },
+    held => recordQuotes(held, search));
+}
+
 test('verify --quotes: a quote on one line of a stored body adds one inconclusive row with its line and body hash, and a second call adds none', async () => {
   const dir = tmpVault(); src(dir, BODY);
   const q = 'The `flag` reads one file - and it\'s "stable"   today.'; // code marks, straight marks, a plain dash, extra white space
-  const [r] = await checkQuotes(dir, ID, [{ n: 7, quote: q }], NOW);
+  const [r] = await searchAndRecord(dir, ID, [{ n: 7, quote: q }], NOW);
   assert.deepEqual({ n: r.n, found: r.found, foundIn: r.foundIn, lines: r.lines, rowAdded: r.rowAdded }, { n: 7, found: true, foundIn: 'body', lines: [3], rowAdded: true });
   assert.match(r.context, /The flag reads one file/);
   const rows = matched(dir);
@@ -30,7 +37,7 @@ test('verify --quotes: a quote on one line of a stored body adds one inconclusiv
   assert.equal(rows[0].result, 'inconclusive');
   assert.match(rows[0].notes, /^[0-9a-f]{8} L3@[0-9a-f]{8}: The flag reads one file - and it's "stable" today\.$/);
   assert.equal(entry(dir).data.updated, undefined, 'an inconclusive row does not reset freshness');
-  const [again] = await checkQuotes(dir, ID, [q], NOW);
+  const [again] = await searchAndRecord(dir, ID, [q], NOW);
   assert.equal(again.found, true);
   assert.equal(again.rowAdded, false);
   assert.equal(matched(dir).length, 1, 'a repeated run adds no second row');
@@ -39,7 +46,7 @@ test('verify --quotes: a quote on one line of a stored body adds one inconclusiv
 
 test('verify --quotes: a quote over two lines is found with its first line in the row, a short quote is refused, and a quote on three lines reports all three', async () => {
   const dir = tmpVault(); src(dir, BODY);
-  const [two, short, three] = await checkQuotes(dir, ID, ['A sentence that begins on this line and ends on the next one here.', 'Repeat me', 'Repeat me here please.'], NOW);
+  const [two, short, three] = await searchAndRecord(dir, ID, ['A sentence that begins on this line and ends on the next one here.', 'Repeat me', 'Repeat me here please.'], NOW);
   assert.deepEqual([two.found, two.foundIn, two.lines, two.occurrences], [true, 'body', [4], 1]);
   assert.match(two.context, /A sentence that begins on this line and \/ ends on the next one here\. \/ Repeat me here please\. \/ Repeat me here please\./);
   assert.equal(short.refused, true);
@@ -52,7 +59,7 @@ test('verify --quotes: a quote over two lines is found with its first line in th
 
 test('verify --quotes: a quote absent from the stored body and present on the fetched page is found on the page, with the body and hash unchanged', async () => {
   const dir = tmpVault(); src(dir, BODY);
-  const [r] = await checkQuotes(dir, ID, ['Only the live page holds this sentence.'], { ...NOW, fetch: page('<p>Only the live page holds this sentence.</p>') });
+  const [r] = await searchAndRecord(dir, ID, ['Only the live page holds this sentence.'], { ...NOW, fetch: page('<p>Only the live page holds this sentence.</p>') });
   assert.equal(r.found, true);
   assert.equal(r.foundIn, 'page');
   const e = entry(dir);
@@ -64,17 +71,17 @@ test('verify --quotes: a quote absent from the stored body and present on the fe
 
 test('verify --quotes: with no stored body the page is fetched and the row is confirmed; without the network the command refuses', async () => {
   const dir = tmpVault(); src(dir);
-  await assert.rejects(checkQuotes(dir, ID, ['The page says this whole sentence.'], NOW), /RESEARCH_VAULT_ALLOW_NETWORK=1/);
+  await assert.rejects(searchAndRecord(dir, ID, ['The page says this whole sentence.'], NOW), /RESEARCH_VAULT_ALLOW_NETWORK=1/);
   let calls = 0;
   const fetch = async (...a) => { calls++; return page('<p>The page says this whole sentence.</p><p>And this is another whole sentence.</p>')(...a); };
-  const out = await checkQuotes(dir, ID, ['The page says this whole sentence.', 'And this is another whole sentence.', 'This sentence is on no page at all.'], { ...NOW, fetch });
+  const out = await searchAndRecord(dir, ID, ['The page says this whole sentence.', 'And this is another whole sentence.', 'This sentence is on no page at all.'], { ...NOW, fetch });
   assert.deepEqual(out.map(r => r.found), [true, true, false]);
   assert.equal(calls, 1, 'the page is fetched once');
   assert.deepEqual(matched(dir).map(v => v.result), ['confirmed', 'confirmed']);
   const e = entry(dir);
   assert.equal(e.data.updated, '2026-06-12');
   assert.equal(e.body, `# ${ID}\n`, 'nothing is stored');
-  const down = await checkQuotes(dir, ID, ['A third sentence nobody has checked.'], { ...NOW, fetch: async () => ({ status: 503 }) });
+  const down = await searchAndRecord(dir, ID, ['A third sentence nobody has checked.'], { ...NOW, fetch: async () => ({ status: 503 }) });
   assert.match(down[0].reason, /page unreachable: http 503/);
 });
 
@@ -86,7 +93,7 @@ test('verify --quotes reports no fetchable page for an empty source_url with a u
   const before = readFileSync(path);
   let calls = 0;
   const fetch = async () => { calls++; return { status: 200 }; };
-  const out = await checkQuotes(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
+  const out = await searchAndRecord(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
   assert.deepEqual(out, [{ found: false, reason: 'no fetchable source_url' }]);
   assert.equal(calls, 0);
   assert.deepEqual(readFileSync(path), before);
@@ -96,7 +103,7 @@ test('verify --quotes: the method cannot be given by hand, a non-source is refus
   const dir = tmpVault(); src(dir, BODY);
   put(dir, 'note', '2026-01-01-n', { sources: [ID] });
   assert.throws(() => applyVerification(dir, { id: ID, method: 'quote-matched', result: 'confirmed', ...NOW }), /written by verify --quotes/);
-  await assert.rejects(checkQuotes(dir, '2026-01-01-n', ['Repeat me here please.'], NOW), /not a source entry/);
+  await assert.rejects(searchAndRecord(dir, '2026-01-01-n', ['Repeat me here please.'], NOW), /not a source entry/);
   const file = join(dir, 'q.json');
   writeFileSync(file, JSON.stringify(['Repeat me here please.']));
   const written = [];
@@ -112,7 +119,7 @@ test('verify --quotes: the method cannot be given by hand, a non-source is refus
 test('verify --quotes: a quote over adjacent lines is found in a body and on a page; one across a blank line or over block quote marks is not; a body of 15,000 lines with no blank line is checked in under two seconds', async () => {
   const dir = tmpVault();
   src(dir, `# ${ID}\n\n## Install\nRun the installer with the flag set.\n\n- never commit secrets to\n- the repo should be public\n\nThe last line of one paragraph ends here.\n\nThe first line of the next paragraph starts here.\n\n> A quoted paragraph whose sentence is long enough that the file wraps it\n> onto a second line with its own mark.\n\n${'Filler line of stored text. '.repeat(8)}\n`);
-  const [head, items, blank, marks] = await checkQuotes(dir, ID, [
+  const [head, items, blank, marks] = await searchAndRecord(dir, ID, [
     'Install Run the installer with the flag set.',
     'never commit secrets to - the repo should be public',
     'The last line of one paragraph ends here. The first line of the next paragraph starts here.',
@@ -123,12 +130,12 @@ test('verify --quotes: a quote over adjacent lines is found in a body and on a p
   assert.equal(blank.found, false);
   assert.match(blank.reason, /not on one line or over adjacent lines of the stored text/);
   assert.equal(marks.found, false);
-  const [onPage] = await checkQuotes(dir, ID, ['Only the live page holds this sentence, and its source breaks it here.'], { ...NOW, fetch: page('Only the live page holds this sentence,\nand its source breaks it here.\n') });
+  const [onPage] = await searchAndRecord(dir, ID, ['Only the live page holds this sentence, and its source breaks it here.'], { ...NOW, fetch: page('Only the live page holds this sentence,\nand its source breaks it here.\n') });
   assert.deepEqual([onPage.found, onPage.foundIn, onPage.lines], [true, 'page', [1]]);
   assert.equal(matched(dir).at(-1).result, 'confirmed');
   const big = tmpVault(); src(big, 'ab ab ab ab ab ab ab\n'.repeat(15000));
   const t0 = performance.now();
-  const many = await checkQuotes(big, ID, Array.from({ length: 16 }, (_, i) => 'ab '.repeat(20 + i).trim()), NOW);
+  const many = await searchAndRecord(big, ID, Array.from({ length: 16 }, (_, i) => 'ab '.repeat(20 + i).trim()), NOW);
   assert.equal(many.filter(r => r.found).length, 16);
   assert.ok(performance.now() - t0 < 2000, 'sixteen quotes on 15,000 lines with no blank line take under two seconds');
 });
@@ -138,7 +145,7 @@ test('verify --quotes: a quote over adjacent lines is found in a body and on a p
 test('verify --quotes: a quote that starts late in a long line and ends on the next line is found at the long line', async () => {
   const dir = tmpVault();
   src(dir, `# ${ID}\n\n${'Filler words of a long opening line. '.repeat(4)}The quoted sentence starts here\nand ends on the next line.\n`);
-  const [r] = await checkQuotes(dir, ID, ['The quoted sentence starts here and ends on the next line.'], NOW);
+  const [r] = await searchAndRecord(dir, ID, ['The quoted sentence starts here and ends on the next line.'], NOW);
   assert.deepEqual([r.found, r.lines], [true, [3]]);
 });
 
@@ -146,7 +153,7 @@ test('verify --quotes: a quote that starts late in a long line and ends on the n
 test('verify --quotes context: lines around a quote are shown on one line with hidden characters removed', async () => {
   const dir = tmpVault();
   src(dir, `# ${ID}\n\nBefore\u202e hidden\u200b text\u0007 here.\nThe quoted sentence sits on this line.\nAfter\u2028line\u0085two.\n\n${'Filler line of stored text. '.repeat(8)}\n`);
-  const [r] = await checkQuotes(dir, ID, ['The quoted sentence sits on this line.'], NOW);
+  const [r] = await searchAndRecord(dir, ID, ['The quoted sentence sits on this line.'], NOW);
   assert.equal(r.found, true);
   assert.equal(r.context, 'Before hidden text here. / The quoted sentence sits on this line. / After line two.');
 });
@@ -162,7 +169,7 @@ test('verify --quotes reason: a blocked-source pattern is shown on one line with
   put(dir, 'source', ID, { source_type: 'article', source_url: `https://example.org/pb${TAGS_URL}/x`, verifications: seed });
   writeBlocklist(dir, [{ pattern: `https://example.org/p\nb${TAGS}`, scope: 'url', reason: 'farm', added: '2026-11-02' }]);
   let calls = 0;
-  const [r] = await checkQuotes(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch: async () => { calls++; return { status: 200 }; } });
+  const [r] = await searchAndRecord(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch: async () => { calls++; return { status: 200 }; } });
   assert.equal(r.reason, 'blocked source: https://example.org/p b');
   assert.equal(calls, 0, 'a blocked page is not fetched');
 });
@@ -170,14 +177,14 @@ test('verify --quotes reason: a blocked-source pattern is shown on one line with
 test('verify --quotes reason: a page-unreachable message is shown on one line with no hidden characters', async () => {
   const dir = tmpVault(); src(dir);
   const fetch = async () => { throw new Error(`socket closed\nresearch-vault: forged${TAGS}`); };
-  const [r] = await checkQuotes(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
+  const [r] = await searchAndRecord(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
   assert.equal(r.reason, 'page unreachable: socket closed research-vault: forged');
 });
 
 test('verify --quotes context: the lines around a quote are cut at 900 characters with a mark', async () => {
   const dir = tmpVault();
   src(dir, `# ${ID}\n\nThe quoted sentence sits on this line. ${'y'.repeat(1000)}\n`);
-  const [r] = await checkQuotes(dir, ID, ['The quoted sentence sits on this line.'], NOW);
+  const [r] = await searchAndRecord(dir, ID, ['The quoted sentence sits on this line.'], NOW);
   assert.equal(r.found, true);
   assert.equal(r.context, `# ${ID} / The quoted sentence sits on this line. ${'y'.repeat(840)}\u2026`);
 });
@@ -187,7 +194,7 @@ test('live matching finds a quote on a page of exactly 20,000 lines', async t =>
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   src(dir, '');
   const quote = 'The page contains this sentence.';
-  const [result] = await checkQuotes(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_998) + quote + '\n') });
+  const [result] = await searchAndRecord(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_998) + quote + '\n') });
   assert.deepEqual([result.found, result.foundIn, result.lines, result.rowAdded], [true, 'page', [19_999], true]);
 });
 
@@ -198,7 +205,7 @@ test('live matching gives no match or verification on a page of exactly 20,001 l
   const path = join(dir, 'sources', ID + '.md');
   const before = readFileSync(path);
   const quote = 'The page contains this sentence.';
-  const [result] = await checkQuotes(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_999) + quote + '\n') });
+  const [result] = await searchAndRecord(dir, ID, [quote], { ...NOW, fetch: page('a\n'.repeat(19_999) + quote + '\n') });
   assert.deepEqual(readFileSync(path), before);
   assert.deepEqual(result, { found: false, reason: 'not on one line or over adjacent lines of the fetched page' });
 });
@@ -216,7 +223,7 @@ test('checkQuotes reads the clock once and uses that day for the row, entry and 
     }
   };
   try {
-    await checkQuotes(dir, ID, ['The page says this whole sentence.'], { fetch: page('The page says this whole sentence.') });
+    await searchAndRecord(dir, ID, ['The page says this whole sentence.'], { fetch: page('The page says this whole sentence.') });
   } finally {
     globalThis.Date = RealDate;
   }
@@ -230,7 +237,7 @@ test('checkQuotes uses opts.now for the verification row day', async t => {
   const dir = realpathSync(tmpVault());
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   src(dir, BODY);
-  await checkQuotes(dir, ID, ['Repeat me here please.'], { now: '2001-02-03' });
+  await searchAndRecord(dir, ID, ['Repeat me here please.'], { now: '2001-02-03' });
   assert.equal(matched(dir)[0].date, '2001-02-03');
 });
 
@@ -242,10 +249,11 @@ test('checkQuotes reports a missing source_url without fetching or writing', asy
   const before = readFileSync(path);
   let calls = 0;
   const fetch = async () => { calls++; return { status: 200 }; };
-  const out = await checkQuotes(dir, ID, ['The page says this whole sentence.'], { ...NOW, fetch });
+  const out = await withWriterLock(dir, 'quote-test', { waitMs: 0 },
+    held => checkQuotes(held, ID, ['The page says this whole sentence.'], { ...NOW, fetch }));
   assert.deepEqual({ out, calls, sameEntry: readFileSync(path).equals(before), files: readdirSync(dir, { recursive: true }).sort() }, {
     out: [{ found: false, reason: 'no fetchable source_url' }], calls: 0, sameEntry: true,
-    files: ['sources', join('sources', '2026-01-01-page.md')],
+    files: ['.capture-operations', 'sources', join('sources', '2026-01-01-page.md')],
   });
 });
 
@@ -256,7 +264,7 @@ test('checkQuotes recognizes a recorded quote hash at the start of list-valued n
     source_type: 'article',
     verifications: [{ date: '2026-01-01', method: 'quote-matched', notes: ['5fd947b3', 'previously matched'] }],
   }, BODY);
-  const [out] = await checkQuotes(dir, ID, ['Repeat me here please.'], NOW);
+  const [out] = await searchAndRecord(dir, ID, ['Repeat me here please.'], NOW);
   assert.equal(out.rowAdded, false);
 });
 
@@ -264,7 +272,7 @@ test('checkQuotes searches the fetched body when the HTTP status is absent', asy
   const dir = realpathSync(tmpVault());
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   src(dir);
-  const [out] = await checkQuotes(dir, ID, ['The page says this whole sentence.'], {
+  const [out] = await searchAndRecord(dir, ID, ['The page says this whole sentence.'], {
     ...NOW, fetch: async () => ({ status: undefined, body: Buffer.from('The page says this whole sentence.') }),
   });
   assert.equal(out.foundIn, 'page');
@@ -274,7 +282,7 @@ test('checkQuotes uses an object’s quote even when its JSON value is a list', 
   const dir = realpathSync(tmpVault());
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   src(dir, BODY);
-  const [out] = await checkQuotes(dir, ID, [{ quote: ['Repeat me here please.'] }], NOW);
+  const [out] = await searchAndRecord(dir, ID, [{ quote: ['Repeat me here please.'] }], NOW);
   assert.deepEqual(out.lines, [6, 7, 9]);
 });
 
@@ -352,4 +360,13 @@ test('checkQuotes inside a held lock finishes', { timeout: 5000 }, async t => {
     held => checkQuotes(held, ID, ['Repeat me here please.'], NOW));
   assert.equal(result.rowAdded, true);
   assert.equal(matched(dir).length, 1);
+});
+
+test('the stored quote finder finds a quote over adjacent lines, and gives no finder for a body with too little text', async () => {
+  const { storedQuoteFinder } = await import('../bin/lib/quotes.ts');
+  assert.equal(typeof storedQuoteFinder, 'function');
+  const find = storedQuoteFinder(BODY);
+  const { lines, end } = find('A sentence that begins on this line and ends on the next one here.');
+  assert.deepEqual({ lines, end }, { lines: [4], end: 5 });
+  assert.equal(storedQuoteFinder('# Empty\n\nA few words.\n'), undefined);
 });

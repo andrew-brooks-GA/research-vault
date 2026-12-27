@@ -2,6 +2,8 @@ import { FLOATING } from './fill.ts';
 import { entryIdOrNull } from './ids.ts';
 import { readSlot, runJsonReader } from './research-run.ts';
 import type { checkResult, RunJsonReader } from './research-run.ts';
+import { FETCH_CAUSES } from './research-contract.ts';
+import type { FetchCause } from './research-contract.ts';
 import { isRecord } from './unknowns.ts';
 
 type HandIn = NonNullable<ReturnType<typeof checkResult>['result']>;
@@ -78,13 +80,13 @@ export type Source = { status: typeof SOURCE_STATUSES[number]; sourceId: string 
 export type QuoteCounts = { quotesChecked: number; quotesFound: number };
 export type FinalRow = { i: number } & QuoteCounts & (
   | { status: 'failed'; code: FailureCode }
-  | { status: 'same-document'; sameAs: number; sourceId: string }
-  | (Source & { fill: FillCode })
+  | (({ status: 'same-document'; sameAs: number; sourceId: string } | (Source & { fill: FillCode })) & { cause?: FetchCause })
 );
 const id = (input: unknown): input is string => entryIdOrNull(input) !== null;
 const count = (input: unknown): input is number => typeof input === 'number' && Number.isSafeInteger(input) && input >= 0;
 export const sourceStatus = (input: unknown): input is Source['status'] => SOURCE_STATUSES.some(status => status === input);
 export const fillCode = (input: unknown): input is FillCode => typeof input === 'string' && Object.hasOwn(FILLS, input);
+export const isFetchCause = (input: unknown): input is FetchCause => FETCH_CAUSES.some(cause => cause === input);
 const failureCode = (input: unknown): input is FailureCode => typeof input === 'string' && Object.hasOwn(FAILURES, input);
 export const pageFile = (i: number) => `page-${i}.json`; // page-<i>.json
 export const quotesFile = (i: number) => `quotes-${i}.json`; // quotes-<i>.json
@@ -94,10 +96,11 @@ export function readPageRow(run: string, i: number, read: RunJsonReader = runJso
   if (row === undefined) return;
   if (isRecord(row) && row.i === i && count(row.quotesChecked) && count(row.quotesFound)) {
     const base = { i, quotesChecked: row.quotesChecked, quotesFound: row.quotesFound };
-    const { status, sourceId, fill, code, sameAs } = row;
+    const { status, sourceId, fill, code, sameAs, cause } = row;
     if (status === 'failed' && failureCode(code)) return { ...base, status, code };
-    if (status === 'same-document' && count(sameAs) && sameAs < i && id(sourceId)) return { ...base, status, sameAs, sourceId };
-    if (sourceStatus(status) && id(sourceId) && fillCode(fill)) return { ...base, status, sourceId, fill };
+    const source = { ...base, ...(isFetchCause(cause) ? { cause } : {}) };
+    if (status === 'same-document' && count(sameAs) && sameAs < i && id(sourceId)) return { ...source, status, sameAs, sourceId };
+    if (sourceStatus(status) && id(sourceId) && fillCode(fill)) return { ...source, status, sourceId, fill };
   }
   throw new Error('invalid research page row');
 }

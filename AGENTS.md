@@ -4,13 +4,14 @@ This repo is the research-vault plugin: a Node CLI with no runtime dependencies 
 
 ## Before you commit
 
-`npm run check` runs the six fast checks below at once and then `npm test`. It is the list below in one command.
+`npm run check` runs the seven fast checks below at once and then `npm test`. It is the list below in one command.
 
 - `npm test` (isolated environment; a test or a test file may run 10 minutes and the whole run 20): every test passes.
 - `npm run typecheck`: the TypeScript sources type-check (`tsc` over `tsconfig.json`, which emits nothing). It needs the development tools: run `npm ci --ignore-scripts` in `tooling/` once, and again when `tooling/package-lock.json` changes. Of the tests, those of the comparison tool (`test/d6-compare.test.mjs`), the launcher source scans (`test/launcher.test.mjs`) and the linter's rules (`test/tooling.test.mjs`) need them, and they fail without them.
 - `npm run lint`: the linter (Oxlint, configured in `tooling/.oxlintrc.json`) reports nothing for the TypeScript sources: no `any`, no non-null assertion, no type assertion, no number without a name other than -1, 0 and 1, no identifier outside camelCase, PascalCase and UPPER_CASE, no one-letter name other than `i`, `j` and `_`, and no comment that switches a check off. It needs the same development tools as the type check. The `declare` keyword is forbidden in them too: `test/no-declare.test.mjs` fails on one.
 - `npm run lint:self`: the vault template lints clean.
 - `node scripts/check-agentsmd-drift.mjs`: the generated vault AGENTS.md matches `schema/AGENTS.golden.md`.
+- `node scripts/generated-blocks.mjs`: checks generated blocks against their definitions. Regenerate them with `node scripts/generated-blocks.mjs --write`.
 - `node scripts/check-encoding.mjs`: no BOM, CR byte or double-encoded mojibake sequence in any tracked file that is not binary.
 - `node bin/research-vault.mjs gate staged --check`: gates files covered by the nearest `.research-vault.json` binding (see `docs/REFERENCE.md`, Gate); staged gated files need a `PASS` or `MERIT` claims verdict for their staged content from `research-claims-gate`. The binding is git-ignored, so a fresh clone has none: without one, the command gates nothing and passes. CI does not run this check. `git config core.hooksPath .githooks` enables it before commits. See [binding setup](docs/ADOPTING.md#1-put-a-vault-inside-the-repo).
 

@@ -1,9 +1,11 @@
+import { PAGE_UNREACHABLE, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { assertInsideVault, assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { readEntry, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { parseFrontmatter } from './frontmatter.ts';
+import type { EvidenceRefusal } from './research-contract.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { boundRunFile, boundSource, HANDLE, handleFile, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
 import { isoDay } from './time.ts';
@@ -174,16 +176,12 @@ function listItem(evidence: Evidence, page: ResearchPage, row: FinalRow, reviewi
   return { ...base, ...source, fill: row.fill };
 }
 
-const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
-
-const STORED_MISS_SEPARATOR = '; ';
-
 // The page view lists `'not-found'`, `'too-short'` and its last two reasons as `'blocked'` or `'other'`.
 function evidenceReason(saved: string): string {
   const afterStoredMiss = STORED_MISS + STORED_MISS_SEPARATOR;
   const reason = saved.startsWith(afterStoredMiss) ? saved.slice(afterStoredMiss.length) : saved;
   if (reason.startsWith('blocked source: ')) return 'blocked';
-  if (reason.startsWith('page unreachable: ') || reason.startsWith('no fetchable source_url')
+  if (reason.startsWith(PAGE_UNREACHABLE) || reason.startsWith('no fetchable source_url')
       || reason.startsWith('source_url is not https') || reason.startsWith('the page gave no text')) return 'page-unreachable';
   if (reason.startsWith(STORED_MISS)
       || reason.startsWith('not on one line or over adjacent lines of the fetched page')) return 'not-found';
@@ -370,7 +368,9 @@ function vaultSearch(run: string, vault: string, words: string[], excluded: Set<
 }
 
 // The `vault` and `entry` views: entries of the vault other than the run's own, which `excluded` names.
-function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { view: 'vault' | 'entry' }>, excluded: Set<string>, round: Round = 1) {
+type EvidenceAnswer = { text: string; refusal?: never } | { refusal: EvidenceRefusal; text?: never };
+
+function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { view: 'vault' | 'entry' }>, excluded: Set<string>, round: Round = 1): EvidenceAnswer {
   const { view } = input;
   if (view === 'vault') return { text: vaultSearch(run, vault, input.words, excluded, round) };
   const ordinal = Number(HANDLE.exec(input.handle)?.[1]);
@@ -380,7 +380,7 @@ function otherEntries(run: string, vault: string, input: Extract<ReviewInput, { 
   return { text: fileView(read.entry.raw, input.from, input.lines, { view, handle: input.handle }) };
 }
 
-function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: PlanEntry[], rows: FinalRow[]) {
+function reviewEvidence(run: string, vault: string, input: ReviewInput, plan: PlanEntry[], rows: FinalRow[]): EvidenceAnswer {
   const { view } = input;
   const excluded = new Set([...plan.map(entry => entry.id), ...rows.flatMap(row => row.status === 'failed' ? [] : [row.sourceId])]);
   if (input.view === 'vault' || input.view === 'entry') return otherEntries(run, vault, input, excluded);
@@ -413,7 +413,7 @@ function candidateTitle(text: string): string {
 // verified); and the added quotes with the references that name them. The first two are the review; the last two are what
 // a correction inherits and may cite. This is the only view that gives the reviewer's note. The calls are counted with
 // the correcting judge's others.
-function correctionEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: CorrectionInput, options: EvidenceOptions) {
+function correctionEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: CorrectionInput, options: EvidenceOptions): EvidenceAnswer {
   const { run, vault, runKey, record } = checked;
   const used = usedCalls(run, CORRECTION_COUNT_FILE);
   if (used >= callLimit(options)) return { refusal: 'call-limit' };
@@ -454,7 +454,7 @@ function correctionEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, 
 // The draft of a version-2 run is its candidate: the entries as they would be written, read from the candidate file
 // with no entry in the vault. Every answer carries the candidate's hash, and the listing each entry's planned id. The
 // listing of a correction's candidate marks the entries that were kept, which its reviewer reads and does not decide.
-function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candidate, hash }: ReviewRead) {
+function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candidate, hash }: ReviewRead): EvidenceAnswer & { coverage?: Item } {
   const { view } = input;
   if (input.kind === undefined) {
     const { entries } = candidate;
@@ -479,7 +479,7 @@ function candidateDraft(input: Extract<ReviewInput, { view: 'draft' }>, { candid
 // that changed refuses the call. A numbered draft read leaves a coverage record, written after the call is counted;
 // when the count or the record cannot be written the call is refused and no answer is returned. The second reviewer
 // (spec 59 D7) reads the correction's candidate, with handles and a count of its own, and nothing of the first verdict.
-function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: EvidenceInput | ReviewInput, options: EvidenceOptions) {
+function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>, { run: string }>, input: EvidenceInput | ReviewInput, options: EvidenceOptions): EvidenceAnswer {
   const { run, vault, runKey, record } = checked;
   const round = checked.kind === 'v2' ? CORRECTION_ROUND : 1;
   const counter = round === 1 ? REVIEW_COUNT_FILE : SECOND_REVIEW_COUNT_FILE;
@@ -507,7 +507,7 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
       ...(quote.found ? { foundIn: quote.foundIn, lines: quote.lines, occurrences: quote.occurrences, context: cleanHiddenCharacters(quote.context ?? '') } : {}),
     }]),
   };
-  let answer: { text?: string; refusal?: string; coverage?: Item };
+  let answer: EvidenceAnswer & { coverage?: Item };
   try {
     if (input.view === 'draft') answer = candidateDraft(input, review);
     else if (input.view === 'vault' || input.view === 'entry') {
@@ -527,12 +527,12 @@ function reviewFirstEvidence(checked: Extract<ReturnType<typeof checkRunTicket>,
   try {
     replaceRunJson(run, counter, used + 1);
     // The record is renamed into place, so one that can be read is the record of an answer that was built.
-    if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, answer.coverage);
+    if (answer.coverage) replaceRunJson(run, `coverage-${randomUUID()}.json`, { ...answer.coverage, ticket: checked.ticketHash });
   } catch { return { refusal: 'error' }; }
   return { text: answer.text };
 }
 
-export function readEvidence(ticket: string, args: Record<string, unknown>, options: EvidenceOptions = {}) {
+export function readEvidence(ticket: string, args: Record<string, unknown>, options: EvidenceOptions = {}): EvidenceAnswer {
   const input = readArguments(args);
   if (!input) return { refusal: 'bad-arguments' };
   const checked = checkRunTicket(ticket, 'read_evidence', options);
@@ -568,7 +568,7 @@ export function readEvidence(ticket: string, args: Record<string, unknown>, opti
   return answer;
 }
 
-function oldEvidence(evidence: Evidence, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean) {
+function oldEvidence(evidence: Evidence, input: EvidenceInput, pages: ResearchPage[], rows: FinalRow[], reviewing: boolean): EvidenceAnswer {
   const { view } = input;
   if (view === 'list') {
     const bases = loadSchema(PLUGIN_ROOT).taxonomy.authority_basis;
