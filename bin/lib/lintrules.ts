@@ -1,3 +1,4 @@
+import { traceEntry, tracePhase } from './trace.ts';
 import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +63,9 @@ function entryParseMessage(error: unknown) {
 function readLintSource(abs: string): string {
   const folder = dirname(abs);
   if (lstatSync(folder).isSymbolicLink() || lstatSync(abs).isSymbolicLink()) assertInsideVault(dirname(folder), abs);
-  return readFileSync(abs, 'utf8');
+  const raw = tracePhase('entry-read', () => readFileSync(abs, 'utf8'));
+  traceEntry(Buffer.byteLength(raw));
+  return raw;
 }
 
 function inspectEntry(raw: string) {

@@ -51,6 +51,11 @@ const TEACH_PROFILE_SUMMARY = /^Profiles are .*`teach-profile`.*`AUTHOR-INTERVIE
 // text itself, and the test fails when either file stops containing it. Give one only when the
 // literal really is in both files; a row about two values being equal stays prose.
 export const COUPLINGS: Coupling[] = [
+  ['bin/lib/trace.ts', 'docs/REFERENCE.md', 'the command reference names the environment switch', 'RESEARCH_VAULT_TRACE'],
+  ['bin/lib/trace.ts', 'docs/REFERENCE.md', 'the command reference names the entry read phase', 'entry-read'],
+  ['bin/lib/trace.ts', 'SECURITY.md', 'the security policy names the hook log setting', 'RESEARCH_VAULT_TRACE_LOG'],
+  ['bin/lib/trace.ts', 'test/trace.test.mjs', 'the tests pin the hook log diagnostic', 'hook log not written'],
+  ['bin/lib/trace.ts', 'bin/lib/git.ts', 'the trace observes git calls'],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the fit gate checks the reader’s answer and verdict form and the reserved negative words MISSED, MISFIT and CANNOT TELL'],
   ['agents/fit-reader.md', 'bin/lib/fit-store.ts', 'the prompt recorder checks the reader’s three-line prompt format', 'Fit hash: '],
   ['agents/fit-reader.md', 'bin/lib/fit.ts', 'the reader may use an absence quote for lines marked as absence by the rubric', '(absence)'],

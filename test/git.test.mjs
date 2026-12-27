@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gitInvocation, GIT_TIMEOUT_MS, runGit } from '../bin/lib/git.ts';
+import { gitInvocation, GIT_TIMEOUT_MS, observeGit, runGit } from '../bin/lib/git.ts';
 import { cleanInGit } from '../hooks/stop-gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 
@@ -162,6 +162,21 @@ test('Git returns stdout, throws on a failed command, and overrides local fsmoni
 
   fixtureGit(cwd, 'config', 'core.fsmonitor', 'true');
   assert.equal(runGit(['config', '--bool', 'core.fsmonitor'], { cwd }), 'false\n');
+});
+
+test('runGit gives its result through an observer once, and without one after it is removed', t => {
+  const args = ['--version'];
+  let calls = 0;
+  t.after(() => observeGit(undefined));
+  observeGit(work => {
+    calls++;
+    return work().toUpperCase();
+  });
+  assert.match(runGit(args), /^GIT VERSION /);
+  assert.equal(calls, 1);
+  observeGit(undefined);
+  assert.match(runGit(args), /^git version /);
+  assert.equal(calls, 1);
 });
 
 test('Git invocation puts fixed overrides first and passes the environment and process options', (t) => {

@@ -13,6 +13,7 @@ function caughtMessage(value: unknown): unknown {
 }
 
 export async function main(): Promise<void> {
+  const { startTrace, tracePhase } = await import('./lib/trace.ts');
   const { parseArgs, commandAt, wantsHelp } = await import('./lib/args.ts');
   const { commandRegistry, commandUsage, commandOptionTables } = await import('./command-registry.ts');
   const { EXIT_OK, EXIT_FAIL, EXIT_ERROR } = await import('./lib/exit-codes.ts');
@@ -28,6 +29,7 @@ export async function main(): Promise<void> {
 
   const command = commandRegistry.find(({ name }) => name === cmd);
   if (!command) { process.stderr.write(`unknown command: ${cmd}\n${usage}\n`); process.exit(EXIT_FAIL); }
+  startTrace(command.name, 'command');
   // R-23: an unknown option, or an option with no value, exits 2 before the command runs, unless it asks for help.
   let args;
   try { args = parseArgs(argv, tables, at); }
@@ -51,9 +53,9 @@ export async function main(): Promise<void> {
     process.exit(EXIT_OK);
   }
   try {
-    const mod = await command.load();
+    const mod = await tracePhase('load', command.load);
     if (typeof mod.run !== 'function') throw new Error(`main: expected run in the ${cmd} command`);
-    const code = await mod.run(args);
+    const code = await tracePhase('command', () => mod.run(args));
     process.exitCode = code ?? EXIT_OK; // not process.exit(): that truncates piped stdout at 64 KB
   } catch (err) {
     // Use a larger limit than the screen default so ordinary error lines print in full.

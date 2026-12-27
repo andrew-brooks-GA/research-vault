@@ -1,3 +1,4 @@
+import { startTrace } from '../bin/lib/trace.ts';
 import { isFitReader, runFitHook, storeFitReply } from '../bin/lib/fit-store.ts';
 import { isRecord } from '../bin/lib/unknowns.ts';
 
@@ -10,4 +11,7 @@ export function captureFitReply(event: unknown): void {
   }
 }
 
-export const main = () => runFitHook(captureFitReply);
+export const main = () => {
+  startTrace('fit-reply', 'hook');
+  return runFitHook(captureFitReply);
+};

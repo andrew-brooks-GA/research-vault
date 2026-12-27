@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Optional, non-load-bearing: before WebFetch/WebSearch, search the vault for the query or URL and
 // hand the matches to the model as context. Never blocks the call; silent when no vault; always exits 0.
+import { startTrace } from '../bin/lib/trace.ts';
 import { resolveVault, hasVaultContent } from '../bin/lib/resolve.ts';
 import { walkEntries, readEntry } from '../bin/lib/fsutil.ts';
 import { staleness } from '../bin/lib/stale.ts';
@@ -90,6 +91,7 @@ export function vaultContext(vaultPath: string, toolName: unknown, toolInput: We
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): void {
+  startTrace('pre-web', 'hook');
   const now = new Date();
   let input = '';
   process.stdin.on('data', (chunk: Buffer | string) => input += chunk);

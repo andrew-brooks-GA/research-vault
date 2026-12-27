@@ -67,12 +67,22 @@ export function gitInvocation(args: readonly string[], { cwd, processCwd, reposi
   };
 }
 
+type GitObserver = <Result>(work: () => Result) => Result;
+let gitObserver: GitObserver | undefined;
+
+export function observeGit(observer: GitObserver | undefined): void {
+  gitObserver = observer;
+}
+
 export function runGit(args: readonly string[], options?: GitOptions & { encoding?: BufferEncoding | undefined }): string;
 export function runGit(args: readonly string[], options: GitOptions & { encoding: 'buffer' | null }): Buffer;
 export function runGit(args: readonly string[], options?: GitOptions): string | Buffer;
 export function runGit(args: readonly string[], options?: GitOptions): string | Buffer {
-  const invocation = gitInvocation(args, options);
-  return execFileSync('git', invocation.args, invocation.options);
+  const work = () => {
+    const invocation = gitInvocation(args, options);
+    return execFileSync('git', invocation.args, invocation.options);
+  };
+  return gitObserver ? gitObserver(work) : work();
 }
 
 // A standalone nested repository keeps the binding's folder.

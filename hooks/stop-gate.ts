@@ -3,6 +3,7 @@
 // PASS or MERIT recorded for its current content, or while a code.versions file changed this
 // session affects a pin that is stale or still needs a record. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
+import { startTrace } from '../bin/lib/trace.ts';
 import { statSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -132,6 +133,7 @@ export function sinceFrom(transcriptPath: string, now: number = Date.now(), stat
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
 export function main(): never {
+  startTrace('stop-gate', 'hook');
   try {
     const now = new Date();
     const evt = parseJson(readFileSync(0, 'utf8') || '{}');

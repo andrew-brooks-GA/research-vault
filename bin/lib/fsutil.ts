@@ -1,3 +1,4 @@
+import { traceEntry, tracePhase } from './trace.ts';
 import { readdirSync, readFileSync, writeFileSync, lstatSync, renameSync, linkSync, unlinkSync, openSync, closeSync, copyFileSync, constants } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -70,7 +71,8 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
     if ((!folderChecked && lstatSync(folderPath).isSymbolicLink()) || lstatSync(absPath).isSymbolicLink()) {
       assertInsideVault(dirname(folderPath), absPath);
     }
-    const raw = readFileSync(absPath, 'utf8');
+    const raw = tracePhase('entry-read', () => readFileSync(absPath, 'utf8'));
+    traceEntry(Buffer.byteLength(raw));
     const hasBom = raw.charCodeAt(0) === UTF16_BOM;
     const hasCrlf = /\r/.test(raw);
     phase = 'ENTRY_PARSE';
