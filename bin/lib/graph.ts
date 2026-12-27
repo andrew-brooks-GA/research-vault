@@ -1,5 +1,7 @@
 // Bounded BFS over the manifest's typed edges. Shared by `related` and advise's stale-evidence check.
 
+import { compareText } from './ordering.ts';
+
 // Only these rels mean "this entry's claims rest on that entry". `related` is association,
 // `superseded_by` is replacement, source_id/prompt_id/contributing are provenance for standalone types.
 export const DEPENDENCY_RELS: string[] = ['sources', 'contributing_ids'];
@@ -42,6 +44,6 @@ export function traverse(manifest: Manifest, startId: string, { depth = 1, direc
     frontier = next;
   }
   const nodes = [...distance].map<TraversalNode>(([id, dist]: [string, number]) => rows.has(id) ? { id, distance: dist } : { id, distance: dist, missing: true })
-    .sort((left: TraversalNode, right: TraversalNode) => left.distance - right.distance || left.id.localeCompare(right.id));
+    .sort((left: TraversalNode, right: TraversalNode) => left.distance - right.distance || compareText(left.id, right.id));
   return { nodes, edges: edges.filter((edge: Edge) => distance.has(edge.from) && distance.has(edge.to)), parents };
 }

@@ -1,3 +1,4 @@
+import { compareText } from './ordering.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
@@ -134,8 +135,8 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
     const problem = excerptProblem(vaultPath, excerpt.id);
     if (problem) excerpt.excerpt_problem = problem;
   }
-  entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => leftEntry.id.localeCompare(rightEntry.id));
-  edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => leftEdge.from.localeCompare(rightEdge.from) || leftEdge.rel.localeCompare(rightEdge.rel) || leftEdge.to.localeCompare(rightEdge.to));
+  entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));
+  edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => compareText(leftEdge.from, rightEdge.from) || compareText(leftEdge.rel, rightEdge.rel) || compareText(leftEdge.to, rightEdge.to));
   // Keyed by references from entries, so a Map: `constructor` or `__proto__` is an id like any other (S-13).
   const backlinks = new Map<string, Set<string>>();
   for (const edge of edges) if (BACKLINK_FIELDS.includes(edge.rel)) {
@@ -147,7 +148,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date()): Man
     from.add(edge.from);
   }
   // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
-  const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => leftTarget < rightTarget ? -1 : Number(leftTarget > rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
+  const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => compareText(leftTarget, rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
   return { generated: isoDay(now), entries, edges, backlinks: sortedBacklinks };
 }
 

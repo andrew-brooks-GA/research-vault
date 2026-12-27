@@ -5,6 +5,7 @@
 // code spans are examples, not citations.
 // Classify citations against the manifest's entries (checkCitations).
 // Stdlib-only, no parsing dependency.
+import { compareText } from './ordering.ts';
 import { normalizeUrl } from './ids.ts';
 import { staleness } from './stale.ts';
 
@@ -140,7 +141,7 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
     const all = beside.length ? beside : cut.length ? cut : whole;
     if (!all.length) return { type: citation.type, value: citation.value, status: 'uncovered' };
     const active = all.filter((candidate: CitationEntry) => candidate.status !== 'superseded');
-    const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => left.id.localeCompare(right.id)).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
+    const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => compareText(left.id, right.id)).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
     return active.length > 1 && !cut.length ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
   });
