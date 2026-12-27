@@ -14,9 +14,10 @@ import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
 import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, PAGE_UNREACHABLE, prepareLiveQuotes, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
+import { nextStep, slotStates } from './research-next.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
-import type { FetchCause, ItemCode, Refusal, StepRefusal, StepStatus } from './research-contract.ts';
+import type { FetchCause, ItemCode, Refusal, SlotState, StepRefusal, StepStatus } from './research-contract.ts';
 import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, isFetchCause, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -495,6 +496,11 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
   }
 }
 
+function repairAnswer(code: ItemCode) {
+  return stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
+    items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
+}
+
 // How a step reads a run's files and takes its plan and review state. A version-1 run uses today's readers. A
 // version-2 run (spec 58 part one, plan step 4) takes its plan state from the candidate module, has no review until
 // the verdict's step, and, once the newest slot has an inputs file, reads its slots and page rows through a reader
@@ -507,12 +513,10 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined, after: undefined };
   }
   const candidateRun = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };
-  const repair = (code: ItemCode) => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
-    items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
-  const changed = () => repair('input-changed');
+  const changed = () => repairAnswer('input-changed');
   const hashes = boundStepHashes(candidateRun);
   // A file the run's state needs is missing or unreadable: answered here, before a page is read or worked on.
-  if (hashes === 'state-io') return { fault: repair('state-io') };
+  if (hashes === 'state-io') return { fault: repairAnswer('state-io') };
   const read = hashes ? boundReader(run, hashes).read : runJsonReader(run);
   // After the plan a version-2 run has a review and a publication state of its own (spec 58 D1), and its work is
   // decided by its files: a verdict with no record, or an empty record with no result.
@@ -720,25 +724,33 @@ export function researchReport(runKey: string, options: TicketOptions = {}) {
   const { vault, run, record } = loaded;
 
   const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());
-  if ('fault' in flow) return { runKey, ...flow.fault, status: 'unfinished' };
+  if ('fault' in flow) return reportFault(runKey, flow.fault);
   const { read, planOf, reviewOf } = flow;
-  let slots, rows: (FinalRow | undefined)[];
+  let slots, rows: (FinalRow | undefined)[], sourcesFinished, plan, review, state, saved;
   try {
     slots = readResearchSlots(run, record, read);
     rows = slots.every(Boolean) ? rowsFor(run, pagesFor(slots), read) : [];
+    sourcesFinished = slots.every(Boolean) && finished(rows);
+    plan = planOf(sourcesFinished);
+    review = reviewOf(plan);
+    state = flow.after?.state();
+    // A review-first run's entries and view come from publication.
+    saved = flow.changed ? undefined : completePlan(run, plan);
   } catch (error) {
-    if (flow.changed && isBoundChange(error)) return { runKey, ...flow.changed(), status: 'unfinished' };
-    throw error;
+    const code = isBoundChange(error) ? 'input-changed' : 'state-io';
+    return reportFault(runKey, repairAnswer(code));
   }
-  const sourcesFinished = slots.every(Boolean) && finished(rows);
-  const plan = planOf(sourcesFinished);
-  const review = reviewOf(plan);
-  const state = flow.after?.state();
-  // A version-2 run's report gives the plan state, the page rows and the sources; its entries and view come with the report's step.
-  const saved = flow.changed ? undefined : completePlan(run, plan);
   const entryData = loadReportEntries(vault, saved, state);
-  const report: ReturnType<typeof assembleReport> & { refusal?: never } =
-    assembleReport(runKey, { schemaVersion: record.schemaVersion, rows, sourcesFinished, plan, review, state, entryData });
+  const report: ReturnType<typeof assembleReport> & { refusal?: never } = assembleReport(runKey, {
+    schemaVersion: record.schemaVersion, slots: slotStates(slots), rows, sourcesFinished, plan, review, state, entryData,
+  });
+  return report;
+}
+
+function reportFault(runKey: string, fault: ReturnType<typeof repairAnswer>) {
+  const answer = { ...fault, status: 'unfinished' } satisfies Parameters<typeof nextStep>[0];
+  const report: { runKey: string; refusal?: never; slots?: never } & typeof answer & ReturnType<typeof nextStep> =
+    { runKey, ...answer, ...nextStep(answer) };
   return report;
 }
 
@@ -765,6 +777,7 @@ function loadReportEntries(vault: string, saved: ReturnType<typeof completePlan>
 
 type ReportData = {
   schemaVersion: Checked['record']['schemaVersion'];
+  slots: SlotState[];
   rows: (FinalRow | undefined)[];
   sourcesFinished: boolean;
   plan: ReturnType<typeof planState>;
@@ -773,14 +786,15 @@ type ReportData = {
   entryData: ReturnType<typeof loadReportEntries>;
 };
 
-function assembleReport(runKey: string, { schemaVersion, rows, sourcesFinished, plan, review, state, entryData }: ReportData) {
+function assembleReport(runKey: string, { schemaVersion, slots, rows, sourcesFinished, plan, review, state, entryData }: ReportData) {
   const { entries, savedView, publishedEntries } = entryData;
   const published = state?.answer ?? {};
   const waiting = state ? plan.status === 'complete' && state.work : review.status === 'pending';
   const status = sourcesFinished && plan.status !== 'pending' && !waiting ? 'complete' : 'unfinished';
   // A version-1 verdict is one verdict for the whole run, and the report says so.
   const verdictScope = schemaVersion === 1 ? { verdictScope: 'run' } : {};
-  return { runKey, ...verdictScope, ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, entries: {
+  const answer = { ...stepAnswer(status, rows, state?.plan ?? plan, review), ...published, slots };
+  return { runKey, ...verdictScope, ...answer, ...nextStep(answer), entries: {
     sources: [...new Set(rows.flatMap(row => !row || row.status === 'failed' ? [] : [row.sourceId]))],
     questions: entries.filter(row => row.kind === 'question').map(row => row.id),
     notes: entries.filter(row => row.kind === 'note').map(row => row.id),

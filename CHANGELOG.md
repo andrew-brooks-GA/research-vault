@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, the report:** `research report` gives `slots`, `next` and `stage`.
+
 - **Protected research, a held run:** `run_step` waits up to 120 seconds for another step's lease before it answers `lock-busy`.
 
 - **Protected research, failed fetches:** a fetch that fails for a passing reason is made once more, a page row gives the cause of a failed fetch, and the run's files no longer hold the text of its error.
