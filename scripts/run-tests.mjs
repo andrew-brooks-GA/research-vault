@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { testEnv, testHome } from '../test/helpers.mjs';
 
@@ -27,7 +27,12 @@ for (const name of ['TERM', 'COLORTERM', 'FORCE_COLOR', 'NO_COLOR']) {
 }
 const windows = process.platform === 'win32';
 const temp = join(testHome, 'tmp');
-mkdirSync(temp);
+// Behind a link, so that a test which expects an unresolved path fails here too, as one did on macOS.
+if (windows) mkdirSync(temp);
+else {
+  mkdirSync(join(testHome, 'real-tmp'));
+  symlinkSync('real-tmp', temp);
+}
 const child = spawn(process.execPath, ['--test', ...timeout, ...args], {
   stdio: 'inherit', env: testEnv({ ...colours, TMPDIR: temp, TEMP: temp, TMP: temp }), detached: !windows,
 });

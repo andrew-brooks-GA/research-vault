@@ -987,7 +987,7 @@ export const COUPLINGS: Coupling[] = [
   ['package.json', 'schema/AGENTS.golden.md', 'the generated Node floor comes from engines.node', '>=24.12.0'],
   ['package.json', 'test/smoke.test.mjs', 'the version check must enforce the declared engines.node floor', '24.12.0'],
   ['skills/research-teach/assets/quiz.js', 'test/teach-export.test.mjs', 'the delivered classic script emits the attempts-file protocol', 'research-vault-attempts'],
-  ['scripts/run-tests.mjs', 'test/npm-test.test.mjs', 'runner timeout options, defaults, whole-run timeout diagnostic and temporary directory cleanup'],
+  ['scripts/run-tests.mjs', 'test/npm-test.test.mjs', 'runner timeout options, defaults, whole-run timeout diagnostic, temporary directory cleanup and the linked temporary folder'],
   ['scripts/run-tests.mjs', 'test/npm-test.test.mjs', 'the diagnostic when temporary test home cleanup fails', 'Could not remove temporary test home'],
   ['scripts/run-tests.mjs', '.github/workflows/ci.yml', 'CI job limit must exceed the default whole-run limit'],
   ['scripts/run-tests.mjs', 'AGENTS.md', 'npm test environment isolation and default test, test-file and whole-run limits'],

@@ -151,6 +151,24 @@ test('isolated runner', () => {
   assert.equal(readFileSync(sentinel, 'utf8'), 'parent home untouched');
 });
 
+const LINKED_TEMP_TEST_TIMEOUT_MS = 30_000;
+test('npm test gives tests a temporary folder behind a symbolic link', {
+  timeout: LINKED_TEMP_TEST_TIMEOUT_MS, skip: process.platform === 'win32',
+}, async (t) => {
+  const { cwd, file } = fixture(t, `
+import { lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+test('fixture uses a linked temporary folder', () => {
+  assert.ok(lstatSync(tmpdir()).isSymbolicLink(), 'the temporary folder is a symbolic link');
+  const folder = mkdtempSync(join(tmpdir(), 'rv-linked-temp-'));
+  assert.notEqual(realpathSync(folder), folder);
+});
+`);
+  const outcome = await run(cwd, [file]);
+  assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
+});
+
 test('npm test removes directories left by passing tests', { timeout: 30000 }, async (t) => {
   const { cwd, file, parentTemp, overrides } = tempFixture(t, '');
   const outcome = await run(cwd, [file], overrides);
