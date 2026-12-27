@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto';
 import { fieldsTheScriptReads } from './workflow-answers.mjs';
 import { args, couldNotHandIn, failure, handedIn, plan, roles, run, secret, stop } from './workflow-harness.mjs';
 
-const decided = { status: 'decided', findings: [] };
 const counts = { supported: 3, flagged: 1, notReviewed: 0, withheld: 1 };
-const after = publication => ({ ...plan, review: decided, publication, decisions: counts });
+const after = ({ status }) => ({ ...plan, stage: 'review', handIns: 2, decisions: counts,
+  next: { complete: 'done', 'nothing-selected': 'done', unselected: 'step', pending: 'step', 'needs-repair': 'stop' }[status] });
 const reviewerPrompt = result => result.calls.find(call => call.tag === 'reviewer').task;
 
 test('a version-2 run gives the reviewer the instruction that decides each entry, with the run\'s question; any other run gives today\'s', async () => {
@@ -41,7 +41,7 @@ test('a version-2 run calls the clerk while the publication is unselected or pen
 for (const [what, last, code] of [
   ['an empty selection', { ...after({ status: 'nothing-selected' }), outcome: 'nothing-selected' }, 'complete'],
   ['a publication that needs repair', after({ status: 'needs-repair', code: 'destination-changed' }), 'review-stopped'],
-  ['a review that needs repair', { ...plan, review: { status: 'needs-repair', findings: [] }, publication: { status: 'none' } }, 'review-stopped'],
+  ['a review that needs repair', { ...plan, next: 'stop' }, 'review-stopped'],
 ]) {
   test(`a version-2 run that ends with ${what} returns ${code} after one more clerk call`, async () => {
     const { result, events } = await run({ Review: [last] }, { version: 2 });
@@ -50,10 +50,10 @@ for (const [what, last, code] of [
   });
 }
 
-test('a version-2 run whose reviewer could not hand in returns review-stopped and calls the clerk no more', async () => {
-  const { result, events } = await run({ reviewer: [couldNotHandIn], Review: [] }, { version: 2 });
+test('a version-2 run whose reviewer could not hand in returns review-stopped after checking the hand-in', async () => {
+  const { result, events } = await run({ reviewer: [couldNotHandIn], Review: [{ ...plan, next: 'stop' }] }, { version: 2 });
   assert.equal(result.code, 'review-stopped');
-  assert.equal(events.includes('Review'), false);
+  assert.equal(events.filter(tag => tag === 'Review').length, 1);
 });
 
 test('a version-2 run stops calling the clerk at its step limit while the publication stays pending', async () => {
@@ -132,9 +132,10 @@ test('the reviewer of a version-3 run, and the first reviewer of a version-4 run
 
 // The correction round (spec 59 D7): the step says whose turn it is, and the script starts that agent.
 const CORRECTING = { version: 4, tickets: { ...args.tickets, judge2: 'correcting-ticket', reviewer2: 'rereading-ticket' } };
-const round = (correction, items) => ({ ...after({ status: 'unselected' }), correction,
-  ...(items ? { plan: { ...plan.plan, status: 'refused', proposal: 4, items } } : {}) });
-const delivered = { ...after({ status: 'complete' }), outcome: 'answered', correction: 'decided', rounds: 2 };
+const round = (correction, items = []) => ({ ...after({ status: 'unselected' }), items,
+  next: { due: 'correct', refused: items.some(item => item.code === 'changed') ? 'stop' : 'correct',
+    candidate: 'review-correction', stopped: 'stop' }[correction] ?? 'step' });
+const delivered = { ...after({ status: 'complete' }), handIns: 4, outcome: 'answered', correction: 'decided', rounds: 2 };
 const REFUSED_ITEMS = [{ kind: 'note', index: 1, code: 'bad-keep' }];
 const correct = (Review, others = {}, input = CORRECTING) => run({ Review, 'correcting judge': [handedIn, handedIn, handedIn], 'second reviewer': [handedIn, handedIn], ...others }, input);
 // What ran after the first reviewer, in order.
@@ -182,9 +183,9 @@ test('a candidate that still waits after the second reviewer handed in returns r
 
 for (const [agent, before] of [['correcting judge', [round('due')]], ['second reviewer', [round('due'), round('candidate')]]]) {
   for (const [what, reply] of [['cannot hand in', couldNotHandIn], ['throws', failure]]) {
-    test(`a ${agent} that ${what} ends the run review-stopped with no further call`, async () => {
-      const outcome = await correct([...before, delivered], { [agent]: [reply] });
-      assert.equal(afterReview(outcome).at(-1), agent);
+    test(`a ${agent} that ${what} ends the run review-stopped after checking the hand-in`, async () => {
+      const outcome = await correct([...before, { ...before.at(-1), next: 'stop' }], { [agent]: [reply] });
+      assert.deepEqual(afterReview(outcome).slice(-2), [agent, 'Review']);
       assert.deepEqual([outcome.result.protected, outcome.result.code], [true, 'review-stopped']);
       assert.ok(!JSON.stringify(outcome.result).includes(secret));
     });
@@ -200,8 +201,8 @@ for (const correction of ['none', 'skipped-late']) {
   });
 }
 
-test('a version-3 run never starts a correcting judge, whatever its step answers', async () => {
-  const outcome = await correct([round('due'), delivered], {}, { ...CORRECTING, version: 3 });
+test('a version-3 run follows the clerk while publication is pending', async () => {
+  const outcome = await correct([round('pending'), delivered], {}, { ...CORRECTING, version: 3 });
   assert.deepEqual(afterReview(outcome), ['Review', 'Review']);
 });
 

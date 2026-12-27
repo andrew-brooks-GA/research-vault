@@ -63,8 +63,8 @@ async function callTool(name: unknown, args: unknown, options: DeskOptions): Pro
     return { content: [{ type: 'text', text: answer.text }] };
   }
   if (name === 'run_step') {
-    const { runResearchStep } = await import('./research-step.ts');
-    const answer = await runResearchStep(args.ticket, args.giveUp, options);
+    const { workflowStep } = await import('./research-workflow-step.ts');
+    const answer = await workflowStep(args.ticket, args.giveUp, options);
     if ('refusal' in answer) return refused(answer.refusal);
     return { content: [{ type: 'text', text: JSON.stringify(answer) }] };
   }

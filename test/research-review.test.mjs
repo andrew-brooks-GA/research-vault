@@ -892,7 +892,11 @@ for (const [wanted, verdict, changed] of [['passed', PASS, false], ['failed', FA
       assertNoResearchText(fx, reply.stdout);
       assertNoResearchText(fx, reply.stderr);
       const output = JSON.parse(reply.stdout);
-      assert.equal((deskProcess ? JSON.parse(output.result.content[0].text) : output).review.status, wanted);
+      if (deskProcess) {
+        assert.deepEqual(JSON.parse(output.result.content[0].text), {
+          status: 'complete', next: changed ? 'stop' : 'done', stage: 'review', handIns: 2, items: [], slots: ['handed-in'],
+        });
+      } else assert.equal(output.review.status, wanted);
     });
   }
 }

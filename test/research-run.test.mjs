@@ -8,6 +8,7 @@ import { createRun, readRun, RESULT_TEXT_LIMITS } from '../bin/lib/research-run.
 import { handleDeskLine, handleDeskMessage } from '../bin/lib/desk.ts';
 import { run as runResearch } from '../bin/commands/research.ts';
 import { REPO_ROOT, testEnv, tmpVault, parseArgs } from './helpers.mjs';
+import { runResearchStep } from '../bin/lib/research-step.ts';
 import { resolverTripwire } from './resolver-tripwire.mjs';
 
 const NOW = new Date('2026-01-01T00:00:00.000Z');
@@ -810,7 +811,8 @@ test('capture uses plugin domains to refuse an unlisted page and capture a liste
   const result = await call({ ...fx, transport }, 'run_step', {
     ticket: fx.tickets.step, giveUp: [2],
   });
-  assert.deepEqual(JSON.parse(result.content[0].text).pages, [
+  assert.equal(JSON.parse(result.content[0].text).next, 'no-pages');
+  assert.deepEqual((await runResearchStep(fx.tickets.step, [], { flag: fx.vault, now: fx.now, transport })).pages, [
     { i: 0, status: 'failed', code: 'invalid-value', quotesChecked: 0, quotesFound: 0 },
   ]);
   assert.equal(existsSync(join(fx.vault, 'sources')), false);
@@ -819,7 +821,8 @@ test('capture uses plugin domains to refuse an unlisted page and capture a liste
   const control = { ...fx, ...createRun(fx.vault, { ...CHOICES, storeText: false }, fx.now), transport };
   assert.deepEqual(await handIn(control, { pages: [allowed] }), accepted);
   const captured = await call(control, 'run_step', { ticket: control.tickets.step, giveUp: [2] });
-  assert.equal(JSON.parse(captured.content[0].text).pages[0].status, 'captured');
+  assert.equal(JSON.parse(captured.content[0].text).next, 'judge');
+  assert.equal((await runResearchStep(control.tickets.step, [], { flag: fx.vault, now: fx.now, transport })).pages[0].status, 'captured');
   assert.ok(statSync(join(fx.vault, 'sources', '2026-01-01-domain-guide.md')).isFile());
 });
 

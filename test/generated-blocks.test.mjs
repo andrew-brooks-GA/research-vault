@@ -11,6 +11,8 @@ const SCRIPT = 'scripts/generated-blocks.mjs';
 const WORKFLOW = 'workflows/research-orchestrate-protected.js';
 const OPEN = '// <generated judge-item-codes>';
 const CLOSE = '// </generated judge-item-codes>';
+const CLERK_OPEN = '// <generated clerk-schema>';
+const CLERK_CLOSE = '// </generated clerk-schema>';
 const COMMAND_TIMEOUT = 10_000;
 const TEST_TIMEOUT = 20_000;
 
@@ -44,7 +46,7 @@ function fixture(t, text) {
 }
 
 test('an edited block makes the check exit 1, name the file and change nothing', { timeout: TEST_TIMEOUT }, async t => {
-  const { runCommand, snapshot } = fixture(t, `${OPEN}\nedited\n${CLOSE}\n`);
+  const { runCommand, snapshot } = fixture(t, `${OPEN}\nedited\n${CLOSE}\n${CLERK_OPEN}\n${CLERK_CLOSE}\n`);
   const before = snapshot();
   const result = await runCommand();
   assert.deepEqual(snapshot(), before);
@@ -56,16 +58,18 @@ test('an edited block makes the check exit 1, name the file and change nothing',
 
 test('writing a block changes only the text between its markers', { timeout: TEST_TIMEOUT }, async t => {
   const prefix = `outside with trailing space \r\n${OPEN}\r\n`;
-  const suffix = `${CLOSE}\r\noutside without a final newline`;
-  const { runCommand, file } = fixture(t, `${prefix}edited\r\n${suffix}`);
+  const middle = `${CLOSE}\r\nkeep this line \r\n${CLERK_OPEN}\r\n`;
+  const suffix = `${CLERK_CLOSE}\r\noutside without a final newline`;
+  const { runCommand, file } = fixture(t, `${prefix}edited\r\n${middle}${suffix}`);
   const result = await runCommand('--write');
   const text = readFileSync(file, 'utf8');
   assert.equal(result.status, 0, result.stderr);
   assert.ok(text.startsWith(prefix));
   assert.ok(text.endsWith(suffix));
-  const body = text.slice(prefix.length, -suffix.length);
-  assert.match(body, /^const refusedCodes = /);
-  assert.equal(body.endsWith('\r\n'), true);
+  const [judge, clerk] = text.slice(prefix.length, -suffix.length).split(middle);
+  assert.match(judge, /^const refusedCodes = /);
+  assert.match(clerk, /^const clerkResult = /);
+  assert.equal(judge.endsWith('\r\n') && clerk.endsWith('\r\n'), true);
 });
 
 test('a file with a marker missing or doubled is refused and not written', { timeout: TEST_TIMEOUT }, async t => {
@@ -98,12 +102,11 @@ test('every block in the repository is what its definition gives', async () => {
 });
 
 test("the judge's explanation of id-taken and of unchanged reads as it did", async () => {
-  const refused = code => ({ ...plan.plan, status: 'refused', items: [{ kind: 'note', index: 0, code }] });
-  const review = { ...plan, review: { status: 'decided', findings: [] }, publication: { status: 'unselected' } };
+  const item = code => ({ kind: 'note', index: 0, code });
   const { calls } = await run({
     Judge: [handedIn, handedIn],
-    Plan: [{ ...plan, plan: refused('id-taken') }, plan],
-    Review: [{ ...review, correction: 'refused', plan: refused('unchanged') }],
+    Plan: [{ ...plan, stage: 'plan', next: 'judge', items: [item('id-taken')] }, plan],
+    Review: [{ ...plan, next: 'correct', handIns: 3, items: [item('unchanged')] }, { ...plan, next: 'stop' }],
     'correcting judge': [handedIn],
   }, { version: 4, tickets: { ...args.tickets, judge2: 'correcting-ticket' } });
   const retriedJudge = calls.filter(call => call.tag === 'Judge').at(-1);

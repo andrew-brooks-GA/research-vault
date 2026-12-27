@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Protected research, recovery in the script:** a failed clerk call or reader is tried once more, a hand-in that was taken counts when the agent's reply was lost, `run_step` answers with six fields, and the skill resumes a stopped run in place of cancelling it.
+
 - **Generated blocks (`scripts/generated-blocks.mjs`):** the judge's explanations of item codes in the workflow script are generated and checked for drift.
 
 - **Tests:** the two test files of the protected workflow share one harness.

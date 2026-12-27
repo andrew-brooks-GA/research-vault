@@ -15,6 +15,8 @@ import { buildManifest, writeManifest } from './manifest.ts';
 import { checkQuotes, PAGE_UNREACHABLE, prepareLiveQuotes, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { nextStep, slotStates } from './research-next.ts';
+import { CORRECTION_ROUND, proposalFile, roundSlots } from './research-proposal.ts';
+import { SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
 import type { FetchCause, ItemCode, Refusal, SlotState, StepRefusal, StepStatus } from './research-contract.ts';
@@ -23,9 +25,9 @@ import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-sta
 import { fillCode, finished, isFetchCause, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
   sourceStatus } from './research-pages.ts';
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
-import { checkedEntry, reviewState, runReviewStage } from './research-review.ts';
+import { checkedEntry, REVIEW_FILE, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
-import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runJsonReader, slotFileName } from './research-run.ts';
+import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runFile, runJsonReader, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
@@ -100,8 +102,6 @@ function chargeFetch(run: string, limit: number): boolean {
 function quoteCounts(quotes: Evidence[]): QuoteCounts {
   return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
 }
-
-export { STEP_STATUSES } from './research-contract.ts';
 
 function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefined)[],
   plan: ReturnType<typeof planState>, review: ReviewAnswer) {
@@ -527,7 +527,22 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
 // A version-2 run answers `review` and `publication` as spec 58 D1 has them, with an outcome and counts when known.
 type StepAnswer = ReturnType<typeof stepAnswer> | (Omit<ReturnType<typeof stepAnswer>, 'review'> & PublicationAnswer);
 
-export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepAnswer | { refusal: StepRefusal }> {
+type StepReading = { answer: StepAnswer; slots?: SlotState[]; handIns: number };
+
+function countHandIns(run: string): number {
+  let handIns = 0;
+  const { first } = roundSlots(1);
+  const { last } = roundSlots(CORRECTION_ROUND);
+  for (let slot = first; slot <= last; slot++) {
+    if (runFile(run, proposalFile(slot)).entry) handIns++;
+  }
+  for (const file of [REVIEW_FILE, VERDICT_FILE, SECOND_VERDICT_FILE]) {
+    if (runFile(run, file).entry) handIns++;
+  }
+  return handIns;
+}
+
+export async function stepReading(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepReading | { refusal: StepRefusal }> {
   const monotonicNow = options.monotonicNow ?? (() => performance.now());
   const started = monotonicNow();
   const deadline = started + lowered(options.timeLimitMs, CALL_LIMIT_SECONDS * MS_PER_SECOND);
@@ -540,25 +555,28 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   const recheck = () => checkRunTicket(ticket, 'run_step', { ...options, flag: checked.vault, now: new Date(claimClock()) }).reason;
   const wallClock = () => options.now ?? new Date();
   const flow = stepFlow(checked, wallClock);
-  if ('fault' in flow) return flow.fault;
+  if ('fault' in flow) return { answer: flow.fault, handIns: countHandIns(run) };
   const { read, planOf, reviewOf, after } = flow;
-  const work = async (): Promise<StepAnswer | { refusal: StepRefusal }> => {
+  const work = async (): Promise<StepReading | { refusal: StepRefusal }> => {
   const readSlots = () => readResearchSlots(run, record, read);
   // A version-2 answer always carries its review and publication state, and whether work is left comes from the same
   // reading of the run's files as that state. A candidate that waits for its reviewer is no work.
   let work = false;
-  const answer = (status: StepStatus, rows: (FinalRow | undefined)[], plan: ReturnType<typeof planState>): StepAnswer => {
-    if (!after) return stepAnswer(status, rows, plan, reviewOf(plan));
+  const answer = (status: StepStatus, slots: ReturnType<typeof readSlots>, rows: (FinalRow | undefined)[],
+    plan: ReturnType<typeof planState>): StepReading => {
+    const states = slotStates(slots);
+    const handIns = countHandIns(run);
+    if (!after) return { answer: stepAnswer(status, rows, plan, reviewOf(plan)), slots: states, handIns };
     const state = after.state();
     work = plan.status === 'complete' && state.work;
     // While a correction round runs, the plan that is answered is the correction's.
-    return { ...stepAnswer(status, rows, state.plan ?? plan, NO_REVIEW), ...state.answer };
+    return { answer: { ...stepAnswer(status, rows, state.plan ?? plan, NO_REVIEW), ...state.answer }, slots: states, handIns };
   };
   const unfinished = (current: StepAnswer) => after ? work : current.review.status === 'pending';
   const currentAnswer = (status: 'lock-busy' | 'more') => {
     const slots = readSlots();
     const rows = rowsFor(run, pagesFor(slots), read);
-    return answer(status, rows, planOf(!slots.some(slot => !slot) && finished(rows)));
+    return answer(status, slots, rows, planOf(!slots.some(slot => !slot) && finished(rows)));
   };
 
   // What there is to do, read from the run's files. A finished run is answered from them with no lease read.
@@ -566,8 +584,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
     const slots = readSlots();
     const research = readFinishedResearch(run, slots, read);
     const plan = planOf(research?.finishedRows !== undefined);
-    const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', research.finishedRows, plan) : undefined;
-    return { slots, research, plan, finishedAnswer: current && !unfinished(current) ? current : undefined };
+    const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', slots, research.finishedRows, plan) : undefined;
+    return { slots, research, plan, finishedAnswer: current && !unfinished(current.answer) ? current : undefined };
   };
   const first = decide();
   if (first.finishedAnswer) return first.finishedAnswer;
@@ -594,8 +612,8 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   options.event?.('after-claim-choice');
   const { slots: initialSlots, research: initial, plan, finishedAnswer } = decide();
   if (finishedAnswer) return finishedAnswer;
-  if (!initial && !givenUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', [], planOf(false));
-  if (initial && monotonicNow() >= deadline) return answer('more', initial.rows, plan);
+  if (!initial && !givenUp.some(slot => !initialSlots[slot - 1])) return answer('waiting', initialSlots, [], planOf(false));
+  if (initial && monotonicNow() >= deadline) return answer('more', initialSlots, initial.rows, plan);
 
   const withWriterLock = writerSection(checked, options, monotonicNow);
   try {
@@ -629,43 +647,43 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
         if (refusal !== undefined) return { refusal };
       }
       const slots = readSlots();
-      if (slots.some(slot => !slot)) return answer('waiting', [], planOf(false));
+      if (slots.some(slot => !slot)) return answer('waiting', slots, [], planOf(false));
       const pages = pagesFor(slots);
       const rows = rowsFor(run, pages, read);
       for (const page of pages) {
         if (rows[page.i]) continue;
-        if (monotonicNow() >= deadline) return answer('more', rows, planOf(false));
+        if (monotonicNow() >= deadline) return answer('more', slots, rows, planOf(false));
         await processPage(ctx, page, pages, rows);
         rows[page.i] = readPageRow(run, page.i);
       }
       let plan = planOf(true);
       if (plan.status === 'pending') {
-        if (!finished(rows) || monotonicNow() >= deadline) return answer('more', rows, plan);
+        if (!finished(rows) || monotonicNow() >= deadline) return answer('more', slots, rows, plan);
         // A version-2 run makes a candidate and writes no entry; version 1 writes its entries here.
         const status = ctx.reviewFirst ? await runCandidateStage(ctx, plan.proposal)
           : await runPlanStage(ctx, plan.proposal, { pages, rows, finishedRows: rows });
         plan = planOf(true);
-        if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, rows, plan);
+        if (status !== 'complete' || plan.status === 'pending') return answer(status === 'complete' ? 'more' : status, slots, rows, plan);
       }
       if (after) {
         const { work: left, prepare } = after.state();
         if (plan.status === 'complete' && left) {
-          if (monotonicNow() >= deadline) return answer('more', rows, plan);
+          if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
           if (prepare) await runCandidateStage(ctx, prepare.slot, prepare.verdict);
           else {
             const publisher = { ...after.run, locked: ctx.locked, options, clock: wallClock, created: ctx.created,
               open: () => checkRunTicket(ticket, 'run_step', options).reason === undefined };
             await advancePublication(publisher);
-            if (monotonicNow() >= deadline) return answer('more', rows, plan);
-            if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', rows, plan);
+            if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
+            if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', slots, rows, plan);
           }
         }
       } else if (reviewOf(plan).status === 'pending') {
-        if (monotonicNow() >= deadline) return answer('more', rows, plan);
+        if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
         await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
       }
-      const current = answer('complete', rows, plan);
-      return unfinished(current) ? { ...current, status: 'more' } : current;
+      const current = answer('complete', slots, rows, plan);
+      return unfinished(current.answer) ? { ...current, answer: { ...current.answer, status: 'more' } } : current;
     } finally {
       if (holdsClaim()) {
         try {
@@ -690,9 +708,14 @@ export async function runResearchStep(ticket: string, giveUp: unknown = [], opti
   } catch (error) {
     // A bound run file of a version-2 run changed: the plan is answered as needing repair, and no page row is given,
     // since a page row can be among the files that changed.
-    if (flow.changed && isBoundChange(error)) return flow.changed();
+    if (flow.changed && isBoundChange(error)) return { answer: flow.changed(), handIns: countHandIns(run) };
     throw error;
   }
+}
+
+export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}) {
+  const reading = await stepReading(ticket, giveUp, options);
+  return 'refusal' in reading ? reading : reading.answer;
 }
 
 const REPORT_TEXT_BYTES_MAX = 200_000;

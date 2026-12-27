@@ -888,3 +888,16 @@ test('the research agents omit CLAUDE.md files from their initial context', () =
     assert.ok(agentFrontmatter(file)?.includes('omitClaudeMd: true'), `${file} must set omitClaudeMd: true in frontmatter`);
   }
 });
+
+test('run_step answers the workflow with its six fields and no page, id or count', async t => {
+  const fx = fixture(t);
+  const { tickets } = createRun(fx.vault, choices, NOW);
+  const pages = [{ url: 'https://docs.example.org/private-page-marker', title: 'Private page marker',
+    domain: 'security', topics: 'http', summary: 'Private summary marker.', authorityTier: 'primary',
+    authorityBasis: 'official-docs', claims: [] }];
+  assert.deepEqual(await call(fx, 'hand_in', { ticket: tickets.readers[0], result: { pages } }), reply('accepted: hand_in'));
+  const result = await call(fx, 'run_step', { ticket: tickets.step });
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    status: 'complete', next: 'judge', stage: 'plan', handIns: 0, items: [], slots: ['handed-in'],
+  });
+});

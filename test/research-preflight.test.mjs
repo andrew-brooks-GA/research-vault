@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { createRun } from '../bin/lib/research-run.ts';
+import { runResearchStep } from '../bin/lib/research-step.ts';
 import { put, tmpVault } from './helpers.mjs';
 
 const NOW = new Date('2026-01-02T12:00:00Z');
@@ -31,7 +32,7 @@ async function call(fixture, name, args) {
 }
 
 const handIn = (fixture, result, ticket = fixture.tickets.judge) => call(fixture, 'hand_in', { ticket, result });
-const step = async fixture => JSON.parse(await call(fixture, 'run_step', { ticket: fixture.tickets.step }));
+const step = fixture => runResearchStep(fixture.tickets.step, [], fixture.options);
 const item = (kind, index, code) => ({ kind, index, code });
 const takeNote = ({ vault }) => put(vault, 'note', NOTE_ID, { sources: [SOURCE], confidence: 'high' });
 const stored = ({ folder }, name) => JSON.parse(readFileSync(join(folder, name), 'utf8'));

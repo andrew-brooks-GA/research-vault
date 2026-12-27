@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { EXIT_FAIL } from '../bin/lib/exit-codes.ts';
-import { ITEM_CODE_TEXTS } from '../bin/lib/research-contract.ts';
+import { ITEM_CODE_TEXTS, ITEM_KINDS, NEXT_STEPS, SLOT_STATES, STAGES, STEP_REFUSALS, STEP_STATUSES } from '../bin/lib/research-contract.ts';
 import type { ItemCode } from '../bin/lib/research-contract.ts';
 
 type Block = { name: string; render: () => string };
@@ -17,6 +17,22 @@ function judgeText(name: string, codes: readonly ItemCode[]): string {
   return `const ${name} = \`${literal}\``;
 }
 
+const choice = (values: readonly string[]) => ({ type: 'string', enum: values });
+const integer = { type: 'integer' };
+const array = (items: object) => ({ type: 'array', items });
+const object = (properties: object, required = Object.keys(properties)) =>
+  ({ type: 'object', properties, required, additionalProperties: false });
+
+function clerkSchema(): string {
+  const answer = object({
+    status: choice(STEP_STATUSES), next: choice(NEXT_STEPS), stage: choice(STAGES), handIns: integer,
+    items: array(object({ kind: choice(ITEM_KINDS), index: integer, code: choice(Object.keys(ITEM_CODE_TEXTS)) })),
+    slots: array(choice(SLOT_STATES)),
+  }, ['status', 'next', 'stage', 'handIns', 'items']);
+  const schema = object({ result: choice(['answer', 'refused', 'error']), refusal: choice(STEP_REFUSALS), answer }, ['result']);
+  return `const clerkResult = ${JSON.stringify(schema)}`;
+}
+
 export const GENERATED_BLOCKS: readonly FileBlock[] = [{
   file: 'workflows/research-orchestrate-protected.js',
   name: 'judge-item-codes',
@@ -24,6 +40,10 @@ export const GENERATED_BLOCKS: readonly FileBlock[] = [{
     judgeText('refusedCodes', ['id-taken', 'quote-not-found', 'citation-mismatch', 'invalid-value', 'error']),
     judgeText('correctionCodes', ['bad-keep', 'bad-replaces', 'unchanged']),
   ].join('\n'),
+}, {
+  file: 'workflows/research-orchestrate-protected.js',
+  name: 'clerk-schema',
+  render: clerkSchema,
 }];
 
 function markerIndex(lines: readonly string[], marker: string): number {

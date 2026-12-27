@@ -5,6 +5,7 @@ import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { runResearchStep } from '../bin/lib/research-step.ts';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { cancelRun, checkRunTicket, createRun, loadRun } from '../bin/lib/research-run.ts';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
@@ -92,7 +93,7 @@ async function finishSources(fx) {
   const pages = [{ url: URL, title: 'First guide', claims: [], domain: 'security', topics: 'http',
     summary: 'The reader summary.', authorityTier: 'primary', authorityBasis: 'official-docs' }];
   assert.equal(await handIn(fx, fx.tickets.readers[0], { pages }), ACCEPTED);
-  const answer = JSON.parse(await step(fx));
+  const answer = await runResearchStep(fx.tickets.step, [], fx.options);
   assert.equal(answer.status, 'complete');
   assert.equal(answer.pages[0].status, fx.fetchPage ? 'captured' : 'reused');
 }
@@ -100,7 +101,7 @@ async function finishSources(fx) {
 async function reviewedDraft(fx) {
   await finishSources(fx);
   assert.equal(await handIn(fx, fx.tickets.judge, proposal()), ACCEPTED);
-  assert.equal(JSON.parse(await step(fx)).plan.status, 'complete');
+  assert.equal(JSON.parse(await step(fx)).next, 'review');
   const ticket = fx.tickets.reviewer;
   const { candidate, entries } = JSON.parse(await draft(fx, ticket));
   for (const { kind, index } of entries) {
@@ -130,7 +131,7 @@ test('a run stopped after its sources is resumed: the new judge\'s proposal is t
   assert.ok(answer.tickets.judge !== fx.tickets.judge);
   assert.deepEqual(snapshot(fx.vault).filter(([name]) => !/\/(?:run|resume-1)\.json$/.test(name)), prior);
   assert.equal(await handIn(fx, answer.tickets.judge, proposal()), ACCEPTED);
-  assert.equal(JSON.parse(await step(fx, answer.tickets.step)).plan.status, 'complete');
+  assert.equal(JSON.parse(await step(fx, answer.tickets.step)).next, 'review');
   assert.equal(fx.fetches(), fetched);
 });
 

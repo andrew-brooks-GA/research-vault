@@ -52,7 +52,6 @@ export type Round = 1 | typeof CORRECTION_ROUND;
 export const roundSlots = (round: Round): { first: number; last: number } => round === 1 ? { first: 1, last: PROPOSAL_LIMITS.slots }
   : { first: PROPOSAL_LIMITS.slots + 1, last: PROPOSAL_LIMITS.slots + PROPOSAL_LIMITS.correctionSlots };
 export const roundOf = (slot: number): Round => slot > PROPOSAL_LIMITS.slots ? CORRECTION_ROUND : 1;
-export { DRAFT_KINDS } from './research-contract.ts';
 // An entry as a reviewer names it: its kind and its one-based index within the kind.
 export type EntryRef = { kind: DraftKind; index: number };
 

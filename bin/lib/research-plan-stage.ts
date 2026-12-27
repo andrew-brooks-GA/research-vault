@@ -8,7 +8,7 @@ import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
 import type { BuiltPlan, SourceTags } from './research-plan.ts';
-import { DRAFT_KINDS, isItemCode, ITEM_CODE_TEXTS, ITEM_KINDS } from './research-contract.ts';
+import { DRAFT_KINDS, isItemCode, ITEM_KINDS } from './research-contract.ts';
 import type { ItemCode, ItemKind, StepStatus } from './research-contract.ts';
 import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
@@ -18,11 +18,9 @@ import { isIntegerInRange, parseJson } from './unknowns.ts';
 type Operation = ReturnType<typeof captureOperation>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
-export { DRAFT_KINDS, ITEM_KINDS } from './research-contract.ts';
 const REPAIR_CODES: Record<'RECEIPT_IO' | 'INPUT_CHANGED' | 'MANIFEST_IO' | 'ARTIFACT_IO', ItemCode> = {
   RECEIPT_IO: 'receipt-io', INPUT_CHANGED: 'input-changed', MANIFEST_IO: 'manifest-io', ARTIFACT_IO: 'artifact-io',
 };
-export const ITEM_CODES = new Set(Object.keys(ITEM_CODE_TEXTS));
 export const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const LINT_FAILED = 'lint-failed';
 const nonnegative = (value: unknown): value is number => isIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);

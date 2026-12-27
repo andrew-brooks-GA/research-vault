@@ -259,8 +259,9 @@ for (const [name, url, code] of REFUSED_ADDRESSES) {
     await handIn(fx, [page({ url, title: MARKER })]);
     const fake = transport();
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code })]);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages, [statusRow('failed', 0, { code })]);
     noRequestOrEntry(fx, fake);
   });
 }
@@ -279,8 +280,9 @@ for (const [name, location, fill] of [
     await handIn(fx, [page()]);
     const fake = transport(address => address === ADDRESS ? { location } : { body: HTML });
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.equal(JSON.parse(reply.content[0].text).pages[0].fill, fill);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.equal(detail.pages[0].fill, fill);
     assert.deepEqual(fake.asked, [ADDRESS]);
     assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
   });
@@ -879,7 +881,9 @@ test('overlapping steps for one run request the page once and keep the ordinary 
   const before = snapshot(fx.vault, true);
   const log = join(fx.cwd, 'desk.jsonl');
   const second = await callStep(fx, {}, { transport: fake, leaseWaitMs: 0, env: testEnv({ ...fx.env, RESEARCH_VAULT_DESK_LOG: log }) });
-  assert.deepEqual(JSON.parse(second.content[0].text), { status: 'lock-busy', pages: [statusRow('pending')], counts: counts(1), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(JSON.parse(second.content[0].text), {
+    status: 'lock-busy', next: 'step', stage: 'sources', handIns: 0, items: [], slots: ['handed-in'],
+  });
   assert.equal(readFileSync(log, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   assert.deepEqual(snapshot(fx.vault, true), before);
   const expected = await step(baseline, transport());
@@ -1295,8 +1299,9 @@ test('the complete desk answer exposes neither reader fields nor the redirect ta
   const target = `https://cdn.example.org/${MARKER}`;
   const fake = transport(url => url === marked.url ? { location: target } : { body: HTML });
   const reply = await callStep(fx, {}, { transport: fake });
-  assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-  assert.equal(JSON.parse(reply.content[0].text).pages[0].fill, 'filled');
+  const detail = await step(fx, fake);
+  assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+  assert.equal(detail.pages[0].fill, 'filled');
   assert.deepEqual(fake.asked, [marked.url, target]);
 });
 
@@ -1307,8 +1312,9 @@ for (const live of [false, true]) {
     await handIn(fx, [page({ claims: [claim(PRIVATE_QUOTE)] })]);
     const fake = transport(() => ({ body: Buffer.from(`<p>${PRIVATE_QUOTE}</p>`) }));
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages,
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages,
       [statusRow('reused', 0, { fill: 'not-stored', quotesChecked: 1, quotesFound: 1 })]);
     assert.deepEqual(fake.asked, live ? [ADDRESS] : []);
     assert.equal(readJson(fx, 'quotes-0.json')[0].foundIn, live ? 'page' : 'body');
@@ -1332,8 +1338,9 @@ for (const [code, setup, extra] of [
     await handIn(fx, [markerPage(extra)]);
     const fake = transport();
     const reply = await callStep(fx, {}, { transport: fake });
-    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-    assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code })]);
+    const detail = await step(fx, fake);
+    assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+    assert.deepEqual(detail.pages, [statusRow('failed', 0, { code })]);
     noRequestOrEntry(fx, fake);
   });
 }
@@ -1369,7 +1376,9 @@ test('a missing slot makes the desk step wait without changing the vault or fetc
   const before = snapshot(fx.vault, true);
   const fake = transport();
   const result = await callStep(fx, {}, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    status: 'waiting', next: 'read', stage: 'sources', handIns: 0, items: [], slots: ['handed-in', 'open'],
+  });
   assert.deepEqual(snapshot(fx.vault, true), before);
   assert.equal(readFileSync(fx.env.RESEARCH_VAULT_DESK_LOG, 'utf8'), '{"tool":"run_step","accepted":true}\n');
   noRequestOrEntry(fx, fake);
@@ -1391,7 +1400,9 @@ test('giving up one slot writes its marker while the step waits for another slot
   const fx = fixture(t, { slots: 2 });
   const fake = transport();
   const result = await callStep(fx, { giveUp: [1] }, { transport: fake });
-  assert.deepEqual(JSON.parse(result.content[0].text), { status: 'waiting', pages: [], counts: counts(0), plan: NO_PLAN, review: NO_REVIEW });
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    status: 'waiting', next: 'read', stage: 'sources', handIns: 0, items: [], slots: ['given-up', 'open'],
+  });
   assert.deepEqual(readJson(fx, 'slot-1.json'), { kind: 'given-up' });
   assert.equal(existsSync(join(fx.folder, 'slot-2.json')), false);
   assert.equal(readJson(fx, 'step-release-0.json'), true);
@@ -1404,7 +1415,8 @@ test('giving up a slot already handed in preserves that hand-in by bytes and sti
   const slot = join(fx.folder, 'slot-1.json');
   const before = readFileSync(slot);
   const result = await callStep(fx, { giveUp: [1] }, { transport: transport() });
-  assert.equal(JSON.parse(result.content[0].text).pages[0].status, 'captured');
+  assert.equal(JSON.parse(result.content[0].text).next, 'judge');
+  assert.equal((await step(fx, transport())).pages[0].status, 'captured');
   assert.deepEqual(readFileSync(slot), before);
 });
 
@@ -1480,9 +1492,8 @@ test('a different version published during capture causes a host-prefixed retry'
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
 
   const fake = transport();
-  const reply = await callStep(fx, {}, { transport: fake });
-  assert.equal(reply.code, undefined);
-  assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
+  const detail = await step(fx, fake);
+  assert.deepEqual(detail.pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
   const retriedId = '2026-01-02-docs-example-org-reference-guide';
   assert.equal(readJson(fx, 'page-0.json').sourceId, retriedId);
   const { title, subject } = readEntry(entryPath(fx, retriedId)).data;
@@ -1555,8 +1566,9 @@ test('a second occupied source id returns id-taken without leaking the title or 
   const fake = transport();
   const before = snapshot(join(fx.vault, 'notes'));
   const reply = await callStep(fx, {}, { transport: fake });
-  assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
-  assert.deepEqual(JSON.parse(reply.content[0].text).pages, [statusRow('failed', 0, { code: 'id-taken' })]);
+  const detail = await step(fx, fake);
+  assert.doesNotMatch(JSON.stringify([detail, reply]), new RegExp(MARKER));
+  assert.deepEqual(detail.pages, [statusRow('failed', 0, { code: 'id-taken' })]);
   assert.deepEqual(snapshot(join(fx.vault, 'notes')), before);
   noRequestOrEntry(fx, fake);
 });

@@ -11,7 +11,7 @@ import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
 import { createRunFile, isPlainObject, readRunJson, RESULT_BYTES_MAX, resultTooLarge } from './research-run.ts';
 import { errorCode, isIntegerInRange } from './unknowns.ts';
 
-const REVIEW_FILE = 'review.json';
+export const REVIEW_FILE = 'review.json';
 const REVIEW_RESULT_FILE = 'review-result.json';
 const FINDINGS_MAX = 50;
 export const FINDING_CODES = ['unsupported', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted', 'other'];
