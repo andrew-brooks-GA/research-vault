@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-27
+
 - **Repeat security review, writer lock.** The post-edit hook asks the model to tell the user which vault needs attention, gives the plugin’s absolute recovery guide path, and uses the same notice when the lock folder contains unexpected files.
 - **Security review, writer lock:** The post-edit hook reports when recovery needs the user’s acknowledgement and points to the recovery guide. Documented how a lock in a repository vault can delay edits and writes, and corrected the capture protocol comment to describe the shared writer lock.
 - **Security review, malformed entries:** Session-start and pre-web report how many entries could not be parsed and point to `lint --check`. The file names and parser messages are kept in the CLI diagnostics.
@@ -45,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Teach replay, tests (`bin/lib/short-replay.ts`):** the limit on removing a container can be passed to `dockerRun`, so the test of a removal that hangs no longer waits 30 seconds. `teach replay` passes none and keeps the limit of 30 seconds.
 - **`npm run check` (`scripts/check.mjs`):** runs the type check, the linter, the template lint, the AGENTS.md and generated-block drift checks, the encoding check and `gate staged --check` at once, reports each, and then runs the tests. When a fast check fails it prints that check's output and does not start the tests.
 - **CI (`.github/workflows/ci.yml`):** the type check, the linter, the encoding check, both drift checks and the template lint run in a job of their own, and the test job waits for it. The test job runs the suite under coverage on Linux and without it on macOS; Linux used to do both. The push trigger is limited to the branch `master`; the pull-request trigger stays. The release workflow does not change.
+- **Security review:** the independent review of `0b1b8bf..5bfe4ced` (vault entry `2026-12-27-security-review-research-vault-batch-1`) reported zero blockers and four notes, answered by S1 (`e72375a`) and S2 (`38a5f2d`). The repeat review (vault entry `2026-12-27-repeat-batch-1-security-review`) reported zero blockers and three notes, answered by S3 (`2737676`). The final review of the staged S3 changes (vault entry `2026-12-27-final-batch-1-security-review`) confirmed those three notes were closed and reported zero blockers and two new notes. This release addresses note 2 by specifying when the post-edit hook asks the model to pass on recovery guidance in the reference and reliability guides. Note 1, quoting the vault path in the hook notice, is carried to the next batch.
 
 ## [0.24.2] - 2026-12-26
 

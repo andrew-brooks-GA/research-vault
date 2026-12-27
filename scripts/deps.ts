@@ -926,6 +926,7 @@ export const COUPLINGS: Coupling[] = [
   ...['bin/command-registry.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
     .flatMap(endpoint => ['remove-writer-lock', 'ack-no-writers'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
+  ['bin/lib/writer-lock.ts', 'docs/RELIABILITY.md', 'the acknowledgement flag that triggers the post-edit handoff', '--ack-no-writers'],
   ...['--remove-writer-lock', '--ack-no-writers'].map<Coupling>(literal =>
     ['bin/lib/writer-lock.ts', 'test/posttooluse.test.mjs', 'the post-edit context omits recovery flags when the user must acknowledge', literal]),
   ...['test/research-step.test.mjs', 'test/capture-operation.test.mjs'].map<Coupling>(endpoint =>
@@ -1521,7 +1522,7 @@ export const COUPLINGS: Coupling[] = [
   ['hooks/hooks.json', 'SECURITY.md', 'the timeout of the post-edit and Stop hooks', /"timeout": 30\b|timeout of 30 seconds/],
   ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'the plugin name'],
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
-  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.24\.2",|      - run: git clone --depth 1 --branch v0\.24\.2 \S+ \S+)$/m],
+  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.25\.0",|      - run: git clone --depth 1 --branch v0\.25\.0 \S+ \S+)$/m],
   ['docs/REFERENCE.md', 'docs/ADOPTING.md', 'the adopter guide repeats the seven qualified Claude Code wrapper names', /(?:\/research-vault:`: `|`(\/research-vault:))research-init`.*`\1research-search`.*`\1research-related`.*`\1research-lint`.*`\1research-compile`.*`\1research-obsidian`.*`\1research`/],
   ['skills/research-authoring/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs check and capture', /`check`, `capture`.*have no wrapper.*`node` launcher.*`research-authoring`|\.mjs" capture --type[\s\S]*?\.mjs" check "<file/],
   ['skills/research-claims-gate/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs gate', /`gate`, have no wrapper.*`node` launcher.*`research-claims-gate`|Run `gate evidence <draft>/],
