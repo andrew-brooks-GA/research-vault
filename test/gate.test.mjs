@@ -178,7 +178,8 @@ test('evidenceFor resolves cited ids and URLs, flags stale and no-body, lists un
     ['2026-01-01-fx-doc', '2026-01-01-fx-doc-nobody', '2026-01-01-fx-experiment', '2026-01-01-old']);
   assert.deepEqual(r.entries.filter((e) => e.noBody).map((e) => e.id), ['2026-01-01-fx-doc-nobody']);
   assert.deepEqual(r.entries.filter((e) => e.stale).map((e) => e.id), ['2026-01-01-old']);
-  assert.deepEqual(r.entries[0], { id: '2026-01-01-fx-doc', type: 'source', status: 'active', stale: false, noBody: false });
+  const bytes = statSync(join(vault, 'sources', '2026-01-01-fx-doc.md')).size;
+  assert.deepEqual(r.entries[0], { id: '2026-01-01-fx-doc', type: 'source', status: 'active', stale: false, noBody: false, bytes });
   assert.deepEqual(r.uncovered, [{ type: 'url', value: 'https://nowhere.example/x' }]);
 });
 
@@ -2500,7 +2501,7 @@ test('gate evidence JSON places changed units and packet metadata before the rev
   const result = gateCli(root, vault, 'evidence', 'docs/d.md', '--changed', '--json', '--packet', 'packet', '--run', 'run-abc123');
   assert.equal(result.code, 0, result.err);
   const json = JSON.parse(result.out);
-  assert.deepEqual(Object.keys(json), ['entries', 'uncovered', 'changed', 'packet', 'reviewHash']);
+  assert.deepEqual(Object.keys(json), ['entries', 'uncovered', 'size', 'changed', 'packet', 'reviewHash']);
   assert.deepEqual(json.packet, { dir: join(root, 'packet'), entries: 1, excerpted: 1 });
 });
 

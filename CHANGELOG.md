@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tests, one compile cache for a run (`test/helpers.mjs`):** the test environment gives child processes one compile cache folder for the whole `npm test` run, where its default was to disable the cache. A coverage run is started with the cache disabled. A hook or command started with `NODE_COMPILE_CACHE` set makes no cache folder of its own.
 - **Tests, a linked temporary folder (`scripts/run-tests.mjs`):** except on Windows, `npm test` gives the tests a temporary folder behind a symbolic link. The test on an unreadable nested binding expects the resolved path; it had failed the macOS job of the CI run for 0.24.2.
 - **Order without a locale (`bin/lib/ordering.ts`):** the manifest and every list that was sorted with `localeCompare` are sorted by code unit and no longer by the machine's locale. With a Czech locale an id ending in `-chat` came after one ending in `-h`, and `lint --check` with an English locale then reported the manifest as stale. A manifest in such an order is reported as stale until `lint` writes it again.
+- **Gate, size of the evidence list (`bin/lib/evidence-size.ts`, issue #185):** `gate evidence` prints one line on standard error with the number of units and entries on its list, their bytes, how many entries and bytes are there only because a note rests on them, and the units with no citation that took the whole file's evidence. With `--json` the same is in `size`, and each entry has `bytes` and, where it applies, `behindNote`. The list on standard output does not change.
+
+- **Claims gate skill, a large evidence list (issue #185):** the skill has a step for a list over 1,000,000 bytes: evidence comments for units that took the whole file's evidence, an excerpt for a long source cited directly, then a split into files measured one by one. `gate evidence` names the step when its list is over that size.
 
 ## [0.24.2] - 2026-12-26
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewRequest } from '../bin/lib/codex-review.ts';
@@ -136,7 +136,8 @@ test('an unrecorded stale pin follows its existing stale unit line', t => {
 });
 
 test('Markdown evidence keeps its text and JSON byte for byte', t => {
-  const { root } = fixture(t);
+  const { root, vault } = fixture(t);
+  const bytes = statSync(join(vault, 'sources', '2026-01-01-fx-doc.md')).size;
   writeFileSync(join(root, 'docs', 'd.md'), '# Claim\n\nSee 2026-01-01-fx-doc.\n');
   assert.equal(gate(root, 'evidence', 'docs/d.md'), `2026-01-01-fx-doc [source, active]
 review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
@@ -148,7 +149,8 @@ review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
       "type": "source",
       "status": "active",
       "stale": false,
-      "noBody": false
+      "noBody": false,
+      "bytes": ${bytes}
     }
   ],
   "uncovered": [],
@@ -160,6 +162,16 @@ review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
       "status": "prose"
     }
   ],
+  "size": {
+    "units": 1,
+    "entries": 1,
+    "bytes": ${bytes},
+    "behindNotes": {
+      "entries": 0,
+      "bytes": 0
+    },
+    "wholeFileUnits": []
+  },
   "reviewHash": "fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3"
 }
 `);

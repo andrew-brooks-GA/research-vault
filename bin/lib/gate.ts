@@ -106,7 +106,7 @@ type EvidenceOptions = {
   changed?: readonly string[] | null | undefined;
   now?: Date | undefined;
 };
-type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; excerptOf?: string };
+type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; bytes: number; behindNote?: true; excerptOf?: string };
 type EvidenceImage = { path: string; sha256: string };
 type EvidenceUnit = MarkdownUnit & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
 type Evidence = {
@@ -114,6 +114,7 @@ type Evidence = {
   uncovered: Citation[];
   units?: EvidenceUnit[];
   images?: EvidenceImage[];
+  wholeFileUnits?: string[];
   codeAgeExemptIds?: ReadonlySet<string>;
 };
 type RenderEvidenceInput = {
@@ -215,13 +216,17 @@ const BODY_TYPES = new Set<unknown>(['source', 'note']);
 // its section's, from the section's lines outside rows. A changed unit with none, or no changed unit,
 // gives the whole file's: the list is never empty for want of a citation in range. A short page's `rest` (its head
 // and the markup between the steps) with none adds nothing beside a changed step, and alone gives the whole page's.
-function changedCites(text: string, ranges: readonly GateRange[], changed: readonly string[] | null) {
+type ChangedCites = { cites: Citation[]; wholeFileUnits: string[] };
+
+function changedCites(text: string, ranges: readonly GateRange[], changed: readonly string[] | null): ChangedCites {
   const all = extractCitations(text);
-  if (!changed || !ranges.length) return all;
+  if (!changed || !ranges.length) return { cites: all, wholeFileUnits: [] };
   const lines = text.split(/\r?\n/);
   const rowLines = new Set(ranges.filter(range => range.row).map(row => row.start));
   const cut = (range: GateRange, rows: boolean) => extractCitations(lines.slice(range.start - 1, range.end).filter((_: string, lineOffset: number) => rows || !rowLines.has(range.start + lineOffset)).join('\n'));
   const out: Citation[] = [];
+  const uncited = new Set<string>();
+  const skipped = new Set<string>();
   for (const changedRange of ranges.filter(candidate => changed.includes(candidate.unit))) {
     let cites = cut(changedRange, true);
     if (!cites.length && changedRange.row) {
@@ -229,11 +234,12 @@ function changedCites(text: string, ranges: readonly GateRange[], changed: reado
       if (!section) throw new Error('changedCites: expected a section for the table row');
       cites = cut(section, false);
     }
-    if (!cites.length && changedRange.skippedWhenUncited) continue;
-    if (!cites.length) return all;
-    out.push(...cites);
+    if (cites.length) out.push(...cites);
+    else (changedRange.skippedWhenUncited ? skipped : uncited).add(changedRange.unit);
   }
-  return out.length ? out : all;
+  if (uncited.size) return { cites: all, wholeFileUnits: [...uncited] };
+  if (out.length) return { cites: out, wholeFileUnits: [] };
+  return { cites: all, wholeFileUnits: [...skipped] };
 }
 
 // The vault as an evidence list is derived from it on one day.
@@ -256,20 +262,21 @@ function vaultReader(vaultPath: string, now: Date) {
       } else if (!uncovered.some((citation: Citation) => citation.type === checked.type && citation.value === checked.value)) uncovered.push({ type: checked.type, value: checked.value });
     }
     // The sources behind a listed note (spec 52 point 1). One step: a note named by a note is listed and not followed.
+    const cited = new Set(hit.keys());
     const sourcesByNote = new Map<string, string[]>();
     for (const noteEntry of [...hit.values()]) {
       if (noteEntry.type !== 'note') continue;
       const sources: string[] = [];
       for (const id of noteEntry.sources || []) {
-        const cited = byId.get(id);
-        const source = cited?.excerpt_of && !hit.has(id) ? byId.get(cited.excerpt_of) : cited;
+        const referenced = byId.get(id);
+        const source = referenced?.excerpt_of && !hit.has(id) ? byId.get(referenced.excerpt_of) : referenced;
         if (!source) continue;
         hit.set(source.id, source);
         sources.push(source.id);
       }
       sourcesByNote.set(noteEntry.id, sources);
     }
-    return { hit, uncovered, sourcesByNote };
+    return { hit, uncovered, sourcesByNote, cited };
   };
   return { manifest, schema, day, stale, list };
 }
@@ -509,7 +516,8 @@ export function createGate(setup: GateSetup) {
     return {
       ranges: ranges.map(evidenceRange),
       list: (units: readonly string[], extra: readonly string[] = []) => {
-        const { hit, uncovered } = list([...changedCites(text, ranges, units), ...extra.map((value: string): Citation => ({ type: 'id', value }))], extractCitations(text));
+        const { cites } = changedCites(text, ranges, units);
+        const { hit, uncovered } = list([...cites, ...extra.map((value: string): Citation => ({ type: 'id', value }))], extractCitations(text));
         return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ value }: Citation) => value).sort() };
       },
       fingerprint: (id: string) => {
@@ -530,23 +538,33 @@ export function createGate(setup: GateSetup) {
     const text = bytes.toString('utf8');
     const links = code ? extractCodeLinks(text, code.lang) : null;
     const cut = code ? null : draftCut(text, draftPath);
-    const cites: Citation[] = [...(links ? links.map((link: ReturnType<typeof extractCodeLinks>[number]): Citation => ({ type: 'id', value: link.id })) : changedCites(text, cut?.ranges ?? [], changed)), ...extra.map((value: string): Citation => ({ type: 'id', value }))];
+    const selection: ChangedCites = links
+      ? { cites: links.map(link => ({ type: 'id', value: link.id })), wholeFileUnits: [] }
+      : changedCites(text, cut?.ranges ?? [], changed);
+    const cites = [...selection.cites, ...extra.map((value: string): Citation => ({ type: 'id', value }))];
     const { manifest, schema, day, stale, list } = vaultReader(vaultPath, now);
-    const { hit, uncovered, sourcesByNote } = list(cites, links ? cites : extractCitations(text));
+    const { hit, uncovered, sourcesByNote, cited } = list(cites, links ? cites : extractCitations(text));
     // A verdict ends with the excerpts it rests on, so the draft has to name them.
     const unnamed = extra.find((id: string) => hit.get(id)?.excerpt_of);
     if (unnamed !== undefined) throw new Error(`${screenText(unnamed)} is an excerpt: cite it in the draft and not with --extra`);
-    const bodies = new Map<string, string>();
+    const files = new Map<string, { body: string; bytes: number }>();
     for (const abs of walkEntries(vaultPath)) {
       const { id, body } = readEntry(abs);
-      if (hit.has(id)) bodies.set(id, bodyText(body));
+      if (hit.has(id)) files.set(id, { body: bodyText(body), bytes: statSync(abs).size });
     }
-    const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => compareText(left.id, right.id)).map((entry: ManifestEntry) => ({
-      id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
-      noBody: BODY_TYPES.has(entry.type) && (bodies.get(entry.id) ?? '').length < MIN_BODY_CHARS,
-      ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),
-    }));
-    const out: Evidence = { entries, uncovered };
+    const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => compareText(left.id, right.id)).map((entry: ManifestEntry): EvidenceEntry => {
+      const file = files.get(entry.id);
+      if (!file) throw new Error(`evidenceFor: expected the file for ${screenName(entry.id)}`);
+      return {
+        id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
+        noBody: BODY_TYPES.has(entry.type) && file.body.length < MIN_BODY_CHARS,
+        bytes: file.bytes,
+        ...(!cited.has(entry.id) && { behindNote: true }),
+        ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),
+      };
+    });
+    const { wholeFileUnits } = selection;
+    const out: Evidence = { entries, uncovered, ...(wholeFileUnits.length && { wholeFileUnits }) };
     if (code && links) {
       const page = resolve(draftPath);
       const { approval, verification } = decision ?? gateDecision(
@@ -787,7 +805,7 @@ export function createGate(setup: GateSetup) {
       if (codeLang(repoRoot, abs)) return 0;
       const text = (content ?? readFileSync(abs)).toString('utf8');
       const { ranges } = draftCut(text, abs);
-      const cites = changedCites(text, ranges, units?.length ? units : null);
+      const { cites } = changedCites(text, ranges, units?.length ? units : null);
       const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(PLUGIN_ROOT), isoDay(now));
       return new Set(rows.filter((checked: ReturnType<typeof checkCitations>[number]) => checked.status === 'uncovered' && checked.type === 'id').map((checked: ReturnType<typeof checkCitations>[number]) => checked.value)).size;
     } catch { return 0; }
