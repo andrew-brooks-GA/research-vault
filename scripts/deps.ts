@@ -926,6 +926,8 @@ export const COUPLINGS: Coupling[] = [
   ...['bin/command-registry.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
     .flatMap(endpoint => ['remove-writer-lock', 'ack-no-writers'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
+  ...['test/capture-operation.test.mjs', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'the refusal says that a lock taken by this command is still there', 'The lock and its owner.json are still there']),
   ['bin/lib/writer-lock.ts', 'docs/RELIABILITY.md', 'the acknowledgement flag that triggers the post-edit handoff', '--ack-no-writers'],
   ...['--remove-writer-lock', '--ack-no-writers'].map<Coupling>(literal =>
     ['bin/lib/writer-lock.ts', 'test/posttooluse.test.mjs', 'the post-edit context omits recovery flags when the user must acknowledge', literal]),

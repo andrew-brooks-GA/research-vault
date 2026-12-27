@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, put, testEnv } from './helpers.mjs';
+import { syncBuiltinESMExports } from 'node:module';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
@@ -898,4 +899,22 @@ test('an error of whenHeld writes no receipt and no entry, and frees the lock', 
     throw fault;
   } }), error => error === fault);
   assert.deepEqual(fs.readdirSync(f.vault, { recursive: true }).sort(), before);
+});
+
+test('a resumable capture that cannot read its lock record back says that the lock is still there', async t => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const lock = join(f.vault, '.capture-operations', 'writer.lock');
+  const owner = join(lock, 'owner.json');
+  const open = fs.default.openSync;
+  const opener = t.mock.method(fs.default, 'openSync', (path, ...rest) => path === owner ? fail('EIO') : open(path, ...rest));
+  syncBuiltinESMExports();
+  let result;
+  try { result = await f.run({ lockWait: { waitMs: 0 } }); }
+  finally { opener.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual([...vaultFiles(f.vault).keys()], [owner]);
+  const { operationId, pid } = JSON.parse(fs.readFileSync(owner, 'utf8'));
+  assert.deepEqual({ operationId, pid }, { operationId: 'stable_key', pid: process.pid });
+  assert.deepEqual(result, { created: [], skipped: [], recoveryStateCreated: false, errors: [{ code: 'RECEIPT_IO', phase: 'lock', retryable: false,
+    error: `writer lock ${lock}: failed at owner (EIO). The lock and its owner.json are still there. Stop all writers and other removals. To remove the lock run research-vault capture --remove-writer-lock --vault '${f.vault}'` }] });
 });

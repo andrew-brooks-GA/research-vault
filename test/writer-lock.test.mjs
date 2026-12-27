@@ -835,3 +835,54 @@ test('a lock folder that cannot be written is named as a matter of permission', 
   assert.deepEqual(answer, { refused: { kind: 'permission',
     line: `writer lock ${join(folder, 'writer.lock')}: cannot be made (EACCES). Every user who writes to this vault needs write access to ${folder}` } });
 });
+
+async function readBackFails(t, code, { vault = fixture(t), method = 'openSync', times = Infinity } = {}) {
+  const lock = lockIn(vault);
+  const owner = join(lock, 'owner.json');
+  let failures = 0;
+  const restore = intercept(t, fs, method, (call, path, ...rest) => {
+    if (path !== owner || failures === times || !existsSync(owner)) return call(path, ...rest);
+    failures++;
+    throw Object.assign(new Error('injected'), { code });
+  });
+  let called = false;
+  let answer;
+  try { answer = await writerLock.writeToVault(vault, 'test', () => { called = true; }, { waitMs: 0 }); }
+  finally { restore(); }
+  assert.equal(called, false);
+  return { vault, lock, refused: answer.refused };
+}
+
+test('a lock record that may not be read back is not reported as a lock that cannot be made', async t => {
+  const { vault, lock, refused } = await readBackFails(t, 'EACCES');
+  assert.deepEqual(snapshot(lock).map(([name]) => name), ['owner.json']);
+  assert.deepEqual(refused, { kind: 'failed',
+    line: `writer lock ${lock}: failed at owner (EACCES). The lock and its owner.json are still there. Stop all writers and other removals. To remove the lock run research-vault capture --remove-writer-lock --vault '${vault}'` });
+});
+
+test('a lock that another writer takes after the release is not reported as still there', async t => {
+  const vault = fixture(t);
+  const lock = lockIn(vault);
+  let other;
+  let before;
+  const restore = intercept(t, fs, 'rmdirSync', (remove, path) => {
+    remove(path);
+    if (path !== lock || other) return;
+    other = takeWriterLock(vault, 'other', NOW);
+    before = snapshot(lock);
+  });
+  const { refused } = await readBackFails(t, 'EIO', { vault, times: 1 });
+  restore();
+  assert.ok(other);
+  assert.equal(other.stage, undefined);
+  assert.deepEqual(snapshot(lock), before);
+  assert.equal(readRecord(lock).operationId, 'other');
+  assert.deepEqual(refused, { kind: 'failed', line: `writer lock ${lock}: failed at owner (EIO)` });
+});
+
+test('a lock record that cannot be looked at is reported as an owner failure alone', async t => {
+  const { lock, refused } = await readBackFails(t, 'EACCES', { method: 'lstatSync' });
+  assert.deepEqual(readdirSync(lock), ['owner.json']);
+  assert.equal(readRecord(lock).operationId, 'test');
+  assert.deepEqual(refused, { kind: 'failed', line: `writer lock ${lock}: failed at owner (EACCES)` });
+});

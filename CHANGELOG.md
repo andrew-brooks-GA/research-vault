@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Writer lock, a record that cannot be read back (`bin/lib/writer-lock.ts`):** for an EIO or EACCES on read-back outside protected research, the refusal names the owner stage. If the identity of `owner.json` matches before and after release, the refusal says the lock and its record are still there and gives the recovery command when it can be printed safely. Previously, EIO gave just the stage and code, and EACCES gave the permission refusal saying the lock could not be made. An outside-path error with no matching snapshots keeps its outside-path refusal.
+
 ## [0.25.0] - 2026-12-27
 
 - **Tests:** the lint path display test runs in check mode on deep vaults and reports the child's exit status, signal and stderr when it fails.

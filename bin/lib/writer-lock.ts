@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, readdirSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,7 +21,9 @@ const OWNER_MODE = 0o600;
 export const captureOperationsFolder = (vault: string) => join(vault, '.capture-operations');
 
 export type LockPlace = { root: string; lock: string };
-export type LockFailure = { stage: 'directory' | 'path' | 'mkdir' | 'owner'; error: unknown; lock: string };
+// recordLeft is set only when read-back throws. It is true when the snapshots
+// around release match and false when one is missing or they differ.
+export type LockFailure = { stage: 'directory' | 'path' | 'mkdir' | 'owner'; error: unknown; lock: string; recordLeft?: boolean };
 export type HeldVault = VaultRoot & { readonly heldVaultBrand: never };
 type LockTaken = { lock: string; release: () => void; stage?: undefined };
 
@@ -113,13 +116,16 @@ export function tryWriterLock(vault: VaultRoot, operationId: string, clock: Date
   LockFailure | (LockTaken & { held: HeldVault }) {
   const acquired = tryLock(writerLockPlace(vault), operationId, clock, beforeOwner);
   if (acquired.stage !== undefined) return acquired;
+  const { lock, release } = acquired;
   try {
     if (holdsLock(vault)) return { ...acquired, held: vault };
-    throw new Error('writer lock owner changed during acquisition');
   } catch (error) {
-    acquired.release();
-    return { stage: 'owner', error, lock: acquired.lock };
+    const record = recordIdentity(lock);
+    release();
+    return { stage: 'owner', error, lock, recordLeft: record !== undefined && recordIdentity(lock) === record };
   }
+  release();
+  return { stage: 'owner', error: new Error('writer lock owner changed during acquisition'), lock };
 }
 
 const MAX_PID = 0x7fffffff;
@@ -133,6 +139,13 @@ function localHost() {
     const host = hostname();
     return HOST_PATTERN.test(host) ? host : undefined;
   } catch { return undefined; }
+}
+
+const statIdentity = ({ dev, ino, birthtimeNs }: BigIntStats) => `${dev}/${ino}/${birthtimeNs}`;
+
+function recordIdentity(lock: string): string | undefined {
+  try { return statIdentity(lstatSync(join(lock, 'owner.json'), { bigint: true })); }
+  catch { return undefined; }
 }
 
 function inspectLock({ root, lock }: LockPlace) {
@@ -152,7 +165,7 @@ function inspectLock({ root, lock }: LockPlace) {
       acknowledgementRequired: true,
     };
   }
-  const identity = `${folder.dev}/${folder.ino}/${folder.birthtimeNs}`;
+  const identity = statIdentity(folder);
   if (!names.length) return { identity };
   const result = readOwner(root, owner, MAX_OWNER_BYTES);
   if (result.problem) return { problem: result.problem };
@@ -401,7 +414,10 @@ export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
     if (state.state === 'free') return { kind: 'held', line: 'writer lock unavailable' };
     return { kind: 'held', line: state.line, acknowledgementRequired: state.acknowledgementRequired };
   }
-  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+  if (failure.recordLeft) {
+    return { kind: 'failed', line: recoveryLine(vault, prefix, `failed at ${failure.stage} (${code}). The lock and its owner.json are still there`, false) };
+  }
+  if (failure.recordLeft === undefined && (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')) {
     const folder = screenText(captureOperationsFolder(vault), Infinity);
     return { kind: 'permission', line: `${prefix}: cannot be made (${code}). Every user who writes to this vault needs write access to ${folder}` };
   }
