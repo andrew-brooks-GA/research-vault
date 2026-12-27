@@ -366,7 +366,7 @@ async function acquireOperationLock(capture: CaptureInputs, errors: Fault[]) {
   const failure = refusal.kind === 'held'
     ? { ...fault('LOCK_BUSY', 'lock', acquired.error), retryable: writerLockState(vault).state === 'running' }
     : fault('RECEIPT_IO', acquired.stage === 'directory' ? 'prepared' : 'lock', acquired.error);
-  errors.push({ ...failure, error: refusal.line });
+  errors.push({ ...failure, retryable: failure.retryable && !refusal.acknowledgementRequired, error: refusal.line });
   return undefined;
 }
 

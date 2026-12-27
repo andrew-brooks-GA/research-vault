@@ -787,6 +787,12 @@ export const COUPLINGS: Coupling[] = [
       ['bin/lib/writer-lock.ts', endpoint, 'the vault writer lock layout', literal])),
   ...['mkdir', 'path'].map<Coupling>(stage =>
     ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the writer lock refusal stage', `'${stage}'`]),
+  ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the refusal line of a fault in taking the lock', 'failed at'],
+  ['bin/lib/writer-lock.ts', 'test/capture-operation.test.mjs', 'the refusal line of a fault in taking the lock', 'failed at'],
+  ...['docs/REFERENCE.md', 'docs/RELIABILITY.md', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'a refusal names the lock folder its own writer left', 'lock folder could not be removed']),
+  ...['docs/REFERENCE.md', 'test/init.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'an empty lock without vault content is deleted by hand', 'delete only the empty lock folder by hand']),
   ...["'quote-matched'", "'inconclusive'", "'confirmed'", "'body'", "'page'", 'foundIn']
     .map<Coupling>(literal => ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the tests pin the inherited quote evidence', literal]),
   ['bin/lib/quotes.ts', 'test/research-step.test.mjs', 'the test pins the inherited reason for an unfound quote',
@@ -926,6 +932,8 @@ export const COUPLINGS: Coupling[] = [
   ...['bin/command-registry.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
     .flatMap(endpoint => ['remove-writer-lock', 'ack-no-writers'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
+  ...['test/capture-operation.test.mjs', 'test/writer-lock.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/writer-lock.ts', endpoint, 'the refusal says that a lock taken by this command is still there', 'The lock and its owner.json are still there']),
   ['bin/lib/writer-lock.ts', 'docs/RELIABILITY.md', 'the acknowledgement flag that triggers the post-edit handoff', '--ack-no-writers'],
   ...['--remove-writer-lock', '--ack-no-writers'].map<Coupling>(literal =>
     ['bin/lib/writer-lock.ts', 'test/posttooluse.test.mjs', 'the post-edit context omits recovery flags when the user must acknowledge', literal]),

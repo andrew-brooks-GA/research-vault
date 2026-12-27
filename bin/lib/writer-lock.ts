@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, readdirSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,6 +9,7 @@ import { assertInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
 import { shellQuote } from './host-install.ts';
 import { isProcessIdentity, presence, processIdentity, recordedProcess } from './process-identity.ts';
+import { hasVaultContent } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { secretSafe } from './secrets.ts';
@@ -20,7 +22,11 @@ const OWNER_MODE = 0o600;
 export const captureOperationsFolder = (vault: string) => join(vault, '.capture-operations');
 
 export type LockPlace = { root: string; lock: string };
-export type LockFailure = { stage: 'directory' | 'path' | 'mkdir' | 'owner'; error: unknown; lock: string };
+type FolderLeft = { error: unknown };
+// folderLeft holds the removal error after a failed owner write.
+// recordLeft is set only when read-back throws. It is true when the snapshots
+// around release match and false when one is missing or they differ.
+export type LockFailure = { stage: 'directory' | 'path' | 'mkdir' | 'owner'; error: unknown; lock: string; recordLeft?: boolean; folderLeft?: FolderLeft };
 export type HeldVault = VaultRoot & { readonly heldVaultBrand: never };
 type LockTaken = { lock: string; release: () => void; stage?: undefined };
 
@@ -30,19 +36,42 @@ export const writerLockPlace = (vault: string): LockPlace => ({
 
 const ownedRecords = new Map<string, Buffer>();
 
-function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
-  const dir = dirname(lock);
+function removeEmptyFolder(root: string, folder: string): FolderLeft | undefined {
+  try { assertInsideVault(root, folder); rmdirSync(folder); } catch (error) { return { error }; }
+  return undefined;
+}
+
+// Returns whether this call made the folder.
+function makeLockParent(root: string, parent: string): boolean {
+  if (resolve(root) === resolve(parent)) return false;
+  assertInsideVault(root, dirname(parent));
+  return mkdirSync(parent, { recursive: true, mode: LOCK_MODE }) !== undefined;
+}
+
+function checkLockParent(root: string, parent: string): void {
+  if (resolve(root) === resolve(parent)) return;
+  assertInsideVault(root, parent);
+  if (!lstatSync(parent).isDirectory()) {
+    throw Object.assign(new Error('expected a real lock parent, no links'), { code: VAULT_PATH_OUTSIDE });
+  }
+}
+
+function takeLock(place: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
+  const { root, lock } = place;
+  const parent = dirname(lock);
+  let madeParent: boolean;
+  try { madeParent = makeLockParent(root, parent); }
+  catch (error) { return { stage: 'directory', error, lock }; }
+  const taken = takeLockFolder(place, operationId, clock, beforeOwner);
+  // After a held lock another writer can be about to use the folder.
+  if (madeParent && taken.stage !== undefined && !heldFailure(taken)) removeEmptyFolder(root, parent);
+  return taken;
+}
+
+function takeLockFolder({ root, lock }: LockPlace, operationId: string, clock: Date, beforeOwner?: () => void): LockFailure | LockTaken {
   const owner = join(lock, 'owner.json');
-  try {
-    if (resolve(root) !== resolve(dir)) {
-      assertInsideVault(root, dirname(dir));
-      mkdirSync(dir, { recursive: true, mode: LOCK_MODE });
-      assertInsideVault(root, dir);
-      if (!lstatSync(dir).isDirectory()) {
-        throw Object.assign(new Error('expected a real lock parent, no links'), { code: VAULT_PATH_OUTSIDE });
-      }
-    }
-  } catch (error) { return { stage: 'directory', error, lock }; }
+  try { checkLockParent(root, dirname(lock)); }
+  catch (error) { return { stage: 'directory', error, lock }; }
   try { assertInsideVault(root, lock); }
   catch {
     // A contender can create the directory between the realpath and lstat checks. Resolve it again before mkdir.
@@ -60,9 +89,6 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
     }
     return { stage: 'mkdir', error, lock };
   }
-  const removeDirectory = () => {
-    try { assertInsideVault(root, lock); rmdirSync(lock); } catch {}
-  };
   let record: string;
   try {
     beforeOwner?.();
@@ -72,8 +98,8 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
     writeAtomic(owner, record, { vaultPath: root, mode: OWNER_MODE });
   } catch (error) {
     try { assertInsideVault(root, owner); unlinkSync(owner); } catch {}
-    removeDirectory();
-    return { stage: 'owner', error, lock };
+    const folderLeft = removeEmptyFolder(root, lock);
+    return { stage: 'owner', error, lock, ...(folderLeft ? { folderLeft } : {}) };
   }
   const expected = Buffer.from(record);
   ownedRecords.set(lock, expected);
@@ -83,7 +109,7 @@ function takeLock({ root, lock }: LockPlace, operationId: string, clock: Date, b
       assertInsideVault(root, lock);
       if (!readOwner(root, owner, expected.length).bytes?.equals(expected)) return;
       unlinkSync(owner);
-      removeDirectory();
+      removeEmptyFolder(root, lock);
     } catch {}
   };
   return { lock, release };
@@ -113,13 +139,16 @@ export function tryWriterLock(vault: VaultRoot, operationId: string, clock: Date
   LockFailure | (LockTaken & { held: HeldVault }) {
   const acquired = tryLock(writerLockPlace(vault), operationId, clock, beforeOwner);
   if (acquired.stage !== undefined) return acquired;
+  const { lock, release } = acquired;
   try {
     if (holdsLock(vault)) return { ...acquired, held: vault };
-    throw new Error('writer lock owner changed during acquisition');
   } catch (error) {
-    acquired.release();
-    return { stage: 'owner', error, lock: acquired.lock };
+    const record = recordIdentity(lock);
+    release();
+    return { stage: 'owner', error, lock, recordLeft: record !== undefined && recordIdentity(lock) === record };
   }
+  release();
+  return { stage: 'owner', error: new Error('writer lock owner changed during acquisition'), lock };
 }
 
 const MAX_PID = 0x7fffffff;
@@ -133,6 +162,13 @@ function localHost() {
     const host = hostname();
     return HOST_PATTERN.test(host) ? host : undefined;
   } catch { return undefined; }
+}
+
+const statIdentity = ({ dev, ino, birthtimeNs }: BigIntStats) => `${dev}/${ino}/${birthtimeNs}`;
+
+function recordIdentity(lock: string): string | undefined {
+  try { return statIdentity(lstatSync(join(lock, 'owner.json'), { bigint: true })); }
+  catch { return undefined; }
 }
 
 function inspectLock({ root, lock }: LockPlace) {
@@ -152,7 +188,7 @@ function inspectLock({ root, lock }: LockPlace) {
       acknowledgementRequired: true,
     };
   }
-  const identity = `${folder.dev}/${folder.ino}/${folder.birthtimeNs}`;
+  const identity = statIdentity(folder);
   if (!names.length) return { identity };
   const result = readOwner(root, owner, MAX_OWNER_BYTES);
   if (result.problem) return { problem: result.problem };
@@ -185,6 +221,8 @@ type OwnerDecision = { problem: string; running?: boolean; detail?: undefined; c
   | { detail: string; check: boolean; ended?: boolean; problem?: undefined; running?: undefined };
 
 const NOT_AN_EXISTING_VAULT = 'target is not an existing vault';
+const EMPTY_LOCK_BY_HAND = 'The vault folder has no vault content, and the recovery command refuses such a lock there. '
+  + 'Check that no writer runs on any machine that can reach the vault, then delete only the empty lock folder by hand.';
 
 function parseOwner(bytes: Buffer | undefined) {
   if (!bytes) return {};
@@ -370,6 +408,7 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean, require
     if (requireInit && parsed.owner?.operationId !== 'init') return left(NOT_AN_EXISTING_VAULT);
     const decision = judgeOwner(parsed);
     if (decision.problem !== undefined) return { state: decision.running ? 'running' : 'left', line: `${prefix}: ${decision.problem}` };
+    if (!remove && !parsed.owner && !hasVaultContent(vault)) return left(`${prefix}: ${decision.detail}. ${EMPTY_LOCK_BY_HAND}`, true);
     if (!remove || (decision.check && !acknowledged)) {
       const started = removalStands(place, first);
       const detail = started ? `${decision.detail}. ${REMOVAL_STARTED}` : decision.detail;
@@ -393,7 +432,7 @@ export function writerLockState(vault: string): LockState {
 
 export type LockRefusal = { kind: 'held' | 'permission' | 'outside' | 'failed' } & LockDiagnostic;
 
-export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
+function acquisitionRefusal(vault: string, failure: LockFailure): LockRefusal {
   const code = errorCode(failure.error) ?? 'I/O error';
   const prefix = `writer lock ${screenText(failure.lock, Infinity)}`;
   if (heldFailure(failure)) {
@@ -401,12 +440,25 @@ export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
     if (state.state === 'free') return { kind: 'held', line: 'writer lock unavailable' };
     return { kind: 'held', line: state.line, acknowledgementRequired: state.acknowledgementRequired };
   }
-  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+  if (failure.recordLeft) {
+    return { kind: 'failed', line: recoveryLine(vault, prefix, `failed at ${failure.stage} (${code}). The lock and its owner.json are still there`, false) };
+  }
+  if (failure.recordLeft === undefined && (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')) {
     const folder = screenText(captureOperationsFolder(vault), Infinity);
     return { kind: 'permission', line: `${prefix}: cannot be made (${code}). Every user who writes to this vault needs write access to ${folder}` };
   }
   if (code === VAULT_PATH_OUTSIDE) return { kind: 'outside', line: `${prefix}: path is outside the vault or cannot be resolved` };
   return { kind: 'failed', line: `${prefix}: failed at ${failure.stage} (${code})` };
+}
+
+export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
+  const refusal = acquisitionRefusal(vault, failure);
+  if (!failure.folderLeft) return refusal;
+  const state = writerLockState(vault);
+  if (state.state === 'free') return refusal;
+  const code = errorCode(failure.folderLeft.error) ?? 'I/O error';
+  return { ...refusal, acknowledgementRequired: state.acknowledgementRequired,
+    line: `${refusal.line}. The lock folder could not be removed (${code}). ${state.line}` };
 }
 
 export function reportWriteRefusal(command: string, refused: LockRefusal): typeof EXIT_FAIL | typeof EXIT_ERROR {
