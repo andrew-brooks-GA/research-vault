@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Tests, one compile cache for a run (`test/helpers.mjs`):** the test environment gives child processes one compile cache folder for the whole `npm test` run, where its default was to disable the cache. A coverage run is started with the cache disabled. A hook or command started with `NODE_COMPILE_CACHE` set makes no cache folder of its own.
 - **Tests, a linked temporary folder (`scripts/run-tests.mjs`):** except on Windows, `npm test` gives the tests a temporary folder behind a symbolic link. The test on an unreadable nested binding expects the resolved path; it had failed the macOS job of the CI run for 0.24.2.
 
 ## [0.24.2] - 2026-12-26

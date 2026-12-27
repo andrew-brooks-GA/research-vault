@@ -169,6 +169,46 @@ test('fixture uses a linked temporary folder', () => {
   assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
 });
 
+const COMPILE_CACHE_TEST_TIMEOUT_MS = 30_000;
+test('npm test gives every test file one compile cache inside its temporary home', {
+  timeout: COMPILE_CACHE_TEST_TIMEOUT_MS,
+}, async (t) => {
+  const source = `
+import { writeFileSync } from 'node:fs';
+test('record compile cache', () => {
+  writeFileSync(new URL(import.meta.url + '.cache.json'), JSON.stringify(process.env.NODE_COMPILE_CACHE ?? null));
+});
+`;
+  const { cwd, file } = fixture(t, source);
+  const second = join(cwd, 'second.mjs');
+  writeFileSync(second, "import { test } from 'node:test';\n" + source);
+  const outcome = await run(cwd, [file, second]);
+  assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
+  const { home } = JSON.parse(readFileSync(join(cwd, 'process.json'), 'utf8'));
+  const cache = join(home, 'compile-cache');
+  for (const fixtureFile of [file, second]) {
+    assert.equal(JSON.parse(readFileSync(fixtureFile + '.cache.json', 'utf8')), cache);
+  }
+});
+
+test('a coverage run disables the compile cache even when its caller has one', {
+  timeout: COMPILE_CACHE_TEST_TIMEOUT_MS,
+}, async (t) => {
+  const { cwd, file } = fixture(t, `
+test('record coverage environment', () => {
+  const { NODE_COMPILE_CACHE, NODE_DISABLE_COMPILE_CACHE } = process.env;
+  recordFile('coverage-env.json', JSON.stringify({ NODE_COMPILE_CACHE, NODE_DISABLE_COMPILE_CACHE }));
+});
+`);
+  const cache = join(cwd, 'caller-cache');
+  mkdirSync(cache);
+  const outcome = await run(cwd, ['--experimental-test-coverage', file], { NODE_COMPILE_CACHE: cache });
+  assert.equal(outcome.status, 0, outcome.stdout + outcome.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'coverage-env.json'), 'utf8')), {
+    NODE_DISABLE_COMPILE_CACHE: '1',
+  });
+});
+
 test('npm test removes directories left by passing tests', { timeout: 30000 }, async (t) => {
   const { cwd, file, parentTemp, overrides } = tempFixture(t, '');
   const outcome = await run(cwd, [file], overrides);

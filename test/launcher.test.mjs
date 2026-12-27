@@ -117,6 +117,15 @@ test('cache opt-in creates a private compile cache and runs TypeScript', (t) => 
   }
 });
 
+test('a compile cache the caller chose is used, and the plugin makes no folder of its own', (t) => {
+  const { run, temp, markers, root } = fixture(t);
+  const cache = join(temp, 'caller-cache');
+  mkdirSync(cache);
+  assertRan(runWithoutV8Coverage(run, { NODE_COMPILE_CACHE: cache }), markers);
+  assertCachePersisted(cache);
+  assert.equal(existsSync(root), false);
+});
+
 test('cache opt-out runs TypeScript without creating a cache folder', (t) => {
   const { run, markers, root } = fixture(t, { cache: false });
   assertRan(run(), markers);
@@ -198,9 +207,45 @@ test('an unwritable cache root leaves TypeScript output and status intact', {
   }
 });
 
-test('testEnv disables the compile cache by default and lets a child opt back in', () => {
-  assert.equal(testEnv().NODE_DISABLE_COMPILE_CACHE, '1');
-  assert.equal(Object.hasOwn(testEnv({ NODE_DISABLE_COMPILE_CACHE: undefined }), 'NODE_DISABLE_COMPILE_CACHE'), false);
+const TEST_ENV_PROCESS_TIMEOUT_MS = 20_000;
+function childCacheEnv(cache, override) {
+  const args = ['--input-type=module', '--eval', `
+import { testEnv } from ${JSON.stringify(new URL('./helpers.mjs', import.meta.url).href)};
+const overrides = process.argv.length === 1 ? {} : {
+  NODE_DISABLE_COMPILE_CACHE: JSON.parse(process.argv[1]) ?? undefined,
+};
+const { NODE_COMPILE_CACHE, NODE_DISABLE_COMPILE_CACHE } = testEnv(overrides);
+console.log(JSON.stringify({ NODE_COMPILE_CACHE, NODE_DISABLE_COMPILE_CACHE }));
+`];
+  if (override !== undefined) args.push('--', JSON.stringify(override));
+  const result = spawnSync(process.execPath, args, {
+    env: testEnv({ NODE_COMPILE_CACHE: cache, NODE_DISABLE_COMPILE_CACHE: undefined }),
+    encoding: 'utf8', timeout: TEST_ENV_PROCESS_TIMEOUT_MS,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function withCallerCache(t) {
+  const cache = tmpVault('rv-caller-cache-');
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
+  return cache;
+}
+
+test('testEnv passes on the compile cache of its test process', (t) => {
+  const cache = withCallerCache(t);
+  assert.deepEqual(childCacheEnv(cache), { NODE_COMPILE_CACHE: cache });
+});
+
+test('testEnv disables the compile cache when its test process has none', () => {
+  assert.deepEqual(childCacheEnv(undefined), { NODE_DISABLE_COMPILE_CACHE: '1' });
+});
+
+test('an override of NODE_DISABLE_COMPILE_CACHE leaves the shared compile cache out', (t) => {
+  const cache = withCallerCache(t);
+  assert.deepEqual(childCacheEnv(cache, '1'), { NODE_DISABLE_COMPILE_CACHE: '1' });
+  assert.deepEqual(childCacheEnv(cache, null), {});
 });
 
 function launcherProcess(t, name, args, setup) {
