@@ -4,7 +4,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
-import { readVersions } from './codelinks.ts';
 import { excerptPrints, excerptProblem, isExcerpt } from './excerpt.ts';
 import { contentHash, installedReviewerHashes, ledgerRows, reviewerHash } from './gate.ts';
 import { readPinRecords, endedUnits, isPassingRow } from './gate-decision.ts';
@@ -270,8 +269,7 @@ function roundPins(cutUnits: readonly GateUnit[], print: PinEvidencePrints, aske
 
 export function prepareRound(gate: Gate, repoRoot: string, filePath: string, vaultPath: string, now: Date, printPin = pinEvidencePrints(vaultPath)) {
   const abs = resolve(repoRoot, filePath);
-  const language = gate.codeLang(repoRoot, abs);
-  const code = language && { lang: language.lang, versions: readVersions(language.cfg, repoRoot) };
+  const code = gate.workingCodeContext(repoRoot, abs);
   const review = code && gate.draftReview(repoRoot, abs, { code, vaultPath }, printPin);
   const state = review ? review.state : gate.draftState(repoRoot, abs);
   const print = excerptPrints(vaultPath);

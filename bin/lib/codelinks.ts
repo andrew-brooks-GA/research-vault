@@ -129,17 +129,24 @@ export function requireContainedCodeVault(root: string, boundVault: string): voi
   if (!isInside(root, vault)) throw new Error(`code links need a project-specific vault inside the repo; ${vault} resolves outside ${root}`);
 }
 
+// An inherited binding uses the worktree's paths and keeps its vault at the binding root.
+export function codePathsRoot(bindingRoot: string, worktreeTop: string | null): string {
+  return worktreeTop && isInside(bindingRoot, worktreeTop) && !isInside(worktreeTop, bindingRoot)
+    ? worktreeTop : bindingRoot;
+}
+
 // The files code.globs name, sorted absolute; none without a code block.
 export function codeFiles(
   cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined,
   repoRoot: string,
   isSkippedDirectory: SkippedDirectoryPredicate,
+  codeRoot: string = repoRoot,
 ): string[] {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   requireContainedCodeVault(root, cfg.vault);
-  return expandFiles(cfg.code.globs, root, isSkippedDirectory);
+  return expandFiles(cfg.code.globs, codeRoot, isSkippedDirectory);
 }
 
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);

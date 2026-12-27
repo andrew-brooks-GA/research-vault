@@ -16,7 +16,8 @@ import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { langFor, codeFiles, codePathsRoot, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { linkedWorktreeTop } from '../lib/git.ts';
 import { ledgerRoot } from '../lib/gate.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { screenText } from '../lib/screen.ts';
@@ -143,19 +144,28 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   const hit = loadProjectConfig(cwd, { schema });
   const cfg = hit?.config;
   const repoRoot = hit ? dirname(hit.path) : cwd;
+  const rootsByDirectory = new Map<string, string>();
+  const codeRootFor = (directory: string) => {
+    const cached = rootsByDirectory.get(directory);
+    if (cached !== undefined) return cached;
+    const root = codePathsRoot(repoRoot, linkedWorktreeTop(directory));
+    rootsByDirectory.set(directory, root);
+    return root;
+  };
   let globs = args._.slice(1);
   // Positional globs are relative to the working directory, where they were typed.
   let base = cwd;
   // A glob the user typed is the user's own choice. A glob of the binding is the repository's:
   // its matches outside the binding's folder are left alone, as the hooks leave them.
   let fromBinding = false;
+  let referenceGlobCount = 0;
   // No positional globs: fall back to the bound repo's `.research-vault.json` references.globs
-  // plus code.globs (same discovery resolve.ts uses), resolved against the binding's folder as
-  // codeFiles does. Only error with usage when neither is available.
+  // plus code.globs. Reference globs start at the binding; code globs can start at an inheriting worktree.
   if (!globs.length) {
     const references = cfg?.references?.globs ?? [];
     if (!Array.isArray(references) || !references.every((referenceGlob: unknown) => typeof referenceGlob === 'string')) throw new Error('check: expected reference globs');
     globs = [...references, ...(cfg?.code?.globs ?? [])];
+    referenceGlobCount = references.length;
     base = repoRoot;
     fromBinding = true;
   }
@@ -185,7 +195,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.
   const inside = fromBinding ? insideFileFilter(repoRoot) : () => true;
-  const expanded = patterns.map((glob: string) => ({ glob, all: expandFiles([glob], base, isFitScratchPath) }));
+  const expanded = patterns.map((glob: string, index: number) => {
+    const root = fromBinding && index >= referenceGlobCount ? codeRootFor(cwd) : base;
+    return { glob, all: expandFiles([glob], root, isFitScratchPath) };
+  });
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
   const unmatched = matched.filter((match: GlobMatch) => !match.files.length).map((match: GlobMatch) => match.glob);
   const outsideOnly = new Set(expanded.filter(({ all }: { all: string[] }) => all.length > 0 && !all.some(inside)).map(({ glob }: { glob: string }) => glob));
@@ -194,15 +207,47 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     process.stderr.write(`check: ${screenText(unmatchedGlob, DISPLAY_MAX)} ${why}\n`);
   }
   const files = [...new Set(matched.flatMap((match: GlobMatch) => match.files))].sort();
-  const code = codeFiles(cfg, repoRoot, isFitScratchPath);
-  const versions = cfg?.code ? readVersions(cfg, repoRoot) : null;
+  const codeByRoot = new Map<string, Set<string>>();
+  const versionsByRoot = new Map<string, Versions>();
+  const codeRootByFile = new Map<string, string>();
+  function filesAt(root: string) {
+    const cached = codeByRoot.get(root);
+    if (cached) return cached;
+    const code = new Set(codeFiles(cfg, repoRoot, isFitScratchPath, root));
+    codeByRoot.set(root, code);
+    return code;
+  }
+  function versionsAt(root: string) {
+    const cached = versionsByRoot.get(root);
+    if (cached) return cached;
+    const versions = readVersions(cfg, root);
+    versionsByRoot.set(root, versions);
+    return versions;
+  }
+  // The report has one versions table. Use the first code file's table while comparing each file at its own root.
+  let versions: Versions | null = null;
+  if (cfg?.code) {
+    for (const file of files) {
+      const root = codeRootFor(dirname(file));
+      if (filesAt(root).has(file)) {
+        codeRootByFile.set(file, root);
+        versions ??= versionsAt(root);
+      }
+    }
+    if (versions === null) {
+      const root = codeRootFor(cwd);
+      filesAt(root);
+      versions = versionsAt(root);
+    }
+  }
 
   const perFile = files.map((abs: string): FileReport => {
     const file = relative(cwd, abs).replace(/\\/g, '/');
     const content = readFileSync(abs);
     const text = content.toString('utf8');
-    if (code.includes(abs)) {
-      if (versions === null) throw new Error('check: expected code versions');
+    const codeRoot = codeRootByFile.get(abs);
+    if (codeRoot !== undefined) {
+      const versions = versionsAt(codeRoot);
       const lang = langFor(extname(abs), cfg);
       const links = extractCodeLinks(text, lang);
       const rows = checkCodeLinks(links, entries, schema, versions, now);

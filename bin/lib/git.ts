@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 type GitEncoding = BufferEncoding | 'buffer' | null;
@@ -54,4 +55,13 @@ export function runGit(args: readonly string[], options?: GitOptions): string | 
 export function runGit(args: readonly string[], options?: GitOptions): string | Buffer {
   const invocation = gitInvocation(args, options);
   return execFileSync('git', invocation.args, invocation.options);
+}
+
+// A standalone nested repository keeps the binding's folder.
+export function linkedWorktreeTop(cwd: string): string | null {
+  try {
+    const [top, gitDir, commonDir] = runGit(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], { cwd }).split('\n');
+    if (!top || !gitDir || !commonDir || resolve(cwd, gitDir) === resolve(cwd, commonDir)) return null;
+    return top;
+  } catch { return null; }
 }

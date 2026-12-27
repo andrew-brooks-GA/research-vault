@@ -13,12 +13,12 @@ import { listStale } from './stale.ts';
 import { loadSchema } from './schema.ts';
 import { SKIP_DIRS, expandFiles, insideFileFilter, noExtraDirectoryExclusion } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
-import { runGit } from './git.ts';
+import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { assertInsideVault, compareContainment, isInside } from './containment.ts';
-import { langFor, codeFiles, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem, requireContainedCodeVault } from './codelinks.ts';
+import { langFor, codeFiles, codePathsRoot, extractCodeLinks, codeUnits, codeProvider, checkCodeLinks, codeRowsWithUnits, worstStatus, readVersions, pinProblem, requireContainedCodeVault } from './codelinks.ts';
 import { contentApproval, endedUnits, gateDecision, isExcerptMap, isPassingRow, passing } from './gate-decision.ts';
 import type { GateDecision, GateSnapshot, UnitExcerpts, UnitPins } from './gate-decision.ts';
 import { cutDraft } from './gate-format.ts';
@@ -356,12 +356,19 @@ export function createGate(setup: GateSetup) {
 
   // The binding of this repo root and the language of a code.globs file under it, else null. A
   // binding found above the root belongs to another repo and is not read.
-  function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null): { cfg: ProjectConfig | null; lang: CodeLanguage } | null {
+  function codeLang(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null) {
     const hit = loadProjectConfig(resolve(repoRoot), { ...opts, schema: loadSchema(PLUGIN_ROOT) });
     const cfg = hit && dirname(hit.path) === resolve(repoRoot) ? hit.config : null;
+    if (!cfg?.code) return null;
     const abs = resolve(repoRoot, filePath);
+    const codeRoot = codePathsRoot(repoRoot, linkedWorktreeTop(dirname(abs)));
     // ponytail: expands code.globs per call; switch to path.matchesGlob if large repos make this slow.
-    return codeFiles(cfg, repoRoot, isSkippedDirectory).includes(abs) ? { cfg, lang: langFor(extname(abs), cfg) } : null;
+    return codeFiles(cfg, repoRoot, isSkippedDirectory, codeRoot).includes(abs) ? { cfg, codeRoot, lang: langFor(extname(abs), cfg) } : null;
+  }
+
+  function workingCodeContext(repoRoot: string, filePath: string, opts?: ConfigReadOptions | null): CodeContext | null {
+    const language = codeLang(repoRoot, filePath, opts);
+    return language && { lang: language.lang, versions: readVersions(language.cfg, language.codeRoot) };
   }
 
   function hasRecordedPass(repoRoot: string, filePath: string, sha256: string, run: string, reviewer: string): boolean {
@@ -395,10 +402,9 @@ export function createGate(setup: GateSetup) {
   function draftDecision(repoRoot: string, filePath: string, opts?: GateOptions | null, printPin?: PinEvidencePrints) {
     const page = resolve(repoRoot, filePath);
     const content = opts?.content ?? readFileSync(page);
-    const language = opts?.code === undefined ? codeLang(repoRoot, filePath, opts) : opts.code;
-    const versions = language === null ? null : 'versions' in language ? language.versions : readVersions(language.cfg, repoRoot);
-    const cut = draftCut(content, page, language?.lang);
-    const snapshot = buildSnapshot(repoRoot, page, content, cut, versions, opts?.vaultPath, printPin);
+    const code = opts?.code === undefined ? workingCodeContext(repoRoot, page, opts) : opts.code;
+    const cut = draftCut(content, page, code?.lang);
+    const snapshot = buildSnapshot(repoRoot, page, content, cut, code?.versions ?? null, opts?.vaultPath, printPin);
     return { content, cut, snapshot, decision: gateDecision(snapshot, pinProblem) };
   }
 
@@ -682,7 +688,8 @@ export function createGate(setup: GateSetup) {
     const repoRoot = realpathSync(bindingRoot);
     const bind = (root: string, findVault: () => string, config: GateConfig | null | undefined) => {
       const cache: ManifestCache = {};
-      const globRoot = isInside(top, root) ? root : top;
+      // Gate staged passes the top of the index it judges.
+      const globRoot = codePathsRoot(root, top);
       const keys = affectedVersionKeys(globRoot, config, affected);
       let versions: CodeContext['versions'] | undefined;
       let vault: string | undefined;
@@ -805,7 +812,7 @@ export function createGate(setup: GateSetup) {
   }
 
   return {
-    changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass,
+    changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass, workingCodeContext,
     hasVerdict, ledgerKey, missingEvidence, passedWith, recordVerdict, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };

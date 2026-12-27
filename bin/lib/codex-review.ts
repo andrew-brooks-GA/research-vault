@@ -11,7 +11,7 @@ import { ledgerRoot, renderEvidence } from './gate.ts';
 import type { createGate } from './gate.ts';
 import { checkCitations, extractCitations } from './citations.ts';
 import { buildManifest } from './manifest.ts';
-import { readVersions, extractCodeLinks, checkCodeLinks } from './codelinks.ts';
+import { extractCodeLinks, checkCodeLinks } from './codelinks.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { isPlainName } from './screen.ts';
@@ -89,8 +89,7 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
   if (role === 'claims-reviewer') {
     const root = ledgerRoot(file, vaultPath);
     if (!root) throw new Error('review draft must be in a bound project or vault');
-    const language = gate.codeLang(root, file);
-    const code = language && { lang: language.lang, versions: readVersions(language.cfg, root) };
+    const code = gate.workingCodeContext(root, file);
     const day = isoDay(now);
     if (code) {
       const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), code.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), code.versions, day);

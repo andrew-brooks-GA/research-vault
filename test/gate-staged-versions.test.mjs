@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { reviewRequest } from '../bin/lib/codex-review.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const TIME_LIMIT = { timeout: 60_000 };
@@ -26,7 +28,8 @@ function checkout(root) {
   const git = (...args) => ok(run('git', [
     '-c', 'user.name=Gate test', '-c', 'user.email=gate@example.invalid', '-c', 'commit.gpgsign=false', ...args,
   ]));
-  const gate = (...args) => run(process.execPath, [CLI, 'gate', ...args]);
+  const cli = (...args) => run(process.execPath, [CLI, ...args]);
+  const gate = (...args) => cli('gate', ...args);
   const check = () => gate('staged', '--check');
   const write = (file, content) => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -42,7 +45,7 @@ function checkout(root) {
     assert.ok(hash, 'gate evidence printed a review hash');
     ok(gate('record', file, 'PASS', '--expect', hash));
   };
-  return { root, git, check, write, stage, review };
+  return { root, git, cli, check, write, stage, review };
 }
 
 function repository(t, { nested = false, otherKey = false, trackVersions = true, commit = true, versionsFile = 'deps.txt', ignoredBinding = false } = {}) {
@@ -87,6 +90,66 @@ function repositoryWithWorktree(t) {
   main.git('worktree', 'add', '--detach', '--quiet', worktree.root);
   return { main, worktree };
 }
+
+function worktreeWithUpdatedVersion(t) {
+  const { main, worktree } = repositoryWithWorktree(t);
+  const file = 'src/show.lua';
+  main.write('deps.txt', 'dep 1.0.0\n');
+  main.write(file, code('dep', '2.0.0'));
+  worktree.write('deps.txt', 'dep 2.0.0\n');
+  worktree.write(file, code('dep', '2.0.0'));
+  return { main, worktree, file };
+}
+
+test("gate status in a worktree that inherits the binding compares a pin with the worktree's versions file", TIME_LIMIT, (t) => {
+  const { main, worktree, file } = worktreeWithUpdatedVersion(t);
+  const versionsFile = join(main.root, 'deps.txt');
+  const before = readFileSync(versionsFile);
+  const [status, stdout, stderr] = worktree.cli('gate', 'status', file);
+  assert.deepEqual(readFileSync(versionsFile), before);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^wt\/src\/show\.lua: none /);
+  assert.doesNotMatch(stdout, / -> /);
+});
+
+test("gate status on a code file in a separate repository below the bound root resolves code globs at the binding's folder", TIME_LIMIT, (t) => {
+  const main = repository(t);
+  const bindingFile = '.research-vault.json';
+  const binding = JSON.parse(readFileSync(join(main.root, bindingFile), 'utf8'));
+  binding.code.globs = ['vendor/lib/src/*.lua'];
+  main.write(bindingFile, JSON.stringify(binding));
+  const vendor = checkout(join(main.root, 'vendor/lib'));
+  const file = 'src/show.lua';
+  vendor.write(file, code('dep', '1.2.3'));
+  vendor.write('deps.txt', 'dep 1.2.3\n');
+  vendor.git('init', '-q');
+  vendor.git('add', '--', file, 'deps.txt');
+  vendor.git('commit', '-qm', 'Add vendored code');
+
+  const [status, stdout, stderr] = main.cli('gate', 'status', 'vendor/lib/src/show.lua');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, / \(changed units: sym:show\)\n$/);
+});
+
+test("check in a worktree that inherits the binding compares a pin with the worktree's versions file", TIME_LIMIT, (t) => {
+  const { worktree, file } = worktreeWithUpdatedVersion(t);
+  const [status, stdout, stderr] = worktree.cli('check', '--check', file);
+  assert.equal(status, 0, stderr || stdout);
+  assert.equal(stdout.split('\n').find(line => line.startsWith('versions: ')), 'versions: dep=2.0.0');
+});
+
+test('gate evidence in a worktree that inherits the binding reports a matching pin as ok', TIME_LIMIT, (t) => {
+  const { worktree, file } = worktreeWithUpdatedVersion(t);
+  const [status, stdout, stderr] = worktree.cli('gate', 'evidence', '--changed', file);
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout.split('\n').find(line => line.startsWith('unit sym:show ')), 'unit sym:show wt/src/show.lua:1-4 ok');
+});
+
+test('host review codex in a worktree that inherits the binding accepts a matching pin for review', TIME_LIMIT, (t) => {
+  const { main, worktree, file } = worktreeWithUpdatedVersion(t);
+  const request = reviewRequest(teachGate, { draft: join(worktree.root, file), vault: join(main.root, 'research') });
+  assert.deepEqual(request.units, ['sym:show']);
+});
 
 function snapshot(root) {
   return readdirSync(root, { withFileTypes: true, recursive: true })

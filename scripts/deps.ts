@@ -274,6 +274,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/codelinks.ts', 'test/gate-pins.test.mjs', 'linked declaration syntax and symbol ids drive the code pins', 'sym:'],
   ['bin/lib/codelinks.ts', 'test/gate-staged-versions.test.mjs', 'staged versions tests pin the code link syntax, symbol ids and versions diagnostics', /sym:|cannot read /],
   ['bin/commands/gate.ts', 'test/gate-staged-versions.test.mjs', 'staged versions tests pin the verdict display and the empty staged result', /staged gated files: none|verification required:|review hash:|content /],
+  ['bin/commands/gate.ts', 'test/gate-staged-versions.test.mjs', 'the nested repository regression test checks the unit reported by gate status', 'changed units: '],
   ['bin/lib/gate-decision.ts', 'test/gate-staged-versions.test.mjs', 'a pin-only edit retains the passing content verdict by unit', '(by unit)'],
   ['bin/lib/codelinks.ts', 'test/gate-format.test.mjs', 'code link syntax, symbol ids, pin-stripped hash inputs and declaration ranges are pinned', 'sym:'],
   ['bin/lib/gate.ts', 'test/gate-format.test.mjs', 'declining the code draft preserves the Markdown section hash'],
