@@ -114,7 +114,10 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
 
   let findings = write.result;
   if (write.refused) {
-    lines.push(`research-vault: lint --fix and the manifest were skipped after this edit: ${write.refused.line}`);
+    const reason = write.refused.acknowledgementRequired
+      ? "writer lock recovery requires the user's acknowledgement. The user must check every machine with vault access for writers and consult Writer lock recovery in docs/REFERENCE.md."
+      : write.refused.line;
+    lines.push(`research-vault: lint --fix and the manifest were skipped after this edit: ${reason}`);
     try { findings = lintAndCompare(vaultPath, { now }); }
     catch { /* the refusal is still available if lint cannot finish */ }
   }

@@ -719,6 +719,27 @@ test("the post-edit hook says that it skipped its fix, and still names the edite
   } finally { lock.release(); }
 });
 
+test('the post-edit hook leaves acknowledgement for an unverifiable writer to the user', async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  const operations = join(vault, '.capture-operations');
+  const lock = join(operations, 'writer.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({
+    operationId: 'test-writer', pid: process.pid, vault, started: USAGE_NOW.toISOString(),
+  }));
+  const before = inventory(vault);
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  assert.deepEqual(inventory(vault), before);
+  assert.deepEqual(readdirSync(operations), ['writer.lock']);
+  assert.ok(statSync(lock).isDirectory());
+  assert.equal(existsSync(join(vault, '.vault-manifest.json')), false);
+  assert.doesNotMatch(context, /--remove-writer-lock|--ack-no-writers/);
+  assert.match(context, /^research-vault: lint --fix and the manifest were skipped after this edit: writer lock recovery requires the user's acknowledgement\./m);
+  assert.match(context, /The user must check every machine with vault access for writers and consult Writer lock recovery in docs\/REFERENCE\.md\./);
+});
+
 test('the post-edit hook does not blame another writer for a folder it cannot write', async t => {
   const { root, vault, entry } = unboundEditedVault(t);
   const operations = join(vault, '.capture-operations');

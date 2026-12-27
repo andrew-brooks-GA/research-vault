@@ -674,6 +674,8 @@ export const COUPLINGS: Coupling[] = [
   ...['hooks/codex.ts', 'test/codex-hooks.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'the adapter passes the wait override for each post-edit handler', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names the skipped fix and manifest rebuild', 'were skipped after this edit'],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context leaves lock recovery acknowledgement to the user', "writer lock recovery requires the user's acknowledgement"],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points the user to the recovery instructions', 'Writer lock recovery in docs'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the reference names the writer lock wait', 'up to 5 seconds'],
   ['bin/lib/fetch-policy.ts', 'bin/lib/research-step.ts', 'the step maps the fetch policy code invalid-address', 'invalid-address'],
@@ -924,6 +926,8 @@ export const COUPLINGS: Coupling[] = [
   ...['bin/command-registry.ts', 'bin/commands/capture.ts', 'docs/REFERENCE.md', 'SECURITY.md', 'test/args.test.mjs', 'test/writer-lock.test.mjs', 'test/short-run.test.mjs', 'test/research-plan-stage.test.mjs']
     .flatMap(endpoint => ['remove-writer-lock', 'ack-no-writers'].map<Coupling>(literal =>
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
+  ...['--remove-writer-lock', '--ack-no-writers'].map<Coupling>(literal =>
+    ['bin/lib/writer-lock.ts', 'test/posttooluse.test.mjs', 'the post-edit context omits recovery flags when the user must acknowledge', literal]),
   ...['test/research-step.test.mjs', 'test/capture-operation.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'a malformed owner requires inspection', 'inspect owner']),
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'recovery rejects a folder without vault content or an init owner', 'existing vault'],

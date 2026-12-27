@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Security review, writer lock:** The post-edit hook reports when recovery needs the user’s acknowledgement and points to the recovery guide. Documented how a lock in a repository vault can delay edits and writes, and corrected the capture protocol comment to describe the shared writer lock.
 - **Security review, malformed entries:** Session-start and pre-web report how many entries could not be parsed and point to `lint --check`. The file names and parser messages are kept in the CLI diagnostics.
 - **Internal:** the type of `writeManifest` asks for a vault whose lock was taken.
 - **Lint and the post-edit hook under the writer lock:** `lint`, `lint --fix` and the hook wait for other writers. `lint --check` takes no lock. The hook says when it skipped its fix and why.

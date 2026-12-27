@@ -1,4 +1,4 @@
-// Opt-in publication protocol. Legacy capture deliberately remains outside this lock.
+// Opt-in resumable publication protocol using the same writer lock as ordinary capture.
 import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';

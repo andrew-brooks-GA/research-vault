@@ -350,12 +350,14 @@ function recoveryLine(vault: string, prefix: string, detail: string, check: bool
   return line;
 }
 
-function checkLock(path: string, remove: boolean, acknowledged: boolean, requireInit = false):
-  { state: 'free' } | { state: 'running' | 'left'; line: string } | undefined {
+type LockDiagnostic = { line: string; acknowledgementRequired?: boolean | undefined };
+type LockState = { state: 'free' } | ({ state: 'running' | 'left' } & LockDiagnostic);
+
+function checkLock(path: string, remove: boolean, acknowledged: boolean, requireInit = false): LockState | undefined {
   const vault = resolve(path);
   const place = writerLockPlace(vault);
   const prefix = `writer lock ${secretSafe(screenText(place.lock, WORKSPACE_TEXT_MAX))}`;
-  const left = (line: string): { state: 'left'; line: string } => ({ state: 'left', line });
+  const left = (line: string, acknowledgementRequired = false): LockState => ({ state: 'left', line, acknowledgementRequired });
   try {
     const first = inspectLock(place);
     if (first.problem) return left(requireInit ? NOT_AN_EXISTING_VAULT : `${prefix}: ${first.problem}`);
@@ -366,7 +368,8 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean, require
     if (!remove || (decision.check && !acknowledged)) {
       const started = removalStands(place, first);
       const detail = started ? `${decision.detail}. ${REMOVAL_STARTED}` : decision.detail;
-      return left(recoveryLine(vault, prefix, detail, decision.check || started));
+      const acknowledgementRequired = decision.check || started;
+      return left(recoveryLine(vault, prefix, detail, acknowledgementRequired), acknowledgementRequired);
     }
     const problem = removeWithClaim(place, prefix, first, acknowledged);
     return problem === undefined ? undefined : left(problem);
@@ -379,18 +382,19 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean, require
   }
 }
 
-export function writerLockState(vault: string): { state: 'free' } | { state: 'running' | 'left'; line: string } {
+export function writerLockState(vault: string): LockState {
   return checkLock(vault, false, false) ?? { state: 'free' };
 }
 
-export type LockRefusal = { kind: 'held' | 'permission' | 'outside' | 'failed'; line: string };
+export type LockRefusal = { kind: 'held' | 'permission' | 'outside' | 'failed' } & LockDiagnostic;
 
 export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
   const code = errorCode(failure.error) ?? 'I/O error';
   const prefix = `writer lock ${screenText(failure.lock, Infinity)}`;
   if (heldFailure(failure)) {
     const state = writerLockState(vault);
-    return { kind: 'held', line: state.state === 'free' ? 'writer lock unavailable' : state.line };
+    if (state.state === 'free') return { kind: 'held', line: 'writer lock unavailable' };
+    return { kind: 'held', line: state.line, acknowledgementRequired: state.acknowledgementRequired };
   }
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
     const folder = screenText(captureOperationsFolder(vault), Infinity);
