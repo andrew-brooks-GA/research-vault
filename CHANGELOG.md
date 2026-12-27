@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Protected research, started by name (`workflows/research-orchestrate-protected.js`):** the protected workflow moved from the research-orchestrate skill's folder to the plugin's `workflows/` folder, and the skill starts it as `research-vault:research-orchestrate-protected` with its `args`, in place of passing the script's text. The skill says when to pass the text all the same. Started with no `args`, the script answers `args-missing` before its first agent call.
 - **Desk server registration (`.claude-plugin/plugin.json`):** the plugin declares its `desk` server under `mcpServers` in `plugin.json`, and the `.mcp.json` file at the repository root is gone. Claude Code also read that file as the project's own configuration in a checkout of this repository, where the plugin's path variable is not substituted. The names of the server and its tools are meant to stay.
 - **Teach replay, tests (`bin/lib/short-replay.ts`):** the limit on removing a container can be passed to `dockerRun`, so the test of a removal that hangs no longer waits 30 seconds. `teach replay` passes none and keeps the limit of 30 seconds.
+- **`npm run check` (`scripts/check.mjs`):** runs the type check, the linter, the template lint, the drift check, the encoding check and `gate staged --check` at once, reports each, and then runs the tests. When one of the six fails it prints that check's output and does not start the tests.
 
 ## [0.24.2] - 2026-12-26
 
