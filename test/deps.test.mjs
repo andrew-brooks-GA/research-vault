@@ -211,6 +211,30 @@ function cliFixture(t, sources) {
   return import(new URL('./deps.ts', pathToFileURL(script)));
 }
 
+const workflowFile = "workflows/fixture.js";
+const workflowDocument = 'docs/workflow-fixture.md';
+const workflowSources = {
+  [workflowFile]: "export const meta = { phases: [{ name: 'nested-phase' }], name: 'declared-workflow' };\nreturn args;",
+  [workflowDocument]: 'Run `research-vault:declared-workflow` or `research-vault:undeclared-workflow`.',
+};
+
+test('a qualified workflow name in Markdown leads to the script that declares it', { timeout: 30000 }, async t => {
+  const { build } = await cliFixture(t, workflowSources);
+  const { edges } = build();
+  assert.deepEqual(edges.filter(({ from, to }) =>
+    from === workflowDocument && (to === workflowFile || to === 'declared-workflow')), [
+    { from: workflowDocument, kind: 'invokes-workflow', to: workflowFile },
+  ]);
+});
+
+test('a qualified name that nothing declares is still reported as broken', { timeout: 30000 }, async t => {
+  const { build } = await cliFixture(t, workflowSources);
+  const { broken } = build();
+  assert.deepEqual(broken.filter(({ from, to }) => from === workflowDocument && to === 'undeclared-workflow'), [
+    { from: workflowDocument, kind: 'invokes-unknown', to: 'undeclared-workflow' },
+  ]);
+});
+
 function registrySource(path) {
   return `export const commandRegistry = [
   { name: 'related', load: () => import('${path}'), options: ['', ''] },

@@ -77,6 +77,7 @@ function checkCoverage({ totals, missing }) {
 // Node's default coverage exclusions drop test-like names (*.test.mjs,
 // test-*.mjs and files under test/). Empty files also have no lcov record.
 // Such code files would be reported as loaded by no test; none are tracked today.
+// Workflows run in the Workflow tool. Their top-level return prevents loading them as modules.
 const files = runGit(['ls-files', '-z', '--', 'bin/', 'hooks/', 'mcp/', 'scripts/', 'skills/'])
   .split('\0').filter((file) => /\.(?:mjs|js|ts)$/.test(file) && !file.endsWith('.d.ts')).sort();
 const input = process.argv.slice(2);

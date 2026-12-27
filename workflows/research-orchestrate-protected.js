@@ -3,6 +3,7 @@ export const meta = {
   description: 'Research with ticketed readers, a clerk, a judge and a reviewer',
   phases: [{ title: 'Check' }, { title: 'Read' }, { title: 'Sources' }, { title: 'Judge' }, { title: 'Plan' }, { title: 'Review' }],
 }
+if (!args?.runKey) return { protected: false, code: 'args-missing' }
 const { question, runKey, tickets, lanes, pagesPerLane, values, version } = args
 // A run of version 2 or more is reviewed before anything is written: the reviewer decides each entry, and the clerk then
 // writes what the review supports. `research start` prints the version; a run with none is a version-1 run.

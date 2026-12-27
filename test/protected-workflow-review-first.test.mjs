@@ -5,9 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fieldsTheScriptReads } from './workflow-answers.mjs';
+import { REPO_ROOT } from './helpers.mjs';
 
-const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
+const path = join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js');
 const args = {
   question: 'What does the cache retain?', runKey: 'sample-run-key',
   tickets: { step: 'clerk-ticket', readers: ['first-reader-ticket', 'second-reader-ticket'], judge: 'judge-ticket', reviewer: 'reviewer-ticket' },

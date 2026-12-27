@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { REPO_ROOT } from './helpers.mjs';
 
 async function schemaCalls(version) {
-  const script = readFileSync(join(REPO_ROOT, 'skills', 'research-orchestrate', 'protected-workflow'), 'utf8');
+  const script = readFileSync(join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js'), 'utf8');
   const AsyncFunction = (async () => {}).constructor;
   const program = new AsyncFunction('agent', 'parallel', 'phase', 'args', script.replace(/^export /, ''));
   const args = {

@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ITEM_CODES, ITEM_KINDS, PLAN_STATUSES } from '../bin/lib/research-plan-stage.ts';
 import { REVIEW_STATUSES } from '../bin/lib/research-review.ts';
 import { CORRECTIONS, PUBLICATION_STATES, REVIEW_STATES } from '../bin/lib/research-publication.ts';
 import { STEP_STATUSES } from '../bin/lib/research-step.ts';
 import { fieldsTheScriptReads } from './workflow-answers.mjs';
+import { REPO_ROOT } from './helpers.mjs';
 
-const path = new URL('../skills/research-orchestrate/protected-workflow', import.meta.url);
+const path = join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js');
 const args = {
   question: 'What does the cache retain?', runKey: 'sample-run-key',
   tickets: { step: 'clerk-ticket', readers: ['first-reader-ticket', 'second-reader-ticket'], judge: 'judge-ticket', reviewer: 'reviewer-ticket' },
@@ -36,9 +38,13 @@ const roles = { Check: 'run-clerk', Read: 'page-reader', Sources: 'run-clerk', J
 const tags = ['Check', 'Read', 'Read', 'Sources', 'Judge', 'Plan', 'reviewer', 'Review'];
 const AsyncFunction = (async () => {}).constructor;
 
-async function run(overrides = {}, input = {}) {
-  const program = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow',
+function compileWorkflow() {
+  return new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow',
     readFileSync(path, 'utf8').replace(/^export /, ''));
+}
+
+async function run(overrides = {}, input = {}) {
+  const program = compileWorkflow();
   const replies = { Check: [waiting], Read: [handedIn, handedIn], Sources: [answer()], Judge: [handedIn],
     Plan: [plan], reviewer: [handedIn], Review: [complete], ...overrides };
   const calls = [];
@@ -62,7 +68,7 @@ async function run(overrides = {}, input = {}) {
   return { calls, events, result };
 }
 
-// Guard the extensionless source against constructs outside the Workflow tool's script interface.
+// Guard the workflow source against constructs outside the Workflow tool's script interface.
 test('source scan: the protected workflow uses the Workflow script interface', () => {
   const script = readFileSync(path, 'utf8');
   assert.match(script, /^export const meta = \{/);
@@ -74,6 +80,13 @@ test('source scan: the protected workflow uses the Workflow script interface', (
   assert.deepEqual([...new Set(calls)].filter(name => !allowed.has(name)), []);
   const titles = [...script.slice(0, script.indexOf('\n}\n')).matchAll(/title: '([^']+)'/g)].map(([, title]) => title);
   assert.deepEqual(titles, ['Check', 'Read', 'Sources', 'Judge', 'Plan', 'Review']);
+});
+
+test('the protected workflow started with no args starts no agent and answers args-missing', async t => {
+  const agent = t.mock.fn();
+  const result = await compileWorkflow()(agent, undefined, undefined, undefined, undefined, undefined);
+  assert.equal(agent.mock.callCount(), 0);
+  assert.deepEqual(result, { protected: false, code: 'args-missing' });
 });
 
 test('a protected run checks setup, reads both lanes together, and records a review in phase order', async () => {

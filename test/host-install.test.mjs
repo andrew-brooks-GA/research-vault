@@ -94,7 +94,7 @@ test('source scan: the Codex copy contains the paths named by skills, commands a
       const generatedName = source.startsWith('skills/') ? `.agents/${source}` : `.agents/skills/${source.slice('commands/'.length, -3)}/SKILL.md`;
       const generated = files.get(generatedName)?.toString().replaceAll("'\\''", "'");
       const packagePath = `${join(root, payload)}/${target}`;
-      if (target === 'skills/research-orchestrate/protected-workflow') {
+      if (target === 'workflows/research-orchestrate-protected.js') {
         assert.ok(!generated?.includes(packagePath), 'the package ships the protected script for parity, unused by the Codex skill');
         continue;
       }
@@ -547,15 +547,15 @@ test('the generated Codex research skill and command give no protected startup i
   const { files } = installationFiles(project(t));
   for (const name of ['research-orchestrate', 'research']) {
     const skill = files.get(`.agents/skills/${name}/SKILL.md`).toString();
-    assert.doesNotMatch(skill, /research start|protected-workflow|follow the protected workflow/, name);
+    assert.doesNotMatch(skill, /research start|protected-workflow|follow the protected workflow|research-orchestrate-protected/, name);
   }
 });
 
 test('Codex ships the protected workflow only in the pinned payload and installs no restricted research server or agents', t => {
   const { files } = installationFiles(project(t));
-  const script = 'skills/research-orchestrate/protected-workflow';
+  const script = 'workflows/research-orchestrate-protected.js';
   assert.ok(files.has('.research-vault-host/codex/package/' + script));
-  assert.equal(files.has('.agents/' + script), false);
+  assert.equal([...files.keys()].some(path => path.startsWith('.agents/') && path.endsWith('/research-orchestrate-protected.js')), false);
   assert.equal([...files.keys()].some(path => /(?:^|\/)mcp\/desk\.mjs$|(?:^|\/)\.mcp\.json$/.test(path)), false);
   for (const role of ['page-reader', 'run-clerk', 'claim-judge', 'run-reviewer']) {
     assert.equal(files.has(`.codex/agents/research-vault-${role}.toml`), false);

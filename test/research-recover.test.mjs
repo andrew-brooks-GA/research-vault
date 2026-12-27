@@ -343,7 +343,7 @@ test('a recovery lease is exactly one claim long, so a later recovery reads it',
 // Runs the Workflow script itself with every agent answered here: the clerk gives the step answers of a real run.
 async function workflowResult(fx, answers) {
   const AsyncFunction = (async () => {}).constructor;
-  const script = readFileSync(join(REPO_ROOT, 'skills', 'research-orchestrate', 'protected-workflow'), 'utf8').replace(/^export /, '');
+  const script = readFileSync(join(REPO_ROOT, 'workflows', 'research-orchestrate-protected.js'), 'utf8').replace(/^export /, '');
   const program = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', 'workflow', script);
   const agent = async (task, { label, phase }) => label === 'clerk' ? { result: 'answer', answer: answers[phase] } : { status: 'handed-in' };
   return program(agent, tasks => Promise.all(tasks.map(work => work())), null, () => {}, () => {}, { question: 'Why?', runKey: fx.runKey, tickets: fx.tickets,
