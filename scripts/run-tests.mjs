@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { testEnv, testHome } from '../test/helpers.mjs';
+import { stopGroup } from './process-group.mjs';
 
 // A test or a test file may run 10 minutes; this script bounds the whole run to 20 on
 // Node 24 and later, including files with open handles or synchronous loops.
@@ -35,22 +36,9 @@ let ended = false;
 let status;
 let signal;
 let stopping = false;
-let grace;
 let timedOut = false;
+const STOP_GRACE_MS = 1000;
 const handlers = new Map();
-function send(sig) {
-  if (!child.pid) return false;
-  try {
-    // Windows has no POSIX process groups: only the child itself is ended.
-    if (windows) return sig === 0 ? !ended : child.kill(sig);
-    process.kill(-child.pid, sig);
-    return true;
-  } catch (error) {
-    // EPERM means no member of the group that we can signal (macOS reports it for a group holding only ended processes).
-    if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
-    return false;
-  }
-}
 function finish() {
   clearTimeout(deadline);
   try { rmSync(testHome, { recursive: true, force: true }); }
@@ -59,18 +47,12 @@ function finish() {
   if (signal) process.kill(process.pid, signal);
   else process.exitCode = timedOut ? 1 : status;
 }
-function stop(sig) {
+async function stop(sig) {
   if (stopping) return;
   stopping = true;
-  send(sig);
-  const until = Date.now() + 1000;
-  grace = setInterval(() => {
-    if (send(0) && Date.now() < until) return;
-    send('SIGKILL');
-    clearInterval(grace);
-    grace = undefined;
-    if (ended) finish();
-  }, 25);
+  await stopGroup(child, { signal: sig, graceMs: STOP_GRACE_MS });
+  stopping = false;
+  if (ended) finish();
 }
 const deadline = setTimeout(() => {
   timedOut = true;
@@ -90,7 +72,7 @@ child.on('exit', (code, sig) => {
   ended = true;
   status ??= code;
   if (!timedOut) signal ??= sig;
-  if (!grace) finish();
+  if (!stopping) finish();
 });
 child.on('close', () => {
   // A failed spawn emits error and close, but no exit.

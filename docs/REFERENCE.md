@@ -609,6 +609,8 @@ A vault is a folder of Markdown, so a shared team vault is one kept in a git rep
 
 ## Development
 
+`npm run check` runs the six fast checks in the contributor checklist concurrently and runs `npm test` if they all pass.
+
 ```text
 npm test     # isolated environment; a test or a test file may run 10 minutes and the whole run 20; no test-framework dependencies
 ```

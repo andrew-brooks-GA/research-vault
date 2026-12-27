@@ -140,7 +140,10 @@ const hookViolations = (list) => forbiddenImports(isHook, entryImport, list);
 const mcpViolations = (list) => forbiddenImports(isMcp, entryImport, list);
 const otherBinViolations = (list) => forbiddenImports(isOtherBinFile, (to, from) => isLib(to) || isCommand(to) || launcherImport(to, from)
   || (from === 'bin/research-vault.ts' && to === 'bin/command-registry.ts'), list);
-const scriptViolations = (list) => forbiddenImports(isScript, (to, from) => isLib(to) || to === 'test/helpers.mjs' || launcherImport(to, from), list);
+const processGroupImport = (to, from) => to === 'scripts/process-group.mjs'
+  && (from === 'scripts/check.mjs' || from === 'scripts/run-tests.mjs');
+const scriptViolations = (list) => forbiddenImports(isScript, (to, from) => isLib(to) || to === 'test/helpers.mjs'
+  || launcherImport(to, from) || processGroupImport(to, from), list);
 
 test('imports among code files in bin, hooks, mcp and scripts are acyclic', () => {
   const groups = cyclicImportGroups();
@@ -243,7 +246,7 @@ test('the bin entry layering rule rejects a launcher importing a hook TypeScript
   assert.deepEqual(otherBinViolations(imports), ["bin/research-vault.mjs -> hooks/pre-web.ts"]);
 });
 
-test('scripts import only library code and the test helpers', () => {
+test('scripts follow their import boundaries', () => {
   const violations = scriptViolations(imports);
   assert.equal(violations.length, 0, ['Forbidden script imports:', ...violations].join('\n'));
 });
