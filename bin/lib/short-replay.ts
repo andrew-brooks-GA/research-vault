@@ -16,7 +16,7 @@ export type ReplayRow = { index: number; command: string; status: 'ok' | 'differ
 type LineEnd = { line: number; space: string };
 type ReplayOutput = { text: string; lineEnds: readonly LineEnd[]; exit: number };
 type ReplayOutcome = { output: string; problem: string | null; imageId?: string | undefined };
-export type ReplayRun = (route: ReplayRoute, script: string, options: { network: boolean; timeoutMs: number }) => ReplayOutcome;
+export type ReplayRun = (route: ReplayRoute, script: string, options: { network: boolean; timeoutMs: number; cleanupTimeoutMs?: number }) => ReplayOutcome;
 
 // The one form of opening command replay follows: docker run with --rm and a terminal, an image, a shell. The image
 // starts with a letter or a digit, so it can never be read as an option.
@@ -31,12 +31,15 @@ const MEMORY_LIMIT = '4g';
 const PIDS_LIMIT = '1024';
 const LIMITS = ['--memory', MEMORY_LIMIT, '--pids-limit', PIDS_LIMIT, '--security-opt', 'no-new-privileges'];
 const REMOVE = ['rm', '-f', '-v'];
-// Run by a second Node process, whose standard input ends when this one does, however it ends.
-const REMOVE_AT_END = `process.stdin.resume().on('end', () => require('node:child_process').spawnSync('docker', process.argv.slice(1), { timeout: ${CLEANUP_TIMEOUT_MS}, killSignal: 'SIGKILL' }))`;
 const STATUS_NAME = 'replay_status';
 const HEX = 16;
 const CODE_POINT_DIGITS = 4;
 const IMAGE_ID = /^(?:sha256:)?[0-9a-f]{64}$/;
+
+// Run by a second Node process, whose standard input ends when this one does, however it ends.
+function removeAtEnd(timeoutMs: number): string {
+  return `process.stdin.resume().on('end', () => require('node:child_process').spawnSync('docker', process.argv.slice(1), { timeout: ${timeoutMs}, killSignal: 'SIGKILL' }))`;
+}
 
 // The container the page's first command opens, or null when that command is anything else.
 export function replayRoute(command: string): ReplayRoute | null {
@@ -116,10 +119,11 @@ export function replayRows(blocks: readonly ShortBlock[], outputs: readonly Repl
 // own and is always tried. A signal ends this process inside spawnSync, where no handler runs, so a guard process in a
 // session of its own then removes the container. Not `create --rm`: that leaves a container whose commands do not end,
 // and Docker's own removal can meet the one below.
-export const dockerRun: ReplayRun = (route, script, { network, timeoutMs }) => {
+export const dockerRun: ReplayRun = (route, script, { network, timeoutMs, cleanupTimeoutMs = CLEANUP_TIMEOUT_MS }) => {
+  if (!Number.isInteger(cleanupTimeoutMs) || cleanupTimeoutMs < 1) throw new Error('cleanupTimeoutMs must be a whole number of milliseconds, 1 or more');
   const name = `rv-replay-${randomUUID()}`;
   const deadline = Date.now() + timeoutMs;
-  const guard = spawn(process.execPath, ['-e', REMOVE_AT_END, ...REMOVE, name], { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  const guard = spawn(process.execPath, ['-e', removeAtEnd(cleanupTimeoutMs), ...REMOVE, name], { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
   guard.on('error', () => { /* The run goes on without a guard; the removal below is still tried. */ });
   const docker = (args: readonly string[], limit: number) => spawnSync('docker', args, { encoding: 'utf8', timeout: Math.max(1, limit), killSignal: 'SIGKILL' });
   const step = (args: readonly string[]) => docker(args, deadline - Date.now());
@@ -146,7 +150,7 @@ export const dockerRun: ReplayRun = (route, script, { network, timeoutMs }) => {
   } catch (caught) {
     outcome = { output: '', problem: caught instanceof Error ? caught.message : String(caught) };
   }
-  const removed = docker([...REMOVE, name], CLEANUP_TIMEOUT_MS);
+  const removed = docker([...REMOVE, name], cleanupTimeoutMs);
   guard.kill();
   const gone = removed.status === 0 || /No such container/i.test(removed.stderr ?? '');
   return gone ? outcome : { output: outcome.output, problem: `${outcome.problem ? `${outcome.problem}; ` : ''}the container ${name} could not be removed (${failure(removed, 'docker rm')})` };

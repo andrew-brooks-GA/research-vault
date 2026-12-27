@@ -1492,6 +1492,7 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/short-lesson.ts', file, 'the most bytes a short page may have', /SHORT_PAGE_MAX_KIB = 64;|over 64 KiB/]),
   ...['docs/REFERENCE.md', 'SECURITY.md', 'test/short-replay.test.mjs'].map<Coupling>((file) =>
     ['bin/lib/short-replay.ts', file, 'the memory and process limits of a replay\u2019s container', /MEMORY_LIMIT = '4g';\nconst PIDS_LIMIT = '1024';|--memory 4g --pids-limit 1024/]),
+  ['bin/lib/short-replay.ts', 'test/short-replay.test.mjs', 'the stand-in writes the cleanup limit option into generated code', 'cleanupTimeoutMs'],
   ['bin/lib/teach-server.ts', 'test/teach-serve.test.mjs', 'the reply when an answer fails', 'the server could not answer; a file or folder of the workspace may be unreadable'],
   ['bin/lib/codelinks.ts', 'SECURITY.md', 'Repository bindings quotes VERSION_HIDDEN, the marker for a captured value that is not a version', '(hidden: not a version)'],
   ['bin/lib/resolve.ts', 'SECURITY.md', 'Repository bindings lists the characters SHELL_SPECIAL_RE refuses in a vault path a binding names and the end of the refusal', 'Rename the folder, or pass --vault to the command.'],
