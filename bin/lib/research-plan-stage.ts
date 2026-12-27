@@ -8,7 +8,9 @@ import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
 import type { BuiltPlan, SourceTags } from './research-plan.ts';
-import { DRAFT_KINDS, planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
+import { DRAFT_KINDS, isItemCode, ITEM_CODE_TEXTS, ITEM_KINDS } from './research-contract.ts';
+import type { ItemCode, ItemKind, StepStatus } from './research-contract.ts';
+import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, runJsonReader } from './research-run.ts';
 import { isIntegerInRange, parseJson } from './unknowns.ts';
@@ -16,24 +18,17 @@ import { isIntegerInRange, parseJson } from './unknowns.ts';
 type Operation = ReturnType<typeof captureOperation>;
 type Fault = Operation['errors'][number];
 export type EntryKind = BuiltPlan['items'][number]['spec']['type'];
-export { DRAFT_KINDS };
-export const ITEM_KINDS: readonly ['added', ...typeof DRAFT_KINDS, 'plan'] = ['added', ...DRAFT_KINDS, 'plan'];
-type ItemKind = typeof ITEM_KINDS[number];
-const REPAIR_CODES = {
+export { DRAFT_KINDS, ITEM_KINDS } from './research-contract.ts';
+const REPAIR_CODES: Record<'RECEIPT_IO' | 'INPUT_CHANGED' | 'MANIFEST_IO' | 'ARTIFACT_IO', ItemCode> = {
   RECEIPT_IO: 'receipt-io', INPUT_CHANGED: 'input-changed', MANIFEST_IO: 'manifest-io', ARTIFACT_IO: 'artifact-io',
 };
-export const ITEM_CODES = new Set([
-  'quote-not-found', 'id-taken', 'invalid-value', 'citation-mismatch', 'bad-proposal-file',
-  ...Object.values(REPAIR_CODES), 'incomplete', 'error', 'state-io',
-  // Of a correction's plan only (spec 59 D6 and D7).
-  'changed', 'unchanged', 'bad-keep', 'bad-replaces',
-]);
+export const ITEM_CODES = new Set(Object.keys(ITEM_CODE_TEXTS));
 export const LINT_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const LINT_FAILED = 'lint-failed';
 const nonnegative = (value: unknown): value is number => isIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);
 const itemKind = (value: unknown): value is ItemKind =>
   ITEM_KINDS.some(kind => value === kind);
-export type Item = { kind: ItemKind; index: number; code: string };
+export type Item = { kind: ItemKind; index: number; code: ItemCode };
 export type LintRow = { code: string; count: number };
 type ResultStatus = typeof PROPOSAL_LIMITS.statuses[number];
 export const PLAN_STATUSES: readonly ['none', 'pending', ...typeof PROPOSAL_LIMITS.statuses] =
@@ -108,7 +103,7 @@ function publicResult(value: unknown, proposal: number): PlanAnswer {
   if (!status) throw new Error('invalid research plan result');
   const items = Array.from(value.items, (row: unknown): Item => {
     if (!isPlainObject(row) || !itemKind(row.kind) || !nonnegative(row.index)
-        || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) throw new Error('invalid research plan item');
+        || !isItemCode(row.code)) throw new Error('invalid research plan item');
     return { kind: row.kind, index: row.index, code: row.code };
   });
   const lint = Array.from(value.lint, (row: unknown): LintRow => {
@@ -160,7 +155,7 @@ function emptyResult(status: Exclude<ResultStatus, 'complete'>, items: Item[]): 
   return { status, created: [], reused: [], entries: { questions: [], notes: [], synthesis: null }, items, lint: [] };
 }
 
-const repair = (code: string) => emptyResult('needs-repair', [{ kind: 'plan', index: 0, code }]);
+const repair = (code: ItemCode) => emptyResult('needs-repair', [{ kind: 'plan', index: 0, code }]);
 
 export type AddedCheck = { page: number; sourceId: string; quote: string; source: SourceIdentity | null } & (
   | { found: false } | { found: true; foundIn: 'body' | 'page'; lines: number[]; occurrences: number; context: string });
@@ -289,7 +284,7 @@ function completeResult(ctx: PlanContext, operation: Operation, { kinds, contrib
     lint: lintCreated(ctx.vault, created, ctx.created) };
 }
 
-function repairCode(code: Fault['code']): string | undefined {
+function repairCode(code: Fault['code']): ItemCode | undefined {
   if (code === 'RECEIPT_IO' || code === 'INPUT_CHANGED' || code === 'MANIFEST_IO' || code === 'ARTIFACT_IO') return REPAIR_CODES[code];
   return undefined;
 }
@@ -320,7 +315,7 @@ async function saveResult(ctx: PlanContext, slot: number, result: Result): Promi
   return 'complete';
 }
 
-export async function runPlanStage(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<'complete' | 'more' | 'lock-busy'> {
+export async function runPlanStage(ctx: PlanContext, slot: number, finished: ProposalSources): Promise<Exclude<StepStatus, 'waiting'>> {
   const prepared = await ctx.locked(() => preparePlan(ctx, slot, finished));
   if ('result' in prepared) return saveResult(ctx, slot, prepared.result);
   if (prepared.wrote) ctx.options.event?.('after-plan-file');

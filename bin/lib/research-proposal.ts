@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { slugify } from './ids.ts';
+import { DRAFT_KINDS } from './research-contract.ts';
+import type { DraftKind, Refusal } from './research-contract.ts';
 import { codePointLength, containsTicket, createRunFile, FRONTMATTER_START, hasProhibitedProse, hasYamlScalarForm, isPlainObject, isWellFormedText, MULTILINE_FORBIDDEN,
   readRunJson, resultTooLarge, runFile, runJsonReader, SINGLE_LINE_FORBIDDEN, YAML_NONCHARACTER } from './research-run.ts';
 import type { checkHandInTicket, RunJsonReader } from './research-run.ts';
@@ -50,9 +52,9 @@ export type Round = 1 | typeof CORRECTION_ROUND;
 export const roundSlots = (round: Round): { first: number; last: number } => round === 1 ? { first: 1, last: PROPOSAL_LIMITS.slots }
   : { first: PROPOSAL_LIMITS.slots + 1, last: PROPOSAL_LIMITS.slots + PROPOSAL_LIMITS.correctionSlots };
 export const roundOf = (slot: number): Round => slot > PROPOSAL_LIMITS.slots ? CORRECTION_ROUND : 1;
-export const DRAFT_KINDS: readonly ['question', 'note', 'synthesis'] = ['question', 'note', 'synthesis'];
+export { DRAFT_KINDS } from './research-contract.ts';
 // An entry as a reviewer names it: its kind and its one-based index within the kind.
-export type EntryRef = { kind: typeof DRAFT_KINDS[number]; index: number };
+export type EntryRef = { kind: DraftKind; index: number };
 
 type Checked = Extract<ReturnType<typeof checkHandInTicket>, { run: string }>;
 type Finished = NonNullable<ReturnType<typeof readFinishedResearch>>;
@@ -414,7 +416,7 @@ function planStatus(run: string, slot: number): string | undefined {
   return saved.status;
 }
 
-function storeProposal(run: string, result: Proposal | Correction, round: Round): string {
+function storeProposal(run: string, result: Proposal | Correction, round: Round): 'accepted' | Refusal {
   const slots = roundSlots(round);
   const resultSha256 = sha256Hex(JSON.stringify(result));
   const saved = { kind: 'proposal', resultSha256, result };
@@ -432,7 +434,7 @@ function storeProposal(run: string, result: Proposal | Correction, round: Round)
   }
 }
 
-const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correction): string => {
+const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correction): 'accepted' | Refusal => {
   try { return storeProposal(run, rebuild(), round); }
   catch (error) {
     if (error instanceof Error && error.cause === SHAPE) return `bad-proposal ${error.message}`;
@@ -440,7 +442,7 @@ const storeShaped = (run: string, round: Round, rebuild: () => Proposal | Correc
   }
 };
 
-export function handInProposal(checked: Checked, input: unknown): string {
+export function handInProposal(checked: Checked, input: unknown): 'accepted' | Refusal {
   const { run, record } = checked;
   const read = runJsonReader(run);
   const finished = readFinishedResearch(run, readResearchSlots(run, record, read), read);
@@ -453,6 +455,6 @@ export function handInProposal(checked: Checked, input: unknown): string {
 
 // Stores a correction in the next slot of its round, against the first round's proposal and page rows. Whether a
 // correction may be handed in at all is the caller's to decide, under the writer lock.
-export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages }): string {
+export function storeCorrection(checked: Checked, input: unknown, first: { proposal: Proposal; rows: Pages }): 'accepted' | Refusal {
   return storeShaped(checked.run, CORRECTION_ROUND, () => rebuildCorrection(input, checked, first.rows, first.proposal));
 }

@@ -181,14 +181,14 @@ export const COUPLINGS: Coupling[] = [
     ['agents/page-reader.md', 'skills/research-orchestrate/protected-workflow', 'the reader task names a permitted web tool', tool]),
   ...['run_step', 'hand_in', 'read_evidence'].map<Coupling>(tool =>
     ['bin/lib/desk.ts', 'skills/research-orchestrate/protected-workflow', 'a protected task names its Desk tool', tool]),
-  ['bin/lib/research-step.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
+  ['bin/lib/research-contract.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies STEP_STATUSES', 'lock-busy'],
   ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PAGE_STATUSES', 'same-document'],
   ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page failure codes', 'invalid-address'],
   ['bin/lib/research-pages.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the page fill codes', 'other-address'],
   ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies PLAN_STATUSES', 'pending'],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_KINDS', "'added'"],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies DRAFT_KINDS', "'synthesis'"],
-  ['bin/lib/research-plan-stage.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
+  ['bin/lib/research-contract.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_KINDS', "'added'"],
+  ['bin/lib/research-contract.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies DRAFT_KINDS', "'synthesis'"],
+  ['bin/lib/research-contract.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies ITEM_CODES', 'citation-mismatch'],
   ...['unselected', 'destination-changed', 'questions-only', 'named-entry-changed'].map<Coupling>(literal =>
     ['bin/lib/research-publication.ts', 'skills/research-orchestrate/protected-workflow', 'the clerk schema copies the publication states, codes, outcomes and degraded codes', literal]),
   ...['not-covered', 'lock-busy'].map<Coupling>(literal =>
@@ -400,7 +400,11 @@ export const COUPLINGS: Coupling[] = [
   ['test/resolver-tripwire.mjs', 'test/desk.test.mjs', 'the at-rest test checks the tripwire filesystem marker', 'path-accessed'],
   ['test/resolver-tripwire.mjs', 'test/preweb.test.mjs', 'the pre-web bypass test checks the tripwire filesystem marker', 'path-accessed'],
   ['test/helpers.mjs', 'test/desk.test.mjs', 'the at-rest test checks that the network tripwire only recorded its load', 'loaded'],
-  ...['complete', 'more', 'waiting', 'lock-busy', 'captured', 'reused', 'same-document', 'failed', 'pending',
+  ...['complete', 'more', 'waiting', 'lock-busy'].flatMap<Coupling>(code => [
+    ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the reference states the step status', code],
+    ['bin/lib/research-contract.ts', 'test/research-step.test.mjs', 'the tests pin the step status', `'${code}'`],
+  ]),
+  ...['captured', 'reused', 'same-document', 'failed', 'pending',
     'policy-refused', 'invalid-address', 'blocked', 'invalid-value', 'id-taken', 'filled', 'not-stored',
     'other-address', 'refused', 'unreachable', 'budget'].flatMap<Coupling>(code => [
       ['bin/lib/research-step.ts', 'docs/REFERENCE.md', 'the reference states the sources-step result contract', code],
@@ -486,9 +490,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fetch-policy.ts', 'docs/REFERENCE.md', 'the reference pins the allowed explicit HTTPS port', 'explicit HTTPS port 443'],
   ['bin/lib/fetch-policy.ts', 'test/fetch-policy.test.mjs', 'the test pins the allowed explicit HTTPS port', 'explicit HTTPS port 443'],
   ...['quote-not-found', 'bad-proposal-file', 'receipt-io', 'input-changed', 'manifest-io', 'artifact-io',
-    'incomplete', 'citation-mismatch', 'invalid-value', 'id-taken', 'lint-failed'].flatMap(literal =>
+    'incomplete', 'citation-mismatch', 'invalid-value', 'id-taken'].flatMap(literal =>
     ['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
-      ['bin/lib/research-plan-stage.ts', endpoint, 'the plan reports this fixed item or lint code', literal])),
+      ['bin/lib/research-contract.ts', endpoint, 'the plan reports this fixed item code', literal])),
+  ...['docs/REFERENCE.md', 'test/research-plan-stage.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/research-plan-stage.ts', endpoint, 'the plan reports this fixed lint code', 'lint-failed']),
   ...['LOCK_BUSY', 'RECEIPT_IO', 'INPUT_CHANGED', 'MANIFEST_IO', 'ARTIFACT_IO'].flatMap(literal =>
     ['docs/REFERENCE.md', 'bin/lib/capture-operation.ts'].map<Coupling>(endpoint =>
       ['bin/lib/research-plan-stage.ts', endpoint, 'the step maps this batch operation error', literal])),
@@ -528,17 +534,21 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/capture-operation.ts', 'docs/REFERENCE.md', 'replay compares prepared bytes and rechecks reused source bodies'],
   ['bin/lib/capture-operation.ts', 'test/capture-operation.test.mjs', 'the old rendered body and its fingerprint exercise replay across the fence change'],
   ['bin/lib/research-plan.ts', 'bin/lib/capture-entry.ts', 'capture and the scanner use the same body heading and layout', '# ${'],
-  ['bin/lib/research-plan.ts', 'bin/lib/research-plan-stage.ts', 'a body mismatch becomes a fixed item code', 'citation-mismatch'],
+  ['bin/lib/research-contract.ts', 'bin/lib/research-plan.ts', 'a body mismatch becomes a fixed item code', 'citation-mismatch'],
   ['bin/lib/research-plan.ts', 'test/research-plan-stage.test.mjs', 'the plan uses the code-owned verification actor', 'research-orchestrate'],
   ['bin/lib/research-plan.ts', 'bin/lib/research-step.ts', 'plan and source verification rows share the fixed actor', 'research-orchestrate'],
   ['bin/lib/research-plan.ts', 'docs/REFERENCE.md', 'the plan uses the code-owned verification actor', 'research-orchestrate'],
   ...['title 200', 'summary 300'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'test/research-plan-stage.test.mjs', 'accepted field lengths round-trip through capture', literal]),
-  ...['none', 'pending', 'complete', 'refused', 'needs-repair', 'added', 'question', 'note', 'synthesis', 'plan']
+  ...['none', 'pending', 'complete', 'refused', 'needs-repair']
     .flatMap(literal => [
-      ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the plan answer exposes a fixed status or item kind', "'" + literal + "'"],
-      ['bin/lib/research-plan-stage.ts', 'docs/REFERENCE.md', 'the plan answer documents a fixed status or item kind', literal],
+      ['bin/lib/research-plan-stage.ts', 'test/research-plan-stage.test.mjs', 'the plan answer exposes a fixed status', "'" + literal + "'"],
+      ['bin/lib/research-plan-stage.ts', 'docs/REFERENCE.md', 'the plan answer documents a fixed status', literal],
     ] satisfies Coupling[]),
+  ...['added', 'question', 'note', 'synthesis', 'plan'].flatMap<Coupling>(kind => [
+    ['bin/lib/research-contract.ts', 'test/research-plan-stage.test.mjs', 'the plan answer exposes a fixed item kind', `'${kind}'`],
+    ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the plan answer documents a fixed item kind', kind],
+  ]),
   ...['quote-matched', "'inconclusive'"].map<Coupling>(literal =>
     ['bin/lib/quotes.ts', 'test/research-plan-stage.test.mjs', 'added quotes inherit the stored quote verification row', literal]),
   ...['step-lease-', 'step-release-'].map<Coupling>(literal =>
@@ -563,6 +573,8 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'capture identifies a changed reference', literal]),
   ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'the plan handles a failure during capture reconciliation', 'reconciliation'],
   ['bin/lib/research-plan.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan builder', 'bin/lib/research-plan.ts'],
+  ['bin/lib/research-contract.ts', 'docs/REFERENCE.md', 'the research reference lists the refusal vocabulary checked by the contract test'],
+  ['bin/lib/research-contract.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the research contract', 'bin/lib/research-contract.ts'],
   ['bin/lib/research-plan-stage.ts', 'test/host-install.test.mjs', 'the installed Codex payload ships the plan stage', 'bin/lib/research-plan-stage.ts'],
   ...['WARN_SYNTHESIS_MONOLITHIC', 'WARN_SYNTHESIS_NO_NOTE_COVERAGE', 'WARN_TOPIC_ALIAS'].map<Coupling>(literal =>
     ['bin/lib/lintrules.ts', 'test/research-plan-stage.test.mjs', 'the plan reports the lint rule code', literal]),
@@ -609,7 +621,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-candidate.ts', 'test/research-candidate.test.mjs', 'the test of a repeated added quote expects the cap on saved line numbers', 'first 50'],
   ['bin/lib/research-candidate.ts', 'test/research-candidate.test.mjs', 'the reader tests check the captured SHA-256 and identify a hash mismatch through isBoundChange', 'isBoundChange'],
   ...['state-io', 'input-changed', 'id-taken', 'quote-not-found'].map<Coupling>(literal =>
-    ['bin/lib/research-plan-stage.ts', 'test/research-candidate.test.mjs', 'the candidate tests compare plan item codes', literal]),
+    ['bin/lib/research-contract.ts', 'test/research-candidate.test.mjs', 'the candidate tests compare plan item codes', literal]),
   ['bin/lib/research-proposal.ts', 'test/research-candidate.test.mjs', 'the judge is refused at a slot that holds a candidate', 'slot-closed'],
   ['bin/lib/research-proposal.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests read the candidate by name', 'candidate-1.json'],
   ['bin/lib/research-evidence.ts', 'test/research-candidate-evidence.test.mjs', 'the evidence tests find the coverage records by the start of their name', 'coverage-'],
@@ -619,8 +631,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-state.ts', 'bin/lib/research-run.ts', 'the conditional cancel looks for the stored verdict by name', 'verdict.json'],
   ...['changed', 'unchanged', 'bad-keep', 'bad-replaces'].flatMap(code => [
     ...['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>
-      ['bin/lib/research-plan-stage.ts', endpoint, 'the clerk schema copies, and the tests compare, an item code of a correction\'s plan', `'${code}'`]),
-    ['bin/lib/research-plan-stage.ts', 'bin/lib/research-candidate.ts', 'the stage refuses a correction with a code the plan result accepts', `'${code}'`] satisfies Coupling,
+      ['bin/lib/research-contract.ts', endpoint, 'the clerk schema copies, and the tests compare, an item code of a correction\'s plan', `'${code}'`]),
+    ['bin/lib/research-contract.ts', 'bin/lib/research-candidate.ts', 'the stage refuses a correction with a code the plan result accepts', `'${code}'`] satisfies Coupling,
   ]),
   ...["'skipped-late'", "'due'", "'refused'", "'candidate'", "'stopped'"].flatMap(value =>
     ['skills/research-orchestrate/protected-workflow', 'test/research-correction.test.mjs'].map<Coupling>(endpoint =>

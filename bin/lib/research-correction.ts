@@ -3,6 +3,7 @@
 // reviewer hands in on it.
 // Everything is decided under the vault's writer lock, so a publication record made by a step or by `research recover`
 // while the call waited closes the round for it. A refusal changes no file.
+import type { Refusal } from './research-contract.ts';
 import { reviewCandidate } from './research-candidate.ts';
 import { CORRECTION_ROUND, PROPOSAL_LIMITS, storeCorrection } from './research-proposal.ts';
 import { correctionState } from './research-publication.ts';
@@ -20,7 +21,7 @@ function standing({ run, vault, runKey, record }: Ticket, options: VerdictOption
   return { ctx, correction: correctionState(ctx, options.now ?? new Date())?.correction };
 }
 
-function store(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions): string {
+function store(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions): 'accepted' | Refusal {
   const again = checkHandInTicket(ticket, options);
   if (again.reason !== undefined) return again.reason;
   if (runFile(checked.run, PUBLICATION_FILE).entry) return 'closed';
@@ -31,12 +32,12 @@ function store(ticket: string, checked: Ticket, input: unknown, options: Verdict
   return typeof first === 'string' ? first : storeCorrection(checked, input, first);
 }
 
-export async function handInCorrection(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<string> {
+export async function handInCorrection(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<'accepted' | Refusal> {
   if (resultTooLarge(input, PROPOSAL_LIMITS.bytes, true)) return 'too-large';
   return handInUnderLock(checked, 'correction', options, () => store(ticket, checked, input, options));
 }
 
 // The second reviewer's verdict is checked and stored as the first one's is, once a second candidate is ready.
-export const handInSecondVerdict = (ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<string> =>
+export const handInSecondVerdict = (ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {}): Promise<'accepted' | Refusal> =>
   handInCandidateVerdict(ticket, checked, input, options, { round: CORRECTION_ROUND,
     ready: () => standing(checked, options).correction === 'candidate' ? undefined : 'not-ready' });

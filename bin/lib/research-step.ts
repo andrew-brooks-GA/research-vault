@@ -13,6 +13,7 @@ import { checkQuotes, prepareLiveQuotes } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { completePlan, planState, runPlanStage } from './research-plan-stage.ts';
 import { advancePublication, publicationState, publishSelection } from './research-publication.ts';
+import type { ItemCode, Refusal, StepRefusal, StepStatus } from './research-contract.ts';
 import type { PublicationAnswer, PublicationPoint } from './research-publication.ts';
 import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-stage.ts';
 import { fillCode, finished, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
@@ -94,9 +95,7 @@ function quoteCounts(quotes: Evidence[]): QuoteCounts {
   return { quotesChecked: quotes.length, quotesFound: quotes.filter(quote => quote.found).length };
 }
 
-export const STEP_STATUSES: readonly ['complete', 'more', 'waiting', 'lock-busy'] =
-  ['complete', 'more', 'waiting', 'lock-busy'];
-type StepStatus = typeof STEP_STATUSES[number];
+export { STEP_STATUSES } from './research-contract.ts';
 
 function stepAnswer(status: StepStatus | 'unfinished', rows: (FinalRow | undefined)[],
   plan: ReturnType<typeof planState>, review: ReviewAnswer) {
@@ -479,7 +478,7 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
       reviewOf: (plan: ReturnType<typeof planState>) => reviewState(run, plan.status === 'complete'), changed: undefined, after: undefined };
   }
   const candidateRun = { run, vault, runKey, record, now: isoDay(new Date(record.created)) };
-  const repair = (code: string) => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
+  const repair = (code: ItemCode) => stepAnswer('complete', [], { status: 'needs-repair', proposal: 0, created: 0, reused: 0,
     items: [{ kind: 'plan', index: 0, code }], lint: [] }, NO_REVIEW);
   const changed = () => repair('input-changed');
   const hashes = boundStepHashes(candidateRun);
@@ -495,7 +494,7 @@ function stepFlow(checked: Pick<Checked, 'run' | 'vault' | 'runKey' | 'record'>,
 // A version-2 run answers `review` and `publication` as spec 58 D1 has them, with an outcome and counts when known.
 type StepAnswer = ReturnType<typeof stepAnswer> | (Omit<ReturnType<typeof stepAnswer>, 'review'> & PublicationAnswer);
 
-export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepAnswer | { refusal: string }> {
+export async function runResearchStep(ticket: string, giveUp: unknown = [], options: StepOptions = {}): Promise<StepAnswer | { refusal: StepRefusal }> {
   const monotonicNow = options.monotonicNow ?? (() => performance.now());
   const started = monotonicNow();
   const deadline = started + lowered(options.timeLimitMs, CALL_LIMIT_SECONDS * MS_PER_SECOND);
@@ -674,7 +673,7 @@ function reportView(vault: string, { entries, contributing }: NonNullable<Return
 
 export function researchReport(runKey: string, options: TicketOptions = {}) {
   const loaded = loadRun(runKey, options);
-  if (!loaded) return { refusal: 'no-run' };
+  if (!loaded) return { refusal: 'no-run' } satisfies { refusal: Refusal };
   const { vault, run, record } = loaded;
 
   const flow = stepFlow({ run, vault, runKey, record }, () => options.now ?? new Date());

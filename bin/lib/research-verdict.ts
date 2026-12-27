@@ -9,11 +9,13 @@
 // each entry that was not kept.
 import { readdirSync } from 'node:fs';
 import { runReviewerHash } from './gate.ts';
+import type { Refusal } from './research-contract.ts';
+import { DRAFT_KINDS } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';
 import { boundRunFile, boundSource, checkDestinations, HANDLE, handleBytes, isKept, readHandles, reviewCandidate } from './research-candidate.ts';
 import type { Candidate, HandleEntry } from './research-candidate.ts';
 import { quotesFile } from './research-pages.ts';
-import { DRAFT_KINDS, isDraftKind } from './research-plan-stage.ts';
+import { isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind } from './research-plan-stage.ts';
 import { CORRECTION_ROUND, paragraphText } from './research-proposal.ts';
 import type { Round } from './research-proposal.ts';
@@ -189,11 +191,11 @@ function namedEntries(run: string, vault: string, review: Review, findings: read
 
 // Which round's candidate a verdict is on, and what is asked under the lock before a new one is checked: a refusal, or
 // `undefined`.
-export type VerdictRound = { round: Round; ready: () => string | undefined };
+export type VerdictRound = { round: Round; ready: () => Refusal | undefined };
 const FIRST_VERDICT: VerdictRound = { round: 1, ready: () => undefined };
 
 // Everything that is decided under the lock, in order. The first refusal ends it.
-function store(ticket: string, checked: Ticket, verdict: Verdict, options: VerdictOptions, { round, ready }: VerdictRound): string {
+function store(ticket: string, checked: Ticket, verdict: Verdict, options: VerdictOptions, { round, ready }: VerdictRound): 'accepted' | Refusal {
   const again = checkHandInTicket(ticket, options);
   if (again.reason !== undefined) return again.reason;
   const { run, vault, runKey, record } = checked;
@@ -260,7 +262,7 @@ function store(ticket: string, checked: Ticket, verdict: Verdict, options: Verdi
 }
 
 // Runs a hand-in's checks and its write under the vault's writer lock; the lock's owner record names <run key>-<owner>.
-export async function handInUnderLock(checked: Ticket, owner: string, options: VerdictOptions, work: () => string): Promise<string> {
+export async function handInUnderLock(checked: Ticket, owner: string, options: VerdictOptions, work: () => 'accepted' | Refusal): Promise<'accepted' | Refusal> {
   const wait: LockWait = {
     ...(options.now ? { now: options.now } : {}), ...(options.monotonicNow ? { monotonicNow: options.monotonicNow } : {}),
     ...(options.lockWaitMs === undefined ? {} : { waitMs: options.lockWaitMs }), ...(options.lockPollMs === undefined ? {} : { pollMs: options.lockPollMs }),
@@ -274,7 +276,7 @@ export async function handInUnderLock(checked: Ticket, owner: string, options: V
 }
 
 export async function handInCandidateVerdict(ticket: string, checked: Ticket, input: unknown, options: VerdictOptions = {},
-  round: VerdictRound = FIRST_VERDICT): Promise<string> {
+  round: VerdictRound = FIRST_VERDICT): Promise<'accepted' | Refusal> {
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
   let verdict: Verdict;
   try { verdict = verdictShape(input, checked.runKey, checked.record.schemaVersion); }

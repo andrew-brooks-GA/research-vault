@@ -7,6 +7,7 @@ import { writeAtomic } from './fsutil.ts';
 import { RUN_KEY as PLAIN_RUN_KEY } from './packet.ts';
 import { sha256Hex } from './hash.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
+import type { Refusal, TicketRefusal } from './research-contract.ts';
 import { realVaultPath, resolveVault } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
@@ -333,7 +334,8 @@ export function checkHandInTicket(ticket: string, options: TicketOptions = {}) {
 }
 
 export function checkRunTicket(ticket: string, tool: 'hand_in' | 'run_step' | 'read_evidence',
-  options: TicketOptions & { expectedRunKey?: string } = {}) {
+  options: TicketOptions & { expectedRunKey?: string } = {}):
+  { reason: TicketRefusal } | { reason?: never; run: string; slot: number; runKey: string; record: RunRecord; vault: VaultRoot; kind: string } {
   if (!ticket) return { reason: 'no-ticket' };
   const [, runKey, kind, digit] = TICKET.exec(ticket) ?? [];
   if (!runKey || !kind || (options.expectedRunKey !== undefined && options.expectedRunKey !== runKey)) return { reason: 'bad-ticket' };
@@ -470,7 +472,8 @@ export function resultTooLarge(input: unknown, limit: number, countDeep = false)
 }
 
 // A run key selects the current hand-in rules. Saved slots can predate those rules.
-export function checkResult(input: unknown, runKey?: string) {
+export function checkResult(input: unknown, runKey?: string):
+  { reason: Refusal; result?: never } | { reason?: never; result: { pages: ReturnType<typeof readPage>[] } } {
   if (resultTooLarge(input, RESULT_BYTES_MAX)) return { reason: 'too-large' };
   try {
     // An extra top-level key gives bad-result unknown-field.
@@ -507,7 +510,7 @@ export function readSlot(run: string, slot: number, read: RunJsonReader = runJso
   throw new Error('invalid research slot file');
 }
 
-export function storeHandIn(run: string, slot: number, result: NonNullable<ReturnType<typeof checkResult>['result']>) {
+export function storeHandIn(run: string, slot: number, result: NonNullable<ReturnType<typeof checkResult>['result']>): 'accepted' | Refusal {
   const resultSha256 = sha256Hex(JSON.stringify(result));
   let existing = readSlot(run, slot);
   if (!existing) {

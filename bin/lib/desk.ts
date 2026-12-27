@@ -1,5 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import { DRAFT_KINDS } from './research-contract.ts';
+import type { Refusal } from './research-contract.ts';
 import type { EvidenceOptions } from './research-evidence.ts';
 import { checkHandInTicket, checkResult, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
@@ -19,7 +21,7 @@ const TOOL_SCHEMAS = {
     properties: { ...TICKET_PROPERTIES, view: { type: 'string', enum: ['list', 'page', 'text', 'search', 'draft', 'vault', 'entry', 'correction'] },
       page: { type: 'integer' }, from: { type: 'integer' }, lines: { type: 'integer' },
       words: { type: 'array', items: { type: 'string' } },
-      kind: { type: 'string', enum: ['question', 'note', 'synthesis'] }, index: { type: 'integer' }, handle: { type: 'string' } },
+      kind: { type: 'string', enum: DRAFT_KINDS }, index: { type: 'integer' }, handle: { type: 'string' } },
     required: ['ticket', 'view'],
   },
   run_step: {
@@ -40,11 +42,11 @@ function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
   return typeof name === 'string' && Object.hasOwn(TOOL_SCHEMAS, name);
 }
 
-function refused(reason: string): ToolResult {
+function refused(reason: Refusal): ToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
 
-function handInAnswer(stored: string): ToolResult {
+function handInAnswer(stored: 'accepted' | Refusal): ToolResult {
   return stored === 'accepted' ? { content: [{ type: 'text', text: 'accepted: hand_in' }] } : refused(stored);
 }
 

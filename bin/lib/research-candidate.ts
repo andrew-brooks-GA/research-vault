@@ -17,7 +17,9 @@ import { entryIdOrNull, makeId } from './ids.ts';
 import { sourceIdentity } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { quotesFile, pageFile, readFinishedResearch, readResearchSlots } from './research-pages.ts';
-import { checkAddedQuotes, ITEM_CODES, ITEM_KINDS } from './research-plan-stage.ts';
+import { isItemCode, ITEM_KINDS } from './research-contract.ts';
+import type { ItemCode } from './research-contract.ts';
+import { checkAddedQuotes } from './research-plan-stage.ts';
 import type { EntryKind, Item, PlanAnswer, PlanContext } from './research-plan-stage.ts';
 import { addedSource, buildResearchPlan, planBody, planQuotes, withoutUnits } from './research-plan.ts';
 import type { BuiltPlan } from './research-plan.ts';
@@ -56,7 +58,7 @@ export type CandidateRun = {
 };
 type StageContext = PlanContext & CandidateRun;
 
-const repair = (code: string): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
+const repair = (code: ItemCode): StoredResult => ({ status: 'needs-repair', items: [{ kind: 'plan', index: 0, code }] });
 const refused = (items: Item[]): StoredResult => ({ status: 'refused', items });
 const SOURCE_CHANGED: Item = { kind: 'plan', index: 0, code: 'changed' }; // a bound source changed between the rounds
 const answer = (status: PlanAnswer['status'], proposal: number, items: Item[] = []): PlanAnswer =>
@@ -263,7 +265,7 @@ const firstRound = (ctx: CandidateRun, slot: number): FirstRound | string | unde
 type Decisions = readonly (EntryRef & { decision: string })[];
 type FirstVerdict = { decisions: Decisions; findings: readonly EntryRef[] };
 const place = ({ kind, index }: EntryRef): string => `${kind} ${index}`;
-const itemOf = ({ kind, index }: EntryRef, code: string): Item => ({ kind, index: index - 1, code });
+const itemOf = ({ kind, index }: EntryRef, code: ItemCode): Item => ({ kind, index: index - 1, code });
 const placesDecided = (decisions: Decisions, decision: string) => new Set(decisions.filter(row => row.decision === decision).map(place));
 
 // What a correction may not do with the first round's entries (spec 59 D6): keep one the first reviewer did not support,
@@ -524,7 +526,7 @@ function storedAnswer(result: Record<string, unknown>, proposal: number): PlanAn
   for (const row of Array.from<unknown>(items)) {
     if (!isPlainObject(row) || !exactKeys(row, 'kind', 'index', 'code')) return undefined;
     const kind = ITEM_KINDS.find(known => known === row.kind);
-    if (!kind || !isIntegerInRange(row.index, 0, Number.MAX_SAFE_INTEGER) || typeof row.code !== 'string' || !ITEM_CODES.has(row.code)) return undefined;
+    if (!kind || !isIntegerInRange(row.index, 0, Number.MAX_SAFE_INTEGER) || !isItemCode(row.code)) return undefined;
     rows.push({ kind, index: row.index, code: row.code });
   }
   return answer(status, proposal, rows);

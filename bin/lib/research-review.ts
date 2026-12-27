@@ -4,6 +4,7 @@ import { assertInsideWorkspaceFolder } from './containment.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
 import { coreGate, ledgerRoot, runReviewerHash } from './gate.ts';
+import type { Refusal } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
@@ -98,7 +99,7 @@ function readVerdict(run: string) {
   return { resultSha256, verdict };
 }
 
-export function handInVerdict({ run, vault }: { run: string; vault: string }, input: unknown): string {
+export function handInVerdict({ run, vault }: { run: string; vault: string }, input: unknown): 'accepted' | Refusal {
   const plan = completePlan(run);
   if (!plan) return 'not-ready';
   if (resultTooLarge(input, RESULT_BYTES_MAX, true)) return 'too-large';
