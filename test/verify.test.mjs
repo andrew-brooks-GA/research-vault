@@ -10,13 +10,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyVerification, answerQuestion, run as verifyRun } from '../bin/commands/verify.ts';
 import { advise } from '../bin/lib/advise.ts';
-import { REPO_ROOT, tmpVault, put, testEnv } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, captureCommandOutput } from './helpers.mjs';
 import { listStale, staleness } from '../bin/lib/stale.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { lintAndReport } from '../bin/commands/lint.ts';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 
 function freshVault() {
   const dir = join(mkdtempSync(join(tmpdir(), 'rv-')), 'v');
@@ -523,4 +524,49 @@ test('verify CLI --quotes writes the same day to the row, entry and manifest', t
   const manifest = JSON.parse(readFileSync(join(dir, '.vault-manifest.json'), 'utf8'));
   assert.deepEqual({ verification: data.verifications.at(-1).date, updated: data.updated, generated: manifest.generated },
     { verification: '2027-01-01', updated: '2027-01-01', generated: '2027-01-01' });
+});
+
+test('a verification that waited keeps the row another writer added', { timeout: 5000 }, async t => {
+  const vault = realpathSync(tmpVault('rv-verify-wait-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  captureCommandOutput(t);
+  const id = put(vault, 'source', '2026-01-01-shared', { verifications: [] });
+  const entry = join(vault, 'sources', id + '.md');
+  const lock = takeWriterLock(vault, 'other', new Date());
+  assert.equal(lock.stage, undefined);
+  let pending;
+  try {
+    pending = verifyRun({ vault, id, method: 'human-spot-check', result: 'confirmed', notes: 'waiting writer' });
+    await new Promise(resolve => setImmediate(resolve));
+    put(vault, 'source', id, { verifications: [{
+      date: '2026-01-02', by_type: 'human', by_id: '', method: 'human-spot-check', result: 'confirmed', notes: 'first writer',
+    }] });
+  } finally {
+    lock.release();
+  }
+  assert.equal(await pending, 0);
+  assert.deepEqual(readEntry(entry).data.verifications.map(row => row.notes), ['first writer', 'waiting writer']);
+});
+
+test('closing a question waits for the lock', { timeout: 5000 }, async t => {
+  const vault = realpathSync(tmpVault('rv-answer-wait-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  captureCommandOutput(t);
+  const id = put(vault, 'question', '2026-01-01-question', { question: 'Why?', state: 'open' });
+  const answering = put(vault, 'source', '2026-01-02-answer');
+  const entry = join(vault, 'questions', id + '.md');
+  const lock = takeWriterLock(vault, 'other', new Date());
+  assert.equal(lock.stage, undefined);
+  let pending;
+  let stateWhileHeld;
+  try {
+    pending = verifyRun({ vault, id, 'answered-by': answering });
+    await new Promise(resolve => setImmediate(resolve));
+    stateWhileHeld = readEntry(entry).data.state;
+  } finally {
+    lock.release();
+  }
+  assert.equal(await pending, 0);
+  assert.equal(stateWhileHeld, 'open');
+  assert.equal(readEntry(entry).data.state, 'answered');
 });

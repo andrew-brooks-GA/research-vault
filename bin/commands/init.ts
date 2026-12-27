@@ -1,9 +1,9 @@
-import { cpSync, mkdirSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, dirname, relative, resolve, isAbsolute } from 'node:path';
+import { cpSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
+import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { generateAgentsMd } from '../lib/agentsmd.ts';
-import { checkProjectVault, resolveVault, hasVaultContent } from '../lib/resolve.ts';
+import { checkProjectVault, resolveVault, realVaultPath, hasVaultContent } from '../lib/resolve.ts';
 import { buildManifest, writeManifest } from '../lib/manifest.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
@@ -16,6 +16,8 @@ import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import { JSON_INDENT } from '../lib/units.ts';
+import { lockRefusal, tryWriterLock } from '../lib/writer-lock.ts';
+import type { HeldVault } from '../lib/writer-lock.ts';
 
 type InitOptions = {
   vaultPath: VaultRoot;
@@ -24,7 +26,7 @@ type InitOptions = {
   force?: boolean | undefined;
   now?: unknown;
 };
-type InitResult = { created: false; reason: string; vaultPath: string } | { created: true; vaultPath: string };
+type InitResult = { created: false; reason: string; vaultPath: string; exitCode?: typeof EXIT_ERROR } | { created: true; vaultPath: string };
 type RefreshResult = { refreshed: false; reason: string; vaultPath: string } | { refreshed: true; vaultPath: string };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -41,14 +43,27 @@ function writeVaultDocs(vaultPath: string, pluginRoot: string): void {
 }
 
 export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = resolvedPath, pluginRoot = PLUGIN_ROOT, force = false, now }: InitOptions): InitResult {
-  if (existsSync(vaultPath) && hasVaultContent(vaultPath) && !force) {
-    return { created: false, reason: 'target vault is non-empty (use --force to overwrite)', vaultPath };
-  }
+  const nonEmpty = { created: false, reason: 'target vault is non-empty (use --force to overwrite)', vaultPath } satisfies InitResult;
+  if (!force && existsSync(vaultPath) && hasVaultContent(vaultPath)) return nonEmpty;
   assertInsideVault(vaultPath, vaultPath);
   mkdirSync(vaultPath, { recursive: true });
-  const root = realpathSync.native(vaultPath);
-  cpSync(join(pluginRoot, 'vault-template'), root, { recursive: true, filter: (_src: string, dest: string) => {
-    assertInsideVault(vaultPath, join(vaultPath, relative(root, dest)));
+  const root = realVaultPath(resolvedPath);
+  const acquired = tryWriterLock(root, 'init', now instanceof Date ? now : new Date());
+  if (acquired.stage !== undefined) {
+    return { created: false, reason: lockRefusal(root, acquired).line, vaultPath, exitCode: EXIT_ERROR };
+  }
+  try {
+    if (!force && hasVaultContent(acquired.held)) return nonEmpty;
+    scaffoldVault(acquired.held, pluginRoot, now);
+    return { created: true, vaultPath };
+  } finally {
+    acquired.release();
+  }
+}
+
+function scaffoldVault(vaultPath: HeldVault, pluginRoot: string, now: unknown): void {
+  cpSync(join(pluginRoot, 'vault-template'), vaultPath, { recursive: true, filter: (_src: string, dest: string) => {
+    assertInsideVault(vaultPath, dest);
     return true;
   } });
   // Create the six entry folders (+ attachments) explicitly — there are no INDEX.md
@@ -59,9 +74,8 @@ export function runInit({ vaultPath: resolvedPath, absolutePath: vaultPath = res
     mkdirSync(path, { recursive: true });
   }
   writeVaultDocs(vaultPath, pluginRoot);
-  writeManifest(resolvedPath, buildManifest(vaultPath, now));
+  writeManifest(vaultPath, buildManifest(vaultPath, now));
   try { compileVault(vaultPath, now); } catch (error) { if (errorCode(error) === VAULT_PATH_OUTSIDE) throw error; }
-  return { created: true, vaultPath };
 }
 
 // Doc-resync for an EXISTING vault: regenerate the two derived-from-schema artifacts
@@ -130,7 +144,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const { path: resolvedPath, source } = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolve(resolvedPath);
   const initialization = runInit({ vaultPath: resolvedPath, absolutePath: vaultPath, force: !!args.force, now });
-  if (!initialization.created) { process.stderr.write(initialization.reason + '\n'); return EXIT_FAIL; }
+  if (!initialization.created) { process.stderr.write(initialization.reason + '\n'); return initialization.exitCode ?? EXIT_FAIL; }
   const home: string | undefined = process.env.HOME || process.env.USERPROFILE || undefined;
   const cfg = configPathIfAvailable({ platform: process.platform, home, env: process.env });
   // Only set the global discovery pointer when establishing the default vault:

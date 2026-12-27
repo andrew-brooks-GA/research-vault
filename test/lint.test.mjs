@@ -462,6 +462,7 @@ for (const mode of ['verification', 'quotes', 'answer', 'fill']) {
     }[mode];
     const manifest = join(vault, '.vault-manifest.json');
     writeFileSync(manifest, '{"sentinel":true}\n');
+    mkdirSync(join(vault, '.capture-operations'));
     const snapshot = () => Object.fromEntries(readdirSync(vault, { recursive: true, withFileTypes: true }).map(d => {
       const p = join(d.parentPath, d.name);
       return [p, d.isDirectory() ? null : readFileSync(p).toString('base64')];

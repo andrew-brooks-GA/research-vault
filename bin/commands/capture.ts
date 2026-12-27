@@ -12,7 +12,7 @@ import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED }
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 import { captureEntry, dedupState, ID_TAKEN, isPublicationCollision, manifestRepair, prepareEntry, writePreparedEntry } from '../lib/capture-entry.ts';
 import type { SavedCapture } from '../lib/capture-entry.ts';
-import { commandLockWait, removeWriterLock, writeToVault } from '../lib/writer-lock.ts';
+import { commandLockWait, removeWriterLock, reportWriteRefusal, writeToVault } from '../lib/writer-lock.ts';
 import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
@@ -277,14 +277,9 @@ function printJson(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, JSON_INDENT) + '\n');
 }
 
-function lockExit(refused: LockRefusal): number {
-  process.stderr.write(`capture: nothing written: ${refused.line}\n`);
-  return refused.kind === 'held' ? EXIT_FAIL : EXIT_ERROR;
-}
-
 function reportCaptureRefusal(args: Args, refused: LockRefusal): number {
   if (args.json) printJson({ state: 'failed', error: refused.line });
-  return lockExit(refused);
+  return reportWriteRefusal('capture', refused);
 }
 
 function printSaved(args: Args, saved: { id: string; path: string } & SavedCapture, details?: { parent: string; lines: string[]; cutBytes: number; storedBytes: number }): number {
@@ -349,9 +344,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       return EXIT_ERROR;
     }
     const selected = resolveVault({ flag: vault });
-    const problem = hasVaultContent(selected.path)
-      ? removeWriterLock(selected.path, !!args['ack-no-writers'])
-      : 'target is not an existing vault';
+    const problem = removeWriterLock(selected.path, !!args['ack-no-writers'], !hasVaultContent(selected.path));
     if (problem) process.stderr.write(problem + '\n');
     return problem ? EXIT_FAIL : EXIT_OK;
   }
@@ -401,7 +394,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     ? await ingest(vaultPath, batch, batchOptions)
     : await lockedBatch(vaultPath, clock, held => runBatch(held, batch, batchOptions));
   printJson(report);
-  if (lockRefusal) return lockExit(lockRefusal);
+  if (lockRefusal) return reportWriteRefusal('capture', lockRefusal);
   return report.errors.length ? EXIT_FAIL : EXIT_OK;
 }
 

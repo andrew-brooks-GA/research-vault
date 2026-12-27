@@ -13,6 +13,7 @@ import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { secretSafe } from './secrets.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
+import { EXIT_ERROR, EXIT_FAIL } from './exit-codes.ts';
 
 const LOCK_MODE = 0o700;
 const OWNER_MODE = 0o600;
@@ -174,8 +175,10 @@ function readOwner(vault: string, owner: string, limit: number) {
 type OwnerDecision = { problem: string; running?: boolean; detail?: undefined; check?: undefined; ended?: undefined }
   | { detail: string; check: boolean; ended?: boolean; problem?: undefined; running?: undefined };
 
-function judgeOwner(bytes: Buffer | undefined): OwnerDecision {
-  if (!bytes) return { detail: 'holds no owner.json and names no process', check: true };
+const NOT_AN_EXISTING_VAULT = 'target is not an existing vault';
+
+function parseOwner(bytes: Buffer | undefined) {
+  if (!bytes) return {};
   let data: unknown;
   try { data = isUtf8(bytes) ? parseJson(bytes.toString('utf8')) : null; } catch { data = null; }
   if (!isRecord(data)) return { problem: 'invalid record, inspect owner.json' };
@@ -195,13 +198,21 @@ function judgeOwner(bytes: Buffer | undefined): OwnerDecision {
   if ([operationId, started, host ?? ''].some(value => secretSafe(screenText(value, WORKSPACE_TEXT_MAX)) !== value)) {
     return { problem: 'Owner text was screened, inspect owner.json' };
   }
+  const identity = data.process;
+  if (identity !== undefined && !isProcessIdentity(identity)) return { problem: 'invalid process, inspect owner.json' };
+  return { owner: { host, operationId, pid, started, identity } };
+}
+
+function judgeOwner(parsed: ReturnType<typeof parseOwner>): OwnerDecision {
+  if (parsed.problem !== undefined) return { problem: parsed.problem };
+  if (!parsed.owner) return { detail: 'holds no owner.json and names no process', check: true };
+  const { host, operationId, pid, started, identity } = parsed.owner;
   const here = localHost();
   const check = !host || host !== here;
   const where = host === undefined ? 'no host recorded' : `${here && check ? 'another host' : 'host'} ${host}`;
   const description = secretSafe(`operation ${screenText(operationId)}, started ${screenText(started)}, ${where}`);
-  if ('process' in data) {
-    if (!isProcessIdentity(data.process)) return { problem: 'invalid process, inspect owner.json' };
-    const finding = recordedProcess(pid, data.process);
+  if (identity) {
+    const finding = recordedProcess(pid, identity);
     if (finding === 'ended') return { detail: `${description}. The process that held it, PID ${pid}, has ended`, check: false, ended: true };
     if (finding === 'running') return { problem: `${description}. PID ${pid} runs on this machine. Wait and retry.`, running: true };
     if (finding === 'elsewhere') return {
@@ -279,7 +290,7 @@ function removalStands(place: LockPlace, first: Inspection): boolean {
 
 function canPassClaim(snapshot: Inspection, acknowledged: boolean): boolean {
   if (snapshot.problem) return false;
-  const verdict = judgeOwner(snapshot.bytes);
+  const verdict = judgeOwner(parseOwner(snapshot.bytes));
   return !!verdict.ended || (acknowledged && !verdict.problem);
 }
 
@@ -320,7 +331,7 @@ function removeWithClaim(place: LockPlace, prefix: string, first: Inspection, ac
 export function clearEndedHolder(place: LockPlace): boolean {
   try {
     const first = inspectLock(place);
-    if (first.problem || !judgeOwner(first.bytes).ended) return false;
+    if (first.problem || !judgeOwner(parseOwner(first.bytes)).ended) return false;
     return removeWithClaim(place, 'writer lock', first, false) === undefined;
   } catch { return false; }
 }
@@ -333,7 +344,7 @@ function recoveryLine(vault: string, prefix: string, detail: string, check: bool
   return line;
 }
 
-function checkLock(path: string, remove: boolean, acknowledged: boolean):
+function checkLock(path: string, remove: boolean, acknowledged: boolean, requireInit = false):
   { state: 'free' } | { state: 'running' | 'left'; line: string } | undefined {
   const vault = resolve(path);
   const place = writerLockPlace(vault);
@@ -341,8 +352,10 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean):
   const left = (line: string): { state: 'left'; line: string } => ({ state: 'left', line });
   try {
     const first = inspectLock(place);
-    if (first.problem) return left(`${prefix}: ${first.problem}`);
-    const decision = judgeOwner(first.bytes);
+    if (first.problem) return left(requireInit ? NOT_AN_EXISTING_VAULT : `${prefix}: ${first.problem}`);
+    const parsed = parseOwner(first.bytes);
+    if (requireInit && parsed.owner?.operationId !== 'init') return left(NOT_AN_EXISTING_VAULT);
+    const decision = judgeOwner(parsed);
     if (decision.problem !== undefined) return { state: decision.running ? 'running' : 'left', line: `${prefix}: ${decision.problem}` };
     if (!remove || (decision.check && !acknowledged)) {
       const started = removalStands(place, first);
@@ -352,6 +365,7 @@ function checkLock(path: string, remove: boolean, acknowledged: boolean):
     const problem = removeWithClaim(place, prefix, first, acknowledged);
     return problem === undefined ? undefined : left(problem);
   } catch (error) {
+    if (requireInit && errorCode(error) === 'ENOENT') return left(NOT_AN_EXISTING_VAULT);
     if (!remove && errorCode(error) === 'ENOENT') {
       try { if (!lstatSync(place.lock, { throwIfNoEntry: false })) return { state: 'free' }; } catch {}
     }
@@ -380,8 +394,13 @@ export function lockRefusal(vault: string, failure: LockFailure): LockRefusal {
   return { kind: 'failed', line: `${prefix}: failed at ${failure.stage} (${code})` };
 }
 
-export function removeWriterLock(vault: string, acknowledged: boolean) {
-  const state = checkLock(vault, true, acknowledged);
+export function reportWriteRefusal(command: string, refused: LockRefusal): typeof EXIT_FAIL | typeof EXIT_ERROR {
+  process.stderr.write(`${command}: nothing written: ${refused.line}\n`);
+  return refused.kind === 'held' ? EXIT_FAIL : EXIT_ERROR;
+}
+
+export function removeWriterLock(vault: string, acknowledged: boolean, requireInit = false) {
+  const state = checkLock(vault, true, acknowledged, requireInit);
   return state?.state === 'free' ? undefined : state?.line;
 }
 

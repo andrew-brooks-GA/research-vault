@@ -3,8 +3,8 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { walkEntries, readEntry, sameWords, writeEntry } from './fsutil.ts';
-import { buildManifest, writeManifest, CONFIRMING_RESULTS } from './manifest.ts';
-import type { VaultRoot } from './resolve.ts';
+import { buildManifest, rebuildManifest, CONFIRMING_RESULTS } from './manifest.ts';
+import type { HeldVault } from './writer-lock.ts';
 import { assertControlledValues } from './validate.ts';
 import { isoDay } from './time.ts';
 
@@ -28,7 +28,7 @@ export function findEntry(vaultPath: string, id: string): string {
   throw new Error(`entry not found: ${id}${sameWords(vaultPath, id)}`);
 }
 
-export function applyVerification(vaultPath: VaultRoot, opts: VerificationOptions): { action: 'version-succeeded' | 'superseded' | 'updated' | 'recorded' } {
+export function applyVerification(vaultPath: HeldVault, opts: VerificationOptions): { action: 'version-succeeded' | 'superseded' | 'updated' | 'recorded' } {
   const clock = opts.clock ?? new Date();
   buildManifest(vaultPath, clock);
   const pluginRoot = opts.pluginRoot || PLUGIN_ROOT;
@@ -61,12 +61,7 @@ export function applyVerification(vaultPath: VaultRoot, opts: VerificationOption
     // Version succession: entry remains correct for its version → stay active, do NOT supersede.
     // The newer version is captured as a separate sibling entry sharing the same `series`.
     entry.data.updated = now;
-    writeEntry(abs, entry.data, entry.body, fieldOrder(schema, entry.data.type));
-    writeManifest(vaultPath, buildManifest(vaultPath, clock));
-    return { action: 'version-succeeded' };
-  }
-
-  if (opts.result === 'outdated') {
+  } else if (opts.result === 'outdated') {
     entry.data.status = 'superseded';
     if (opts.supersededBy) entry.data.superseded_by = opts.supersededBy;
   } else if (CONFIRMING_RESULTS.includes(opts.result)) {
@@ -75,7 +70,8 @@ export function applyVerification(vaultPath: VaultRoot, opts: VerificationOption
   // Non-confirming results (unreachable, inconclusive) are recorded for audit but never bump
   // `updated` — a failed or indeterminate check must not reset the freshness clock.
   writeEntry(abs, entry.data, entry.body, fieldOrder(schema, entry.data.type));
-  writeManifest(vaultPath, buildManifest(vaultPath, clock));
+  rebuildManifest(vaultPath, clock);
+  if (opts.succession) return { action: 'version-succeeded' };
   if (opts.result === 'outdated') return { action: 'superseded' };
   return { action: CONFIRMING_RESULTS.includes(opts.result) ? 'updated' : 'recorded' };
 }

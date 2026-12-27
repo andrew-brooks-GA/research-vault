@@ -848,7 +848,7 @@ export const COUPLINGS: Coupling[] = [
       ['bin/lib/writer-lock.ts', endpoint, 'the recovery command in the writer lock refusal', literal])),
   ...['test/research-step.test.mjs', 'test/capture-operation.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'a malformed owner requires inspection', 'inspect owner']),
-  ['bin/commands/capture.ts', 'test/writer-lock.test.mjs', 'recovery requires an existing vault', 'existing vault'],
+  ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'recovery rejects a folder without vault content or an init owner', 'existing vault'],
   ['bin/lib/writer-lock.ts', 'test/research-plan-stage.test.mjs', 'the blocked plan preserves the owner file', 'owner.json'],
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the owner read limit plus one overflow byte', '8192'],
   ...['Stop all writers and other removals', 'invalid operationId', 'invalid pid', 'too large', 'without owner', 'lock changed', 'holds no owner', 'on this machine', 'does not run', 'another host', 'no host', 'unexpected', 'regular file'].map<Coupling>(literal =>
@@ -871,6 +871,10 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/writer-lock.ts', 'test/held-vault-type.test.mjs', 'the writer lock owns the held vault predicate', 'holdsLock'],
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the displaced writer cannot release a replacement lock', 'displaced lock'],
   ['bin/lib/writer-lock.ts', 'test/writer-lock.test.mjs', 'the optional host of the owner record', 'host'],
+  ['bin/commands/init.ts', 'bin/lib/writer-lock.ts', 'recovery without vault content checks the operation recorded by scaffolding', "'init'"],
+  ['bin/lib/writer-lock.ts', 'test/init.test.mjs', 'the recovery fixture names the scaffolding operation', "'init'"],
+  ['bin/lib/writer-lock.ts', 'test/init.test.mjs', 'scaffolding reports the writer lock refusal line', 'writer lock '],
+  ['bin/lib/writer-lock.ts', 'test/capture.test.mjs', 'capture reports the shared writer lock refusal line', 'nothing written: '],
   ['bin/lib/writer-lock.ts', 'test/capture-operation.test.mjs', 'a missing owner names no process', 'holds no owner'],
   ['bin/lib/writer-lock.ts', 'bin/commands/capture.ts', 'an owner operation id follows the capture key format', '[A-Za-z0-9_-]{1,128}'],
   ['bin/lib/hidden-characters.ts', 'test/hidden-characters.test.mjs', 'the cleaner keeps the emoji flag base', '\\u{1F3F4}'],
@@ -1632,7 +1636,7 @@ export const COUPLINGS: Coupling[] = [
     'test/capture.test.mjs', 'test/batch.test.mjs', 'test/excerpt.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/capture-entry.ts', endpoint, 'the saved-entry state when the manifest needs repair', 'created-needs-repair']),
   ['bin/lib/manifest.ts', 'skills/research-orchestrate/workflow', 'the workflow repairs the manifest once and keeps the saved entry', 'the change is saved, but the manifest is not'],
-  ['bin/commands/capture.ts', 'skills/research-orchestrate/workflow', 'the workflow stops on a lock refusal', 'nothing written: '],
+  ['bin/lib/writer-lock.ts', 'skills/research-orchestrate/workflow', 'the workflow stops on a lock refusal', 'nothing written: '],
   ...['docs/REFERENCE.md', 'test/batch.test.mjs'].map<Coupling>(endpoint =>
     ['bin/commands/capture.ts', endpoint, 'the batch lists the items it did not write', 'notWritten']),
   ['bin/lib/capture-entry.ts', 'docs/RELIABILITY.md', 'the saved-entry state when the manifest needs repair', 'created-needs-repair'],
