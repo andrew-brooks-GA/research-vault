@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Writer lock, contention:** a writer that met the lock at the moment another one took it could stop with `path is outside the vault or cannot be resolved`. It now treats the lock as held.
 - **Files that appear whole (`bin/lib/atomic-file.ts`):** replacing a file, creating one, and publishing one that a later run can finish are three operations in one module, in place of six copies. The fallback for a filesystem without hard links is an option for the callers that had one.
 
 ## [0.24.2] - 2026-12-26

@@ -215,6 +215,49 @@ function intercept(t, api, name, handler) {
   return restore;
 }
 
+test('a lock that another writer takes during the path check is a held lock', t => {
+  const vault = realpathSync(fixture(t));
+  const operations = join(vault, '.capture-operations');
+  const lock = join(operations, 'writer.lock');
+  mkdirSync(operations);
+  const makeDirectory = fs.mkdirSync;
+  let before;
+  const takeFirst = () => {
+    makeDirectory(lock);
+    writeFileSync(join(lock, 'owner.json'), 'owned by another writer');
+    before = snapshot(vault);
+  };
+  intercept(t, realpathSync, 'native', (resolve, path, ...args) => {
+    if (path === lock && !before) {
+      takeFirst();
+      throw Object.assign(new Error('lock was absent during resolution'), { code: 'ENOENT' });
+    }
+    return resolve(path, ...args);
+  });
+  intercept(t, fs, 'mkdirSync', (mkdir, path, ...args) => {
+    if (path === lock && !before) takeFirst();
+    return mkdir(path, ...args);
+  });
+  const result = takeWriterLock(vault, 'other', NOW);
+  assert.ok(before);
+  assert.deepEqual(snapshot(vault), before);
+  assert.equal(result.stage, 'mkdir');
+  assert.equal(result.error.code, 'EEXIST');
+});
+
+test('a lock folder whose parent is a link out of the vault makes nothing outside', t => {
+  const vault = realpathSync(fixture(t));
+  const outside = realpathSync(fixture(t));
+  writeFileSync(join(outside, 'keep'), 'outside bytes');
+  symlinkSync(outside, join(vault, '.capture-operations'), 'junction');
+  const before = snapshot(vault);
+  const outsideBefore = snapshot(outside);
+  const result = takeWriterLock(vault, 'other', NOW);
+  assert.deepEqual(snapshot(outside), outsideBefore);
+  assert.deepEqual(snapshot(vault), before);
+  assert.equal(result.error?.code, 'VAULT_PATH_OUTSIDE');
+});
+
 test('hostname lookup failure leaves a usable hostless owner', t => {
   const vault = fixture(t);
   intercept(t, os, 'hostname', () => { throw new Error('offline'); });

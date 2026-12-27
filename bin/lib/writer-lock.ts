@@ -24,13 +24,18 @@ export function takeWriterLock(vault: string, operationId: string, clock: Date, 
   const lock = join(dir, 'writer.lock');
   const owner = join(lock, 'owner.json');
   try {
-    assertInsideVault(vault, dir);
     mkdirSync(dir, { recursive: true, mode: LOCK_MODE });
+    assertInsideVault(vault, dir);
   } catch (error) { return { stage: 'directory', error, lock }; }
-  try { assertInsideVault(vault, lock); }
-  catch (error) { return { stage: 'path', error, lock }; }
+  // Let mkdir decide whether a concurrent writer already owns this name.
   try { mkdirSync(lock, { mode: LOCK_MODE }); }
   catch (error) {
+    let linked;
+    try { linked = lstatSync(lock, { throwIfNoEntry: false })?.isSymbolicLink(); } catch {}
+    if (linked) {
+      try { assertInsideVault(vault, lock); }
+      catch (pathError) { return { stage: 'path', error: pathError, lock }; }
+    }
     return { stage: 'mkdir', error, lock };
   }
   // A process killed while it holds the lock leaves it for explicit recovery.
