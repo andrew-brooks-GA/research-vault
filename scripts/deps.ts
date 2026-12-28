@@ -674,6 +674,7 @@ export const COUPLINGS: Coupling[] = [
   ...['hooks/codex.ts', 'test/codex-hooks.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'the adapter passes the wait override for each post-edit handler', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names the skipped fix and manifest rebuild', 'were skipped after this edit'],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names a failed manifest rebuild', 'the manifest was not rebuilt after this edit'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context asks the model to identify the affected vault to the user', 'Tell the user: Writer lock recovery for the vault at'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points to the recovery guide under the plugin root', "'docs', 'REFERENCE.md'"],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Optional, non-load-bearing PostToolUse hook for Edit/Write. Two branches, never blocks:
 // - an edit inside the resolved vault runs lint --fix (idempotent, so no loop), rebuilds the manifest,
-//   and reports the vault-wide fix count and the edited entry's findings when there are any;
+//   and reports the vault-wide fix count, a failed rebuild and the edited entry's findings;
 // - an edit to a citation-bearing doc in a bound repo (references.globs or a gated file) reports its
 //   uncovered or stale citations to the model, so capture happens before the claims gate; a code.globs
 //   file reports its code rows, and a code.versions file every link whose pin now differs from it (spec 15).
@@ -22,7 +22,7 @@ import { appendUsage, readUsage } from '../bin/lib/usagelog.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { langFor, codeFiles, extractCodeLinks, readVersions, checkCodeLinks, pinProblem } from '../bin/lib/codelinks.ts';
 import { screenName, screenText } from '../bin/lib/screen.ts';
-import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
+import { errorCode, isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { isoDay } from '../bin/lib/time.ts';
 import { hookLockWait, writeToVault } from '../bin/lib/writer-lock.ts';
@@ -102,13 +102,20 @@ function checkedGlobs(globs: unknown): string[] | undefined {
   return globs;
 }
 
+function manifestFailureLine(error: unknown): string {
+  const code = errorCode(error);
+  return `research-vault: the manifest was not rebuilt after this edit${code === undefined ? '' : ` (${code})`}. Run research-vault manifest --rebuild`;
+}
+
 async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: Date): Promise<string> {
   const lines: string[] = [];
   const write = await writeToVault(vaultPath, 'post-edit', held => {
     const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
     const { fixed } = fixVault(held, PLUGIN_ROOT, { schema });
     if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
-    try { return lintAndRebuild(held, { now, schema }); }
+    try {
+      return lintAndRebuild(held, { now, schema, onManifestFailure: error => { lines.push(manifestFailureLine(error)); } });
+    }
     catch { return undefined; } // The fix count is still available if lint cannot finish.
   }, { now, waitMs: hookLockWait() });
 
