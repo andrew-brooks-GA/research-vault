@@ -231,6 +231,9 @@ export function lintVault(vaultPath: string, pluginRoot: string, schema = loadSc
     }
     if (data.status === 'superseded' && !data.superseded_by) add(abs, 'SUPERSEDE', 'superseded without superseded_by');
     if (subject && !subject.name) add(abs, 'SUBJECT_SHAPE', 'subject requires name');
+    // readEntry applies fieldShapeErrors by default. Report the title shape here.
+    if (isArray(data.title) || isRecord(data.title))
+      add(abs, 'TITLE_SHAPE', 'title must be one value, not a list or a map; put quotes around a title that starts with [ and ends with ]');
 
     if (data.type === 'source' && data.volatility === 'fast' && data.source_type === 'docs' && !subject?.version)
       warn(abs, 'WARN_MISSING_VERSION', 'fast docs source without subject.version');

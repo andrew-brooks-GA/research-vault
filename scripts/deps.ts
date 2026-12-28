@@ -1697,6 +1697,8 @@ export const COUPLINGS: Coupling[] = [
   ['skills/research-teach/LESSON-FORMAT.md', 'test/fixtures/teach/lessons/0001-good.html', 'the single ```html example is byte-identical to the fixture'],
   ['bin/lib/lintrules.ts', 'scripts/check-encoding.ts', 'the mojibake regex and the BOM/CR checks are duplicated', '\\u00C3\\u00A2\\u00E2\\u201A\\u00AC'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'lint codes are documented by name'],
+  ['bin/lib/lintrules.ts', 'test/lint.test.mjs', 'the tests check the title shape violation', 'TITLE_SHAPE'],
+  ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'the title shape violation is documented', 'TITLE_SHAPE'],
   ['bin/lib/lintrules.ts', 'docs/ORCHESTRATOR-INTEGRATION.md', 'WARN_SYNTHESIS_* codes and the 1500-word limit', 'WARN_SYNTHESIS_'],
   ['bin/lib/lintrules.ts', 'bin/lib/agentsmd.ts', 'WARN_MISSING_SUMMARY and WARN_SOURCE_UNVERIFIED are named in the generated AGENTS.md', 'WARN_SOURCE_UNVERIFIED'],
   ['bin/lib/lintrules.ts', 'SECURITY.md', 'the warning code for a skipped entry link', 'WARN_ENTRY_LINK_SKIPPED'],
