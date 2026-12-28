@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Check and the manifest stamp (`bin/lib/manifest-stamp.ts`):** the stamp also lists the ids of unverified sources, so while it holds `check` without `--check` no longer goes through all entries. It still reads entries that changed shortly before the stamp was written, and for a code file what its approval needs. The stamp's format is 2; an older one is ignored.
 - **One vault scan (`bin/lib/vault-scan.ts`):** `check --check`, `search --body` and `advise` read each vault entry once, apart from excerpts and their sources. `advise` and `search --body` no longer use the stored manifest. An entry that becomes unreadable after that one reading no longer stops these commands.
 - Treat failed scans of damaged ledger lines as damage with an unknown file, and require a fresh review after removing an oversized round from the ledger.
 

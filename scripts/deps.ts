@@ -1425,6 +1425,10 @@ export const COUPLINGS: Coupling[] = [
   ...['SECURITY.md', 'docs/REFERENCE.md', 'test/manifest-stamp.test.mjs', 'test/helpers.mjs', 'test/posttooluse.test.mjs', 'test/fill.test.mjs', 'test/research-plan-stage.test.mjs', 'test/batch.test.mjs'].map((file): Coupling =>
     ['bin/lib/manifest-stamp.ts', file, 'the manifest stamp has a fixed file name', 'manifest-stamp.json']),
   ['bin/lib/manifest-stamp.ts', 'package.json', 'the manifest stamp records the plugin version', 'version'],
+  ...['test/manifest-stamp.test.mjs', 'test/check.test.mjs'].map((file): Coupling =>
+    ['bin/lib/manifest-stamp.ts', file, 'the stamp stores the unverified source ids', 'unverifiedSources']),
+  ['bin/lib/manifest-stamp.ts', 'test/check.test.mjs', 'the manifest stamp has a fixed file name', 'manifest-stamp.json'],
+  ['bin/lib/manifest-stamp.ts', 'test/manifest-stamp.test.mjs', 'the stamp checks the integrity of the source list', 'unverifiedHash'],
   ['bin/lib/usagelog.ts', 'vault-template/.gitignore', 'the log lives under _index/, which the template ignores', '_index'],
   ['bin/lib/usagelog.ts', 'test/usagelog.test.mjs', 'the required clock error is asserted verbatim', 'appendUsage: now must be a Date'],
   ['bin/lib/usagelog.ts', 'test/search.test.mjs', 'the search timestamp is read from the usage log', 'usage.jsonl'],

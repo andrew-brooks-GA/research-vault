@@ -47,6 +47,23 @@ test('check --check scans the vault once', { timeout: TIMEOUT }, (t) => {
   }), [1, 1]);
 });
 
+function stampedProseCheck(t, now) {
+  const sample = fixture(t);
+  writeFileSync(join(sample.cwd, 'draft.md'), `# Draft\n\n${sample.ids[0]}\n`);
+  lintAndReport(sample.vault, { now });
+  return entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['check', '--now', '2020-01-03', 'draft.md'], allowZero: true, stdout: /1 ok, 0 stale, 0 uncovered/,
+  });
+}
+
+test('check makes no scan while the stamp holds', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(stampedProseCheck(t, new Date(Date.now() + 60_000)), [0, 0]);
+});
+
+test('check compares the text of a recent entry', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(stampedProseCheck(t, new Date()), [1, 1]);
+});
+
 test('search --body scans the vault once', { timeout: TIMEOUT }, (t) => {
   const sample = fixture(t);
   appendFileSync(sample.files[0], '\nBody search phrase.\n');

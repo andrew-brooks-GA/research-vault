@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import { assertInsideVault } from './containment.ts';
 import { walkEntries, writeAtomic } from './fsutil.ts';
 import { sha256Tagged } from './hash.ts';
-import { buildManifest, isManifest, MANIFEST_FILENAME, manifestClock, manifestCollector, SCHEMA_HASH, writeManifest } from './manifest.ts';
+import { isManifest, isUnverifiedSource, MANIFEST_FILENAME, manifestClock, manifestCollector, SCHEMA_HASH, writeManifest } from './manifest.ts';
 import { excerptProblems } from './excerpt.ts';
 import type { ExcerptProblems } from './excerpt.ts';
 import { scanVault } from './vault-scan.ts';
@@ -17,7 +17,7 @@ import type { HeldVault } from './writer-lock.ts';
 
 export const MANIFEST_STAMP = join('_index', 'manifest-stamp.json');
 export const MANIFEST_NOT_WRITTEN = 'MANIFEST_NOT_WRITTEN';
-const FORMAT = 1;
+const FORMAT = 2;
 const RECENT_WINDOW_SECONDS = 3;
 const RECENT_WINDOW_MS = RECENT_WINDOW_SECONDS * MS_PER_SECOND;
 const MAX_CLOCK_LAG_MS = MS_PER_SECOND;
@@ -25,7 +25,8 @@ const NS_PER_MS = 1_000_000n;
 
 type EntryFact = { path: string; line: string; recent: boolean };
 type StampBasis = { since: string; entries: string; recent: string };
-export type ManifestSnapshot = { manifest: Manifest; basis: StampBasis | null };
+type ManifestReading = { manifest: Manifest; unverifiedSources: string[] };
+export type ManifestSnapshot = ManifestReading & { basis: StampBasis | null };
 
 function pluginVersion(): string {
   const metadata = parseJson(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -48,13 +49,26 @@ const entriesHash = (facts: readonly EntryFact[]): string => sha256Tagged(facts.
 const recentHash = (facts: readonly EntryFact[], textHash: (path: string) => string): string =>
   sha256Tagged(facts.filter(fact => fact.recent).map(fact => textHash(fact.path)).join('\n'));
 
-type SnapshotInput = Pick<ScannedEntry, 'id' | 'data' | 'path' | 'raw'>;
+type ReadingInput = Pick<ScannedEntry, 'id' | 'data'>;
+type SnapshotInput = ReadingInput & Pick<ScannedEntry, 'path' | 'raw'>;
+
+function readingCollector(now: Date, excerpts: ExcerptProblems): EntryCollector<ReadingInput, ManifestReading> {
+  const collector = manifestCollector(now, excerpts.problemOf);
+  const unverifiedSources: string[] = [];
+  return {
+    consume(entry) {
+      collector.consume(entry);
+      if (isUnverifiedSource(entry.data)) unverifiedSources.push(entry.id);
+    },
+    finish: () => ({ manifest: collector.finish(), unverifiedSources }),
+  };
+}
 
 export function snapshotCollector(vaultPath: string, now: unknown = new Date(),
   excerpts: ExcerptProblems = excerptProblems(vaultPath)): EntryCollector<SnapshotInput, ManifestSnapshot> {
   const clock = manifestClock(now);
   const since = BigInt(clock.getTime() - RECENT_WINDOW_MS) * NS_PER_MS;
-  const collector = manifestCollector(clock, excerpts.problemOf);
+  const collector = readingCollector(clock, excerpts);
   let facts: EntryFact[] | undefined;
   try { facts = entryFacts(vaultPath, since); }
   catch { /* The manifest can still be built without a stamp. */ }
@@ -73,12 +87,12 @@ export function snapshotCollector(vaultPath: string, now: unknown = new Date(),
       collector.consume(entry);
     },
     finish() {
-      const manifest = collector.finish();
-      const readFailed = excerpts.unread.size > 0 && manifest.entries.some(({ id }) => excerpts.unread.has(id));
+      const reading = collector.finish();
+      const readFailed = excerpts.unread.size > 0 && reading.manifest.entries.some(({ id }) => excerpts.unread.has(id));
       const basis = facts && settled && pending.size === 0 && !readFailed
         ? { since: String(since), entries: entriesHash(facts), recent: recentHash(facts, path => recentTexts.get(path) ?? '') }
         : null;
-      return { manifest, basis };
+      return { ...reading, basis };
     },
   };
 }
@@ -89,7 +103,7 @@ export function snapshotManifest(vaultPath: string, now: unknown = new Date()): 
   return collector.finish();
 }
 
-export function publishManifest(vaultPath: HeldVault, { manifest, basis }: ManifestSnapshot): void {
+export function publishManifest(vaultPath: HeldVault, { manifest, basis, unverifiedSources }: ManifestSnapshot): void {
   const text = writeManifest(vaultPath, manifest);
   if (!basis) return;
   try {
@@ -101,7 +115,10 @@ export function publishManifest(vaultPath: HeldVault, { manifest, basis }: Manif
       assertInsideVault(vaultPath, folder);
       mkdirSync(folder);
     }
-    const stamp = { format: FORMAT, plugin: pluginVersion(), schema: SCHEMA_HASH, manifest: sha256Tagged(text), ...basis };
+    const stamp = {
+      format: FORMAT, plugin: pluginVersion(), schema: SCHEMA_HASH, manifest: sha256Tagged(text), ...basis,
+      unverifiedSources, unverifiedHash: sha256Tagged(JSON.stringify(unverifiedSources)),
+    };
     writeAtomic(path, JSON.stringify(stamp, null, JSON_INDENT), { vaultPath });
   } catch {
     // The manifest is already published. A previous stamp can only serve if it still fits.
@@ -117,7 +134,13 @@ export function rebuildManifest(vault: HeldVault, now?: unknown): void {
   }
 }
 
-function storedManifest(vaultPath: string): Manifest | null {
+function listFitsManifest(value: unknown, manifest: Manifest): value is string[] {
+  if (!Array.isArray(value)) return false;
+  const sources = new Set(manifest.entries.filter(({ type }) => type === 'source').map(({ id }) => id));
+  return value.every((id: unknown) => typeof id === 'string' && sources.has(id));
+}
+
+function storedReading(vaultPath: string): ManifestReading | null {
   const stampPath = join(vaultPath, MANIFEST_STAMP);
   assertInsideVault(vaultPath, stampPath);
   const stamp = parseJson(readFileSync(stampPath, 'utf8'));
@@ -134,16 +157,29 @@ function storedManifest(vaultPath: string): Manifest | null {
   const text = readFileSync(path, 'utf8');
   if (sha256Tagged(text) !== stamp.manifest) return null;
   const manifest = parseJson(text);
-  return isManifest(manifest) ? manifest : null;
+  if (!isManifest(manifest)) return null;
+  const { unverifiedSources } = stamp;
+  if (!listFitsManifest(unverifiedSources, manifest)) return null;
+  // A truncated list can still consist entirely of valid source ids.
+  if (sha256Tagged(JSON.stringify(unverifiedSources)) !== stamp.unverifiedHash) return null;
+  return { manifest, unverifiedSources };
 }
 
-export function advisoryManifest(vaultPath: string, now: unknown = new Date(), options?: { onMalformed?: OnMalformed | undefined }): Manifest {
+type AdvisoryOptions = { onMalformed?: OnMalformed | undefined };
+
+export function advisoryReading(vaultPath: string, now: unknown = new Date(), options?: AdvisoryOptions): ManifestReading {
   const clock = manifestClock(now);
   try {
-    const manifest = storedManifest(vaultPath);
-    if (manifest) return { ...manifest, generated: isoDay(clock) };
+    const reading = storedReading(vaultPath);
+    if (reading) return { ...reading, manifest: { ...reading.manifest, generated: isoDay(clock) } };
   } catch {
     // A stamp is optional. Let the normal build report any entry errors.
   }
-  return buildManifest(vaultPath, clock, options);
+  const collector = readingCollector(clock, excerptProblems(vaultPath));
+  scanVault(vaultPath, [collector.consume], options);
+  return collector.finish();
+}
+
+export function advisoryManifest(vaultPath: string, now: unknown = new Date(), options?: AdvisoryOptions): Manifest {
+  return advisoryReading(vaultPath, now, options).manifest;
 }
