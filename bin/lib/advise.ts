@@ -1,12 +1,11 @@
 import { compareText } from './ordering.ts';
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
-import { isUnverifiedSource } from './manifest.ts';
-import { advisoryManifest } from './manifest-stamp.ts';
+import { isUnverifiedSource, manifestCollector } from './manifest.ts';
+import type { Manifest } from './manifest.ts';
+import { excerptProblems } from './excerpt.ts';
+import { matchingIds, scanVault } from './vault-scan.ts';
 import { listStale, staleness } from './stale.ts';
 import { DEPENDENCY_RELS, linkIndex, reach } from './graph.ts';
 import { loadSchema } from './schema.ts';
-import { walkEntries, readEntry } from './fsutil.ts';
 import { subjectVersionKey } from './ids.ts';
 import { termsOf } from './terms.ts';
 import { readUsage } from './usagelog.ts';
@@ -17,7 +16,6 @@ import { isoDay, ISO_DAY_LENGTH, MS_PER_DAY } from './time.ts';
 const NEAR_DUPLICATE_MAJORITY_FACTOR = 2;
 const NEAR_DUPLICATE_TITLE_TERMS_MIN = 2;
 
-type Manifest = ReturnType<typeof advisoryManifest>;
 type ManifestEntry = Manifest['entries'][number];
 type Schema = ReturnType<typeof loadSchema>;
 type StaleEvidenceReason = 'superseded' | 'stale';
@@ -31,44 +29,14 @@ export const isStubBody = (body: string | null | undefined): boolean => !(body |
   return trimmedLine && trimmedLine !== '-' && !trimmedLine.startsWith('#') && trimmedLine !== '```';
 });
 
-function listStubBodies(vaultPath: string) {
-  const out = [];
-  for (const abs of walkEntries(vaultPath)) {
-    const entry = readEntry(abs);
-    if (entry.data.type !== 'source' && isStubBody(entry.body)) out.push(entry.id);
-  }
-  return out;
-}
-
-// Sources whose verification log is only `captured` (capture-time provenance) and never an
-// independent check. The manifest doesn't carry methods, so read entries directly (cheap,
-// off the hot path) — mirrors how listStale operates independently of the manifest row shape.
-function listUnverifiedSources(vaultPath: string) {
-  const out = [];
-  for (const abs of walkEntries(vaultPath)) {
-    try {
-      const { id, data } = readEntry(abs);
-      if (isUnverifiedSource(data) && !data.excerpt_of) out.push(id);
-    } catch { /* parse errors surface via lint */ }
-  }
-  return out;
-}
-
 // Multi-cycle quote residue: a frontmatter scalar containing a literal backslash-doublequote
 // (`\"`) is almost certainly the baked-in remnant of the pre-0.3.0 emit-only escaping (see
 // CHANGELOG "Upgrading an existing vault"). Read-only surfacing so residue stays visible for
 // human review; the lossless 0.3.0 serializer will otherwise preserve it as genuine content.
-function listQuoteResidue(vaultPath: string) {
-  const out = [];
-  for (const abs of walkEntries(vaultPath)) {
-    const raw = readFileSync(abs, 'utf8');
-    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (!match) continue;
-    const [, frontmatter] = match;
-    if (frontmatter === undefined) throw new Error('listQuoteResidue: expected a frontmatter capture');
-    if (frontmatter.includes('\\"')) out.push(basename(abs, '.md'));
-  }
-  return out;
+function hasQuoteResidue(raw: string): boolean {
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const frontmatter = match?.[1];
+  return frontmatter?.includes('\\"') ?? false;
 }
 
 // Notes/syntheses whose evidence chain (sources/contributing_ids, transitively) reaches a stale
@@ -212,7 +180,12 @@ type AdviseReport = {
 
 export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
   const date = new Date(now || isoDay(new Date()));
-  const manifest = advisoryManifest(vaultPath, date);
+  const collector = manifestCollector(date, excerptProblems(vaultPath).problemOf);
+  const stubBodies = matchingIds(({ data, body }) => data.type !== 'source' && isStubBody(body));
+  const unverifiedSources = matchingIds(({ data }) => isUnverifiedSource(data) && !data.excerpt_of);
+  const quoteResidue = matchingIds(({ raw }) => hasQuoteResidue(raw));
+  scanVault(vaultPath, [collector.consume, stubBodies.consume, unverifiedSources.consume, quoteResidue.consume]);
+  const manifest = collector.finish();
   const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   const noteSources = new Set(manifest.entries.filter(entry => entry.type === 'note').flatMap(note => note.sources));
@@ -226,14 +199,14 @@ export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: s
       return !(back !== undefined && back.length) && !outgoing.has(orphanCandidate.id);
     }).map(orphan => orphan.id),
     sourcesWithoutNotes: manifest.entries.filter(sourceCandidate => sourceCandidate.type === 'source' && !sourceCandidate.excerpt_of && !noteSources.has(sourceCandidate.id)).map(sourceWithoutNotes => sourceWithoutNotes.id),
-    unverifiedSources: listUnverifiedSources(vaultPath),
+    unverifiedSources: unverifiedSources.finish(),
     missingSummaries: manifest.entries.filter(summaryCandidate => (summaryCandidate.type === 'note' || summaryCandidate.type === 'synthesis') && !(summaryCandidate.summary && summaryCandidate.summary.trim())).map(unsummarizedEntry => unsummarizedEntry.id),
-    stubBodies: listStubBodies(vaultPath),
+    stubBodies: stubBodies.finish(),
     aliasable: manifest.entries.filter(aliasCandidate => aliasCandidate.topics.some(topic => {
       const key = tryTextValue(topic);
       return key !== undefined && Object.hasOwn(aliases, key);
     })).map(aliasableEntry => aliasableEntry.id),
-    quoteResidue: listQuoteResidue(vaultPath),
+    quoteResidue: quoteResidue.finish(),
     openQuestions: listOpenQuestions(manifest, date),
     supersedeSuspects: listSupersedeSuspects(manifest),
     nearDuplicates: listNearDuplicates(manifest),

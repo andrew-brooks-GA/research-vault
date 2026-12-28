@@ -9,9 +9,10 @@ import { readFileSync } from 'node:fs';
 import { join, relative, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
-import { buildManifest, isUnverifiedSource } from '../lib/manifest.ts';
+import { manifestCollector, isUnverifiedSource } from '../lib/manifest.ts';
 import { advisoryManifest } from '../lib/manifest-stamp.ts';
-import { walkEntries, readEntry } from '../lib/fsutil.ts';
+import { excerptProblems } from '../lib/excerpt.ts';
+import { matchingIds, scanVault } from '../lib/vault-scan.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
@@ -183,14 +184,19 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     patterns.push(glob);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
-  const manifest = args.check ? buildManifest(vaultPath, clock) : advisoryManifest(vaultPath, clock);
-  const { entries } = manifest;
   // Sources whose every verification is `captured` or `quote-matched`; the manifest carries no methods.
-  const unverified = new Set<string>();
-  for (const abs of walkEntries(vaultPath)) {
-    const { id, data } = readEntry(abs, { vaultPath });
-    if (isUnverifiedSource(data)) unverified.add(id);
+  const unverifiedSources = matchingIds(({ data }) => isUnverifiedSource(data));
+  let manifest;
+  if (args.check) {
+    const collector = manifestCollector(clock, excerptProblems(vaultPath).problemOf);
+    scanVault(vaultPath, [collector.consume, unverifiedSources.consume]);
+    manifest = collector.finish();
+  } else {
+    manifest = advisoryManifest(vaultPath, clock);
+    scanVault(vaultPath, [unverifiedSources.consume]);
   }
+  const { entries } = manifest;
+  const unverified = new Set(unverifiedSources.finish());
   const now = textFlag(args, 'now') || isoDay(clock);
   // Each glob on its own, so one that matches nothing (a typo, a moved tree) is named; under
   // --check it fails the gate, since a check of nothing must not pass.

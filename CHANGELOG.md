@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **One vault scan (`bin/lib/vault-scan.ts`):** `check --check`, `search --body` and `advise` read each vault entry once, apart from excerpts and their sources. `advise` and `search --body` no longer use the stored manifest. An entry that becomes unreadable after that one reading no longer stops these commands.
 - Treat failed scans of damaged ledger lines as damage with an unknown file, and require a fresh review after removing an oversized round from the ledger.
 
 - Scan damaged ledger lines in linear time, read large pin lists and drafts without spreading them into calls, and clarify the Stop hook limits and oversized-round repair advice.

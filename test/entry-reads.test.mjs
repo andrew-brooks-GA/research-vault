@@ -39,6 +39,29 @@ function maxReads(...args) {
   return Math.max(...entryReads(...args));
 }
 
+test('check --check scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  writeFileSync(join(sample.cwd, 'draft.md'), `# Draft\n\n${sample.ids[0]}\n`);
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['check', '--check', '--now', '2020-01-03', 'draft.md'], stdout: /1 ok, 0 stale, 0 uncovered/,
+  }), [1, 1]);
+});
+
+test('search --body scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  appendFileSync(sample.files[0], '\nBody search phrase.\n');
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['search', '--body', 'body search phrase'], stdout: /2020-01-01-zig-guide/,
+  }), [1, 1]);
+});
+
+test('advise scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['advise', '--json'], stdout: /2020-01-01-zig-guide/,
+  }), [1, 1]);
+});
+
 test('session-start reads each entry once with workspace briefs', { timeout: TIMEOUT }, (t) => {
   const sample = fixture(t);
   writeFileSync(join(sample.cwd, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));

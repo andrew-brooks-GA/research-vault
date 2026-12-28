@@ -115,6 +115,23 @@ test('--text matches topics case-insensitively', () => {
   assert.equal(rows[0].topics[0], 'Kubernetes');
 });
 
+test('search --body lets the later of two entries with one id decide', t => {
+  const vault = tmpVault('rv-search-duplicate-id-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = '2026-01-01-duplicate';
+  put(vault, 'source', id, { source_type: 'article', source_url: 'https://example.org/duplicate' }, 'Body search phrase.');
+  put(vault, 'note', id, {}, 'Different text.');
+
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'),
+    'search', '--body', 'body search phrase', '--json', '--vault', vault], {
+    cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.deepEqual(JSON.parse(result.stdout), [], result.stdout);
+});
+
 test('--text matches a note summary without a body read', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-ssum-'));
   captureEntry(dir, { type: 'source', title: 'Src', url: 'https://example.com/y', now: '2026-01-01' });

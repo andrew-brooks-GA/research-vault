@@ -6,9 +6,13 @@ import { screenText } from './screen.ts';
 export type MalformedEntry = { path: string; problem: string };
 export type OnMalformed = (entry: MalformedEntry) => void;
 
-export function readUnlessMalformed(absPath: string, vaultPath: string, onMalformed?: OnMalformed): ShapedEntry | null {
+export function readUnlessMalformed(absPath: string, vaultPath: string, onMalformed: OnMalformed | undefined,
+  options: { includeRaw: true }): (ShapedEntry & { raw: string; rawBytes: number }) | null;
+export function readUnlessMalformed(absPath: string, vaultPath: string, onMalformed?: OnMalformed): ShapedEntry | null;
+export function readUnlessMalformed(absPath: string, vaultPath: string, onMalformed?: OnMalformed,
+  { includeRaw = false }: { includeRaw?: boolean } = {}): ShapedEntry | null {
   try {
-    return readEntry(absPath, { vaultPath });
+    return readEntry(absPath, { vaultPath, includeRaw });
   } catch (error) {
     if (!onMalformed || !(error instanceof Error) || !('entryCode' in error) || error.entryCode !== 'ENTRY_PARSE') throw error;
     onMalformed({

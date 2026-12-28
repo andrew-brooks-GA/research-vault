@@ -1,8 +1,8 @@
 import { traceEntry, tracePhase } from './trace.ts';
-import { readFileSync, lstatSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { walkEntries, readEntry, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
+import { walkEntries, readEntry, assertEntryLinkInside, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
 import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
 import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
@@ -63,8 +63,7 @@ function entryParseMessage(error: unknown) {
 // Like readEntry, recheck containment for links after the walk. Lint and fix need the
 // original text as well as unvalidated frontmatter, so they parse these same bytes.
 function readLintSource(abs: string): string {
-  const folder = dirname(abs);
-  if (lstatSync(folder).isSymbolicLink() || lstatSync(abs).isSymbolicLink()) assertInsideVault(dirname(folder), abs);
+  assertEntryLinkInside(abs);
   const raw = tracePhase('entry-read', () => readFileSync(abs, 'utf8'));
   traceEntry(Buffer.byteLength(raw));
   return raw;

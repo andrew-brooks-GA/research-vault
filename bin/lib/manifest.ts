@@ -4,11 +4,12 @@ import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
-import { walkEntries, TYPE_FOLDER, writeAtomic, readEntry } from './fsutil.ts';
+import { TYPE_FOLDER, writeAtomic } from './fsutil.ts';
 import type { ShapedEntry } from './fsutil.ts';
-import { readUnlessMalformed } from './malformed.ts';
+import { scanVault } from './vault-scan.ts';
+import type { EntryCollector } from './vault-scan.ts';
 import type { OnMalformed } from './malformed.ts';
-import { excerptProblem } from './excerpt.ts';
+import { excerptProblems } from './excerpt.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { HeldVault } from './writer-lock.ts';
@@ -100,36 +101,27 @@ export function manifestClock(now: unknown): Date {
   return now;
 }
 
-type BuildOptions = {
-  onUnread?: (() => void) | undefined;
-} & (
-  | { onMalformed?: OnMalformed | undefined; onText?: undefined }
-  | { onText: (path: string, text: string) => void; onMalformed?: undefined }
-);
+type BuildOptions = { onMalformed?: OnMalformed | undefined };
+type ManifestInput = Pick<ShapedEntry, 'id' | 'data'>;
 
-export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed, onText, onUnread }: BuildOptions = {}): Manifest {
-  const readIds = onUnread && new Set<string>();
-  const reportUnread = readIds && ((id: string) => { if (readIds.has(id)) onUnread(); });
-  function* readEntries() {
-    for (const abs of walkEntries(vaultPath)) {
-      const entry = onText
-        ? readEntry(abs, { vaultPath, includeRaw: true })
-        : readUnlessMalformed(abs, vaultPath, onMalformed);
-      if (entry?.raw !== undefined) onText?.(abs, entry.raw);
-      if (!entry) continue;
-      readIds?.add(entry.id);
-      yield entry;
-    }
-  }
-  return manifestFromEntries(readEntries(), now, id => excerptProblem(vaultPath, id, undefined, reportUnread));
+export function buildManifest(vaultPath: string, now: unknown = new Date(), options?: BuildOptions): Manifest {
+  const collector = manifestCollector(now, excerptProblems(vaultPath).problemOf);
+  scanVault(vaultPath, [collector.consume], options);
+  return collector.finish();
 }
 
-export function manifestFromEntries(files: Iterable<ShapedEntry>, now: unknown, checkExcerpt: (id: string) => string | null): Manifest {
+export function manifestFromEntries(files: Iterable<ManifestInput>, now: unknown, checkExcerpt: (id: string) => string | null): Manifest {
+  const collector = manifestCollector(now, checkExcerpt);
+  for (const entry of files) collector.consume(entry);
+  return collector.finish();
+}
+
+export function manifestCollector(now: unknown, checkExcerpt: (id: string) => string | null): EntryCollector<ManifestInput, Manifest> {
   const clock = manifestClock(now);
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
-  for (const { id, data } of files) {
+  function consume({ id, data }: ManifestInput): void {
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,
@@ -158,31 +150,34 @@ export function manifestFromEntries(files: Iterable<ShapedEntry>, now: unknown, 
       edges.push({ from: id, rel, to });
     }
   }
-  // An excerpt (excerpt.ts) has no address in the graph, so an address finds the whole document as it did before one was
-  // cut; it is as fresh as its parent, and says here when it no longer stands.
-  for (const excerpt of entries) {
-    if (!excerpt.excerpt_of) continue;
-    const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
-    excerpt.volatility = parent?.volatility ?? null;
-    excerpt.last_verified = parent?.last_verified ?? null;
-    const problem = checkExcerpt(excerpt.id);
-    if (problem) excerpt.excerpt_problem = problem;
-  }
-  entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));
-  edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => compareText(leftEdge.from, rightEdge.from) || compareText(leftEdge.rel, rightEdge.rel) || compareText(leftEdge.to, rightEdge.to));
-  // Keyed by references from entries, so a Map: `constructor` or `__proto__` is an id like any other (S-13).
-  const backlinks = new Map<string, Set<string>>();
-  for (const edge of edges) if (BACKLINK_FIELDS.includes(edge.rel)) {
-    let from = backlinks.get(edge.to);
-    if (!from) {
-      from = new Set<string>();
-      backlinks.set(edge.to, from);
+  function finish(): Manifest {
+    // An excerpt (excerpt.ts) has no address in the graph, so an address finds the whole document as it did before one was
+    // cut; it is as fresh as its parent, and says here when it no longer stands.
+    for (const excerpt of entries) {
+      if (!excerpt.excerpt_of) continue;
+      const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
+      excerpt.volatility = parent?.volatility ?? null;
+      excerpt.last_verified = parent?.last_verified ?? null;
+      const problem = checkExcerpt(excerpt.id);
+      if (problem) excerpt.excerpt_problem = problem;
     }
-    from.add(edge.from);
+    entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));
+    edges.sort((leftEdge: ManifestEdge, rightEdge: ManifestEdge) => compareText(leftEdge.from, rightEdge.from) || compareText(leftEdge.rel, rightEdge.rel) || compareText(leftEdge.to, rightEdge.to));
+    // Keyed by references from entries, so a Map: `constructor` or `__proto__` is an id like any other (S-13).
+    const backlinks = new Map<string, Set<string>>();
+    for (const edge of edges) if (BACKLINK_FIELDS.includes(edge.rel)) {
+      let from = backlinks.get(edge.to);
+      if (!from) {
+        from = new Set<string>();
+        backlinks.set(edge.to, from);
+      }
+      from.add(edge.from);
+    }
+    // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
+    const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => compareText(leftTarget, rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
+    return { generated: isoDay(clock), entries, edges, backlinks: sortedBacklinks };
   }
-  // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
-  const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => compareText(leftTarget, rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
-  return { generated: isoDay(clock), entries, edges, backlinks: sortedBacklinks };
+  return { consume, finish };
 }
 
 const strings = (value: unknown): value is string[] =>

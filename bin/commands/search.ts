@@ -2,10 +2,11 @@ import { statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
-import { matchRows } from '../lib/manifest.ts';
+import { manifestCollector, matchRows } from '../lib/manifest.ts';
+import { excerptProblems } from '../lib/excerpt.ts';
+import { scanVault } from '../lib/vault-scan.ts';
 import { advisoryManifest } from '../lib/manifest-stamp.ts';
-import { walkEntries } from '../lib/fsutil.ts';
-import { malformedNotice, readUnlessMalformed } from '../lib/malformed.ts';
+import { malformedNotice } from '../lib/malformed.ts';
 import type { MalformedEntry, OnMalformed } from '../lib/malformed.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { staleness } from '../lib/stale.ts';
@@ -62,21 +63,24 @@ export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>
 export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
   const schema = loadSchema(pluginRoot, { vaultPath });
   const { onMalformed } = filters;
-  let rows = advisoryManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
+  let rows: ManifestRow[];
+  const bodyMatches = new Map<string, boolean>();
+  // --body uses live manifest rows and body matches from the same read.
+  if (filters.body) {
+    const needle = filters.body.toLowerCase();
+    const now = filters.usageNow === undefined ? new Date() : filters.usageNow;
+    const collector = manifestCollector(now, excerptProblems(vaultPath).problemOf);
+    scanVault(vaultPath, [collector.consume, ({ id, body }) => {
+      bodyMatches.set(id, (body || '').toLowerCase().includes(needle));
+    }], { onMalformed });
+    rows = collector.finish().entries;
+  } else {
+    rows = advisoryManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
+  }
   // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
   if (!filters.includeSuperseded) rows = rows.filter((row: ManifestRow) => row.status !== 'superseded');
   rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
-  if (filters.body) {
-    const needle = filters.body.toLowerCase();
-    const bodyById = new Map<string, string>();
-    // The manifest pass already collected these entries for the notice.
-    const skipMalformed = onMalformed && (() => {});
-    for (const abs of walkEntries(vaultPath)) {
-      const entry = readUnlessMalformed(abs, vaultPath, skipMalformed);
-      if (entry) bodyById.set(entry.id, (entry.body || '').toLowerCase());
-    }
-    rows = rows.filter((row: ManifestRow) => (bodyById.get(row.id) || '').includes(needle));
-  }
+  if (filters.body) rows = rows.filter(row => bodyMatches.get(row.id));
   if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || isoDay(new Date())));
   return rows;
 }

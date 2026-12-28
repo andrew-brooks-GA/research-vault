@@ -3,7 +3,11 @@ import { dirname, join, relative } from 'node:path';
 import { assertInsideVault } from './containment.ts';
 import { walkEntries, writeAtomic } from './fsutil.ts';
 import { sha256Tagged } from './hash.ts';
-import { buildManifest, isManifest, MANIFEST_FILENAME, manifestClock, SCHEMA_HASH, writeManifest } from './manifest.ts';
+import { buildManifest, isManifest, MANIFEST_FILENAME, manifestClock, manifestCollector, SCHEMA_HASH, writeManifest } from './manifest.ts';
+import { excerptProblems } from './excerpt.ts';
+import type { ExcerptProblems } from './excerpt.ts';
+import { scanVault } from './vault-scan.ts';
+import type { EntryCollector, ScannedEntry } from './vault-scan.ts';
 import type { Manifest } from './manifest.ts';
 import type { OnMalformed } from './malformed.ts';
 import { isoDay, MS_PER_SECOND } from './time.ts';
@@ -44,30 +48,45 @@ const entriesHash = (facts: readonly EntryFact[]): string => sha256Tagged(facts.
 const recentHash = (facts: readonly EntryFact[], textHash: (path: string) => string): string =>
   sha256Tagged(facts.filter(fact => fact.recent).map(fact => textHash(fact.path)).join('\n'));
 
-export function snapshotManifest(vaultPath: string, now: unknown = new Date()): ManifestSnapshot {
+type SnapshotInput = Pick<ScannedEntry, 'id' | 'data' | 'path' | 'raw'>;
+
+export function snapshotCollector(vaultPath: string, now: unknown = new Date(),
+  excerpts: ExcerptProblems = excerptProblems(vaultPath)): EntryCollector<SnapshotInput, ManifestSnapshot> {
   const clock = manifestClock(now);
   const since = BigInt(clock.getTime() - RECENT_WINDOW_MS) * NS_PER_MS;
-  let facts;
+  const collector = manifestCollector(clock, excerpts.problemOf);
+  let facts: EntryFact[] | undefined;
   try { facts = entryFacts(vaultPath, since); }
-  catch { return { manifest: buildManifest(vaultPath, clock), basis: null }; }
+  catch { /* The manifest can still be built without a stamp. */ }
 
   // Take facts before the build and recent texts from the build's reads.
-  const pending = new Map(facts.map(fact => [fact.path, fact]));
+  const pending = new Map(facts?.map(fact => [fact.path, fact]));
   const recentTexts = new Map<string, string>();
   let settled = true;
-  const manifest = buildManifest(vaultPath, clock, {
-    onText(path, text) {
+  return {
+    consume(entry) {
+      const { path, raw } = entry;
       const fact = pending.get(path);
       if (!fact) settled = false;
-      else if (fact.recent) recentTexts.set(path, sha256Tagged(text));
+      else if (fact.recent) recentTexts.set(path, sha256Tagged(raw));
       pending.delete(path);
+      collector.consume(entry);
     },
-    onUnread() { settled = false; },
-  });
-  const basis = settled && pending.size === 0
-    ? { since: String(since), entries: entriesHash(facts), recent: recentHash(facts, path => recentTexts.get(path) ?? '') }
-    : null;
-  return { manifest, basis };
+    finish() {
+      const manifest = collector.finish();
+      const readFailed = excerpts.unread.size > 0 && manifest.entries.some(({ id }) => excerpts.unread.has(id));
+      const basis = facts && settled && pending.size === 0 && !readFailed
+        ? { since: String(since), entries: entriesHash(facts), recent: recentHash(facts, path => recentTexts.get(path) ?? '') }
+        : null;
+      return { manifest, basis };
+    },
+  };
+}
+
+export function snapshotManifest(vaultPath: string, now: unknown = new Date()): ManifestSnapshot {
+  const collector = snapshotCollector(vaultPath, now);
+  scanVault(vaultPath, [collector.consume]);
+  return collector.finish();
 }
 
 export function publishManifest(vaultPath: HeldVault, { manifest, basis }: ManifestSnapshot): void {
