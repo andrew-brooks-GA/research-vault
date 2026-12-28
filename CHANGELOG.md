@@ -17,6 +17,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Advisory reads (`bin/lib/manifest-stamp.ts`):** `search`, `related`, `advise`, `check` without `--check`, the session-start hook and the post-edit hook's report on a document take the manifest from the stored file while its stamp holds, and build it when it does not. `lint`, `check --check`, the claims gate and the commands that write an entry still build it. An edit in place that changes none of a file's times, size and inode number can go unnoticed by the first group until the manifest is next written.
 - **Manifest stamp (`bin/lib/manifest-stamp.ts`):** a command that writes `.vault-manifest.json` also tries to write `_index/manifest-stamp.json`: the plugin version and hashes of the schema, the manifest and each entry file's path, times, size and inode number. The format of `.vault-manifest.json` does not change. A stamp that cannot be written does not stop the command.
 - **Advise, one link index (`bin/lib/graph.ts`):** `advise` makes the index of the vault's references once and walks it for each note and synthesis, where it made one for each walk.
+- **Internal:** resolve missing evidence with the round resolver and enforce the gate module import order.
+
+- **Claims gate:** use one evidence view per round and print the full current review hash when the supplied hash matches no round.
+
+- **`gate next <draft>`** prints the one next step of the claims gate. The skill follows it.
+
+- **Gate record (breaking):** `gate record <draft> --reply <file> --expect <hash>` derives the verdict. `PASS` needs a reply, and `MERIT` a `GATE-LOG.md` section that names each open finding. A unit that failed two rounds needs a decision on the merits, after at most one final round. A later finding reopens a passed unit. New verdicts on Markdown hold under the same headings, table header and inherited evidence; earlier ones count where the ledger shows that these are the same.
+
+- **Internal:** a reducer that derives each unit's approval, support and findings from the ledger.
+
+- **Internal:** a validator for structured claims replies.
+
+- **Gate evidence:** a section without citations takes its enclosing section's. A unit with none is named and no longer brings the whole file's evidence; `<!-- evidence: all -->` asks for that.
+
+- **Gate ledger:** a ledger line that cannot be read no longer passes unnoticed: verdicts recorded before it do not count until it is mended. Recording takes a lock.
+
+- **Gate modules:** `bin/lib/gate.ts` is split by responsibility and the gate's words have one definition. No behaviour changes.
 
 ## [0.25.0] - 2026-12-27
 

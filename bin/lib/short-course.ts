@@ -1,6 +1,8 @@
 // The course page of a short course, short/index.html (SHORT-FORMAT.md, Files): written by teach course and teach
 // publish from MISSION.md, PATH.md and which lesson pages of short/ are published. No text of a lesson is on it: this page
 // has no check of its own.
+import { ledgerReader } from './gate-ledger.ts';
+import type { ReadLedger } from './gate-ledger.ts';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInsideWorkspaceFolder, displayPath, isInsideWorkspaceFolder } from './containment.ts';
@@ -63,10 +65,10 @@ function needs(workspace: string): string {
 
 // The one rule for what the course page links: the `current` pages, whose present bytes are published, and `publishing`, the
 // page whose row teach publish writes next.
-function publications(workspace: string, vaultPath: VaultPath, publishing: string | undefined): BuiltPage[] {
+function publications(workspace: string, vaultPath: VaultPath, publishing: string | undefined, ledger: ReadLedger): BuiltPage[] {
   return builtPages(workspace).map((page: string) => {
     const subject = shortSubject(join(workspace, SHORT_DIR, page));
-    return { page, state: !subject ? 'never' : subject.file === publishing ? 'current' : publication(subject, vaultPath, readFileSync(subject.abs)) };
+    return { page, state: !subject ? 'never' : subject.file === publishing ? 'current' : publication(subject, vaultPath, readFileSync(subject.abs), { ledger }) };
   });
 }
 
@@ -138,28 +140,28 @@ const messageOf = (caught: unknown): string => (caught instanceof Error ? caught
 
 // The workspace's course page against its files and the publish rows of its lessons. A generated page does not answer for a
 // lesson that was never published and that it does not link: its number may still be wrong while it is being built.
-export function courseState(workspace: string, vaultPath: VaultPath, publishing?: string): CourseState {
+export function courseState(workspace: string, vaultPath: VaultPath, publishing?: string, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
   if (!hasShortCoursePage(workspace)) return { state: 'none', problem: null };
   const source = readFileSync(join(workspace, COURSE_FILE), 'utf8').replaceAll('\r\n', '\n');
   const tags = [...openingTags(source)];
   const generated = tags.some(({ name, attrs, complete }) => complete && name === 'meta' && attrOf(attrs, 'name') === 'generator' && attrOf(attrs, 'content') === GENERATOR);
   const linked = new Set(tags.filter(({ name }) => name === 'a').map(({ attrs }) => attrOf(attrs, 'href')));
   try {
-    const pages = publications(workspace, vaultPath, publishing);
+    const pages = publications(workspace, vaultPath, publishing, ledger);
     const html = courseHtml(workspace, generated ? pages.filter(({ page, state }) => state !== 'never' || linked.has(page)) : pages);
     return { state: !generated ? 'by hand' : html === source ? 'current' : 'stale', problem: null };
   } catch (caught) { return { state: generated ? 'stale' : 'by hand', problem: messageOf(caught) }; }
 }
 
 // Writes the course page, unless one written by hand stands there. Says what it did.
-export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?: string): 'by hand' | 'unchanged' | 'wrote' {
+export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?: string, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): 'by hand' | 'unchanged' | 'wrote' {
   const folder = join(workspace, SHORT_DIR);
   const file = join(workspace, COURSE_FILE);
   assertInsideWorkspaceFolder(workspace, folder, file, { regular: true });
-  const { state } = courseState(workspace, vaultPath, publishing);
+  const { state } = courseState(workspace, vaultPath, publishing, { ledger });
   if (state === 'by hand') return state;
   // Before the answer 'unchanged', since every built lesson counts here.
-  const html = courseHtml(workspace, publications(workspace, vaultPath, publishing));
+  const html = courseHtml(workspace, publications(workspace, vaultPath, publishing, ledger));
   if (state === 'current') return 'unchanged';
   mkdirSync(folder, { recursive: true });
   writeAtomic(file, html, { vaultPath: workspace });
@@ -168,9 +170,9 @@ export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?
 
 // teach lint on the course page. A stale generated page is a finding: the comparison is exact and one command ends it. One
 // written by hand is a warning, and only where teach course could write another.
-export function courseFindings(workspace: string, vaultPath: VaultPath): CourseFinding[] {
+export function courseFindings(workspace: string, vaultPath: VaultPath, options?: { ledger?: ReadLedger }): CourseFinding[] {
   let course: CourseState;
-  try { course = courseState(workspace, vaultPath); } catch { return []; /* the secret check names an unreadable file */ }
+  try { course = courseState(workspace, vaultPath, undefined, options); } catch { return []; /* the secret check names an unreadable file */ }
   const { state, problem } = course;
   if (state === 'stale') return [{ code: 'SHORT_COURSE_STALE', file: COURSE_FILE, message: `the page is not what teach course writes now from ${MISSION_FILE}, ${PATH_FILE} and the published lessons${problem === null ? '; run teach course' : `: ${displayPath(problem)}`}`, warning: false }];
   if (state === 'by hand' && problem === null) return [{ code: 'WARN_SHORT_COURSE', file: COURSE_FILE, message: `the page is written by hand, so nothing keeps it in step with ${MISSION_FILE} and ${PATH_FILE}; to have it generated, move it out of ${SHORT_DIR}/ and run teach course`, warning: true }];

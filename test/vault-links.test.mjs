@@ -9,7 +9,7 @@ import { fixVault, lintVault } from '../bin/lib/lintrules.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
-import { LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { PROJECT_CONFIG_FILENAME } from '../bin/lib/projectconfig.ts';
 import { USAGE_LOG } from '../bin/lib/usagelog.ts';
 import { put, testEnv, tmpVault } from './helpers.mjs';
@@ -364,7 +364,7 @@ test('Stop skips an outside vault ledger and gate record refuses it', t => {
   assert.match(result.systemMessage, /skipped/);
   assert.ok(namesPath(result.systemMessage, LEDGER_FILENAME));
 
-  const gate = runCli(vault, 'gate', 'record', draft, 'PASS');
+  const gate = runCli(vault, 'gate', 'record', draft, 'MERIT', 'Fixture', '--manual');
   assert.equal(gate.status, 2, gate.stderr);
   assert.ok(namesPath(gate.stderr, LEDGER_FILENAME), gate.stderr);
   assert.deepEqual(readFileSync(other), bytes);

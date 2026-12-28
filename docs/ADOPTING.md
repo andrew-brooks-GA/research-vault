@@ -76,7 +76,7 @@ The implementation defines a manifest write in the non-check `lint` path and a c
 
 ## 6. Gate the claims, when you want review
 
-A linked symbol can be gated like a document: `gate evidence <file> --changed` lists the changed symbols and their evidence, a fresh `claims-reviewer` agent judges whether the code follows the entries it cites, and `gate record <file> PASS|MERIT "<note>"` stores the verdict keyed to that symbol's text. A later edit to the function reopens only that symbol. The `research-claims-gate` skill specifies this loop for Claude Code.
+A linked symbol can be gated like a document. Start with `gate next <file>`. When a review is due, the printed `gate evidence` command lists the changed symbols and their evidence, a fresh `claims-reviewer` agent judges whether the code follows the entries it cites, and `gate record <file> --reply <reply> --expect <review hash>` derives and stores the verdict keyed to that symbol's text. A later edit to the function reopens only that symbol. The `research-claims-gate` skill specifies this loop for Claude Code.
 
 ## 7. Look at it
 

@@ -1,3 +1,4 @@
+import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -54,7 +55,7 @@ test('gate staged --check accepts staged bytes covered by the run reviewer', { t
   mkdirSync(join(root, 'research'));
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['*.md'] } }));
   const digest = createHash('sha256').update(readFileSync(join(plugin, 'agents/run-reviewer.md'))).digest('hex');
-  teachGate.recordVerdict(root, join(root, 'draft.md'), 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
+  claimsFixture(teachGate, root, join(root, 'draft.md'), 'PASS', { run: 'run-abcdef012345', reviewer: digest });
   writeFileSync(join(root, 'draft.md'), 'Unreviewed working copy.\n');
   const reply = cli('--check');
   assert.ifError(reply.error);
@@ -237,7 +238,7 @@ test('gate staged --check finds the verdict through a symlinked repository path'
   const { root } = repo(t);
   mkdirSync(join(root, 'research'));
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}');
-  teachGate.recordVerdict(root, join(root, 'draft.md'), 'PASS');
+  claimsFixture(teachGate, root, join(root, 'draft.md'), 'PASS');
   const cwd = `${root}-link`;
   symlinkSync(root, cwd, 'dir');
   t.after(() => unlinkSync(cwd));
@@ -271,10 +272,7 @@ function bound(t, binding = { vault: 'research', gates: { globs: ['*.md'] } }) {
   ctx.git('commit', '-qm', 'Baseline');
   mkdirSync(join(ctx.root, 'research'));
   writeFileSync(join(ctx.root, '.research-vault.json'), JSON.stringify(binding));
-  const record = (file) => {
-    const r = ctx.run(process.execPath, [CLI, 'gate', 'record', file, 'PASS']);
-    assert.equal(r.status, 0, r.stderr);
-  };
+  const record = file => claimsFixture(teachGate, ctx.root, file, 'PASS');
   return { ...ctx, record, draft: join(ctx.root, 'draft.md') };
 }
 
@@ -339,7 +337,7 @@ test('gate staged applies the per-unit rule to the staged bytes', (t) => {
   writeFileSync(draft, '# A\n\nOne, unreviewed.\n\n# B\n\nTwo.\n');
   const ok = cli('--check');
   assert.equal(ok.status, 0, ok.stderr);
-  assert.equal(ok.stdout, 'draft.md: PASS (by unit)\n');
+  assert.equal(ok.stdout, 'draft.md: PASS\n');
 });
 
 // The ceiling keeps git from discovering a repository above the fixture.
@@ -417,7 +415,7 @@ test('gate staged refuses a page while an image it reads from outside the reposi
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: ['p.html'] } }));
   writeFileSync(join(root, 'p.html'), '<section data-block="fact"><p>one</p><figure><img src="../assets/s.png" alt="a"><figcaption>c</figcaption></figure></section>\n');
   writeFileSync(join(outer, 'assets', 's.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]));
-  assert.equal(run(process.execPath, [CLI, 'gate', 'record', 'p.html', 'PASS']).status, 0);
+  claimsFixture(teachGate, root, 'p.html', 'PASS');
   assert.equal(run('git', ['add', 'p.html']).status, 0);
   const r = run(process.execPath, [CLI, 'gate', 'staged', '--check']);
   assert.deepEqual([r.status, r.stdout], [1, 'p.html: none (../assets/s.png: staged and working copies differ)\n'], r.stderr);
@@ -713,7 +711,7 @@ function nestedBinding(t, { outer = ['**/*.md'], inner = ['*.md'], vault = 'rese
     writeFileSync(join(ctx.root, file), text);
     ctx.git('add', file);
   };
-  const pass = (folder, file) => teachGate.recordVerdict(join(ctx.root, folder), join(ctx.root, file), 'PASS');
+  const pass = (folder, file) => claimsFixture(teachGate, join(ctx.root, folder), join(ctx.root, file), 'PASS');
   return { ...ctx, stage, pass };
 }
 const LEDGER = '.research-vault-ledger.jsonl';
@@ -1004,7 +1002,7 @@ test('gate staged still gates a code file with a link under a folder that gates.
 test('a verdict recorded before a file is excluded counts again when the exclusion is taken out', { timeout: 60_000 }, (t) => {
   const { root, cli, stage } = excluding(t);
   stage('docs/specs/plan.md', 'A claim.\n');
-  teachGate.recordVerdict(root, join(root, 'docs/specs/plan.md'), 'PASS');
+  claimsFixture(teachGate, root, join(root, 'docs/specs/plan.md'), 'PASS');
   const ledger = readFileSync(join(root, LEDGER));
   const excluded = cli('--check');
   assert.deepEqual([excluded.status, excluded.stdout, excluded.stderr], [0, 'staged gated files: none\n', '']);
@@ -1022,4 +1020,18 @@ test('gate staged matches the gates.exclude of a nested binding at its own folde
   stage('specs/plan.md', 'A claim.\n');
   const r = cli('--check');
   assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'nested/guide.md: none\nspecs/plan.md: none\n', '']);
+});
+
+test('gate staged --check fails for a unit a finding reopened', posix, t => {
+  const ctx = bound(t);
+  writeFileSync(ctx.draft, '# Claim\n\nAn assertion.\n');
+  ctx.record(ctx.draft);
+  ctx.git('add', 'draft.md');
+  assert.equal(ctx.cli('gate', 'staged', '--check').status, 0);
+  reopenClaimsFixture(teachGate, ctx.root, ctx.draft, 'sec:claim');
+  const before = readFileSync(join(ctx.root, '.research-vault-ledger.jsonl'));
+  const staged = ctx.cli('gate', 'staged', '--check');
+  assert.equal(staged.status, 1, `status=${staged.status} signal=${staged.signal} stderr=${staged.stderr}`);
+  assert.equal(staged.stdout, 'draft.md: none\n');
+  assert.deepEqual(readFileSync(join(ctx.root, '.research-vault-ledger.jsonl')), before);
 });

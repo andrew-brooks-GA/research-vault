@@ -8,7 +8,7 @@ import { isInside } from './containment.ts';
 import { bindingSnapshot } from './trust.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT, MIB } from './units.ts';
-import type { CodeLanguage } from './gate-format.ts';
+import type { CodeLanguage } from './gate-contract.ts';
 
 export const EMBEDDING_CHUNK_DEFAULT_CHARS = 800;
 export const EMBEDDING_OVERLAP_DEFAULT_CHARS = 100;

@@ -29,7 +29,8 @@ import { builtPages, courseFindings, pageNumber } from './short-course.ts';
 import { bodyText } from './stored-body.ts';
 import { lintShortFolder, SHORT_DIR } from './short-lesson.ts';
 import { learnerChecks, learnerParts } from './short-advice.ts';
-import { ledgerRoot, ledgerRows } from './gate.ts';
+import type { ReadLedger } from './gate-ledger.ts';
+import { ledgerReader, ledgerRoot, ledgerRows } from './gate-ledger.ts';
 import { teachGate } from './teach-gate.ts';
 import type { StoredTexts } from './short-lesson.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
@@ -54,6 +55,7 @@ type LintContext = {
   teachSchema: Parameters<typeof validateEntry>[1];
   now: Parameters<typeof checkCitations>[3];
   vaultPath?: string | null | undefined;
+  ledger?: ReadLedger;
   lab?: LabConfig | undefined;
   env?: Parameters<typeof labSecretValues>[1] | undefined;
 };
@@ -1395,7 +1397,7 @@ function readLabManifest(ws: string, lintNames?: Record<string, { env: string[] 
 }
 
 // The stored texts a short page's advice is checked against. An entry that cannot be read holds nothing.
-export function storedTexts({ entries, vaultPath }: Pick<LintContext, 'entries' | 'vaultPath'>) {
+export function storedTexts({ entries, vaultPath, ledger = ledgerReader() }: Pick<LintContext, 'entries' | 'vaultPath' | 'ledger'>) {
   const texts = (folder: string, ids: readonly string[], captures?: Map<string, unknown>) => ids.flatMap((id: string) => {
     if (!vaultPath) return [];
     try {
@@ -1432,7 +1434,7 @@ export function storedTexts({ entries, vaultPath }: Pick<LintContext, 'entries' 
       let confirmed = false;
       let ledgerCause: Error | undefined;
       try {
-        confirmed = root !== null && ledgerRows(root).some((row) => row.event === event && row.file === file && row.sha256 === sha256);
+        confirmed = root !== null && ledgerRows(root, ledger).some((row) => row.event === event && row.file === file && row.sha256 === sha256);
       } catch (error) {
         ledgerCause = error instanceof Error ? error : new Error('cannot read the mission ledger');
       }
@@ -1479,7 +1481,8 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
   }
   const values = labSecretValues(lintNames, ctx.env ?? {});
   const shortDir = join(workspaceDir, SHORT_DIR);
-  findings.push(...lintShortFolder(workspaceDir, listedPages(workspaceDir, shortDir, (file) => file.endsWith('.html')), storedTexts(ctx), values), ...courseFindings(workspaceDir, ctx.vaultPath));
+  const ledger = ctx.ledger ?? ledgerReader();
+  findings.push(...lintShortFolder(workspaceDir, listedPages(workspaceDir, shortDir, (file) => file.endsWith('.html')), storedTexts({ ...ctx, ledger }), values), ...courseFindings(workspaceDir, ctx.vaultPath, { ledger }));
   for (const [file, size] of files) {
     if (overSecretCap(size)) {
       findings.push({ code: 'WARN_SECRET_FILE_TOO_LARGE', file, message: `over ${COURSE_SECRET_MAX_MIB} MiB and skipped by the secret check`, warning: true });

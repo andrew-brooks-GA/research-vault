@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { assertInsideWorkspaceFolder } from './containment.ts';
 import { ENTRY_FOLDERS, TYPE_FOLDER } from './fsutil.ts';
-import { coreGate, ledgerRoot } from './gate.ts';
+import { coreGate } from './gate.ts';
+import { ledgerRoot } from './gate-ledger.ts';
 import { sha256Hex } from './hash.ts';
 import { ID_RE } from './citations.ts';
 import { boundSource, candidatePlanState, checkDestinations, handleBytes, isKept, renderInPart, reviewCandidate } from './research-candidate.ts';
@@ -404,7 +405,7 @@ function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict):
     if (coreGate.hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
     const state = coreGate.draftState(root, path);
     if (state.sha256 !== row.sha256) return 'input-changed';
-    coreGate.recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
+    coreGate.recordRunPass(root, path, { sha256: row.sha256, run: ctx.runKey, reviewer: verdict.reviewer, note: ledgerNote(ctx.runKey, verdict.instructions) }, ctx.vault);
   } catch (error) { return errorCode(error) === 'DRAFT_CHANGED' ? 'input-changed' : 'ledger-io'; }
   return undefined;
 }

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isInside } from './containment.ts';
 import { SKIP_DIRS } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
-import type { GateFormatProvider, GateUnit } from './gate-format.ts';
+import type { GateFormatProvider, GateUnit } from './gate-contract.ts';
 import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { SHORT_DIR } from './short-lesson.ts';

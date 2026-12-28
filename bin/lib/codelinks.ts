@@ -21,7 +21,7 @@ import { isInside, realLocation } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
 import { sha256Hex } from './hash.ts';
-import type { CodeLanguage, GateCut, GateFormatProvider, GatePin, GateUnit } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, GatePin, GateUnit } from './gate-contract.ts';
 
 type CodeConfig = NonNullable<ReturnType<typeof parseProjectConfig>['code']>;
 type CodeLink = { line: number; id: string; key: string | null; version: string | null; symbol: string | null };

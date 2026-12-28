@@ -173,7 +173,8 @@ test('a value or positional that starts with a single dash is read as before', (
   fixtureVault(join(repo, 'v'));
   writeFileSync(join(repo, '.research-vault.json'), '{"vault":"v"}\n');
   writeFileSync(join(repo, 'reply.md'), 'See 2026-01-01-fx-doc.\n');
-  const gate = spawnSync(process.execPath, [CLI, 'gate', 'record', 'reply.md', 'MERIT', '-odd note'], { cwd: repo, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  writeFileSync(join(repo, 'GATE-LOG.md'), '## -odd note\n');
+  const gate = spawnSync(process.execPath, [CLI, 'gate', 'record', 'reply.md', 'MERIT', '-odd note', '--manual'], { cwd: repo, env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.equal(gate.status, 0, gate.stderr);
   assert.equal(JSON.parse(readFileSync(join(repo, '.research-vault-ledger.jsonl'), 'utf8')).note, '-odd note');
 });
@@ -185,7 +186,8 @@ test('a gate note that starts with a dash and holds another dash is recorded ver
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"v"}\n');
   for (const [file, note] of [['a.md', '-re-checked by hand'], ['b.md', '-a note -- with dashes']]) {
     writeFileSync(join(root, file), 'See 2026-01-01-fx-doc.\n');
-    const r = spawnSync(process.execPath, [CLI, 'gate', 'record', file, 'MERIT', note], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    writeFileSync(join(root, 'GATE-LOG.md'), `## ${note}\n`);
+    const r = spawnSync(process.execPath, [CLI, 'gate', 'record', file, 'MERIT', note, '--manual'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
     assert.equal(r.status, 0, `${note}: ${r.stdout}${r.stderr}`);
   }
   const notes = readFileSync(join(root, '.research-vault-ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).note);

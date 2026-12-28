@@ -67,7 +67,7 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
   assert.match(fm, /^name: research-claims-gate$/m);
   assert.match(fm, /^description: Use when a draft that cites vault evidence is about to be shown, sent or taught/m);
   assert.match(fm, /^argument-hint: \S/m);
-  for (const s of ['check --check', 'gate evidence', 'subagent_type: research-vault:claims-reviewer', 'GATE-LOG.md', 'gate record']) {
+  for (const s of ['gate next', 'gate evidence', 'subagent_type: research-vault:claims-reviewer', 'GATE-LOG.md', 'gate record']) {
     assert.ok(body.includes(s), `skill body lacks ${s}`);
   }
 });
@@ -75,7 +75,7 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
 // Source-scan guard: the size diagnostic must point to an actual step in the installed skill.
 test('the claims-gate skill has the section the size line names', () => {
   const line = renderEvidenceSize({
-    units: 1, entries: 1, bytes: 1_000_001, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [],
+    units: 1, entries: 1, bytes: 1_000_001, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [],
   });
   const section = line.match(/"([^"]+)"/)?.[1];
   assert.ok(section, `no quoted section name in ${line}`);
@@ -197,7 +197,7 @@ test('research-vault-usage tells the agent to take search terms from manifest --
 
 test('the claims-gate skill holds the packet rules and the rule for edits after round two (spec 54 items 5 and 7)', () => {
   const skill = read('skills/research-claims-gate/SKILL.md');
-  for (const s of ['--packet', '--run <run key>', 'can fail a draft and cannot pass one', 'After round two change only the sentences a finding names', 'record `MERIT`, never `PASS`']) assert.ok(skill.includes(s), s);
+  for (const s of ['--packet', '--run <run key>', 'can fail a draft and cannot pass one', 'After round two change only the sentences a finding names', 'MERIT "<heading>" --expect <hash>']) assert.ok(skill.includes(s), s);
   assert.ok(read(WORKFLOW).includes('--run ${args.runKey}'), 'the Write step puts the run key in its quote rows');
 });
 

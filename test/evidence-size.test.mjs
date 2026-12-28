@@ -13,7 +13,7 @@ const NOTE = '2026-01-01-note';
 const UNCITED_DRAFT = `# Title\n\n## Without citations\n\nAn introduction.\n\n## With citations\n\nSee ${SOURCE}.\n`;
 
 test("a list over 1000000 bytes names the skill's section, and one of exactly 1000000 bytes does not", () => {
-  const counts = { units: 1, entries: 1, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [] };
+  const counts = { units: 1, entries: 1, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] };
   const notice = '; over 1000000 bytes, see "A large list" in the research-claims-gate skill';
   assert.equal(renderEvidenceSize({ ...counts, bytes: 1_000_001 }), `gate: evidence size: 1 unit, 1 entry, 1000001 bytes${notice}`);
   assert.equal(renderEvidenceSize({ ...counts, bytes: 1_000_000 }), 'gate: evidence size: 1 unit, 1 entry, 1000000 bytes');
@@ -46,10 +46,10 @@ function fixture(t, text = UNCITED_DRAFT) {
   return { vault, source, bytes, gate };
 }
 
-test('gate evidence reports units, entries and bytes on standard error and leaves standard output as it was', (t) => {
+test('gate evidence reports units, entries and bytes on standard error and prints the round on standard output', (t) => {
   const { bytes, gate } = fixture(t, `# Claim\n\nSee ${SOURCE}.\n`);
   const { stdout, stderr } = gate();
-  assert.equal(stdout.split('review hash: ')[0], '2026-01-01-direct [source, active]\n');
+  assert.match(stdout, /^2026-01-01-direct \[source, active\]\nunit sec:claim draft\.md:1-3 prose u1 evidence:own\nreply format:\n/);
   assert.equal(stderr, `gate: evidence size: 1 unit, 1 entry, ${bytes} bytes\n`);
 });
 
@@ -65,36 +65,38 @@ test('gate evidence counts a source listed only behind a note apart from one the
   assert.equal(gate().stderr, `gate: evidence size: 1 unit, 3 entries, ${bytes + behindBytes + noteBytes} bytes; 1 entry and ${behindBytes} bytes only behind notes\n`);
 });
 
-test('gate evidence names the changed units that took the whole file\'s evidence', (t) => {
+test('gate evidence names the changed units with no evidence', (t) => {
   const { bytes, gate } = fixture(t);
   assert.equal(gate('--changed').stderr,
-    `gate: evidence size: 3 units, 1 entry, ${bytes} bytes; 2 units with no citation took the whole file's evidence: sec:title, sec:without-citations\n`);
+    `gate: evidence size: 3 units, 1 entry, ${bytes} bytes; 2 units have no evidence: sec:title, sec:without-citations\n`);
 });
 
 test('gate evidence names five of seven such units and counts the rest', (t) => {
   const headings = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'];
   const { bytes, gate } = fixture(t, headings.map(name => `## ${name}\n`).join('\n') + `\n## Cited\n\nSee ${SOURCE}.\n`);
   assert.equal(gate('--changed').stderr,
-    `gate: evidence size: 8 units, 1 entry, ${bytes} bytes; 7 units with no citation took the whole file's evidence: sec:one, sec:two, sec:three, sec:four, sec:five and 2 more\n`);
+    `gate: evidence size: 8 units, 1 entry, ${bytes} bytes; 7 units have no evidence: sec:one, sec:two, sec:three, sec:four, sec:five and 2 more\n`);
 });
 
 test('gate evidence --json carries the size as an object and prints no size line', (t) => {
   const { bytes, gate } = fixture(t, `# Claim\n\nSee ${SOURCE}.\n`);
   const { stdout, stderr } = gate('--json');
   assert.deepEqual(JSON.parse(stdout).size, {
-    units: 1, entries: 1, bytes, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [],
+    units: 1, entries: 1, bytes, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [],
   });
   assert.equal(stderr, '');
 });
 
-test('a round that is not narrowed names no unit under wholeFileUnits', (t) => {
-  const { gate } = fixture(t);
-  assert.deepEqual(JSON.parse(gate('--json').stdout).size?.wholeFileUnits, []);
+test('an unnarrowed round reports a section that asks for the whole draft', (t) => {
+  const { gate } = fixture(t, UNCITED_DRAFT.replace('# Title', '# Title\n<!-- evidence: all -->'));
+  assert.deepEqual(JSON.parse(gate('--json').stdout).size?.wholeFileUnits, ['sec:title']);
 });
 
-test('gate evidence --json names the units that took the whole file\'s evidence under size and nowhere else', (t) => {
-  const { gate } = fixture(t);
+test('gate evidence --json names whole-draft and uncited units only under size', (t) => {
+  const { gate } = fixture(t, UNCITED_DRAFT.replace('# Title', '# Title\n<!-- evidence: all -->'));
   const result = JSON.parse(gate('--changed', '--json').stdout);
-  assert.deepEqual(result.size?.wholeFileUnits, ['sec:title', 'sec:without-citations']);
+  assert.deepEqual(result.size?.wholeFileUnits, ['sec:title']);
+  assert.deepEqual(result.size?.uncitedUnits, ['sec:without-citations']);
+  assert.equal(Object.hasOwn(result, 'uncitedUnits'), false);
   assert.equal(Object.hasOwn(result, 'wholeFileUnits'), false);
 });

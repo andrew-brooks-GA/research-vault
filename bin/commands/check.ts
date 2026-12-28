@@ -18,10 +18,13 @@ import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { isFitScratchPath } from '../lib/fit-store.ts';
 import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
+import { ledgerReader } from '../lib/gate-ledger.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
-import { ledgerRoot } from '../lib/gate.ts';
+import { ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { screenText } from '../lib/screen.ts';
+import { CHECK_DISPLAY_MAX as DISPLAY_MAX, VERIFICATION_REQUIRED, ambiguous, renderCheckRow, where } from '../lib/check-render.ts';
+import type { CodeRow, ProseRow, ReportRow } from '../lib/check-render.ts';
 import { textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -29,12 +32,6 @@ import type { ExitCode } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
-type ProseRow = ReturnType<typeof checkCitations>[number];
-type CodeRow = ReturnType<typeof checkCodeLinks>[number] & {
-  approval?: 'approved' | 'pending'; verification?: 'recorded' | 'required';
-};
-type RowKeys<Row> = Row extends unknown ? keyof Row : never;
-type ReportRow<Row> = Row extends unknown ? Row & Partial<Record<Exclude<RowKeys<ProseRow | CodeRow>, keyof Row>, never>> : never;
 type FileReport = { file: string } & (
   | { code: true; rows: readonly ReportRow<CodeRow>[]; skipped?: never }
   | { code?: false; rows: readonly ReportRow<ProseRow>[]; skipped?: ReturnType<typeof extractCitationsDetailed>['skipped'] }
@@ -46,16 +43,8 @@ type Summary = { files: number; ok: number; stale: number; uncovered: number; un
 type GlobMatch = { glob: string; files: ReturnType<typeof expandFiles> };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-// Keep paths, citation values and captured versions readable at their usual lengths.
-const DISPLAY_MAX = 4096;
-const CHECK_STATUS_COLUMN_MIN_WIDTH = 9;
-const VERIFICATION_REQUIRED = 'verification required';
 
 export { checkCitations };
-
-// The mark beside an ambiguous row's other reason, in the text output and the report.
-// File-derived values in the CLI text output and Markdown report pass through screenText (S-11).
-const ambiguous = (row: Pick<Row, 'candidates'>) => (row.candidates ? `ambiguous: ${row.candidates.map((candidate: string) => screenText(candidate)).join(', ')}` : '');
 
 // `unattached`, `code` and `verify` appear only when a code file was checked.
 function tally(perFile: readonly FileReport[]) {
@@ -78,11 +67,6 @@ function tally(perFile: readonly FileReport[]) {
   return summary;
 }
 
-// `file:line symbol` for a code row, the file alone for a prose row.
-const where = (fileReport: Pick<FileReport, 'file' | 'code'>, row: Pick<Row, 'line' | 'symbol'>) => {
-  const file = screenText(fileReport.file, DISPLAY_MAX);
-  return fileReport.code ? `${file}:${row.line}${row.symbol ? ` ${screenText(row.symbol)}` : ''}` : file;
-};
 const versionsLine = (versions: Versions) => `versions: ${Object.entries(versions).map(([key, version]: [string, Versions[string]]) => `${screenText(key)}=${screenText(version, DISPLAY_MAX)}`).join(' ') || 'none'}`;
 
 // Citation-shaped values found only inside code: listed, never counted or gated.
@@ -145,6 +129,7 @@ function expandBoundCodeGlob(glob: string, bindingRoot: string, worktreeRoot: st
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode> {
+  const ledger = ledgerReader();
   const clock = new Date();
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const schema = loadSchema(PLUGIN_ROOT);
@@ -263,7 +248,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
       const links = extractCodeLinks(text, lang);
       const rows = checkCodeLinks(links, entries, schema, versions, now);
       const root = ledgerRoot(abs, vaultPath);
-      const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, code: { lang, versions } });
+      const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, ledger, code: { lang, versions } });
       return { file, code: true, rows: withCodeApproval(codeRowsWithUnits(rows, links, codeUnits(text, lang)), decision) };
     }
     const { citations, skipped } = extractCitationsDetailed(text);
@@ -278,13 +263,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
       for (const row of fileReport.rows) {
         const requiresVerification = row.verification === 'required';
         if (row.status === 'ok' && !row.unverified && !row.candidates && !requiresVerification) continue;
-        const verifyOnly = row.status === 'ok' && requiresVerification;
-        const note = row.reason ? screenText(row.reason) : row.unverified ? `${screenText(row.id)}, unverified` : !fileReport.code && row.id ? `${screenText(row.id)}, ${screenText(row.volatility)}` : '';
-        const verification = verifyOnly ? `${VERIFICATION_REQUIRED}: ${screenText(row.key)} ${screenText(row.version, DISPLAY_MAX)}` :
-          requiresVerification ? VERIFICATION_REQUIRED : '';
-        const tag = [note, ambiguous(row), verification].filter(Boolean).join('; ');
-        const label = verifyOnly ? 'VERIFY' : row.status.toUpperCase();
-        process.stdout.write(`${label.padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(fileReport, row)}  ${screenText(row.value, DISPLAY_MAX)}${tag ? `  (${tag})` : ''}\n`);
+        process.stdout.write(renderCheckRow(fileReport, row) + '\n');
       }
     }
     for (const line of skippedLines(perFile)) process.stdout.write(line + '\n');

@@ -720,7 +720,8 @@ test('a passing review writes one synthesis row that the gate accepts', async t 
 
 test('a gate record note naming the run cannot replace the run ledger row', boundCommand, async t => {
   const fx = await plan(fixture(t));
-  const commandRow = command(fx, ['gate', 'record', fx.paths.synthesis, 'PASS', 'research run ' + fx.runKey]);
+  writeFileSync(join(fx.vault, 'GATE-LOG.md'), '## research run ' + fx.runKey + '\n');
+  const commandRow = command(fx, ['gate', 'record', fx.paths.synthesis, 'MERIT', 'research run ' + fx.runKey, '--manual']);
   assert.equal(commandRow.status, 0, commandRow.stderr);
   const [manual] = rows(fx.ledger);
   assert.equal(manual.run, undefined);
@@ -861,13 +862,14 @@ for (const [label, digest, expected] of [
   });
 }
 
-test('gate record still writes the original CLI row with the claims reviewer hash', boundCommand, t => {
+test('gate record writes manual MERIT with the claims reviewer hash', boundCommand, t => {
   const fx = fixture(t);
   const path = join(fx.vault, 'draft.md');
   writeFileSync(path, '# A draft\n\nA statement.\n');
-  assert.equal(command(fx, ['gate', 'record', path, 'PASS', 'manual note']).status, 0);
+  writeFileSync(join(fx.vault, 'GATE-LOG.md'), '## manual note\n');
+  assert.equal(command(fx, ['gate', 'record', path, 'MERIT', 'manual note', '--manual']).status, 0);
   const [row] = rows(fx.ledger);
-  assert.deepEqual(Object.keys(row).sort(), ['event', 'file', 'manual', 'note', 'reviewer', 'sha256', 'ts', 'units', 'verdict']);
+  assert.deepEqual(Object.keys(row).sort(), ['covers', 'event', 'file', 'format', 'manual', 'note', 'reviewer', 'sha256', 'ts', 'units', 'verdict']);
   assert.equal(row.reviewer, sha(readFileSync(EXISTING_REVIEWER)));
 });
 
@@ -1311,4 +1313,16 @@ test('a protected store-text run carries a fenced source through judge, plan, re
     plan: staged.plan.status, review: reviewed.review.status, publication: reviewed.publication.status, report: final.review.status,
     outcome: final.outcome, reportedQuote: final.view.notes[0].text.includes(extra),
   }, { body: expected, addedQuoteAt: '3', plan: 'complete', review: 'decided', publication: 'complete', report: 'decided', outcome: 'answered', reportedQuote: true });
+});
+
+test('a run row is refused for a reviewer that is not installed', t => {
+  const fx = fixture(t);
+  const file = join(fx.vault, 'draft.md');
+  const bytes = '# Draft\n';
+  writeFileSync(file, bytes);
+  assert.throws(() => teachGate.recordRunPass(fx.vault, file, {
+    sha256: sha(bytes), run: fx.runKey, reviewer: 'c'.repeat(64), note: 'Fixture',
+  }), /reviewer is not installed/);
+  assert.equal(existsSync(fx.ledger), false);
+  assert.equal(readFileSync(file, 'utf8'), bytes);
 });

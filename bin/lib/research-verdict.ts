@@ -8,7 +8,7 @@
 // The correction round's reviewer hands in a verdict on the second candidate, stored as verdict-2.json: it decides
 // each entry that was not kept.
 import { readdirSync } from 'node:fs';
-import { runReviewerHash } from './gate.ts';
+import { runReviewerHash } from './gate-ledger.ts';
 import type { Refusal } from './research-contract.ts';
 import { DRAFT_KINDS } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';

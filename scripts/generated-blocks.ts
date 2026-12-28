@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { CLAIMS_EVENTS, GATE_ACTIONS, VERDICTS } from '../bin/lib/gate-contract.ts';
 import { EXIT_FAIL } from '../bin/lib/exit-codes.ts';
 import { ITEM_CODE_TEXTS, ITEM_KINDS, NEXT_STEPS, SLOT_STATES, STAGES, STEP_REFUSALS, STEP_STATUSES } from '../bin/lib/research-contract.ts';
 import type { ItemCode } from '../bin/lib/research-contract.ts';
 
-type Block = { name: string; render: () => string };
+type Block = { name: string; render: () => string; markers?: readonly [string, string] };
 type FileBlock = Block & { file: string };
 const FIRST_ARGUMENT = 2;
 
@@ -33,6 +34,16 @@ function clerkSchema(): string {
   return `const clerkResult = ${JSON.stringify(schema)}`;
 }
 
+function gateWords(): string {
+  return [
+    '| Kind | Word | Meaning |',
+    '|---|---|---|',
+    ...VERDICTS.map(word => `| Verdict | \`${word}\` | |`),
+    ...Object.entries(CLAIMS_EVENTS).map(([kind, word]) => `| Ledger event | \`${word}\` | ${kind} |`),
+    ...Object.entries(GATE_ACTIONS).map(([word, meaning]) => `| Action | \`${word}\` | ${meaning} |`),
+  ].join('\n');
+}
+
 export const GENERATED_BLOCKS: readonly FileBlock[] = [{
   file: 'workflows/research-orchestrate-protected.js',
   name: 'judge-item-codes',
@@ -44,6 +55,11 @@ export const GENERATED_BLOCKS: readonly FileBlock[] = [{
   file: 'workflows/research-orchestrate-protected.js',
   name: 'clerk-schema',
   render: clerkSchema,
+}, {
+  file: 'docs/REFERENCE.md',
+  name: 'gate-words',
+  markers: ['<!-- <generated gate-words> -->', '<!-- </generated gate-words> -->'],
+  render: gateWords,
 }];
 
 function markerIndex(lines: readonly string[], marker: string): number {
@@ -56,10 +72,10 @@ function markerIndex(lines: readonly string[], marker: string): number {
 }
 
 export function renderBlocks(text: string, blocks: readonly Block[]): string {
-  for (const { name, render } of blocks) {
+  for (const { name, render, markers = [`// <generated ${name}>`, `// </generated ${name}>`] } of blocks) {
     const lines = text.split(/(?<=\n)/);
-    const start = markerIndex(lines, `// <generated ${name}>`);
-    const end = markerIndex(lines, `// </generated ${name}>`);
+    const start = markerIndex(lines, markers[0]);
+    const end = markerIndex(lines, markers[1]);
     if (start >= end) throw new Error(`markers for ${name} are out of order`);
     const newline = lines[start]?.endsWith('\r\n') ? '\r\n' : '\n';
     const rendered = render();

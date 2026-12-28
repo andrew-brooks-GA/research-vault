@@ -1,3 +1,4 @@
+import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ function workspace(t, mission = '# Mission\n') {
 }
 
 const fit = (ctx) => assert.equal(recordFit(ctx.root, fitSubject(ctx.draft)).verdict, 'FITS');
-const claims = (ctx) => teachGate.recordVerdict(ctx.root, ctx.draft, 'PASS');
+const claims = (ctx) => claimsFixture(teachGate, ctx.root, ctx.draft, 'PASS');
 const lint = (ctx) => lintWorkspace(ctx.ws, { entries: [], schema: SCHEMA, teachSchema: TEACH, vaultPath: ctx.vault });
 const lessonFiles = (ctx) => [ctx.draft, ctx.page, ctx.ledger].map((file) => existsSync(file) ? readFileSync(file, 'utf8') : null);
 
@@ -226,4 +227,15 @@ test('teach next keeps a draft-only path line on the fringe and holds its depend
   finally { process.stdout.write = write; }
   assert.equal(await result, 0);
   assert.deepEqual(out.split('\n').filter((line) => line.startsWith('fringe:')), [`fringe: 1. Find the total | after: floor | lesson: ${ID}`]);
+});
+
+test('teach publish refuses a draft with a reopened unit and writes no page', t => {
+  const ctx = workspace(t);
+  claims(ctx);
+  fit(ctx);
+  reopenClaimsFixture(teachGate, ctx.root, ctx.draft, 'all');
+  const before = lessonFiles(ctx);
+  assert.throws(() => publishLesson(ctx.ws, ID, ctx.vault), /claims verdict/);
+  assert.equal(existsSync(ctx.page), false);
+  assert.deepEqual(lessonFiles(ctx), before);
 });

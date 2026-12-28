@@ -1,3 +1,4 @@
+import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 // The recorded checks of a short lesson page (bin/lib/short-checks.ts) and what teach status, reader, replay, publish,
 // serve and export do with them. No test starts docker: a script of that name stands in for it where a replay runs.
 import { test } from 'node:test';
@@ -51,7 +52,7 @@ function course(t, html, { bound = true, name = 'ws' } = {}) {
     sent: () => recordShort(subject, vault, { event: 'reader-sent', sha256: createHash('sha256').update(readFileSync(page)).digest('hex'), parts: {} }, NOW),
     reader: (verdict = 'GETS THROUGH') => recordShort(subject, vault, { event: 'reader', sha256: createHash('sha256').update(readFileSync(page)).digest('hex'), verdict }, NOW),
     fixed: () => recordShort(subject, vault, { event: 'reader-fixed', sha256: 'fixed' }, NOW),
-    claims: () => teachGate.recordVerdict(ws, page, 'PASS'),
+    claims: () => claimsFixture(teachGate, ws, page, 'PASS'),
   };
   const ledger = () => (existsSync(join(ws, LEDGER)) ? readFileSync(join(ws, LEDGER), 'utf8') : '');
   const state = () => shortState(subject, vault, readFileSync(page));
@@ -265,7 +266,7 @@ test('CLI teach publish counts a lint finding for a page whose name lint redacts
   rmSync(page);
   writeFileSync(join(ws, name), READING.replace('data-cite="2026-01-01-example-source"', 'data-cite=""'));
   for (const row of [{ event: 'reader', sha256: 'read', verdict: 'GETS THROUGH' }, { event: 'reader-fixed', sha256: 'read' }]) recordShort(shortSubject(join(ws, name)), vault, row, NOW);
-  teachGate.recordVerdict(ws, join(ws, name), 'PASS');
+  claimsFixture(teachGate, ws, join(ws, name), 'PASS');
   const before = ledger();
   const { status, stderr } = cli(['publish', ws, name]);
   assert.equal(status, 1);
@@ -359,7 +360,7 @@ test('teach serve sends no page of another workspace, though that page may be sh
   mkdirSync(join(other, 'short'), { recursive: true });
   writeFileSync(join(other, 'MISSION.md'), '# Mission\n');
   writeFileSync(join(other, PAGE), READING);
-  teachGate.recordVerdict(made.ws, join(other, PAGE), 'PASS');
+  claimsFixture(teachGate, made.ws, join(other, PAGE), 'PASS');
   const get = await server(t, made);
   assert.deepEqual(await get(`/short/../other/${PAGE}`), { status: 404, text: 'not found\n' });
 });
@@ -383,7 +384,7 @@ test('teach serve sends / to the course page in a course of short lessons only',
 function addLong({ ws }, file = 'lessons/0001-long.html') {
   mkdirSync(join(ws, file, '..'), { recursive: true });
   writeFileSync(join(ws, file), '<!doctype html><html><head><title>Long</title></head><body><h1>Long</h1></body></html>\n');
-  teachGate.recordVerdict(ws, join(ws, file), 'PASS');
+  claimsFixture(teachGate, ws, join(ws, file), 'PASS');
 }
 
 for (const file of ['lessons/0001-long.html', 'drafts/0001-long.html', 'reference/sheet.html']) {
@@ -460,7 +461,7 @@ test('CLI teach export of a course of short lessons only opens at the course pag
   const { root, ws, pass } = course(t, READING);
   pass.claims();
   writeFileSync(join(ws, 'README.md'), '# About\n');
-  teachGate.recordVerdict(ws, join(ws, 'README.md'), 'PASS');
+  claimsFixture(teachGate, ws, join(ws, 'README.md'), 'PASS');
   assert.equal(cli(['export', ws, '--out', join(root, 'out')]).status, 0);
   assert.match(readFileSync(join(root, 'out', 'index.html'), 'utf8'), /url=short\/index\.html/);
 });
@@ -503,7 +504,7 @@ test('CLI teach export leaves out a page of a workspace nested under short/', CL
   mkdirSync(join(nested, 'short'), { recursive: true });
   writeFileSync(join(nested, 'MISSION.md'), '# Mission\n');
   writeFileSync(join(nested, PAGE), READING);
-  teachGate.recordVerdict(ws, join(nested, PAGE), 'PASS');
+  claimsFixture(teachGate, ws, join(nested, PAGE), 'PASS');
   const { status, stdout } = cli(['export', ws, '--out', join(root, 'out')]);
   assert.equal(status, 0);
   assert.match(stdout, /^not gated short\/old\/short\/0001-page\.html$/m);
@@ -905,4 +906,14 @@ test('CLI teach export names a page over 64 KiB without parsing it and writes no
   assert.ok(Date.now() - started < 10_000);
   assert.deepEqual([status, stdout], [1, 'ungated short/0001-page.html: the page is over 64 KiB, the most a short page may have\n']);
   assert.equal(existsSync(join(root, 'out')), false);
+});
+
+test('teach serve refuses a short page with a reopened unit and sends none of it', SERVE, async t => {
+  const fixture = course(t, READING);
+  fixture.pass.claims();
+  reopenClaimsFixture(teachGate, fixture.ws, fixture.page, 'rest');
+  const get = await server(t, fixture);
+  assert.deepEqual(await get(`/${PAGE}`), {
+    status: 403, text: `${PAGE} is not shown: needs a PASS or MERIT for its present content\n`,
+  });
 });

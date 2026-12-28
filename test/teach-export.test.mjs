@@ -1,3 +1,4 @@
+import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 // Spec 48 Tests items 1, 3, 4, 5 and 6: `teach export`, on workspaces built here (nothing under test/fixtures/teach/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -69,7 +70,7 @@ function exportRepo({ ungated = [], step = 'Run <code>fx(3)</code> and look for 
   for (const f of ['lessons/0001-one.html', 'lessons/0002-two.html', 'reference/note.html', 'README.md']) {
     if (ungated.includes(f)) continue;
     const page = join(ws, f);
-    teachGate.recordVerdict(repo, page, 'PASS');
+    claimsFixture(teachGate, repo, page, 'PASS');
     acceptFixtureFit(repo, page);
   }
   return { repo, vault, ws };
@@ -560,7 +561,7 @@ test('a file name and a title from the workspace are escaped in the exported ind
   const { repo, ws } = exportRepo();
   const odd = join(ws, 'reference', 'a"b<i>.html');
   writeFileSync(odd, '<!doctype html><html><head><title>T "<b>x</b>"</title></head><body><h1>T</h1><div data-block="note" data-cite="2026-01-01-fx-doc"><p>n</p></div></body></html>\n');
-  teachGate.recordVerdict(repo, odd, 'PASS');
+  claimsFixture(teachGate, repo, odd, 'PASS');
   const out = outDir();
   assert.equal(cli(ws, '--out', out).status, 0);
   const index = read(out, 'index.html');
@@ -661,7 +662,7 @@ test('a root-absolute link holding the other quote character is made relative', 
     const f = join(w, 'lessons', '0001-one.html');
     writeFileSync(f, readFileSync(f, 'utf8').replace('<h1>', `<p><a href="/reference/x'y z.html">q</a> <a href='/reference/note.html?a="1"#n'>n</a></p><h1>`));
   } });
-  teachGate.recordVerdict(repo, join(ws, 'reference', "x'y z.html"), 'PASS');
+  claimsFixture(teachGate, repo, join(ws, 'reference', "x'y z.html"), 'PASS');
   const out = outDir();
   assert.equal(cli(ws, '--out', out).status, 0);
   const one = read(out, 'lessons/0001-one.html');
@@ -848,7 +849,7 @@ test('an exported task gives check guidance once in its task block, with or with
     .replace(oldPin, labHash(JSON.stringify(['demo', demo])))
     .replace('<section data-block="lab"', `<section data-block="task">${TASK_LAB_START}${labInstruction}</section>$&`)
     .replace('<section data-block="sources">', `${TASK_DEBRIEF}$&`));
-  teachGate.recordVerdict(repo, page, 'PASS');
+  claimsFixture(teachGate, repo, page, 'PASS');
   acceptFixtureFit(repo, page);
 
   const guidance = 'This copy has no automatic check. <code>./check 1</code> works only in the original course folder with the plugin. Use the hints and solution on this page to compare your result.';
@@ -1023,7 +1024,7 @@ test('S.1b keeps a published lesson asset named by a skipped lab lesson', (t) =>
   const published = 'lessons/0002-two.html';
   const page = join(ws, published);
   writeFileSync(page, readFileSync(page, 'utf8').replace('<h1>Two</h1>', '<h1>Two</h1><p><a href="/assets/setup.sh">Download setup</a>.</p>'));
-  teachGate.recordVerdict(repo, page, 'PASS');
+  claimsFixture(teachGate, repo, page, 'PASS');
   acceptFixtureFit(repo, page);
 
   const result = cli(ws, '--out', out, '--skip-ungated');
@@ -1190,4 +1191,16 @@ test('sources.html links an excerpt to the address of the source it is cut from'
   const result = exportWorkspace(ws, { vaultPath: vault, entries: buildManifest(vault).entries, env: {} });
   assert.ok(result.lines.includes(`source ${id} https://example.org/long`), result.lines.join('\n'));
   assert.match(String(result.files.get('sources.html')), /<li id="2026-03-03-long-cut"><a href="https:\/\/example\.org\/long">Long cut<\/a>/);
+});
+
+test('teach export leaves out a lesson with a reopened unit', t => {
+  const { repo, vault, ws } = exportRepo();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const page = 'lessons/0001-one.html';
+  const options = { vaultPath: vault, entries: buildManifest(vault).entries, skipUngated: true };
+  assert.ok(exportWorkspace(ws, options).files.has(page));
+  reopenClaimsFixture(teachGate, repo, join(ws, page), 'model');
+  const result = exportWorkspace(ws, options);
+  assert.equal(result.code, 0);
+  assert.equal(result.files.has(page), false);
 });

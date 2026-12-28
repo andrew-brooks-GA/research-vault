@@ -1,3 +1,5 @@
+import { teachGate } from '../bin/lib/teach-gate.ts';
+import { reopenClaimsFixture } from './helpers.mjs';
 import { setImmediate as nextTurn } from 'node:timers';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 // Spec 58 part one: publishing a selection. The step writes the selected entries with the bytes that were reviewed,
@@ -375,4 +377,31 @@ test('a publication whose claim ran out while it waited writes nothing', { timeo
   assert.deepEqual(ledger(fx), []);
   assert.equal(existsSync(file(fx, 'publication-result.json')), false);
   assert.equal(answer.status, 'more');
+});
+
+test('a published synthesis whose bytes changed gets no run row', async t => {
+  const fx = await decided(t);
+  const synthesis = join(fx.vault, PATHS.synthesis);
+  let bytes;
+  const answer = await step(fx, { event: point => {
+    if (point !== 'after-capture') return;
+    bytes = readFileSync(synthesis, 'utf8') + '\nA change after capture.\n';
+    writeFileSync(synthesis, bytes);
+  } });
+  assert.ok(bytes);
+  assert.deepEqual(answer.publication, { status: 'needs-repair', code: 'input-changed' });
+  assert.deepEqual(ledger(fx), []);
+  assert.equal(readFileSync(synthesis, 'utf8'), bytes);
+});
+
+test('a finding on a published synthesis reopens it and the run outcome stays answered', async t => {
+  const fx = await decided(t);
+  await step(fx);
+  const synthesis = join(fx.vault, PATHS.synthesis);
+  const bytes = readFileSync(synthesis);
+  const [unit] = Object.keys(teachGate.draftState(fx.vault, synthesis).units);
+  reopenClaimsFixture(teachGate, fx.vault, synthesis, unit);
+  assert.equal(teachGate.gateStatus(fx.vault, synthesis, { vaultPath: fx.vault }).verdict, null);
+  assert.equal((await researchReport(fx.runKey, fx.options)).outcome, 'answered');
+  assert.deepEqual(readFileSync(synthesis), bytes);
 });

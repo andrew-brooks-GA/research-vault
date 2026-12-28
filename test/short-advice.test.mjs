@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 // teach lint's advice on short pages (bin/lib/short-advice.ts): a promised time, a start-over part that leaves a later
 // block out, a tool version no run printed, and a learner's statement that no longer holds the mission's lines.
 import { test } from 'node:test';
@@ -718,7 +719,7 @@ function readyPage(t) {
   const page = join(course.ws, 'short', '0001-page.html');
   const subject = shortSubject(page);
   recordShort(subject, course.vault, { event: 'reader', verdict: 'GETS THROUGH', sha256: 'read' }, new Date());
-  teachGate.recordVerdict(course.ws, page, 'PASS');
+  claimsFixture(teachGate, course.ws, page, 'PASS');
   return { course, page };
 }
 

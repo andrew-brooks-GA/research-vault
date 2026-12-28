@@ -1,6 +1,7 @@
 // Claims decisions over a draft and the ledger as read by the gate instance.
 import type { pinProblem } from './codelinks.ts';
-import type { GatePin, GateUnit } from './gate-format.ts';
+import type { GatePin, GateUnit } from './gate-contract.ts';
+import { CLAIMS_EVENT, PASSING_VERDICTS } from './gate-contract.ts';
 import { isRecord } from './unknowns.ts';
 
 type LedgerRow = Readonly<Record<string, unknown>>;
@@ -51,10 +52,9 @@ export type UnitPins = Record<string, PinRecord[]>;
 export const isExcerptMap = (value: unknown): value is UnitExcerpts =>
   isRecord(value) && Object.values(value).every(held => isRecord(held) && Object.values(held).every(print => typeof print === 'string'));
 
-const SATISFIES = new Set(['PASS', 'MERIT']);
-export const passing = (verdict: unknown) => typeof verdict === 'string' && SATISFIES.has(verdict);
+export const passing = (verdict: unknown) => PASSING_VERDICTS.some(passingVerdict => passingVerdict === verdict);
 const knownReviewer = (value: unknown, hashes: readonly (string | null)[]) => value == null || hashes.some(hash => hash === value);
-const isPassingClaim = (row: LedgerRow, file: string) => row.event === 'claims' && row.file === file && passing(row.verdict);
+const isPassingClaim = (row: LedgerRow, file: string) => row.event === CLAIMS_EVENT && row.file === file && passing(row.verdict);
 
 // A row written before the reviewer field keeps standing. A malformed excerpt map disqualifies a row.
 export const isPassingRow = (row: LedgerRow, file: string, hashes: readonly (string | null)[]) =>
@@ -162,7 +162,7 @@ export function versionVerification(snapshot: GateSnapshot, passingRows = standi
   }).map(pin => ({ unit, ...pin })));
 }
 
-export function gateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
+export function legacyGateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
   const passingRows = standingRows(snapshot);
   const approval = contentApproval(snapshot, passingRows);
   const freshness = pinFreshness(snapshot, compare);

@@ -1,0 +1,312 @@
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
+import { contentHash } from './gate-format.ts';
+import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
+import type { LedgerRow } from './gate-ledger.ts';
+import { checkQuotes, claimsTable, readReply } from './gate-reply.ts';
+import type { ValidatedReply } from './gate-reply.ts';
+import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
+import type { PlannedRound } from './gate-round.ts';
+import { RUN_KEY } from './research-run.ts';
+import { isPlainName, screenName, screenText } from './screen.ts';
+import { errorCode, isRecord, parseJson } from './unknowns.ts';
+
+const FINDING_DIGITS = 8;
+const FINDING_ID = /\bF-[a-f0-9]{8}\b/g;
+const HASH_DISPLAY_DIGITS = 12;
+const HEADING_TITLE_GROUP = 2;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
+export const REVIEW_DETAIL = /^[a-zA-Z0-9._-]{1,64}\/[a-zA-Z0-9._-]{1,64}$/;
+
+type Gate = Parameters<typeof prepareRound>[0] & {
+  recordContext: (root: string, file: string) => {
+    logFolder: string | null;
+    code: () => ReturnType<Parameters<typeof prepareRound>[0]['workingCodeContext']>;
+  };
+};
+type Prepared = ReturnType<typeof prepareRound>;
+type RecordRequest = {
+  extra: readonly string[];
+  expect?: string | undefined;
+  note?: string | undefined;
+  reply?: Buffer | undefined;
+  requested?: string | undefined;
+  observed?: string | undefined;
+  manual?: boolean;
+  ackScripts?: boolean;
+};
+type Decision = { status: 0 | 1; text: string; row?: LedgerRow };
+
+function headings(text: string) {
+  let fence: string | undefined;
+  return text.split(/\r?\n/).flatMap((line, index) => {
+    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && !fence) { fence = marker; return []; }
+    if (marker && fence && marker.startsWith(fence)) { fence = undefined; return []; }
+    if (fence) return [];
+    const match = HEADING.exec(line);
+    return match?.[1] && match[HEADING_TITLE_GROUP] ? [{ level: match[1].length, title: match[HEADING_TITLE_GROUP], index }] : [];
+  });
+}
+
+function meritSection(folder: string, note: string) {
+  let text;
+  try { text = readFileSync(join(folder, 'GATE-LOG.md'), 'utf8'); }
+  catch (error) { if (errorCode(error) === 'ENOENT') return undefined; throw error; }
+  const marks = headings(text);
+  const heading = marks.findLast(mark => mark.title === note);
+  if (!heading) return undefined;
+  const next = marks.find(mark => mark.index > heading.index && mark.level <= heading.level);
+  return text.split(/\r?\n/).slice(heading.index + 1, next?.index).join('\n');
+}
+
+function reviewDetail(value: string | undefined) {
+  const [model, effort] = value?.split('/') ?? [];
+  return { model: model || 'unknown', effort: effort || 'unknown' };
+}
+
+function decodeReply(bytes: Buffer) {
+  const text = bytes.toString('utf8');
+  let report;
+  try { report = parseJson(text); } catch { return { text }; }
+  if (!isRecord(report) || report.host !== 'codex' || typeof report.response !== 'string') return { text };
+  const detail = `${report.configuredModel}/${report.configuredEffort}`;
+  return {
+    text: report.response,
+    requested: REVIEW_DETAIL.test(detail) && typeof report.configuredModel === 'string' &&
+      typeof report.configuredEffort === 'string' ? detail : undefined,
+  };
+}
+
+function roundOutcome(round: PlannedRound, reply: ValidatedReply, ackScripts: boolean) {
+  if (reply.outside.length || reply.units.some(unit => unit.state === 'failing')) return FAIL_AS_SENT;
+  if (round.mode === 'packet') return 'packet';
+  if (reply.units.some(unit => unit.state === 'unanswered') || round.final) return 'provisional';
+  if ([...round.pending].some(unit => !round.asked.includes(unit) && !round.kept.has(unit) &&
+    !(ackScripts && round.scripts.includes(unit)))) return 'provisional';
+  return PASS;
+}
+
+function baseRow(prepared: Prepared) {
+  const { review: { state, snapshot }, now } = prepared;
+  return { format: ROW_FORMAT, ts: now.toISOString(), file: snapshot.file, sha256: state.sha256 };
+}
+
+function refusal(prepared: Prepared, problem: string): Decision {
+  return { status: 1, text: `gate: ${screenName(prepared.review.snapshot.file)}: ${problem}; nothing recorded` };
+}
+
+function changed(prepared: Prepared, expect: string, round: PlannedRound): Decision {
+  return refusal(prepared, `--expect is the review hash of no round of this draft as it is now. It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed since gate evidence (review hash ${expect.slice(0, HASH_DISPLAY_DIGITS)}, now ${round.reviewHash})`);
+}
+
+function recordCoverage(prepared: Prepared, round: PlannedRound, covers: readonly string[], whole: boolean) {
+  const excerpts: Record<string, Record<string, string>> = {};
+  const pins: Record<string, object[]> = {};
+  for (const unit of covers) {
+    const judged = round.kept.get(unit)?.evidence ?? round.unitEvidence.get(unit) ?? prepared.review.evidenceForUnit(unit, round.extra);
+    const excerptIds = new Set([
+      ...judged.entries.map(({ id }) => id),
+      ...(!whole && round.asked.includes(unit) ? round.evidence.entries.flatMap(entry => entry.excerptOf ? [entry.id] : []) : []),
+    ]);
+    const held: [string, string][] = [];
+    for (const id of excerptIds) {
+      if (!prepared.review.evidence.isExcerpt(id)) continue;
+      const print = prepared.review.evidence.printExcerpt(id);
+      if (print === null) return { problem: `the excerpt ${screenName(id)} does not stand: cut it again from the present text and cite the new entry` };
+      held.push([id, print]);
+    }
+    if (held.length) Object.defineProperty(excerpts, unit, { value: Object.fromEntries(held), enumerable: true });
+    const verified = (round.kept.get(unit)?.evidence.pins ?? round.pins.get(unit) ?? []).filter(pin => pin.evidence !== null);
+    if (verified.length) Object.defineProperty(pins, unit, { value: verified, enumerable: true });
+  }
+  return { ...(Object.keys(excerpts).length && { excerpts }), ...(Object.keys(pins).length && { pins }) };
+}
+
+function passingCoverage(prepared: Prepared, round: PlannedRound, covers: string[], whole: boolean) {
+  const screened = [...round.pending].filter(unit => !isPlainName(unit));
+  if (screened.length) return { problem: `has a changed unit whose name cannot be printed as it is (${screened.map(screenName).join(', ')}); give it a plain name` };
+  return recordCoverage(prepared, round, covers, whole);
+}
+
+function recorded(prepared: Prepared, row: LedgerRow, verdict: string, suffix: readonly string[] = []): Decision {
+  return { status: 0, row, text: [
+    `recorded claims ${verdict} for ${screenName(prepared.review.snapshot.file)} @ ${prepared.review.state.sha256.slice(0, HASH_DISPLAY_DIGITS)}`,
+    ...suffix,
+  ].join('\n') };
+}
+
+function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, request: RecordRequest): Decision {
+  const { note = '', manual, ackScripts, expect } = request;
+  if (expect && expect !== round.reviewHash) return changed(prepared, expect, round);
+  const section = meritSection(folder, note);
+  if (section === undefined) return refusal(prepared, 'GATE-LOG.md has no such heading');
+  const covers = manual ? Object.keys(prepared.review.state.units) : [...round.pending];
+  const scripts = ackScripts ? round.scripts : [];
+  const findings = new Set([...prepared.review.reduced.units.values()].flatMap(unit => unit.findings.map(({ id }) => id)));
+  if (!manual) {
+    const logged = new Set(section.match(FINDING_ID) ?? []);
+    const missing = [...findings].filter(id => !logged.has(id));
+    if (missing.length) return refusal(prepared, `GATE-LOG.md needs the finding ids ${missing.join(', ')}`);
+    const open = covers.filter(unit => !round.kept.has(unit) && !round.needsDecision.includes(unit) && !scripts.includes(unit));
+    if (open.length) return refusal(prepared, `these units still have a round: ${open.map(screenName).join(', ')}`);
+  }
+  const coverage = passingCoverage(prepared, round, covers, Boolean(manual));
+  if (coverage.problem) return refusal(prepared, coverage.problem);
+  return recorded(prepared, {
+    ...baseRow(prepared), event: CLAIMS_EVENT, verdict: MERIT, reviewer: round.reviewer,
+    units: prepared.review.state.units, covers, note, ...coverage,
+    ...(manual ? { manual: true } : { merit: [...findings], scripts, asked: [], extra: round.extra }),
+  }, MERIT);
+}
+
+function findingsOf(reply: ValidatedReply, reviewHash: string) {
+  const finding = (unit: string, claim: string, fix: string, verdict: string) => ({
+    id: `F-${contentHash(JSON.stringify([reviewHash, unit, claim])).slice(0, FINDING_DIGITS)}`,
+    unit, claim: screenText(claim), fix: screenText(fix), verdict,
+  });
+  return [
+    ...reply.units.flatMap(unit => unit.claims.filter(claim => claim.verdict !== 'supported')
+      .map(claim => finding(unit.unit, claim.claim, claim.fix ?? '', claim.verdict))),
+    ...reply.outside.map(item => finding(item.unit, item.finding, '', 'contradicted')),
+  ];
+}
+
+function quotesOf(prepared: Prepared, round: PlannedRound, reply: ValidatedReply) {
+  const texts = new Map(round.evidence.entries.map(({ id }): [string, { text: string } | { image: true }] =>
+    [id, { text: prepared.review.evidence.text(id) ?? '' }]));
+  for (const image of round.evidence.images ?? []) texts.set(image.path, { image: true });
+  const checked = checkQuotes(reply, texts);
+  const counts: Record<string, number> = Object.fromEntries(QUOTE_RESULTS.map(value => [value, 0]));
+  const warnings = [];
+  for (const unit of checked.units) {
+    for (const claim of unit.claims) {
+      for (const item of claim.evidence) {
+        if (!item.result) continue;
+        counts[item.result] = (counts[item.result] ?? 0) + 1;
+        if (item.result === 'other-entry' || item.result === 'missing') {
+          warnings.push(`quote ${item.result}: ${screenName(unit.unit)} ${screenName(item.id)} ${screenText(item.quote)}`);
+        }
+      }
+    }
+  }
+  return { counts, lines: [`quotes: ${Object.entries(counts).map(([key, value]) => `${key} ${value}`).join(', ')}`, ...warnings] };
+}
+
+function decideReply(prepared: Prepared, round: PlannedRound, request: RecordRequest, bytes: Buffer, replyHash: string): Decision {
+  const payload = decodeReply(bytes);
+  const answer = readReply(payload.text, round.reply);
+  const header = { ...baseRow(prepared), round: round.reviewHash, reply: replyHash };
+  if ('problem' in answer) {
+    return {
+      status: 1, text: `unusable claims reply: ${screenText(answer.problem)}`,
+      row: { ...header, event: CLAIMS_UNUSABLE, reason: screenText(answer.problem), reviewHash: prepared.review.state.reviewHash },
+    };
+  }
+  const decision = roundOutcome(round, answer, Boolean(request.ackScripts));
+  if (decision === 'packet') return refusal(prepared, 'a packet round cannot pass a draft');
+  const scripts = request.ackScripts ? round.scripts : [];
+  const covers = [...new Set([...round.asked, ...round.kept.keys(), ...scripts])];
+  const coverage = decision === PASS ? passingCoverage(prepared, round, covers, false) : {};
+  if (coverage.problem) return refusal(prepared, coverage.problem);
+  const findings = findingsOf(answer, round.reviewHash);
+  const quotes = quotesOf(prepared, round, answer);
+  const judged = Object.fromEntries([...new Set([...round.asked, ...answer.outside.map(item => item.unit)])].map(unit => {
+    const evidence = round.unitEvidence.get(unit) ?? prepared.review.evidenceForUnit(unit, round.extra);
+    const result = answer.units.find(item => item.unit === unit);
+    const named = result?.claims.flatMap(claim => claim.evidence.map(({ id }) => id)) ?? [];
+    const ids = [...new Set([...evidence.entries.map(({ id }) => id), ...named.filter(id => round.reply.evidence.has(id))])].sort();
+    const entries = ids.flatMap(id => {
+      const print = prepared.review.evidence.fingerprint(id);
+      return print === null ? [] : [{ id, print }];
+    });
+    return [unit, {
+      ...evidence, entries, hash: prepared.review.state.units[unit],
+      state: result?.state ?? 'outside',
+      ...(result?.state === 'unanswered' && { reason: result.reason }),
+    }];
+  }));
+  const kept = round.mode === 'packet' ? [] : [...round.kept.keys()];
+  const row = {
+    ...header, event: decision === 'provisional' ? CLAIMS_PROVISIONAL : CLAIMS_EVENT,
+    ...(decision !== 'provisional' && { verdict: decision }),
+    ...(decision === PASS && { covers }), ...coverage,
+    reviewer: round.reviewer, units: prepared.review.state.units,
+    asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode, final: round.final,
+    reviewedBy: { requested: reviewDetail(request.requested ?? payload.requested), observed: reviewDetail(request.observed) },
+    quotes: quotes.counts,
+  };
+  return recorded(prepared, row, decision, [
+    claimsTable(answer, round.reply),
+    ...findings.map(item => `${item.id} ${screenName(item.unit)}: ${item.claim} ${item.fix}`.trimEnd()),
+    ...quotes.lines,
+    `supported and kept for the next round: ${[...kept, ...answer.units.filter(unit => round.mode === 'vault' && decision !== PASS && unit.state === 'answered').map(unit => unit.unit)].map(screenName).join(', ') || 'none'}`,
+  ]);
+}
+
+export function createGateRecorder(gate: Gate) {
+  function record(root: string, path: string, vaultPath: string, request: RecordRequest, now = new Date()): Decision {
+    const file = resolve(root, path);
+    const context = gate.recordContext(root, file);
+    const expect = request.expect?.toLowerCase();
+    const replyHash = request.reply && contentHash(request.reply);
+    let result: Decision | undefined;
+    ledgerTransaction(root, ledger => {
+      if (replyHash) {
+        const previous = ledger.byFile.get(gate.ledgerKey(root, file))?.find(({ row }) => row.format === ROW_FORMAT && row.round === expect && typeof row.reply === 'string')?.row;
+        if (previous) {
+          result = previous.reply === replyHash
+            ? { status: previous.event === CLAIMS_UNUSABLE ? 1 : 0, text: 'already recorded' }
+            : { status: 1, text: 'a different reply was already recorded for this round; nothing recorded' };
+          return null;
+        }
+      }
+      const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
+      const attempt = 1 + roundAttempts(prepared.rows);
+      const current = planRound(prepared, { attempt, changed: true, extra: request.extra });
+      if (!request.reply || !replyHash) {
+        result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect });
+      } else {
+        const candidates = [
+          { changed: false }, { changed: true, mode: 'packet' }, { changed: false, mode: 'packet' },
+          { changed: true, final: true }, { changed: true, final: true, mode: 'packet' },
+        ] satisfies Omit<Parameters<typeof planRound>[1], 'attempt'>[];
+        let round = current.reviewHash === expect ? current : undefined;
+        for (const candidate of candidates) {
+          if (round) break;
+          const next = planRound(prepared, { attempt, ...candidate, extra: request.extra });
+          if (!next.finalProblem && next.reviewHash === expect) round = next;
+        }
+        result = round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
+      }
+      return result.row ?? null;
+    }, { now });
+    if (!result) throw new Error('no ledger decision');
+    return result;
+  }
+
+  function recordRunPass(root: string, path: string, { sha256, run, reviewer, note }: {
+    sha256: string; run: string; reviewer: string; note: string;
+  }, vaultPath = root): void {
+    if (!RUN_KEY.test(run)) throw new Error('invalid research run key');
+    const file = resolve(root, path);
+    const context = gate.recordContext(root, file);
+    const now = new Date();
+    ledgerTransaction(root, ledger => {
+      if (!installedReviewerHashes().includes(reviewer)) throw new Error('reviewer is not installed');
+      const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
+      if (prepared.review.state.sha256 !== sha256) throw Object.assign(new Error('draft changed since review'), { code: 'DRAFT_CHANGED' });
+      const { snapshot, state } = prepared.review;
+      if (ledger.byFile.get(snapshot.file)?.some(({ row }) =>
+        row.event === CLAIMS_EVENT && row.verdict === PASS && row.run === run && row.reviewer === reviewer && row.sha256 === sha256)) return null;
+      const covers = Object.keys(state.units);
+      const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows) });
+      const coverage = passingCoverage(prepared, round, covers, true);
+      if (coverage.problem) throw new Error(coverage.problem);
+      return { ...baseRow(prepared), event: CLAIMS_EVENT, verdict: PASS, reviewer, run, note, units: state.units, covers, ...coverage };
+    }, { now });
+  }
+
+  return { record, recordRunPass };
+}

@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs, { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,7 +6,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { TYPE_FOLDER } from '../bin/lib/fsutil.ts';
-import { coreGate, LEDGER_FILENAME } from '../bin/lib/gate.ts';
+import { coreGate } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { testEnv, tmpVault } from './helpers.mjs';
 
@@ -66,9 +68,9 @@ test('gate status skips excerpt lookups for passing rows of other files', (t) =>
   const excerptId = '2026-01-01-other-excerpt';
   const excerptFile = join(vault, TYPE_FOLDER.source, `${excerptId}.md`);
   mkdirSync(excerptFile, { recursive: true });
-  coreGate.recordVerdict(root, other, 'PASS', undefined, undefined, undefined, undefined, {
+  claimsFixture(coreGate, root, other, 'PASS', { fields: {
     excerpts: { 'sec:other-draft': { [excerptId]: 'recorded-print' } },
-  });
+  } });
 
   const lookups = t.mock.method(fs, 'existsSync');
   syncBuiltinESMExports();
@@ -94,6 +96,14 @@ function fitScratchEntry(t, languages) {
     },
   }));
   const entry = write(`${vault}/notes/2026-01-01-total.md`, [
+    '---',
+    'id: 2026-01-01-total',
+    'type: note',
+    'title: Addition',
+    'status: active',
+    'sources: []',
+    'confidence: medium',
+    '---',
     '# Addition',
     'Add the numbers.',
     '## Example',
@@ -108,18 +118,20 @@ test('a code-linked Markdown entry in a fit scratch vault uses sections only in 
   const { root, entry } = fitScratchEntry(t, {
     '.md': { comment: '^<!-- (.*?) -->$', decl: '^function (\\w+)\\(' },
   });
-  assert.deepEqual(Object.keys(teachGate.draftState(root, entry).units), ['sec:addition', 'sec:example']);
+  assert.deepEqual(Object.keys(teachGate.draftState(root, entry).units), ['sec:preamble', 'sec:addition', 'sec:example']);
   assert.deepEqual(Object.keys(coreGate.draftState(root, entry).units), ['sym:total']);
 });
 
-test('only the teaching gate records a fit scratch Markdown PASS without a code language', (t) => {
+test('only the teaching gate records a fit scratch Markdown MERIT without a code language', (t) => {
   const teaching = fitScratchEntry(t);
-  const row = teachGate.recordVerdict(teaching.root, teaching.entry, 'PASS');
-  assert.equal(row.verdict, 'PASS');
+  const decision = { note: 'Fixture', manual: true, extra: [] };
+  writeFileSync(join(teaching.root, 'learn', 'GATE-LOG.md'), '## Fixture\n');
+  const row = teachGate.record(teaching.root, teaching.entry, join(teaching.root, 'learn/.teach-fit/vault'), decision);
+  assert.equal(row.status, 0, row.text);
   assert.equal(existsSync(teaching.ledger), true);
 
   const core = fitScratchEntry(t);
-  assert.throws(() => coreGate.recordVerdict(core.root, core.entry, 'PASS'), {
+  assert.throws(() => coreGate.record(core.root, core.entry, join(core.root, 'learn/.teach-fit/vault'), decision), {
     message: /^no language for \.md in code\.globs/,
   });
   assert.equal(existsSync(core.ledger), false);

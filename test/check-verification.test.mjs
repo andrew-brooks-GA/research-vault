@@ -1,3 +1,4 @@
+import { gateReplyText } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,11 @@ function record(root) {
   assert.equal(evidence.status, 0, evidence.stderr);
   const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence.stdout)?.[1];
   assert.ok(hash, evidence.stdout);
-  const result = run(root, 'gate', 'record', FILE, 'PASS', '--expect', hash);
+  const list = run(root, 'gate', 'evidence', FILE, '--json');
+  assert.equal(list.status, 0, `status=${list.status} signal=${list.signal} stderr=${list.stderr}`);
+  const reply = join(root, 'reply.json');
+  writeFileSync(reply, gateReplyText(JSON.parse(list.stdout)));
+  const result = run(root, 'gate', 'record', FILE, '--reply', reply, '--expect', hash);
   assert.equal(result.status, 0, result.stderr);
 }
 

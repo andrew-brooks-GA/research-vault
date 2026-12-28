@@ -1,3 +1,4 @@
+import { claimsFixture, gateReplyText } from './helpers.mjs';
 // Excerpts (bin/lib/excerpt.ts): passages of a stored source as an entry of their own, how the claims gate lists one in
 // place of the whole document, and that a verdict ends with the text its excerpt was cut from.
 import { test } from 'node:test';
@@ -13,11 +14,12 @@ import { advise } from '../bin/lib/advise.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { captureOperation } from '../bin/lib/capture-operation.ts';
 import { reviewRequest } from '../bin/lib/codex-review.ts';
+import { excerptProblemFrom } from '../bin/lib/excerpt.ts';
 import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { buildExport } from '../bin/lib/exportjsonl.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate.ts';
+import { LEDGER_FILENAME, runReviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { checkQuotes } from '../bin/lib/quotes.ts';
@@ -32,6 +34,16 @@ import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const DOC = '2026-01-01-guide', OTHER = '2026-01-01-manual', URL = 'https://example.org/guide', TITLE = 'Guide excerpt: closing files';
+test('an excerpt reader reports the missing parent to onUnread', () => {
+  const excerpt = '2026-01-02-excerpt';
+  const unread = [];
+  const problem = excerptProblemFrom(excerpt, id => id === excerpt ? {
+    data: { excerpt_of: DOC }, body: '',
+  } : undefined, id => unread.push(id));
+  assert.equal(problem, `its source ${DOC} is gone`);
+  assert.deepEqual(unread, [DOC]);
+});
+
 const FILLER = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} of the guide speaks of something else entirely.\n`).join('\n');
 const RULE = 'Close every file you open.\nThe one exception is a file opened by the runtime, which closes it “itself” - do not close that one.';
 const TEXT = `${FILLER}\n${RULE}\n\nThe handle is a number.\n\n${FILLER.replaceAll('guide', 'appendix')}\nThe handle is a number.\n\nA closed handle can be given out again, so a handle kept after the close may be another file by the time it is used.`;
@@ -76,11 +88,20 @@ function repo(t, { doc = {}, text = TEXT } = {}) {
     try { return { code: await gateCommand({ _: ['gate', ...words], cwd: root, vault, ...flags }), out: out.join(''), err: err.join('') }; }
     finally { [stdout.write, stderr.write] = writes; }
   };
-  const evidence = async (file, flags = {}) => JSON.parse((await gate(['evidence', file], { changed: true, json: true, ...flags })).out);
-  const pass = async (file) => gate(['record', file, 'PASS'], { expect: (await evidence(file)).reviewHash });
+  const evidence = async (file, flags = {}) => {
+    const result = await gate(['evidence', file], { changed: true, json: true, ...flags });
+    assert.equal(result.code, 0, result.err);
+    return JSON.parse(result.out);
+  };
+  const submit = (file, dispatch, answers = {}) => {
+    const reply = join(root, 'reply.json');
+    writeFileSync(reply, gateReplyText(dispatch, answers));
+    return gate(['record', file], { reply, expect: dispatch.reviewHash });
+  };
+  const pass = async file => submit(file, await evidence(file));
   const source = (id) => join(vault, 'sources', `${id}.md`);
   const changeDoc = () => writeFileSync(source(DOC), readFileSync(source(DOC), 'utf8').replace('Paragraph 3 of', 'Paragraph three of'));
-  return { root, vault, cut, excerpt, write, gate, evidence, pass, source, changeDoc, status: (file) => teachGate.gateStatus(root, file, { vaultPath: vault }), ledger: join(root, LEDGER_FILENAME), rows: () => readFileSync(join(root, LEDGER_FILENAME), 'utf8').trim().split('\n') };
+  return { root, vault, cut, excerpt, write, gate, evidence, pass, submit, source, changeDoc, status: (file) => teachGate.gateStatus(root, file, { vaultPath: vault }), ledger: join(root, LEDGER_FILENAME), rows: () => readFileSync(join(root, LEDGER_FILENAME), 'utf8').trim().split('\n') };
 }
 const ids = ({ entries }) => entries.map(({ id }) => id);
 const section = (name, cite, text) => `## ${name}\n<!-- evidence: ${cite} -->\n\n${text}\n`;
@@ -519,31 +540,31 @@ test('only the units judged with the excerpt on their list are open again', asyn
   await pass(file);
   write('docs/a.md', `${readFileSync(file, 'utf8')}\n${section('Handles', OTHER, 'Handles come back.')}`);
   await pass(file);
-  assert.equal(status(file).verdict, 'PASS');
+  assert.equal(status(file).verdict, 'PASS (by unit)');
   changeDoc();
   assert.deepEqual(status(file).units, ['sec:closing']);
 });
 
 test('a table row whose verdict ended is not covered by the same row of another section', async (t) => {
-  const { excerpt, write, pass, evidence, gate, changeDoc, status } = repo(t);
+  const { excerpt, write, pass, evidence, submit, changeDoc, status } = repo(t);
   const table = '| k | v |\n|---|---|\n| handle | number |';
   const file = write('docs/a.md', section('Handles', OTHER, table));
   await pass(file);
   write('docs/a.md', `${readFileSync(file, 'utf8')}\n${section('Closing', excerpt(), `Close every file.\n\n${table}`)}`);
-  const { reviewHash } = await evidence(file, { changed: undefined });
-  assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 0);
+  const dispatch = await evidence(file, { changed: undefined });
+  assert.equal((await submit(file, dispatch)).code, 0);
   assert.equal(status(file).verdict, 'PASS');
   changeDoc();
   assert.deepEqual(status(file).units, ['sec:closing', 'sec:closing/handle']);
 });
 
 test('gate record refuses a PASS on the whole draft while an excerpt on that list does not stand', async (t) => {
-  const { root, excerpt, write, evidence, changeDoc, gate, rows } = repo(t);
+  const { root, excerpt, write, evidence, changeDoc, submit, rows } = repo(t);
   const file = write('docs/a.md', `Close every file (${excerpt()}).\n`);
-  teachGate.recordVerdict(root, file, 'PASS', undefined, teachGate.draftState(root, file).reviewHash, new Date(), { run: 'run-abcdef', reviewer: runReviewerHash() });
+  claimsFixture(teachGate, root, file, 'PASS', { run: 'run-abcdef', reviewer: runReviewerHash() });
   changeDoc();
-  const { reviewHash } = await evidence(file, { changed: undefined });
-  assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 1);
+  const dispatch = await evidence(file, { changed: undefined });
+  assert.equal((await submit(file, dispatch)).code, 1);
   assert.equal(rows().length, 1);
 });
 
@@ -557,54 +578,53 @@ test('a verdict with an excerpt counts again once the stored text is as it was',
 });
 
 test('gate record refuses a PASS when the source of a cited excerpt changed after the evidence list', async (t) => {
-  const { excerpt, write, evidence, changeDoc, gate, ledger } = repo(t);
+  const { excerpt, write, evidence, changeDoc, submit, ledger } = repo(t);
   const file = write('docs/a.md', `Close every file (${excerpt()}).\n`);
-  const { reviewHash } = await evidence(file);
+  const dispatch = await evidence(file);
   changeDoc();
-  const refused = await gate(['record', file, 'PASS'], { expect: reviewHash });
+  const refused = await submit(file, dispatch);
   assert.equal(refused.code, 1);
-  assert.match(refused.err, /does not stand/);
+  assert.match(refused.err, /the evidence.*changed since gate evidence/);
   assert.equal(existsSync(ledger), false);
 });
 
 test('gate record refuses a PASS when a cited excerpt is gone, or is no excerpt any more, after the evidence list', async (t) => {
   for (const drop of [(file) => rmSync(file), (file) => writeFileSync(file, readFileSync(file, 'utf8').replace(/^excerpt_of: .*\n/m, ''))]) {
-    const { excerpt, write, evidence, changeDoc, gate, ledger, source } = repo(t);
+    const { excerpt, write, evidence, changeDoc, submit, ledger, source } = repo(t);
     const id = excerpt(), file = write('docs/a.md', `Close every file (${id}).\n`);
-    const { reviewHash } = await evidence(file);
+    const dispatch = await evidence(file);
     drop(source(id));
     changeDoc();
-    assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 1);
+    assert.equal((await submit(file, dispatch)).code, 1);
     assert.equal(existsSync(ledger), false);
   }
 });
 
 test('gate record refuses the hash of the draft alone when an excerpt is on the list', async (t) => {
-  const { root, excerpt, write, gate, ledger } = repo(t);
+  const { root, excerpt, write, evidence, submit, ledger } = repo(t);
   const file = write('docs/a.md', `Close every file (${excerpt()}).\n`);
-  assert.equal((await gate(['record', file, 'PASS'], { expect: teachGate.draftState(root, file).reviewHash })).code, 1);
+  assert.equal((await submit(file, { ...(await evidence(file)), reviewHash: teachGate.draftState(root, file).reviewHash })).code, 1);
   assert.equal(existsSync(ledger), false);
 });
 
 test('gate record refuses the hash of an earlier round that kept units, in a draft with an excerpt in another section', async (t) => {
-  const { root, excerpt, write, pass, evidence, gate, rows } = repo(t);
+  const { root, excerpt, write, pass, evidence, submit, rows } = repo(t);
   const file = write('docs/a.md', section('Rules', excerpt(), 'Close every file.'));
   await pass(file);
   write('docs/a.md', `${readFileSync(file, 'utf8')}\n${section('Closing', OTHER, 'Close.')}\n${section('Handles', OTHER, 'Handles never come back.')}`);
-  const { reviewHash, dispatchHash } = await evidence(file);
-  writeFileSync(join(root, 'reply.md'), failedReply(OTHER));
-  assert.equal((await gate(['record', file, 'FAIL-as-sent'], { reply: 'reply.md', dispatch: dispatchHash })).code, 0);
-  assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 1);
+  const dispatch = await evidence(file);
+  assert.equal((await submit(file, dispatch, failedReply(OTHER))).code, 0);
+  assert.equal((await submit(file, dispatch)).code, 1);
   assert.equal(rows().length, 2);
 });
 
 test('a review of the whole draft rests each of its units on the excerpts of its whole list', async (t) => {
-  const { excerpt, write, pass, evidence, gate, changeDoc, status } = repo(t);
+  const { excerpt, write, pass, evidence, submit, changeDoc, status } = repo(t);
   const file = write('docs/a.md', section('Closing', excerpt(), 'Close every file.'));
   await pass(file);
   write('docs/a.md', `${readFileSync(file, 'utf8')}\n${section('Handles', OTHER, 'Handles come back.')}`);
-  const { reviewHash } = await evidence(file, { changed: undefined });
-  assert.equal((await gate(['record', file, 'PASS'], { expect: reviewHash })).code, 0);
+  const dispatch = await evidence(file, { changed: undefined });
+  assert.equal((await submit(file, dispatch)).code, 0);
   changeDoc();
   assert.deepEqual(status(file).units, ['sec:closing', 'sec:handles']);
 });
@@ -623,7 +643,7 @@ test('a passing row whose excerpts have another form does not count', async (t) 
 test("a run reviewer's row stands when the source of a cited excerpt changes", (t) => {
   const { root, excerpt, write, changeDoc, status } = repo(t);
   const file = write('docs/a.md', `Close every file (${excerpt()}).\n`);
-  teachGate.recordVerdict(root, file, 'PASS', undefined, teachGate.draftState(root, file).reviewHash, new Date(), { run: 'run-abcdef', reviewer: runReviewerHash() });
+  claimsFixture(teachGate, root, file, 'PASS', { run: 'run-abcdef', reviewer: runReviewerHash() });
   changeDoc();
   assert.equal(status(file).verdict, 'PASS');
 });
@@ -632,7 +652,9 @@ test('a row for a draft without an excerpt has the fields it had', async (t) => 
   const { excerpt, write, pass, ledger } = repo(t);
   excerpt();
   await pass(write('docs/a.md', `Close every file (${DOC}).\n`));
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(ledger, 'utf8'))), ['ts', 'event', 'file', 'sha256', 'verdict', 'units', 'reviewer']);
+  const row = JSON.parse(readFileSync(ledger, 'utf8'));
+  assert.equal(row.format, 2);
+  assert.equal(Object.hasOwn(row, 'excerpts'), false);
 });
 
 test('a code link to an excerpt ends its verdict too', async (t) => {
@@ -685,14 +707,16 @@ test('a Codex review finds no unit to ask about in a draft whose verdict rests o
   assert.throws(() => reviewRequest(teachGate, { draft: file, vault }), /no changed units/);
 });
 
-const failedReply = (id) => ['| claim | location | verdict | evidence |', '|---|---|---|---|', `| a | sec:closing | supported | ${id}: "Close" |`, `| b | sec:handles | unsupported | ${OTHER}: none |`, '', 'VERDICT: FAIL-as-sent', '', '1. Narrow it.'].join('\n');
+const failedReply = id => ({
+  'sec:closing': { result: 'reviewed', claims: [{ claim: 'Close', verdict: 'supported', evidence: [{ id, quote: 'Close' }] }] },
+  'sec:handles': { result: 'reviewed', claims: [{ claim: 'The handles do not come back.', verdict: 'unsupported', evidence: [], fix: 'Narrow it.' }] },
+});
 for (const [when, doc] of [['', {}], [', also when the entry was stale by its date before', { verifications: [{ date: '2020-01-01', by_type: 'human', by_id: '', method: 'human-spot-check', result: 'confirmed', notes: '' }] }]]) {
   test(`the support a failed round keeps ends with the excerpt it rests on${when}`, async (t) => {
-    const { root, excerpt, write, evidence, gate, changeDoc } = repo(t, { doc });
+    const { root, excerpt, write, evidence, submit, changeDoc } = repo(t, { doc });
     const id = excerpt();
     const file = write('docs/a.md', `${section('Closing', id, 'Close every file.')}\n${section('Handles', OTHER, 'Handles never come back.')}`);
-    writeFileSync(join(root, 'reply.md'), failedReply(id));
-    assert.equal((await gate(['record', file, 'FAIL-as-sent'], { reply: 'reply.md', dispatch: (await evidence(file)).dispatchHash })).code, 0);
+    assert.equal((await submit(file, await evidence(file), failedReply(id))).code, 0);
     assert.deepEqual((await evidence(file)).changed, ['sec:handles']);
     changeDoc();
     assert.deepEqual((await evidence(file)).changed, ['sec:closing', 'sec:handles']);
@@ -700,11 +724,10 @@ for (const [when, doc] of [['', {}], [', also when the entry was stale by its da
 }
 
 test('a pass of a narrowed round names the excerpts of the units a failed round kept', async (t) => {
-  const { root, excerpt, write, evidence, gate, pass, changeDoc, status } = repo(t);
+  const { root, excerpt, write, evidence, submit, pass, changeDoc, status } = repo(t);
   const id = excerpt();
   const file = write('docs/a.md', `${section('Closing', id, 'Close every file.')}\n${section('Handles', OTHER, 'Handles never come back.')}`);
-  writeFileSync(join(root, 'reply.md'), failedReply(id));
-  await gate(['record', file, 'FAIL-as-sent'], { reply: 'reply.md', dispatch: (await evidence(file)).dispatchHash });
+  await submit(file, await evidence(file), failedReply(id));
   write('docs/a.md', readFileSync(file, 'utf8').replace('never come back', 'come back'));
   assert.equal((await pass(file)).code, 0);
   assert.equal(status(file).verdict, 'PASS');
@@ -824,3 +847,25 @@ for (const json of [false, true]) {
     } else assert.match(output.stdout, /^created-needs-repair /);
   });
 }
+
+test('MERIT is refused while an excerpt of a decided unit does not stand', async t => {
+  const { root, excerpt, write, evidence, submit, gate, ledger, changeDoc } = repo(t);
+  const id = excerpt();
+  const file = write('docs/merit.md', section('Closing', id, 'Close every file.'));
+  const refusal = { 'sec:closing': { result: 'reviewed', claims: [
+    { claim: 'The fixture overstates the evidence.', verdict: 'unsupported', evidence: [], fix: 'Narrow.' },
+  ] } };
+  for (let i = 0; i < 2; i++) assert.equal((await submit(file, await evidence(file), refusal)).code, 0);
+  const before = readFileSync(ledger);
+  const ids = before.toString().trim().split('\n').flatMap(line => JSON.parse(line).findings.map(finding => finding.id));
+  const log = join(root, 'GATE-LOG.md');
+  writeFileSync(log, '## Decision\n' + ids.join('\n') + '\n');
+  const logBefore = readFileSync(log);
+  changeDoc();
+  const dispatch = await evidence(file);
+  const result = await gate(['record', file, 'MERIT', 'Decision'], { expect: dispatch.reviewHash });
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /excerpt .* does not stand/);
+  assert.deepEqual(readFileSync(ledger), before);
+  assert.deepEqual(readFileSync(log), logBefore);
+});

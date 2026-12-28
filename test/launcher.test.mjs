@@ -449,7 +449,7 @@ function stopGateProcess(t) {
 
 const stopGateDecision = {
   status: 0,
-  stdout: '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- draft.md: run the research-claims-gate skill, then research-vault gate record draft.md PASS|MERIT"}\n',
+  stdout: '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- draft.md: run the research-claims-gate skill; research-vault gate next draft.md names the next step"}\n',
   stderr: '',
 };
 

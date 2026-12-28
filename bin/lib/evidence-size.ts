@@ -4,11 +4,13 @@ export type EvidenceSize = {
   units: number; entries: number; bytes: number;
   behindNotes: { entries: number; bytes: number };
   wholeFileUnits: readonly string[];
+  uncitedUnits: readonly string[];
 };
 
 type SizedEvidence = {
   entries: readonly { bytes: number; behindNote?: true }[];
   wholeFileUnits?: readonly string[];
+  uncitedUnits?: readonly string[];
 };
 
 export const LARGE_EVIDENCE_BYTES = 1_000_000;
@@ -24,20 +26,30 @@ export function evidenceSize(evidence: SizedEvidence, asked: readonly string[]):
       behindNotes.bytes += entry.bytes;
     }
   }
-  return { units: asked.length, entries: evidence.entries.length, bytes, behindNotes, wholeFileUnits: evidence.wholeFileUnits ?? [] };
+  return {
+    units: asked.length, entries: evidence.entries.length, bytes, behindNotes,
+    wholeFileUnits: evidence.wholeFileUnits ?? [], uncitedUnits: evidence.uncitedUnits ?? [],
+  };
 }
 
 const unitCount = (count: number) => `${count} ${count === 1 ? 'unit' : 'units'}`;
 const entryCount = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
 
-export function renderEvidenceSize({ units, entries, bytes, behindNotes, wholeFileUnits }: EvidenceSize): string {
+function unitNames(units: readonly string[]): string {
+  const names = units.slice(0, MAX_NAMED_UNITS).map(screenName).join(', ');
+  const remaining = units.length - MAX_NAMED_UNITS;
+  return names + (remaining > 0 ? ` and ${remaining} more` : '');
+}
+
+export function renderEvidenceSize({ units, entries, bytes, behindNotes, wholeFileUnits, uncitedUnits }: EvidenceSize): string {
   let line = `gate: evidence size: ${unitCount(units)}, ${entryCount(entries)}, ${bytes} bytes`;
   if (behindNotes.entries) line += `; ${entryCount(behindNotes.entries)} and ${behindNotes.bytes} bytes only behind notes`;
   if (wholeFileUnits.length) {
-    const names = wholeFileUnits.slice(0, MAX_NAMED_UNITS).map(screenName).join(', ');
-    const remaining = wholeFileUnits.length - MAX_NAMED_UNITS;
-    line += `; ${unitCount(wholeFileUnits.length)} with no citation took the whole file's evidence: ${names}`;
-    if (remaining > 0) line += ` and ${remaining} more`;
+    line += `; ${unitCount(wholeFileUnits.length)} took the whole file's evidence: ${unitNames(wholeFileUnits)}`;
+  }
+  if (uncitedUnits.length) {
+    const verb = uncitedUnits.length === 1 ? 'has' : 'have';
+    line += `; ${unitCount(uncitedUnits.length)} ${verb} no evidence: ${unitNames(uncitedUnits)}`;
   }
   if (bytes > LARGE_EVIDENCE_BYTES) line += `; over ${LARGE_EVIDENCE_BYTES} bytes, see "A large list" in the research-claims-gate skill`;
   return line;

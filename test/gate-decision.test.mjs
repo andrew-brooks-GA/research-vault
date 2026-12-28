@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { contentApproval, gateDecision } from '../bin/lib/gate-decision.ts';
+import { contentApproval, legacyGateDecision } from '../bin/lib/gate-decision.ts';
 import * as decisions from '../bin/lib/gate-decision.ts';
 import { pinProblem } from '../bin/lib/codelinks.ts';
 
@@ -147,7 +147,7 @@ test('an exact legacy whole-page row covers the units only when the legacy flag 
 });
 
 test('gateDecision exposes content-pending units even when an exact pass displays none', () => {
-  const decision = gateDecision({
+  const decision = legacyGateDecision({
     file: 'draft.md',
     sha256: 'draft-hash',
     units: [{ id: 'intro', hash: 'new-hash', invalidatesExactPass: 'never', shipped: false }],
@@ -227,14 +227,14 @@ test('version verification shares a record between units with the same hash and 
 
 test('gateDecision blocks and adds the unit to the worklist for a missing pin record', () => {
   const row = { ...passingRow, pins: undefined };
-  const decision = gateDecision({ ...pinnedSnapshot, rows: [row] }, pinProblem);
+  const decision = legacyGateDecision({ ...pinnedSnapshot, rows: [row] }, pinProblem);
   assert.equal(decision.approval.verdict, 'PASS');
   assert.equal(decision.verdict, null);
   assert.deepEqual(decision.units, ['sym:f']);
 });
 
 test('gateDecision blocks without adding a unit for an unfresh recorded pin', () => {
-  const decision = gateDecision({ ...pinnedSnapshot, versions: { dep: '2.0.0' } }, pinProblem);
+  const decision = legacyGateDecision({ ...pinnedSnapshot, versions: { dep: '2.0.0' } }, pinProblem);
   assert.equal(decision.approval.verdict, 'PASS');
   assert.equal(decision.verdict, null);
   assert.deepEqual(decision.units, []);

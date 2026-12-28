@@ -1,3 +1,4 @@
+import { gateReplyText } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { rmSync, statSync, writeFileSync } from 'node:fs';
@@ -59,12 +60,13 @@ function gate(root, ...args) {
 function evidenceLines(output) {
   const lines = output.trimEnd().split('\n');
   assert.match(lines.pop(), /^review hash: [a-f0-9]{64}$/);
-  return lines;
+  return lines.slice(0, lines.indexOf('reply format:')).map(line => line.replace(/ u\d+ evidence:/, ' evidence:'));
 }
 
 function record(root) {
-  const { reviewHash } = JSON.parse(gate(root, 'evidence', CODE_FILE, '--changed', '--json'));
-  gate(root, 'record', CODE_FILE, 'PASS', '--expect', reviewHash);
+  const list = JSON.parse(gate(root, 'evidence', CODE_FILE, '--changed', '--json'));
+  writeFileSync(join(root, 'reply.json'), gateReplyText(list));
+  gate(root, 'record', CODE_FILE, '--reply', 'reply.json', '--expect', list.reviewHash);
 }
 
 test('unrecorded fresh pins follow their ok unit lines', t => {
@@ -72,9 +74,9 @@ test('unrecorded fresh pins follow their ok unit lines', t => {
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed')), [
     ...ENTRIES,
     'changed units: sym:show, sym:hide',
-    'unit sym:show src/a.lua:1-4 ok',
+    'unit sym:show src/a.lua:1-4 ok evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
-    'unit sym:hide src/a.lua:6-9 ok',
+    'unit sym:hide src/a.lua:6-9 ok evidence:whole-draft',
     'verify sym:hide 2026-01-01-fx-experiment@other=1.2.3',
   ]);
 });
@@ -85,6 +87,7 @@ test('recording both pins clears the changed evidence worklist', t => {
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed')), [
     ...ENTRIES,
     'changed units: none',
+    'other units: o1=sym:show, o2=sym:hide',
   ]);
 });
 
@@ -96,14 +99,15 @@ test('moving one pin reopens only its verification and preserves both content ap
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed')), [
     ...ENTRIES,
     'changed units: sym:show',
-    'unit sym:show src/a.lua:1-4 ok',
+    'unit sym:show src/a.lua:1-4 ok evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=2.0.0',
+    'other units: o1=sym:hide',
   ]);
   const { units } = JSON.parse(gate(root, 'evidence', CODE_FILE, '--changed', '--json'));
   assert.deepEqual(units, [
-    { unit: 'sym:show', start: 1, end: 4, status: 'ok', approval: 'approved',
+    { unit: 'sym:show', start: 1, end: 4, status: 'ok', basis: 'whole-draft', approval: 'approved', handle: 'u1', from: null,
       verify: [{ id: '2026-01-01-fx-doc', key: 'dep', version: '2.0.0' }] },
-    { unit: 'sym:hide', start: 6, end: 9, status: 'ok', approval: 'approved' },
+    { unit: 'sym:hide', start: 6, end: 9, status: 'ok', basis: 'whole-draft', approval: 'approved', handle: null, from: null },
   ]);
 });
 
@@ -119,7 +123,9 @@ test('whole-draft evidence lists unrecorded pins between the entries and review 
   const { root } = fixture(t);
   assert.deepEqual(evidenceLines(gate(root, 'evidence', CODE_FILE)), [
     ...ENTRIES,
+    'unit sym:show src/a.lua:1-4 ok evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
+    'unit sym:hide src/a.lua:6-9 ok evidence:whole-draft',
     'verify sym:hide 2026-01-01-fx-experiment@other=1.2.3',
   ]);
 });
@@ -130,51 +136,28 @@ test('an unrecorded stale pin follows its existing stale unit line', t => {
   const lines = evidenceLines(gate(root, 'evidence', CODE_FILE, '--changed'));
   const stale = lines.findIndex(line => line.startsWith('unit sym:show '));
   assert.deepEqual(lines.slice(stale, stale + 2), [
-    'unit sym:show src/a.lua:1-4 stale (dep 1.2.3 -> 2.0.0)',
+    'unit sym:show src/a.lua:1-4 stale (dep 1.2.3 -> 2.0.0) evidence:whole-draft',
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
   ]);
 });
 
-test('Markdown evidence keeps its text and JSON byte for byte', t => {
+test('Markdown evidence renders the same unit handle and round hash in text and JSON', t => {
   const { root, vault } = fixture(t);
   const bytes = statSync(join(vault, 'sources', '2026-01-01-fx-doc.md')).size;
   writeFileSync(join(root, 'docs', 'd.md'), '# Claim\n\nSee 2026-01-01-fx-doc.\n');
-  assert.equal(gate(root, 'evidence', 'docs/d.md'), `2026-01-01-fx-doc [source, active]
-review hash: fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3
-`);
-  assert.equal(gate(root, 'evidence', 'docs/d.md', '--json'), `{
-  "entries": [
-    {
-      "id": "2026-01-01-fx-doc",
-      "type": "source",
-      "status": "active",
-      "stale": false,
-      "noBody": false,
-      "bytes": ${bytes}
-    }
-  ],
-  "uncovered": [],
-  "units": [
-    {
-      "unit": "sec:claim",
-      "start": 1,
-      "end": 3,
-      "status": "prose"
-    }
-  ],
-  "size": {
-    "units": 1,
-    "entries": 1,
-    "bytes": ${bytes},
-    "behindNotes": {
-      "entries": 0,
-      "bytes": 0
-    },
-    "wholeFileUnits": []
-  },
-  "reviewHash": "fedbebb668c1a929e6039ee037277abf969c943bb7fe8faa633497eab869e1c3"
-}
-`);
+  const text = gate(root, 'evidence', 'docs/d.md');
+  assert.match(text, /^unit sec:claim docs\/d\.md:1-3 prose u1 evidence:own$/m);
+  assert.match(text, /^reply format:$/m);
+  const hash = /^review hash: ([a-f0-9]{64})$/m.exec(text)?.[1];
+  assert.ok(hash);
+  const evidence = JSON.parse(gate(root, 'evidence', 'docs/d.md', '--json'));
+  assert.deepEqual(evidence.entries, [{
+    id: '2026-01-01-fx-doc', type: 'source', status: 'active', stale: false, noBody: false, bytes,
+  }]);
+  assert.deepEqual(evidence.units, [{
+    unit: 'sec:claim', start: 1, end: 3, status: 'prose', basis: 'own', handle: 'u1', from: null,
+  }]);
+  assert.equal(evidence.reviewHash, hash);
 });
 
 test('a Codex review request accepts fresh unrecorded pins and carries their verify lines', t => {

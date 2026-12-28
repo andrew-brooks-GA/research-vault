@@ -1110,7 +1110,8 @@ test('teach next prints readme: missing, ungated or ok after fringe: complete, a
   writeFileSync(join(ws, '.research-vault.json'), JSON.stringify({ vault: VAULT }) + '\n');
   assert.equal(lines(), 'fringe: complete\nreadme: ungated', 'no ledger row');
   const gate = (...a) => spawnSync(process.execPath, [BIN, 'gate', ...a], { env: testEnv({ RESEARCH_VAULT_PATH: VAULT }), cwd: ws, encoding: 'utf8' });
-  assert.equal(gate('record', 'README.md', 'PASS').status, 0);
+  writeFileSync(join(ws, 'GATE-LOG.md'), '## Fixture\n');
+  assert.equal(gate('record', 'README.md', 'MERIT', 'Fixture', '--manual').status, 0);
   assert.equal(lines(), 'fringe: complete\nreadme: ok');
   writeFileSync(join(ws, 'README.md'), README + 'One more line.\n');
   assert.equal(lines(), 'fringe: complete\nreadme: ungated', 'edited after the verdict');

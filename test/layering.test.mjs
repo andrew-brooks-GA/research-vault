@@ -150,6 +150,30 @@ test('imports among code files in bin, hooks, mcp and scripts are acyclic', () =
   if (groups.length) assert.fail(['Cyclic import groups:', ...groups].join('\n'));
 });
 
+// The gate spec's D15 table orders imports between its modules, including type-only imports.
+test('gate modules import only from earlier rows of the gate module table', () => {
+  const rows = [
+    ['gate-contract'],
+    ['gate-format', 'gate-markdown'],
+    ['gate-ledger'],
+    ['gate-evidence'],
+    ['evidence-size'],
+    ['gate-reply'],
+    ['gate-decision'],
+    ['gate-state'],
+    ['gate-round'],
+    ['gate-next'],
+    ['gate-files'],
+    ['gate-render'],
+    ['gate-record'],
+    ['gate'],
+  ];
+  const rowOf = new Map(rows.flatMap((names, row) => names.map(name => [`bin/lib/${name}.ts`, row])));
+  const violations = forbiddenImports(from => rowOf.has(from), (to, from) =>
+    !rowOf.has(to) || rowOf.get(to) < rowOf.get(from));
+  assert.equal(violations.length, 0, ['Forbidden gate imports:', ...violations].join('\n'));
+});
+
 test('library code imports only library code and the browser quiz', () => {
   const violations = libraryViolations(imports);
   assert.equal(violations.length, 0, ['Forbidden library imports:', ...violations].join('\n'));

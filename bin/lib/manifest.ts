@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
 import { walkEntries, TYPE_FOLDER, writeAtomic, readEntry } from './fsutil.ts';
+import type { ShapedEntry } from './fsutil.ts';
 import { readUnlessMalformed } from './malformed.ts';
 import type { OnMalformed } from './malformed.ts';
 import { excerptProblem } from './excerpt.ts';
@@ -107,17 +108,28 @@ type BuildOptions = {
 );
 
 export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed, onText, onUnread }: BuildOptions = {}): Manifest {
+  const readIds = onUnread && new Set<string>();
+  const reportUnread = readIds && ((id: string) => { if (readIds.has(id)) onUnread(); });
+  function* readEntries() {
+    for (const abs of walkEntries(vaultPath)) {
+      const entry = onText
+        ? readEntry(abs, { vaultPath, includeRaw: true })
+        : readUnlessMalformed(abs, vaultPath, onMalformed);
+      if (entry?.raw !== undefined) onText?.(abs, entry.raw);
+      if (!entry) continue;
+      readIds?.add(entry.id);
+      yield entry;
+    }
+  }
+  return manifestFromEntries(readEntries(), now, id => excerptProblem(vaultPath, id, undefined, reportUnread));
+}
+
+export function manifestFromEntries(files: Iterable<ShapedEntry>, now: unknown, checkExcerpt: (id: string) => string | null): Manifest {
   const clock = manifestClock(now);
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
-  for (const abs of walkEntries(vaultPath)) {
-    const entry = onText
-      ? readEntry(abs, { vaultPath, includeRaw: true })
-      : readUnlessMalformed(abs, vaultPath, onMalformed);
-    if (entry?.raw !== undefined) onText?.(abs, entry.raw);
-    if (!entry) continue;
-    const { id, data } = entry;
+  for (const { id, data } of files) {
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,
@@ -148,14 +160,12 @@ export function buildManifest(vaultPath: string, now: unknown = new Date(), { on
   }
   // An excerpt (excerpt.ts) has no address in the graph, so an address finds the whole document as it did before one was
   // cut; it is as fresh as its parent, and says here when it no longer stands.
-  const readIds = onUnread && new Set(entries.map(entry => entry.id));
-  const reportUnread = readIds && ((id: string) => { if (readIds.has(id)) onUnread(); });
   for (const excerpt of entries) {
     if (!excerpt.excerpt_of) continue;
     const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
     excerpt.volatility = parent?.volatility ?? null;
     excerpt.last_verified = parent?.last_verified ?? null;
-    const problem = excerptProblem(vaultPath, excerpt.id, undefined, reportUnread);
+    const problem = checkExcerpt(excerpt.id);
     if (problem) excerpt.excerpt_problem = problem;
   }
   entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));

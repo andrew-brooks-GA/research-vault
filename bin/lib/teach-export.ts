@@ -19,6 +19,8 @@ import { courseSecretExamples } from './lesson.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
 import type { SecretValues } from './secrets.ts';
 import type { labRunner } from './labs.ts';
+import { ledgerReader } from './gate-ledger.ts';
+import type { ReadLedger } from './gate-ledger.ts';
 import { publication, shortRefusal, shortSubject } from './short-checks.ts';
 import { courseState, isShortCourse } from './short-course.ts';
 import { hasShortCoursePage, overShortMax, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
@@ -287,7 +289,7 @@ function discoverExportPaths(ws: string, manifest: Labs | null): { paths: string
   return { paths, shortPaths, refused };
 }
 
-function readLongInputs(ws: string, vaultPath: string, paths: readonly string[]): LongInput[] {
+function readLongInputs(ws: string, vaultPath: string, paths: readonly string[], ledger: ReadLedger): LongInput[] {
   const gated = new Set(expandFiles(WORKSPACE_GATES.filter((pattern) => pattern.includes('/')), ws, isFitScratchPath));
   const found = paths.filter((path) => serveFile(ws, urlOf(path), { bytes: false }).status === HTTP.ok);
   return found.flatMap((path): LongInput[] => {
@@ -296,8 +298,8 @@ function readLongInputs(ws: string, vaultPath: string, paths: readonly string[])
     if (!isHtml(path)) return [{ path, status: 'asset' }];
     const page = join(ws, path);
     if (!gated.has(page)) return [{ path, status: 'not gated' }];
-    if (!teachGate.hasVerdict(page, vaultPath, ws)) return [{ path, status: 'missing claims' }];
-    if (fitSubject(page) && !lessonFits(page, vaultPath)) return [{ path, status: 'missing fit' }];
+    if (!teachGate.hasVerdict(page, vaultPath, ws, { ledger })) return [{ path, status: 'missing claims' }];
+    if (fitSubject(page) && !lessonFits(page, vaultPath, { ledger })) return [{ path, status: 'missing fit' }];
     return [{ path, status: 'passed' }];
   });
 }
@@ -307,9 +309,9 @@ function shortPageContent(content: Buffer, refusal: string | null, skipUngated: 
   return !refusal || !skipUngated && !overShortMax(content) ? content.toString('utf8') : null;
 }
 
-function readShortInputs(ws: string, vaultPath: string, paths: readonly string[], skipUngated: boolean, refuse: FileRefusal): ShortInputs {
+function readShortInputs(ws: string, vaultPath: string, paths: readonly string[], skipUngated: boolean, refuse: FileRefusal, ledger: ReadLedger): ShortInputs {
   let courseIs: CourseState = 'none';
-  try { courseIs = courseState(ws, vaultPath).state; } catch { refuse(coursePage); }
+  try { courseIs = courseState(ws, vaultPath, undefined, { ledger }).state; } catch { refuse(coursePage); }
   const generated = courseIs === 'current' || courseIs === 'stale';
   const notGated: string[] = [];
   const pages: ShortInput[] = [];
@@ -322,8 +324,8 @@ function readShortInputs(ws: string, vaultPath: string, paths: readonly string[]
     let content: Buffer;
     try { content = readFileSync(file); } catch { refuse(path); continue; }
     // Beside a generated course page the copy holds the lessons that page links.
-    const refusal = subject ? shortRefusal(subject, vaultPath, content)
-      ?? (generated && publication(subject, vaultPath, content) !== 'current' ? 'its present content is not published (teach publish)' : null)
+    const refusal = subject ? shortRefusal(subject, vaultPath, content, { ledger })
+      ?? (generated && publication(subject, vaultPath, content, { ledger }) !== 'current' ? 'its present content is not published (teach publish)' : null)
       : null;
     pages.push({ path, html: shortPageContent(content, refusal, skipUngated), refusal });
   }
@@ -332,9 +334,9 @@ function readShortInputs(ws: string, vaultPath: string, paths: readonly string[]
 
 type ReadmeInput = { text: null } | { text: string; passed: boolean };
 
-function readExportReadme(ws: string, vaultPath: string): ReadmeInput {
+function readExportReadme(ws: string, vaultPath: string, ledger: ReadLedger): ReadmeInput {
   const text = readmeText(ws);
-  return text === null ? { text } : { text, passed: teachGate.hasVerdict(join(ws, 'README.md'), vaultPath, ws) };
+  return text === null ? { text } : { text, passed: teachGate.hasVerdict(join(ws, 'README.md'), vaultPath, ws, { ledger }) };
 }
 
 function selectExportPages(longInputs: readonly LongInput[], shortInputs: ShortInputs, readmeInput: ReadmeInput, skipUngated: boolean): PageSelection {
@@ -602,9 +604,10 @@ export function exportWorkspace(ws: string, { vaultPath, entries, skipUngated = 
   if (refused.length) return unservableExport(refused, safe);
   const refuse: FileRefusal = (path) => { refused.push(path); };
 
-  const longInputs = readLongInputs(ws, vaultPath, paths);
-  const shortInputs = readShortInputs(ws, vaultPath, shortPaths, skipUngated, refuse);
-  const selection = selectExportPages(longInputs, shortInputs, readExportReadme(ws, vaultPath), skipUngated);
+  const ledger = ledgerReader();
+  const longInputs = readLongInputs(ws, vaultPath, paths, ledger);
+  const shortInputs = readShortInputs(ws, vaultPath, shortPaths, skipUngated, refuse, ledger);
+  const selection = selectExportPages(longInputs, shortInputs, readExportReadme(ws, vaultPath, ledger), skipUngated);
   const index = readExportIndex(ws, selection.longPages, refuse);
   const { brand, problems: brandProblems } = readBrand(ws);
   const context = { key, index: withDividers(index, brand), brand, year: now.getFullYear() };

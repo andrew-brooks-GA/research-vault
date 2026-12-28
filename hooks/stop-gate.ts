@@ -3,6 +3,8 @@
 // PASS or MERIT recorded for its current content, or while a code.versions file changed this
 // session affects a pin that is stale or still needs a record. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
+// gate next names the next step.
+import { GATE_NEXT_COMMAND } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
 import { statSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
@@ -12,7 +14,7 @@ import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { isFitScratchPath } from '../bin/lib/fit-store.ts';
-import { relativeFile } from '../bin/lib/gate.ts';
+import { ledgerReader, relativeFile } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';
@@ -58,9 +60,10 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
   const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path))).map(({ file }) => file);
   const out: MissingGate[] = [];
+  const ledger = ledgerReader();
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
-    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath });
+    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now });
     changedStatuses.set(gatedFile, status);
     const { verdict, sha256, units } = status;
     const file = relativeFile(repoRoot, gatedFile);
@@ -69,7 +72,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       const missing = teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
       out.push({ file, sha256, ...(missing && { missing }) });
     }
-    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath)) out.push({ file, gate: 'fit' });
+    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
   const keys = versionFiles.filter(({ file }) => changed.has(file)).map(({ key }) => key);
   if (keys.length) {
@@ -87,7 +90,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
         out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
       }
       if (!candidates.length) continue;
-      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, code: { lang, versions } });
+      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, now, code: { lang, versions } });
       // The generic finding already asks for a claims round and record.
       const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
       for (const { unit, link } of candidates) {
@@ -109,9 +112,9 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 export function reasonLine(finding: MissingGate): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
-  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; research-vault ${GATE_NEXT_COMMAND} ${file} names the next step`;
   if ('unit' in finding) {
-    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run a claims round on ${screenName(finding.unit)} (gate evidence --changed)`;
+    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run research-vault ${GATE_NEXT_COMMAND} ${file} for ${screenName(finding.unit)}`;
   }
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }
