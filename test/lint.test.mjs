@@ -503,6 +503,49 @@ test('search text accepts non-string titles and scalar summaries', t => {
   }
 });
 
+function vaultWithTitle(t, title) {
+  const { vault, path } = damagedVault(t);
+  writeFileSync(path, readFileSync(path, 'utf8').replace(/^title: .*$/m, () => title));
+  return vault;
+}
+const titleFinding = /^TITLE_SHAPE {2}.*sources\/2026-01-01-bad\.md: title must be one value, not a list or a map; put quotes around a title that starts with \[ and ends with \]$/;
+for (const flags of [[], ['--check']]) {
+  test(`${['lint', ...flags].join(' ')} reports a list-valued title when the stored manifest is current`, t => {
+    const vault = vaultWithTitle(t, 'title: [bad, shape]');
+    lintAndReport(vault);
+    const result = invoke(vault, ['lint', ...flags]);
+    assert.equal(result.status, 1, childDiagnostic(result));
+    assert.match(result.stdout.trimEnd(), titleFinding);
+  });
+}
+test('lint reports a title that is a map', t => {
+  const result = invoke(vaultWithTitle(t, 'title:\n  part: bad'), ['lint']);
+  assert.equal(result.status, 1, childDiagnostic(result));
+  assert.match(result.stdout.trimEnd(), titleFinding);
+});
+test('lint accepts a title that the parser reads as a number', t => {
+  const result = invoke(vaultWithTitle(t, 'title: 1984'), ['lint']);
+  assert.equal(result.status, 0, childDiagnostic(result));
+  assert.equal(result.stdout, 'lint: clean\n');
+});
+test('lint rebuilds the manifest of a vault with a list-valued title', t => {
+  const vault = vaultWithTitle(t, 'title: [bad, shape]');
+  const result = invoke(vault, ['lint']);
+  assert.equal(result.status, 1, childDiagnostic(result));
+  const { entries } = JSON.parse(readFileSync(join(vault, '.vault-manifest.json'), 'utf8'));
+  assert.deepEqual(entries.map(({ id, title }) => ({ id, title })), [
+    { id: badId, title: ['bad', 'shape'] },
+    { id: '2026-01-01-good', title: '2026-01-01-good' },
+  ]);
+});
+test('lint --fix reports a list-valued title and keeps the list', t => {
+  const vault = vaultWithTitle(t, 'title: [bad, shape]');
+  const result = invoke(vault, ['lint', '--fix']);
+  assert.equal(result.status, 1, childDiagnostic(result));
+  assert.match(result.stdout.trimEnd().split('\n').at(-1), titleFinding);
+  assert.deepEqual(readEntry(join(vault, 'sources', `${badId}.md`)).data.title, ['bad', 'shape']);
+});
+
 test('lint fix repairs other fields on malformed shapes and retains their types for warnings', t => {
   const { vault, path } = damagedVault(t, { topics: 7, title: "'Wrapped'" });
   put(vault, 'synthesis', '2026-01-02-rollup', { contributing_ids: [badId] });
