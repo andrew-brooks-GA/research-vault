@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mkdtempSync, mkdirSync, symlinkSync, realpathSync, writeFileSync, existsSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareVaultLocations, displayPath, escapePathControls, isInside, mayBeInside } from '../bin/lib/containment.ts';
+import { compareVaultLocations, displayPath, escapePathControls, isInside, mayBeInside, quotedPath } from '../bin/lib/containment.ts';
 
 test('escapePathControls escapes default-ignorable path characters as UTF-16 units', () => {
   assert.equal(escapePathControls('a\u034fb\u115fc\ufe0fd\u{e0100}.md'), String.raw`a\u034fb\u115fc\ufe0fd\udb40\udd00.md`);
@@ -14,6 +14,10 @@ test('escapePathControls escapes default-ignorable path characters as UTF-16 uni
 test('escapePathControls preserves accented letters, CJK, an emoji and a space', () => {
   const path = '/vault/Café/資料 😀.md';
   assert.equal(escapePathControls(path), path);
+});
+
+test('quotedPath quotes an ordinary path without the marker', () => {
+  assert.equal(quotedPath('/vault/a needs nothing'), '"/vault/a needs nothing"');
 });
 
 test('displayPath quotes a path with a line feed and appends the marker', () => {
