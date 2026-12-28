@@ -387,6 +387,10 @@ export const COUPLINGS: Coupling[] = [
   ...['bad-verdict', 'finding-count', 'bad-entry', 'bad-line', 'input-changed', 'exceeds-evidence', 'contradicted-listed', 'contradicted-vault', 'misquoted']
     .map<Coupling>(literal => ['bin/lib/research-review.ts', 'docs/REFERENCE.md', 'the review exposes a fixed refusal or finding code', literal]),
   ['bin/lib/research-plan-stage.ts', 'bin/lib/capture-operation.ts', 'plan entry hashes are taken from the capture receipt fingerprints', 'fingerprint'],
+  ['bin/lib/manifest.ts', 'test/research-step.test.mjs', 'the page recovery tests inspect the published manifest', '.vault-manifest.json'],
+  ['bin/lib/manifest.ts', 'test/research-candidate.test.mjs', 'the failed page tests inspect the published manifest', '.vault-manifest.json'],
+  ['bin/lib/research-step.ts', 'docs/RELIABILITY.md', 'a changed page attempts one manifest publication before saving its result'],
+  ['bin/lib/manifest-stamp.ts', 'bin/lib/research-step.ts', 'the page boundary reads the original error from the manifest publication error', 'cause'],
   ['bin/lib/manifest.ts', 'test/research-plan-stage.test.mjs', 'added quote tests count writes of the stored manifest', '.vault-manifest.json'],
   ['bin/lib/research-plan-stage.ts', 'docs/RELIABILITY.md', 'the added quote check attempts publication and keeps rows already written'],
   ['bin/lib/manifest-stamp.ts', 'test/research-plan-stage.test.mjs', 'the added quote check preserves the publication repair wording', 'the change is saved, but the manifest is not'],

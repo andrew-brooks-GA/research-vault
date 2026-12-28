@@ -2,7 +2,7 @@ import { buildManifest } from './manifest.ts';
 import { rebuildManifest } from './manifest-stamp.ts';
 import type { HeldVault } from './writer-lock.ts';
 
-export type ManifestUpkeep = { before: (vault: HeldVault) => void; wrote: (vault: HeldVault) => void };
+export type ManifestUpkeep = { before: (vault: HeldVault) => void; wrote: (vault: HeldVault, clock?: Date) => void };
 
 export function manifestPerWrite(now: Date): ManifestUpkeep {
   return {
@@ -11,16 +11,23 @@ export function manifestPerWrite(now: Date): ManifestUpkeep {
   };
 }
 
-export type ManifestCheckpoint = ManifestUpkeep & { publish: (vault: HeldVault) => void };
+export type ManifestCheckpoint = ManifestUpkeep & {
+  rows: (vault: HeldVault) => ReturnType<typeof buildManifest>['entries'];
+  publish: (vault: HeldVault) => void;
+};
 
-export function manifestCheckpoint(now: Date): ManifestCheckpoint {
+export function manifestCheckpoint(now: Date, pending = false): ManifestCheckpoint {
   let scanned = false;
-  let due = false;
+  let due = pending;
+  const rows = (vault: HeldVault) => {
+    const { entries } = buildManifest(vault, now);
+    scanned = true;
+    return entries;
+  };
   return {
+    rows,
     before(vault) {
-      if (scanned) return;
-      buildManifest(vault, now);
-      scanned = true;
+      if (!scanned) rows(vault);
     },
     wrote() { due = true; },
     publish(vault) {

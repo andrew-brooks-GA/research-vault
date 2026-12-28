@@ -256,7 +256,7 @@ export function recordQuotes(vault: HeldVault, search: QuoteSearch, manifest = m
     // Only a quote found on the page as fetched now says the page still reads so.
     if (added.some(row => row.result === 'confirmed')) entry.data.updated = now;
     writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(pluginRoot, { vaultPath: vault }), 'source'));
-    manifest.wrote(vault);
+    manifest.wrote(vault, search.clock);
   }
   return results;
 }

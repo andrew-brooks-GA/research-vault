@@ -8,6 +8,7 @@ import type { EntryId } from './ids.ts';
 import { sha256Tagged } from './hash.ts';
 import { buildManifest } from './manifest.ts';
 import { MANIFEST_NOT_WRITTEN, rebuildManifest } from './manifest-stamp.ts';
+import type { ManifestUpkeep } from './manifest-upkeep.ts';
 import { TYPE_FOLDER, writeEntry } from './fsutil.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { fencedBlock, sourceHeading } from './stored-body.ts';
@@ -75,6 +76,7 @@ type PendingEntry = { id: string; folder: string } & EntryTextInput;
 type CaptureContext = {
   pending?: readonly PendingEntry[];
   manifestEntries?: readonly ManifestEntry[];
+  readRows?: () => readonly ManifestEntry[];
   ignoreExisting?: boolean;
   now?: Date;
 };
@@ -176,7 +178,8 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
 
   const pending = ctx.pending || [];
   let manifestEntries: readonly ManifestEntry[] | undefined;
-  const entries = (): readonly ManifestEntry[] => (manifestEntries ??= ctx.manifestEntries ?? buildManifest(vaultPath, clock).entries);
+  const entries = (): readonly ManifestEntry[] =>
+    (manifestEntries ??= ctx.manifestEntries ?? ctx.readRows?.() ?? buildManifest(vaultPath, clock).entries);
   const hashInput = contentBytes ?? (typeof content === 'string' && content || null);
   const newHash = hashInput != null
     ? sha256Tagged(typeof hashInput === 'string' || Buffer.isBuffer(hashInput) ? hashInput : Buffer.from(hashInput))
@@ -331,15 +334,21 @@ export function writePreparedEntry(vault: HeldVault, prep: Prepared): void {
 }
 
 export function publishPreparedEntry(vault: HeldVault, prep: Prepared, opts: CaptureOptions,
-  context: CaptureContext): Published | Compared {
+  context: CaptureContext, manifest?: ManifestUpkeep): Published | Compared {
   try { writePreparedEntry(vault, prep); }
   catch (error) {
     if (!isPublicationCollision(error, prep)) throw error;
     // Reuse the ordinary duplicate/id-taken classification after losing publication.
-    const raced = prepareEntry(vault, { ...opts, now: prep.data.created }, context);
+    const fresh = { ...context };
+    if (fresh.readRows) {
+      delete fresh.readRows;
+      delete fresh.manifestEntries;
+    }
+    const raced = prepareEntry(vault, { ...opts, now: prep.data.created }, fresh);
     if (raced.dedup) return { dedup: raced.dedup };
     throw error;
   }
-  rebuildManifest(vault, context.now);
+  if (manifest) manifest.wrote(vault, context.now);
+  else rebuildManifest(vault, context.now);
   return { id: prep.id, path: prep.path, dedup: null };
 }

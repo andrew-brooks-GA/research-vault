@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { sourceFile } from './excerpt.ts';
 import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
-import { buildManifest } from './manifest.ts';
-import { rebuildManifest } from './manifest-stamp.ts';
+import { manifestPerWrite } from './manifest-upkeep.ts';
+import type { ManifestUpkeep } from './manifest-upkeep.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
@@ -29,6 +29,7 @@ type FillFetch = ((url: string, opts: { checkUrl: (url: string) => void }) => Pr
 type FillOptions = {
   now?: string;
   clock?: Date;
+  manifest?: ManifestUpkeep;
   cleanText?: (text: string) => string;
   preparedText?: ReturnType<typeof prepareFillText>;
   byId?: string | undefined;
@@ -63,7 +64,8 @@ export function prepareFillText(body: Buffer, path: string, cleanText?: FillOpti
 // only `filled` and `discarded` change the entry.
 export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOptions = {}): Promise<FillResult> {
   const clock = opts.clock ?? new Date();
-  buildManifest(vaultPath, clock);
+  const manifest = opts.manifest ?? manifestPerWrite(clock);
+  manifest.before(vaultPath);
   const refused = (reason: unknown): { id: unknown; result: 'refused'; reason: unknown } => ({ id, result: 'refused', reason });
   // The id comes from the command line and is joined into a path: an entry id and nothing else.
   const path = sourceFile(vaultPath, String(id));
@@ -98,7 +100,7 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
   const write = (body: string, added: ReturnType<typeof row>) => {
     entry.data.verifications = [...rows, added];
     writeEntry(path, entry.data, sourceHeading(`${entry.data.title}`) + body, fieldOrder(loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }), 'source'));
-    rebuildManifest(vaultPath, clock);
+    manifest.wrote(vaultPath, clock);
   };
 
   if (opts.discard) {
