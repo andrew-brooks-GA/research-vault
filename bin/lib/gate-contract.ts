@@ -7,6 +7,9 @@ export const CLAIM_VERDICTS: readonly ['supported', 'exceeds-evidence', 'unsuppo
   ['supported', 'exceeds-evidence', 'unsupported', 'contradicted'];
 export const UNIT_RESULTS: readonly ['reviewed', 'no-claims', 'needs-evidence'] =
   ['reviewed', 'no-claims', 'needs-evidence'];
+export const EVIDENCE_BASES: readonly ['own', 'section', 'parent', 'whole-draft', 'none'] =
+  ['own', 'section', 'parent', 'whole-draft', 'none'];
+export type EvidenceBasis = (typeof EVIDENCE_BASES)[number];
 export const QUOTE_RESULTS: readonly ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'] =
   ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'];
 export const CLAIMS_EVENTS: Readonly<{ verdict: 'claims'; provisional: 'claims-provisional'; unusable: 'claims-unusable' }> = {
@@ -25,7 +28,7 @@ export const ROW_FORMAT = 2;
 export const ROUND_LIMIT = 2;
 export const UNUSABLE_LIMIT = 2;
 
-export const GATE_ACTIONS = {
+export const GATE_ACTIONS = Object.freeze({
   'repair-ledger': 'Inspect the damaged ledger lines.',
   none: 'The draft has a verdict.',
   'fix-citations': 'Correct the citations or code links.',
@@ -34,4 +37,4 @@ export const GATE_ACTIONS = {
   review: 'Prepare the next claims review.',
   decide: 'Make a judgement on the merits.',
   'read-scripts': 'Read the pending scripts and compare them with the draft.',
-};
+});

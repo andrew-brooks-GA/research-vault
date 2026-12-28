@@ -148,7 +148,7 @@ test('gate record accepts the review hash for an unchanged pinned round', (t) =>
 
 function assertPinRefusal(result) {
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /or the evidence of a pin changed since gate evidence \(review hash [0-9a-f]{12}, now [0-9a-f]{12}\); nothing recorded\n$/);
+  assert.match(result.stderr, /or the evidence of a pin changed since gate evidence \(review hash [0-9a-f]{12}, now [0-9a-f]{64}\); nothing recorded\n$/);
 }
 
 test('gate record refuses a whole-draft hash after the pinned body changes', (t) => {

@@ -1,6 +1,6 @@
 // Claims decisions over a draft and the ledger as read by the gate instance.
 import type { pinProblem } from './codelinks.ts';
-import type { CodeLanguage, GatePin, GateUnit } from './gate-format.ts';
+import type { GatePin, GateUnit } from './gate-format.ts';
 import { CLAIMS_EVENT, PASSING_VERDICTS } from './gate-contract.ts';
 import { isRecord } from './unknowns.ts';
 
@@ -24,8 +24,6 @@ export type GateSnapshot = Readonly<{
   versions: Readonly<Record<string, string | undefined>> | null;
   pinEvidence: ReadonlyMap<string, string | null>;
 }>;
-
-export type CodeContext = { lang: CodeLanguage; versions: NonNullable<GateSnapshot['versions']> };
 
 type ContentApproval = {
   verdict: unknown;

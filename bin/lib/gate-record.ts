@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
-import { installedReviewerHashes, ledgerTransaction, reviewerHash } from './gate-ledger.ts';
+import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { checkQuotes, claimsTable, readReply } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
-import { planRound, prepareRound } from './gate-round.ts';
+import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
 import { RUN_KEY } from './research-run.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
@@ -98,7 +98,7 @@ function refusal(prepared: Prepared, problem: string): Decision {
 }
 
 function changed(prepared: Prepared, expect: string, round: PlannedRound): Decision {
-  return refusal(prepared, `--expect is the review hash of no round of this draft as it is now. The draft, a file beside it, the evidence, the ledger or the evidence of a pin changed since gate evidence (review hash ${expect.slice(0, HASH_DISPLAY_DIGITS)}, now ${round.reviewHash.slice(0, HASH_DISPLAY_DIGITS)})`);
+  return refusal(prepared, `--expect is the review hash of no round of this draft as it is now. It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed since gate evidence (review hash ${expect.slice(0, HASH_DISPLAY_DIGITS)}, now ${round.reviewHash})`);
 }
 
 function recordCoverage(prepared: Prepared, round: PlannedRound, covers: readonly string[], whole: boolean) {
@@ -113,9 +113,9 @@ function recordCoverage(prepared: Prepared, round: PlannedRound, covers: readonl
     const held: [string, string][] = [];
     for (const id of excerptIds) {
       if (!prepared.review.evidence.isExcerpt(id)) continue;
-      const print = prepared.printExcerpt(id);
+      const print = prepared.review.evidence.printExcerpt(id);
       if (print === null) return { problem: `the excerpt ${screenName(id)} does not stand: cut it again from the present text and cite the new entry` };
-      if (print !== undefined) held.push([id, print]);
+      held.push([id, print]);
     }
     if (held.length) Object.defineProperty(excerpts, unit, { value: Object.fromEntries(held), enumerable: true });
     const verified = (round.kept.get(unit)?.evidence.pins ?? round.pins.get(unit) ?? []).filter(pin => pin.evidence !== null);
@@ -155,7 +155,7 @@ function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, re
   const coverage = passingCoverage(prepared, round, covers, Boolean(manual));
   if (coverage.problem) return refusal(prepared, coverage.problem);
   return recorded(prepared, {
-    ...baseRow(prepared), event: CLAIMS_EVENT, verdict: MERIT, reviewer: reviewerHash(),
+    ...baseRow(prepared), event: CLAIMS_EVENT, verdict: MERIT, reviewer: round.reviewer,
     units: prepared.review.state.units, covers, note, ...coverage,
     ...(manual ? { manual: true } : { merit: [...findings], scripts, asked: [], extra: round.extra }),
   }, MERIT);
@@ -232,7 +232,7 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
     ...header, event: decision === 'provisional' ? CLAIMS_PROVISIONAL : CLAIMS_EVENT,
     ...(decision !== 'provisional' && { verdict: decision }),
     ...(decision === PASS && { covers }), ...coverage,
-    reviewer: reviewerHash(), units: prepared.review.state.units,
+    reviewer: round.reviewer, units: prepared.review.state.units,
     asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode, final: round.final,
     reviewedBy: { requested: reviewDetail(request.requested ?? payload.requested), observed: reviewDetail(request.observed) },
     quotes: quotes.counts,
@@ -263,18 +263,19 @@ export function createGateRecorder(gate: Gate) {
         }
       }
       const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
-      const current = planRound(prepared, { changed: true, extra: request.extra });
+      const attempt = 1 + roundAttempts(prepared.rows);
+      const current = planRound(prepared, { attempt, changed: true, extra: request.extra });
       if (!request.reply || !replyHash) {
         result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect });
       } else {
         const candidates = [
           { changed: false }, { changed: true, mode: 'packet' }, { changed: false, mode: 'packet' },
           { changed: true, final: true }, { changed: true, final: true, mode: 'packet' },
-        ] satisfies Parameters<typeof planRound>[1][];
+        ] satisfies Omit<Parameters<typeof planRound>[1], 'attempt'>[];
         let round = current.reviewHash === expect ? current : undefined;
         for (const candidate of candidates) {
           if (round) break;
-          const next = planRound(prepared, { ...candidate, extra: request.extra });
+          const next = planRound(prepared, { attempt, ...candidate, extra: request.extra });
           if (!next.finalProblem && next.reviewHash === expect) round = next;
         }
         result = round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
@@ -300,7 +301,7 @@ export function createGateRecorder(gate: Gate) {
       if (ledger.byFile.get(snapshot.file)?.some(({ row }) =>
         row.event === CLAIMS_EVENT && row.verdict === PASS && row.run === run && row.reviewer === reviewer && row.sha256 === sha256)) return null;
       const covers = Object.keys(state.units);
-      const round = planRound(prepared);
+      const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows) });
       const coverage = passingCoverage(prepared, round, covers, true);
       if (coverage.problem) throw new Error(coverage.problem);
       return { ...baseRow(prepared), event: CLAIMS_EVENT, verdict: PASS, reviewer, run, note, units: state.units, covers, ...coverage };

@@ -1255,7 +1255,7 @@ test('gate record screens the user path on a draft-changed refusal', (t) => {
   assert.deepEqual([result.code, result.out], [1, '']);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
   assert.match(result.err,
-    /^gate: "docs\/ab\.md" \[name screened\]: --expect.*review hash 000000000000, now [0-9a-f]{12}\); nothing recorded\n$/);
+    /^gate: "docs\/ab\.md" \[name screened\]: --expect.*review hash 000000000000, now [0-9a-f]{64}\); nothing recorded\n$/);
 });
 
 test('gate screens the user path on an unbound-draft refusal', (t) => {
@@ -2256,12 +2256,15 @@ test('gate record --expect refuses, with one stderr line and the ledger unchange
   const old = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md').out);
   assert.ok(old, 'evidence printed a review hash');
   writeFileSync(draftFile, readFileSync(draftFile, 'utf8') + 'An edit after the review.\n');
-  const now = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md').out);
+  const current = gateCli(root, vault, 'evidence', 'docs/reply.md', '--changed', '--json');
+  assert.equal(current.code, 0, current.err);
+  const { reviewHash: now } = JSON.parse(current.out);
+  assert.match(now, /^[0-9a-f]{64}$/);
   const r = reviewCli(root, vault, 'docs/reply.md', { expect: old });
   assert.equal(r.code, 1, r.err);
   assert.equal(r.out, '');
   assert.match(r.err, /^[^\n]+\n$/, 'one stderr line');
-  assert.ok(r.err.includes(old.slice(0, 12)) && r.err.includes(now.slice(0, 12)), r.err);
+  assert.ok(r.err.includes(old.slice(0, 12)) && r.err.includes(now), r.err);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false, 'no ledger is created');
   // A ledger that exists keeps its bytes; the page is the same, only its image changed.
   const { root: lroot, png } = imageRepo();

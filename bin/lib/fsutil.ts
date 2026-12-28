@@ -13,7 +13,7 @@ export const UTF16_BOM = 0xFEFF;
 const ENTRY_FOLDER_FROM_END = 2;
 
 type ReadEntryOptions = { folderChecked?: boolean; vaultPath?: string; validateShapes?: boolean | undefined; includeRaw?: boolean };
-type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string };
+type Entry = ReturnType<typeof parseFrontmatter> & { id: string; folder: string | undefined; hasBom: boolean; hasCrlf: boolean; raw?: string; rawBytes?: number };
 export type ShapedEntry = Entry & { data: ShapedFields };
 type EntryData = Parameters<typeof serializeFrontmatter>[0];
 type WriteAtomicOptions = { exclusive?: boolean; vaultPath?: string; mode?: number };
@@ -60,7 +60,7 @@ export function sameWords(vaultPath: string, id: string, type?: keyof typeof TYP
 }
 
 // Pass folderChecked only for paths returned by walkEntries in the same synchronous call.
-export function readEntry(absPath: string, options: ReadEntryOptions & { validateShapes?: true | undefined; includeRaw: true }): ShapedEntry & { raw: string };
+export function readEntry(absPath: string, options: ReadEntryOptions & { validateShapes?: true | undefined; includeRaw: true }): ShapedEntry & { raw: string; rawBytes: number };
 export function readEntry(absPath: string, options?: ReadEntryOptions & { validateShapes?: true | undefined }): ShapedEntry;
 export function readEntry(absPath: string, options?: ReadEntryOptions): Entry;
 export function readEntry(absPath: string, { folderChecked = false, vaultPath, validateShapes = true, includeRaw = false }: ReadEntryOptions = {}): Entry {
@@ -70,8 +70,9 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
     if ((!folderChecked && lstatSync(folderPath).isSymbolicLink()) || lstatSync(absPath).isSymbolicLink()) {
       assertInsideVault(dirname(folderPath), absPath);
     }
-    const raw = tracePhase('entry-read', () => readFileSync(absPath, 'utf8'));
-    traceEntry(Buffer.byteLength(raw));
+    const bytes = tracePhase('entry-read', () => readFileSync(absPath));
+    const raw = bytes.toString('utf8');
+    traceEntry(bytes.length);
     const hasBom = raw.charCodeAt(0) === UTF16_BOM;
     const hasCrlf = /\r/.test(raw);
     phase = 'ENTRY_PARSE';
@@ -80,7 +81,7 @@ export function readEntry(absPath: string, { folderChecked = false, vaultPath, v
     const parts = absPath.split(sep);
     const folder = parts[parts.length - ENTRY_FOLDER_FROM_END];
     const id = parts.slice(-1).join('').replace(/\.md$/, '');
-    return { id, folder, data, body, hasBom, hasCrlf, ...(includeRaw ? { raw } : {}) };
+    return { id, folder, data, body, hasBom, hasCrlf, ...(includeRaw ? { raw, rawBytes: bytes.length } : {}) };
   } catch (cause) {
     if (!(cause instanceof Error)) throw cause;
     const path = escapePathControls(vaultPath ? relative(vaultPath, absPath) : absPath);

@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseGateRequest } from '../bin/commands/gate.ts';
-import { LEDGER_FILENAME, ledgerRows } from '../bin/lib/gate-ledger.ts';
-import { planRound, prepareRound } from '../bin/lib/gate-round.ts';
+import { fileURLToPath } from 'node:url';
+import * as contract from '../bin/lib/gate-contract.ts';
+import { renderRound } from '../bin/lib/gate-render.ts';
+import { LEDGER_FILENAME, ledgerRows, readLedgerState } from '../bin/lib/gate-ledger.ts';
+import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fixtureVault, parseArgs, tmpVault } from './helpers.mjs';
+import { fixtureVault, testEnv, tmpVault } from './helpers.mjs';
 
 const ENTRY = '2026-01-01-fx-doc';
+const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
 const guidance = 'Supply evidence.';
 const failing = { result: 'reviewed', claims: [{ claim: 'A disputed fact.', verdict: 'unsupported', evidence: [], fix: guidance }] };
 
@@ -23,7 +27,7 @@ function setup(t, text = `# First\n\nSee ${ENTRY}.\n\n# Second\n\nSee ${ENTRY}.\
   const source = join(vault, 'sources', ENTRY + '.md');
   writeFileSync(draft, text);
   writeFileSync(log, '## Decision\n');
-  const plan = (options = {}) => planRound(prepareRound(teachGate, root, draft, vault, new Date()), { changed: true, ...options });
+  const plan = (options = {}) => planDraft(root, draft, vault, options);
   const bytes = (round, answers = {}, outside = []) => Buffer.from(JSON.stringify({
     round: round.reply.code,
     units: round.reply.units.flatMap(({ handle, unit }) => answers[unit] === null ? [] : [{
@@ -39,12 +43,61 @@ function setup(t, text = `# First\n\nSee ${ENTRY}.\n\n# Second\n\nSee ${ENTRY}.\
     rows: () => ledgerRows(root), status: () => teachGate.gateStatus(root, draft, { vaultPath: vault }) };
 }
 
+function planDraft(root, draft, vault, options = {}) {
+  const state = readLedgerState(root);
+  const ledger = () => state;
+  const prepared = prepareRound(teachGate, root, draft, vault, new Date(), { ledger });
+  const attempt = 1 + roundAttempts(state.byFile.get(prepared.review.snapshot.file) ?? []);
+  return planRound(prepared, { attempt, changed: true, ...options });
+}
+
 function failedRounds(fixture) {
   for (let i = 0; i < 2; i++) {
     const round = fixture.plan();
     assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing })).status, 0);
   }
 }
+
+test('the gate contract defines the evidence bases', () => {
+  assert.deepEqual(contract.EVIDENCE_BASES, ['own', 'section', 'parent', 'whole-draft', 'none']);
+});
+
+test('the gate contract exposes readonly actions', () => {
+  assert.ok(Object.isFrozen(contract.GATE_ACTIONS));
+});
+
+test('the explicit attempt changes the round hash with the other inputs held fixed', async t => {
+  const fixture = setup(t);
+  const prepared = prepareRound(teachGate, fixture.root, fixture.draft, fixture.vault, new Date());
+  const first = planRound(prepared, { attempt: 1, changed: true });
+  const second = planRound(prepared, { attempt: 2, changed: true });
+  assert.deepEqual(second.asked, first.asked);
+  assert.notEqual(second.reviewHash, first.reviewHash);
+  const { roundHash } = await import('../bin/lib/gate-round.ts');
+  assert.equal(roundHash(second), second.reviewHash);
+});
+
+test('a round renders and binds the evidence view it resolved', t => {
+  const fixture = setup(t, `# First\n\nSee ${ENTRY}.\n`);
+  const now = new Date('2026-01-01T00:00:00Z');
+  const prepared = prepareRound(teachGate, fixture.root, fixture.draft, fixture.vault, now);
+  const { evidence } = prepared.review;
+  const original = readFileSync(fixture.source);
+  const print = evidence.fingerprint(ENTRY);
+  assert.match(print, /^[a-f0-9]{64}$/);
+  const attempt = { attempt: 1, changed: true };
+  const before = planRound(prepared, attempt);
+
+  writeFileSync(fixture.source, original.toString('utf8').replace(/^status: active$/m, 'status: superseded') + '\nChanged body.\n');
+  const round = planRound(prepared, attempt);
+  assert.equal(round.evidence.entries.length, 1);
+  assert.equal(round.evidence.entries[0].bytes, original.length);
+  assert.deepEqual(round.unitEvidence.get('sec:first').entries, [{ id: ENTRY, print }]);
+  assert.match(renderRound('draft.md', round), /^2026-01-01-fx-doc \[source, active[^\n]*\]\n/);
+  assert.equal(round.reviewHash, before.reviewHash);
+  const fresh = prepareRound(teachGate, fixture.root, fixture.draft, fixture.vault, now);
+  assert.notEqual(planRound(fresh, attempt).reviewHash, round.reviewHash);
+});
 
 test('a clean reply records PASS', t => {
   const fixture = setup(t);
@@ -78,18 +131,34 @@ test('a reply that leaves a unit out records a provisional row and gives no verd
 
 test('gate record with the word PASS is refused', t => {
   const fixture = setup(t);
-  const names = readFileSync(fixture.log);
-  assert.deepEqual(parseGateRequest(parseArgs(['gate', 'record', fixture.draft, 'PASS'])), { subcommand: 'usage' });
-  assert.equal(existsSync(fixture.path), false);
-  assert.deepEqual(readFileSync(fixture.log), names);
+  assertUsageRefusal(fixture, ['PASS'], /^usage: research-vault gate /m);
 });
 
 test('gate record refuses --dispatch as an unknown option', t => {
   const fixture = setup(t);
-  assert.throws(() => parseArgs(['gate', 'record', fixture.draft, '--dispatch', 'a'.repeat(64)]), /unknown option --dispatch/);
-  assert.equal(existsSync(fixture.path), false);
-  assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
+  assertUsageRefusal(fixture, ['--dispatch', 'a'.repeat(64)], /unknown option --dispatch/);
 });
+
+function assertUsageRefusal({ draft, root, vault, path, log }, tail, message) {
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));
+  const before = readFileSync(log);
+  const out = join(root, 'stdout.txt');
+  const err = join(root, 'stderr.txt');
+  const streams = [openSync(out, 'w'), openSync(err, 'w')];
+  try {
+    const { status, signal, error } = spawnSync(process.execPath,
+      [CLI, 'gate', 'record', draft, ...tail, '--vault', vault],
+      { cwd: root, env: testEnv(), stdio: ['ignore', ...streams], timeout: 10_000 });
+    const stderr = readFileSync(err, 'utf8');
+    assert.deepEqual({ status, signal, error }, { status: 2, signal: null, error: undefined }, stderr);
+    assert.match(stderr, message);
+    assert.equal(readFileSync(out, 'utf8'), '');
+  } finally {
+    streams.forEach(closeSync);
+  }
+  assert.equal(existsSync(path), false);
+  assert.deepEqual(readFileSync(log), before);
+}
 
 test('an unusable reply records its reason and uses up no round', t => {
   const fixture = setup(t);
@@ -156,8 +225,8 @@ test('a changed entry refuses the dispatched reply without changing the ledger o
   const current = fixture.plan();
   const result = fixture.record(round);
   assert.equal(result.status, 1);
-  assert.match(result.text, /draft, a file beside it, the evidence, the ledger/);
-  assert.ok(result.text.includes(current.reviewHash.slice(0, 12)));
+  assert.match(result.text, /It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed/);
+  assert.ok(result.text.includes(current.reviewHash));
   assert.equal(existsSync(fixture.path), false);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -172,6 +241,30 @@ test('a third ordinary round leaves out the unit that used both rounds', t => {
   assert.equal(result.status, 0);
   assert.equal(fixture.rows().at(-1).event, 'claims-provisional');
   assert.ok(readFileSync(fixture.path).subarray(0, before.length).equals(before));
+});
+
+test('a third ordinary round on a unit is refused', t => {
+  const fixture = setup(t);
+  const first = fixture.plan();
+  assert.equal(fixture.record(first, fixture.bytes(first, { 'sec:first': failing })).status, 0);
+
+  // The whole-draft dispatch from attempt two is retained by the caller while
+  // the recorder receives the changed-units dispatch from the same attempt.
+  const earlier = fixture.plan({ changed: false });
+  const second = fixture.plan();
+  assert.ok(earlier.asked.includes('sec:first'));
+  assert.notEqual(earlier.reviewHash, second.reviewHash);
+  assert.equal(fixture.record(second, fixture.bytes(second, { 'sec:first': failing })).status, 0);
+  assert.deepEqual(fixture.plan().needsDecision, ['sec:first']);
+  assert.ok(!fixture.plan({ changed: false }).asked.includes('sec:first'));
+
+  const ledger = readFileSync(fixture.path);
+  const log = readFileSync(fixture.log);
+  const result = fixture.record(earlier);
+  assert.equal(result.status, 1, result.text);
+  assert.match(result.text, /--expect is the review hash of no round/);
+  assert.deepEqual(readFileSync(fixture.path), ledger);
+  assert.deepEqual(readFileSync(fixture.log), log);
 });
 
 test('a clean round beside a unit that waits for a decision records a provisional row', t => {
@@ -254,8 +347,8 @@ test('MERIT is refused with a hash from before the last edit', t => {
   appendFileSync(fixture.draft, '\nAnother line.\n');
   const result = fixture.merit({ expect: round.reviewHash });
   assert.equal(result.status, 1);
-  assert.match(result.text, /draft, a file beside it, the evidence, the ledger/);
-  assert.ok(result.text.includes(fixture.plan().reviewHash.slice(0, 12)));
+  assert.match(result.text, /It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed/);
+  assert.ok(result.text.includes(fixture.plan().reviewHash));
   assert.deepEqual(readFileSync(fixture.path), before);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -331,8 +424,8 @@ test('an entry changed while the recorder waits for the lock refuses the reply',
   whileWaiting(t, fixture, () => appendFileSync(fixture.source, '\nChanged while waiting.\n'));
   const result = fixture.record(round);
   assert.equal(result.status, 1);
-  assert.match(result.text, /draft, a file beside it, the evidence, the ledger/);
-  assert.ok(result.text.includes(fixture.plan().reviewHash.slice(0, 12)));
+  assert.match(result.text, /It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed/);
+  assert.ok(result.text.includes(fixture.plan().reviewHash));
   assert.equal(existsSync(fixture.path), false);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -345,8 +438,8 @@ test('a row added by another recorder while this one waits refuses the reply', t
   whileWaiting(t, fixture, () => writeFileSync(fixture.path, bytes));
   const result = fixture.record(round);
   assert.equal(result.status, 1);
-  assert.match(result.text, /draft, a file beside it, the evidence, the ledger/);
-  assert.ok(result.text.includes(fixture.plan().reviewHash.slice(0, 12)));
+  assert.match(result.text, /It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed/);
+  assert.ok(result.text.includes(fixture.plan().reviewHash));
   assert.equal(readFileSync(fixture.path, 'utf8'), bytes);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -361,13 +454,13 @@ test('an image changed while the recorder waits for the lock refuses the reply',
   writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
   writeFileSync(draft, '<section data-block="note"><img src="../assets/example.png"></section>');
   writeFileSync(image, Buffer.from('old image fixture'));
-  const plan = () => planRound(prepareRound(teachGate, root, draft, vault, new Date()), { changed: true });
+  const plan = () => planDraft(root, draft, vault);
   const round = plan();
   whileWaiting(t, fixture, () => writeFileSync(image, Buffer.from('new image fixture')));
   const result = teachGate.record(root, draft, vault, { extra: [], reply: fixture.bytes(round), expect: round.reviewHash });
   assert.equal(result.status, 1);
-  assert.match(result.text, /draft, a file beside it, the evidence, the ledger/);
-  assert.ok(result.text.includes(plan().reviewHash.slice(0, 12)));
+  assert.match(result.text, /It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed/);
+  assert.ok(result.text.includes(plan().reviewHash));
   assert.equal(existsSync(fixture.path), false);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -380,7 +473,7 @@ test('a pending script makes a clean reply provisional without --ack-scripts', t
   writeFileSync(join(root, 'assets', 'custom.js'), 'console.log("fixture");\n');
   const draft = join(root, 'lessons', '0001-example.html');
   writeFileSync(draft, '<section data-block="note">A note.</section><script src="../assets/custom.js"></script>');
-  const round = planRound(prepareRound(teachGate, root, draft, vault, new Date()), { changed: true });
+  const round = planDraft(root, draft, vault);
   assert.deepEqual(round.scripts, ['script:../assets/custom.js']);
   const result = teachGate.record(root, draft, vault, { extra: [], reply: bytes(round), expect: round.reviewHash });
   assert.equal(result.status, 0, result.text);

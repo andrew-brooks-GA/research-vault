@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
 import { walkEntries, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import type { ShapedEntry } from './fsutil.ts';
 import { readUnlessMalformed } from './malformed.ts';
 import type { OnMalformed } from './malformed.ts';
 import { excerptProblem } from './excerpt.ts';
@@ -93,14 +94,21 @@ export function lastVerified(verifications?: ShapedFields['verifications'] | nul
 }
 
 export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed }: { onMalformed?: OnMalformed | undefined } = {}): Manifest {
+  function* readEntries() {
+    for (const abs of walkEntries(vaultPath)) {
+      const entry = readUnlessMalformed(abs, vaultPath, onMalformed);
+      if (entry) yield entry;
+    }
+  }
+  return manifestFromEntries(readEntries(), now, id => excerptProblem(vaultPath, id));
+}
+
+export function manifestFromEntries(files: Iterable<ShapedEntry>, now: unknown, checkExcerpt: (id: string) => string | null): Manifest {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('buildManifest: now must be a Date');
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
-  for (const abs of walkEntries(vaultPath)) {
-    const entry = readUnlessMalformed(abs, vaultPath, onMalformed);
-    if (!entry) continue;
-    const { id, data } = entry;
+  for (const { id, data } of files) {
     const last = lastVerified(data.verifications);
     entries.push({
       id, type: data.type, title: data.title,
@@ -136,7 +144,7 @@ export function buildManifest(vaultPath: string, now: unknown = new Date(), { on
     const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
     excerpt.volatility = parent?.volatility ?? null;
     excerpt.last_verified = parent?.last_verified ?? null;
-    const problem = excerptProblem(vaultPath, excerpt.id);
+    const problem = checkExcerpt(excerpt.id);
     if (problem) excerpt.excerpt_problem = problem;
   }
   entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));

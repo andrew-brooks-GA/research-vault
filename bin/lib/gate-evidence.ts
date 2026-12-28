@@ -1,16 +1,18 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { checkCitations, extractCitations } from './citations.ts';
 import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstStatus } from './codelinks.ts';
 import { assertInsideVault, compareContainment } from './containment.ts';
-import type { CodeContext, GateDecision } from './gate-decision.ts';
+import { excerptProblemFrom } from './excerpt.ts';
+import { sha256Tagged } from './hash.ts';
+import type { EvidenceBasis } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
-import type { GateCut, GatePin, GateRange } from './gate-format.ts';
+import type { CodeLanguage, GateCut, GatePin, GateRange } from './gate-format.ts';
 import { markdownEvidence } from './gate-markdown.ts';
 import type { Basis, MarkdownUnit, UnitRange, UnitSelection } from './gate-markdown.ts';
 import { pinEvidencePrint } from './pin-evidence.ts';
-import { walkEntries, readEntry } from './fsutil.ts';
-import { buildManifest } from './manifest.ts';
+import { walkEntries, readEntry, TYPE_FOLDER } from './fsutil.ts';
+import { buildManifest, manifestFromEntries } from './manifest.ts';
 import { compareText } from './ordering.ts';
 import { loadSchema } from './schema.ts';
 import { screenName, screenText } from './screen.ts';
@@ -23,21 +25,28 @@ export type UnitEvidence = {
   fingerprint: (id: string) => string | null;
   text: (id: string) => string | undefined;
   isExcerpt: (id: string) => boolean;
-  basis: ReadonlyMap<string, string>;
-  citationRows: () => ReturnType<typeof checkCitations> | ReturnType<typeof checkCodeLinks>;
+  basis: ReadonlyMap<string, EvidenceBasis>;
+  printPin: (id: string) => string | null;
+  printExcerpt: (id: string) => string | null;
+  render: (options: RoundEvidenceOptions) => Evidence;
+  citationRows: (schema?: ReturnType<typeof loadSchema>) => ReturnType<typeof checkCitations> | ReturnType<typeof checkCodeLinks>;
   ranges: readonly UnitRange[];
 };
 type Manifest = ReturnType<typeof buildManifest>;
 type ManifestEntry = Manifest['entries'][number];
 export type ManifestCache = { manifest?: Manifest | null | undefined };
 type Citation = ReturnType<typeof extractCitations>[number];
-export type EvidenceOptions = {
+export type CodeContext = { lang: CodeLanguage; versions: Readonly<Record<string, string | undefined>> };
+type CodeApproval = { approval: { pending: readonly string[] }; verification: readonly (GatePin & { unit: string })[] };
+type RoundEvidenceOptions = {
   extra?: readonly string[] | undefined;
-  code?: CodeContext | null | undefined;
-  includeCodeAgeExemptions?: boolean;
-  content?: Buffer | undefined;
-  decision?: GateDecision | undefined;
   changed?: readonly string[] | null | undefined;
+  decision?: CodeApproval | undefined;
+  includeCodeAgeExemptions?: boolean;
+};
+export type EvidenceOptions = RoundEvidenceOptions & {
+  code?: CodeContext | null | undefined;
+  content?: Buffer | undefined;
   now?: Date | undefined;
 };
 type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; bytes: number; behindNote?: true; excerptOf?: string };
@@ -96,7 +105,7 @@ function evidenceSelection(text: string, cut: GateCut, all: readonly Citation[])
 type VaultView = ReturnType<typeof readVault>;
 
 // Keep citation resolution for a round together so URLs and explicitly cited excerpts are considered as a set.
-function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: readonly string[], all = extractCitations(text)) {
+function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: readonly string[], all: readonly Citation[]) {
   const selection = evidenceSelection(text, cut, all);
   const pins = new Map(cut.units.map(({ id, pins }) => [id, pins ?? []]));
   return {
@@ -121,7 +130,9 @@ function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: rea
 // The vault as an evidence list is derived from it on one day.
 // An explicit evidence: all marker selects the whole draft through the resolver.
 function readVault(vaultPath: string, now: Date, pluginRoot: string) {
-  const manifest = buildManifest(vaultPath, now);
+  const files = walkEntries(vaultPath).map(path => readEntry(path, { vaultPath, includeRaw: true }));
+  const sources = new Map(files.filter(entry => entry.folder === TYPE_FOLDER.source).map(entry => [entry.id, entry]));
+  const manifest = manifestFromEntries(files, now, id => excerptProblemFrom(id, key => sources.get(key)));
   const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
   const day = isoDay(now);
   const schema = loadSchema(pluginRoot);
@@ -155,7 +166,7 @@ function readVault(vaultPath: string, now: Date, pluginRoot: string) {
     }
     return { hit, uncovered, sourcesByNote, behindNotes: [...hit.keys()].filter(id => !cited.has(id)) };
   };
-  return { manifest, schema, day, stale, list };
+  return { manifest, schema, day, stale, list, files: new Map(files.map(entry => [entry.id, entry])), byId };
 }
 
 function codeAgeExemptions(
@@ -192,31 +203,29 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
   pluginRoot: string;
   draftCut: (content: string | Buffer, page: string) => GateCut;
   isCode: (repoRoot: string, filePath: string) => boolean;
-  decisionForCode: (page: string, bytes: Buffer, code: CodeContext, vaultPath: string) => GateDecision;
+  decisionForCode: (page: string, bytes: Buffer, code: CodeContext, vaultPath: string) => CodeApproval;
 }) {
   function unitEvidence(text: string, cut: GateCut, vaultPath: string | undefined, now: Date, code?: CodeContext | null): UnitEvidence {
-    const all = code ? extractCodeLinks(text, code.lang).map(({ id }): Citation => ({ type: 'id', value: id })) : extractCitations(text);
+    const links = code ? extractCodeLinks(text, code.lang) : null;
+    const all = links ? links.map(({ id }): Citation => ({ type: 'id', value: id })) : extractCitations(text);
     const basis = new Map(evidenceSelection(text, cut, all).select(null).map(unit => [unit.unit, code ? 'whole-draft' : unit.basis]));
-    const view = () => vaultPath === undefined ? undefined : (heldView ??= readVault(vaultPath, now, pluginRoot));
     let heldView: VaultView | undefined;
-    let files: Map<string, { entry: ReturnType<typeof readEntry>; path: string }> | undefined;
-    const read = (id: string) => {
-      if (vaultPath === undefined) return undefined;
-      files ??= new Map(walkEntries(vaultPath).map(abs => {
-        const entry = readEntry(abs, { vaultPath });
-        return [entry.id, { entry, path: abs }];
-      }));
-      return files.get(id);
-    };
+    const view = () => vaultPath === undefined ? undefined : (heldView ??= readVault(vaultPath, now, pluginRoot));
+    const read = (id: string) => view()?.files.get(id);
     const prints = new Map<string, string | null>();
     return {
       basis,
-      citationRows: () => {
+      render: options => {
+        const current = view();
+        return current ? renderEvidenceList(text, cut, current, all, links, code, options) : { entries: [], uncovered: [] };
+      },
+      citationRows: schema => {
         const current = view();
         if (!current) return [];
-        const { manifest, schema, day } = current;
-        return code ? checkCodeLinks(extractCodeLinks(text, code.lang), manifest.entries, schema, code.versions, day)
-          : checkCitations(all, manifest.entries, schema, day);
+        const { manifest, day } = current;
+        const rules = schema ?? current.schema;
+        return code && links ? checkCodeLinks(links, manifest.entries, rules, code.versions, day)
+          : checkCitations(all, manifest.entries, rules, day);
       },
       ranges: cut.ranges.map(evidenceRange),
       list: (units, extra = []) => {
@@ -228,58 +237,50 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       },
       fingerprint: id => {
         if (!prints.has(id)) {
-          const entry = read(id)?.entry;
           const current = view();
-          const summary = current?.manifest.entries.find(item => item.id === id);
+          const entry = read(id);
+          const summary = current?.byId.get(id);
           prints.set(id, entry && summary ? contentHash(JSON.stringify([
             pinEvidencePrint(entry), current?.stale.has(id), summary.excerpt_problem, summary.status,
           ])) : null);
         }
         return prints.get(id) ?? null;
       },
-      text: id => {
-        const file = read(id);
-        return file && readFileSync(file.path, 'utf8');
+      text: id => read(id)?.raw,
+      isExcerpt: id => Boolean(read(id)?.data.excerpt_of),
+      printPin: id => {
+        const entry = read(id);
+        return !entry || entry.data.status === 'superseded' || view()?.byId.get(id)?.excerpt_problem ? null : pinEvidencePrint(entry);
       },
-      isExcerpt: id => Boolean(read(id)?.entry.data.excerpt_of),
+      printExcerpt: id => {
+        const entry = read(id);
+        const summary = view()?.byId.get(id);
+        return entry?.data.excerpt_of && summary && !summary.excerpt_problem ? sha256Tagged(entry.body) : null;
+      },
     };
   }
 
-  // `code` ({ lang, versions }) marks a code file: its citations are its links, and the result
-  // gains `units`, one per linked declaration with its line range and the worst status of its links.
-  // A caller that already has the draft bytes and their decision can pass both for the unit's approval and pins.
-  // `changed` (unit names, from `gate evidence --changed`) narrows the citations of a Markdown draft or a short page (resolveEvidence).
-  function evidenceFor(draftPath: string, vaultPath: string, options: EvidenceOptions = {}): Evidence {
-    const { extra = [], code = null, changed = null, now = new Date(), decision, content, includeCodeAgeExemptions } = options;
-    if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
-    const bytes = content ?? readFileSync(draftPath);
-    const text = bytes.toString('utf8');
-    const links = code ? extractCodeLinks(text, code.lang) : null;
-    const cut = code ? null : draftCut(text, draftPath);
-    const view = readVault(vaultPath, now, pluginRoot);
+  function renderEvidenceList(
+    text: string, cut: GateCut, view: VaultView, all: readonly Citation[],
+    links: ReturnType<typeof extractCodeLinks> | null, code: CodeContext | null | undefined,
+    { extra = [], changed = null, decision, includeCodeAgeExemptions }: RoundEvidenceOptions,
+  ): Evidence {
     const { manifest, schema, day, stale } = view;
-    const resolved = cut && resolveEvidence(text, cut, view, extra);
-    const selected = resolved?.units(changed) ?? [];
-    const { hit, uncovered, sourcesByNote, behindNotes } = resolved
-      ? resolved.union(selected, !cut?.markdown && (!changed?.length || !cut?.ranges.length))
-      : view.list([...(links ?? []).map(({ id }): Citation => ({ type: 'id', value: id })),
-        ...extra.map((value): Citation => ({ type: 'id', value }))], []);
+    const resolved = resolveEvidence(text, cut, view, extra, all);
+    const selected = code ? [] : resolved.units(changed);
+    const { hit, uncovered, sourcesByNote, behindNotes } = resolved.union(selected,
+      Boolean(code) || (!cut.markdown && (!changed?.length || !cut.ranges.length)));
     const indirect = new Set(behindNotes);
     // A verdict ends with the excerpts it rests on, so the draft has to name them.
     const unnamed = extra.find((id: string) => hit.get(id)?.excerpt_of);
     if (unnamed !== undefined) throw new Error(`${screenText(unnamed)} is an excerpt: cite it in the draft and not with --extra`);
-    const files = new Map<string, { body: string; bytes: number }>();
-    for (const abs of walkEntries(vaultPath)) {
-      const { id, body } = readEntry(abs);
-      if (hit.has(id)) files.set(id, { body: bodyText(body), bytes: statSync(abs).size });
-    }
     const entries = [...hit.values()].sort((left: ManifestEntry, right: ManifestEntry) => compareText(left.id, right.id)).map((entry: ManifestEntry): EvidenceEntry => {
-      const file = files.get(entry.id);
+      const file = view.files.get(entry.id);
       if (!file) throw new Error(`evidenceFor: expected the file for ${screenName(entry.id)}`);
       return {
         id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
-        noBody: BODY_TYPES.has(entry.type) && file.body.length < MIN_BODY_CHARS,
-        bytes: file.bytes,
+        noBody: BODY_TYPES.has(entry.type) && bodyText(file.body).length < MIN_BODY_CHARS,
+        bytes: file.rawBytes,
         ...(indirect.has(entry.id) && { behindNote: true }),
         ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),
       };
@@ -288,8 +289,8 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     const uncitedUnits = selected.filter(unit => unit.basis === 'none').map(unit => unit.unit);
     const out: Evidence = { entries, uncovered, ...(wholeFileUnits.length && { wholeFileUnits }), ...(uncitedUnits.length && { uncitedUnits }) };
     if (code && links) {
-      const page = resolve(draftPath);
-      const { approval, verification } = decision ?? decisionForCode(page, bytes, code, vaultPath);
+      if (!decision) throw new Error('evidenceFor: expected a code decision');
+      const { approval, verification } = decision;
       const rows = checkCodeLinks(links, manifest.entries, schema, code.versions, day);
       if (includeCodeAgeExemptions) out.codeAgeExemptIds = codeAgeExemptions(rows, extra, sourcesByNote, stale);
       const pending = new Set(approval.pending);
@@ -304,7 +305,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     } else if (cut?.evidenceImages) {
       out.images = cut.evidenceImages.map(({ path, bytes }) => ({ path, sha256: contentHash(bytes) }));
     } else if (cut?.ranges.length) {
-      const byUnit = new Map(resolved?.units(null).map(unit => [unit.unit, unit]));
+      const byUnit = new Map(resolved.units(null).map(unit => [unit.unit, unit]));
       for (const unit of selected) byUnit.set(unit.unit, unit);
       out.units = cut.ranges.map(range => {
         const evidence = byUnit.get(range.unit);
@@ -314,6 +315,16 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       });
     }
     return out;
+  }
+
+  function evidenceFor(draftPath: string, vaultPath: string, options: EvidenceOptions = {}): Evidence {
+    const { code = null, now = new Date(), content, decision, ...round } = options;
+    if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
+    const bytes = content ?? readFileSync(draftPath);
+    const text = bytes.toString('utf8');
+    const cut = code ? { units: [], ranges: [] } : draftCut(text, draftPath);
+    const evidence = unitEvidence(text, cut, vaultPath, now, code);
+    return evidence.render({ ...round, decision: decision ?? (code ? decisionForCode(resolve(draftPath), bytes, code, vaultPath) : undefined) });
   }
 
   // Issue 72 item 12: how many ids the changed units of a Markdown file cite that this vault does not hold. A doc gated

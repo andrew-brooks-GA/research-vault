@@ -10,19 +10,16 @@ import { resolveVault } from './resolve.ts';
 import { FAIL_AS_SENT, PASS } from './gate-contract.ts';
 import { ledgerRoot } from './gate-ledger.ts';
 import { renderRound } from './gate-render.ts';
-import { planRound, prepareRound } from './gate-round.ts';
+import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import { readReply, replySchema } from './gate-reply.ts';
 import type { ReplyRound } from './gate-reply.ts';
 import type { createGate } from './gate.ts';
-import { checkCitations, extractCitations } from './citations.ts';
-import { buildManifest } from './manifest.ts';
-import { extractCodeLinks, checkCodeLinks } from './codelinks.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { isPlainName } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { isoDay, MS_PER_MINUTE } from './time.ts';
+import { MS_PER_MINUTE } from './time.ts';
 import { JSON_INDENT, MIB } from './units.ts';
 
 const MAX_BUFFER_MIB = 16;
@@ -102,15 +99,12 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
     const root = ledgerRoot(file, vaultPath);
     if (!root) throw new Error('review draft must be in a bound project or vault');
     const code = gate.workingCodeContext(root, file);
-    const day = isoDay(now);
-    if (code) {
-      const rows = checkCodeLinks(extractCodeLinks(bytes.toString(), code.lang), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), code.versions, day);
-      if (rows.some((codeRow: { status: string }) => codeRow.status !== 'ok')) throw new Error('code evidence is not clean; run check --check');
-    } else {
-      const rows = checkCitations(extractCitations(bytes.toString()), buildManifest(vaultPath, now).entries, loadSchema(PACKAGE_ROOT, { vaultPath }), day);
-      if (rows.some((citationRow: { status: string }) => citationRow.status !== 'ok')) throw new Error('citations are not clean; run check --check on the draft');
+    const prepared = prepareRound(gate, root, file, vaultPath, now, { code, content: bytes });
+    const rows = prepared.review.evidence.citationRows(loadSchema(PACKAGE_ROOT, { vaultPath }));
+    if (rows.some(row => row.status !== 'ok')) {
+      throw new Error(code ? 'code evidence is not clean; run check --check' : 'citations are not clean; run check --check on the draft');
     }
-    const planned = planRound(prepareRound(gate, root, file, vaultPath, now, { code }), { changed: true, extra, final });
+    const planned = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed: true, extra, final });
     if (planned.finalProblem) throw new Error(planned.finalProblem);
     const { evidence: data, asked: changed, reply, reviewHash } = planned;
     if (!changed.length) throw new Error('no changed units; check the existing gate status instead');

@@ -1,3 +1,4 @@
+import type { EvidenceBasis } from './gate-contract.ts';
 import { extractCitations, hasProseLine } from './citations.ts';
 import type { GateCut, GateFormatProvider, GateUnit } from './gate-format.ts';
 
@@ -93,7 +94,6 @@ export function proseHashInputs(text: string, ranges: readonly MarkdownUnit[]): 
 }
 
 type Citation = ReturnType<typeof extractCitations>[number];
-type EvidenceBasis = 'own' | 'section' | 'parent' | 'none' | 'whole-draft';
 export type Basis = { basis: EvidenceBasis; from?: string };
 
 const WHOLE_DRAFT_MARKER = '<!-- evidence: all -->';

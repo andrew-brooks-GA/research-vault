@@ -83,7 +83,7 @@ test('a kept-support round uses the supplied core gate for a lesson page', (t) =
     name: 'lessons/0001-total.html',
     text: '<section data-block="note">Add the numbers.</section>',
   });
-  assert.deepEqual(planRound(prepareRound(coreGate, root, file, vault, new Date())).asked, ['all']);
+  assert.deepEqual(planRound(prepareRound(coreGate, root, file, vault, new Date()), { attempt: 1 }).asked, ['all']);
 });
 
 test('the supported units of a failed Markdown round are not asked again, and their evidence is not listed', async (t) => {

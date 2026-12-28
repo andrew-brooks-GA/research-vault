@@ -296,6 +296,8 @@ test('code evidence lists the linked declaration ranges and statuses in source o
   ]);
 });
 
+// The round hash literals below come from D6's array with TC7's draft identities
+// and reviewer hash, and with an empty evidence list for each asked unit.
 test('block page evidence lists only its existing images', async (t) => {
   const { root, page, vault } = longLesson(t);
   const expected = [
@@ -313,7 +315,7 @@ test('block page evidence lists only its existing images', async (t) => {
   assert.equal(units.length, 11);
   assert.ok(units.every(unit => unit.handle && !unit.unit.startsWith('script:')));
   assert.deepEqual(size, { units: 11, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] });
-  assert.equal(reviewHash, '1cdc385f820246b8a212ec7ab74f45e4d5d60ab22750392b587a0c395e5c2797');
+  assert.equal(reviewHash, '48cacddb4a893840ee855dc6d26aec246fa5552ab3639857e84e3d70766f817a');
 });
 
 test('block page evidence includes an empty images array when no image exists', async (t) => {
@@ -332,7 +334,7 @@ test('block page evidence includes an empty images array when no image exists', 
       { unit: 'rest', handle: 'u2', basis: 'whole-draft', from: null },
     ]],
     ['size', { units: 2, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] }],
-    ['reviewHash', '444b0a5f5aaaabb82093cc1276c1d896de763e2f62b264f7ecbb9c44f43ba8ad'],
+    ['reviewHash', 'f9eff62049557bda393ad85c3245341221fabcafd097ffd811c4edb5605b1404'],
   ]);
 });
 
@@ -350,7 +352,7 @@ test('Markdown evidence omits the images field', async (t) => {
     ...expected.slice(0, 2),
     ['units', [{ unit: 'sec:files', start: 1, end: 3, status: 'prose', basis: 'none', handle: 'u1', from: null }]],
     ['size', { units: 1, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: ['sec:files'] }],
-    ['reviewHash', '7cca605da9f1228a6555334dfbe868d41e62b3853a783a6df1636712ca820e65'],
+    ['reviewHash', 'b114dad1bad1e5df62fb4ea04c1208a197a1d955377b1727c539cb4a5e87fa79'],
   ]);
 });
 
@@ -359,7 +361,7 @@ test('Markdown round hash binds the file, worklist, extras and evidence print', 
   storeSource(vault);
   const draft = writeDraft(root, 'dispatch.md', `# List files\n\n<!-- evidence: ${CITED_SOURCE} -->\n\n## Compare\n\n<!-- evidence: ${UNCOVERED_ID} -->\n`);
   const options = { changed: true, extra: [UNCOVERED_ID, EXTRA_ID, UNCOVERED_ID] };
-  const hash = (file, opts = options) => planRound(prepareRound(teachGate, root, file, vault, NOW), opts).reviewHash;
+  const hash = (file, opts = options) => planRound(prepareRound(teachGate, root, file, vault, NOW), { attempt: 1, ...opts }).reviewHash;
   const initial = hash(draft);
   assert.equal(initial, hash(draft, { changed: true, extra: [EXTRA_ID, UNCOVERED_ID] }));
   assert.notEqual(initial, hash(draft, { changed: true }));

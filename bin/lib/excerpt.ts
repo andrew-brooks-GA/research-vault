@@ -95,18 +95,17 @@ const activeStatus = (data: Entry['data']): string | null => (data.status || 'ac
 // Why an excerpt does not stand, or null when it does: it and its parent are active sources, the parent's stored text,
 // address, version and authority are those it was cut from, it has no check the parent has not, and its own text is
 // the paragraphs it names of that text, MIN_BODY_CHARS or more.
-function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
-  const file = sourceFile(vaultPath, id);
-  if (!file) return `the excerpt ${id} is gone`;
+function problemOf(id: string, readSource: (id: string) => CheckedEntry | undefined): string | null {
   try {
-    const { data, body } = entry ?? readEntry(file, { vaultPath });
+    const entry = readSource(id);
+    if (!entry) return `the excerpt ${id} is gone`;
+    const { data, body } = entry;
     const parentId = data.excerpt_of;
     if (typeof parentId !== 'string' || !parentId) return `${id} is not an excerpt`;
     const own = activeStatus(data);
     if (own) return `the excerpt ${id} is ${own}`;
-    const parentFile = sourceFile(vaultPath, parentId);
-    if (!parentFile) return `its source ${parentId} is gone`;
-    const parent = readEntry(parentFile, { vaultPath });
+    const parent = readSource(parentId);
+    if (!parent) return `its source ${parentId} is gone`;
     const status = activeStatus(parent.data);
     if (status) return `its source ${parentId} is ${status}`;
     if (parent.data.excerpt_of) return `its source ${parentId} is itself an excerpt`;
@@ -124,7 +123,14 @@ function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string 
 
 // The reason holds values of the entry, and commands print it.
 export function excerptProblem(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
-  const problem = problemOf(vaultPath, id, entry);
+  return excerptProblemFrom(id, key => {
+    const file = sourceFile(vaultPath, key);
+    return file === null ? undefined : key === id && entry ? entry : readEntry(file, { vaultPath });
+  });
+}
+
+export function excerptProblemFrom(id: string, readSource: (id: string) => CheckedEntry | undefined): string | null {
+  const problem = problemOf(id, key => SOURCE_ID.test(key) ? readSource(key) : undefined);
   return problem === null ? null : screenText(problem);
 }
 

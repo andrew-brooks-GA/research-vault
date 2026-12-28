@@ -16,7 +16,7 @@ import { teachGate } from '../lib/teach-gate.ts';
 import { nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
-import { planRound, prepareRound } from '../lib/gate-round.ts';
+import { planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
 import { buildPacket } from '../lib/packet.ts';
@@ -198,7 +198,7 @@ function evidencePolicy(
   { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
 ): GateResult {
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
-  const round = planRound(prepared, { changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
+  const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
   const { evidence, reviewHash, asked } = round;
   let packet = null;
@@ -244,7 +244,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   let merit = null;
   if (!repair && !decision.verdict && !citations.length &&
     units.some(unit => unit.needs === 'decision' || unit.needs === 'controller')) {
-    const { reviewHash } = planRound(prepared, { changed: true, extra });
+    const { reviewHash } = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed: true, extra });
     merit = { reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${reviewHash}`) };
   }
   return nextAction({

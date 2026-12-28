@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { claimsFixture, tmpVault } from './helpers.mjs';
@@ -39,3 +39,50 @@ test('editing one table row leaves its section and the other rows approved', t =
   fixture.edit('| ls | Names |', '| ls | Entry names |');
   assert.deepEqual(fixture.pending(), ['sec:tools/ls']);
 });
+
+// Literals recorded from the installed 0.24.2 teaching gate with these same
+// inputs and a MISSION.md at learn/ for the two workspace formats.
+const legacyCases = [
+  {
+    name: 'a lesson retains its 0.24.2 unit hashes',
+    path: 'learn/lessons/0001-total.html',
+    text: '<section data-block="fact"><p>Find the total.</p></section><section data-block="note">Use addition.</section>',
+    hashes: {
+      'fact:0': '09410f12989ae2bc91222e338a80d6509cd031fa2d48bcb8c11414d1da007e15',
+      note: 'd1e5403039e6283f7f4e5a2ce9e805640f2d36d98db77f989ff005eb8c2be56f',
+      rest: '12266b38caa031c17243b5e915beb1f556b02710665452f3c30d5cd56a515131',
+    },
+  },
+  {
+    name: 'a short page retains its 0.24.2 unit hashes',
+    path: 'learn/short/0001-total.html',
+    text: '# Overview\n<section data-step="open"><h1>Find the total</h1></section>\n',
+    hashes: {
+      'sec:find-the-total': '5167a0dabba9551880ca496250478192de4ed669dd3c966ebc19c2566adea197',
+      rest: '9e244605805858c7966b9ff780f3e6ad65921f2e514b421eac1e73ca994081bd',
+    },
+  },
+  {
+    name: 'a code file retains its 0.24.2 unit hashes',
+    path: 'total.lua',
+    text: '-- per 2026-01-01-fx-doc\nfunction total()\n  return 1\nend\n',
+    lang: { comment: /^--\s*(.*)$/, decl: /^function\s+([\w.]+)/ },
+    hashes: { 'sym:total': '602b4cd7ac0fe4a63a3f2d944567b3df4702c2bb711947d9278a1044ac2574f5' },
+  },
+  {
+    name: 'a Markdown draft without headings retains its 0.24.2 unit hashes',
+    path: 'draft.md',
+    text: 'A draft with no headings.\n',
+    hashes: { all: '86bf7e36f3cecc4df9eca51cfd2873fe76c75adcb7b3fb528c64314868074ee6' },
+  },
+];
+
+for (const { name, path, text, lang = null, hashes } of legacyCases) {
+  test(name, t => {
+    const root = tmpVault('rv-legacy-identity-');
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const directory of ['learn/lessons', 'learn/short']) mkdirSync(join(root, directory), { recursive: true });
+    writeFileSync(join(root, 'learn/MISSION.md'), '# Learn addition\n');
+    assert.deepEqual(teachGate.unitHashes(text, lang, join(root, path)), hashes);
+  });
+}
