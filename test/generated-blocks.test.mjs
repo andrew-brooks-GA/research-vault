@@ -8,6 +8,9 @@ import { REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 import { args, handedIn, plan, run } from './workflow-harness.mjs';
 
 const SCRIPT = 'scripts/generated-blocks.mjs';
+const REFERENCE = 'docs/REFERENCE.md';
+const REFERENCE_OPEN = '<!-- <generated gate-words> -->';
+const REFERENCE_CLOSE = '<!-- </generated gate-words> -->';
 const WORKFLOW = 'workflows/research-orchestrate-protected.js';
 const OPEN = '// <generated judge-item-codes>';
 const CLOSE = '// </generated judge-item-codes>';
@@ -37,12 +40,15 @@ function fixture(t, text) {
   const file = join(folder, WORKFLOW);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
+  const reference = join(folder, REFERENCE);
+  mkdirSync(dirname(reference), { recursive: true });
+  writeFileSync(reference, `${REFERENCE_OPEN}\n${REFERENCE_CLOSE}\n`);
   const snapshot = () => ({
     names: readdirSync(folder, { recursive: true }).sort(),
-    bytes: readFileSync(file),
+    bytes: [readFileSync(file), readFileSync(reference)],
   });
   const runCommand = (...options) => command(folder, join(temporary, 'stderr'), ...options);
-  return { file, snapshot, runCommand };
+  return { file, reference, snapshot, runCommand };
 }
 
 test('an edited block makes the check exit 1, name the file and change nothing', { timeout: TEST_TIMEOUT }, async t => {
@@ -70,6 +76,15 @@ test('writing a block changes only the text between its markers', { timeout: TES
   assert.match(judge, /^const refusedCodes = /);
   assert.match(clerk, /^const clerkResult = /);
   assert.equal(judge.endsWith('\r\n') && clerk.endsWith('\r\n'), true);
+});
+
+test('replacement with block-specific markers changes only the text between them', async () => {
+  const { renderBlocks } = await import('../scripts/generated-blocks.ts');
+  const prefix = 'Before with trailing space \r\n<!-- open -->\r\n';
+  const suffix = '<!-- close -->\r\nAfter without a final newline';
+  const text = prefix + 'old\r\n' + suffix;
+  const block = { name: 'sample', markers: ['<!-- open -->', '<!-- close -->'], render: () => 'one\ntwo' };
+  assert.equal(renderBlocks(text, [block]), prefix + 'one\r\ntwo\r\n' + suffix);
 });
 
 test('a file with a marker missing or doubled is refused and not written', { timeout: TEST_TIMEOUT }, async t => {

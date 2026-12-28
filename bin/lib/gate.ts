@@ -193,7 +193,7 @@ export function createGate(setup: GateSetup) {
 
   return {
     changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass, workingCodeContext,
-    hasVerdict, ledgerKey, missingEvidence, record, recordRunPass, referencedImages, referencedScripts,
+    hasVerdict, ledgerKey, missingEvidence, record, recordContext, recordRunPass, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };
 }

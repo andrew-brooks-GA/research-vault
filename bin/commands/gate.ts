@@ -1,6 +1,6 @@
 // Claims-gate CLI: derive a draft's evidence list, record a reviewer verdict keyed to the
 // draft's content hash, and report whether the current content carries a passing verdict.
-import { resolve, dirname, join } from 'node:path';
+import { resolve, dirname, join, relative } from 'node:path';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../lib/resolve.ts';
@@ -11,8 +11,11 @@ import { LEDGER_BUSY, MERIT } from '../lib/gate-contract.ts';
 import { REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
-import { ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
+import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
+import { nextAction, renderNext } from '../lib/gate-next.ts';
+import { shellQuote } from '../lib/host-install.ts';
+import { renderCheckRow } from '../lib/check-render.ts';
 import { planRound, prepareRound } from '../lib/gate-round.ts';
 import { FIT_PATH_LINE_BREAK_RE } from '../lib/fit-store.ts';
 import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubject, prepareRubric, recordFit } from '../lib/fit.ts';
@@ -49,7 +52,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--packet <dir> --run <key>] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -62,6 +65,7 @@ type EvidenceRequest = GateFile & {
   json: boolean;
   packet: { directory: string; run: string | undefined } | undefined;
 };
+type NextRequest = GateFile & { subcommand: 'next'; extra: string[]; json: boolean };
 type ChangedRequest = GateFile & { subcommand: 'changed' };
 type RecordRequest = GateFile & {
   subcommand: 'record';
@@ -77,14 +81,14 @@ type RecordRequest = GateFile & {
 type RubricRequest = GateFile & { subcommand: 'rubric' };
 type FitRequest = GateFile & { subcommand: 'fit' };
 type StatusRequest = GateFile & { subcommand: 'status'; check: boolean };
-type GateRequest = StagedRequest | EvidenceRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
+type GateRequest = StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
 type UsageRefusal = { subcommand: 'usage' };
 
 export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
   const cwd = textFlag(args, 'cwd');
   const [, subcommand, file, verdict, note, ...surplus] = args._;
   const usage: UsageRefusal = { subcommand: 'usage' };
-  if (!subcommand || !['evidence', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(subcommand)) return usage;
+  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(subcommand)) return usage;
   const location = { cwd, vault: args.vault };
   if (subcommand === 'staged') return { subcommand, ...location, check: Boolean(args.check) };
   if (!file) return usage;
@@ -97,6 +101,8 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       if (args.final && !args.changed) return usage;
       return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet };
     }
+    case 'next':
+      return verdict === undefined ? { subcommand, ...draft, extra: csvList(args.extra), json: Boolean(args.json) } : usage;
     case 'changed':
       return { subcommand, ...draft };
     case 'record': {
@@ -216,12 +222,56 @@ function evidencePolicy(
   return { exitCode: EXIT_OK, output };
 }
 
+function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftContext, extra: readonly string[]) {
+  const ledger = ledgerReader();
+  const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now, { ledger });
+  const { review: { snapshot, state, decision, reduced, evidence }, code } = prepared;
+  const file = snapshot.file;
+  const ledgerState = ledger(repoRoot);
+  const rows = ledgerState.byFile.get(file)?.map(({ row }) => row) ?? [];
+  const lines = ledgerState.damaged.filter(item => item.file === null || item.file === file).map(item => item.line);
+  const log = join(teachGate.recordContext(repoRoot, absoluteFile).logFolder ?? repoRoot, 'GATE-LOG.md');
+  const invocation = (subcommand: string, options: string) =>
+    `research-vault gate ${subcommand} ${shellQuote(absoluteFile)} ${options} --vault ${shellQuote(vaultPath)}` +
+      (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '');
+  const repair = !decision.verdict && lines.length > 0;
+  const citations = repair || decision.verdict ? [] : evidence.citationRows().filter(row => row.status !== 'ok').map(row =>
+    renderCheckRow({ file: relative(cwd, absoluteFile), code: Boolean(code) }, row));
+  const units = decision.units.flatMap(unit => {
+    const pending = reduced.units.get(unit);
+    return pending ? [{ unit, needs: pending.needs, failedRounds: pending.failedRounds, findings: pending.findings }] : [];
+  });
+  let merit = null;
+  if (!repair && !decision.verdict && !citations.length &&
+    units.some(unit => unit.needs === 'decision' || unit.needs === 'controller')) {
+    const { reviewHash } = planRound(prepared, { changed: true, extra });
+    merit = { reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${reviewHash}`) };
+  }
+  return nextAction({
+    file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
+    ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines } }),
+    citations, rows, draftReviewHash: state.reviewHash, log, units,
+    commands: {
+      evidence: invocation('evidence', '--changed'),
+      final: invocation('evidence', '--changed --final'),
+      merit,
+    },
+  });
+}
+
+function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateResult {
+  const next = nextForDraft(context, extra);
+  const exitCode = next.action === 'none' ? EXIT_OK : EXIT_FAIL;
+  return result(exitCode, json ? { stream: 'json', value: next } : stdout(renderNext(next) + '\n'));
+}
+
 function changedPolicy({ repoRoot, absoluteFile, vaultPath }: DraftContext): GateResult {
   const units = teachGate.changedUnits(repoRoot, absoluteFile, { vaultPath });
   return result(units.length ? EXIT_FAIL : EXIT_OK, stdout(teachGate.renderChangedUnits(repoRoot, absoluteFile, units)));
 }
 
-function recordPolicy(request: RecordRequest, { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext): GateResult {
+function recordPolicy(request: RecordRequest, context: DraftContext): GateResult {
+  const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
   let reply;
   if (request.reply) {
     const path = resolve(cwd, request.reply);
@@ -232,7 +282,9 @@ function recordPolicy(request: RecordRequest, { cwd, absoluteFile, repoRoot, vau
     if (reply.length > REPLY_MAX_BYTES) return refusal(problem);
   }
   const recorded = teachGate.record(repoRoot, absoluteFile, vaultPath, { ...request, reply }, now);
-  return recorded.status === EXIT_OK ? result(EXIT_OK, stdout(recorded.text + '\n')) : refusal(recorded.text);
+  const next = recorded.row ? `next: ${nextForDraft(context, request.extra).action}` : undefined;
+  const text = next ? `${recorded.text}\n${next}` : recorded.text;
+  return recorded.status === EXIT_OK ? result(EXIT_OK, stdout(text + '\n')) : refusal(text);
 }
 
 function statusPolicy({ check }: StatusRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext, emit: Emit): GateResult {
@@ -269,6 +321,7 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit):
   const context = { cwd, absoluteFile, repoRoot, vaultPath, now };
   switch (request.subcommand) {
     case 'evidence': return evidencePolicy(request, context);
+    case 'next': return nextPolicy(request, context);
     case 'changed': return changedPolicy(context);
     case 'record': return recordPolicy(request, context);
     case 'rubric':

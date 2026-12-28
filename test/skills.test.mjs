@@ -67,7 +67,7 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
   assert.match(fm, /^name: research-claims-gate$/m);
   assert.match(fm, /^description: Use when a draft that cites vault evidence is about to be shown, sent or taught/m);
   assert.match(fm, /^argument-hint: \S/m);
-  for (const s of ['check --check', 'gate evidence', 'subagent_type: research-vault:claims-reviewer', 'GATE-LOG.md', 'gate record']) {
+  for (const s of ['gate next', 'gate evidence', 'subagent_type: research-vault:claims-reviewer', 'GATE-LOG.md', 'gate record']) {
     assert.ok(body.includes(s), `skill body lacks ${s}`);
   }
 });

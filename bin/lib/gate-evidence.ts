@@ -24,6 +24,7 @@ export type UnitEvidence = {
   text: (id: string) => string | undefined;
   isExcerpt: (id: string) => boolean;
   basis: ReadonlyMap<string, string>;
+  citationRows: () => ReturnType<typeof checkCitations> | ReturnType<typeof checkCodeLinks>;
   ranges: readonly UnitRange[];
 };
 type Manifest = ReturnType<typeof buildManifest>;
@@ -118,6 +119,7 @@ function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: rea
 }
 
 // The vault as an evidence list is derived from it on one day.
+// An explicit evidence: all marker selects the whole draft through the resolver.
 function readVault(vaultPath: string, now: Date, pluginRoot: string) {
   const manifest = buildManifest(vaultPath, now);
   const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
@@ -209,6 +211,13 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     const prints = new Map<string, string | null>();
     return {
       basis,
+      citationRows: () => {
+        const current = view();
+        if (!current) return [];
+        const { manifest, schema, day } = current;
+        return code ? checkCodeLinks(extractCodeLinks(text, code.lang), manifest.entries, schema, code.versions, day)
+          : checkCitations(all, manifest.entries, schema, day);
+      },
       ranges: cut.ranges.map(evidenceRange),
       list: (units, extra = []) => {
         const current = view();

@@ -9,7 +9,12 @@ export const UNIT_RESULTS: readonly ['reviewed', 'no-claims', 'needs-evidence'] 
   ['reviewed', 'no-claims', 'needs-evidence'];
 export const QUOTE_RESULTS: readonly ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'] =
   ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'];
-export const CLAIMS_EVENT = 'claims';
+export const CLAIMS_EVENTS: Readonly<{ verdict: 'claims'; provisional: 'claims-provisional'; unusable: 'claims-unusable' }> = {
+  verdict: 'claims',
+  provisional: 'claims-provisional',
+  unusable: 'claims-unusable',
+};
+export const { verdict: CLAIMS_EVENT, provisional: CLAIMS_PROVISIONAL, unusable: CLAIMS_UNUSABLE } = CLAIMS_EVENTS;
 
 export function isVerdict(value: unknown): value is (typeof VERDICTS)[number] {
   return VERDICTS.some(verdict => verdict === value);
@@ -17,6 +22,16 @@ export function isVerdict(value: unknown): value is (typeof VERDICTS)[number] {
 
 export const LEDGER_BUSY = 'LEDGER_BUSY';
 export const ROW_FORMAT = 2;
-export const CLAIMS_PROVISIONAL = 'claims-provisional';
-export const CLAIMS_UNUSABLE = 'claims-unusable';
 export const ROUND_LIMIT = 2;
+export const UNUSABLE_LIMIT = 2;
+
+export const GATE_ACTIONS = {
+  'repair-ledger': 'Inspect the damaged ledger lines.',
+  none: 'The draft has a verdict.',
+  'fix-citations': 'Correct the citations or code links.',
+  'ask-person': 'Ask a person to inspect the unusable replies.',
+  correct: 'Address the findings or send them to a fresh reviewer.',
+  review: 'Prepare the next claims review.',
+  decide: 'Make a judgement on the merits.',
+  'read-scripts': 'Read the pending scripts and compare them with the draft.',
+};

@@ -3,6 +3,8 @@
 // PASS or MERIT recorded for its current content, or while a code.versions file changed this
 // session affects a pin that is stale or still needs a record. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
+// gate next names the next step.
+import { GATE_NEXT_COMMAND } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
 import { statSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
@@ -110,9 +112,9 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 export function reasonLine(finding: MissingGate): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
-  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill, then research-vault gate record ${file} PASS|MERIT`;
+  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; research-vault ${GATE_NEXT_COMMAND} ${file} names the next step`;
   if ('unit' in finding) {
-    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run a claims round on ${screenName(finding.unit)} (gate evidence --changed)`;
+    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run research-vault ${GATE_NEXT_COMMAND} ${file} for ${screenName(finding.unit)}`;
   }
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }
