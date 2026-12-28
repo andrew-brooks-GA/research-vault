@@ -109,12 +109,12 @@ test('gate changed explains why units are pending when replay is cut short', asy
   assert.deepEqual(readFileSync(ledger), before);
 });
 
-test('repair-ledger gives advice when one round exceeds the replay budget', async t => {
+test('repair-ledger warns what round removal loses and requires another review', async t => {
   const { root, vault, ledger, before } = setup(t, 3_000_000);
   assert.equal(before.toString().trimEnd().split('\n').length, 1);
   const args = { _: ['gate', 'next', FILE], cwd: root, vault };
   const output = captureCommandOutput(t);
-  const advice = 'If one round alone exceeds the budget, split the draft or reduce its citations. If replay still stops, ask the ledger owner to remove that round.';
+  const advice = 'If one round alone exceeds the budget, split the draft or reduce its citations. If replay still stops, ask the ledger owner to remove that round, which also removes its findings and can bring back an earlier approval. Review the draft again whatever gate status says.';
   assert.equal(await gateCommand(args), 1, output.stderr);
   assert.ok(output.stdout.split('\n').includes(`reason: ${advice}`), output.stdout);
   output.stdout = '';

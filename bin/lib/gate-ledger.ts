@@ -111,33 +111,33 @@ function validRow(row: LedgerRow): boolean {
 
 // Read a complete top-level file field from the intact prefix of a damaged line.
 function damagedFile(text: string): string | null {
-  if (!text.trimStart().startsWith('{')) return null;
-  let depth = 0;
-  let keyStart: number | null = null;
-  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{},[\]]|"/g)) {
-    const value = token[0];
-    if (value === '"') break;
-    if (value === '{' || value === '[') {
-      depth += 1;
-      if (depth === 1) keyStart = token.index + 1;
-    }
-    else if (value === '}' || value === ']') depth -= 1;
-    else if (depth === 1 && value === ',') keyStart = token.index + 1;
-    else if (depth === 1 && keyStart !== null) {
-      // Only the first string can have nothing but whitespace before it.
-      const start = keyStart;
-      keyStart = null;
-      if (text.slice(start, token.index).trim()) continue;
-      try {
+  try {
+    if (!text.trimStart().startsWith('{')) return null;
+    let depth = 0;
+    let keyStart: number | null = null;
+    for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{},[\]]|"/g)) {
+      const value = token[0];
+      if (value === '"') break;
+      if (value === '{' || value === '[') {
+        depth += 1;
+        if (depth === 1) keyStart = token.index + 1;
+      }
+      else if (value === '}' || value === ']') depth -= 1;
+      else if (depth === 1 && value === ',') keyStart = token.index + 1;
+      else if (depth === 1 && keyStart !== null) {
+        // Only the first string can have nothing but whitespace before it.
+        const start = keyStart;
+        keyStart = null;
+        if (text.slice(start, token.index).trim()) continue;
         if (parseJson(value) !== 'file') continue;
         const field = /^\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(token.index + value.length));
         if (field?.[1]) {
           const file = parseJson(field[1]);
           if (typeof file === 'string') return file;
         }
-      } catch { break; }
+      }
     }
-  }
+  } catch { return null; }
   return null;
 }
 

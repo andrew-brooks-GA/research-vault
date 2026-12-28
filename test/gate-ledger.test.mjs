@@ -75,6 +75,31 @@ test('a cut ledger line that names no file hides the earlier verdicts of every f
   assert.deepEqual(['first.md', 'second.md'].map(file => teachGate.gateStatus(ctx.root, file).verdict), [null, null]);
 });
 
+test('a damaged line whose scan throws hides earlier approvals for every draft', t => {
+  const ctx = fixture(t);
+  const files = ['first.md', 'second.md'];
+  files.forEach(file => passedDraft(ctx, file, '# Reviewed draft\n'));
+  for (const file of files) assert.equal(teachGate.gateStatus(ctx.root, file).verdict, 'PASS');
+
+  const raw = '{"unreadable":';
+  appendFileSync(ctx.ledger, raw);
+  const before = readFileSync(ctx.ledger);
+  // Inject the scanner's stack overflow without depending on the engine's stack size.
+  const originalExec = RegExp.prototype.exec;
+  const scan = t.mock.method(RegExp.prototype, 'exec', function (text) {
+    if (text === raw) throw new RangeError('Maximum call stack size exceeded');
+    return originalExec.call(this, text);
+  });
+  let statuses;
+  try { statuses = files.map(file => teachGate.gateStatus(ctx.root, file)); }
+  finally { scan.mock.restore(); }
+  for (const status of statuses) {
+    assert.equal(status.verdict, null);
+    assert.equal(status.damaged, 3);
+  }
+  assert.deepEqual(readFileSync(ctx.ledger), before);
+});
+
 test('a format-2 row with a field of the wrong type is a damaged line', t => {
   const ctx = fixture(t);
   passedDraft(ctx, 'draft.md', 'Reviewed draft\n');
