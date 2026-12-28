@@ -444,6 +444,25 @@ test('an ok citation of a source with only captured or quote-matched rows is pri
   assert.match(cli(root, 'docs/u.md', '--report').stdout, /^\| docs\/u\.md \| 2026-01-01-only-captured \| ok \| 2026-01-01-only-captured \(slow, unverified\) \|$/m);
 });
 
+test('check marks an unverified source from the stored list', t => {
+  const cwd = tmpVault('rv-check-unverified-stamp-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'vault');
+  const id = put(vault, 'source', '2026-01-01-only-captured', {
+    source_type: 'article', source_url: 'https://example.org/captured', verifications: [vrow('captured')],
+  });
+  writeFileSync(join(cwd, 'd.md'), `See ${id}.\n`);
+  lintAndReport(vault, { now: new Date(Date.now() + 60_000) });
+
+  const result = screenCli(cwd, vault, 'd.md');
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.ok(result.stdout.split('\n').includes(`OK        d.md  ${id}  (${id}, unverified)`), result.stdout);
+  const stamp = JSON.parse(readFileSync(join(vault, '_index', 'manifest-stamp.json'), 'utf8'));
+  assert.deepEqual(stamp.unverifiedSources, [id]);
+});
+
 test('a stale or superseded citation of an unverified source stays stale and carries no unverified mark', () => {
   const unverified = new Set(['2026-01-10-nakama-pins', '2026-01-01-gone']);
   assert.deepEqual(
@@ -745,6 +764,7 @@ function checkStampedCitation(t, flags) {
   const vault = join(cwd, 'vault');
   const id = put(vault, 'source', '2026-01-01-stamped', {
     source_type: 'article', source_url: 'https://example.org/check', volatility: 'stable',
+    verifications: [vrow('refetched-source')],
   });
   writeFileSync(join(cwd, 'd.md'), `See ${id}.\n`);
   lintAndReport(vault);

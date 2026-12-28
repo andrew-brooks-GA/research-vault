@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeManifest } from '../bin/lib/manifest.ts';
-import { lintAndReport, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { takeWriterLock } from '../bin/lib/writer-lock.ts';
+import { lintAndReport, put, REPO_ROOT, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const PRELOAD = new URL('./entry-reads-preload.mjs', import.meta.url).href;
 const TIMEOUT = 20000;
@@ -20,11 +21,11 @@ function fixture(t, ids = ['2020-01-01-zig-guide', '2020-01-02-zig-reference']) 
   return { cwd, vault, files, ids };
 }
 
-function entryReads({ cwd, vault, files }, launcher, { args = [], event, status = 0, allowZero = false, stdout } = {}) {
+function entryReads({ cwd, vault, files }, launcher, { args = [], event, status = 0, allowZero = false, stdout, env = {} } = {}) {
   const countsPath = join(cwd, 'entry-reads.json');
   const result = spawnSync(process.execPath, ['--import', PRELOAD, join(REPO_ROOT, launcher), ...args], {
     cwd, input: JSON.stringify(event), encoding: 'utf8', timeout: TIMEOUT,
-    env: testEnv({ RESEARCH_VAULT_PATH: vault, RV_TEST_ENTRY_FILES: JSON.stringify(files), RV_TEST_ENTRY_COUNTS: countsPath }),
+    env: testEnv({ RESEARCH_VAULT_PATH: vault, RV_TEST_ENTRY_FILES: JSON.stringify(files), RV_TEST_ENTRY_COUNTS: countsPath, ...env }),
   });
   const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
   assert.equal(result.status, status, diagnostic);
@@ -38,6 +39,46 @@ function entryReads({ cwd, vault, files }, launcher, { args = [], event, status 
 function maxReads(...args) {
   return Math.max(...entryReads(...args));
 }
+
+test('check --check scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  writeFileSync(join(sample.cwd, 'draft.md'), `# Draft\n\n${sample.ids[0]}\n`);
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['check', '--check', '--now', '2020-01-03', 'draft.md'], stdout: /1 ok, 0 stale, 0 uncovered/,
+  }), [1, 1]);
+});
+
+function stampedProseCheck(t, now) {
+  const sample = fixture(t);
+  writeFileSync(join(sample.cwd, 'draft.md'), `# Draft\n\n${sample.ids[0]}\n`);
+  lintAndReport(sample.vault, { now });
+  return entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['check', '--now', '2020-01-03', 'draft.md'], allowZero: true, stdout: /1 ok, 0 stale, 0 uncovered/,
+  });
+}
+
+test('check makes no scan while the stamp holds', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(stampedProseCheck(t, new Date(Date.now() + 60_000)), [0, 0]);
+});
+
+test('check compares the text of a recent entry', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(stampedProseCheck(t, new Date()), [1, 1]);
+});
+
+test('search --body scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  appendFileSync(sample.files[0], '\nBody search phrase.\n');
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['search', '--body', 'body search phrase'], stdout: /2020-01-01-zig-guide/,
+  }), [1, 1]);
+});
+
+test('advise scans the vault once', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t);
+  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', {
+    args: ['advise', '--json'], stdout: /2020-01-01-zig-guide/,
+  }), [1, 1]);
+});
 
 test('session-start reads each entry once with workspace briefs', { timeout: TIMEOUT }, (t) => {
   const sample = fixture(t);
@@ -65,17 +106,81 @@ test('pre-web reads each entry once for matching and freshness', { timeout: TIME
   assert.equal(maxReads(sample, 'hooks/pre-web.mjs', { event }), 1);
 });
 
-test('post-edit reads each entry once per fix, lint and manifest step', { timeout: TIMEOUT }, (t) => {
-  const sample = fixture(t);
-  const [edited] = sample.files;
-  writeFileSync(edited, readFileSync(edited, 'utf8').replaceAll('\n', '\r\n'));
-  const event = { cwd: sample.cwd, tool_name: 'Edit', tool_input: { file_path: edited } };
-  assert.deepEqual(entryReads(sample, 'hooks/post-tool-use.mjs', { event }), [3, 3]);
+const lintCli = 'bin/research-vault.mjs';
+const postEdit = 'hooks/post-tool-use.mjs';
+const editEvent = ({ cwd, files }) => ({ tool_name: 'Edit', tool_input: { file_path: files[0] }, cwd });
+function crlf(file) {
+  writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
+}
+
+test('lint --check scans the vault once', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(entryReads(fixture(t), lintCli, { args: ['lint', '--check'], status: 1 }), [1, 1]);
 });
 
-test('lint --check reads each entry once for findings and once for the manifest', { timeout: TIMEOUT }, (t) => {
+test('lint --fix scans the vault once when it changes nothing', { timeout: TIMEOUT }, t => {
+  assert.deepEqual(entryReads(fixture(t), lintCli, { args: ['lint', '--fix'], stdout: /^fixed 0 file/ }), [1, 1]);
+});
+
+test('lint --check judges an excerpt once', { timeout: TIMEOUT }, t => {
   const sample = fixture(t);
-  assert.deepEqual(entryReads(sample, 'bin/research-vault.mjs', { args: ['lint', '--check'], status: 1 }), [2, 2]);
+  put(sample.vault, 'source', sample.ids[1], { source_type: 'article', excerpt_of: sample.ids[0] });
+  assert.deepEqual(entryReads(sample, lintCli, { args: ['lint', '--check'], status: 1 }), [2, 2]);
+});
+
+test('lint keeps an entry that is readable only at the third try', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  const [edited] = sample.files;
+  crlf(edited);
+  assert.deepEqual(entryReads(sample, lintCli, {
+    args: ['lint'], status: 1, stdout: /^ENCODING_CRLF {2}/m,
+    env: { RV_TEST_ENTRY_FAIL_FIRST: edited, RV_TEST_ENTRY_FAILURES: '2' },
+  }), [3, 1]);
+  const manifest = JSON.parse(readFileSync(join(sample.vault, '.vault-manifest.json'), 'utf8'));
+  assert.ok(manifest.entries.some(({ id }) => id === sample.ids[0]));
+});
+
+test('post-edit scans the vault once when no entry needs a fix', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  assert.deepEqual(entryReads(sample, postEdit, { event: editEvent(sample) }), [1, 1]);
+});
+
+test('post-edit scans the vault again after a fix', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  crlf(sample.files[0]);
+  assert.deepEqual(entryReads(sample, postEdit, {
+    event: editEvent(sample), stdout: /lint --fix changed 1 file/,
+  }), [2, 2]);
+  assert.doesNotMatch(readFileSync(sample.files[0], 'utf8'), /\r/);
+});
+
+test('post-edit scans the vault once when another writer holds the lock', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  crlf(sample.files[0]);
+  const lock = takeWriterLock(sample.vault, 'test-writer', new Date());
+  assert.ok('release' in lock);
+  try {
+    const before = vaultSnapshot(sample.vault);
+    assert.deepEqual(entryReads(sample, postEdit, {
+      event: editEvent(sample), stdout: /were skipped after this edit/, env: { RESEARCH_VAULT_LOCK_WAIT_MS: '0' },
+    }), [1, 1]);
+    assert.deepEqual(vaultSnapshot(sample.vault), before);
+  } finally { lock.release(); }
+});
+
+test('lint --fix --check scans the vault once when it changes nothing', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  writeManifest(sample.vault);
+  assert.deepEqual(entryReads(sample, lintCli, { args: ['lint', '--fix', '--check'], stdout: /^fixed 0 file/ }), [1, 1]);
+});
+
+test('lint --fix publishes from a fresh reading after several fixes', { timeout: TIMEOUT }, t => {
+  const sample = fixture(t);
+  for (const file of sample.files) crlf(file);
+  assert.deepEqual(entryReads(sample, lintCli, {
+    args: ['lint', '--fix'], stdout: /^fixed 2 file\(s\)\nlint: clean$/m,
+  }), [2, 2]);
+  for (const file of sample.files) assert.doesNotMatch(readFileSync(file, 'utf8'), /\r/);
+  assert.deepEqual(JSON.parse(readFileSync(join(sample.vault, '.vault-manifest.json'), 'utf8')).entries.map(({ id }) => id), sample.ids);
 });
 
 test('lint --check reports findings when entry bodies together exceed the heap limit', { timeout: TIMEOUT }, (t) => {

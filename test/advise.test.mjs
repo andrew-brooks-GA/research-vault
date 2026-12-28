@@ -519,10 +519,10 @@ test('S-13: advise reports usage, orphans, cold sources and aliasable topics for
   }
 });
 
-test('advise --json reports the stored summary as missing while the stamp holds', t => {
+test('advise --json uses the entry summary while the stamp holds', t => {
   const vault = tmpVault('rv-advise-stamp-');
   t.after(() => rmSync(vault, { recursive: true, force: true }));
-  const id = put(vault, 'note', '2026-01-01-stamped', {
+  put(vault, 'note', '2026-01-01-stamped', {
     summary: 'An entry summary.', sources: [], confidence: 'medium',
   });
   lintAndReport(vault);
@@ -535,5 +535,5 @@ test('advise --json reports the stored summary as missing while the stamp holds'
   const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
   assert.equal(result.status, 0, diagnostic);
   assert.equal(result.error, undefined, diagnostic);
-  assert.deepEqual(JSON.parse(result.stdout).missingSummaries, [id]);
+  assert.deepEqual(JSON.parse(result.stdout).missingSummaries, []);
 });

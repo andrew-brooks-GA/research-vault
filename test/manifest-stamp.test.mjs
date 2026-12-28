@@ -8,6 +8,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { advisoryManifest, publishManifest, snapshotManifest } from '../bin/lib/manifest-stamp.ts';
+import { fixVault, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { tryWriterLock } from '../bin/lib/writer-lock.ts';
 import { editStored, holdFacts, REPO_ROOT, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
@@ -230,6 +231,7 @@ for (const [number, name, change] of [
   ['16a', 'format 0', { format: 0 }],
   ['16b', 'format 1000', { format: 1000 }],
   ['16c', 'format "1"', { format: '1' }],
+  ['16d', 'format 1', { format: 1, unverifiedSources: undefined, unverifiedHash: undefined }],
 ]) {
   test(`F2-${number} a stamp with ${name} falls back to entries`, t => {
     const vault = fixture(t);
@@ -237,9 +239,63 @@ for (const [number, name, change] of [
     mark(vault);
     assert.deepEqual(titles(vault), ['Stored']);
     changeStamp(vault, change);
+    const before = vaultSnapshot(vault);
     assert.deepEqual(titles(vault), ['Real one']);
+    assert.deepEqual(vaultSnapshot(vault), before);
   });
 }
+
+test('a stamp whose list of unverified sources is not a list of strings is not used', t => {
+  const vault = fixture(t);
+  publish(vault, future());
+  mark(vault);
+  const unverifiedSources = [7];
+  changeStamp(vault, { unverifiedSources, unverifiedHash: hash(JSON.stringify(unverifiedSources)) });
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(titles(vault), ['Real one']);
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('a list of ids outside the manifest sources invalidates the stamp', t => {
+  const vault = fixture(t);
+  publish(vault, future());
+  mark(vault);
+  const unverifiedSources = [ID]; // In the manifest as a note.
+  changeStamp(vault, { unverifiedSources, unverifiedHash: hash(JSON.stringify(unverifiedSources)) });
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(titles(vault), ['Real one']);
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('an unverified source cannot disappear from the stored list unless the list hash holds', async t => {
+  const { advisoryReading } = await import('../bin/lib/manifest-stamp.ts');
+  const vault = fixture(t, { [join('sources', ID + '.md')]: source('Real one') });
+  publish(vault, future());
+  mark(vault);
+  changeStamp(vault, { unverifiedSources: [] });
+  const before = vaultSnapshot(vault);
+  const result = advisoryReading(vault);
+  assert.deepEqual(result.unverifiedSources, [ID]);
+  assert.equal(result.manifest.entries[0].title, 'Real one');
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('an entry that this user may not read is refused although the list is stored', {
+  skip: !canDenyRead && 'mode 0 does not deny reads to root or on Windows',
+}, async t => {
+  const { advisoryReading } = await import('../bin/lib/manifest-stamp.ts');
+  const entry = join('sources', ID + '.md');
+  const vault = fixture(t, { [entry]: source('Real one') });
+  const path = join(vault, entry);
+  holdFacts(t, oldFacts());
+  publish(vault);
+  assert.deepEqual(advisoryReading(vault).unverifiedSources, [ID]);
+  const before = vaultSnapshot(vault);
+  fs.chmodSync(path, 0);
+  try { assert.throws(() => advisoryReading(vault), { entryCode: 'ENTRY_READ', code: 'EACCES' }); }
+  finally { fs.chmodSync(path, 0o600); }
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
 
 test('F2-17 a matching hash cannot make a malformed manifest usable', t => {
   const vault = fixture(t);
@@ -259,14 +315,17 @@ test('F2-18a a stamp has the specified keys and tagged hashes', t => {
   publish(vault, new Date('2026-01-03T00:00:10Z'));
   const facts = `["notes${sep === '\\' ? '\\\\' : '/'}2026-01-01-a.md","1","2","3","4"]\n["notes${sep === '\\' ? '\\\\' : '/'}2026-01-02-b.md","1767398409000000000","1767398409000000000","5","6"]`;
   assert.deepEqual(json(join(vault, STAMP)), {
-    format: 1,
+    format: 2,
     plugin: json(join(REPO_ROOT, 'package.json')).version,
     schema: hash(fs.readFileSync(join(REPO_ROOT, 'schema', 'frontmatter.schema.json'), 'utf8')),
     manifest: hash(fs.readFileSync(join(vault, MANIFEST), 'utf8')),
     since: '1767398407000000000',
     entries: hash(facts),
     recent: hash(hash('---\ntitle: New\ntype: note\nstatus: active\n---\n# x\n')),
+    unverifiedSources: [],
+    unverifiedHash: hash('[]'),
   });
+  assert.equal(Object.hasOwn(json(join(vault, MANIFEST)), 'unverifiedSources'), false);
 });
 
 test('F2-18b a stamp for an empty vault hashes two empty strings', t => {
@@ -387,6 +446,42 @@ for (const [number, name, args] of [
     assert.equal(advisoryManifest(vault).entries.find(entry => entry.id === ID)?.title, 'Stored');
   });
 }
+
+test('the stamp that lint --fix leaves holds when the fix pass was the reading', { timeout: 20_000 }, t => {
+  const vault = fixture(t, { [join('questions', ID + '.md')]: questionnaire });
+  const result = cli(vault, ['lint', '--fix']);
+  assert.match(result.stdout, /^fixed 0 file/);
+  mark(vault);
+  assert.deepEqual(titles(vault), ['Stored']);
+});
+
+test('an entry that changes after lint --fix has read it is not served from the stored manifest', t => {
+  const entry = join('questions', ID + '.md');
+  const vault = fixture(t, { [entry]: questionnaire });
+  const path = join(vault, entry);
+  const now = future();
+  const lock = tryWriterLock(vault, 'stamp-test', now);
+  assert.ok('held' in lock, JSON.stringify(lock));
+  let changed = false;
+  const restore = patchFs(t, 'readFileSync', original => (file, ...args) => {
+    const text = original(file, ...args);
+    if (file === path && !changed) {
+      changed = true;
+      fs.writeFileSync(path, text.toString().replace('title: Real one', 'title: New title with a different length'));
+    }
+    return text;
+  });
+  try {
+    const { fixed, reading } = fixVault(lock.held, REPO_ROOT, { now });
+    assert.equal(fixed, 0);
+    assert.deepEqual(lintAndRebuild(lock.held, { now, reading }).violations, []);
+  } finally {
+    restore();
+    lock.release();
+  }
+  assert.equal(json(join(vault, MANIFEST)).entries[0].title, 'Real one');
+  assert.deepEqual(titles(vault), ['New title with a different length']);
+});
 
 test('F2-27 a same-size in-place edit on disk is seen by advisory lookup', t => {
   const vault = fixture(t);

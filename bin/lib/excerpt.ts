@@ -143,6 +143,23 @@ export function excerptProblemFrom(id: string, readSource: (id: string) => Check
   return problem === null ? null : screenText(problem);
 }
 
+export type ExcerptProblems = { problemOf: (id: string) => string | null; unread: ReadonlySet<string> };
+
+export function excerptProblems(vaultPath: string): ExcerptProblems {
+  const problems = new Map<string, string | null>();
+  const unread = new Set<string>();
+  return {
+    problemOf(id) {
+      const known = problems.get(id);
+      if (known !== undefined) return known;
+      const problem = excerptProblem(vaultPath, id, undefined, key => unread.add(key));
+      problems.set(id, problem);
+      return problem;
+    },
+    unread,
+  };
+}
+
 // What a verdict keeps of an excerpt it rests on: a hash of its text, which names the hash of the text it was cut from;
 // null when it does not stand. Each is found once for a command, in the reader this returns.
 export type ExcerptPrints = (id: string) => string | null;

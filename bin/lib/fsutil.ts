@@ -60,16 +60,20 @@ export function sameWords(vaultPath: string, id: string, type?: keyof typeof TYP
 }
 
 // Pass folderChecked only for paths returned by walkEntries in the same synchronous call.
+export function assertEntryLinkInside(absPath: string, folderChecked = false): void {
+  const folderPath = dirname(absPath);
+  if ((!folderChecked && lstatSync(folderPath).isSymbolicLink()) || lstatSync(absPath).isSymbolicLink()) {
+    assertInsideVault(dirname(folderPath), absPath);
+  }
+}
+
 export function readEntry(absPath: string, options: ReadEntryOptions & { validateShapes?: true | undefined; includeRaw: true }): ShapedEntry & { raw: string; rawBytes: number };
 export function readEntry(absPath: string, options?: ReadEntryOptions & { validateShapes?: true | undefined }): ShapedEntry;
 export function readEntry(absPath: string, options?: ReadEntryOptions): Entry;
 export function readEntry(absPath: string, { folderChecked = false, vaultPath, validateShapes = true, includeRaw = false }: ReadEntryOptions = {}): Entry {
   let phase = 'ENTRY_READ';
   try {
-    const folderPath = dirname(absPath);
-    if ((!folderChecked && lstatSync(folderPath).isSymbolicLink()) || lstatSync(absPath).isSymbolicLink()) {
-      assertInsideVault(dirname(folderPath), absPath);
-    }
+    assertEntryLinkInside(absPath, folderChecked);
     const bytes = tracePhase('entry-read', () => readFileSync(absPath));
     const raw = bytes.toString('utf8');
     traceEntry(bytes.length);

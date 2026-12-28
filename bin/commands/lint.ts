@@ -21,26 +21,31 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const resolved = resolveVault({ flag: args.vault ?? null });
   const vaultPath = resolved.path;
+  let manifestFailure: { error: unknown } | undefined;
+  const options = { now, onManifestFailure(error: unknown) { manifestFailure = { error }; } };
   let findings;
   if (!args.check || args.fix) {
     if (args.fix) reportFallback(resolved);
     const write = await writeToVault(vaultPath, 'lint', held => {
       if (args.fix) {
-        const { fixed } = fixVault(held, PLUGIN_ROOT, { topics: args.topics === true });
+        const { fixed, reading } = fixVault(held, PLUGIN_ROOT, { topics: args.topics === true, now });
         if (!args.json) process.stdout.write(`fixed ${fixed} file(s)\n`);
+        return args.check ? lintAndCompare(held, { ...options, reading }) : lintAndRebuild(held, { ...options, reading });
       }
-      return args.check ? undefined : lintAndRebuild(held, { now });
+      return lintAndRebuild(held, options);
     }, { now });
     if (write.refused) return reportWriteRefusal('lint', write.refused);
     findings = write.result;
   }
-  const { violations, warnings } = findings ?? lintAndCompare(vaultPath, { now });
+  const { violations, warnings } = findings ?? lintAndCompare(vaultPath, options);
+  if (manifestFailure && violations.length === 0 && warnings.length === 0) throw manifestFailure.error;
   if (args.json) {
     process.stdout.write(JSON.stringify({ violations, warnings }, null, JSON_INDENT) + '\n');
   } else {
-    if (violations.length === 0) process.stdout.write('lint: clean\n');
+    if (violations.length === 0 && !manifestFailure) process.stdout.write('lint: clean\n');
     else for (const violation of violations) process.stdout.write(findingLine(screenText(violation.code), screenText(violation.file, FINDING_TEXT_MAX), screenText(violation.msg, FINDING_TEXT_MAX)));
     for (const warning of warnings) process.stdout.write(`warning ${findingLine(screenText(warning.code), screenText(warning.file, FINDING_TEXT_MAX), screenText(warning.msg, FINDING_TEXT_MAX))}`);
   }
+  if (manifestFailure) throw manifestFailure.error;
   return violations.length ? EXIT_FAIL : EXIT_OK;
 }

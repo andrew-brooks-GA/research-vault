@@ -102,19 +102,20 @@ function checkedGlobs(globs: unknown): string[] | undefined {
   return globs;
 }
 
-function manifestFailureLine(error: unknown): string {
+function manifestFailureLine(error: unknown, action: 'rebuilt' | 'compared' = 'rebuilt'): string {
   const code = errorCode(error);
-  return `research-vault: the manifest was not rebuilt after this edit${code === undefined ? '' : ` (${code})`}. Run research-vault manifest --rebuild`;
+  const message = action === 'rebuilt' ? 'the manifest was not rebuilt after this edit' : 'the manifest was not compared after this edit';
+  return `research-vault: ${message}${code === undefined ? '' : ` (${code})`}. Run research-vault manifest --rebuild`;
 }
 
 async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: Date): Promise<string> {
   const lines: string[] = [];
   const write = await writeToVault(vaultPath, 'post-edit', held => {
     const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
-    const { fixed } = fixVault(held, PLUGIN_ROOT, { schema });
+    const { fixed, reading } = fixVault(held, PLUGIN_ROOT, { schema, now });
     if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
     try {
-      return lintAndRebuild(held, { now, schema, onManifestFailure: error => { lines.push(manifestFailureLine(error)); } });
+      return lintAndRebuild(held, { now, schema, reading, onManifestFailure: error => { lines.push(manifestFailureLine(error)); } });
     }
     catch { return undefined; } // The fix count is still available if lint cannot finish.
   }, { now, waitMs: hookLockWait() });
@@ -125,7 +126,7 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
       ? `Tell the user: Writer lock recovery for the vault at ${quotedPath(vaultPath)} needs your attention. Check every machine with vault access for writers and consult Writer lock recovery in ${displayPath(join(PLUGIN_ROOT, 'docs', 'REFERENCE.md'))}.`
       : write.refused.line;
     lines.push(`research-vault: lint --fix and the manifest were skipped after this edit: ${reason}`);
-    try { findings = lintAndCompare(vaultPath, { now }); }
+    try { findings = lintAndCompare(vaultPath, { now, onManifestFailure: error => { lines.push(manifestFailureLine(error, 'compared')); } }); }
     catch { /* the refusal is still available if lint cannot finish */ }
   }
   if (findings) {
