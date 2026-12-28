@@ -5,7 +5,7 @@ argument-hint: "<draft path> [snippet and experiment ids]"
 ---
 # Claims gate
 
-A fresh reviewer checks claims in changed units (all units on first review) against the evidence list and entries its omitted-entry search finds. The ledger, `.research-vault-ledger.jsonl` at the repo root (or in the vault for an unbound entry), keys verdicts to the draft's content hash. Edits to a unit or a page's referenced image, script or `evidence/NNNN/requirements.json` reopen the affected unit. Run `gate status <file> --check` to confirm coverage and `gate staged --check` before committing.
+A fresh reviewer checks claims in changed units (all units on first review) against the evidence list and entries its omitted-entry search finds. The ledger, `.research-vault-ledger.jsonl` at the repo root (or in the vault for an unbound entry), keys verdicts to the draft's content hash. Edits to a unit or a page's referenced image, script or `evidence/NNNN/requirements.json` reopen the affected units. Run `gate status <file> --check` to confirm coverage and `gate staged --check` before committing.
 
 The Stop hook reminds you on the first stop of each turn if a changed gated file or an existing changed dependency (an image, script or `requirements.json`) lacks `PASS` or `MERIT`. It blocks that stop, names the file and the `gate next` command, and allows the next stop. On error it reports the skip and allows the stop. The reminder repeats on later turns until the verdict is recorded or the file is no longer changed, for example after a commit. A background task notification starts a new turn. While review runs, report it pending and stop.
 
