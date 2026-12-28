@@ -8,7 +8,7 @@ import { excerptPrints } from './excerpt.ts';
 import { noExtraDirectoryExclusion } from './files.ts';
 import { isExcerptMap, isPassingRow, legacyGateDecision } from './gate-decision.ts';
 import type { GateSnapshot } from './gate-decision.ts';
-import { createGateEvidence } from './gate-evidence.ts';
+import { createGateEvidence, pinPrints, vaultReplayView } from './gate-evidence.ts';
 import type { EvidenceUnit, UnitEvidence } from './gate-evidence.ts';
 import { createGateFiles } from './gate-files.ts';
 import type { GateFileSetup, GateOptions, GateStatus } from './gate-files.ts';
@@ -20,9 +20,10 @@ import type { ReadLedger } from './gate-ledger.ts';
 import { markdownProvider } from './gate-markdown.ts';
 import { createGateRecorder } from './gate-record.ts';
 import { renderChangedUnits as renderUnits } from './gate-render.ts';
-import { pinEvidencePrints } from './pin-evidence.ts';
 import { isRecord } from './unknowns.ts';
-import { gateDecision } from './gate-state.ts';
+import { chargeReplayRows, replayBudget, REPLAY_LIMIT, textItems } from './gate-work.ts';
+import type { ChargeReplay } from './gate-work.ts';
+import { gateDecision, noReplay } from './gate-state.ts';
 
 export type GateSetup = {
   providers: readonly GateFormatProvider[];
@@ -63,9 +64,10 @@ export function createGate(setup: GateSetup) {
       isPassingRow(row, file, [reviewer]) && row.sha256 === sha256 && row.run === run && row.reviewer === reviewer);
   }
 
-  function buildSnapshot(repoRoot: string | null, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string, ledger: ReadLedger = readLedgerState, evidence?: UnitEvidence): GateSnapshot & { damaged: number | undefined } {
+  function buildSnapshot(repoRoot: string | null, page: string, content: Buffer, cut: GateCut, versions: GateSnapshot['versions'], vaultPath?: string, ledger: ReadLedger = readLedgerState, evidence?: UnitEvidence, charge?: ChargeReplay, vaultView?: ReturnType<typeof vaultReplayView>): GateSnapshot & { damaged: number | undefined } {
     const file = repoRoot === null ? page : ledgerKey(repoRoot, page);
-    const { rows, damaged } = repoRoot === null ? { rows: [], damaged: undefined } : claimsRows(ledger(repoRoot), file);
+    const { rows, damaged } = repoRoot === null ? { rows: [], damaged: undefined } : claimsRows(ledger(repoRoot), file, charge);
+    if (charge) chargeReplayRows(rows, charge);
     const reviewerHashes = installedReviewerHashes();
     const excerptIds = new Set<string>();
     for (const row of rows) {
@@ -74,14 +76,17 @@ export function createGate(setup: GateSetup) {
         for (const id of Object.keys(held)) excerptIds.add(id);
       }
     }
-    const print = evidence?.printExcerpt ?? excerptPrints(vaultPath);
-    const prints = new Map([...excerptIds].map(id => [id, print(id)]));
+    const print = excerptPrints(vaultPath);
+    const prints = new Map([...excerptIds].map(id => [id, evidence ? evidence.printExcerpt(id, charge) : print(id)]));
+    if (charge) for (const { hashInput } of cut.units) {
+      charge(textItems(hashInput));
+    }
     const units = cut.units.map(({ id, hashInput, invalidatesExactPass, shipped, pins }) => ({
       id, hash: contentHash(hashInput), invalidatesExactPass, shipped: Boolean(shipped), ...(pins && { pins }),
     }));
     const pinIds = new Set(units.flatMap(unit => (unit.pins ?? []).map(pin => pin.id)));
-    const printPin = evidence?.printPin ?? (vaultPath === undefined ? () => null : pinEvidencePrints(vaultPath));
-    const pinEvidence = new Map([...pinIds].map(id => [id, printPin(id)]));
+    const printPin = vaultPath === undefined ? () => null : pinPrints(vaultPath, vaultView, charge);
+    const pinEvidence = new Map([...pinIds].map(id => [id, evidence ? evidence.printPin(id, charge) : printPin(id)]));
     return { file, sha256: contentHash(content), units, rows, damaged, reviewerHashes, excerptPrints: prints,
       acceptsLegacyWholePass: acceptsLegacyWholePass(page), versions, pinEvidence };
   }
@@ -92,35 +97,55 @@ export function createGate(setup: GateSetup) {
     const content = opts?.content ?? readFileSync(page);
     const code = opts?.code === undefined ? workingCodeContext(repoRoot, page, opts) : opts.code;
     const cut = draftCut(content, page, code?.lang);
-    const evidence = readUnitEvidence(content.toString('utf8'), cut, opts?.vaultPath, opts?.now ?? new Date(), code);
-    const snapshot = buildSnapshot(repoRoot, page, content, cut, code?.versions ?? null, opts?.vaultPath, opts?.ledger,
-      round ? evidence : undefined);
-    const entryPrints = new Map<string, string | null>();
-    for (const row of snapshot.rows) {
-      if (!isRecord(row.judged)) continue;
-      for (const judgment of Object.values(row.judged)) {
-        if (!isRecord(judgment) || !Array.isArray(judgment.entries)) continue;
-        for (const entry of judgment.entries) {
-          if (isRecord(entry) && typeof entry.id === 'string') entryPrints.set(entry.id, evidence.fingerprint(entry.id));
+    const charge = replayBudget(opts?.chargeReplay);
+    const vaultView = opts?.vaultPath === undefined ? undefined : vaultReplayView(opts.vaultPath, opts.vaultViews);
+    const evidence = readUnitEvidence(content.toString('utf8'), cut, opts?.vaultPath, opts?.now ?? new Date(), code, vaultView, charge);
+    const unitPins = new Map(cut.units.map(({ id, pins }) => [id, pins ?? []]));
+    const replay = () => {
+      charge(1);
+      const snapshot = buildSnapshot(repoRoot, page, content, cut, code?.versions ?? null, opts?.vaultPath, opts?.ledger,
+        round ? evidence : undefined, charge, vaultView);
+      const entryPrints = new Map<string, string | null>();
+      for (const row of snapshot.rows) {
+        if (!isRecord(row.judged)) continue;
+        for (const judgment of Object.values(row.judged)) {
+          if (!isRecord(judgment) || !Array.isArray(judgment.entries)) continue;
+          for (const entry of judgment.entries) {
+            if (isRecord(entry) && typeof entry.id === 'string' && !entryPrints.has(entry.id)) {
+              entryPrints.set(entry.id, evidence.fingerprint(entry.id, charge));
+            }
+          }
         }
       }
-    }
-    const evidenceForUnit = (unit: string, extra: readonly string[]) => {
-      const { ids, uncovered } = evidence.list([unit], extra);
-      const pins = cut.units.find(item => item.id === unit)?.pins ?? [];
-      return {
-        entries: ids.flatMap(id => {
-          const print = evidence.fingerprint(id);
-          return print === null ? [] : [{ id, print }];
-        }),
-        uncovered,
-        pins: pins.map(pin => ({ ...pin, evidence: snapshot.pinEvidence.get(pin.id) ?? null })),
+      const evidenceForUnit = (unit: string, extra: readonly string[], visit?: ChargeReplay) => {
+        const { ids, uncovered } = evidence.list([unit], extra, visit);
+        const pins = unitPins.get(unit) ?? [];
+        visit?.(ids.length + uncovered.length + pins.length);
+        return {
+          entries: ids.flatMap(id => {
+            const print = evidence.fingerprint(id, visit);
+            return print === null ? [] : [{ id, print }];
+          }),
+          uncovered,
+          pins: pins.map(pin => ({ ...pin, evidence: snapshot.pinEvidence.get(pin.id) ?? null })),
+        };
       };
+      const result = gateDecision(snapshot, {
+        ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
+      }, pinProblem, charge);
+      return { snapshot, ...result, evidenceForUnit };
     };
-    const { decision, reduced } = gateDecision(snapshot, {
-      ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
-    }, pinProblem);
-    return { content, cut, snapshot, decision, reduced, evidence, evidenceForUnit };
+    try {
+      return { content, cut, evidence, ...replay() };
+    } catch (error) {
+      if (error !== REPLAY_LIMIT) throw error;
+      const file = ledgerKey(repoRoot, page);
+      const snapshot = { ...buildSnapshot(null, page, content, { ...cut, units: [] }, null), file,
+        units: cut.units.map(({ id, shipped, invalidatesExactPass }) =>
+          ({ id, hash: '', shipped: Boolean(shipped), invalidatesExactPass })),
+      };
+      return { content, cut, snapshot, evidence, ...noReplay(snapshot.units), evidenceForUnit: () => ({ entries: [], uncovered: [], pins: [] }) };
+    }
   }
 
   function draftReview(repoRoot: string, filePath: string, opts: GateOptions) {
@@ -145,12 +170,12 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256, damaged }, decision } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256, damaged }, decision, replayLimited } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
     return {
       file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
-      ...(!verdict && damaged !== undefined && { damaged }),
+      ...(!verdict && damaged !== undefined && { damaged }), ...(replayLimited && { replayLimited }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
@@ -174,8 +199,18 @@ export function createGate(setup: GateSetup) {
 
   const { evidenceFor, missingEvidence, unitEvidence: readUnitEvidence } = createGateEvidence({
     pluginRoot: PLUGIN_ROOT, draftCut, isCode: (root, file) => Boolean(codeLang(root, file)),
-    decisionForCode: (page, bytes, code, vaultPath) => legacyGateDecision(
-      buildSnapshot(ledgerRoot(page, vaultPath), page, bytes, draftCut(bytes, page, code.lang), code.versions, vaultPath), pinProblem),
+    decisionForCode: (page, bytes, code, vaultPath) => {
+      const cut = draftCut(bytes, page, code.lang);
+      const charge = replayBudget();
+      try {
+        const snapshot = buildSnapshot(ledgerRoot(page, vaultPath), page, bytes, cut, code.versions, vaultPath,
+          undefined, undefined, charge);
+        return legacyGateDecision(snapshot, pinProblem, charge);
+      } catch (error) {
+        if (error !== REPLAY_LIMIT) throw error;
+        return noReplay(buildSnapshot(null, page, bytes, cut, null).units).decision;
+      }
+    },
   });
   const { codeLang, findWorkspaces, gatedFiles, stagedGates, workingCodeContext } = createGateFiles({
     pluginRoot: PLUGIN_ROOT, files, pageDeps: (text, page) => setup.dependencies.pageDeps(text, page), ledgerKey, gateStatus, missingEvidence,

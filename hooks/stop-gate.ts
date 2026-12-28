@@ -4,6 +4,8 @@
 // session affects a pin that is stale or still needs a record. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
 // gate next names the next step.
+import type { VaultViews } from '../bin/lib/gate-evidence.ts';
+import { REPLAY_LIMIT_REASON, stopReplayBudget } from '../bin/lib/gate-work.ts';
 import { GATE_NEXT_COMMAND } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
 import { statSync, readFileSync } from 'node:fs';
@@ -27,12 +29,12 @@ import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
 type StopConfig = NonNullable<Parameters<typeof teachGate.gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
 type MissingVerdict = {
-  file: string; sha256: string; missing?: number;
+  file: string; sha256: string; missing?: number; replayLimited?: boolean;
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
 };
 type OutdatedPin = {
   file: string; line: number; symbol: string | null; id: string; key: string; version: string | null; declared: string | undefined;
-  sha256?: undefined; missing?: undefined;
+  sha256?: undefined; missing?: undefined; replayLimited?: undefined;
 };
 type UnverifiedPin = Omit<OutdatedPin, 'declared'> & { unit: string };
 type MissingFit = { file: string; gate: 'fit' };
@@ -62,16 +64,18 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path))).map(({ file }) => file);
   const out: MissingGate[] = [];
   const ledger = ledgerReader();
+  const chargeReplay = stopReplayBudget();
+  const vaultViews: VaultViews = new Map();
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
-    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now });
+    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now, vaultViews, chargeReplay });
     changedStatuses.set(gatedFile, status);
-    const { verdict, sha256, units } = status;
+    const { verdict, sha256, units, replayLimited } = status;
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
-      const missing = teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now);
-      out.push({ file, sha256, ...(missing && { missing }) });
+      const missing = replayLimited ? 0 : teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now, vaultViews);
+      out.push({ file, sha256, ...(missing && { missing }), ...(replayLimited && { replayLimited }) });
     }
     if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
@@ -91,9 +95,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
         out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
       }
       if (!candidates.length) continue;
-      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, now, code: { lang, versions } });
+      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, now, vaultViews, chargeReplay, code: { lang, versions } });
       // The generic finding already asks for a claims round and record.
       const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
+      if (status.replayLimited && !hasGenericFinding) {
+        out.push({ file, sha256: status.sha256, replayLimited: true });
+        continue;
+      }
       for (const { unit, link } of candidates) {
         const { line, symbol, id, key, version } = link;
         if (key === null) continue;
@@ -117,6 +125,7 @@ export function reasonLine(finding: MissingGate): string {
     ? `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
     : null;
   const omitted = 'give the file a plain name to print the next-step command';
+  if (finding.sha256 && finding.replayLimited) return `- ${file}: ${REPLAY_LIMIT_REASON}; ${command ? `${command} names the next step` : omitted}`;
   if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; ${command ? `${command} names the next step` : omitted}`;
   if ('unit' in finding) {
     return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; ${command ? `run ${command} for ${screenName(finding.unit)}` : `${omitted} for ${screenName(finding.unit)}`}`;

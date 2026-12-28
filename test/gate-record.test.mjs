@@ -480,3 +480,19 @@ test('a pending script makes a clean reply provisional without --ack-scripts', t
   assert.equal(rows()[0].event, 'claims-provisional');
   assert.equal(teachGate.gateStatus(root, draft, { vaultPath: vault }).verdict, null);
 });
+
+test('a decision log heading can contain a long run of interior spaces', t => {
+  const { root, vault, draft, log, rows } = setup(t);
+  const title = 'Decide' + ' '.repeat(64_000) + 'here';
+  // Keep the long line in the log while passing a short heading on the command line.
+  writeFileSync(log, `## ${title} #  \n   ## Decision ###  \n`);
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));
+  const result = spawnSync(process.execPath, [CLI, 'gate', 'record', draft, 'MERIT', 'Decision', '--manual', '--vault', vault], {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20_000,
+  });
+  const detail = `status=${result.status} signal=${result.signal} stderr=${result.stderr} error=${result.error}`;
+  assert.equal(result.status, 0, detail);
+  assert.equal(result.signal, null, detail);
+  assert.equal(result.stderr, '', detail);
+  assert.equal(rows().at(-1).note, 'Decision');
+});

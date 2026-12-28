@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isInside } from './containment.ts';
 import { navHtml } from './serve-file.ts';
 import { readPath, isProject, lessonClass, lessonShape, README_SECTIONS, HTML_EXT, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
-import { HEADING_RE, TABLE_SEP_RE } from './gate-markdown.ts';
+import { atxHeading, TABLE_SEP_RE } from './gate-markdown.ts';
 import { hasShortCoursePage, SHORT_COURSE_PAGE, SHORT_DIR } from './short-lesson.ts';
 import { readLabs, lessonLab } from './labs.ts';
 import { brandUrl } from './brand.ts';
@@ -171,7 +171,7 @@ export function markdownHtml(md: string): string {
   const out = [];
   let para: string[] = [];
   for (let lineIndex = 0, line; (line = lines[lineIndex]) !== undefined; lineIndex++) {
-    const headingMatch = HEADING_RE.exec(line);
+    const headingMatch = atxHeading(line);
     const table = /^\s*\|/.test(line) && TABLE_SEP_RE.test(lines[lineIndex + 1] ?? '');
     if (line.trim() && !FENCE_RE.test(line) && !headingMatch && !ITEM_RE.test(line) && !table) { para.push(line.trim()); continue; }
     if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`);
@@ -187,10 +187,8 @@ export function markdownHtml(md: string): string {
       for (let row; (row = lines[++lineIndex]) !== undefined && !FENCE_RE.test(row);) body.push(row);
       out.push(`<pre><code>${escapeHtml(body.join('\n'))}</code></pre>`);
     } else if (headingMatch) {
-      const marks = /^#+/.exec(line)?.[0];
-      const [, heading] = headingMatch;
-      if (marks === undefined || heading === undefined) throw new Error('markdownHtml: expected heading marks and text');
-      out.push(`<h${marks.length}>${mdInline(heading)}</h${marks.length}>`);
+      const { level, title } = headingMatch;
+      out.push(`<h${level}>${mdInline(title)}</h${level}>`);
     } else if (ITEM_RE.test(line)) {
       out.push(`<ul>${run(ITEM_RE).map((itemLine) => `<li>${mdInline(itemLine.replace(ITEM_RE, '').trim())}</li>`).join('')}</ul>`);
     } else if (table) {

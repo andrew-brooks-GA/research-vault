@@ -7,12 +7,13 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { LEDGER_BUSY, MERIT } from '../lib/gate-contract.ts';
+import { LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
 import { REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
+import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
 import { nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
@@ -38,9 +39,10 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged'>) => {
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged' | 'replayLimited'>) => {
   if (gateState.verdict) return gateState.verdict;
   const why = [
+    gateState.replayLimited && REPLAY_LIMIT_REASON,
     gateState.damaged !== undefined && `ledger line ${gateState.damaged} cannot be read`,
     typeof gateState.content === 'string' && `content ${gateState.content}`,
     gateState.reviewerChanged && 'reviewer changed',
@@ -198,6 +200,7 @@ function evidencePolicy(
   { cwd, absoluteFile, repoRoot, vaultPath, now }: DraftContext,
 ): GateResult {
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
+  if (prepared.review.replayLimited) return refusal(`gate: ${REPLAY_LIMIT_REASON}; run gate next for the draft`);
   const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
   const { evidence, reviewHash, asked } = round;
@@ -225,16 +228,16 @@ function evidencePolicy(
 function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftContext, extra: readonly string[]) {
   const ledger = ledgerReader();
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now, { ledger });
-  const { review: { snapshot, state, decision, reduced, evidence }, code } = prepared;
+  const { review: { snapshot, state, decision, reduced, evidence, replayLimited }, code } = prepared;
   const file = snapshot.file;
   const ledgerState = ledger(repoRoot);
-  const rows = ledgerState.byFile.get(file)?.map(({ row }) => row) ?? [];
+  const rows = replayLimited ? [] : ledgerState.byFile.get(file)?.slice(-UNUSABLE_LIMIT).map(({ row }) => row) ?? [];
   const lines = ledgerState.damaged.filter(item => item.file === null || item.file === file).map(item => item.line);
   const log = join(teachGate.recordContext(repoRoot, absoluteFile).logFolder ?? repoRoot, 'GATE-LOG.md');
   const invocation = (subcommand: string, options: string) =>
     `research-vault gate ${subcommand} ${shellQuote(absoluteFile)} ${options} --vault ${shellQuote(vaultPath)}` +
       (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '');
-  const repair = !decision.verdict && lines.length > 0;
+  const repair = replayLimited || (!decision.verdict && lines.length > 0);
   const citations = repair || decision.verdict ? [] : evidence.citationRows().filter(row => row.status !== 'ok').map(row =>
     renderCheckRow({ file: relative(cwd, absoluteFile), code: Boolean(code) }, row));
   const units = decision.units.flatMap(unit => {
@@ -249,7 +252,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   }
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
-    ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines } }),
+    ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines, ...(replayLimited && { replayLimited }) } }),
     citations, rows, draftReviewHash: state.reviewHash, log, units,
     commands: {
       evidence: invocation('evidence', '--changed'),
@@ -296,10 +299,11 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
 
 function statusPolicy({ check }: StatusRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext, emit: Emit): GateResult {
   const ledger = ledgerReader();
-  const status = teachGate.gateStatus(repoRoot, absoluteFile, { vaultPath, ledger, now });
-  const statusWithMissing = status.verdict ? status : { ...status, missing: teachGate.missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now) };
+  const vaultViews = new Map();
+  const status = teachGate.gateStatus(repoRoot, absoluteFile, { vaultPath, ledger, now, vaultViews });
+  const statusWithMissing = status.verdict || status.replayLimited ? status : { ...status, missing: teachGate.missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now, vaultViews) };
   // The claims line precedes the fit lookup, which can throw while reading the lesson or its evidence.
-  emit(stdout(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`));
+  emit(stdout(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${!statusWithMissing.replayLimited && statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`));
   const subject = fitSubject(absoluteFile);
   const fit = subject && fitStatus(repoRoot, subject, { ledger });
   const output = fit ? [stdout(`fit: ${fit.verdict ? `${fit.verdict} @ ${fit.hash.slice(0, FIT_HASH_DISPLAY_DIGITS)}` : 'none for the current content'}\n`)] : [];

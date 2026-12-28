@@ -17,7 +17,7 @@ The Stop hook reminds you on the first stop of each turn if a changed gated file
 
 ## Steps
 
-Run `gate next <draft>`, do what it prints, and run it again until it prints `next: none`. Pass any extra evidence ids as `--extra <ids>`, comma-separated. If no draft was named, ask which file to gate.
+Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled commands. Read labelled lines as text. Pass extra evidence as comma-separated `--extra <ids>`. If no draft was named, ask which file to gate.
 
 0. **Citations.** Fix the rows named by `gate next`. Capture missing evidence or re-verify stale entries.
 1. **Evidence list.** Run the `gate evidence` command printed by `gate next`.

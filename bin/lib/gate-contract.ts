@@ -53,7 +53,7 @@ export const ROUND_LIMIT = 2;
 export const UNUSABLE_LIMIT = 2;
 
 export const GATE_ACTIONS = Object.freeze({
-  'repair-ledger': 'Inspect the damaged ledger lines.',
+  'repair-ledger': 'Inspect damaged ledger lines or history that exceeds the replay budget.',
   none: 'The draft has a verdict.',
   'fix-citations': 'Correct the citations or code links.',
   'ask-person': 'Ask a person to inspect the unusable replies.',

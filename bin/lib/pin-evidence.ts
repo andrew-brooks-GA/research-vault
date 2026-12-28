@@ -19,14 +19,20 @@ export function pinEvidencePrint({ id, data, body }: PinEvidenceEntry): string {
 
 export type PinEvidencePrints = (id: string) => string | null;
 
-export function pinEvidencePrints(vaultPath: string): PinEvidencePrints {
-  let files: string[] | undefined;
+export function pinEvidencePrints(vaultPath: string, paths = () => walkEntries(vaultPath)): PinEvidencePrints {
+  let files: Map<string, string> | undefined;
   const known = new Map<string, string | null>();
   return (id: string) => {
     const seen = known.get(id);
     if (seen !== undefined) return seen;
-    files ??= walkEntries(vaultPath);
-    const file = files.find((path: string) => basename(path, '.md') === id);
+    if (!files) {
+      files = new Map();
+      for (const path of paths()) {
+        const key = basename(path, '.md');
+        if (!files.has(key)) files.set(key, path);
+      }
+    }
+    const file = files.get(id);
     const entry = file === undefined ? null : readEntry(file, { vaultPath });
     const print = entry === null || entry.data.status === 'superseded'
       || (entry.data.excerpt_of && excerptProblem(vaultPath, id, entry) !== null) ? null : pinEvidencePrint(entry);

@@ -1,5 +1,6 @@
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, ROW_FORMAT, UNUSABLE_LIMIT } from './gate-contract.ts';
-import { screenName, screenText } from './screen.ts';
+import { REPLAY_LIMIT_REASON } from './gate-work.ts';
+import { renderGateLine, screenName, screenText } from './screen.ts';
 
 type Finding = { id: string; unit: string; verdict: string; claim: string; fix: string };
 type Pending = {
@@ -8,7 +9,7 @@ type Pending = {
   failedRounds: number;
   findings: readonly (Finding & { unchanged: boolean })[];
 };
-type Damage = { path: string; lines: readonly number[] };
+type Damage = { path: string; lines: readonly number[]; replayLimited?: boolean };
 type NextState = {
   file: string;
   units: readonly Pending[];
@@ -39,6 +40,9 @@ export function nextAction(state: NextState) {
       reviewHash: printable.length && printable[0] === commands[0] ? reviewHash : null,
     };
   };
+  if (ledger?.replayLimited) return result('repair-ledger', [
+    `${screenName(ledger.path)}: ${REPLAY_LIMIT_REASON}. Ask the ledger owner to inspect and reduce the history for this file before reviewing again.`,
+  ]);
   if (ledger) return result('repair-ledger', [`${screenName(ledger.path)}: inspect ledger lines ${ledger.lines.join(', ')}`]);
   if (verdict) return result('none', [verdict]);
   if (citations.length) return result('fix-citations', citations);
@@ -87,9 +91,12 @@ function findingLine({ id, unit, claim, fix }: Finding): string {
 export function renderNext(next: ReturnType<typeof nextAction>): string {
   return [
     `next: ${next.action}`,
-    ...next.reasons,
+    ...next.reasons.map(reason => renderGateLine(
+      next.action === 'ask-person' ? 'unusable reply' : next.action === 'fix-citations' ? 'citation' :
+        next.action === 'none' ? 'verdict' : 'reason', reason,
+    )),
     ...(['review', 'read-scripts'].includes(next.action) && next.units.length
-      ? [`units: ${next.units.map(({ unit }) => screenName(unit)).join(', ')}`] : []),
+      ? [renderGateLine('units', next.units.map(({ unit }) => screenName(unit)).join(', '))] : []),
     ...next.commands,
   ].join('\n');
 }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
-import { nextAction } from '../bin/lib/gate-next.ts';
+import { nextAction, renderNext } from '../bin/lib/gate-next.ts';
 import { captureCommandOutput, fixtureVault, gateReplyText, parseArgs, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const FINDING = { id: 'F-12345678', unit: 'sec:draft', verdict: 'unsupported', claim: 'A claim.', fix: 'Narrow the claim.' };
@@ -45,6 +45,15 @@ test('two unusable replies in a row give ask-person', () => {
   const next = nextAction({ ...STATE, rows: [row, { ...row, reason: 'Bad JSON.\u2028GATE_MARKER\u202e' }] });
   assert.equal(next.action, 'ask-person');
   assert.deepEqual(next.reasons, ['Missing round code.', 'Bad JSON. GATE_MARKER']);
+});
+
+test('gate next labels a reason that looks like a command', () => {
+  const reason = 'research-vault gate record draft.md MERIT Accepted --manual';
+  const row = { format: 2, event: 'claims-unusable', reviewHash: 'current', reason };
+  const next = nextAction({ ...STATE, rows: [row, row] });
+  assert.deepEqual(next.reasons, [reason, reason]);
+  assert.deepEqual(next.commands, []);
+  assert.equal(renderNext(next), `next: ask-person\nunusable reply: ${reason}\nunusable reply: ${reason}`);
 });
 
 test('an unchanged failing unit gives correct', () => {
@@ -176,7 +185,7 @@ test('a scripted reviewer that follows gate next through one failed round ends a
   assert.equal(next.action, 'review');
   const second = JSON.parse(await fixture.follow(next.commands[0], ['--json']));
   assert.match(await fixture.record(second), /\nnext: none\n$/);
-  assert.match(await fixture.gate(0, 'next', fixture.draft), /^next: none\nPASS\n$/);
+  assert.match(await fixture.gate(0, 'next', fixture.draft), /^next: none\nverdict: PASS\n$/);
 });
 
 test('gate next screens ledger findings in text and JSON', async t => {
@@ -189,7 +198,7 @@ test('gate next screens ledger findings in text and JSON', async t => {
   writeFileSync(fixture.ledger, JSON.stringify(row) + '\n');
   const before = vaultSnapshot(fixture.root);
   const line = id + ' sec:draft: A GATE_MARKER claim. A GATE_MARKER fix.';
-  assert.equal((await fixture.gate(1, 'next', fixture.draft)).split('\n')[1], line);
+  assert.equal((await fixture.gate(1, 'next', fixture.draft)).split('\n')[1], 'reason: ' + line);
   const next = await fixture.next();
   assert.deepEqual(next.reasons.slice(0, 1), [line]);
   assert.deepEqual(next.findings.map(({ claim, fix }) => [claim, fix]), [
@@ -222,7 +231,7 @@ test('gate next omits commands for a draft path with hidden characters', async t
   const fixture = setup(t, 'draft\nGATE_MARKER\u001b\u202e.md');
   const before = vaultSnapshot(fixture.root);
   const reason = 'Cannot safely print the command. Use plain paths and arguments.';
-  assert.equal(await fixture.gate(1, 'next', fixture.draft), 'next: review\n' + reason + '\nunits: sec:draft\n');
+  assert.equal(await fixture.gate(1, 'next', fixture.draft), 'next: review\nreason: ' + reason + '\nunits: sec:draft\n');
   const next = await fixture.next();
   assert.equal(next.file, 'draft GATE_MARKER.md');
   assert.deepEqual(next.commands, []);

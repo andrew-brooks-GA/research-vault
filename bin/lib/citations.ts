@@ -115,20 +115,75 @@ export function extractCitations(text: string): Citation[] {
 // best candidate's (ok before stale, then the latest id), and two or more active candidates are listed
 // in `candidates`: reported, never failed. The exception is explicit: where the draft (`selecting`, its citations when
 // `citations` are those of a part of it) names an excerpt of the entry at that URL by id, the URL is the excerpt's.
-export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>(), selecting: readonly Citation[] = citations): CitationRow[] {
-  const idsIn = (list: readonly Citation[]) => new Set(list.map(({ type, value }: Citation) => type === 'id' && value));
-  const selected = idsIn(selecting), cited = idsIn(citations);
-  const byUrl = new Map<unknown, CitationEntry[]>();
-  const byId = new Map<string, CitationEntry>();
+type CitationWork = (items: number) => void;
+
+export function citationIndex<Entry extends CitationEntry>(entries: readonly Entry[]) {
+  const order = new Map(entries.map((entry, index) => [entry, index]));
+  const byUrl = new Map<unknown, Entry[]>();
+  const byId = new Map<string, Entry>();
+  const excerpts = new Map<string, Entry[]>();
   for (const entry of entries) {
-    if (entry.source_url) byUrl.set(entry.source_url, [...(byUrl.get(entry.source_url) ?? []), entry]);
+    if (entry.source_url) {
+      const candidates = byUrl.get(entry.source_url);
+      if (candidates) candidates.push(entry);
+      else byUrl.set(entry.source_url, [entry]);
+    }
+    if (entry.excerpt_of) {
+      const matches = excerpts.get(entry.id);
+      if (matches) matches.push(entry);
+      else excerpts.set(entry.id, [entry]);
+    }
     byId.set(entry.id, entry);
   }
+
+  // Select excerpts once per draft. Match against the source's URL, which
+  // need not be the URL stored on the excerpt itself.
+  const excerptUrls = new Map<string, Set<unknown>>();
+  if (excerpts.size) for (const [url, candidates] of byUrl) {
+    for (const { id } of candidates) {
+      const urls = excerptUrls.get(id);
+      if (urls) urls.add(url);
+      else excerptUrls.set(id, new Set([url]));
+    }
+  }
+  return {
+    byId,
+    select(citations: readonly Citation[]) {
+      const bySourceUrl = new Map<unknown, Entry[]>();
+      if (excerpts.size) for (const id of citedIds(citations)) {
+        for (const entry of excerpts.get(id) ?? []) {
+          for (const url of excerptUrls.get(entry.excerpt_of ?? '') ?? []) {
+            const candidates = bySourceUrl.get(url);
+            if (candidates) candidates.push(entry);
+            else bySourceUrl.set(url, [entry]);
+          }
+        }
+      }
+      for (const candidates of bySourceUrl.values()) candidates.sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
+      return { byId, byUrl, bySourceUrl };
+    },
+  };
+}
+
+function citedIds(citations: readonly Citation[]) {
+  return new Set(citations.flatMap(({ type, value }) => type === 'id' ? [value] : []));
+}
+
+export function checkCitations(citations: readonly Citation[], entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>()): CitationRow[] {
+  return checkIndexedCitations(citations, citationIndex(entries).select(citations), schema, now, unverified);
+}
+
+export function checkIndexedCitations(citations: readonly Citation[], { byId, byUrl, bySourceUrl }: ReturnType<ReturnType<typeof citationIndex>['select']>,
+  schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>(), charge?: CitationWork,
+): CitationRow[] {
+  charge?.(citations.length);
+  const cited = bySourceUrl.size ? citedIds(citations) : new Set<string>();
+  const day = new Date(now);
   const rowFor = (citation: Citation, entry: CitationEntry): CoveredRow => {
     const row: CoveredRow = { type: citation.type, value: citation.value, status: 'ok', id: entry.id, volatility: entry.volatility };
     if (entry.status === 'superseded') return { ...row, status: 'stale', reason: `superseded by ${entry.superseded_by}` };
     if (entry.excerpt_problem) return { ...row, status: 'stale', reason: entry.excerpt_problem };
-    if (staleness(entry, schema, new Date(now))) return { ...row, status: 'stale' };
+    if (staleness(entry, schema, day)) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;
   };
   return citations.map((citation: Citation): CitationRow => {
@@ -139,13 +194,17 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
     let norm = null;
     try { norm = normalizeUrl(citation.value); } catch { norm = null; }
     const whole = (norm && byUrl.get(norm)) || [];
-    const cut = entries.filter((entry: CitationEntry) => entry.excerpt_of && selected.has(entry.id) && whole.some(({ id }: CitationEntry) => id === entry.excerpt_of));
+    const cut = (norm && bySourceUrl.get(norm)) || [];
+    charge?.(whole.length + cut.length);
     // Of several excerpts, those cited with the URL come before one that another part of the draft names.
     const beside = cut.filter((entry: CitationEntry) => cited.has(entry.id));
     const all = beside.length ? beside : cut.length ? cut : whole;
     if (!all.length) return { type: citation.type, value: citation.value, status: 'uncovered' };
     const active = all.filter((candidate: CitationEntry) => candidate.status !== 'superseded');
-    const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => compareText(left.id, right.id)).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
+    const rows = (active.length ? active : all).sort((left: CitationEntry, right: CitationEntry) => {
+      charge?.(1);
+      return compareText(left.id, right.id);
+    }).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
     return active.length > 1 && !cut.length ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
   });

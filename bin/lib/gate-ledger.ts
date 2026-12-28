@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertInsideVault, compareContainment, isInside, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, LEDGER_BUSY, ROW_FORMAT, isVerdict } from './gate-contract.ts';
+import type { ChargeReplay } from './gate-work.ts';
 import { screenName } from './screen.ts';
 import { tryLock } from './writer-lock.ts';
 import { contentHash } from './gate-format.ts';
@@ -182,13 +183,15 @@ export function ledgerReader() {
   }, { forget: (root: string) => states.delete(realpathSync(root)) });
 }
 
-export function claimsRows(state: LedgerState, file: string) {
+export function claimsRows(state: LedgerState, file: string, charge?: ChargeReplay) {
   const damaged = state.damaged.findLast(item => item.file === null || item.file === file)?.line;
   const located = state.byFile.get(file) ?? [];
-  return {
-    rows: located.filter(({ line }) => damaged === undefined || line > damaged).map(({ row }) => row),
-    damaged,
-  };
+  let start = located.length;
+  while (start > 0 && (located[start - 1]?.line ?? 0) > (damaged ?? 0)) {
+    charge?.(1);
+    start -= 1;
+  }
+  return { rows: located.slice(start).map(({ row }) => row), damaged };
 }
 
 export function inspectLedger(repoRoot: string): { rows: LedgerRow[]; damagedLines: number[] } | null {

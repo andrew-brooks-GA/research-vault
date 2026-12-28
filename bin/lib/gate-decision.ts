@@ -2,6 +2,7 @@
 import type { pinProblem } from './codelinks.ts';
 import type { GatePin, GateUnit } from './gate-contract.ts';
 import { CLAIMS_EVENT, PASSING_VERDICTS } from './gate-contract.ts';
+import type { ChargeReplay } from './gate-work.ts';
 import { isRecord } from './unknowns.ts';
 
 type LedgerRow = Readonly<Record<string, unknown>>;
@@ -141,7 +142,7 @@ export function pinFreshness({ units, versions }: GateSnapshot, compare: typeof 
   }));
 }
 
-export function versionVerification(snapshot: GateSnapshot, passingRows = standingRows(snapshot)): UnitPin[] {
+export function versionVerification(snapshot: GateSnapshot, passingRows = standingRows(snapshot), charge?: ChargeReplay): UnitPin[] {
   if (!snapshot.units.some(unit => unit.pins?.length)) return [];
   const recorded = new Map<unknown, PinRecord[]>();
   for (const { row, ended } of passingRows) {
@@ -157,16 +158,18 @@ export function versionVerification(snapshot: GateSnapshot, passingRows = standi
   }
   return snapshot.units.flatMap(({ id: unit, hash, pins }) => (pins ?? []).filter(({ id, key, version }) => {
     const print = snapshot.pinEvidence.get(id);
-    return print == null || !recorded.get(hash)?.some(item =>
-      item.id === id && item.key === key && item.version === version && item.evidence === print);
+    return print == null || !recorded.get(hash)?.some(item => {
+      charge?.(1);
+      return item.id === id && item.key === key && item.version === version && item.evidence === print;
+    });
   }).map(pin => ({ unit, ...pin })));
 }
 
-export function legacyGateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
+export function legacyGateDecision(snapshot: GateSnapshot, compare: typeof pinProblem, charge?: ChargeReplay): GateDecision {
   const passingRows = standingRows(snapshot);
   const approval = contentApproval(snapshot, passingRows);
   const freshness = pinFreshness(snapshot, compare);
-  const verification = versionVerification(snapshot, passingRows);
+  const verification = versionVerification(snapshot, passingRows, charge);
   const verdict = freshness.length || verification.length ? null : approval.verdict;
   const units = [...new Set([...approval.pending, ...verification.map(pin => pin.unit)])];
   return { approval, freshness, verification, verdict, units };

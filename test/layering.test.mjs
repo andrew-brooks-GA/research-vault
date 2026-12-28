@@ -154,6 +154,7 @@ test('imports among code files in bin, hooks, mcp and scripts are acyclic', () =
 test('gate modules import only from earlier rows of the gate module table', () => {
   const rows = [
     ['gate-contract'],
+    ['gate-work'],
     ['gate-format', 'gate-markdown'],
     ['gate-ledger'],
     ['gate-evidence'],

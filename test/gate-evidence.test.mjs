@@ -4,8 +4,9 @@ import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
+import { createGateEvidence } from '../bin/lib/gate-evidence.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fixtureVault, put, tmpVault } from './helpers.mjs';
+import { fixtureVault, put, REPO_ROOT, tmpVault } from './helpers.mjs';
 
 const SOURCE = '2026-01-01-fx-doc';
 const EXPERIMENT = '2026-01-01-fx-experiment';
@@ -119,4 +120,21 @@ test('missing evidence counts only the citations inherited by a changed section'
   const text = '# Other\n2026-01-01-not-listed\n# Parent\n2026-01-01-inherited\n## Child\nOriginal.\n';
   const { root, file, vault } = draft(t, text, text.replace('Original.', 'Revised.'));
   assert.equal(teachGate.missingEvidence(root, file, vault, ['sec:child']), 1);
+});
+
+test('a draft builds its evidence selection once across lookups and rendering', t => {
+  const text = `# Heading\n${SOURCE}\n`;
+  const { vault } = draft(t, text);
+  const { unitEvidence } = createGateEvidence({ pluginRoot: REPO_ROOT });
+  let reads = 0;
+  const cut = {
+    markdown: true,
+    units: [{ id: 'sec:heading', get hashInput() { reads += 1; return text; } }],
+    ranges: [{ unit: 'sec:heading', start: 1, end: 2 }],
+  };
+  const evidence = unitEvidence(text, cut, vault, new Date());
+  assert.deepEqual(evidence.list(['sec:heading']).ids, [SOURCE]);
+  assert.deepEqual(evidence.list(['sec:heading'], [EXPERIMENT]).ids, [SOURCE, EXPERIMENT]);
+  assert.deepEqual(ids(evidence.render({ changed: ['sec:heading'] })), [SOURCE]);
+  assert.equal(reads, 1);
 });

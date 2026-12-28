@@ -51,3 +51,8 @@ export function isPlainName(name: string): boolean {
 export function screenName(name: string): string {
   return isPlainName(name) ? name : JSON.stringify(screenText(name, NAME_DISPLAY_MAX)) + SCREENED_NAME_MARKER;
 }
+
+// Keep displayed gate data on one line behind a fixed label.
+export function renderGateLine(label: 'reason' | 'verdict' | 'unusable reply' | 'citation' | 'finding' | 'units', text: string): string {
+  return `${label}: ${isScreenedLine(text) ? text.toWellFormed() : screenText(text, Infinity)}`;
+}

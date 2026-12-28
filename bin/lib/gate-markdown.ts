@@ -18,7 +18,32 @@ export function repeatedUnitName(name: string, counts: Map<string, number>): str
 // Each data row of a table (the `|` lines after a `|---|` separator) is its own unit,
 // `sec:<slug>/<first-cell slug>` with `row: true`, listed after its section, so a one-row edit reopens
 // that row only; the header and separator stay in the section.
-export const HEADING_RE: RegExp = /^#{1,6}\s+(.+?)\s*#*\s*$/;
+const HEADING_START = /^(#{1,6})(\s+)/;
+const INDENTED_HEADING_START = /^\s{0,3}(#{1,6})(\s+)/;
+const HEADING_SPACE_GROUP = 2;
+const LINE_TERMINATOR = /[\r\n\u2028\u2029]/;
+
+// Preserve the ATX match, including a one-character title made of whitespace or a closing mark.
+export function atxHeading(line: string, indented = false) {
+  const prefix = (indented ? INDENTED_HEADING_START : HEADING_START).exec(line);
+  const marks = prefix?.[1];
+  const space = prefix?.[HEADING_SPACE_GROUP];
+  if (!prefix || !marks || !space) return undefined;
+  const level = marks.length;
+  const start = prefix[0].length;
+  if (start === line.length) {
+    for (let i = start - 1; i > start - space.length; i -= 1) {
+      const title = line.charAt(i);
+      if (!LINE_TERMINATOR.test(title)) return { level, title };
+    }
+    return undefined;
+  }
+  const rest = line.slice(start).trimEnd();
+  let end = rest.length;
+  while (end > 1 && rest[end - 1] === '#') end -= 1;
+  const title = rest.slice(0, end).trimEnd();
+  return LINE_TERMINATOR.test(title) ? undefined : { level, title };
+}
 export const TABLE_SEP_RE: RegExp = /^\s*\|[\s:|-]*-[\s:|-]*$/;
 export const slugOf = (text: string) => text.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, UNIT_SLUG_MAX_CHARS) || 'untitled';
 export function mdUnits(text: string): MarkdownUnit[] {
@@ -50,7 +75,7 @@ function scanMarkdown(text: string, tables?: MarkdownTables): MarkdownUnit[] {
   };
   lines.forEach((line: string, lineIndex: number) => {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const headingMatch = !fence && HEADING_RE.exec(line);
+    const headingMatch = !fence && atxHeading(line);
     if (!headingMatch) {
       if (!cur) cur = { unit: 'sec:preamble', start: lineIndex + 1 };
       const pipe = !fence && /^\s*\|/.test(line);
@@ -72,8 +97,7 @@ function scanMarkdown(text: string, tables?: MarkdownTables): MarkdownUnit[] {
     }
     close(lineIndex);
     table = false;
-    const heading = headingMatch[1];
-    if (heading === undefined) throw new Error('mdUnits: expected a heading capture');
+    const heading = headingMatch.title;
     cur = { unit: repeatedUnitName(`sec:${slugOf(heading)}`, unitCounts), start: lineIndex + 1 };
   });
   close(lines.length);
@@ -110,7 +134,7 @@ export function markdownEvidence(cut: GateCut, all: readonly Citation[]): UnitSe
       if (section.basis === 'none') return { ...row, basis: 'none', citations: [] };
       return { ...row, basis: 'section', from: section.unit, citations: section.citations };
     }
-    const level = HEADING_RE.test(text.split('\n', 1)[0] ?? '') ? /^#+/.exec(text)?.[0].length : undefined;
+    const level = atxHeading(text.split('\n', 1)[0] ?? '')?.level;
     while (level !== undefined && (parents.at(-1)?.level ?? 0) >= level) parents.pop();
     const parent = level === undefined ? undefined : parents.findLast(candidate => candidate.citations.length > 0);
     const fields = { unit, section: unit, row: false, text };
@@ -138,6 +162,7 @@ export function markdownIdentities(text: string, evidence: readonly IdentityEvid
   const inputs = proseHashInputs(text, ranges);
   const selected = new Map(evidence.map(unit => [unit.unit, unit]));
   const parents: { name: string; heading: string; level: number }[] = [];
+  const encodedCitations = new Map<IdentityEvidence['citations'], string>();
   let section = '';
   let enclosing: readonly string[] = [];
   return inputs.map((unit, index) => {
@@ -147,20 +172,27 @@ export function markdownIdentities(text: string, evidence: readonly IdentityEvid
     if (!range.row) {
       section = id;
       const line = hashInput.split('\n', 1)[0] ?? '';
-      const heading = HEADING_RE.exec(line)?.[1];
-      const level = heading === undefined ? 0 : /^#+/.exec(line)?.[0].length ?? 0;
+      const mark = atxHeading(line);
+      const level = mark?.level ?? 0;
       while ((parents.at(-1)?.level ?? 0) >= level && parents.length) parents.pop();
       enclosing = parents.map(parent => parent.name);
-      if (heading !== undefined) parents.push({ name: id, heading, level });
+      if (mark) parents.push({ name: id, heading: mark.title, level });
     }
     const path = (range.row || parents.at(-1)?.name !== id ? parents : parents.slice(0, -1)).map(parent => parent.heading);
     const selection = selected.get(id);
-    const inherited = selection?.basis === 'own' ? [] :
-      [...new Set(selection?.citations.map(({ type, value }) => `${type} ${value}`))].sort();
+    let inherited = '[]';
+    if (selection && selection.basis !== 'own' && selection.citations.length) {
+      const citations = selection.citations;
+      const encoded = encodedCitations.get(citations) ??
+        JSON.stringify([...new Set(citations.map(({ type, value }) => `${type} ${value}`))].sort());
+      encodedCitations.set(citations, encoded);
+      inherited = encoded;
+    }
     const header = tables.headers.get(range.start) ?? '';
+    const prefix = JSON.stringify(['markdown-2', range.row ? 'row' : 'section', path, header, hashInput]);
     return {
       ...unit,
-      hashInput: JSON.stringify(['markdown-2', range.row ? 'row' : 'section', path, header, hashInput, inherited]),
+      hashInput: prefix.slice(0, -1) + ',' + inherited + ']',
       earlier: { hashInput, section, enclosing, tables: tables.counts.get(section) ?? 0 },
     };
   });

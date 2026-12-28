@@ -4,18 +4,18 @@ import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDIN
 import { contentHash } from './gate-format.ts';
 import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
+import { atxHeading } from './gate-markdown.ts';
+import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { checkQuotes, claimsTable, readReply } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
 import { RUN_KEY } from './research-run.ts';
-import { isPlainName, screenName, screenText } from './screen.ts';
+import { isPlainName, renderGateLine, screenName, screenText } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
 const FINDING_ID = new RegExp(`\\b${FINDING_ID_SOURCE}\\b`, 'g');
 const HASH_DISPLAY_DIGITS = 12;
-const HEADING_TITLE_GROUP = 2;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 export const REVIEW_DETAIL = /^[a-zA-Z0-9._-]{1,64}\/[a-zA-Z0-9._-]{1,64}$/;
 
 type Gate = Parameters<typeof prepareRound>[0] & {
@@ -44,8 +44,8 @@ function headings(text: string) {
     if (marker && !fence) { fence = marker; return []; }
     if (marker && fence && marker.startsWith(fence)) { fence = undefined; return []; }
     if (fence) return [];
-    const match = HEADING.exec(line);
-    return match?.[1] && match[HEADING_TITLE_GROUP] ? [{ level: match[1].length, title: match[HEADING_TITLE_GROUP], index }] : [];
+    const mark = atxHeading(line, true);
+    return mark ? [{ ...mark, index }] : [];
   });
 }
 
@@ -211,9 +211,10 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
   if (coverage.problem) return refusal(prepared, coverage.problem);
   const findings = findingsOf(answer, round.reviewHash);
   const quotes = quotesOf(prepared, round, answer);
+  const answers = new Map(answer.units.map(item => [item.unit, item]));
   const judged = Object.fromEntries([...new Set([...round.asked, ...answer.outside.map(item => item.unit)])].map(unit => {
     const evidence = round.unitEvidence.get(unit) ?? prepared.review.evidenceForUnit(unit, round.extra);
-    const result = answer.units.find(item => item.unit === unit);
+    const result = answers.get(unit);
     const named = result?.claims.flatMap(claim => claim.evidence.map(({ id }) => id)) ?? [];
     const ids = [...new Set([...evidence.entries.map(({ id }) => id), ...named.filter(id => round.reply.evidence.has(id))])].sort();
     const entries = ids.flatMap(id => {
@@ -238,7 +239,7 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
   };
   return recorded(prepared, row, decision, [
     claimsTable(answer, round.reply),
-    ...findings.map(item => `${item.id} ${screenName(item.unit)}: ${item.claim} ${item.fix}`.trimEnd()),
+    ...findings.map(item => renderGateLine('finding', `${item.id} ${screenName(item.unit)}: ${item.claim} ${item.fix}`.trimEnd())),
     ...quotes.lines,
     `supported and kept for the next round: ${[...kept, ...answer.units.filter(unit => round.mode === 'vault' && decision !== PASS && unit.state === 'answered').map(unit => unit.unit)].map(screenName).join(', ') || 'none'}`,
   ]);
@@ -262,6 +263,10 @@ export function createGateRecorder(gate: Gate) {
         }
       }
       const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
+      if (prepared.review.replayLimited) {
+        result = refusal(prepared, REPLAY_LIMIT_REASON);
+        return null;
+      }
       const attempt = 1 + roundAttempts(prepared.rows);
       const current = planRound(prepared, { attempt, changed: true, extra: request.extra });
       if (!request.reply || !replyHash) {
@@ -295,6 +300,7 @@ export function createGateRecorder(gate: Gate) {
     ledgerTransaction(root, ledger => {
       if (!installedReviewerHashes().includes(reviewer)) throw new Error('reviewer is not installed');
       const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
+      if (prepared.review.replayLimited) throw new Error(REPLAY_LIMIT_REASON);
       if (prepared.review.state.sha256 !== sha256) throw Object.assign(new Error('draft changed since review'), { code: 'DRAFT_CHANGED' });
       const { snapshot, state } = prepared.review;
       if (ledger.byFile.get(snapshot.file)?.some(({ row }) =>

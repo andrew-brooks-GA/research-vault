@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Bound claims ledger replay, index vault citations for replay, label next-step diagnostics and record findings, and scan ATX headings in linear time.
+
 - Claims gate replay reuses finding history across renamed units, and quote checking scans Markdown marks in linear time.
 
 - **Claims gate output:** screen ledger findings and display names, shell-quote the Stop hook’s draft arguments, and omit next-step commands when screening would change them.

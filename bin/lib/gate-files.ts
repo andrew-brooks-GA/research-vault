@@ -7,17 +7,18 @@ import type { SkippedDirectoryPredicate } from './files.ts';
 import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import type { GateDecision } from './gate-decision.ts';
-import type { CodeContext, ManifestCache } from './gate-evidence.ts';
+import type { CodeContext, ManifestCache, VaultViews } from './gate-evidence.ts';
 import { ledgerReader, relativeFile } from './gate-ledger.ts';
 import type { ConfigReadOptions, ReadLedger } from './gate-ledger.ts';
 import { findProjectConfig, loadProjectConfig } from './projectconfig.ts';
 import { resolveVault } from './resolve.ts';
 import { loadSchema } from './schema.ts';
 import { screenName } from './screen.ts';
+import type { ChargeReplay } from './gate-work.ts';
 import { isRecord } from './unknowns.ts';
 
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.
-export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null; ledger?: ReadLedger; now?: Date };
+export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null; ledger?: ReadLedger; now?: Date; chargeReplay?: ChargeReplay; vaultViews?: VaultViews };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
@@ -26,7 +27,7 @@ type GateConfig = {
 };
 export type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
-  pending: string[]; damaged?: number;
+  pending: string[]; damaged?: number; replayLimited?: boolean;
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
 type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
@@ -62,7 +63,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   pageDeps: (text: string, page: string) => string[];
   ledgerKey: (repoRoot: string, filePath: string) => string;
   gateStatus: (repoRoot: string, filePath: string, opts: GateOptions) => GateStatus;
-  missingEvidence: (repoRoot: string, filePath: string, vaultPath: string, units: readonly string[], cache: ManifestCache, content: Buffer | undefined, now: Date) => number;
+  missingEvidence: (repoRoot: string, filePath: string, vaultPath: string, units: readonly string[], cache: ManifestCache, content: Buffer | undefined, now: Date, views?: VaultViews) => number;
 }) {
   const { isSkippedDirectory, workspace } = files;
 
@@ -271,13 +272,14 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       for (const dirtyDependency of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(dirtyDependency);
       for (const untrackedDependency of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(untrackedDependency);
     }
+    const vaultViews: VaultViews = new Map();
     return [...pages].map((pagePath: string) => {
       const content = read(pagePath) ?? undefined;
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now });
-      const missing = verdict || code ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
+      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now, vaultViews });
+      const missing = verdict || code || status.replayLimited ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now, vaultViews);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
       return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };
     });

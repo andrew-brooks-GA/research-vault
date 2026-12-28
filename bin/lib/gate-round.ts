@@ -7,6 +7,7 @@ import type { GateCut, GatePin } from './gate-contract.ts';
 import type { DraftState } from './gate-format.ts';
 import type { EvidencePrints, reduceGate } from './gate-state.ts';
 import { contentHash } from './gate-format.ts';
+import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { ledgerReader } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
 import type { ReplyRound } from './gate-reply.ts';
@@ -21,6 +22,7 @@ type Gate = {
     state: DraftState;
     snapshot: GateSnapshot;
     decision: GateDecision;
+    replayLimited: boolean;
     reduced: ReturnType<typeof reduceGate>;
     evidence: UnitEvidence;
     evidenceForUnit: (unit: string, extra: readonly string[]) => EvidencePrints;
@@ -41,7 +43,7 @@ export function prepareRound(gate: Gate, root: string, file: string, vaultPath: 
   const absolute = resolve(root, file);
   const code = resolved === undefined ? gate.workingCodeContext(root, absolute) : resolved;
   const review = gate.draftReview(root, absolute, { code, vaultPath, ledger, now, content });
-  const rows = ledger(root).byFile.get(review.snapshot.file) ?? [];
+  const rows = review.replayLimited ? [] : ledger(root).byFile.get(review.snapshot.file) ?? [];
   return { review, rows, code, now };
 }
 
@@ -49,6 +51,7 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   attempt, changed = false, final = false, mode = 'vault', extra: requested = [],
 }: RoundOptions) {
   const { review } = prepared;
+  if (review.replayLimited) throw new Error(REPLAY_LIMIT_REASON);
   const { cut, state, reduced, decision, snapshot } = review;
   const extra = [...new Set(requested)].sort();
   const pending = new Set(decision.units);
