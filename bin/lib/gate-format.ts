@@ -10,6 +10,7 @@ export type GateUnit = {
   invalidatesExactPass: 'always' | 'whenPreviouslyHashed' | 'never';
   shipped?: true;
   pins?: readonly GatePin[];
+  earlier?: { hashInput: string; section: string; enclosing: readonly string[]; tables: number };
 };
 export type GateRange = { unit: string; start: number; end: number; row?: true; skippedWhenUncited?: true };
 export type GateCut = {

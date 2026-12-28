@@ -19,3 +19,4 @@ export const LEDGER_BUSY = 'LEDGER_BUSY';
 export const ROW_FORMAT = 2;
 export const CLAIMS_PROVISIONAL = 'claims-provisional';
 export const CLAIMS_UNUSABLE = 'claims-unusable';
+export const ROUND_LIMIT = 2;

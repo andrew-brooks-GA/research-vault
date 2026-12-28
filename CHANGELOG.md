@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal:** a reducer that derives each unit's approval, support and findings from the ledger.
+
 - **Internal:** a validator for structured claims replies.
 
 - **Gate evidence:** a section without citations takes its enclosing section's. A unit with none is named and no longer brings the whole file's evidence; `<!-- evidence: all -->` asks for that.

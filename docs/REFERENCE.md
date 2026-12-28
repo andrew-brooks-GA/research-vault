@@ -619,6 +619,8 @@ A vault is a folder of Markdown, so a shared team vault is one kept in a git rep
 
 The structured reply validator in `bin/lib/gate-reply.ts` accepts fenced or bare JSON for a supplied review round. It resolves unit handles, checks claims against the round's evidence list and verification requests, and reports unanswered and failing units. Quote checks compare supported claims with supplied entry texts and report matches without changing the unit states. The `gate record` command still uses the table reader.
 
+The pure `reduceGate` helper in `bin/lib/gate-state.ts` replays supplied ledger rows against the current draft and its evidence prints. It reports per-unit approvals, support, open findings and failed-round counts. The Markdown identity helper in `bin/lib/gate-markdown.ts` includes enclosing headings, the table header and inherited citations in the hash input. It also retains the earlier hash input and section context so the reducer can check existing approvals. Gate commands continue to use their current decision path.
+
 `npm run check` runs the seven fast checks in the contributor checklist concurrently and runs `npm test` if they all pass.
 
 ```text
