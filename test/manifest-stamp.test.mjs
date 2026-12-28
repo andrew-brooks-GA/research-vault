@@ -8,6 +8,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { advisoryManifest, publishManifest, snapshotManifest } from '../bin/lib/manifest-stamp.ts';
+import { fixVault, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { tryWriterLock } from '../bin/lib/writer-lock.ts';
 import { editStored, holdFacts, REPO_ROOT, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
@@ -445,6 +446,42 @@ for (const [number, name, args] of [
     assert.equal(advisoryManifest(vault).entries.find(entry => entry.id === ID)?.title, 'Stored');
   });
 }
+
+test('the stamp that lint --fix leaves holds when the fix pass was the reading', { timeout: 20_000 }, t => {
+  const vault = fixture(t, { [join('questions', ID + '.md')]: questionnaire });
+  const result = cli(vault, ['lint', '--fix']);
+  assert.match(result.stdout, /^fixed 0 file/);
+  mark(vault);
+  assert.deepEqual(titles(vault), ['Stored']);
+});
+
+test('an entry that changes after lint --fix has read it is not served from the stored manifest', t => {
+  const entry = join('questions', ID + '.md');
+  const vault = fixture(t, { [entry]: questionnaire });
+  const path = join(vault, entry);
+  const now = future();
+  const lock = tryWriterLock(vault, 'stamp-test', now);
+  assert.ok('held' in lock, JSON.stringify(lock));
+  let changed = false;
+  const restore = patchFs(t, 'readFileSync', original => (file, ...args) => {
+    const text = original(file, ...args);
+    if (file === path && !changed) {
+      changed = true;
+      fs.writeFileSync(path, text.toString().replace('title: Real one', 'title: New title with a different length'));
+    }
+    return text;
+  });
+  try {
+    const { fixed, reading } = fixVault(lock.held, REPO_ROOT, { now });
+    assert.equal(fixed, 0);
+    assert.deepEqual(lintAndRebuild(lock.held, { now, reading }).violations, []);
+  } finally {
+    restore();
+    lock.release();
+  }
+  assert.equal(json(join(vault, MANIFEST)).entries[0].title, 'Real one');
+  assert.deepEqual(titles(vault), ['New title with a different length']);
+});
 
 test('F2-27 a same-size in-place edit on disk is seen by advisory lookup', t => {
   const vault = fixture(t);

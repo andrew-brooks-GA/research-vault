@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lintVault, fixVault } from '../bin/lib/lintrules.ts';
+import { lintVault, fixVault, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { writeEntry } from '../bin/lib/fsutil.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS } from '../bin/lib/validate.ts';
@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { REPO_ROOT, tmpVault, put, testEnv, vaultSnapshot, lintAndReport, editStored } from './helpers.mjs';
 import { run } from '../bin/commands/lint.ts';
-import { takeWriterLock } from '../bin/lib/writer-lock.ts';
+import { takeWriterLock, tryWriterLock } from '../bin/lib/writer-lock.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 
 const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
@@ -518,6 +518,82 @@ for (const flags of [[], ['--check']]) {
     assert.match(result.stdout.trimEnd(), titleFinding);
   });
 }
+test('lint --fix --check compares while it holds the lock', { timeout: 20_000 }, t => {
+  const { vault } = damagedVault(t);
+  lintAndReport(vault);
+  const manifest = join(vault, '.vault-manifest.json');
+  const lock = join(vault, '.capture-operations', 'writer.lock');
+  const preload = `import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const read = fs.readFileSync;
+    fs.readFileSync = (file, ...args) => {
+      if (file === ${JSON.stringify(manifest)}) process.stderr.write('manifest read, lock present: ' + fs.existsSync(${JSON.stringify(lock)}) + '\\n');
+      return read(file, ...args);
+    };
+    syncBuiltinESMExports();`;
+  const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    cli, 'lint', '--fix', '--check', '--vault', vault], { cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 15_000 });
+  assert.equal(result.status, 0, childDiagnostic(result));
+  assert.equal(result.error, undefined, `${childDiagnostic(result)}, error=${result.error}`);
+  assert.equal(result.stderr, 'manifest read, lock present: true\n');
+});
+
+for (const flags of [[], ['--check']]) {
+  test(`${['lint', ...flags].join(' ')} reports a title finding beside a manifest failure`, t => {
+    const vault = vaultWithTitle(t, 'title: [bad, shape]');
+    mkdirSync(join(vault, '.vault-manifest.json'));
+    if (flags.length === 0) mkdirSync(join(vault, '.capture-operations'));
+    const before = vaultSnapshot(vault);
+    const result = invoke(vault, ['lint', ...flags, '--json']);
+    assert.equal(result.status, 2, childDiagnostic(result));
+    assert.match(result.stderr, /EISDIR/);
+    assert.deepEqual(JSON.parse(result.stdout).violations.map(({ code }) => code), ['TITLE_SHAPE']);
+    assert.deepEqual(vaultSnapshot(vault), before);
+  });
+}
+test('lint rebuild keeps the first manifest collector error beside findings', t => {
+  const vault = vaultWithTitle(t, 'title: [bad, shape]');
+  const lock = tryWriterLock(vault, 'test-lint', new Date());
+  assert.ok('held' in lock);
+  const first = new Error('first collector error');
+  const original = globalThis.structuredClone;
+  t.mock.method(globalThis, 'structuredClone', value => {
+    if (value?.id === badId) throw first;
+    if (value?.id === '2026-01-01-good') throw new Error('later collector error');
+    return original(value);
+  });
+  try {
+    const failures = [];
+    const findings = lintAndRebuild(lock.held, { onManifestFailure: error => failures.push(error) });
+    assert.deepEqual(findings.violations.map(({ code }) => code), ['TITLE_SHAPE']);
+    assert.deepEqual(failures, [first]);
+    assert.equal(existsSync(join(vault, '.vault-manifest.json')), false);
+    assert.throws(() => lintAndRebuild(lock.held), error => error === first);
+  } finally { lock.release(); }
+});
+
+test('lint --fix discards a reading when inspecting an unchanged entry throws', t => {
+  const { vault } = damagedVault(t);
+  put(vault, 'note', '2026-01-02-no-summary', { sources: [badId], confidence: 'medium' });
+  const lock = tryWriterLock(vault, 'test-lint', new Date());
+  assert.ok('held' in lock);
+  const original = globalThis.structuredClone;
+  let threw = false;
+  t.mock.method(globalThis, 'structuredClone', value => {
+    if (!threw && typeof value === 'string' && value.startsWith('no summary:')) {
+      threw = true;
+      throw new Error('injected inspection failure');
+    }
+    return original(value);
+  });
+  try {
+    const { fixed, reading } = fixVault(lock.held, REPO_ROOT);
+    assert.equal(fixed, 0);
+    assert.ok(threw, 'the fix pass must have inspected the note');
+    assert.equal(reading, undefined);
+    assert.deepEqual(lintAndRebuild(lock.held, { reading }).warnings.map(({ code }) => code), ['WARN_MISSING_SUMMARY']);
+  } finally { lock.release(); }
+});
 test('lint reports a title that is a map', t => {
   const result = invoke(vaultWithTitle(t, 'title:\n  part: bad'), ['lint']);
   assert.equal(result.status, 1, childDiagnostic(result));
@@ -836,12 +912,12 @@ test('S-13: lint takes a type or topic named after an Object.prototype member as
 test('S-13: lint --fix --topics takes a type or topic named after an Object.prototype member as an ordinary name', t => {
   const run = name => {
     const dir = s13Vault(t, name);
-    const fixed = fixVault(dir, REPO_ROOT, { topics: true });
+    const { fixed } = fixVault(dir, REPO_ROOT, { topics: true });
     const files = ['sources/2026-01-01-s.md', 'notes/2026-01-02-n.md'].map(f => readFileSync(join(dir, f), 'utf8'));
     return JSON.stringify({ fixed, files }).replaceAll(dir, 'VAULT').replaceAll(name, 'NAME');
   };
   const plain = run('plainname');
-  assert.match(plain, /^\{"fixed":\{"fixed":0\},"files":\["---\\ntitle: 2026-01-01-s\\n.*topics: \[NAME\]/);
+  assert.match(plain, /^\{"fixed":0,"files":\["---\\ntitle: 2026-01-01-s\\n.*topics: \[NAME\]/);
   for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) assert.equal(run(name), plain, name);
 });
 

@@ -771,6 +771,22 @@ test("the post-edit hook says that it skipped its fix, and still names the edite
   } finally { lock.release(); }
 });
 
+test('the post-edit hook reports a failed comparison and the edited entry finding when the lock is held', { timeout: 25_000 }, async t => {
+  const { root, vault, entry } = unboundEditedVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/\n/g, '\r\n'));
+  mkdirSync(join(vault, '.vault-manifest.json'));
+  const lock = takeWriterLock(vault, 'test-writer', new Date());
+  assert.equal(lock.stage, undefined);
+  try {
+    const before = inventory(vault);
+    const context = await editWithNoWait(t, root, vault, entry);
+    assert.deepEqual(inventory(vault), before);
+    assert.match(context, /^research-vault: lint --fix and the manifest were skipped after this edit: writer lock /m);
+    assert.match(context, /^research-vault: the manifest was not compared after this edit \(EISDIR\)\. Run research-vault manifest --rebuild$/m);
+    assert.match(context, /^research-vault: ENCODING_CRLF .*2026-07-10-fresh\.md:/m);
+  } finally { lock.release(); }
+});
+
 test('the post-edit hook leaves acknowledgement for an unverifiable writer to the user', async t => {
   const { root, vault, entry } = unboundEditedVault(t);
   const operations = join(vault, '.capture-operations');

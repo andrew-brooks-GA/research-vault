@@ -123,7 +123,8 @@ export function manifestCollector(now: unknown, checkExcerpt: (id: string) => st
   const edges: ManifestEdge[] = [];
   function consume({ id, data }: ManifestInput): void {
     const last = lastVerified(data.verifications);
-    entries.push({
+    // Copy slices so a kept row or edge does not retain the entry text.
+    entries.push(structuredClone({
       id, type: data.type, title: data.title,
       summary: data.summary != null ? textValue(data.summary) : null,
       domain: data.domain || [], topics: data.topics || [],
@@ -139,15 +140,15 @@ export function manifestCollector(now: unknown, checkExcerpt: (id: string) => st
       related: data.related || [], contributing_ids: data.contributing_ids || [],
       sources: data.sources || [],
       ...(data.excerpt_of && { excerpt_of: data.excerpt_of }),
-    });
+    }));
     // Scalar fields (source_id, prompt_id) are wrapped so they are not iterated char by char.
     for (const rel of EDGE_FIELDS) for (const to of [data[rel] ?? []].flat()) {
       if (!to) continue;
       if (typeof to !== 'string') throw new Error('buildManifest: expected a string edge target');
       const key = `${id}\0${rel}\0${to}`;
       if (edgeKeys.has(key)) continue;
-      edgeKeys.add(key);
-      edges.push({ from: id, rel, to });
+      edgeKeys.add(structuredClone(key));
+      edges.push(structuredClone({ from: id, rel, to }));
     }
   }
   function finish(): Manifest {
