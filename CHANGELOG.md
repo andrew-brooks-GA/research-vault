@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
+- **Gate record (breaking):** `gate record <draft> --reply <file> --expect <hash>` derives the verdict. `PASS` needs a reply, and `MERIT` a `GATE-LOG.md` section that names each open finding. A unit that failed two rounds needs a decision on the merits, after at most one final round. A later finding reopens a passed unit. New verdicts on Markdown hold under the same headings, table header and inherited evidence; earlier ones count where the ledger shows that these are the same.
+
+  If you used 0.25.0 to pass a verdict on the command line, switch to the reply form and use the current review hash from `gate evidence`. For manual MERIT use `gate record <draft> MERIT "<GATE-LOG.md heading>" --manual`.
+
 - Bound claims ledger replay, index vault citations for replay, label next-step diagnostics and record findings, and scan ATX headings in linear time.
 
 - Claims gate replay reuses finding history across renamed units, and quote checking scans Markdown marks in linear time.
@@ -29,8 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`gate next <draft>`** prints the one next step of the claims gate. The skill follows it.
 
-- **Gate record (breaking):** `gate record <draft> --reply <file> --expect <hash>` derives the verdict. `PASS` needs a reply, and `MERIT` a `GATE-LOG.md` section that names each open finding. A unit that failed two rounds needs a decision on the merits, after at most one final round. A later finding reopens a passed unit. New verdicts on Markdown hold under the same headings, table header and inherited evidence; earlier ones count where the ledger shows that these are the same.
-
 - **Internal:** a reducer that derives each unit's approval, support and findings from the ledger.
 
 - **Internal:** a validator for structured claims replies.
@@ -40,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gate ledger:** a ledger line that cannot be read no longer passes unnoticed: verdicts recorded before it do not count until it is mended. Recording takes a lock.
 
 - **Gate modules:** `bin/lib/gate.ts` is split by responsibility and the gate's words have one definition. No behaviour changes.
+
+- **Security review:** Three independent reviews covered `v0.25.0..S6` with no blockers (vault entries `2026-12-28-security-review-research-vault-batch-2`, `2026-12-28-repeat-security-review-research-vault-batch` and `2026-12-28-final-security-review-research-vault-batch`). S4 (`bed26a3`) screened gate output and quoted Stop hook arguments. S5 (`bd714f2`) bounded quote scanning and reused finding history. S6 (`a6877bb`) bounded replay, indexed citations, labelled diagnostics and bounded ATX heading scanning. The final review left D–F and G–J open, covering Stop hook timeout and memory use, lost verdicts on large drafts, pin and replay diagnostics, round planning under the ledger lock and the limit a single evidence-heavy round can reach. The first review’s notes on failed replies without claims and planted manifests in empty vaults also remain open.
 
 ## [0.25.0] - 2026-12-27
 
