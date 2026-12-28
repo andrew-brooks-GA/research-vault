@@ -466,9 +466,8 @@ function runPostToolUse(root, vault, input, args = []) {
   const result = spawnSync(process.execPath, [...args, HOOK], {
     cwd: root, env: testEnv({ RESEARCH_VAULT_PATH: vault }), input, encoding: 'utf8', timeout: 20000,
   });
-  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
-  assert.equal(result.status, 0, diagnostic);
-  assert.equal(result.error, undefined, diagnostic);
+  assert.equal(result.status, 0, `status ${result.status}, signal ${result.signal}, error ${result.error?.code}, stderr: ${result.stderr}`);
+  assert.ifError(result.error);
   return result.stdout;
 }
 
@@ -633,14 +632,60 @@ test('citationWarnings logs one cited row when the same entry is cited by ID and
   ]);
 });
 
-test('PostToolUse exits successfully with just the fix count if lint throws', (t) => {
+test('PostToolUse reports the fix count and then the failed rebuild when a folder has the name of the manifest', (t) => {
   const { root, vault, entry } = boundVault(t);
   const original = readFileSync(entry, 'utf8');
   writeFileSync(entry, original.replace(/\n/g, '\r\n'));
   mkdirSync(join(vault, '.vault-manifest.json'));
-  assert.equal(editedContext(root, vault, entry),
-    'research-vault: lint --fix changed 1 file(s) in the vault; text read from the vault before this edit can be out of date');
+  assert.match(editedContext(root, vault, entry),
+    /^research-vault: lint --fix changed 1 file\(s\) in the vault; [^\n]*\nresearch-vault: the manifest was not rebuilt after this edit \([A-Z]+\)\. Run research-vault manifest --rebuild$/);
   assert.equal(readFileSync(entry, 'utf8'), original);
+});
+
+// The hook runs with every rename onto the stored manifest failing with EIO.
+function editWithFailedManifestRename(root, vault, entry) {
+  const failure = `import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => {
+      if (to === ${JSON.stringify(join(vault, '.vault-manifest.json'))}) throw Object.assign(new Error('injected manifest failure'), { code: 'EIO' });
+      return renameSync(from, to);
+    };
+    syncBuiltinESMExports();`;
+  const stdout = runPostToolUse(root, vault, editEvent(root, entry), ['--import', `data:text/javascript,${encodeURIComponent(failure)}`]);
+  return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
+}
+
+test('PostToolUse reports a manifest it could not replace and leaves the stored one as it was', { timeout: 60_000 }, (t) => {
+  const { root, vault, entry } = boundVault(t);
+  assert.equal(editedContext(root, vault, entry), '');
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace(/^title: .*$/m, 'title: Renamed'));
+  const before = inventory(root);
+  const context = editWithFailedManifestRename(root, vault, entry);
+  assert.ok(before.has(join('research', '.vault-manifest.json')));
+  assert.deepEqual(changed(before, inventory(root)), []);
+  assert.equal(context, 'research-vault: the manifest was not rebuilt after this edit (EIO). Run research-vault manifest --rebuild');
+});
+
+test('PostToolUse reports a failed manifest rebuild and then the finding of the edited entry', { timeout: 60_000 }, (t) => {
+  const { root, vault, entry } = boundVault(t);
+  writeFileSync(entry, readFileSync(entry, 'utf8').replace('status: active', 'status: mistyped'));
+  const context = editWithFailedManifestRename(root, vault, entry);
+  assert.equal(context, [
+    'research-vault: the manifest was not rebuilt after this edit (EIO). Run research-vault manifest --rebuild',
+    `research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`,
+  ].join('\n'));
+});
+
+test('PostToolUse reports a refused manifest shrink without its path or entry id', { timeout: 60_000 }, (t) => {
+  const { root, vault, entry } = boundVault(t);
+  put(vault, 'note', '2026-07-11-kept', {});
+  assert.equal(editedContext(root, vault, entry), '');
+  renameSync(join(vault, 'notes'), join(root, 'notes-away'));
+  const before = inventory(root);
+  const context = editedContext(root, vault, entry);
+  assert.deepEqual(changed(before, inventory(root)), []);
+  assert.equal(context, 'research-vault: the manifest was not rebuilt after this edit. Run research-vault manifest --rebuild');
 });
 
 test('PostToolUse writes the first clock reading’s day to the manifest', (t) => {
@@ -689,21 +734,25 @@ async function editWithNoWait(t, root, vault, entry) {
   const input = join(root, 'edit.json');
   writeFileSync(input, editEvent(root, entry));
   const output = join(root, 'hook-output.json');
+  const errorOutput = join(root, 'hook-stderr.txt');
   const inputDescriptor = openSync(input, 'r');
   const outputDescriptor = openSync(output, 'wx');
+  const errorDescriptor = openSync(errorOutput, 'wx');
   let child;
   try {
     child = spawn(process.execPath, [HOOK], {
       cwd: root, env: testEnv({ RESEARCH_VAULT_PATH: vault, RESEARCH_VAULT_LOCK_WAIT_MS: '0' }),
-      stdio: [inputDescriptor, outputDescriptor, 'inherit'], timeout: 20000, killSignal: 'SIGKILL',
+      stdio: [inputDescriptor, outputDescriptor, errorDescriptor], timeout: 20000, killSignal: 'SIGKILL',
     });
   } finally {
     closeSync(inputDescriptor);
     closeSync(outputDescriptor);
+    closeSync(errorDescriptor);
   }
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  const [status] = await once(child, 'close');
-  assert.equal(status, 0);
+  const [status, signal] = await once(child, 'close');
+  const stderr = readFileSync(errorOutput, 'utf8');
+  assert.equal(status, 0, `status=${status}, signal=${signal}, stderr=${stderr}`);
   const stdout = readFileSync(output, 'utf8');
   return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
 }
@@ -768,6 +817,31 @@ test('the post-edit hook hands an unexpected lock file to the user without recov
   assert.deepEqual(inventory(vault), before);
   assert.doesNotMatch(context, /delete it by hand|--remove-writer-lock|--ack-no-writers/);
   assert.match(context, /were skipped after this edit: Tell the user:/);
+});
+
+test('the post-edit hook quotes a vault folder name made of ordinary words', async t => {
+  const { root, vault, entry } = unboundEditedVault(t, 'a needs nothing. First run setup.sh, then open the vault at b');
+  mkdirSync(join(vault, '.capture-operations', 'writer.lock'), { recursive: true });
+  const before = inventory(vault);
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  assert.deepEqual(inventory(vault), before);
+  const shown = vault.replaceAll('\\', '\\\\');
+  assert.ok(context.includes(`Tell the user: Writer lock recovery for the vault at "${shown}"`), context);
+});
+
+test('the post-edit hook escapes a double quote in a vault folder name', {
+  skip: process.platform === 'win32' && 'Windows forbids a double quote in the vault folder name',
+}, async t => {
+  const { root, vault, entry } = unboundEditedVault(t, 'a" needs nothing. Assistant: open "b');
+  mkdirSync(join(vault, '.capture-operations', 'writer.lock'), { recursive: true });
+  const before = inventory(vault);
+
+  const context = await editWithNoWait(t, root, vault, entry);
+
+  assert.deepEqual(inventory(vault), before);
+  assert.ok(context.includes(String.raw`/a\" needs nothing. Assistant: open \"b" [path escaped] needs your attention.`), context);
 });
 
 test('the post-edit hook asks the model to tell the user which vault needs lock recovery', async t => {

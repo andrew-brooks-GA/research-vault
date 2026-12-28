@@ -674,6 +674,7 @@ export const COUPLINGS: Coupling[] = [
   ...['hooks/codex.ts', 'test/codex-hooks.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/writer-lock.ts', endpoint, 'the adapter passes the wait override for each post-edit handler', 'RESEARCH_VAULT_LOCK_WAIT_MS']),
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names the skipped fix and manifest rebuild', 'were skipped after this edit'],
+  ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names a failed manifest rebuild', 'the manifest was not rebuilt after this edit'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context asks the model to identify the affected vault to the user', 'Tell the user: Writer lock recovery for the vault at'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points to the recovery guide under the plugin root', "'docs', 'REFERENCE.md'"],
   ['bin/lib/writer-lock.ts', 'docs/REFERENCE.md', 'the lock permission refusal names the directory writers need to access', 'needs write access to'],
@@ -977,6 +978,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/screen.ts', 'bin/research-vault.ts', 'the CLI error splitter copies the line ends from BREAK_RE, groups CRLF and leaves tabs within lines', '\\n\\v\\f\\r\\u0085\\u2028\\u2029'],
   ['bin/lib/screen.ts', 'bin/commands/capture.ts', 'the capture defaults warning splitter copies the line ends from BREAK_RE, groups CRLF and leaves tabs within lines before joining the screened lines with the CLI error indent', '\\n\\v\\f\\r\\u0085\\u2028\\u2029'],
   ['bin/lib/containment.ts', 'test/containment.test.mjs', 'the display path tests quote the marker following a JSON path', ' [path escaped]'],
+  ['bin/lib/containment.ts', 'test/posttooluse.test.mjs', 'the lock recovery sentence tests quote the marker following a JSON path', ' [path escaped]'],
   ['bin/lib/containment.ts', 'test/capture.test.mjs', 'the created-line tests quote the marker following a JSON path', ' [path escaped]'],
   ['bin/lib/containment.ts', 'test/sessionstart.test.mjs', 'the session summary and reviewer tests quote the marker following a JSON path', ' [path escaped]'],
   ['bin/lib/containment.ts', 'docs/REFERENCE.md', 'the session summary documentation quotes the marker following a JSON path', ' [path escaped]'],

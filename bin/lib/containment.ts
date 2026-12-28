@@ -92,12 +92,17 @@ export function escapePathControls(path: string): string {
     ch.split('').map((unit: string) => `\\u${unit.charCodeAt(0).toString(HEX_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0')}`).join(''));
 }
 
+export function quotedPath(path: string): string {
+  const quoted = escapePathControls(JSON.stringify(path));
+  return quoted === `"${path}"` ? quoted : quoted + ESCAPED_PATH_MARKER;
+}
+
 // Quote paths containing hidden characters or a literal \u followed by four hex digits,
 // or starting with a double quote and ending with the marker, so every output can be decoded.
 export function displayPath(path: string): string {
   const needsQuotes = path.search(PATH_CONTROLS_RE) !== -1 || /\\u[0-9a-fA-F]{4}/.test(path)
     || (path.startsWith('"') && path.endsWith(ESCAPED_PATH_MARKER));
-  return needsQuotes ? escapePathControls(JSON.stringify(path)) + ESCAPED_PATH_MARKER : path;
+  return needsQuotes ? quotedPath(path) : path;
 }
 
 function missingOr(workspacePath: string, type: 'isDirectory' | 'isFile'): boolean {

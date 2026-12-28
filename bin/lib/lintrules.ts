@@ -348,6 +348,13 @@ export function lintAndCompare(vaultPath: VaultRoot, { now, schema }: LintOption
   });
 }
 
-export function lintAndRebuild(held: HeldVault, { now = new Date(), schema }: LintOptions = {}): LintFindings {
-  return lintWithManifest(held, schema, () => publishManifest(held, snapshotManifest(held, now)));
+export function lintAndRebuild(held: HeldVault, { now = new Date(), schema, onManifestFailure }:
+  LintOptions & { onManifestFailure?: (error: unknown) => void } = {}): LintFindings {
+  return lintWithManifest(held, schema, () => {
+    try { publishManifest(held, snapshotManifest(held, now)); }
+    catch (error) {
+      if (!onManifestFailure) throw error;
+      onManifestFailure(error);
+    }
+  });
 }
