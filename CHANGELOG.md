@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Claims replay hashes each Markdown unit’s earlier text once per replay and shares the section comparison among siblings, keeping older approvals within the budget when a large draft has many short sections.
+
 ## [0.26.0] - 2026-12-28
 
 - **Gate record (breaking):** `gate record <draft> --reply <file> --expect <hash>` derives the verdict. `PASS` needs a reply. `MERIT` within the review rounds needs a `GATE-LOG.md` section that names each open finding. A unit that failed two rounds needs a decision on the merits, after at most one final round. A later finding reopens a passed unit. New verdicts on Markdown hold under the same headings, table header and inherited evidence; earlier ones count where the ledger shows that these are the same.

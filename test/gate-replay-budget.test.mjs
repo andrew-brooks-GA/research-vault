@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash, Hash } from 'node:crypto';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -184,4 +185,99 @@ The sources report a result. ${citations.join(' ')}
   t.diagnostic(`Stop hook with ten changed drafts: ${Math.round(performance.now() - start)} ms`);
   for (const file of files) assert.ok(hook.reason.includes(`- ${file}: run the research-claims-gate skill`), hook.reason);
   assert.ok(!hook.reason.includes(REASON), hook.reason);
+});
+
+const digest = text => createHash('sha256').update(text).digest('hex');
+
+function oldPass(sections, exact = false) {
+  return {
+    file: FILE, event: 'claims', verdict: 'PASS',
+    sha256: exact ? digest(sections.map(([, text]) => text).join('\n\n') + '\n') : 'previous-draft',
+    units: Object.fromEntries(sections.map(([name, text]) => [name, digest(text)])),
+  };
+}
+
+function writeHistory({ path, ledger }, sections, rows) {
+  writeFileSync(path, sections.map(([, text]) => text).join('\n\n') + '\n');
+  writeFileSync(ledger, rows.map(row => JSON.stringify(row) + '\n').join(''));
+}
+
+test('replay hashes each earlier Markdown input once across passing rows', t => {
+  const fixture = setup(t, 0);
+  const section = '# Draft\n' + 'A sentence with café. '.repeat(128) + 'End.';
+  const sections = [['sec:draft', section]];
+  const row = oldPass(sections);
+  writeHistory(fixture, sections, [row, row, row]);
+
+  const update = t.mock.method(Hash.prototype, 'update');
+  assert.equal(fixture.status().verdict, 'PASS');
+  assert.equal(update.mock.calls.filter(({ arguments: [input] }) => input === section).length, 1);
+});
+
+test('replay reuses the current unit hash from the snapshot', t => {
+  const fixture = setup(t, 0);
+  const section = '# Draft\nDistinct section content.';
+  const sections = [['sec:draft', section]];
+  writeHistory(fixture, sections, [oldPass(sections, true)]);
+
+  const update = t.mock.method(Hash.prototype, 'update');
+  assert.equal(fixture.status().verdict, 'PASS');
+  const currentInputs = update.mock.calls.filter(({ arguments: [input] }) =>
+    typeof input === 'string' && input !== section && input.includes('Distinct section content.'));
+  assert.equal(currentInputs.length, 1);
+});
+
+test('earlier Markdown hash inputs contribute their text length to replay work', t => {
+  const fixture = setup(t, 0);
+  const itemsFor = (length, exact) => {
+    const sections = [['sec:draft', '# Draft\n' + 'a'.repeat(length)]];
+    writeHistory(fixture, sections, [oldPass(sections, exact)]);
+    let items = 0;
+    const status = teachGate.gateStatus(fixture.root, fixture.path, {
+      vaultPath: fixture.vault, chargeReplay: charged => { items += charged; },
+    });
+    assert.equal(status.verdict, 'PASS');
+    return items;
+  };
+  // Subtract what exact-byte replay pays for the same draft, including current-format hashing.
+  const changedRowCost = length => itemsFor(length, false) - itemsFor(length, true);
+  assert.equal(changedRowCost(8192) - changedRowCost(4096), 64);
+});
+
+const siblings = () => [['sec:reference', '# Reference'], ...Array.from({ length: 1000 }, (_, i) =>
+  [`sec:item-${i}`, `## Item ${i}\nA short section.`])];
+
+test('old passes share the comparison across siblings and reopen only an edited section', t => {
+  const fixture = setup(t, 0);
+  const sections = siblings();
+  const rows = [oldPass(sections), oldPass(sections, true)];
+  writeHistory(fixture, sections, rows);
+  const before = readFileSync(fixture.ledger);
+  assert.equal(fixture.status().verdict, 'PASS');
+
+  const edited = sections.map(([name, text]) => [name, name === 'sec:item-500' ? text + ' One new sentence.' : text]);
+  writeFileSync(fixture.path, edited.map(([, text]) => text).join('\n\n') + '\n');
+  let items = 0;
+  const status = teachGate.gateStatus(fixture.root, fixture.path, {
+    vaultPath: fixture.vault, chargeReplay: charged => { items += charged; },
+  });
+  assert.equal(status.replayLimited, undefined, `replay stopped after charging ${items} items`);
+  assert.deepEqual(status.pending, ['sec:item-500']);
+  assert.ok(items < 150_000, `replay charged ${items} items`);
+  assert.deepEqual(readFileSync(fixture.ledger), before);
+});
+
+test('reordered siblings do not restart the old section comparison', t => {
+  const fixture = setup(t, 0);
+  const sections = siblings();
+  const [title, ...children] = sections;
+  const row = oldPass(sections);
+  writeHistory(fixture, [title, ...children.toReversed()], [row, row]);
+  let items = 0;
+  const status = teachGate.gateStatus(fixture.root, fixture.path, {
+    vaultPath: fixture.vault, chargeReplay: charged => { items += charged; },
+  });
+  assert.equal(status.replayLimited, undefined, `replay stopped after charging ${items} items`);
+  assert.deepEqual(status.pending, children.slice(1).toReversed().map(([name]) => name));
+  assert.ok(items < 150_000, `replay charged ${items} items`);
 });

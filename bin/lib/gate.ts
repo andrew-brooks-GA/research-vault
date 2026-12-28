@@ -21,9 +21,9 @@ import { markdownProvider } from './gate-markdown.ts';
 import { createGateRecorder } from './gate-record.ts';
 import { renderChangedUnits as renderUnits } from './gate-render.ts';
 import { isRecord } from './unknowns.ts';
-import { chargeReplayRows, replayBudget, REPLAY_LIMIT, textItems } from './gate-work.ts';
+import { chargeReplayRows, replayBudget, REPLAY_LIMIT } from './gate-work.ts';
 import type { ChargeReplay } from './gate-work.ts';
-import { gateDecision, noReplay } from './gate-state.ts';
+import { gateDecision, noReplay, snapshotUnits } from './gate-state.ts';
 
 export type GateSetup = {
   providers: readonly GateFormatProvider[];
@@ -78,12 +78,7 @@ export function createGate(setup: GateSetup) {
     }
     const print = excerptPrints(vaultPath);
     const prints = new Map([...excerptIds].map(id => [id, evidence ? evidence.printExcerpt(id, charge) : print(id)]));
-    if (charge) for (const { hashInput } of cut.units) {
-      charge(textItems(hashInput));
-    }
-    const units = cut.units.map(({ id, hashInput, invalidatesExactPass, shipped, pins }) => ({
-      id, hash: contentHash(hashInput), invalidatesExactPass, shipped: Boolean(shipped), ...(pins && { pins }),
-    }));
+    const units = snapshotUnits(cut.units, charge);
     const pinIds = new Set(units.flatMap(unit => (unit.pins ?? []).map(pin => pin.id)));
     const printPin = vaultPath === undefined ? () => null : pinPrints(vaultPath, vaultView, charge);
     const pinEvidence = new Map([...pinIds].map(id => [id, evidence ? evidence.printPin(id, charge) : printPin(id)]));
@@ -130,7 +125,7 @@ export function createGate(setup: GateSetup) {
           pins: pins.map(pin => ({ ...pin, evidence: snapshot.pinEvidence.get(pin.id) ?? null })),
         };
       };
-      const result = gateDecision(snapshot, {
+      const result = gateDecision({
         ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
       }, pinProblem, charge);
       return { snapshot, ...result, evidenceForUnit };

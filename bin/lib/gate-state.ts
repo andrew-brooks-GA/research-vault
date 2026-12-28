@@ -18,13 +18,20 @@ export type EvidencePrints = Readonly<{
   pins: readonly Readonly<GatePin & { evidence: string | null }>[];
 }>;
 
-type GateStateInput = Omit<GateSnapshot, 'units'> & Readonly<{
+type GateStateInput = GateSnapshot & Readonly<{
   cut: GateCut;
   reviewer: string | null;
   entryPrints: ReadonlyMap<string, string | null>;
   basis: ReadonlyMap<string, string>;
   evidence: (unit: string, extra: readonly string[], charge?: ChargeReplay) => EvidencePrints;
 }>;
+
+export function snapshotUnits(units: GateCut['units'], charge?: ChargeReplay): GateSnapshot['units'] {
+  return units.map(({ id, hashInput, invalidatesExactPass, shipped, pins }) => {
+    charge?.(textItems(hashInput));
+    return { id, hash: contentHash(hashInput), invalidatesExactPass, shipped: shipped === true, ...(pins && { pins }) };
+  });
+}
 
 type Judgment = { row: Row; hash: string; evidence: EvidencePrints };
 type Finding = {
@@ -212,45 +219,78 @@ function continueHistory(before: ReadonlyMap<string, string>, after: ReadonlyMap
   return next;
 }
 
-function markdownCoverage(input: GateStateInput, row: Row, charge: ChargeReplay) {
-  const old = hashList(row.units);
-  const units = input.cut.units;
-  if (row.sha256 === input.sha256) {
-    const whole = row.units === undefined || (old.size === 1 && old.has('all'));
-    return units.filter(({ id }) => whole || old.has(id));
+function earlierMarkdown(units: GateCut['units'], charge: ChargeReplay) {
+  charge(units.length);
+  const hashes = new Map<string, string>();
+  const sections = new Map<string, { position: number; enclosing: readonly string[] }>();
+  for (const { id, earlier } of units) {
+    if (!earlier) continue;
+    charge(textItems(earlier.hashInput));
+    hashes.set(id, contentHash(earlier.hashInput));
+    if (earlier.section === id) sections.set(id, { position: sections.size, enclosing: earlier.enclosing });
   }
+  return { hashes, sections };
+}
 
-  const sections = units.filter(unit => unit.id === unit.earlier?.section).map(unit => unit.id);
+function coveredSections(old: ReadonlyMap<string, string>, { hashes, sections }: ReturnType<typeof earlierMarkdown>, charge: ChargeReplay) {
+  charge(old.size);
   const oldSections = [...old.keys()].filter(name => name.startsWith('sec:') && !name.includes('/'));
   const oldPositions = new Map(oldSections.map((name, index) => [name, index]));
-  const positions = new Map(sections.map((name, index) => [name, index]));
-  const earlier = new Map(units.flatMap(unit => unit.earlier ? [[unit.id, contentHash(unit.earlier.hashInput)]] : []));
-  return units.filter(({ id, earlier: context }) => {
-    if (!context) return false;
-    const { section, enclosing, tables } = context;
-    const basis = input.basis.get(id);
-    if (basis === 'whole-draft' || (basis === 'section' && input.basis.get(section) === 'whole-draft')) return false;
-    if (section !== id && tables !== 1) return false;
-    const chain = [...enclosing, section];
-    const agrees = (name: string) => old.has(name) && old.get(name) === earlier.get(name);
-    if (!agrees(id) || !chain.every(agrees)) return false;
-    const indices = chain.map(name => oldPositions.get(name) ?? -1);
-    if (indices.some((index, offset) => index <= (indices[offset - 1] ?? -1))) return false;
-    const parent = enclosing.at(-1) ?? '';
-    const start = (positions.get(parent) ?? -1) + 1;
-    const end = positions.get(section) ?? sections.length;
-    const oldStart = (oldPositions.get(parent) ?? -1) + 1;
-    const oldEnd = oldPositions.get(section) ?? oldSections.length;
-    charge(Math.max(0, end - start) + Math.max(0, oldEnd - oldStart));
-    const between = new Set(sections.slice(start, end));
-    return oldSections.slice(oldStart, oldEnd)
-      .every(name => between.has(name));
-  });
+  const covered = new Set<string>();
+  const spans = new Map<number, { end: number; low: number; high: number }>();
+  // In ledger order, each parent's span only grows. The extrema test whether every old
+  // section in the span still stands between the parent and the candidate in the draft.
+  for (const [end, name] of oldSections.entries()) {
+    const section = sections.get(name);
+    if (!section || old.get(name) !== hashes.get(name)) continue;
+    let parent = -1;
+    charge(section.enclosing.length);
+    const ordered = section.enclosing.every(ancestor => {
+      const index = oldPositions.get(ancestor);
+      if (index === undefined || index <= parent || index >= end || old.get(ancestor) !== hashes.get(ancestor)) return false;
+      parent = index;
+      return true;
+    });
+    if (!ordered) continue;
+    const currentParent = sections.get(section.enclosing.at(-1) ?? '')?.position ?? -1;
+    const span = spans.get(parent) ?? { end: parent + 1, low: Infinity, high: -1 };
+    charge(end - span.end);
+    for (; span.end < end; span.end += 1) {
+      const position = sections.get(oldSections[span.end] ?? '')?.position ?? Infinity;
+      span.low = Math.min(span.low, position);
+      span.high = Math.max(span.high, position);
+    }
+    spans.set(parent, span);
+    if (span.low > currentParent && span.high < section.position) covered.add(name);
+  }
+  return covered;
+}
+
+function markdownCoverage(input: GateStateInput, charge: ChargeReplay) {
+  const units = input.cut.units;
+  let earlier: ReturnType<typeof earlierMarkdown> | undefined;
+  return (row: Row) => {
+    const old = hashList(row.units);
+    charge(units.length);
+    if (row.sha256 === input.sha256) {
+      const whole = row.units === undefined || (old.size === 1 && old.has('all'));
+      return units.filter(({ id }) => whole || old.has(id));
+    }
+
+    earlier ??= earlierMarkdown(units, charge);
+    const { hashes } = earlier;
+    const covered = coveredSections(old, earlier, charge);
+    return units.filter(({ id, earlier: context }) => {
+      if (!context || !covered.has(context.section) || !old.has(id) || old.get(id) !== hashes.get(id)) return false;
+      const basis = input.basis.get(id);
+      if (basis === 'whole-draft' || (basis === 'section' && input.basis.get(context.section) === 'whole-draft')) return false;
+      return context.section === id || context.tables === 1;
+    });
+  };
 }
 
 function oldCoverage(input: GateStateInput, row: Row, ended: ReadonlyMap<string, string[]>, units: GateSnapshot['units'], charge: ChargeReplay) {
   charge(units.length);
-  if (input.cut.markdown) return markdownCoverage(input, row, charge).filter(unit => !ended.has('all') && !ended.has(unit.id));
   const whole = row.sha256 === input.sha256 && !ended.size && input.acceptsLegacyWholePass &&
     isRecord(row.units) && Object.keys(row.units).join() === 'all';
   const recorded: [string, unknown][] = isRecord(row.units) || Array.isArray(row.units) ? Object.entries(row.units) : [];
@@ -289,10 +329,9 @@ function unitNeeds(unit: Pick<GateUnit, 'id'> & { shipped: boolean }, approved: 
 }
 
 function replayGate(input: GateStateInput, charge: ReplayBudget) {
-  charge(input.cut.units.length);
-  const current = input.cut.units.map(unit => ({
-    ...unit, hash: contentHash(unit.hashInput), shipped: unit.shipped === true,
-  }));
+  const current = input.units;
+  charge(current.length);
+  const markdown = input.cut.markdown ? markdownCoverage(input, charge) : undefined;
   const hashes = new Map(current.map(({ id, hash }) => [id, hash]));
   const legacy = new Map<string, Approval>();
   const legacyRows: { row: Row; order: number; ended: ReadonlyMap<string, string[]> }[] = [];
@@ -314,14 +353,21 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       if (!pass || (row.format !== undefined && row.format !== 1)) continue;
       // A legacy map can omit units. It supplies coverage, never a draft list for continuity.
       if (installed) legacyRows.push({ row, order, ended });
-      charge(previous.size + hashes.size);
-      const related = matchesByHashAndName(previous, hashes);
-      for (const { id } of oldCoverage(input, row, new Map(), current, charge)) {
-        const history = histories.get(related.get(id) ?? '');
+      let related: ReturnType<typeof matchesByHashAndName> | undefined;
+      if (previous !== hashes) {
+        charge(previous.size + hashes.size);
+        related = matchesByHashAndName(previous, hashes);
+      }
+      const covered = markdown ? markdown(row) : oldCoverage(input, row, new Map(), current, charge);
+      for (const { id } of covered) {
+        const history = histories.get(related ? related.get(id) ?? '' : id);
         if (history) clearFindings(history);
       }
       if (installed) {
-        for (const { id } of oldCoverage(input, row, ended, current, charge)) legacy.set(id, { row, order });
+        const standing = !markdown && ended.size ? oldCoverage(input, row, ended, current, charge) : covered;
+        for (const { id } of standing) {
+          if (!markdown || (!ended.has('all') && !ended.has(id))) legacy.set(id, { row, order });
+        }
       }
       final = false;
       continue;
@@ -444,19 +490,19 @@ export function noReplay(units: GateSnapshot['units']) {
   return { reduced, decision, replayLimited: true };
 }
 
-export function reduceGate(input: GateStateInput) {
+export function reduceGate(input: Omit<GateStateInput, 'units'>) {
   const charge = replayBudget();
   try {
     chargeReplayRows(input.rows, charge);
-    return replayGate(input, charge);
+    return replayGate({ ...input, units: snapshotUnits(input.cut.units, charge) }, charge);
   } catch (error) {
     if (error !== REPLAY_LIMIT) throw error;
     return { ...noReplay([]).reduced, replayLimited: true };
   }
 }
 
-export function gateDecision(snapshot: GateSnapshot, input: GateStateInput, compare: typeof pinProblem, charge: ReplayBudget) {
-  const reduced = replayGate(input, charge);
+export function gateDecision(snapshot: GateStateInput, compare: typeof pinProblem, charge: ReplayBudget) {
+  const reduced = replayGate(snapshot, charge);
   const legacy = legacyGateDecision({ ...snapshot, rows: snapshot.rows.filter(row => row.format !== ROW_FORMAT) }, compare, charge);
   const pending = snapshot.units.filter(({ id, shipped }) => !shipped && !reduced.units.get(id)?.approval).map(({ id }) => id);
   const freshness = pinFreshness(snapshot, compare);
