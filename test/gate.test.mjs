@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv, editStored, lintAndReport } from './helpers.mjs';
 import { acceptFixtureFit } from './fit-fixture.mjs';
 import { missingGates } from '../hooks/stop-gate.ts';
 import { run as gateRun } from '../bin/commands/gate.ts';
@@ -607,6 +607,28 @@ test('CLI gate evidence prints the entry lines and uncovered lines', () => {
   const parsed = JSON.parse(j.out);
   assert.deepEqual(parsed.entries.map((e) => e.id), ['2026-01-01-fx-experiment']);
   assert.deepEqual(parsed.uncovered, [{ type: 'url', value: 'https://nowhere.example/x' }]);
+});
+
+test('gate evidence lists a citation missing from the stored manifest', t => {
+  const vault = tmpVault('rv-gate-stamp-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const root = boundRepo(vault);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-stamped', {
+    source_type: 'article', source_url: 'https://example.org/gate', volatility: 'stable',
+  });
+  writeFileSync(join(root, 'd.md'), `See ${id}.\n`);
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries = []; });
+
+  const result = spawnSync(process.execPath, [CLI, 'gate', 'evidence', 'd.md'], {
+    cwd: root, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: vault }), timeout: 20000,
+  });
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.ok(result.stdout.split('\n').some(line => line.startsWith(`${id} `)), result.stdout);
+  assert.doesNotMatch(result.stdout + result.stderr, /uncovered/i);
 });
 
 test('CLI gate evidence from a subdirectory with a relative project vault lists the entries', () => {

@@ -1,9 +1,10 @@
 import { compareText } from './ordering.ts';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { buildManifest, isUnverifiedSource } from './manifest.ts';
+import { isUnverifiedSource } from './manifest.ts';
+import { advisoryManifest } from './manifest-stamp.ts';
 import { listStale, staleness } from './stale.ts';
-import { traverse, DEPENDENCY_RELS } from './graph.ts';
+import { DEPENDENCY_RELS, linkIndex, reach } from './graph.ts';
 import { loadSchema } from './schema.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { subjectVersionKey } from './ids.ts';
@@ -16,7 +17,7 @@ import { isoDay, ISO_DAY_LENGTH, MS_PER_DAY } from './time.ts';
 const NEAR_DUPLICATE_MAJORITY_FACTOR = 2;
 const NEAR_DUPLICATE_TITLE_TERMS_MIN = 2;
 
-type Manifest = ReturnType<typeof buildManifest>;
+type Manifest = ReturnType<typeof advisoryManifest>;
 type ManifestEntry = Manifest['entries'][number];
 type Schema = ReturnType<typeof loadSchema>;
 type StaleEvidenceReason = 'superseded' | 'stale';
@@ -74,6 +75,7 @@ function listQuoteResidue(vaultPath: string) {
 // or superseded entry. The dependent's own staleness is reported under `stale`, not here.
 function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
   const rows = new Map(manifest.entries.map(entry => [entry.id, entry]));
+  const index = linkIndex(manifest, DEPENDENCY_RELS);
   const assessed = new Map<string, StaleEvidenceReason | null>();
   const reasonFor = (id: string) => {
     if (!assessed.has(id)) {
@@ -86,7 +88,7 @@ function listStaleEvidence(manifest: Manifest, schema: Schema, now: Date) {
   const out = [];
   for (const entry of manifest.entries) {
     if (!(entry.type === 'note' || entry.type === 'synthesis') || entry.status !== 'active') continue;
-    const traversal = traverse(manifest, entry.id, { direction: 'out', depth: Infinity, rels: DEPENDENCY_RELS });
+    const traversal = reach(index, entry.id, { direction: 'out', depth: Infinity });
     const via = [];
     for (const node of traversal.nodes) {
       if (node.distance === 0 || node.missing) continue; // dangling refs are lint's job
@@ -210,7 +212,7 @@ type AdviseReport = {
 
 export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: string | Date | undefined } = {}): AdviseReport {
   const date = new Date(now || isoDay(new Date()));
-  const manifest = buildManifest(vaultPath, date);
+  const manifest = advisoryManifest(vaultPath, date);
   const schema = loadSchema(pluginRoot, { vaultPath });
   const aliases = schema.taxonomy.topic_aliases;
   const noteSources = new Set(manifest.entries.filter(entry => entry.type === 'note').flatMap(note => note.sources));

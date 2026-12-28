@@ -12,7 +12,7 @@ import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
-import { buildManifest, writeManifest } from './manifest.ts';
+import { publishManifest, snapshotManifest } from './manifest-stamp.ts';
 import { checkQuotes, PAGE_UNREACHABLE, prepareLiveQuotes, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { nextStep, slotStates } from './research-next.ts';
@@ -275,7 +275,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     } catch { return undefined; }
     return entry(sourceId).data;
   };
-  const repairManifest = (held: HeldVault) => writeManifest(held, buildManifest(held, clock));
+  const repairManifest = (held: HeldVault) => publishManifest(held, snapshotManifest(held, clock));
   return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
 }
 

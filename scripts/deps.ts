@@ -1402,6 +1402,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/manifest.ts', 'test/search.test.mjs', 'the manifest clock refusal reaches a direct search caller verbatim', 'buildManifest: now must be a Date'],
   ['bin/lib/usagelog.ts', 'docs/REFERENCE.md', 'the usage log path and the event kinds and fields', 'usage.jsonl'],
   ['bin/lib/usagelog.ts', 'SECURITY.md', 'the usage log path and the usage.text flag', 'usage.jsonl'],
+  ...['vault-template/.gitignore', '.gitignore', 'bin/lib/host-install.ts'].map((file): Coupling =>
+    ['bin/lib/manifest-stamp.ts', file, 'the manifest stamp lives in the ignored derived index directory', '_index']),
+  ...['SECURITY.md', 'docs/REFERENCE.md', 'test/manifest-stamp.test.mjs', 'test/helpers.mjs', 'test/posttooluse.test.mjs', 'test/fill.test.mjs', 'test/research-plan-stage.test.mjs', 'test/batch.test.mjs'].map((file): Coupling =>
+    ['bin/lib/manifest-stamp.ts', file, 'the manifest stamp has a fixed file name', 'manifest-stamp.json']),
+  ['bin/lib/manifest-stamp.ts', 'package.json', 'the manifest stamp records the plugin version', 'version'],
   ['bin/lib/usagelog.ts', 'vault-template/.gitignore', 'the log lives under _index/, which the template ignores', '_index'],
   ['bin/lib/usagelog.ts', 'test/usagelog.test.mjs', 'the required clock error is asserted verbatim', 'appendUsage: now must be a Date'],
   ['bin/lib/usagelog.ts', 'test/search.test.mjs', 'the search timestamp is read from the usage log', 'usage.jsonl'],
@@ -1744,7 +1749,7 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'skills/research-capture/SKILL.md', 'skills/research-orchestrate/workflow',
     'test/capture.test.mjs', 'test/batch.test.mjs', 'test/excerpt.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/capture-entry.ts', endpoint, 'the saved-entry state when the manifest needs repair', 'created-needs-repair']),
-  ['bin/lib/manifest.ts', 'skills/research-orchestrate/workflow', 'the workflow repairs the manifest once and keeps the saved entry', 'the change is saved, but the manifest is not'],
+  ['bin/lib/manifest-stamp.ts', 'skills/research-orchestrate/workflow', 'the workflow repairs the manifest once and keeps the saved entry', 'the change is saved, but the manifest is not'],
   ['bin/lib/writer-lock.ts', 'skills/research-orchestrate/workflow', 'the workflow stops on a lock refusal', 'nothing written: '],
   ...['docs/REFERENCE.md', 'test/batch.test.mjs'].map<Coupling>(endpoint =>
     ['bin/commands/capture.ts', endpoint, 'the batch lists the items it did not write', 'notWritten']),

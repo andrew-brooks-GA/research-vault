@@ -8,7 +8,8 @@ import { readEntry, walkEntries, writeAtomic, TYPE_FOLDER, ENTRY_FOLDERS } from 
 import { loadSchema } from './schema.ts';
 import { normalizeUrl, subjectVersionKey, verKey } from './ids.ts';
 import { sha256Hex, sha256Tagged } from './hash.ts';
-import { buildManifest, danglingEdges, writeManifest } from './manifest.ts';
+import { danglingEdges } from './manifest.ts';
+import { publishManifest, snapshotManifest } from './manifest-stamp.ts';
 import { assertInsideVault, isInside } from './containment.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import { realVaultPath } from './resolve.ts';
@@ -524,9 +525,9 @@ function writeOperationManifest(vault: HeldVault, capture: CaptureInputs, receip
   const { clock, event } = capture;
   try {
     event('manifest', receipt);
-    const manifest = buildManifest(vault, clock);
-    if (danglingEdges(manifest).length) throw new Error('manifest has unresolved references');
-    writeManifest(vault, manifest);
+    const snapshot = snapshotManifest(vault, clock);
+    if (danglingEdges(snapshot.manifest).length) throw new Error('manifest has unresolved references');
+    publishManifest(vault, snapshot);
     receipt.manifest = 'complete';
   } catch (manifestError) { receipt.manifest = 'failed'; errors.push(fault('MANIFEST_IO', 'manifest', manifestError)); }
 }

@@ -8,7 +8,7 @@ import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { extractCitations } from '../bin/lib/citations.ts';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
@@ -511,10 +511,16 @@ test('a found added quote stays recorded when a later added quote refuses the pl
   const before = snapshot(fx.vault);
   const answer = await ask(fx);
   assert.deepEqual(answer.plan, plan('refused', { items: [item('added', 1, 'quote-not-found')] }));
-  const newWrites = new Set([join('sources', SOURCE + '.md'), '.vault-manifest.json',
+  const newWrites = new Set([join('sources', SOURCE + '.md'), '.vault-manifest.json', join('_index', 'manifest-stamp.json'),
     ...[RESULT, 'step-lease-1.json', 'step-release-1.json'].map(name => join('.research-tasks', fx.runKey, name))]);
+  const after = snapshot(fx.vault);
+  if (!before.some(([name]) => name === '_index')) {
+    assert.deepEqual(after.filter(([name]) => name.startsWith('_index' + sep)).map(([name]) => name),
+      [join('_index', 'manifest-stamp.json')]);
+    newWrites.add('_index');
+  }
   const unchanged = state => state.filter(([name]) => !newWrites.has(name));
-  assert.deepEqual(unchanged(snapshot(fx.vault)), unchanged(before));
+  assert.deepEqual(unchanged(after), unchanged(before));
   assert.match(read(fx, 'sources', SOURCE).data.verifications.at(-1).notes, /run-abcdef012345: Another privateResearchMarker sentence/);
 });
 

@@ -26,7 +26,7 @@ import {
   assertEmbeddingRefusal, assertEmbeddingReplyRefusal, boundRepo, embeddingEnv, fakeFetch, HTTPS_ENDPOINT,
   LOOPBACK_ENDPOINT, normalisedEndpoints, recordEmbeddingRun, refusedEmbeddingReplies, refusedEndpoints, unapprovedUrls,
 } from './embed.test.mjs';
-import { REPO_ROOT, assertVaultUntouched, outsideVaultRepo, put, testEnv, tmpVault } from './helpers.mjs';
+import { REPO_ROOT, assertVaultUntouched, editStored, lintAndReport, outsideVaultRepo, put, testEnv, tmpVault } from './helpers.mjs';
 
 const VAULT = fileURLToPath(new URL('./fixtures/vault', import.meta.url));
 
@@ -797,3 +797,22 @@ test('search refuses a vault folder that does not exist and creates nothing', ()
   assert.deepEqual(readdirSync(dir), [], 'no folder or file created');
 });
 
+
+test('search --text finds the stored title while the stamp holds', t => {
+  const vault = realpathSync(tmpVault('rv-search-stamp-'));
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-stamped', {
+    source_type: 'article', source_url: 'https://example.org/search', title: 'Entry title',
+  });
+  lintAndReport(vault);
+  editStored(vault, manifest => { manifest.entries[0].title = 'Stored title'; });
+
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'),
+    'search', '--text', 'Stored title', '--json', '--vault', vault], {
+    cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, 0, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  assert.deepEqual(JSON.parse(result.stdout).map(row => [row.id, row.title]), [[id, 'Stored title']]);
+});

@@ -1,5 +1,6 @@
 import { compareText } from '../lib/ordering.ts';
-import { buildManifest, writeManifest, danglingEdges } from '../lib/manifest.ts';
+import { buildManifest, danglingEdges } from '../lib/manifest.ts';
+import { publishManifest, snapshotManifest } from '../lib/manifest-stamp.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import { textValue } from '../lib/escape.ts';
@@ -31,11 +32,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
 }
 
 function rebuild(vault: HeldVault, now: Date) {
-  const manifest = buildManifest(vault, now);
+  const snapshot = snapshotManifest(vault, now);
+  const { manifest } = snapshot;
   const dangling = danglingEdges(manifest);
   // Ids from file names and entry fields pass screenText (S-11): one line per edge. The JSON is data.
   if (dangling.length) process.stderr.write([`manifest: ${dangling.length} dangling edge(s)`, ...dangling.map((edge: ReturnType<typeof danglingEdges>[number]) => `  ${screenText(edge.from)} --${edge.rel}--> ${screenText(edge.to)}`)].join('\n') + '\n');
-  writeManifest(vault, manifest);
+  publishManifest(vault, snapshot);
   process.stdout.write(`manifest: ${manifest.entries.length} entries\n`);
   return manifest;
 }

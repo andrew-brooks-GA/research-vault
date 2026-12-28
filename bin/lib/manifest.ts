@@ -4,7 +4,7 @@ import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { textValue } from './escape.ts';
-import { walkEntries, TYPE_FOLDER, writeAtomic } from './fsutil.ts';
+import { walkEntries, TYPE_FOLDER, writeAtomic, readEntry } from './fsutil.ts';
 import { readUnlessMalformed } from './malformed.ts';
 import type { OnMalformed } from './malformed.ts';
 import { excerptProblem } from './excerpt.ts';
@@ -13,6 +13,7 @@ import { isRecord, parseJson } from './unknowns.ts';
 import type { HeldVault } from './writer-lock.ts';
 import type { ShapedFields } from './validate.ts';
 import { isoDay } from './time.ts';
+import { sha256Tagged } from './hash.ts';
 import { JSON_INDENT } from './units.ts';
 
 type MatchRow = {
@@ -53,7 +54,7 @@ type ManifestEntry = MatchRow & {
 
 type ManifestEdge = { from: string; rel: string; to: string };
 type ManifestEntries = { entries: readonly { id: string }[] };
-type Manifest = {
+export type Manifest = {
   generated: string;
   entries: ManifestEntry[];
   edges: ManifestEdge[];
@@ -64,6 +65,7 @@ type Manifest = {
 // dangling-ref check; read the plugin's own schema so callers can pass just the vault path.
 const SCHEMA_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'schema', 'frontmatter.schema.json');
 const schemaText = readFileSync(SCHEMA_PATH, 'utf8');
+export const SCHEMA_HASH = sha256Tagged(schemaText);
 let schema: unknown;
 try { schema = parseJson(schemaText); } catch { throw new Error(`${SCHEMA_PATH}: expected valid JSON`); }
 if (!isRecord(schema)) throw new Error(`${SCHEMA_PATH}: expected an object`);
@@ -92,13 +94,28 @@ export function lastVerified(verifications?: ShapedFields['verifications'] | nul
     .map((verification: Readonly<Record<string, unknown>>) => verification.date).sort().pop() || null;
 }
 
-export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed }: { onMalformed?: OnMalformed | undefined } = {}): Manifest {
+export function manifestClock(now: unknown): Date {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('buildManifest: now must be a Date');
+  return now;
+}
+
+type BuildOptions = {
+  onUnread?: (() => void) | undefined;
+} & (
+  | { onMalformed?: OnMalformed | undefined; onText?: undefined }
+  | { onText: (path: string, text: string) => void; onMalformed?: undefined }
+);
+
+export function buildManifest(vaultPath: string, now: unknown = new Date(), { onMalformed, onText, onUnread }: BuildOptions = {}): Manifest {
+  const clock = manifestClock(now);
   const entries: ManifestEntry[] = [];
   const edgeKeys = new Set<string>();
   const edges: ManifestEdge[] = [];
   for (const abs of walkEntries(vaultPath)) {
-    const entry = readUnlessMalformed(abs, vaultPath, onMalformed);
+    const entry = onText
+      ? readEntry(abs, { vaultPath, includeRaw: true })
+      : readUnlessMalformed(abs, vaultPath, onMalformed);
+    if (entry?.raw !== undefined) onText?.(abs, entry.raw);
     if (!entry) continue;
     const { id, data } = entry;
     const last = lastVerified(data.verifications);
@@ -131,12 +148,14 @@ export function buildManifest(vaultPath: string, now: unknown = new Date(), { on
   }
   // An excerpt (excerpt.ts) has no address in the graph, so an address finds the whole document as it did before one was
   // cut; it is as fresh as its parent, and says here when it no longer stands.
+  const readIds = onUnread && new Set(entries.map(entry => entry.id));
+  const reportUnread = readIds && ((id: string) => { if (readIds.has(id)) onUnread(); });
   for (const excerpt of entries) {
     if (!excerpt.excerpt_of) continue;
     const parent = entries.find((entry: ManifestEntry) => entry.id === excerpt.excerpt_of);
     excerpt.volatility = parent?.volatility ?? null;
     excerpt.last_verified = parent?.last_verified ?? null;
-    const problem = excerptProblem(vaultPath, excerpt.id);
+    const problem = excerptProblem(vaultPath, excerpt.id, undefined, reportUnread);
     if (problem) excerpt.excerpt_problem = problem;
   }
   entries.sort((leftEntry: ManifestEntry, rightEntry: ManifestEntry) => compareText(leftEntry.id, rightEntry.id));
@@ -153,7 +172,29 @@ export function buildManifest(vaultPath: string, now: unknown = new Date(), { on
   }
   // fromEntries defines each key as its own property, `__proto__` too; read it with Object.hasOwn.
   const sortedBacklinks = Object.fromEntries([...backlinks].sort(([leftTarget]: [string, Set<string>], [rightTarget]: [string, Set<string>]) => compareText(leftTarget, rightTarget)).map(([target, from]: [string, Set<string>]): [string, string[]] => [target, [...from].sort()]));
-  return { generated: isoDay(now), entries, edges, backlinks: sortedBacklinks };
+  return { generated: isoDay(clock), entries, edges, backlinks: sortedBacklinks };
+}
+
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+
+function isManifestEntry(row: unknown): boolean {
+  if (!isRecord(row) || typeof row.id !== 'string') return false;
+  return Array.isArray(row.domain) && Array.isArray(row.topics)
+    && strings(row.related) && strings(row.contributing_ids) && strings(row.sources)
+    && (row.subject === null || isRecord(row.subject))
+    && ['type', 'title', 'excerpt_of', 'excerpt_problem'].every(key => row[key] === undefined || typeof row[key] === 'string')
+    && ['summary', 'source_url', 'content_hash', 'volatility', 'last_verified', 'status', 'series',
+      'stage', 'state', 'confidence', 'outcome', 'authority_tier', 'authority_basis', 'superseded_by']
+      .every(key => row[key] === null || typeof row[key] === 'string');
+}
+
+export function isManifest(value: unknown): value is Manifest {
+  return isRecord(value) && typeof value.generated === 'string'
+    && Array.isArray(value.entries) && value.entries.every(isManifestEntry)
+    && Array.isArray(value.edges) && value.edges.every((edge: unknown) =>
+      isRecord(edge) && typeof edge.from === 'string' && typeof edge.rel === 'string' && typeof edge.to === 'string')
+    && isRecord(value.backlinks) && Object.values(value.backlinks).every(strings);
 }
 
 // Edges whose `to` names no entry: what lint reports as DANGLING_REF, for the command that writes.
@@ -201,19 +242,8 @@ function refuseShrink(vaultPath: string, path: string, manifest: ManifestEntries
   if (kept.length) throw new Error(`manifest not written: it would drop ${kept.length} listed ${kept.length === 1 ? 'entry that is' : 'entries that are'} not gone (${kept[0]}); remove ${path} to accept the shrink`);
 }
 
-export function writeManifest(vaultPath: HeldVault, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): void {
-  writeManifestFile(vaultPath, manifest);
-}
-
-export const MANIFEST_NOT_WRITTEN = 'MANIFEST_NOT_WRITTEN';
-
-export function rebuildManifest(vault: HeldVault, now?: Date): void {
-  try { writeManifest(vault, buildManifest(vault, now)); }
-  catch (error) {
-    const problem = error instanceof Error ? error.message : String(error);
-    throw Object.assign(new Error(`the change is saved, but the manifest is not: ${problem}. Run research-vault manifest --rebuild; do not repeat the command`,
-      { cause: error }), { code: MANIFEST_NOT_WRITTEN });
-  }
+export function writeManifest(vaultPath: HeldVault, manifest: ManifestEntries & Readonly<Record<string, unknown>> = buildManifest(vaultPath)): string {
+  return writeManifestFile(vaultPath, manifest);
 }
 
 // Write a manifest for a folder such as an evidence packet. For a vault, use writeManifest.
@@ -221,12 +251,13 @@ export function writeFolderManifest(dir: string, manifest: ManifestEntries & Rea
   writeManifestFile(dir, manifest);
 }
 
-function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>>): void {
+function writeManifestFile(vaultPath: string, manifest: ManifestEntries & Readonly<Record<string, unknown>>): string {
   const path = join(vaultPath, MANIFEST_FILENAME);
   assertInsideVault(vaultPath, path);
   refuseShrink(vaultPath, path, manifest);
   const text = JSON.stringify(manifest, null, JSON_INDENT);
   writeAtomic(path, text, { vaultPath });
+  return text;
 }
 
 // Use the list's own join for readable lists and convert items individually if one cannot be turned into text.

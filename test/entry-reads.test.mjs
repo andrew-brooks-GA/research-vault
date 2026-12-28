@@ -4,16 +4,15 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeManifest } from '../bin/lib/manifest.ts';
-import { put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { lintAndReport, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const PRELOAD = new URL('./entry-reads-preload.mjs', import.meta.url).href;
 const TIMEOUT = 20000;
 
-function fixture(t) {
+function fixture(t, ids = ['2020-01-01-zig-guide', '2020-01-02-zig-reference']) {
   const cwd = realpathSync(tmpVault('rv-entry-reads-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const vault = join(cwd, 'vault');
-  const ids = ['2020-01-01-zig-guide', '2020-01-02-zig-reference'];
   for (const id of ids) put(vault, 'source', id, {
     source_type: 'article', source_url: `https://example.org/${id}`, volatility: 'fast',
   });
@@ -21,16 +20,18 @@ function fixture(t) {
   return { cwd, vault, files, ids };
 }
 
-function entryReads({ cwd, vault, files }, launcher, { args = [], event, status = 0 } = {}) {
+function entryReads({ cwd, vault, files }, launcher, { args = [], event, status = 0, allowZero = false, stdout } = {}) {
   const countsPath = join(cwd, 'entry-reads.json');
   const result = spawnSync(process.execPath, ['--import', PRELOAD, join(REPO_ROOT, launcher), ...args], {
     cwd, input: JSON.stringify(event), encoding: 'utf8', timeout: TIMEOUT,
     env: testEnv({ RESEARCH_VAULT_PATH: vault, RV_TEST_ENTRY_FILES: JSON.stringify(files), RV_TEST_ENTRY_COUNTS: countsPath }),
   });
-  assert.ifError(result.error);
-  assert.equal(result.status, status, result.stderr);
+  const diagnostic = `status=${result.status}, signal=${result.signal}, stderr=${result.stderr}, error=${result.error}`;
+  assert.equal(result.status, status, diagnostic);
+  assert.equal(result.error, undefined, diagnostic);
+  if (stdout) assert.match(result.stdout, stdout);
   const counts = JSON.parse(readFileSync(countsPath, 'utf8'));
-  assert.ok(counts.every((count) => count > 0), `each fixture entry must be read, got ${counts}`);
+  if (!allowZero) assert.ok(counts.every((count) => count > 0), `each fixture entry must be read, got ${counts}`);
   return counts;
 }
 
@@ -48,6 +49,14 @@ test('session-start reads each entry once with workspace briefs', { timeout: TIM
     writeFileSync(join(ws, 'reference', 'guide.html'), `<a href="https://example.org/${sample.ids[0]}">Guide</a>\n`);
   }
   assert.equal(maxReads(sample, 'hooks/session-start.mjs', { event: { cwd: sample.cwd } }), 1);
+});
+
+test('session-start reads no old entry while the stamp holds', { timeout: TIMEOUT }, (t) => {
+  const sample = fixture(t, ['2020-01-01-zig-guide']);
+  lintAndReport(sample.vault, { now: new Date(Date.now() + 60_000) });
+  assert.deepEqual(entryReads(sample, 'hooks/session-start.mjs', {
+    event: { cwd: sample.cwd }, allowZero: true, stdout: /^research-vault: 1 entries;/m,
+  }), [0]);
 });
 
 test('pre-web reads each entry once for matching and freshness', { timeout: TIMEOUT }, (t) => {

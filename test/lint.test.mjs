@@ -12,7 +12,7 @@ import { writeBlocklist } from './blocklist.test.mjs';
 import { BLOCKLIST } from '../bin/lib/blocklist.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import { REPO_ROOT, tmpVault, put, testEnv, vaultSnapshot, lintAndReport } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, vaultSnapshot, lintAndReport, editStored } from './helpers.mjs';
 import { run } from '../bin/commands/lint.ts';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
@@ -828,6 +828,19 @@ test('lint --check ignores a difference in the stored generated date', t => {
   stored.generated = '1900-01-01';
   writeFileSync(file, JSON.stringify(stored));
   assert.deepEqual(lintAndReport(dir, { check: true }).violations, []);
+});
+
+test('lint --check reports a stamped title that differs from the entry', t => {
+  const { dir } = manifestVault(t);
+  lintAndReport(dir);
+
+  const clean = invoke(dir, ['lint', '--check']);
+  assert.equal(clean.status, 0, childDiagnostic(clean));
+  editStored(dir, manifest => { manifest.entries[0].title = 'Stored title'; });
+
+  const changed = invoke(dir, ['lint', '--check']);
+  assert.equal(changed.status, 1, childDiagnostic(changed));
+  assert.match(changed.stdout, /^MANIFEST_STALE /m);
 });
 
 test('lint writes the supplied manifest date', t => {

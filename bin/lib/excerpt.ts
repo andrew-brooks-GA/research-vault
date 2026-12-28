@@ -95,9 +95,12 @@ const activeStatus = (data: Entry['data']): string | null => (data.status || 'ac
 // Why an excerpt does not stand, or null when it does: it and its parent are active sources, the parent's stored text,
 // address, version and authority are those it was cut from, it has no check the parent has not, and its own text is
 // the paragraphs it names of that text, MIN_BODY_CHARS or more.
-function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
+function problemOf(vaultPath: string, id: string, entry?: CheckedEntry, onUnread?: (id: string) => void): string | null {
   const file = sourceFile(vaultPath, id);
-  if (!file) return `the excerpt ${id} is gone`;
+  if (!file) {
+    onUnread?.(id);
+    return `the excerpt ${id} is gone`;
+  }
   try {
     const { data, body } = entry ?? readEntry(file, { vaultPath });
     const parentId = data.excerpt_of;
@@ -105,7 +108,10 @@ function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string 
     const own = activeStatus(data);
     if (own) return `the excerpt ${id} is ${own}`;
     const parentFile = sourceFile(vaultPath, parentId);
-    if (!parentFile) return `its source ${parentId} is gone`;
+    if (!parentFile) {
+      onUnread?.(parentId);
+      return `its source ${parentId} is gone`;
+    }
     const parent = readEntry(parentFile, { vaultPath });
     const status = activeStatus(parent.data);
     if (status) return `its source ${parentId} is ${status}`;
@@ -119,12 +125,15 @@ function problemOf(vaultPath: string, id: string, entry?: CheckedEntry): string 
     if (!ranges || excerptBody(String(data.title), parentId, parent, ranges) !== body) return `its text is not the paragraphs it names of ${parentId}`;
     if (ranges.map((range: LineRange) => cutText(stored.lines, range)).join('\n').trim().length < MIN_BODY_CHARS) return `it holds fewer than ${MIN_BODY_CHARS} characters of ${parentId}`;
     return null;
-  } catch { return `the excerpt ${id} or its source cannot be read`; }
+  } catch {
+    onUnread?.(id);
+    return `the excerpt ${id} or its source cannot be read`;
+  }
 }
 
 // The reason holds values of the entry, and commands print it.
-export function excerptProblem(vaultPath: string, id: string, entry?: CheckedEntry): string | null {
-  const problem = problemOf(vaultPath, id, entry);
+export function excerptProblem(vaultPath: string, id: string, entry?: CheckedEntry, onUnread?: (id: string) => void): string | null {
+  const problem = problemOf(vaultPath, id, entry, onUnread);
   return problem === null ? null : screenText(problem);
 }
 
