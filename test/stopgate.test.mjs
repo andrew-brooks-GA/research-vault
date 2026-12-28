@@ -6,6 +6,8 @@ import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathS
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { fixtureVault, REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv, vaultSnapshot } from './helpers.mjs';
 import { contentHash } from '../bin/lib/gate-format.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
@@ -739,4 +741,30 @@ test('the Stop hook names a changed draft with a reopened unit', t => {
   claimsFixture(teachGate, root, file, 'PASS');
   reopenClaimsFixture(teachGate, root, file, 'sec:claim');
   assert.ok(missingGates(root, vault, { gates: { globs: ['*.md'] } }, 0).some(row => row.file === 'draft.md'));
+});
+
+test('the hook file selector keeps a large glob result in order', t => {
+  const { root: scratch, vault } = repo();
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const root = realpathSync(scratch);
+  const parentPath = join(root, 'docs');
+  const globs = ['docs/*.md'];
+  // Stand in for directory enumeration without creating 150,000 files.
+  const count = 150_000;
+  const entries = Array.from({ length: count }, (_, i) => ({ name: `draft-${String(i).padStart(6, '0')}.md`, parentPath }));
+  const originalGlob = fs.globSync, originalStat = fs.statSync, originalRealpath = fs.realpathSync.native;
+  const glob = t.mock.method(fs, 'globSync', (patterns, opts) => patterns === globs ? entries : originalGlob(patterns, opts));
+  const stat = t.mock.method(fs, 'statSync', (path, opts) => dirname(path) === parentPath ? { isFile: () => true } : originalStat(path, opts));
+  const realpath = t.mock.method(fs.realpathSync, 'native', path => dirname(path) === parentPath ? path : originalRealpath(path));
+  syncBuiltinESMExports();
+  let files;
+  try {
+    files = teachGate.gatedFiles(root, realpathSync(vault), { gates: { globs, exclude: ['docs/draft-000001.md'] } });
+  } finally {
+    for (const mock of [glob, stat, realpath]) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(files.length, count + 1); // Two lessons, with one of the Markdown matches excluded.
+  assert.deepEqual(files.slice(2, 4), [join(parentPath, 'draft-000000.md'), join(parentPath, 'draft-000002.md')]);
+  assert.equal(files.at(-1), join(parentPath, 'draft-149999.md'));
 });

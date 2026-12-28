@@ -114,7 +114,7 @@ test('repair-ledger gives advice when one round exceeds the replay budget', asyn
   assert.equal(before.toString().trimEnd().split('\n').length, 1);
   const args = { _: ['gate', 'next', FILE], cwd: root, vault };
   const output = captureCommandOutput(t);
-  const advice = 'If one round exceeds the budget on its own, shortening the history will not help. Split the draft or reduce its citations.';
+  const advice = 'If one round alone exceeds the budget, split the draft or reduce its citations. If replay still stops, ask the ledger owner to remove that round.';
   assert.equal(await gateCommand(args), 1, output.stderr);
   assert.ok(output.stdout.split('\n').includes(`reason: ${advice}`), output.stdout);
   output.stdout = '';

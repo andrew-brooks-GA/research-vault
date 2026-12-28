@@ -70,7 +70,7 @@ function scanMarkdown(text: string, tables?: MarkdownTables): MarkdownUnit[] {
       if (!unitCounts.has(cur.unit)) unitCounts.set(cur.unit, 1); // The synthetic preamble.
       out.push({ ...cur, end });
     }
-    out.push(...rows);
+    for (const row of rows) out.push(row);
     cur = null; rows = [];
   };
   lines.forEach((line: string, lineIndex: number) => {

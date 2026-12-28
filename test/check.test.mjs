@@ -767,3 +767,13 @@ test('check --json reports a citation missing from the stored manifest', t => {
 test('check --check --json reads a citation missing from the stored manifest', t => {
   assert.deepEqual(checkStampedCitation(t, ['--check']), [['2026-01-01-stamped', 'ok']]);
 });
+
+test('renderReport Markdown keeps a large list of skipped citations', () => {
+  const count = 150_000;
+  const skipped = Array.from({ length: count }, (_, i) => ({ type: 'id', value: `example-${i}` }));
+  const markdown = renderReport([{ file: 'draft.md', rows: [], skipped }], { format: 'md', now: '2026-06-07' });
+  const lines = markdown.split('\n').filter(line => line.startsWith('skipped (in code): '));
+  assert.equal(lines.length, count);
+  assert.equal(lines[0], 'skipped (in code): draft.md  example-0');
+  assert.equal(lines.at(-1), 'skipped (in code): draft.md  example-149999');
+});

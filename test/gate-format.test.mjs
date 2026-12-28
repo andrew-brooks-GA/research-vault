@@ -4,10 +4,11 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { tmpVault } from './helpers.mjs';
 import { cutDraft } from '../bin/lib/gate-format.ts';
-import { markdownProvider } from '../bin/lib/gate-markdown.ts';
+import { markdownProvider, mdUnits } from '../bin/lib/gate-markdown.ts';
 import { codeProvider, LANGS } from '../bin/lib/codelinks.ts';
 import { lessonProvider } from '../bin/lib/lesson-gate.ts';
 import { shortProvider } from '../bin/lib/short-gate.ts';
+import { shortSteps } from '../bin/lib/short-lesson.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 
 test('cutDraft returns the first defined cut in provider order', () => {
@@ -275,4 +276,24 @@ test('the lesson provider includes an empty evidence image list when the page ha
 test('the fallback after the lesson provider declines has no evidence image list', () => {
   const cut = cutDraft([lessonProvider], { text: '<img src="../assets/list.svg">', page: LONG_PATH, language: null });
   assert.equal(Object.hasOwn(cut, 'evidenceImages'), false);
+});
+
+test('Markdown keeps the rows of a large table in order', () => {
+  const count = 150_000;
+  const rows = Array.from({ length: count }, (_, i) => `| row ${i} |`);
+  const units = mdUnits(['# Table', '| Label |', '| --- |', ...rows, '# End'].join('\n'));
+  assert.equal(units.length, count + 2);
+  assert.deepEqual(units.slice(0, 2).map(unit => unit.unit), ['sec:table', 'sec:table/row-0']);
+  assert.deepEqual(units.slice(-2).map(unit => unit.unit), ['sec:table/row-149999', 'sec:end']);
+});
+
+test('short steps carry a large list of premises into the next step', () => {
+  const count = 150_000;
+  const html = '<section data-step="idea"><h1>First</h1>' + '<pre class="run">check</pre>'.repeat(count) +
+    '<pre class="run">last</pre><p><dfn>Term</dfn></p></section><section data-step="idea"><h1>Next</h1></section>';
+  const [, next] = shortSteps(html);
+  assert.equal(next.heading, 'Next');
+  assert.equal(next.premises.length, count + 2);
+  assert.equal(next.premises[0], 'check');
+  assert.deepEqual(next.premises.slice(-2), ['last', '<p><dfn>Term</dfn></p></section>']);
 });

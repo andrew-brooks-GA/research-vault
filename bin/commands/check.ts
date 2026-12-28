@@ -101,7 +101,10 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
     }
   }
   const skipped = skippedLines(perFile);
-  if (skipped.length) lines.push('', ...skipped);
+  if (skipped.length) {
+    lines.push('');
+    for (const line of skipped) lines.push(line);
+  }
   lines.push('', `ok: ${summary.ok}, stale: ${summary.stale}, uncovered: ${summary.uncovered} across ${summary.files} file(s)`);
   if (versions) lines.push(versionsLine(versions));
   return lines.join('\n') + '\n';

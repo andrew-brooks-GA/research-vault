@@ -239,3 +239,18 @@ test('gateDecision blocks without adding a unit for an unfresh recorded pin', ()
   assert.equal(decision.verdict, null);
   assert.deepEqual(decision.units, []);
 });
+
+test('legacy verification uses a matching pin at the end of a large later row', () => {
+  const pin = { id: 'source', key: 'library', version: '1' };
+  const obsolete = { ...pin, evidence: 'old' };
+  const records = Array(150_000).fill(obsolete);
+  records.push({ ...pin, evidence: 'current' });
+  const row = { event: 'claims', file: 'draft.lua', verdict: 'PASS', units: { 'sym:show': 'unit-hash' } };
+  const snapshot = {
+    file: 'draft.lua', sha256: 'draft-hash',
+    units: [{ id: 'sym:show', hash: 'unit-hash', pins: [pin] }],
+    rows: [{ ...row, pins: { 'sym:show': [obsolete] } }, { ...row, pins: { 'sym:show': records } }],
+    reviewerHashes: [], excerptPrints: new Map(), pinEvidence: new Map([['source', 'current']]),
+  };
+  assert.deepEqual(decisions.versionVerification(snapshot), []);
+});

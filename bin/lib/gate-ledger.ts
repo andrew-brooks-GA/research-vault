@@ -113,7 +113,7 @@ function validRow(row: LedgerRow): boolean {
 function damagedFile(text: string): string | null {
   if (!text.trimStart().startsWith('{')) return null;
   let depth = 0;
-  let keyStart = 0;
+  let keyStart: number | null = null;
   for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{},[\]]|"/g)) {
     const value = token[0];
     if (value === '"') break;
@@ -123,7 +123,11 @@ function damagedFile(text: string): string | null {
     }
     else if (value === '}' || value === ']') depth -= 1;
     else if (depth === 1 && value === ',') keyStart = token.index + 1;
-    else if (depth === 1 && !text.slice(keyStart, token.index).trim()) {
+    else if (depth === 1 && keyStart !== null) {
+      // Only the first string can have nothing but whitespace before it.
+      const start = keyStart;
+      keyStart = null;
+      if (text.slice(start, token.index).trim()) continue;
       try {
         if (parseJson(value) !== 'file') continue;
         const field = /^\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(token.index + value.length));

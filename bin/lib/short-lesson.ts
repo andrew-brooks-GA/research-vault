@@ -125,7 +125,12 @@ export function shortSteps(source: string): ShortStep[] {
     steps.push({ heading, start: match.index, end: match.index + span.length, premises: [...premises] });
     // Read as shortBlocks reads them, with comments cut out.
     const shown = source.slice(match.index, match.index + span.length).replace(COMMENT, '');
-    premises.push(...tags(shown, PRE).filter((pre: Tag) => hasClass(pre.attrs, 'run')).map((pre: Tag) => pre.inner), ...shown.split(BLOCK_START).filter((stretch: string) => /<dfn\b/i.test(stretch)));
+    for (const pre of tags(shown, PRE)) {
+      if (hasClass(pre.attrs, 'run')) premises.push(pre.inner);
+    }
+    for (const stretch of shown.split(BLOCK_START)) {
+      if (/<dfn\b/i.test(stretch)) premises.push(stretch);
+    }
   }
   return steps;
 }

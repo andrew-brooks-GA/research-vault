@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
 import { recordFit, fitSubject } from '../bin/lib/fit.ts';
-import { inspectLedger, LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
+import { inspectLedger, LEDGER_FILENAME, readLedgerState } from '../bin/lib/gate-ledger.ts';
 import { shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
@@ -302,4 +302,21 @@ test('a ledger of old rows keeps its bytes through gate status, gate staged and 
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readFileSync(ctx.ledger), before);
   }
+});
+
+test('a damaged ledger line trims at most a linear amount of text', t => {
+  const { root, ledger } = fixture(t);
+  const raw = '{' + ' '.repeat(1024) + '"other"'.repeat(1024) + ',"file":"draft.md","event":';
+  writeFileSync(ledger, raw);
+  let trimmed = 0;
+  const originalTrim = String.prototype.trim;
+  const trim = t.mock.method(String.prototype, 'trim', function () {
+    trimmed += this.length;
+    return originalTrim.call(this);
+  });
+  let damaged;
+  try { ({ damaged } = readLedgerState(root)); }
+  finally { trim.mock.restore(); }
+  assert.deepEqual(damaged, [{ line: 1, file: 'draft.md' }]);
+  assert.ok(trimmed <= 2 * raw.length, `trim examined ${trimmed} code units in a ${raw.length}-code-unit line`);
 });

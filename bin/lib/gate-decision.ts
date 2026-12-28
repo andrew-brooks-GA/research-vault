@@ -152,8 +152,9 @@ export function versionVerification(snapshot: GateSnapshot, passingRows = standi
       const items = readPinRecords(row.pins[unit]);
       if (!items.length) continue;
       const held = recorded.get(hash);
-      if (held) held.push(...items);
-      else recorded.set(hash, items);
+      if (held) {
+        for (const item of items) held.push(item);
+      } else recorded.set(hash, items);
     }
   }
   return snapshot.units.flatMap(({ id: unit, hash, pins }) => (pins ?? []).filter(({ id, key, version }) => {

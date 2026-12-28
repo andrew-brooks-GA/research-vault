@@ -299,7 +299,11 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     const inside = insideFileFilter(repoRoot);
     const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(workspace.globs, ws, isSkippedDirectory)).filter(inside);
     const globs = cfg?.gates?.globs ?? [];
-    if (globs.length) files.push(...expandFiles(globs, resolve(repoRoot), isSkippedDirectory).filter(inside).filter((file: string) => !isExcluded(repoRoot, file, cfg)));
+    if (globs.length) {
+      for (const file of expandFiles(globs, resolve(repoRoot), isSkippedDirectory)) {
+        if (inside(file) && !isExcluded(repoRoot, file, cfg)) files.push(file);
+      }
+    }
     for (const codeFile of codeFiles(cfg, repoRoot, isSkippedDirectory).filter(inside)) {
       if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
     }
