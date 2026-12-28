@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal:** resolve missing evidence with the round resolver and enforce the gate module import order.
+
 - **Claims gate:** use one evidence view per round and print the full current review hash when the supplied hash matches no round.
 
 - **`gate next <draft>`** prints the one next step of the claims gate. The skill follows it.

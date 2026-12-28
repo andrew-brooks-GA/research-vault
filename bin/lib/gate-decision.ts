@@ -1,6 +1,6 @@
 // Claims decisions over a draft and the ledger as read by the gate instance.
 import type { pinProblem } from './codelinks.ts';
-import type { GatePin, GateUnit } from './gate-format.ts';
+import type { GatePin, GateUnit } from './gate-contract.ts';
 import { CLAIMS_EVENT, PASSING_VERDICTS } from './gate-contract.ts';
 import { isRecord } from './unknowns.ts';
 

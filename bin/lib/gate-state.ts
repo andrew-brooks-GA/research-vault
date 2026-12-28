@@ -4,7 +4,7 @@ import { contentApproval, endedUnits, isPassingRow, legacyGateDecision, passing,
 import type { pinProblem } from './codelinks.ts';
 import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
-import type { GateCut, GatePin, GateUnit } from './gate-format.ts';
+import type { GateCut, GatePin, GateUnit } from './gate-contract.ts';
 import { isRecord } from './unknowns.ts';
 
 type Row = Readonly<Record<string, unknown>>;

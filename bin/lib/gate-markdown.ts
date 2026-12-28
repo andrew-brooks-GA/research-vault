@@ -1,6 +1,5 @@
-import type { EvidenceBasis } from './gate-contract.ts';
 import { extractCitations, hasProseLine } from './citations.ts';
-import type { GateCut, GateFormatProvider, GateUnit } from './gate-format.ts';
+import type { EvidenceBasis, GateCut, GateFormatProvider, GateUnit } from './gate-contract.ts';
 
 type UnitStart = { unit: string; start: number };
 export type MarkdownUnit = UnitStart & { end: number; row?: true };

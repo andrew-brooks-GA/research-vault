@@ -5,9 +5,8 @@ import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstSt
 import { assertInsideVault, compareContainment } from './containment.ts';
 import { excerptProblemFrom } from './excerpt.ts';
 import { sha256Tagged } from './hash.ts';
-import type { EvidenceBasis } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
-import type { CodeLanguage, GateCut, GatePin, GateRange } from './gate-format.ts';
+import type { CodeLanguage, EvidenceBasis, GateCut, GatePin, GateRange } from './gate-contract.ts';
 import { markdownEvidence } from './gate-markdown.ts';
 import type { Basis, MarkdownUnit, UnitRange, UnitSelection } from './gate-markdown.ts';
 import { pinEvidencePrint } from './pin-evidence.ts';
@@ -105,7 +104,7 @@ function evidenceSelection(text: string, cut: GateCut, all: readonly Citation[])
 type VaultView = ReturnType<typeof readVault>;
 
 // Keep citation resolution for a round together so URLs and explicitly cited excerpts are considered as a set.
-function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: readonly string[], all: readonly Citation[]) {
+function resolveEvidence(text: string, cut: GateCut, view: Pick<VaultView, 'list'>, extra: readonly string[], all: readonly Citation[]) {
   const selection = evidenceSelection(text, cut, all);
   const pins = new Map(cut.units.map(({ id, pins }) => [id, pins ?? []]));
   return {
@@ -127,19 +126,12 @@ function resolveEvidence(text: string, cut: GateCut, view: VaultView, extra: rea
   };
 }
 
-// The vault as an evidence list is derived from it on one day.
-// An explicit evidence: all marker selects the whole draft through the resolver.
-function readVault(vaultPath: string, now: Date, pluginRoot: string) {
-  const files = walkEntries(vaultPath).map(path => readEntry(path, { vaultPath, includeRaw: true }));
-  const sources = new Map(files.filter(entry => entry.folder === TYPE_FOLDER.source).map(entry => [entry.id, entry]));
-  const manifest = manifestFromEntries(files, now, id => excerptProblemFrom(id, key => sources.get(key)));
-  const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
-  const day = isoDay(now);
-  const schema = loadSchema(pluginRoot);
-  const stale = new Map(listStale(vaultPath, { manifest, now: day }).map(row => [row.id, row]));
+function evidenceList(manifest: Manifest, schema: ReturnType<typeof loadSchema>, day: string,
+  byId = new Map(manifest.entries.map(entry => [entry.id, entry])),
+) {
   // `draft` is all the draft cites: an excerpt it names is selected for the whole of it (checkCitations).
   // An excerpt is on a list only through a citation: a note made from one that is not there yet brings the whole source.
-  const list = (cites: readonly Citation[], draft: readonly Citation[]) => {
+  return (cites: readonly Citation[], draft: readonly Citation[]) => {
     const hit = new Map<string, ManifestEntry>();
     const uncovered: Citation[] = [];
     for (const checked of checkCitations(cites, manifest.entries, schema, day, undefined, draft)) {
@@ -166,6 +158,19 @@ function readVault(vaultPath: string, now: Date, pluginRoot: string) {
     }
     return { hit, uncovered, sourcesByNote, behindNotes: [...hit.keys()].filter(id => !cited.has(id)) };
   };
+}
+
+// The vault as an evidence list is derived from it on one day.
+// An explicit evidence: all marker selects the whole draft through the resolver.
+function readVault(vaultPath: string, now: Date, pluginRoot: string) {
+  const files = walkEntries(vaultPath).map(path => readEntry(path, { vaultPath, includeRaw: true }));
+  const sources = new Map(files.filter(entry => entry.folder === TYPE_FOLDER.source).map(entry => [entry.id, entry]));
+  const manifest = manifestFromEntries(files, now, id => excerptProblemFrom(id, key => sources.get(key)));
+  const byId = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry]));
+  const day = isoDay(now);
+  const schema = loadSchema(pluginRoot);
+  const stale = new Map(listStale(vaultPath, { manifest, now: day }).map(row => [row.id, row]));
+  const list = evidenceList(manifest, schema, day, byId);
   return { manifest, schema, day, stale, list, files: new Map(files.map(entry => [entry.id, entry])), byId };
 }
 
@@ -337,11 +342,12 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       const text = (content ?? readFileSync(abs)).toString('utf8');
       const cut = draftCut(text, abs);
       const all = extractCitations(text);
-      const selection = evidenceSelection(text, cut, all);
-      const cites = !cut.markdown && (!units?.length || !cut.ranges.length) ? all
-        : selection.citations(selection.select(units ?? null), []);
-      const rows = checkCitations(cites, (cache.manifest ??= buildManifest(vaultPath, now)).entries, loadSchema(pluginRoot), isoDay(now), undefined, all);
-      return new Set(rows.filter((checked: ReturnType<typeof checkCitations>[number]) => checked.status === 'uncovered' && checked.type === 'id').map((checked: ReturnType<typeof checkCitations>[number]) => checked.value)).size;
+      const manifest = cache.manifest ??= buildManifest(vaultPath, now);
+      const view = { list: evidenceList(manifest, loadSchema(pluginRoot), isoDay(now)) };
+      const resolved = resolveEvidence(text, cut, view, [], all);
+      const whole = !cut.markdown && (!units?.length || !cut.ranges.length);
+      const { uncovered } = resolved.union(whole ? [] : resolved.units(units ?? null), whole);
+      return uncovered.filter(citation => citation.type === 'id').length;
     } catch { return 0; }
   }
 

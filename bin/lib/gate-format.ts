@@ -1,25 +1,6 @@
 import { sha256Hex } from './hash.ts';
 
-export type CodeLanguage = { comment: RegExp; decl: RegExp };
-
-export type GateDraft = { text: string; page: string | null; language: CodeLanguage | null };
-export type GatePin = { id: string; key: string; version: string };
-export type GateUnit = {
-  id: string;
-  hashInput: string | Buffer;
-  invalidatesExactPass: 'always' | 'whenPreviouslyHashed' | 'never';
-  shipped?: true;
-  pins?: readonly GatePin[];
-  earlier?: { hashInput: string; section: string; enclosing: readonly string[]; tables: number };
-};
-export type GateRange = { unit: string; start: number; end: number; row?: true; skippedWhenUncited?: true };
-export type GateCut = {
-  units: readonly GateUnit[];
-  ranges: readonly GateRange[];
-  markdown?: true;
-  evidenceImages?: readonly { path: string; bytes: Buffer }[];
-};
-export type GateFormatProvider = (draft: GateDraft) => GateCut | undefined;
+import type { GateCut, GateDraft, GateFormatProvider, GateUnit } from './gate-contract.ts';
 
 export function findFormatCut(providers: readonly GateFormatProvider[], draft: GateDraft): GateCut | undefined {
   for (const provider of providers) {

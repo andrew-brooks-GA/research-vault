@@ -109,6 +109,12 @@ test('an uncited table row takes the whole draft when its section asks for it', 
   assert.deepEqual({ basis, from }, { basis: 'section', from: 'sec:summary' });
 });
 
+test('missing evidence counts uncovered IDs from the resolver union', t => {
+  const text = '# Parent\n2026-01-01-inherited https://example.org/uncovered\n## First\nOne.\n## Second\nTwo.\n';
+  const { root, file, vault } = draft(t, text);
+  assert.equal(teachGate.missingEvidence(root, file, vault, ['sec:first', 'sec:second']), 1);
+});
+
 test('missing evidence counts only the citations inherited by a changed section', t => {
   const text = '# Other\n2026-01-01-not-listed\n# Parent\n2026-01-01-inherited\n## Child\nOriginal.\n';
   const { root, file, vault } = draft(t, text, text.replace('Original.', 'Revised.'));

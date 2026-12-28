@@ -1,4 +1,4 @@
-import type { GateFormatProvider, GateRange, GateUnit } from './gate-format.ts';
+import type { GateFormatProvider, GateRange, GateUnit } from './gate-contract.ts';
 import { repeatedUnitName, slugOf } from './gate-markdown.ts';
 import type { MarkdownUnit } from './gate-markdown.ts';
 import { isShortPage, shortSteps } from './short-lesson.ts';

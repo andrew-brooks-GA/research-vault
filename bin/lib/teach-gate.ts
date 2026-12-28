@@ -4,7 +4,7 @@ import { codeProvider } from './codelinks.ts';
 import { isFitScratchPath } from './fit-store.ts';
 import { createGate } from './gate.ts';
 import type { GateSetup } from './gate.ts';
-import type { GateFormatProvider } from './gate-format.ts';
+import type { GateFormatProvider } from './gate-contract.ts';
 import { markdownProvider } from './gate-markdown.ts';
 import { findWorkspaces, lessonLedgerKeyAlias, lessonProvider, pageDeps, referencedImages, referencedScripts, taskFile, WORKSPACE_GATE_FILES } from './lesson-gate.ts';
 import { isShortPage, shortProvider } from './short-gate.ts';
