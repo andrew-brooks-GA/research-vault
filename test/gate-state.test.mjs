@@ -365,3 +365,45 @@ test('an ended excerpt reopens its covered unit', () => {
   const excerptPrints = new Map([[entry.id, null]]);
   assert.equal(unit(reduce([approved], [first, second], { excerptPrints })).approval, undefined);
 });
+
+test('rename gaps merge inherited finding history once', t => {
+  const width = 24;
+  const rounds = 8;
+  const units = Array.from({ length: rounds }, (_, round) =>
+    Array.from({ length: width }, (_, index) => item(`unit-${round}-${index}`)));
+  const rows = units.map((names, round) => fail({
+    units: unitMap(...names),
+    findings: names.map((name, index) => ({
+      ...finding(name.id), id: `F-${(round * width + index).toString(16).padStart(8, '0')}`,
+    })),
+  }));
+  let writes = 0;
+  const set = Map.prototype.set;
+  t.mock.method(Map.prototype, 'set', function (key, value) {
+    if (typeof key === 'string' && key.startsWith('F-')) writes += 1;
+    return set.call(this, key, value);
+  });
+  const result = reduce(rows, units.at(-1));
+  t.mock.restoreAll();
+  assert.equal(result.units.get(units.at(-1)[0].id).findings.length, width * (rounds - 1) + 1);
+  assert.ok(writes <= width * (rounds ** 2 + width), `finding map writes: ${writes}`);
+});
+
+test('findings on one unit reuse the row judgment and evidence comparison', () => {
+  let judgmentReads = 0;
+  let evidenceReads = 0;
+  const judgment = {
+    ...judged(first, 'failing'),
+    get entries() { judgmentReads += 1; return []; },
+  };
+  const findings = Array.from({ length: 32 }, (_, index) => ({
+    ...finding(), id: `F-${index.toString(16).padStart(8, '0')}`,
+  }));
+  const result = reduce([fail({ judged: { first: judgment }, findings })], [first], {
+    evidence: () => { evidenceReads += 1; return empty; },
+  });
+  assert.equal(unit(result).findings.length, findings.length);
+  assert.ok(unit(result).findings.every(finding => finding.unchanged));
+  assert.equal(evidenceReads, 1);
+  assert.ok(judgmentReads <= 4, `judgment entries reads: ${judgmentReads}`);
+});

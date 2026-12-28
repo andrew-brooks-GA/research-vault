@@ -37,6 +37,7 @@ type Approval = { row: Row; order: number };
 type History = {
   approvals: Map<string, Approval[]>;
   support: Judgment | undefined;
+  inheritedFindings: ReadonlyMap<string, OpenFinding>;
   findings: Map<string, OpenFinding>;
   failedRounds: number;
   lastFinding: number;
@@ -49,9 +50,42 @@ type UnitState = {
   needs: 'nothing' | 'controller' | 'decision' | 'review';
 };
 
-const blankHistory = (): History => ({
-  approvals: new Map(), support: undefined, findings: new Map(), failedRounds: 0, lastFinding: -1,
+const noFindings: ReadonlyMap<string, OpenFinding> = new Map();
+const blankHistory = (inheritedFindings = noFindings, failedRounds = 0, lastFinding = -1): History => ({
+  approvals: new Map(), support: undefined, inheritedFindings, findings: new Map(), failedRounds, lastFinding,
 });
+
+function combinedFindings(histories: readonly History[]) {
+  const findings = new Map<string, OpenFinding>();
+  let start = 0;
+  while (start < histories.length) {
+    const inherited = histories[start]?.inheritedFindings ?? noFindings;
+    let end = start + 1;
+    while (histories[end]?.inheritedFindings === inherited) end += 1;
+    for (const [id, finding] of inherited) findings.set(id, finding);
+    // Each history's inherited entries overwrite earlier versions of those IDs.
+    // Across consecutive histories sharing a base, only the last override can stand.
+    for (let i = start; i < end; i += 1) {
+      for (const [id, finding] of histories[i]?.findings ?? noFindings) {
+        if (i + 1 === end || !inherited.has(id)) findings.set(id, finding);
+      }
+    }
+    start = end;
+  }
+  return findings;
+}
+
+function* openFindings(history: History) {
+  for (const [id, inherited] of history.inheritedFindings) yield history.findings.get(id) ?? inherited;
+  for (const [id, finding] of history.findings) {
+    if (!history.inheritedFindings.has(id)) yield finding;
+  }
+}
+
+function closeFindings(history: History) {
+  history.inheritedFindings = noFindings;
+  history.findings.clear();
+}
 const strings = (value: unknown): string[] => Array.isArray(value) ?
   value.filter((item: unknown): item is string => typeof item === 'string') : [];
 const hashList = (value: unknown) => new Map(isRecord(value) ?
@@ -149,15 +183,14 @@ function continueHistory(before: ReadonlyMap<string, string>, after: ReadonlyMap
   const oldGaps = gaps(before.keys(), new Map([...matches.values()].map(name => [name, name])));
   for (const [place, names] of gaps(after.keys(), matches)) {
     const vanished = (oldGaps.get(place) ?? []).flatMap(name => histories.get(name) ?? []);
-    for (const name of names) {
-      const history = blankHistory();
-      for (const previous of vanished) {
-        history.failedRounds = Math.max(history.failedRounds, previous.failedRounds);
-        history.lastFinding = Math.max(history.lastFinding, previous.lastFinding);
-        for (const [id, finding] of previous.findings) history.findings.set(id, finding);
-      }
-      next.set(name, history);
+    const inherited = combinedFindings(vanished);
+    let failedRounds = 0;
+    let lastFinding = -1;
+    for (const previous of vanished) {
+      failedRounds = Math.max(failedRounds, previous.failedRounds);
+      lastFinding = Math.max(lastFinding, previous.lastFinding);
     }
+    for (const name of names) next.set(name, blankHistory(inherited, failedRounds, lastFinding));
   }
   return next;
 }
@@ -204,7 +237,7 @@ function oldCoverage(input: GateStateInput, row: Row, ended: ReadonlyMap<string,
 
 function clearFindings(history: History) {
   history.failedRounds = 0;
-  history.findings.clear();
+  closeFindings(history);
 }
 
 function verdictForUnit(approval: Approval | undefined, legacy: Approval | undefined, history: History) {
@@ -223,7 +256,7 @@ function unitNeeds(unit: Pick<GateUnit, 'id'> & { shipped: boolean }, approved: 
   if (unit.shipped || approved) return 'nothing';
   if (unit.id.startsWith('script:')) return 'controller';
   if (final || history.failedRounds >= ROUND_LIMIT) return 'decision';
-  if (support && !history.findings.size) return 'nothing';
+  if (support && !history.findings.size && !history.inheritedFindings.size) return 'nothing';
   return 'review';
 }
 
@@ -299,6 +332,7 @@ export function reduceGate(input: GateStateInput) {
       const value = Object.hasOwn(judged, name) ? judged[name] : undefined;
       if (history && isRecord(value) && value.state === 'failing') history.failedRounds += 1;
     }
+    const judgments = new Map<string, Judgment | undefined>();
     for (const value of Array.isArray(row.findings) ? row.findings : []) {
       const finding = readFinding(value);
       if (!finding) continue;
@@ -307,12 +341,13 @@ export function reduceGate(input: GateStateInput) {
       history.lastFinding = order;
       history.approvals.clear();
       history.support = undefined;
-      history.findings.set(finding.id, { finding, judgment: readJudgment(row, finding.unit) });
+      if (!judgments.has(finding.unit)) judgments.set(finding.unit, readJudgment(row, finding.unit));
+      history.findings.set(finding.id, { finding, judgment: judgments.get(finding.unit) });
     }
     for (const [name, value] of Object.entries(judged)) {
       const history = histories.get(name);
       if (!history || !isRecord(value) || value.state !== 'answered') continue;
-      history.findings.clear();
+      closeFindings(history);
       if (row.mode !== 'packet') history.support = readJudgment(row, name);
     }
   }
@@ -330,10 +365,14 @@ export function reduceGate(input: GateStateInput) {
     const standing = history.approvals.get(hash) ?? [];
     const approval = verdictForUnit(standing.at(-1), legacyApproval, history);
     const support = continuingSupport(input, id, hash, history.support);
-    const findings = [...history.findings.values()].map(({ finding, judgment }) => ({
-      ...finding,
-      unchanged: judgment?.hash === hash && sameEvidence(input.evidence(id, strings(judgment.row.extra)), judgment.evidence, true),
-    }));
+    const unchanged = new Map<Judgment, boolean>();
+    const findings = Array.from(openFindings(history), ({ finding, judgment }) => {
+      if (judgment?.hash !== hash) return { ...finding, unchanged: false };
+      const same = unchanged.get(judgment) ??
+        sameEvidence(input.evidence(id, strings(judgment.row.extra)), judgment.evidence, true);
+      unchanged.set(judgment, same);
+      return { ...finding, unchanged: same };
+    });
     const legacyRecorded = history.lastFinding < 0 ? !unrecorded.has(id) :
       legacyApproval !== undefined && legacyApproval.order > history.lastFinding && pinsRecorded(input, unit, legacyApproval.row);
     const recorded = legacyRecorded || standing.some(({ row }) => pinsRecorded(input, unit, row));

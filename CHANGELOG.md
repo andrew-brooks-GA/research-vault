@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Claims gate replay reuses finding history across renamed units, and quote checking scans Markdown marks in linear time.
+
 - **Claims gate output:** screen ledger findings and display names, shell-quote the Stop hook’s draft arguments, and omit next-step commands when screening would change them.
 
 - **Lint, a title that is a list or a map (`bin/lib/lintrules.ts`):** For an entry that passes the shared shape check, `lint` and `lint --check` report `TITLE_SHAPE` and exit 1 for a list or map title, where they could print `lint: clean`. A vault that passed can fail its next `lint --check` for this. Put quotes around a title that starts with `[` and ends with `]`.

@@ -7,7 +7,7 @@
 // command, `advise`, `gate` and the Codex review prompt, `refresh`, the CLI's top-level error lines,
 // the evidence packet's excerpt heading, the session-start workspace brief, the post-edit hook's
 // warnings and the stop hook's reasons and system message), so a value cannot forge a line of its own or hide text.
-// JSON output is not screened: it is data, and JSON.stringify escapes it.
+// JSON.stringify escapes JSON output. Commands can also screen display fields, as gate next --json does.
 // The hooks screen the text fields that the host displays.
 // Line breaks become a space; controls, format characters (zero-width, bidi, tag characters,
 // interlinear annotation) and every other default-ignorable code point (variation selectors, soft

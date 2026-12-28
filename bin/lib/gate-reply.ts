@@ -203,7 +203,7 @@ function unitState(unit: AskedUnit, answer: UnitAnswer | undefined, outside: Rea
 }
 
 // Only the fenced form carries a verdict line. Keep other text out of the parsed object.
-const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:\n[^\S\n]*VERDICT:[^\S\n]*([^\n]+))?$/;
+const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:\n[^\S\n]*VERDICT:[^\S\n]*(\S[^\n]*))?$/;
 
 export function readReply(text: string, round: ReplyRound): StructuredReply {
   if (Buffer.byteLength(text) > REPLY_MAX_BYTES) return { problem: `the reply exceeds ${REPLY_MAX_BYTES} bytes` };
@@ -212,7 +212,7 @@ export function readReply(text: string, round: ReplyRound): StructuredReply {
   let body: unknown;
   try { body = parseJson(fenced ?? message); }
   catch {
-    return { problem: /^\s*\|/m.test(message)
+    return { problem: /^[^\S\n\r\u2028\u2029]*\|/m.test(message)
       ? 'the reply gives a table instead of one JSON object'
       : 'the reply must give one JSON object, bare or in one json fence' };
   }
@@ -258,8 +258,74 @@ type CheckedReply = ValidatedReply<ReplyClaim<CheckedEvidence>>;
 type EvidenceText = Readonly<{ text: string } | { image: true }>;
 const MIN_QUOTE_PIECE = 12;
 
+const EMPHASIS_WIDTH = 3;
+
+function stripLineMarks(line: string): string {
+  const runs = [];
+  let slots = 0;
+  let backtickWidth = 0;
+  for (const { 0: run, index: start } of line.matchAll(/`+|\*+|_+/g)) {
+    const mark = run.charAt(0);
+    const width = mark === '`' ? run.length : Math.min(run.length, EMPHASIS_WIDTH);
+    if (mark === '`') backtickWidth = Math.max(backtickWidth, width);
+    runs.push({ mark, start, end: start + run.length, width, slot: slots });
+    slots += width;
+  }
+  if (!slots) return line;
+
+  // Work right to left to index the nearest later close for each width.
+  // Each run uses at most its length in slots. Zero means there is no close.
+  const closes = new Int32Array(slots);
+  const nearest = new Map([
+    ['`', new Int32Array(backtickWidth + 1)],
+    ['*', new Int32Array(EMPHASIS_WIDTH + 1)],
+    ['_', new Int32Array(EMPHASIS_WIDTH + 1)],
+  ]);
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const run = runs[i];
+    if (!run) continue;
+    const { mark, start, end, width, slot } = run;
+    const positions = nearest.get(mark);
+    if (!positions) continue;
+    const first = /\S/.test(line.charAt(start - 1)) ? start : start + 1;
+    for (let length = 1; length <= width; length += 1) {
+      closes[slot + length - 1] = positions[length] ?? 0;
+      if (first + length <= end) positions[length] = first;
+    }
+  }
+
+  const parts: string[] = [];
+  let copied = 0;
+  for (const { mark, start, end, width, slot } of runs) {
+    let opening = Math.max(start, copied);
+    if (mark === '_' && /\w/.test(line.charAt(opening - 1))) continue;
+    while (opening < end) {
+      const limit = Math.min(end - opening, width);
+      let matched = false;
+      for (let length = limit; length > 0; length -= 1) {
+        const body = opening + length;
+        if (!/\S/.test(line.charAt(body))) continue;
+        const inside = body + 1;
+        const closing = inside + length <= end ? inside : closes[slot + length - 1];
+        if (!closing) continue;
+        parts.push(line.slice(copied, opening), line.slice(body, closing));
+        copied = closing + length;
+        opening = copied;
+        if (mark === '_') break;
+        matched = true;
+        break;
+      }
+      // A later opening in this run has fewer widths and no earlier close.
+      // Within a long run, a match consumes at least half the widths tried.
+      if (!matched) break;
+    }
+  }
+  parts.push(line.slice(copied));
+  return parts.join('');
+}
+
 const normaliseQuote = (text: string): string => text
-  .replace(/(`+|\*{1,3}|(?<!\w)_{1,3})(?=\S)(.+?)(?<=\S)\1/g, '$2')
+  .replace(/[^\n\r\u2028\u2029]+/g, stripLineMarks)
   .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\p{Dash}/gu, '-')
   .toLowerCase().replace(/\s+/g, ' ').trim();
 

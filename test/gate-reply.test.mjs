@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkQuotes, claimsTable, readReply, replyInstructions, replySchema } from '../bin/lib/gate-reply.ts';
+import { testEnv } from './helpers.mjs';
 
 const CODE = 'r-7be4103f9c2a';
 const SOURCE = '2026-12-27-first-source';
@@ -313,4 +315,45 @@ test('the printed example uses only real handles when the round asks about one u
   const prompt = replyInstructions(LESSON);
   const example = /^```json\n([\s\S]*?)^```$/m.exec(prompt)?.[1];
   assert.deepEqual(JSON.parse(example).units.map(({ unit }) => unit), ['u1']);
+});
+
+// A child deadline bounds the quadratic regressions without comparing short timings.
+function assertScanCompletes(scan) {
+  const module = new URL('../bin/lib/gate-reply.ts', import.meta.url);
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    import { checkQuotes, readReply } from ${JSON.stringify(module.href)};
+    (${scan})({ assert, checkQuotes, readReply });
+  `], { encoding: 'utf8', env: testEnv(), timeout: 10_000 });
+  assert.ok(child.status === 0 && !child.error, `status ${child.status}, signal ${child.signal}, stderr ${child.stderr}, error ${child.error}`);
+}
+
+test('quote normalisation scales on unclosed marks', () => {
+  assertScanCompletes(({ assert, checkQuotes }) => {
+    const reply = checkQuotes({
+      units: [{ claims: [{ verdict: 'supported', evidence: [{ id: 'source', quote: 'absent quote' }] }] }],
+    }, new Map([['source', { text: '*a '.repeat(300_000) }]]));
+    assert.equal(reply.units[0].claims[0].evidence[0].result, 'missing');
+  });
+});
+
+test('a malformed reply with blank lines is rejected without searching them repeatedly', () => {
+  assertScanCompletes(({ assert, readReply }) => {
+    const blankLines = '\n'.repeat(250_000);
+    // Stay below the reply byte cap on each call.
+    for (let i = 0; i < 10; i += 1) {
+      const reply = readReply('a' + blankLines + i, {});
+      assert.match(reply.problem, /one JSON object/);
+    }
+  });
+});
+
+test('a malformed fenced reply scans verdict padding once', () => {
+  assertScanCompletes(({ assert, readReply }) => {
+    const spaces = ' '.repeat(250_000);
+    for (let i = 0; i < 4; i += 1) {
+      const reply = readReply('```json\n{}\n```\nVERDICT:' + spaces + '\nx' + i, {});
+      assert.match(reply.problem, /one JSON object/);
+    }
+  });
 });
