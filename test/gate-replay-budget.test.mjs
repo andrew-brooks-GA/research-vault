@@ -5,9 +5,10 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, realpathS
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LEDGER_FILENAME, ledgerReader, reviewerHash } from '../bin/lib/gate-ledger.ts';
-import { missingGates } from '../hooks/stop-gate.ts';
+import { run as gateCommand } from '../bin/commands/gate.ts';
+import { missingGates, reasonLine } from '../hooks/stop-gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { claimsFixture, fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { captureCommandOutput, claimsFixture, fixtureVault, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const HOOK = join(REPO_ROOT, 'hooks', 'stop-gate.mjs');
@@ -100,7 +101,33 @@ test('a ledger just inside the replay budget keeps its approval', t => {
   assert.equal(status().verdict, 'PASS');
 });
 
-test('the Stop hook shares its replay budget across drafts', t => {
+test('gate changed explains why units are pending when replay is cut short', async t => {
+  const { root, vault, ledger, before } = setup(t, 3_000_000, true);
+  const output = captureCommandOutput(t);
+  assert.equal(await gateCommand({ _: ['gate', 'changed', FILE], cwd: root, vault }), 1, output.stderr);
+  assert.equal(output.stdout, 'changed units: sec:draft\nreason: the ledger is too large to replay; run gate next for the draft\n');
+  assert.deepEqual(readFileSync(ledger), before);
+});
+
+test('repair-ledger gives advice when one round exceeds the replay budget', async t => {
+  const { root, vault, ledger, before } = setup(t, 3_000_000);
+  assert.equal(before.toString().trimEnd().split('\n').length, 1);
+  const args = { _: ['gate', 'next', FILE], cwd: root, vault };
+  const output = captureCommandOutput(t);
+  const advice = 'If one round exceeds the budget on its own, shortening the history will not help. Split the draft or reduce its citations.';
+  assert.equal(await gateCommand(args), 1, output.stderr);
+  assert.ok(output.stdout.split('\n').includes(`reason: ${advice}`), output.stdout);
+  output.stdout = '';
+  assert.equal(await gateCommand({ ...args, json: true }), 1, output.stderr);
+  const next = JSON.parse(output.stdout);
+  assert.equal(next.action, 'repair-ledger');
+  assert.equal(next.ledger.replayLimited, true);
+  assert.ok(next.reasons.includes(advice));
+  assert.deepEqual(next.commands, []);
+  assert.deepEqual(readFileSync(ledger), before);
+});
+
+test('the Stop hook identifies exhaustion of its shared replay budget', t => {
   const { root, vault, ledger } = setup(t, 2_410_000, true);
   const files = ['docs/alpha.md', 'docs/beta.md', 'docs/gamma.md', 'docs/omega.md'];
   for (const file of files) {
@@ -113,9 +140,12 @@ test('the Stop hook shares its replay budget across drafts', t => {
   const config = { gates: { globs: ['docs/*.md'] } };
   const findings = missingGates(root, vault, config, 0);
   assert.equal(findings.length, 1);
-  const [{ file, replayLimited }] = findings;
+  const [finding] = findings;
+  const { file, replayLimited } = finding;
   assert.ok([FILE, ...files].includes(file));
   assert.equal(replayLimited, true);
+  assert.equal(reasonLine(finding),
+    `- ${file}: the Stop hook ran out of its shared replay budget. Check this draft on its own with research-vault gate next '${file}'`);
   assert.equal(teachGate.gateStatus(root, file, { vaultPath: vault }).verdict, 'PASS');
 });
 

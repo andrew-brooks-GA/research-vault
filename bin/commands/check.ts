@@ -22,6 +22,7 @@ import { ledgerReader } from '../lib/gate-ledger.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
 import { ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
+import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
 import { screenText } from '../lib/screen.ts';
 import { CHECK_DISPLAY_MAX as DISPLAY_MAX, VERIFICATION_REQUIRED, ambiguous, renderCheckRow, where } from '../lib/check-render.ts';
 import type { CodeRow, ProseRow, ReportRow } from '../lib/check-render.ts';
@@ -94,6 +95,7 @@ export function renderReport(perFile: readonly FileReport[], { format, now, vers
         row.reason ? screenText(row.reason) : row.id ? `${screenText(row.id)} (${screenText(row.volatility)}${row.unverified ? ', unverified' : ''})` : '',
         ambiguous(row),
         row.verification === 'required' ? VERIFICATION_REQUIRED : '',
+        row.verificationReason ? screenText(row.verificationReason) : '',
       ].filter(Boolean).join('; ');
       lines.push(`| ${where(fileReport, row)} | ${screenText(row.value, DISPLAY_MAX)} | ${row.status} | ${entry} |`);
     }
@@ -115,9 +117,10 @@ function withCodeApproval(
     if (unit === undefined) return row;
     const approval = !decision || pending.has(unit) ? 'pending' : 'approved';
     if (row.key === null || row.status === 'uncovered') return { ...row, approval };
-    const required = !decision || unverified.get(unit)?.some(pin =>
+    const required = !decision || decision.replayLimited || unverified.get(unit)?.some(pin =>
       pin.id === row.id && pin.key === row.key && pin.version === row.version);
-    return { ...row, approval, verification: required ? 'required' : 'recorded' };
+    return { ...row, approval, verification: required ? 'required' : 'recorded',
+      ...(decision?.replayLimited && { verificationReason: REPLAY_LIMIT_REASON }) };
   });
 }
 

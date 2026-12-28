@@ -42,6 +42,7 @@ export function nextAction(state: NextState) {
   };
   if (ledger?.replayLimited) return result('repair-ledger', [
     `${screenName(ledger.path)}: ${REPLAY_LIMIT_REASON}. Ask the ledger owner to inspect and reduce the history for this file before reviewing again.`,
+    'If one round exceeds the budget on its own, shortening the history will not help. Split the draft or reduce its citations.',
   ]);
   if (ledger) return result('repair-ledger', [`${screenName(ledger.path)}: inspect ledger lines ${ledger.lines.join(', ')}`]);
   if (verdict) return result('none', [verdict]);

@@ -1,7 +1,8 @@
-import { gateReplyText } from './helpers.mjs';
+import { run as checkCommand } from '../bin/commands/check.ts';
+import { captureCommandOutput, gateReplyText } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { codeRepo, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
@@ -62,6 +63,29 @@ test('a fresh unrecorded pin is reported without failing check', t => {
     'versions: dep=1.2.3',
     '',
   ].join('\n'));
+});
+
+test('an exhausted replay reports the pin as requiring verification', async t => {
+  const { root, ledger } = fixture(t);
+  appendFileSync(ledger, JSON.stringify({ file: FILE, event: 'claims-provisional', format: 2, extra: Array(3_000_000).fill('') }) + '\n');
+  const before = readFileSync(ledger);
+  const output = captureCommandOutput(t);
+  const args = { _: ['check', FILE], cwd: root, now: '2026-06-01', check: true };
+  assert.equal(await checkCommand(args), 0, output.stderr);
+  assert.match(output.stdout, /^VERIFY +src\/a\.lua:1 pinned .*verification required: dep 1\.2\.3; the ledger is too large to replay\)/m);
+  assert.match(output.stdout, /1 to verify$/m);
+  output.stdout = '';
+  assert.equal(await checkCommand({ ...args, report: true }), 0, output.stderr);
+  assert.match(output.stdout, /^\| src\/a\.lua:1 pinned .*verification required; the ledger is too large to replay \|$/m);
+  output.stdout = '';
+  assert.equal(await checkCommand({ ...args, json: true }), 0, output.stderr);
+  const { rows: [pinned, unpinned], summary } = JSON.parse(output.stdout);
+  assert.equal(pinned.approval, 'pending');
+  assert.equal(pinned.verification, 'required');
+  assert.equal(pinned.verificationReason, 'the ledger is too large to replay');
+  assert.equal(unpinned.verification, undefined);
+  assert.equal(summary.verify, 1);
+  assert.deepEqual(readFileSync(ledger), before);
 });
 
 test('a fresh recorded pin leaves the plain summary unchanged', t => {

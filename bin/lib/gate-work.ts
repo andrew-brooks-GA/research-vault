@@ -5,16 +5,17 @@ const STOP_REPLAY_ITEMS = 12_000_000;
 const REPEATED_REPLAY_ITEMS = 500_000;
 const TEXT_ITEM_CHARS = 64;
 export const REPLAY_LIMIT = Symbol('claims ledger replay limit');
+export const STOP_REPLAY_LIMIT = Symbol('Stop hook shared claims replay limit');
 export const REPLAY_LIMIT_REASON = 'the ledger is too large to replay';
 
 export type ChargeReplay = (items: number) => void;
-function itemBudget(limit: number, shared?: ChargeReplay): ChargeReplay {
+function itemBudget(limit: number, shared?: ChargeReplay, exhausted = REPLAY_LIMIT): ChargeReplay {
   let remaining = limit;
   return items => {
     if (items > remaining) {
       shared?.(remaining);
       remaining = 0;
-      throw REPLAY_LIMIT;
+      throw exhausted;
     }
     shared?.(items);
     remaining -= items;
@@ -25,7 +26,7 @@ export function replayBudget(shared?: ChargeReplay) {
   return Object.assign(charge, { repeated: itemBudget(REPEATED_REPLAY_ITEMS, charge) });
 }
 export type ReplayBudget = ReturnType<typeof replayBudget>;
-export const stopReplayBudget = () => itemBudget(STOP_REPLAY_ITEMS);
+export const stopReplayBudget = () => itemBudget(STOP_REPLAY_ITEMS, undefined, STOP_REPLAY_LIMIT);
 export const textItems = (text: string | Buffer) => Math.ceil(text.length / TEXT_ITEM_CHARS);
 
 // Charge the input before making any derived arrays, maps or evidence reads.

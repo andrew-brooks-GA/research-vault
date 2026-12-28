@@ -27,7 +27,7 @@ type GateConfig = {
 };
 export type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
-  pending: string[]; damaged?: number; replayLimited?: boolean;
+  pending: string[]; damaged?: number; replayLimited?: boolean; sharedReplayLimited?: true;
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
 type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };

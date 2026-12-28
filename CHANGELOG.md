@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Explain claims replay limits in `check`, `gate changed`, `gate next` and the Stop hook, and require pin verification when replay is cut short.
 - Claims replay hashes each Markdown unit’s earlier text once per replay and shares the section comparison among siblings, keeping older approvals within the budget when a large draft has many short sections.
 
 ## [0.26.0] - 2026-12-28

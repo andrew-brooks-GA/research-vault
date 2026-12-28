@@ -4,7 +4,7 @@ import { screenText } from './screen.ts';
 
 export type ProseRow = ReturnType<typeof checkCitations>[number];
 export type CodeRow = ReturnType<typeof checkCodeLinks>[number] & {
-  approval?: 'approved' | 'pending'; verification?: 'recorded' | 'required';
+  approval?: 'approved' | 'pending'; verification?: 'recorded' | 'required'; verificationReason?: string;
 };
 type RowKeys<Row> = Row extends unknown ? keyof Row : never;
 export type ReportRow<Row> = Row extends unknown ? Row & Partial<Record<Exclude<RowKeys<ProseRow | CodeRow>, keyof Row>, never>> : never;
@@ -29,7 +29,7 @@ export function renderCheckRow(fileReport: { file: string; code?: boolean }, row
   const note = row.reason ? screenText(row.reason) : row.unverified ? `${screenText(row.id)}, unverified` : !fileReport.code && row.id ? `${screenText(row.id)}, ${screenText(row.volatility)}` : '';
   const verification = verifyOnly ? `${VERIFICATION_REQUIRED}: ${screenText(row.key)} ${screenText(row.version, CHECK_DISPLAY_MAX)}` :
     requiresVerification ? VERIFICATION_REQUIRED : '';
-  const tag = [note, ambiguous(row), verification].filter(Boolean).join('; ');
+  const tag = [note, ambiguous(row), verification, row.verificationReason && screenText(row.verificationReason)].filter(Boolean).join('; ');
   const label = verifyOnly ? 'VERIFY' : row.status.toUpperCase();
   return `${label.padEnd(CHECK_STATUS_COLUMN_MIN_WIDTH)} ${where(fileReport, row)}  ${screenText(row.value, CHECK_DISPLAY_MAX)}${tag ? `  (${tag})` : ''}`;
 }

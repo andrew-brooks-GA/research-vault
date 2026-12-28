@@ -276,8 +276,11 @@ function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateRe
 }
 
 function changedPolicy({ repoRoot, absoluteFile, vaultPath }: DraftContext): GateResult {
-  const units = teachGate.changedUnits(repoRoot, absoluteFile, { vaultPath });
-  return result(units.length ? EXIT_FAIL : EXIT_OK, stdout(teachGate.renderChangedUnits(repoRoot, absoluteFile, units)));
+  const { decision: { units }, replayLimited } = teachGate.draftDecision(repoRoot, absoluteFile, { vaultPath });
+  const changed = teachGate.renderChangedUnits(repoRoot, absoluteFile, units);
+  return replayLimited
+    ? result(EXIT_FAIL, stdout(`${changed}reason: ${REPLAY_LIMIT_REASON}; run gate next for the draft\n`))
+    : result(units.length ? EXIT_FAIL : EXIT_OK, stdout(changed));
 }
 
 function recordPolicy(request: RecordRequest, context: DraftContext): GateResult {

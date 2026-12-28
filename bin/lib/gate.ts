@@ -21,7 +21,7 @@ import { markdownProvider } from './gate-markdown.ts';
 import { createGateRecorder } from './gate-record.ts';
 import { renderChangedUnits as renderUnits } from './gate-render.ts';
 import { isRecord } from './unknowns.ts';
-import { chargeReplayRows, replayBudget, REPLAY_LIMIT } from './gate-work.ts';
+import { chargeReplayRows, replayBudget, REPLAY_LIMIT, STOP_REPLAY_LIMIT } from './gate-work.ts';
 import type { ChargeReplay } from './gate-work.ts';
 import { gateDecision, noReplay, snapshotUnits } from './gate-state.ts';
 
@@ -128,18 +128,19 @@ export function createGate(setup: GateSetup) {
       const result = gateDecision({
         ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
       }, pinProblem, charge);
-      return { snapshot, ...result, evidenceForUnit };
+      return { snapshot, ...result, sharedReplayLimited: false, evidenceForUnit };
     };
     try {
       return { content, cut, evidence, ...replay() };
     } catch (error) {
-      if (error !== REPLAY_LIMIT) throw error;
+      if (error !== REPLAY_LIMIT && error !== STOP_REPLAY_LIMIT) throw error;
       const file = ledgerKey(repoRoot, page);
       const snapshot = { ...buildSnapshot(null, page, content, { ...cut, units: [] }, null), file,
         units: cut.units.map(({ id, shipped, invalidatesExactPass }) =>
           ({ id, hash: '', shipped: Boolean(shipped), invalidatesExactPass })),
       };
-      return { content, cut, snapshot, evidence, ...noReplay(snapshot.units), evidenceForUnit: () => ({ entries: [], uncovered: [], pins: [] }) };
+      return { content, cut, snapshot, evidence, ...noReplay(snapshot.units),
+        sharedReplayLimited: error === STOP_REPLAY_LIMIT, evidenceForUnit: () => ({ entries: [], uncovered: [], pins: [] }) };
     }
   }
 
@@ -165,13 +166,14 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256, damaged }, decision, replayLimited } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256, damaged }, decision, replayLimited, sharedReplayLimited } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
     return {
       file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
       ...(!verdict && damaged !== undefined && { damaged }), ...(replayLimited && { replayLimited }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
+      ...(sharedReplayLimited && { sharedReplayLimited: true }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
     };

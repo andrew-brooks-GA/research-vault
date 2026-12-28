@@ -29,12 +29,12 @@ import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
 type StopConfig = NonNullable<Parameters<typeof teachGate.gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
 type MissingVerdict = {
-  file: string; sha256: string; missing?: number; replayLimited?: boolean;
+  file: string; sha256: string; missing?: number; replayLimited?: boolean; sharedReplayLimited?: true;
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
 };
 type OutdatedPin = {
   file: string; line: number; symbol: string | null; id: string; key: string; version: string | null; declared: string | undefined;
-  sha256?: undefined; missing?: undefined; replayLimited?: undefined;
+  sha256?: undefined; missing?: undefined; replayLimited?: undefined; sharedReplayLimited?: undefined;
 };
 type UnverifiedPin = Omit<OutdatedPin, 'declared'> & { unit: string };
 type MissingFit = { file: string; gate: 'fit' };
@@ -70,12 +70,12 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   for (const gatedFile of changedPages) {
     const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now, vaultViews, chargeReplay });
     changedStatuses.set(gatedFile, status);
-    const { verdict, sha256, units, replayLimited } = status;
+    const { verdict, sha256, units, replayLimited, sharedReplayLimited } = status;
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
       const missing = replayLimited ? 0 : teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now, vaultViews);
-      out.push({ file, sha256, ...(missing && { missing }), ...(replayLimited && { replayLimited }) });
+      out.push({ file, sha256, ...(missing && { missing }), ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) });
     }
     if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
@@ -99,7 +99,8 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       // The generic finding already asks for a claims round and record.
       const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
       if (status.replayLimited && !hasGenericFinding) {
-        out.push({ file, sha256: status.sha256, replayLimited: true });
+        const { sha256, replayLimited, sharedReplayLimited } = status;
+        out.push({ file, sha256, replayLimited, ...(sharedReplayLimited && { sharedReplayLimited }) });
         continue;
       }
       for (const { unit, link } of candidates) {
@@ -125,6 +126,9 @@ export function reasonLine(finding: MissingGate): string {
     ? `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
     : null;
   const omitted = 'give the file a plain name to print the next-step command';
+  if (finding.sha256 && finding.sharedReplayLimited) {
+    return `- ${file}: the Stop hook ran out of its shared replay budget. ${command ? `Check this draft on its own with ${command}` : omitted}`;
+  }
   if (finding.sha256 && finding.replayLimited) return `- ${file}: ${REPLAY_LIMIT_REASON}; ${command ? `${command} names the next step` : omitted}`;
   if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; ${command ? `${command} names the next step` : omitted}`;
   if ('unit' in finding) {
