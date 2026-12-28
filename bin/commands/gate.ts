@@ -8,6 +8,7 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { FAIL_AS_SENT, isVerdict, LEDGER_BUSY, VERDICTS } from '../lib/gate-contract.ts';
+import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderEvidence, renderVerification } from '../lib/gate-render.ts';
 import { appendLedgerRow, ledgerReader, ledgerRoot, ledgerTransaction, PACKET_EVENT } from '../lib/gate-ledger.ts';
 import type { LedgerRow, ReadLedger } from '../lib/gate-ledger.ts';
@@ -32,8 +33,6 @@ type StagedGate = ReturnType<typeof teachGate.stagedGates>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
-// A real reply is about ten thousand bytes.
-const REPLY_MAX_BYTES = 262_144;
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 // Keep packet refusal messages readable at their usual lengths.
 const ERROR_DISPLAY_MAX = 4096;

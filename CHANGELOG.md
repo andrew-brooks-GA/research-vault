@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Internal:** a validator for structured claims replies.
+
 - **Gate evidence:** a section without citations takes its enclosing section's. A unit with none is named and no longer brings the whole file's evidence; `<!-- evidence: all -->` asks for that.
 
 - **Gate ledger:** a ledger line that cannot be read no longer passes unnoticed: verdicts recorded before it do not count until it is mended. Recording takes a lock.

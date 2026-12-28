@@ -617,6 +617,8 @@ A vault is a folder of Markdown, so a shared team vault is one kept in a git rep
 
 ## Development
 
+The structured reply validator in `bin/lib/gate-reply.ts` accepts fenced or bare JSON for a supplied review round. It resolves unit handles, checks claims against the round's evidence list and verification requests, and reports unanswered and failing units. Quote checks compare supported claims with supplied entry texts and report matches without changing the unit states. The `gate record` command still uses the table reader.
+
 `npm run check` runs the seven fast checks in the contributor checklist concurrently and runs `npm test` if they all pass.
 
 ```text

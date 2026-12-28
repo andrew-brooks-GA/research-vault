@@ -5,6 +5,10 @@ export const REVIEW_VERDICTS: readonly [typeof PASS, typeof FAIL_AS_SENT] = [PAS
 
 export const CLAIM_VERDICTS: readonly ['supported', 'exceeds-evidence', 'unsupported', 'contradicted'] =
   ['supported', 'exceeds-evidence', 'unsupported', 'contradicted'];
+export const UNIT_RESULTS: readonly ['reviewed', 'no-claims', 'needs-evidence'] =
+  ['reviewed', 'no-claims', 'needs-evidence'];
+export const QUOTE_RESULTS: readonly ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'] =
+  ['exact', 'normalised', 'other-entry', 'missing', 'unchecked'];
 export const CLAIMS_EVENT = 'claims';
 
 export function isVerdict(value: unknown): value is (typeof VERDICTS)[number] {
