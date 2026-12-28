@@ -6,7 +6,7 @@ import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathS
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { fixtureVault, REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv } from './helpers.mjs';
+import { fixtureVault, REPO_ROOT, assertVaultUntouched, outsideVaultRepo, tmpVault, testEnv, vaultSnapshot } from './helpers.mjs';
 import { contentHash } from '../bin/lib/gate-format.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -94,7 +94,7 @@ test('CLI blocks the first stop of each turn until a verdict is recorded', () =>
   const first = stop(false);
   assert.equal(first.code, 0);
   assert.equal(JSON.parse(first.out).decision, 'block');
-  assert.match(JSON.parse(first.out).reason, /^- learn\/lessons\/a\.html: run the research-claims-gate skill; research-vault gate next learn\/lessons\/a\.html names the next step$/m);
+  assert.match(JSON.parse(first.out).reason, /^- learn\/lessons\/a\.html: run the research-claims-gate skill; research-vault gate next 'learn\/lessons\/a\.html' names the next step$/m);
   assert.deepEqual(stop(true), { code: 0, out: '' }, 'the repeated stop of the same turn goes through');
   assert.deepEqual(stop(false), first, 'the first stop of the next turn blocks again, byte for byte');
   claimsFixture(teachGate, root, 'learn/lessons/a.html', 'PASS');
@@ -154,7 +154,7 @@ test('CLI blocks with the file key in the reason', () => {
   utimesSync(join(root, 'learn/lessons/a.html'), now, now);
   const r = hook({ stop_hook_active: false, transcript_path: transcript, cwd: join(root, 'learn') });
   assert.equal(r.code, 0, r.err);
-  assert.equal(r.out, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next learn/lessons/a.html names the next step"}\n');
+  assert.equal(r.out, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next \'learn/lessons/a.html\' names the next step"}\n');
 });
 
 function stopBoundary(t) {
@@ -273,13 +273,33 @@ import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 
 const parsed = (root) => parseProjectConfig(readFileSync(join(root, '.research-vault.json'), 'utf8'), loadSchema(REPO_ROOT));
 
-test('reasonLine screens a line feed in a gated filename at both occurrences', () => {
+test('the Stop hook omits commands for screened filenames', t => {
   const { root, vault } = repo();
-  const file = join(root, 'learn', 'lessons', 'draft\nforged.html');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'learn', 'lessons', 'draft\nGATE_MARKER.html');
   writeFileSync(file, 'a draft\n');
-  const row = missingGates(root, vault, {}, 0).find((m) => m.file === 'learn/lessons/draft\nforged.html');
+  const before = vaultSnapshot(root);
+  const row = missingGates(root, vault, {}, 0).find((m) => m.file === 'learn/lessons/draft\nGATE_MARKER.html');
   assert.equal(reasonLine(row),
-    '- "learn/lessons/draft forged.html" [name screened]: run the research-claims-gate skill; research-vault gate next "learn/lessons/draft forged.html" [name screened] names the next step');
+    '- "learn/lessons/draft GATE_MARKER.html" [name screened]: run the research-claims-gate skill; give the file a plain name to print the next-step command');
+  assert.equal(reasonLine({ file: row.file, line: 1, symbol: 'mark', key: 'dep', version: '2', unit: 'sym:mark' }),
+    '- "learn/lessons/draft GATE_MARKER.html" [name screened]:1 mark: pinned dep=2 has no record for this version; give the file a plain name to print the next-step command for sym:mark');
+  assert.deepEqual(vaultSnapshot(root), before);
+});
+
+test('the Stop hook shell-quotes a plain filename in both commands', t => {
+  const { root, vault } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = "learn/lessons/a' $GATE_MARKER.html";
+  writeFileSync(join(root, file), 'a draft\n');
+  const before = vaultSnapshot(root);
+  const row = missingGates(root, vault, {}, 0).find(item => item.file === file);
+  const quoted = "'learn/lessons/a'\\'' $GATE_MARKER.html'";
+  assert.equal(reasonLine(row),
+    "- learn/lessons/a' $GATE_MARKER.html: run the research-claims-gate skill; research-vault gate next " + quoted + ' names the next step');
+  assert.equal(reasonLine({ file, line: 1, symbol: 'mark', key: 'dep', version: '2', unit: 'sym:mark' }),
+    "- learn/lessons/a' $GATE_MARKER.html:1 mark: pinned dep=2 has no record for this version; run research-vault gate next " + quoted + ' for sym:mark');
+  assert.deepEqual(vaultSnapshot(root), before);
 });
 
 test('reasonLine screens the file and hidden characters in every pinned-link field', () => {
@@ -383,7 +403,7 @@ test('a versions edit reports only the now-equal pin without a record', { timeou
     { file: 'src/b.lua', line: 1, symbol: 'ns.g', id: '2026-01-01-fx-doc', key: 'dep', version: '2.0.0', unit: 'sym:ns.g' },
   ]);
   assert.equal(reasonLine(findings[0]),
-    '- src/b.lua:1 ns.g: pinned dep=2.0.0 has no record for this version; run research-vault gate next src/b.lua for sym:ns.g');
+    '- src/b.lua:1 ns.g: pinned dep=2.0.0 has no record for this version; run research-vault gate next \'src/b.lua\' for sym:ns.g');
   recordCodePin(root, 'src/b.lua');
   assert.deepEqual(missingGates(root, vault, cfg, since), []);
 });
@@ -473,8 +493,8 @@ test('missingGates counts the cited ids this vault lacks, and the reason line na
   const cfg = { gates: { globs: ['docs/*.md'] } };
   const m = missingGates(root, vault, cfg, 0).find((r) => r.file === 'docs/x.md');
   assert.equal(m.missing, 1);
-  assert.equal(reasonLine(m), '- docs/x.md: 1 cited id not in this vault: rebuild that evidence, then run the research-claims-gate skill; research-vault gate next docs/x.md names the next step');
-  assert.equal(reasonLine({ file: 'docs/y.md', sha256: 'x' }), '- docs/y.md: run the research-claims-gate skill; research-vault gate next docs/y.md names the next step');
+  assert.equal(reasonLine(m), '- docs/x.md: 1 cited id not in this vault: rebuild that evidence, then run the research-claims-gate skill; research-vault gate next \'docs/x.md\' names the next step');
+  assert.equal(reasonLine({ file: 'docs/y.md', sha256: 'x' }), '- docs/y.md: run the research-claims-gate skill; research-vault gate next \'docs/y.md\' names the next step');
 });
 
 test('missingGates lists a checked task\'s lesson when only its requirements.json changed (issue 79 D9)', () => {
@@ -548,7 +568,7 @@ for (const [name, event] of [['number', 1], ['string', 'event'], ['list', []]]) 
     const result = runStopEvent(root, event);
     assert.deepEqual(JSON.parse(result.stdout), {
       decision: 'block',
-      reason: 'Gated drafts changed without a claims verdict for their current content:\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next learn/lessons/a.html names the next step',
+      reason: 'Gated drafts changed without a claims verdict for their current content:\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next \'learn/lessons/a.html\' names the next step',
     });
   });
 }
@@ -574,7 +594,7 @@ test('a file URL object as the Stop transcript path uses the twelve-hour window 
   const { href, protocol, hostname, pathname } = pathToFileURL(transcript);
   const result = runStopEvent(root, { cwd: root, transcript_path: { href, protocol, hostname, pathname } });
   assert.equal(result.status, 0);
-  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next learn/lessons/a.html names the next step"}\n');
+  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next \'learn/lessons/a.html\' names the next step"}\n');
 });
 
 test('Stop exits 0 without output when stop_hook_active is the number 1', () => {
@@ -590,7 +610,7 @@ test('Stop blocks a draft when stop_hook_active is the number 0', () => {
   claimsFixture(teachGate, root, join(root, 'learn/lessons/b.html'), 'PASS');
   const result = runStopEvent(root, { cwd: root, stop_hook_active: 0 });
   assert.equal(result.status, 0);
-  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next learn/lessons/a.html names the next step"}\n');
+  assert.equal(result.stdout, '{"decision":"block","reason":"Gated drafts changed without a claims verdict for their current content:\\n- learn/lessons/a.html: run the research-claims-gate skill; research-vault gate next \'learn/lessons/a.html\' names the next step"}\n');
   assert.equal(result.stderr, '');
 });
 
@@ -616,7 +636,7 @@ test('missingGates passes its invalid date on and omits the missing-citation cou
   writeFileSync(join(root, 'docs', 'x.md'), '# X\n\n<!-- evidence: 2026-09-09-not-here -->\n\nA claim.\n');
   const cfg = { gates: { globs: ['docs/*.md'] } };
   const row = missingGates(root, vault, cfg, 0, new Date(NaN)).find((r) => r.file === 'docs/x.md');
-  assert.equal(reasonLine(row), '- docs/x.md: run the research-claims-gate skill; research-vault gate next docs/x.md names the next step');
+  assert.equal(reasonLine(row), '- docs/x.md: run the research-claims-gate skill; research-vault gate next \'docs/x.md\' names the next step');
 });
 
 test('Stop reads the current time once when multiple drafts need evidence checks', () => {

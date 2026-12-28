@@ -3,6 +3,9 @@ export const [PASS, FAIL_AS_SENT, MERIT] = VERDICTS;
 export const PASSING_VERDICTS: readonly [typeof PASS, typeof MERIT] = [PASS, MERIT];
 export const REVIEW_VERDICTS: readonly [typeof PASS, typeof FAIL_AS_SENT] = [PASS, FAIL_AS_SENT];
 
+export const FINDING_ID_DIGITS = 8;
+export const FINDING_ID_SOURCE = `F-[a-f0-9]{${FINDING_ID_DIGITS}}`;
+
 export const CLAIM_VERDICTS: readonly ['supported', 'exceeds-evidence', 'unsupported', 'contradicted'] =
   ['supported', 'exceeds-evidence', 'unsupported', 'contradicted'];
 export const UNIT_RESULTS: readonly ['reviewed', 'no-claims', 'needs-evidence'] =

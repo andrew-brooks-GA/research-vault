@@ -49,7 +49,7 @@ const cases = [
     const { project } = gatedDraft(root);
     return {
       event: { cwd: project, stop_hook_active: false },
-      stdout: jsonLine({ decision: 'block', reason: 'Gated drafts changed without a claims verdict for their current content:\n- draft.md: run the research-claims-gate skill; research-vault gate next draft.md names the next step' }),
+      stdout: jsonLine({ decision: 'block', reason: 'Gated drafts changed without a claims verdict for their current content:\n- draft.md: run the research-claims-gate skill; research-vault gate next \'draft.md\' names the next step' }),
     };
   }, 'hooks/stop-gate.ts'],
   ['scripts/deps.mjs', () => ({ args: ['npm:test'], stdout: /^npm \.github\/workflows\/ci\.yml$/m }), 'scripts/deps.ts'],

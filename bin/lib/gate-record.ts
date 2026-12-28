@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
+import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
 import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
@@ -12,8 +12,7 @@ import { RUN_KEY } from './research-run.ts';
 import { isPlainName, screenName, screenText } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 
-const FINDING_DIGITS = 8;
-const FINDING_ID = /\bF-[a-f0-9]{8}\b/g;
+const FINDING_ID = new RegExp(`\\b${FINDING_ID_SOURCE}\\b`, 'g');
 const HASH_DISPLAY_DIGITS = 12;
 const HEADING_TITLE_GROUP = 2;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
@@ -163,7 +162,7 @@ function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, re
 
 function findingsOf(reply: ValidatedReply, reviewHash: string) {
   const finding = (unit: string, claim: string, fix: string, verdict: string) => ({
-    id: `F-${contentHash(JSON.stringify([reviewHash, unit, claim])).slice(0, FINDING_DIGITS)}`,
+    id: `F-${contentHash(JSON.stringify([reviewHash, unit, claim])).slice(0, FINDING_ID_DIGITS)}`,
     unit, claim: screenText(claim), fix: screenText(fix), verdict,
   });
   return [

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { nextAction } from '../bin/lib/gate-next.ts';
-import { captureCommandOutput, fixtureVault, gateReplyText, parseArgs, tmpVault } from './helpers.mjs';
+import { captureCommandOutput, fixtureVault, gateReplyText, parseArgs, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const FINDING = { id: 'F-12345678', unit: 'sec:draft', verdict: 'unsupported', claim: 'A claim.', fix: 'Narrow the claim.' };
 const REVIEWING = { unit: 'sec:draft', needs: 'review', failedRounds: 0, findings: [] };
@@ -42,9 +42,9 @@ test('two unusable replies in a row give ask-person', () => {
   const row = { format: 2, event: 'claims-unusable', reviewHash: 'current', reason: 'Missing round code.' };
   assert.equal(nextAction({ ...STATE, rows: [row] }).action, 'review');
   assert.equal(nextAction({ ...STATE, rows: [row, { ...row, reviewHash: 'earlier' }] }).action, 'review');
-  const next = nextAction({ ...STATE, rows: [row, { ...row, reason: 'Bad JSON.' }] });
+  const next = nextAction({ ...STATE, rows: [row, { ...row, reason: 'Bad JSON.\u2028GATE_MARKER\u202e' }] });
   assert.equal(next.action, 'ask-person');
-  assert.deepEqual(next.reasons, ['Missing round code.', 'Bad JSON.']);
+  assert.deepEqual(next.reasons, ['Missing round code.', 'Bad JSON. GATE_MARKER']);
 });
 
 test('an unchanged failing unit gives correct', () => {
@@ -95,18 +95,18 @@ const FAILED = { 'sec:draft': {
   result: 'reviewed', claims: [{ claim: 'A disputed fact.', verdict: 'unsupported', evidence: [], fix: 'Narrow the claim.' }],
 } };
 
-function setup(t) {
+function setup(t, name = 'my draft.md', body = `# Draft\n\nSee ${ENTRY}.\n`) {
   const root = realpathSync(tmpVault('rv-next-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
   assert.equal(realpathSync(vault), join(root, 'vault'));
-  const draft = join(root, 'my draft.md');
+  const draft = join(root, name);
   const ledger = join(root, LEDGER_FILENAME);
   const log = join(root, 'GATE-LOG.md');
   const reply = join(root, 'reply.json');
   const output = captureCommandOutput(t);
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));
-  writeFileSync(draft, `# Draft\n\nSee ${ENTRY}.\n`);
+  writeFileSync(draft, body);
   const gate = async (status, ...words) => {
     output.stdout = output.stderr = '';
     const code = await run(parseArgs(['gate', ...words, '--cwd', root]));
@@ -125,7 +125,7 @@ function setup(t) {
     return gate(0, 'record', draft, '--reply', reply, '--expect', round.reviewHash);
   };
   const evidence = async () => JSON.parse(await gate(0, 'evidence', draft, '--changed', '--json'));
-  return { root, draft, ledger, log, vault, gate, follow, next, evidence, record };
+  return { root, draft, ledger, log, vault, gate, follow, next, evidence, record, output };
 }
 
 test('a failing unit gives review after its cited entry was changed in the vault', async t => {
@@ -177,4 +177,64 @@ test('a scripted reviewer that follows gate next through one failed round ends a
   const second = JSON.parse(await fixture.follow(next.commands[0], ['--json']));
   assert.match(await fixture.record(second), /\nnext: none\n$/);
   assert.match(await fixture.gate(0, 'next', fixture.draft), /^next: none\nPASS\n$/);
+});
+
+test('gate next screens ledger findings in text and JSON', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const row = JSON.parse(readFileSync(fixture.ledger, 'utf8'));
+  const [{ id }] = row.findings;
+  row.findings[0].claim = 'A\nGATE_MARKER\u202e claim.';
+  row.findings[0].fix = 'A\u2028GATE_MARKER\u001b fix.';
+  writeFileSync(fixture.ledger, JSON.stringify(row) + '\n');
+  const before = vaultSnapshot(fixture.root);
+  const line = id + ' sec:draft: A GATE_MARKER claim. A GATE_MARKER fix.';
+  assert.equal((await fixture.gate(1, 'next', fixture.draft)).split('\n')[1], line);
+  const next = await fixture.next();
+  assert.deepEqual(next.reasons.slice(0, 1), [line]);
+  assert.deepEqual(next.findings.map(({ claim, fix }) => [claim, fix]), [
+    ['A GATE_MARKER claim.', 'A GATE_MARKER fix.'],
+  ]);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('a malformed finding ID is ignored in next and MERIT output', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const row = JSON.parse(readFileSync(fixture.ledger, 'utf8'));
+  const [finding] = row.findings;
+  row.findings.push({ ...finding, id: 'F-22345678\nGATE_MARKER' });
+  writeFileSync(fixture.ledger, JSON.stringify(row) + '\n');
+  const heading = 'Decision\u202e GATE_MARKER';
+  writeFileSync(fixture.log, '## ' + heading + '\nNo findings listed here.\n');
+  const before = vaultSnapshot(fixture.root);
+  const round = await fixture.evidence();
+  const text = await fixture.gate(1, 'next', fixture.draft);
+  assert.doesNotMatch(text, /GATE_MARKER/);
+  assert.deepEqual((await fixture.next()).findings.map(({ id }) => id), [finding.id]);
+  assert.equal(await fixture.gate(1, 'record', fixture.draft, 'MERIT', heading, '--expect', round.reviewHash), '');
+  assert.match(fixture.output.stderr, /GATE-LOG\.md needs the finding ids F-[a-f0-9]{8}; nothing recorded\n$/);
+  assert.doesNotMatch(fixture.output.stderr, /GATE_MARKER/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('gate next omits commands for a draft path with hidden characters', async t => {
+  const fixture = setup(t, 'draft\nGATE_MARKER\u001b\u202e.md');
+  const before = vaultSnapshot(fixture.root);
+  const reason = 'Cannot safely print the command. Use plain paths and arguments.';
+  assert.equal(await fixture.gate(1, 'next', fixture.draft), 'next: review\n' + reason + '\nunits: sec:draft\n');
+  const next = await fixture.next();
+  assert.equal(next.file, 'draft GATE_MARKER.md');
+  assert.deepEqual(next.commands, []);
+  assert.deepEqual(next.reasons, [reason]);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('gate next screens display unit names in JSON', async t => {
+  const fixture = setup(t, 'my draft.html', '<div data-block="a\u202eGATE_MARKER">See ' + ENTRY + '.</div>\n');
+  const before = vaultSnapshot(fixture.root);
+  const next = await fixture.next();
+  assert.ok(next.units.some(({ unit }) => unit === 'aGATE_MARKER'));
+  assert.doesNotMatch(await fixture.gate(1, 'next', fixture.draft), /\u202e/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
 });

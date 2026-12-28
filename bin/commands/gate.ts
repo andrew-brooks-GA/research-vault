@@ -262,7 +262,14 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
 function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateResult {
   const next = nextForDraft(context, extra);
   const exitCode = next.action === 'none' ? EXIT_OK : EXIT_FAIL;
-  return result(exitCode, json ? { stream: 'json', value: next } : stdout(renderNext(next) + '\n'));
+  if (!json) return result(exitCode, stdout(renderNext(next) + '\n'));
+  const { file, units, findings, ledger } = next;
+  return result(exitCode, { stream: 'json', value: {
+    ...next, file: screenText(file, Infinity),
+    units: units.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
+    findings: findings.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
+    ...(ledger && { ledger: { ...ledger, path: screenText(ledger.path, Infinity) } }),
+  } });
 }
 
 function changedPolicy({ repoRoot, absoluteFile, vaultPath }: DraftContext): GateResult {

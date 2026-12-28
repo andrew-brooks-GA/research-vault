@@ -19,7 +19,8 @@ import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';
 import { langFor, codeFiles, codeUnits, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
-import { screenName, screenText } from '../bin/lib/screen.ts';
+import { shellQuote } from '../bin/lib/host-install.ts';
+import { isPlainName, screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
@@ -112,9 +113,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 export function reasonLine(finding: MissingGate): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
-  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; research-vault ${GATE_NEXT_COMMAND} ${file} names the next step`;
+  const command = isPlainName(finding.file)
+    ? `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
+    : null;
+  const omitted = 'give the file a plain name to print the next-step command';
+  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; ${command ? `${command} names the next step` : omitted}`;
   if ('unit' in finding) {
-    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; run research-vault ${GATE_NEXT_COMMAND} ${file} for ${screenName(finding.unit)}`;
+    return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; ${command ? `run ${command} for ${screenName(finding.unit)}` : `${omitted} for ${screenName(finding.unit)}`}`;
   }
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
 }

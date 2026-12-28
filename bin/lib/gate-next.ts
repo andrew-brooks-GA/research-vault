@@ -29,11 +29,17 @@ export function nextAction(state: NextState) {
   const { file, units, verdict, ledger, citations, rows, draftReviewHash, final, log } = state;
   const findings = units.flatMap(unit => unit.findings.map(({ unchanged: _unchanged, ...finding }) => finding));
   const base = {
-    file, units: units.map(({ findings: _findings, ...unit }) => unit), findings, reviewHash: null,
+    file, units: units.map(({ findings: _findings, ...unit }) => unit), findings,
   };
-  const result = (action: Action, reasons: readonly string[] = [], commands: readonly string[] = []) =>
-    ({ ...base, action, reasons, commands });
-  if (ledger) return { ...result('repair-ledger', [`${screenName(ledger.path)}: inspect ledger lines ${ledger.lines.join(', ')}`]), ledger };
+  const result = (action: Action, reasons: readonly string[] = [], commands: readonly string[] = [], reviewHash: string | null = null) => {
+    const printable = commands.filter(command => screenText(command, Infinity) === command);
+    return {
+      ...base, action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
+      reasons: printable.length === commands.length ? reasons : [...reasons, 'Cannot safely print the command. Use plain paths and arguments.'],
+      reviewHash: printable.length && printable[0] === commands[0] ? reviewHash : null,
+    };
+  };
+  if (ledger) return result('repair-ledger', [`${screenName(ledger.path)}: inspect ledger lines ${ledger.lines.join(', ')}`]);
   if (verdict) return result('none', [verdict]);
   if (citations.length) return result('fix-citations', citations);
 
@@ -64,14 +70,14 @@ export function nextAction(state: NextState) {
   const commands = merit ? [merit.command + scripts] : [];
   const reviewHash = merit?.reviewHash ?? null;
   if (deciding) {
-    return { ...result('decide', [
+    return result('decide', [
       ...findings.map(findingLine),
       `A judgement is needed. Record the decisions and finding ids in ${screenName(log)}.`,
-    ], [...commands, ...(final ? [] : [state.commands.final])]), reviewHash };
+    ], [...commands, ...(final ? [] : [state.commands.final])], reviewHash);
   }
-  return { ...result('read-scripts', [
+  return result('read-scripts', [
     `Read the scripts and compare them with the draft. Record the decision in ${screenName(log)}.`,
-  ], commands), reviewHash };
+  ], commands, reviewHash);
 }
 
 function findingLine({ id, unit, claim, fix }: Finding): string {

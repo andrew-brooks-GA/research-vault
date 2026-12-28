@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Claims gate output:** screen ledger findings and display names, shell-quote the Stop hook’s draft arguments, and omit next-step commands when screening would change them.
+
 - **Lint, a title that is a list or a map (`bin/lib/lintrules.ts`):** For an entry that passes the shared shape check, `lint` and `lint --check` report `TITLE_SHAPE` and exit 1 for a list or map title, where they could print `lint: clean`. A vault that passed can fail its next `lint --check` for this. Put quotes around a title that starts with `[` and ends with `]`.
 - **Post-edit hook, the vault's path in quotes (`hooks/post-tool-use.ts`):** the sentence that asks the model to tell the user of a writer lock gives the vault's path as a JSON string in double quotes, so that the words of a folder name stay inside the quotes. ` [path escaped]` follows it when the string holds an escape. Before, the sentence gave a path made of ordinary words unquoted.
 - **Post-edit hook, failed manifest rebuild:** when the manifest cannot be rebuilt after an edit, the hook says so, gives the error code when there is one, names the command that rebuilds it, and still shows the edited entry’s findings. Before, it reported neither the failure nor the findings.

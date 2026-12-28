@@ -1,10 +1,11 @@
 // Replay approvals, support and findings against a supplied draft and evidence snapshot.
-import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIM_VERDICTS, FAIL_AS_SENT, MERIT, PASS, ROUND_LIMIT, ROW_FORMAT } from './gate-contract.ts';
+import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIM_VERDICTS, FAIL_AS_SENT, FINDING_ID_SOURCE, MERIT, PASS, ROUND_LIMIT, ROW_FORMAT } from './gate-contract.ts';
 import { contentApproval, endedUnits, isPassingRow, legacyGateDecision, passing, pinFreshness, readPinRecords, versionVerification } from './gate-decision.ts';
 import type { pinProblem } from './codelinks.ts';
 import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
 import type { GateCut, GatePin, GateUnit } from './gate-contract.ts';
+import { screenText } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -56,12 +57,14 @@ const strings = (value: unknown): string[] => Array.isArray(value) ?
 const hashList = (value: unknown) => new Map(isRecord(value) ?
   Object.entries(value).flatMap(([name, hash]) => typeof hash === 'string' ? [[name, hash]] : []) : []);
 
+const FINDING_ID = new RegExp(`^${FINDING_ID_SOURCE}$`);
+
 function readFinding(value: unknown): Finding | undefined {
   if (!isRecord(value)) return undefined;
   const { id, unit, claim, fix } = value;
   const verdict = CLAIM_VERDICTS.find(candidate => candidate === value.verdict);
-  if (typeof id === 'string' && typeof unit === 'string' && typeof claim === 'string' &&
-      typeof fix === 'string' && verdict) return { id, unit, claim, fix, verdict };
+  if (typeof id === 'string' && FINDING_ID.test(id) && typeof unit === 'string' && typeof claim === 'string' &&
+      typeof fix === 'string' && verdict) return { id, unit, claim: screenText(claim), fix: screenText(fix), verdict };
   return undefined;
 }
 
