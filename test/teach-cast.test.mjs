@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 // Issue 65 (spec 47 D1, D2): the cast scan and transcript, `teach cast`, the replay's lint codes, and a replay served,
 // exported and mounted; on workspaces built here from a copy of test/fixtures/teach, each removed at the end.
 import { test } from 'node:test';
@@ -164,7 +165,7 @@ function replayRepo({ castText = CLEAN, replay = REPLAY } = {}) {
   const html = readFileSync(p, 'utf8');
   assert.match(html, FIX_REPLAY);
   writeFileSync(p, html.replace(FIX_REPLAY, () => replay));
-  teachGate.recordVerdict(repo, p, 'PASS');
+  claimsFixture(teachGate, repo, p, 'PASS');
   acceptFixtureFit(repo, p);
   return { repo, vault, ws };
 }

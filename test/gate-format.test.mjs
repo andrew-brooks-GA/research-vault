@@ -47,9 +47,12 @@ test('the Markdown provider cuts sections and table rows with separate hash inpu
 
   assert.deepEqual(markdownProvider(draft), {
     units: [
-      { id: 'sec:places', hashInput: '# Places\n| Name |\n| --- |', invalidatesExactPass: 'never' },
-      { id: 'sec:places/lake', hashInput: '| Lake |', invalidatesExactPass: 'never' },
-      { id: 'sec:places#', hashInput: '# Places\nMore.', invalidatesExactPass: 'never' },
+      { id: 'sec:places', hashInput: '["markdown-2","section",[],"","# Places\\n| Name |\\n| --- |",[]]', invalidatesExactPass: 'never',
+        earlier: { hashInput: '# Places\n| Name |\n| --- |', section: 'sec:places', enclosing: [], tables: 1 } },
+      { id: 'sec:places/lake', hashInput: '["markdown-2","row",["Places"],"| Name |","| Lake |",[]]', invalidatesExactPass: 'never',
+        earlier: { hashInput: '| Lake |', section: 'sec:places', enclosing: [], tables: 1 } },
+      { id: 'sec:places#', hashInput: '["markdown-2","section",[],"","# Places\\nMore.",[]]', invalidatesExactPass: 'never',
+        earlier: { hashInput: '# Places\nMore.', section: 'sec:places#', enclosing: [], tables: 0 } },
     ],
     ranges: [
       { unit: 'sec:places', start: 1, end: 4 },
@@ -144,7 +147,7 @@ test('the code provider omits the pins property for an unpinned unit', () => {
 
 test('unitHashes falls through to Markdown when a language has no linked declaration', () => {
   assert.deepEqual(teachGate.unitHashes('# Overview\n\nDetails.\n', LANGS['.sh'], 'example.sh'), {
-    'sec:overview': 'fb5e3022b4a58e074695081e88727b4576ba6a50e547194364f92a35f5b3b514',
+    'sec:overview': '25fcb1d591fc130ab97a41b313a6f1ecb293209ed7ab3fa9f0b6e73cb01dbeae',
   });
 });
 

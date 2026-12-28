@@ -1,4 +1,5 @@
-import type { GateFormatProvider, GateUnit } from './gate-format.ts';
+import { extractCitations, hasProseLine } from './citations.ts';
+import type { GateCut, GateFormatProvider, GateUnit } from './gate-format.ts';
 
 type UnitStart = { unit: string; start: number };
 export type MarkdownUnit = UnitStart & { end: number; row?: true };
@@ -91,6 +92,39 @@ export function proseHashInputs(text: string, ranges: readonly MarkdownUnit[]): 
   }));
 }
 
+type Citation = ReturnType<typeof extractCitations>[number];
+type EvidenceBasis = 'own' | 'section' | 'parent' | 'none' | 'whole-draft';
+export type Basis = { basis: EvidenceBasis; from?: string };
+
+const WHOLE_DRAFT_MARKER = '<!-- evidence: all -->';
+export type UnitSelection = Basis & { unit: string; section: string; row: boolean; text: string; citations: readonly Citation[] };
+export function markdownEvidence(cut: GateCut, all: readonly Citation[]): UnitSelection[] {
+  const ranges = new Map(cut.ranges.map(range => [range.unit, range]));
+  const parents: { unit: string; level: number; citations: readonly Citation[] }[] = [];
+  let section: UnitSelection | undefined;
+  return cut.units.map(({ id: unit, hashInput, earlier }) => {
+    const text = (earlier?.hashInput ?? hashInput).toString();
+    const own = extractCitations(text);
+    if (ranges.get(unit)?.row && section) {
+      const row = { unit, section: section.unit, row: true, text };
+      if (own.length) return { ...row, basis: 'own', citations: own };
+      if (section.basis === 'none') return { ...row, basis: 'none', citations: [] };
+      return { ...row, basis: 'section', from: section.unit, citations: section.citations };
+    }
+    const level = HEADING_RE.test(text.split('\n', 1)[0] ?? '') ? /^#+/.exec(text)?.[0].length : undefined;
+    while (level !== undefined && (parents.at(-1)?.level ?? 0) >= level) parents.pop();
+    const parent = level === undefined ? undefined : parents.findLast(candidate => candidate.citations.length > 0);
+    const fields = { unit, section: unit, row: false, text };
+    const whole = text.includes(WHOLE_DRAFT_MARKER) && hasProseLine(text, WHOLE_DRAFT_MARKER);
+    if (whole) section = { ...fields, basis: 'whole-draft', citations: all };
+    else if (own.length) section = { ...fields, basis: 'own', citations: own };
+    else if (parent) section = { ...fields, basis: 'parent', from: parent.unit, citations: parent.citations };
+    else section = { ...fields, basis: 'none', citations: [] };
+    if (level !== undefined) parents.push({ unit, level, citations: whole ? [] : own });
+    return section;
+  });
+}
+
 type IdentityEvidence = {
   unit: string;
   basis: string;
@@ -136,7 +170,8 @@ export function markdownIdentities(text: string, evidence: readonly IdentityEvid
 export const markdownProvider: GateFormatProvider = ({ text }) => {
   const ranges = mdUnits(text);
   if (!ranges.length) return undefined;
-  return { units: proseHashInputs(text, ranges), ranges, markdown: true };
+  const cut: GateCut = { units: proseHashInputs(text, ranges), ranges, markdown: true };
+  return { ...cut, units: markdownIdentities(text, markdownEvidence(cut, extractCitations(text))) };
 };
 
 export type UnitRange = Readonly<MarkdownUnit>;

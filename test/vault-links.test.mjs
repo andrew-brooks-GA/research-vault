@@ -364,7 +364,7 @@ test('Stop skips an outside vault ledger and gate record refuses it', t => {
   assert.match(result.systemMessage, /skipped/);
   assert.ok(namesPath(result.systemMessage, LEDGER_FILENAME));
 
-  const gate = runCli(vault, 'gate', 'record', draft, 'PASS');
+  const gate = runCli(vault, 'gate', 'record', draft, 'MERIT', 'Fixture', '--manual');
   assert.equal(gate.status, 2, gate.stderr);
   assert.ok(namesPath(gate.stderr, LEDGER_FILENAME), gate.stderr);
   assert.deepEqual(readFileSync(other), bytes);

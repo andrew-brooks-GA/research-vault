@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 // The generated course page of a short course (bin/lib/short-course.ts): what teach course and teach publish write, what
 // they leave alone, and what teach lint and teach export say of a page that is not what the command writes.
 import { test } from 'node:test';
@@ -107,7 +108,7 @@ function workspace(t, { mission = MISSION, path = PATH_MD, page = PAGE, course, 
   const checked = (file) => {
     const subject = shortSubject(join(ws, file));
     recordShort(subject, vault, { event: 'reader', sha256: createHash('sha256').update(readFileSync(subject.abs)).digest('hex'), verdict: 'GETS THROUGH' }, new Date('2026-12-21T12:00:00Z'));
-    teachGate.recordVerdict(ws, subject.abs, 'PASS');
+    claimsFixture(teachGate, ws, subject.abs, 'PASS');
   };
   if (published) recordShort(shortSubject(join(ws, FIRST)), vault, { event: 'publish', sha256: createHash('sha256').update(page).digest('hex') }, new Date('2026-12-21T13:00:00Z'));
   return { root, ws, index, ledger, checked, askConfirm, confirm, course: () => readFileSync(index, 'utf8') };

@@ -1,14 +1,15 @@
 // Replay approvals, support and findings against a supplied draft and evidence snapshot.
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIM_VERDICTS, FAIL_AS_SENT, MERIT, PASS, ROUND_LIMIT, ROW_FORMAT } from './gate-contract.ts';
-import { contentApproval, endedUnits, isPassingRow, passing, readPinRecords, versionVerification } from './gate-decision.ts';
-import type { GateSnapshot } from './gate-decision.ts';
+import { contentApproval, endedUnits, isPassingRow, legacyGateDecision, passing, pinFreshness, readPinRecords, versionVerification } from './gate-decision.ts';
+import type { pinProblem } from './codelinks.ts';
+import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
 import type { GateCut, GatePin, GateUnit } from './gate-format.ts';
 import { isRecord } from './unknowns.ts';
 
 type Row = Readonly<Record<string, unknown>>;
 type EntryPrint = Readonly<{ id: string; print: string | null }>;
-type EvidencePrints = Readonly<{
+export type EvidencePrints = Readonly<{
   entries: readonly EntryPrint[];
   uncovered: readonly string[];
   pins: readonly Readonly<GatePin & { evidence: string | null }>[];
@@ -232,6 +233,8 @@ export function reduceGate(input: GateStateInput) {
   const legacyRows: { row: Row; order: number; ended: ReadonlyMap<string, string[]> }[] = [];
   let previous = hashes;
   let histories = new Map(current.map(({ id }) => [id, blankHistory()]));
+  const endedApprovals = new Map<string, Set<string>>();
+  let reviewerChanged = false;
   let final = false;
 
   for (const [order, row] of input.rows.entries()) {
@@ -239,6 +242,8 @@ export function reduceGate(input: GateStateInput) {
     const pass = row.event === CLAIMS_EVENT && passing(row.verdict);
     const installed = pass && isPassingRow(row, input.file, input.reviewerHashes) &&
       (row.format !== ROW_FORMAT || typeof row.reviewer === 'string');
+    if (pass && row.format === ROW_FORMAT && typeof row.reviewer === 'string' &&
+        !input.reviewerHashes.includes(row.reviewer)) reviewerChanged = true;
     const ended = installed ? endedUnits(row, id => input.excerptPrints.get(id)) : new Map<string, string[]>();
     if (row.format !== ROW_FORMAT) {
       if (!pass || (row.format !== undefined && row.format !== 1)) continue;
@@ -270,7 +275,13 @@ export function reduceGate(input: GateStateInput) {
         const hash = previous.get(name), history = histories.get(name);
         if (hash === undefined || !history || !listed.has(name)) continue;
         clearFindings(history);
-        if (installed && !ended.has(name)) {
+        const fallen = ended.get(name);
+        if (fallen && hashes.get(name) === hash) {
+          const ids = endedApprovals.get(name) ?? new Set<string>();
+          for (const id of fallen) ids.add(id);
+          endedApprovals.set(name, ids);
+        }
+        if (installed && !fallen) {
           const standing = history.approvals.get(hash);
           if (standing) standing.push({ row, order });
           else history.approvals.set(hash, [{ row, order }]);
@@ -342,5 +353,25 @@ export function reduceGate(input: GateStateInput) {
     (allApproved || exactLegacy) && approvals.size ?
       ([...approvals].some(row => row.verdict === MERIT) ? MERIT : PASS) +
         (approvals.size > 1 ? ' (by unit)' : '') : null;
-  return { units, final, verdict: verdict && manual ? `${verdict} (manual)` : verdict, manual };
+  return { units, final, verdict: verdict && manual ? `${verdict} (manual)` : verdict, manual, reviewerChanged, endedApprovals };
+}
+
+export function gateDecision(snapshot: GateSnapshot, input: GateStateInput, compare: typeof pinProblem) {
+  const reduced = reduceGate(input);
+  const legacy = legacyGateDecision({ ...snapshot, rows: snapshot.rows.filter(row => row.format !== ROW_FORMAT) }, compare);
+  const pending = snapshot.units.filter(({ id, shipped }) => !shipped && !reduced.units.get(id)?.approval).map(({ id }) => id);
+  const freshness = pinFreshness(snapshot, compare);
+  const verification = versionVerification(snapshot);
+  const ended = [...new Set([...(legacy.approval.ended ?? []), ...pending.flatMap(unit => [...(reduced.endedApprovals.get(unit) ?? [])])])];
+  const approval: GateDecision['approval'] = {
+    verdict: reduced.verdict,
+    pending,
+    units: pending,
+    ts: [...reduced.units.values()].findLast(unit => unit.approval)?.approval?.ts ?? legacy.approval.ts,
+    ...(!reduced.verdict && (reduced.reviewerChanged || legacy.approval.reviewerChanged) && { reviewerChanged: true }),
+    ...(!reduced.verdict && ended.length && { ended }),
+  };
+  const verdict = freshness.length || verification.length ? null : reduced.verdict;
+  const units = [...new Set([...pending, ...verification.map(pin => pin.unit)])];
+  return { reduced, decision: { approval, freshness, verification, verdict, units } };
 }

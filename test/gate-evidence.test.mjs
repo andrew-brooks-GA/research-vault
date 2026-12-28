@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +21,7 @@ function draft(t, text, edited) {
   const file = join(root, 'draft.md');
   writeFileSync(file, text);
   if (edited !== undefined) {
-    teachGate.recordVerdict(root, file, 'PASS');
+    claimsFixture(teachGate, root, file, 'PASS');
     writeFileSync(file, edited);
   }
   async function evidence(json = true, extra) {
@@ -60,7 +61,7 @@ test('a changed unit with no evidence adds nothing to the list and is printed ev
   const { evidence } = draft(t, text, text.replace('Original.', 'Revised.'));
   const out = await evidence(false);
   assert.doesNotMatch(out, new RegExp(SOURCE));
-  assert.match(out, /^unit sec:uncited draft\.md:3-4 prose evidence:none$/m);
+  assert.match(out, /^unit sec:uncited draft\.md:3-4 prose u1 evidence:none$/m);
 });
 
 test('a section marked evidence: all lists the draft evidence', async t => {

@@ -1,6 +1,6 @@
 // Shared temp-vault builder for graph tests: hand-writes lint-shaped entries by id.
 import assert from 'node:assert/strict';
-import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
@@ -11,6 +11,7 @@ import { writeEntry, TYPE_FOLDER } from '../bin/lib/fsutil.ts';
 import { lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { loadSchema, fieldOrder } from '../bin/lib/schema.ts';
 import { commandOptionTables, commandRegistry } from '../bin/command-registry.ts';
+import { LEDGER_FILENAME, reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { parseArgs as parseCommandArgs } from '../bin/lib/args.ts';
 
 const optionTables = commandOptionTables(commandRegistry);
@@ -246,4 +247,59 @@ export function captureCommandOutput(t) {
     });
   }
   return output;
+}
+
+// Seed an approval for tests of a ledger reader. Recorder tests use the public command.
+export function claimsFixture(gate, root, file, verdict, { note, now = new Date(), reviewer = reviewerHash(), run, fields } = {}) {
+  const { sha256, units } = gate.draftState(root, file);
+  const row = { format: 2, ts: now.toISOString(), event: 'claims', file: gate.ledgerKey(root, file), sha256, verdict, units,
+    ...(verdict !== 'FAIL-as-sent' && { covers: Object.keys(units) }),
+    ...(reviewer && { reviewer }), ...(note !== undefined && { note }), ...(run && { run }), ...fields };
+  appendFileSync(join(root, LEDGER_FILENAME), JSON.stringify(row) + '\n');
+  return row;
+}
+
+export function gateReplyText({ reviewHash, units }, answers = {}, reject = false) {
+  return JSON.stringify({
+    round: 'r-' + reviewHash.slice(0, 12),
+    units: units.filter(unit => unit.handle).flatMap(unit => {
+      if (Object.hasOwn(answers, unit.unit)) {
+        const answer = answers[unit.unit];
+        return answer === null ? [] : [{ unit: unit.handle, ...answer }];
+      }
+      const claims = (unit.verify ?? []).map(({ id, key, version }) => ({
+        claim: 'Verification fixture', pin: `${id}@${key}=${version}`, verdict: 'supported', evidence: [{ id, quote: '' }],
+      }));
+      if (reject) claims.push({ claim: 'A fixture claim', verdict: 'unsupported', evidence: [], fix: 'Supply evidence.' });
+      return [{ unit: unit.handle, result: reject && unit.basis === 'none' ? 'needs-evidence' : claims.length ? 'reviewed' : 'no-claims', claims }];
+    }),
+    outside: [],
+  });
+}
+
+export function submitGateReply(call, file, { expect, changed = true, reject = false, extra = [], acknowledge = true } = {}) {
+  const list = call('evidence', file, ...(changed ? ['--changed'] : []), '--json', ...extra);
+  if (list.code !== 0) return list;
+  const evidence = JSON.parse(list.out);
+  const scratch = tmpVault('rv-gate-reply-');
+  const reply = join(scratch, 'reply.json');
+  try {
+    writeFileSync(reply, gateReplyText(evidence, {}, reject));
+    return call('record', file, '--reply', reply, '--expect', expect ?? evidence.reviewHash,
+      ...(acknowledge ? ['--ack-scripts'] : []), ...extra);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export function reopenClaimsFixture(gate, root, file, unit) {
+  const { units } = gate.draftState(root, file);
+  assert.ok(units[unit], `fixture draft has unit ${unit}`);
+  return claimsFixture(gate, root, file, 'FAIL-as-sent', {
+    fields: {
+      format: 2, asked: [unit],
+      judged: { [unit]: { state: 'failing', hash: units[unit], entries: [], uncovered: [], pins: [] } },
+      findings: [{ id: 'F-01234567', unit, verdict: 'unsupported', claim: 'Fixture finding.', fix: 'Narrow.' }],
+    },
+  });
 }

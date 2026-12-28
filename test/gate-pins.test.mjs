@@ -8,7 +8,7 @@ import { parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { dispatchHash } from '../bin/lib/gate-round.ts';
+import { planRound, prepareRound } from '../bin/lib/gate-round.ts';
 
 const NOW = new Date('2026-02-01T00:00:00Z');
 const PROCESS_TIMEOUT = 10_000;
@@ -200,16 +200,17 @@ test('linked code keeps its ordered declaration hashes and review hash', (t) => 
   assert.equal(teachGate.draftState(root, file).reviewHash, '3cfc457e2b8af6d3a435283fb15a7364448c99bfa30f00f9c430388f134dcf31');
 });
 
-test('Markdown keeps its ordered preamble, section and table row hashes and review hash', (t) => {
-  const { root, file } = markdownDraft(t);
-  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(file), null, file)), [
-    ['sec:preamble', 'fa78587c026325d3aa38bfdb9666433cec0fc1fb0eb6f95e18ab9720d97cbc3e'],
-    ['sec:list-files', '1d83086b329dc6b2b4b54acf591251aaf0b82a001d46e04a6c8d8e06376efb46'],
-    ['sec:list-files/ls', '0aea0f325c65e8329c6e7eecc892f656d2b1a5af199d03c1bc14dae2899acb69'],
-    ['sec:list-files/ls-a', 'c732334aed0d2e09d822a6d40ab51f2b106dbec47d0da49eb5ca9f05b6e08f72'],
-    ['sec:compare-listings', 'c433c71888f09e04baafc2ac464a0d569731094688e56c42fb9ea8edc7fdd0dd'],
-  ]);
-  assert.equal(teachGate.draftState(root, file).reviewHash, 'a6f7a6e5f682286fb3e93c515f708d0d15e6103c16c29712de80d040ad8fb30d');
+test('Markdown hashes its markdown-2 preamble, headings and row tuples in document order', (t) => {
+  const { file } = markdownDraft(t);
+  const tuples = {
+    'sec:preamble': ['markdown-2', 'section', [], '', 'Read this before running the commands.', []],
+    'sec:list-files': ['markdown-2', 'section', [], '', '# List files\n\nThese commands print names.\n\n| Command | Output |\n| --- | --- |', []],
+    'sec:list-files/ls': ['markdown-2', 'row', ['List files'], '| Command | Output |', '| ls | Visible names |', []],
+    'sec:list-files/ls-a': ['markdown-2', 'row', ['List files'], '| Command | Output |', '| ls -a | All names |', []],
+    'sec:compare-listings': ['markdown-2', 'section', ['List files'], '', '## Compare listings\n\nLook for dotfiles.', []],
+  };
+  assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(file), null, file)),
+    Object.entries(tuples).map(([unit, tuple]) => [unit, createHash('sha256').update(JSON.stringify(tuple)).digest('hex')]));
 });
 
 test('Markdown evidence keeps its ordered preamble, section and table row ranges', (t) => {
@@ -306,11 +307,13 @@ test('block page evidence lists only its existing images', async (t) => {
     ]],
   ];
   assert.deepEqual(Object.entries(teachGate.evidenceFor(page, vault, { now: NOW })), expected);
-  assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, page)), [
-    ...expected,
-    ['size', { units: 13, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] }],
-    ['reviewHash', 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8'],
-  ]);
+  const { entries, uncovered, images, units, size, reviewHash } = await evidenceJson(t, root, vault, page);
+  assert.deepEqual(Object.entries({ entries, uncovered, images }), expected);
+  // A controller checks the two scripts, so they are outside the reviewer's size count.
+  assert.equal(units.length, 11);
+  assert.ok(units.every(unit => unit.handle && !unit.unit.startsWith('script:')));
+  assert.deepEqual(size, { units: 11, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] });
+  assert.equal(reviewHash, '1cdc385f820246b8a212ec7ab74f45e4d5d60ab22750392b587a0c395e5c2797');
 });
 
 test('block page evidence includes an empty images array when no image exists', async (t) => {
@@ -324,8 +327,12 @@ test('block page evidence includes an empty images array when no image exists', 
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
     ...expected,
+    ['units', [
+      { unit: 'fact:0', handle: 'u1', basis: 'whole-draft', from: null },
+      { unit: 'rest', handle: 'u2', basis: 'whole-draft', from: null },
+    ]],
     ['size', { units: 2, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] }],
-    ['reviewHash', '2a6ecaf016461674613b8e2562c825c1d678d053dcbf3afa207cfbc7eccc0bdc'],
+    ['reviewHash', '444b0a5f5aaaabb82093cc1276c1d896de763e2f62b264f7ecbb9c44f43ba8ad'],
   ]);
 });
 
@@ -340,31 +347,22 @@ test('Markdown evidence omits the images field', async (t) => {
   ];
   assert.deepEqual(Object.entries(teachGate.evidenceFor(file, vault, { now: NOW })), expected);
   assert.deepEqual(Object.entries(await evidenceJson(t, root, vault, file)), [
-    ...expected.filter(([field]) => field !== 'uncitedUnits'),
+    ...expected.slice(0, 2),
+    ['units', [{ unit: 'sec:files', start: 1, end: 3, status: 'prose', basis: 'none', handle: 'u1', from: null }]],
     ['size', { units: 1, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: ['sec:files'] }],
-    ['reviewHash', '594faa4b5fe341f4d586a066646e6b7bbcd4bc77cd2e8e1f06d91738f8964282'],
+    ['reviewHash', '7cca605da9f1228a6555334dfbe868d41e62b3853a783a6df1636712ca820e65'],
   ]);
 });
 
-test('Markdown dispatch hash keeps its ordered inputs and evidence fingerprint', (t) => {
+test('Markdown round hash binds the file, worklist, extras and evidence print', (t) => {
   const { root, vault } = repository(t);
   storeSource(vault);
-  const name = 'dispatch.md';
-  const file = writeDraft(root, name, `# List files\n\n<!-- evidence: ${CITED_SOURCE} -->\n\n## Compare\n\n<!-- evidence: ${UNCOVERED_ID} -->\n`);
-  const changed = ['sec:list-files', 'sec:compare'];
-  const extra = [UNCOVERED_ID, EXTRA_ID, UNCOVERED_ID];
-  const evidence = teachGate.unitEvidence(file, vault, NOW);
-  const { reviewHash } = teachGate.draftState(root, file);
-  // Reviewer edits legitimately change this slot. The rest of the input is pinned to the original bytes.
-  const dispatchInput = [
-    'dispatch.md',
-    'cd2c27a41598ad01cc54f565cbf1383a3d96e7f164bf473e4a0ca5054738940d',
-    reviewerHash(),
-    ['sec:list-files', 'sec:compare'],
-    [EXTRA_ID, UNCOVERED_ID],
-    [EXTRA_ID, UNCOVERED_ID],
-    [[CITED_SOURCE, 'a9bb48830f5e613d59081a3fc4c7aaa3ecd15bfd4d48a733e5a6d08814b2a915']],
-  ];
-  const expected = createHash('sha256').update(JSON.stringify(dispatchInput)).digest('hex');
-  assert.equal(dispatchHash(name, reviewHash, changed, extra, evidence), expected);
+  const draft = writeDraft(root, 'dispatch.md', `# List files\n\n<!-- evidence: ${CITED_SOURCE} -->\n\n## Compare\n\n<!-- evidence: ${UNCOVERED_ID} -->\n`);
+  const options = { changed: true, extra: [UNCOVERED_ID, EXTRA_ID, UNCOVERED_ID] };
+  const hash = (file, opts = options) => planRound(prepareRound(teachGate, root, file, vault, NOW), opts).reviewHash;
+  const initial = hash(draft);
+  assert.equal(initial, hash(draft, { changed: true, extra: [EXTRA_ID, UNCOVERED_ID] }));
+  assert.notEqual(initial, hash(draft, { changed: true }));
+  const copy = writeDraft(root, 'copy.md', readFileSync(draft, 'utf8'));
+  assert.notEqual(initial, hash(copy));
 });

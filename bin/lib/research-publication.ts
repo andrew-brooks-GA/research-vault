@@ -405,7 +405,7 @@ function ledgerRow(ctx: CandidateRun, row: SelectedRow, verdict: StoredVerdict):
     if (coreGate.hasRecordedPass(root, path, row.sha256, ctx.runKey, verdict.reviewer)) return undefined;
     const state = coreGate.draftState(root, path);
     if (state.sha256 !== row.sha256) return 'input-changed';
-    coreGate.recordVerdict(root, path, 'PASS', ledgerNote(ctx.runKey, verdict.instructions), state.reviewHash, new Date(), { run: ctx.runKey, reviewer: verdict.reviewer });
+    coreGate.recordRunPass(root, path, { sha256: row.sha256, run: ctx.runKey, reviewer: verdict.reviewer, note: ledgerNote(ctx.runKey, verdict.instructions) }, ctx.vault);
   } catch (error) { return errorCode(error) === 'DRAFT_CHANGED' ? 'input-changed' : 'ledger-io'; }
   return undefined;
 }

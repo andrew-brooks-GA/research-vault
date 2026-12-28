@@ -1,13 +1,14 @@
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { checkCitations, extractCitations, hasProseLine } from './citations.ts';
+import { checkCitations, extractCitations } from './citations.ts';
 import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstStatus } from './codelinks.ts';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import type { CodeContext, GateDecision } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
 import type { GateCut, GatePin, GateRange } from './gate-format.ts';
-import { HEADING_RE } from './gate-markdown.ts';
-import type { MarkdownUnit, UnitRange } from './gate-markdown.ts';
+import { markdownEvidence } from './gate-markdown.ts';
+import type { Basis, MarkdownUnit, UnitRange, UnitSelection } from './gate-markdown.ts';
+import { pinEvidencePrint } from './pin-evidence.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
 import { buildManifest } from './manifest.ts';
 import { compareText } from './ordering.ts';
@@ -19,7 +20,10 @@ import { isoDay } from './time.ts';
 
 export type UnitEvidence = {
   list: (units: readonly string[], extra?: readonly string[]) => { ids: string[]; uncovered: string[] };
-  fingerprint: (id: string) => string | undefined;
+  fingerprint: (id: string) => string | null;
+  text: (id: string) => string | undefined;
+  isExcerpt: (id: string) => boolean;
+  basis: ReadonlyMap<string, string>;
   ranges: readonly UnitRange[];
 };
 type Manifest = ReturnType<typeof buildManifest>;
@@ -37,8 +41,6 @@ export type EvidenceOptions = {
 };
 type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; bytes: number; behindNote?: true; excerptOf?: string };
 export type EvidenceImage = { path: string; sha256: string };
-type EvidenceBasis = 'own' | 'section' | 'parent' | 'none' | 'whole-draft';
-type Basis = { basis: EvidenceBasis; from?: string };
 export type EvidenceUnit = MarkdownUnit & Basis & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
 export type Evidence = {
   entries: EvidenceEntry[];
@@ -52,41 +54,12 @@ export type Evidence = {
 
 const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
-const WHOLE_DRAFT_MARKER = '<!-- evidence: all -->';
-type UnitSelection = Basis & { unit: string; section: string; row: boolean; text: string; citations: readonly Citation[] };
 type ResolvedUnit = Readonly<UnitSelection & {
   entries: readonly string[];
   uncovered: readonly string[];
   behindNotes: readonly string[];
   pins: readonly GatePin[];
 }>;
-
-function markdownEvidence(cut: GateCut, all: readonly Citation[]): UnitSelection[] {
-  const ranges = new Map(cut.ranges.map(range => [range.unit, range]));
-  const parents: { unit: string; level: number; citations: readonly Citation[] }[] = [];
-  let section: UnitSelection | undefined;
-  return cut.units.map(({ id: unit, hashInput }) => {
-    const text = hashInput.toString();
-    const own = extractCitations(text);
-    if (ranges.get(unit)?.row && section) {
-      const row = { unit, section: section.unit, row: true, text };
-      if (own.length) return { ...row, basis: 'own', citations: own };
-      if (section.basis === 'none') return { ...row, basis: 'none', citations: [] };
-      return { ...row, basis: 'section', from: section.unit, citations: section.citations };
-    }
-    const level = HEADING_RE.test(text.split('\n', 1)[0] ?? '') ? /^#+/.exec(text)?.[0].length : undefined;
-    while (level !== undefined && (parents.at(-1)?.level ?? 0) >= level) parents.pop();
-    const parent = level === undefined ? undefined : parents.findLast(candidate => candidate.citations.length > 0);
-    const fields = { unit, section: unit, row: false, text };
-    const whole = text.includes(WHOLE_DRAFT_MARKER) && hasProseLine(text, WHOLE_DRAFT_MARKER);
-    if (whole) section = { ...fields, basis: 'whole-draft', citations: all };
-    else if (own.length) section = { ...fields, basis: 'own', citations: own };
-    else if (parent) section = { ...fields, basis: 'parent', from: parent.unit, citations: parent.citations };
-    else section = { ...fields, basis: 'none', citations: [] };
-    if (level !== undefined) parents.push({ unit, level, citations: whole ? [] : own });
-    return section;
-  });
-}
 
 function otherEvidence(text: string, cut: GateCut, all: readonly Citation[]): UnitSelection[] {
   const lines = text.split(/\r?\n/);
@@ -219,28 +192,47 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
   isCode: (repoRoot: string, filePath: string) => boolean;
   decisionForCode: (page: string, bytes: Buffer, code: CodeContext, vaultPath: string) => GateDecision;
 }) {
-  // The evidence list evidenceFor gives for some units of a draft that is not a code file, asked for as often as there
-  // are units, and what identifies an entry as it was judged: its file's bytes and whether it is stale. `ranges` are
-  // the line ranges of units that have a list of their own; a lesson of data-block elements has one list and no ranges.
-  function unitEvidence(draftPath: string, vaultPath: string, now: Date): UnitEvidence {
-    const view = readVault(vaultPath, now, pluginRoot);
-    const { manifest, stale } = view;
-    const fallen = new Map(manifest.entries.map((entry: ManifestEntry) => [entry.id, entry.excerpt_problem]));
-    const text = readFileSync(draftPath, 'utf8');
-    const cut = draftCut(text, draftPath);
-    const { ranges } = cut;
-    const round = resolveEvidence(text, cut, view, []);
-    const files = new Map(walkEntries(vaultPath).map((abs: string): [string, string] => [readEntry(abs).id, abs]));
+  function unitEvidence(text: string, cut: GateCut, vaultPath: string | undefined, now: Date, code?: CodeContext | null): UnitEvidence {
+    const all = code ? extractCodeLinks(text, code.lang).map(({ id }): Citation => ({ type: 'id', value: id })) : extractCitations(text);
+    const basis = new Map(evidenceSelection(text, cut, all).select(null).map(unit => [unit.unit, code ? 'whole-draft' : unit.basis]));
+    const view = () => vaultPath === undefined ? undefined : (heldView ??= readVault(vaultPath, now, pluginRoot));
+    let heldView: VaultView | undefined;
+    let files: Map<string, { entry: ReturnType<typeof readEntry>; path: string }> | undefined;
+    const read = (id: string) => {
+      if (vaultPath === undefined) return undefined;
+      files ??= new Map(walkEntries(vaultPath).map(abs => {
+        const entry = readEntry(abs, { vaultPath });
+        return [entry.id, { entry, path: abs }];
+      }));
+      return files.get(id);
+    };
+    const prints = new Map<string, string | null>();
     return {
-      ranges: ranges.map(evidenceRange),
-      list: (units: readonly string[], extra: readonly string[] = []) => {
-        const { hit, uncovered } = round.union(round.units(units), !ranges.length || (!cut.markdown && !units.length), extra);
-        return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ value }: Citation) => value).sort() };
+      basis,
+      ranges: cut.ranges.map(evidenceRange),
+      list: (units, extra = []) => {
+        const current = view();
+        if (!current) return { ids: [], uncovered: [] };
+        const round = resolveEvidence(text, cut, current, extra, all);
+        const { hit, uncovered } = round.union(round.units(units), Boolean(code) || (!cut.markdown && !cut.ranges.length));
+        return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ type, value }) => `${type} ${value}`).sort() };
       },
-      fingerprint: (id: string) => {
-        const file = files.get(id);
-        return file === undefined ? undefined : contentHash(Buffer.concat([Buffer.from(`${stale.has(id)}\0${fallen.get(id) ?? ''}`), readFileSync(file)]));
+      fingerprint: id => {
+        if (!prints.has(id)) {
+          const entry = read(id)?.entry;
+          const current = view();
+          const summary = current?.manifest.entries.find(item => item.id === id);
+          prints.set(id, entry && summary ? contentHash(JSON.stringify([
+            pinEvidencePrint(entry), current?.stale.has(id), summary.excerpt_problem, summary.status,
+          ])) : null);
+        }
+        return prints.get(id) ?? null;
       },
+      text: id => {
+        const file = read(id);
+        return file && readFileSync(file.path, 'utf8');
+      },
+      isExcerpt: id => Boolean(read(id)?.entry.data.excerpt_of),
     };
   }
 

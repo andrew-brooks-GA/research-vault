@@ -31,7 +31,7 @@ const invalidRequests = [
   ['an unknown record verdict', ['record', draft, 'FITS'], {}],
   ['a non-hex --expect hash', ['record', draft, 'PASS'], { expect: 'z'.repeat(64) }],
   ['a short --expect hash', ['record', draft, 'PASS'], { expect: hash.slice(1) }],
-  ['--reply without --dispatch', ['record', draft, 'FAIL-as-sent'], { reply: 'missing/reply.md' }],
+  ['--reply without --expect', ['record', draft], { reply: 'missing/reply.md' }],
   ['--dispatch without --reply', ['record', draft, 'FAIL-as-sent'], { dispatch }],
   ['--reply and --dispatch with a passing verdict', ['record', draft, 'PASS'], { reply: 'missing/reply.md', dispatch }],
   ['an invalid --dispatch hash', ['record', draft, 'FAIL-as-sent'], { reply: 'missing/reply.md', dispatch: 'bad' }],
@@ -62,10 +62,10 @@ for (const [description, positionals, flags] of invalidRequests) {
 
 const validRequests = [
   ['evidence', [draft], { changed: true, json: true, extra: ' id-one, ,id-two ', packet: 'packet', run: 'run-key', check: true },
-    { file: draft, changed: true, json: true, extra: ['id-one', 'id-two'], packet: { directory: 'packet', run: 'run-key' } }],
+    { file: draft, changed: true, final: false, json: true, extra: ['id-one', 'id-two'], packet: { directory: 'packet', run: 'run-key' } }],
   ['changed', [draft, 'ignored'], { json: true }, { file: draft }],
-  ['record', [draft, 'FAIL-as-sent', 'note'], { expect: hash, reply: 'reply.md', dispatch, extra: 'id-one' },
-    { file: draft, verdict: 'FAIL-as-sent', note: 'note', expect: hash, reply: { file: 'reply.md', dispatch, extra: ['id-one'] } }],
+  ['record', [draft], { expect: hash, reply: 'reply.md', extra: 'id-one', requested: 'test/high' },
+    { file: draft, note: undefined, expect: hash, reply: 'reply.md', extra: ['id-one'], requested: 'test/high', observed: undefined, manual: false, ackScripts: false }],
   ['rubric', ['drafts/lesson.html'], { check: true }, { file: 'drafts/lesson.html' }],
   ['fit', ['short/0001-lesson.html'], { json: true }, { file: 'short/0001-lesson.html' }],
   ['status', [draft], { check: true, changed: true }, { file: draft, check: true }],

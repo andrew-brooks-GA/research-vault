@@ -61,7 +61,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const ledger = ledgerReader();
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
   for (const gatedFile of changedPages) {
-    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger });
+    const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now });
     changedStatuses.set(gatedFile, status);
     const { verdict, sha256, units } = status;
     const file = relativeFile(repoRoot, gatedFile);
@@ -88,7 +88,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
         out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
       }
       if (!candidates.length) continue;
-      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, code: { lang, versions } });
+      const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, now, code: { lang, versions } });
       // The generic finding already asks for a claims round and record.
       const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
       for (const { unit, link } of candidates) {

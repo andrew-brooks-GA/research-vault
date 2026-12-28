@@ -1,3 +1,5 @@
+import { replyInstructions } from './gate-reply.ts';
+import type { PlannedRound } from './gate-round.ts';
 import type { EvidenceImage, EvidenceUnit } from './gate-evidence.ts';
 import { screenName, screenText } from './screen.ts';
 
@@ -36,4 +38,33 @@ export function renderChangedUnits(ledgerKey: () => string, changed: readonly st
     out += renderVerification([evidenceUnit]);
   }
   return out;
+}
+
+export function renderRound(file: string, round: PlannedRound): string {
+  const { asked, evidence, reply } = round;
+  let text = renderEvidence(evidence);
+  if (round.changed) text += `changed units: ${asked.map(screenName).join(', ') || 'none'}\n`;
+  for (const item of reply.units) {
+    const range = evidence.units?.find(unit => unit.unit === item.unit);
+    const location = range ? ` ${screenName(file)}:${range.start}-${range.end} ${screenText(range.status, DISPLAY_MAX)}` : '';
+    text += `unit ${screenName(item.unit)}${location} ${item.handle} evidence:${screenName(range?.from ?? item.basis)}\n`;
+    text += item.verify.map(pin => `verify ${screenName(item.unit)} ${pin}\n`).join('');
+  }
+  if (!reply.markdown && reply.other.size) {
+    text += `other units: ${[...reply.other].map(([handle, unit]) => `${handle}=${screenName(unit)}`).join(', ')}\n`;
+  }
+  if (round.scripts.length) text += `controller reads: ${round.scripts.map(screenName).join(', ')}\n`;
+  if (round.needsDecision.length) text += `decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`;
+  return text + (asked.length ? replyInstructions(reply) + '\n' : 'no unit to review\n');
+}
+
+export function roundUnits(round: PlannedRound) {
+  const units = new Map<string, Omit<EvidenceUnit, 'from'> & { handle: string | null; from: string | null }>((round.evidence.units ?? []).map(unit => [unit.unit, { ...unit, handle: null, from: unit.from ?? null }]));
+  const missing = [];
+  for (const item of round.reply.units) {
+    const range = units.get(item.unit);
+    if (range) range.handle = item.handle;
+    else missing.push({ unit: item.unit, handle: item.handle, basis: item.basis, from: null });
+  }
+  return [...units.values(), ...missing];
 }

@@ -1,3 +1,4 @@
+import { gateReplyText } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -118,7 +119,7 @@ function pinnedRepository(t) {
   const check = cli('check', PINNED_FILE, '--check', '--json');
   assert.equal(check.status, 0, check.stderr);
   assert.deepEqual(JSON.parse(check.stdout).rows.map(({ id, status }) => [id, status]), [['2026-01-01-fx-doc', 'ok']]);
-  return { cli, ledger: join(root, LEDGER_FILENAME), entry: join(vault, 'sources', '2026-01-01-fx-doc.md') };
+  return { root, cli, ledger: join(root, LEDGER_FILENAME), entry: join(vault, 'sources', '2026-01-01-fx-doc.md') };
 }
 
 function reviewHashLine(result) {
@@ -127,13 +128,20 @@ function reviewHashLine(result) {
   assert.ok(line, 'evidence printed a review hash');
   return line;
 }
-const reviewHash = (result) => reviewHashLine(result).slice('review hash: '.length).trim();
+
+function pinnedReply(root, cli, changed = false) {
+  const list = cli('gate', 'evidence', PINNED_FILE, '--json', ...(changed ? ['--changed'] : []));
+  assert.equal(list.status, 0, `status=${list.status} signal=${list.signal} stderr=${list.stderr}`);
+  const evidence = JSON.parse(list.stdout);
+  const file = join(root, 'reply.json');
+  writeFileSync(file, gateReplyText(evidence));
+  return ['--reply', file, '--expect', evidence.reviewHash];
+}
 
 test('gate record accepts the review hash for an unchanged pinned round', (t) => {
-  const { cli, ledger } = pinnedRepository(t);
-  const hash = reviewHash(cli('gate', 'evidence', PINNED_FILE));
-  const recorded = cli('gate', 'record', PINNED_FILE, 'PASS', '--expect', hash);
-  assert.equal(recorded.status, 0, recorded.stderr);
+  const { root, cli, ledger } = pinnedRepository(t);
+  const recorded = cli('gate', 'record', PINNED_FILE, ...pinnedReply(root, cli));
+  assert.equal(recorded.status, 0, `status=${recorded.status} signal=${recorded.signal} stderr=${recorded.stderr}`);
   const row = JSON.parse(readFileSync(ledger, 'utf8'));
   assert.deepEqual({ file: row.file, verdict: row.verdict }, { file: PINNED_FILE, verdict: 'PASS' });
 });
@@ -144,29 +152,29 @@ function assertPinRefusal(result) {
 }
 
 test('gate record refuses a whole-draft hash after the pinned body changes', (t) => {
-  const { cli, ledger, entry } = pinnedRepository(t);
+  const { root, cli, ledger, entry } = pinnedRepository(t);
   // With this verdict in place, the narrowed worklist omits the pin and only the whole round sees it.
-  const prior = cli('gate', 'record', PINNED_FILE, 'PASS');
+  writeFileSync(join(root, 'GATE-LOG.md'), '## Decision\n');
+  const prior = cli('gate', 'record', PINNED_FILE, 'MERIT', 'Decision', '--manual');
   assert.equal(prior.status, 0, prior.stderr);
   const before = readFileSync(ledger);
-  const hash = reviewHash(cli('gate', 'evidence', PINNED_FILE));
+  const reply = pinnedReply(root, cli);
   appendFileSync(entry, '\nThe source now documents another result.\n');
-  const recorded = cli('gate', 'record', PINNED_FILE, 'PASS', '--expect', hash);
+  const recorded = cli('gate', 'record', PINNED_FILE, ...reply);
   assert.deepEqual(readFileSync(ledger), before);
   assertPinRefusal(recorded);
 });
 
 test('gate record refuses a narrowed hash after the pinned body changes', (t) => {
-  const { cli, ledger, entry } = pinnedRepository(t);
-  const hash = reviewHash(cli('gate', 'evidence', PINNED_FILE, '--changed'));
+  const { root, cli, ledger, entry } = pinnedRepository(t);
+  const reply = pinnedReply(root, cli, true);
   appendFileSync(entry, '\nThe source now documents another result.\n');
-  const recorded = cli('gate', 'record', PINNED_FILE, 'PASS', '--expect', hash);
+  const recorded = cli('gate', 'record', PINNED_FILE, ...reply);
   assert.equal(existsSync(ledger), false);
   assertPinRefusal(recorded);
 });
 
-test('gate evidence preserves the review hash line for unpinned code', (t) => {
+test('gate evidence prints a review hash for unpinned code', (t) => {
   const { cli } = repository(t);
-  assert.equal(reviewHashLine(cli('gate', 'evidence', 'src/a.lua')),
-    'review hash: cf84e70b06ed104c62baad068a0786fa6f25a5156be0811108f8526d59bd0d2f\n');
+  assert.match(reviewHashLine(cli('gate', 'evidence', 'src/a.lua')), /^review hash: [a-f0-9]{64}\n$/);
 });

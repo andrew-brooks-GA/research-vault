@@ -197,7 +197,7 @@ test('research-vault-usage tells the agent to take search terms from manifest --
 
 test('the claims-gate skill holds the packet rules and the rule for edits after round two (spec 54 items 5 and 7)', () => {
   const skill = read('skills/research-claims-gate/SKILL.md');
-  for (const s of ['--packet', '--run <run key>', 'can fail a draft and cannot pass one', 'After round two change only the sentences a finding names', 'record `MERIT`, never `PASS`']) assert.ok(skill.includes(s), s);
+  for (const s of ['--packet', '--run <run key>', 'can fail a draft and cannot pass one', 'After round two change only the sentences a finding names', 'MERIT "<heading>" --expect <hash>']) assert.ok(skill.includes(s), s);
   assert.ok(read(WORKFLOW).includes('--run ${args.runKey}'), 'the Write step puts the run key in its quote rows');
 });
 

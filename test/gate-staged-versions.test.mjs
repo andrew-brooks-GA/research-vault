@@ -1,3 +1,4 @@
+import { gateReplyText } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -41,10 +42,9 @@ function checkout(root) {
     git('add', '--', file);
   };
   const review = (file, ...args) => {
-    const evidence = ok(gate('evidence', file, ...args));
-    const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence)?.[1];
-    assert.ok(hash, 'gate evidence printed a review hash');
-    ok(gate('record', file, 'PASS', '--expect', hash));
+    const list = JSON.parse(ok(gate('evidence', file, ...args, '--json')));
+    write('reply.json', gateReplyText(list));
+    ok(gate('record', file, '--reply', 'reply.json', '--expect', list.reviewHash));
   };
   return { root, git, gitResult, cli, check, write, stage, review };
 }
@@ -319,7 +319,7 @@ test('gate evidence in a worktree that inherits the binding reports a matching p
   const { worktree, file } = worktreeWithUpdatedVersion(t);
   const [status, stdout, stderr] = worktree.cli('gate', 'evidence', '--changed', file);
   assert.equal(status, 0, stderr);
-  assert.equal(stdout.split('\n').find(line => line.startsWith('unit sym:show ')), 'unit sym:show wt/src/show.lua:1-4 ok evidence:whole-draft');
+  assert.equal(stdout.split('\n').find(line => line.startsWith('unit sym:show ')), 'unit sym:show wt/src/show.lua:1-4 ok u1 evidence:whole-draft');
 });
 
 test('host review codex in a worktree that inherits the binding accepts a matching pin for review', TIME_LIMIT, (t) => {
@@ -394,7 +394,7 @@ test('gate staged requires a claims round for a moved pin before accepting it', 
   stage('src/show.lua', code('dep', '2.0.0'));
   write('deps.txt', 'dep 1.2.3\n');
   assert.deepEqual(check(), [
-    1, 'src/show.lua: none (content PASS (by unit); verification required: 2026-01-01-fx-doc@dep=2.0.0 in sym:show)\n', '',
+    1, 'src/show.lua: none (content PASS; verification required: 2026-01-01-fx-doc@dep=2.0.0 in sym:show)\n', '',
   ]);
   write('deps.txt', 'dep 2.0.0\n');
   review('src/show.lua', '--changed');
@@ -406,7 +406,7 @@ test('gate staged uses the indexed version despite further working-tree edits', 
   stage('deps.txt', 'dep 2.0.0\n');
   stage('src/show.lua', code('dep', '1.2.3') + '\n');
   write('deps.txt', 'dep 3.0.0\n');
-  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS (by unit); dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
+  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS; dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
 });
 
 test('gate staged reads a versions file with a space in its name from the index', TIME_LIMIT, (t) => {
@@ -415,16 +415,16 @@ test('gate staged reads a versions file with a space in its name from the index'
   stage(versionsFile, 'dep 2.0.0\n');
   stage('src/show.lua', code('dep', '1.2.3') + '\n');
   write(versionsFile, 'dep 3.0.0\n');
-  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS (by unit); dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
+  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS; dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
 });
 
 test('gate staged judges a pin against an untracked working-tree versions file', TIME_LIMIT, (t) => {
   const { git, stage, write, check } = repository(t, { trackVersions: false });
   stage('src/show.lua', code('dep', '1.2.3') + '\n');
   assert.equal(git('status', '--short', '--untracked-files=all', '--', 'deps.txt'), '?? deps.txt\n');
-  assert.deepEqual(check(), [0, 'src/show.lua: PASS (by unit)\n', '']);
+  assert.deepEqual(check(), [0, 'src/show.lua: PASS\n', '']);
   write('deps.txt', 'dep 2.0.0\n');
-  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS (by unit); dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
+  assert.deepEqual(check(), [1, 'src/show.lua: none (content PASS; dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
 });
 
 test('gate staged uses an untracked versions file before the first commit', TIME_LIMIT, (t) => {

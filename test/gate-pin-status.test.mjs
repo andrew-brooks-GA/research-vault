@@ -1,3 +1,4 @@
+import { gateReplyText } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,12 +29,16 @@ function git(root, ...args) {
 }
 
 function record(root, evidence, file = FILE) {
-  evidence ??= run(root, 'gate', 'evidence', file);
+  evidence ??= run(root, 'gate', 'evidence', file, '--json');
   assert.equal(evidence.status, 0, evidence.stderr);
-  const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence.stdout)?.[1];
-  assert.ok(hash, evidence.stdout);
-  const result = run(root, 'gate', 'record', file, 'PASS', '--expect', hash);
-  assert.equal(result.status, 0, result.stderr);
+  const current = run(root, 'gate', 'evidence', file, '--json');
+  assert.equal(current.status, 0, `status=${current.status} signal=${current.signal} stderr=${current.stderr}`);
+  const list = JSON.parse(current.stdout);
+  const hash = /^review hash: ([0-9a-f]{64})$/m.exec(evidence.stdout)?.[1] ?? list.reviewHash;
+  const reply = join(root, 'reply.json');
+  writeFileSync(reply, gateReplyText(list));
+  const result = run(root, 'gate', 'record', file, '--reply', reply, '--expect', hash);
+  assert.equal(result.status, 0, `status=${result.status} signal=${result.signal} stderr=${result.stderr}`);
 }
 
 const status = root => run(root, 'gate', 'status', FILE, '--check');
@@ -105,7 +110,7 @@ test('moving the pin to the declared version blocks gate status and names the un
   const result = status(root);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout,
-    /^src\/a\.lua: none \(content PASS \(by unit\); verification required: 2026-01-01-fx-doc@dep=2\.0\.0 in sym:f\) @ [0-9a-f]{12} \(changed units: sym:f\)\n$/);
+    /^src\/a\.lua: none \(content PASS; verification required: 2026-01-01-fx-doc@dep=2\.0\.0 in sym:f\) @ [0-9a-f]{12} \(changed units: sym:f\)\n$/);
 });
 
 test('a claims round on the changed pin unit restores the gate verdict', t => {

@@ -46,10 +46,10 @@ function fixture(t, text = UNCITED_DRAFT) {
   return { vault, source, bytes, gate };
 }
 
-test('gate evidence reports units, entries and bytes on standard error and leaves standard output as it was', (t) => {
+test('gate evidence reports units, entries and bytes on standard error and prints the round on standard output', (t) => {
   const { bytes, gate } = fixture(t, `# Claim\n\nSee ${SOURCE}.\n`);
   const { stdout, stderr } = gate();
-  assert.equal(stdout.split('review hash: ')[0], '2026-01-01-direct [source, active]\n');
+  assert.match(stdout, /^2026-01-01-direct \[source, active\]\nunit sec:claim draft\.md:1-3 prose u1 evidence:own\nreply format:\n/);
   assert.equal(stderr, `gate: evidence size: 1 unit, 1 entry, ${bytes} bytes\n`);
 });
 

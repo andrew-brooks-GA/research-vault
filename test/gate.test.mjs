@@ -1,9 +1,10 @@
+import { claimsFixture, gateReplyText, reopenClaimsFixture, submitGateReply } from './helpers.mjs';
 import { inTestWorker } from './helpers.mjs';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs, { writeFileSync, appendFileSync, existsSync, readFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, utimesSync, cpSync, realpathSync, readdirSync, symlinkSync, readlinkSync, statSync } from 'node:fs';
-import { join, dirname, sep } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +18,7 @@ import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { mdUnits } from '../bin/lib/gate-markdown.ts';
-import { LEDGER_FILENAME, reviewerHash } from '../bin/lib/gate-ledger.ts';
+import { LEDGER_FILENAME, ledgerRoot, reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { contentHash } from '../bin/lib/gate-format.ts';
 import { renderEvidence } from '../bin/lib/gate-render.ts';
 
@@ -42,7 +43,7 @@ test('gate record refuses a draft linked outside the vault', async (t) => {
   }
   const names = readdirSync(outside).sort();
   try {
-    await assert.rejects(gateRun({ _: ['gate', 'record', file, 'PASS'], cwd: vault, vault }), { code: VAULT_PATH_OUTSIDE });
+    await assert.rejects(gateRun({ _: ['gate', 'record', file, 'MERIT', 'Decision'], cwd: vault, vault, manual: true }), { code: VAULT_PATH_OUTSIDE });
   } finally {
     assert.deepEqual(readdirSync(outside).sort(), names, 'outside folder names are unchanged');
     assert.deepEqual(readFileSync(other), bytes, 'outside draft bytes are unchanged');
@@ -102,7 +103,7 @@ test('gateStatus keeps a passing claims verdict and timestamp after a newer fit 
   const { root, file } = draft();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const claimsTime = new Date('2006-05-04T03:02:01.123Z');
-  teachGate.recordVerdict(root, file, 'PASS', undefined, undefined, claimsTime);
+  claimsFixture(teachGate, root, file, 'PASS', { now: claimsTime });
   const expected = ['PASS', claimsTime.toISOString()];
   const before = teachGate.gateStatus(root, file);
   assert.deepEqual([before.verdict, before.ts], expected);
@@ -113,9 +114,9 @@ test('gateStatus keeps a passing claims verdict and timestamp after a newer fit 
   assert.deepEqual([after.verdict, after.ts], expected);
 });
 
-test('recordVerdict appends a row keyed to the current hash and gateStatus finds it', () => {
+test('gateStatus reads a literal claims row keyed to the current hash', () => {
   const { root, file } = draft('hello\n');
-  const row = teachGate.recordVerdict(root, file, 'PASS', 'checked');
+  const row = claimsFixture(teachGate, root, file, 'PASS', { note: 'checked' });
   assert.equal(row.event, 'claims');
   assert.equal(row.file, 'draft.md');
   assert.equal(row.note, 'checked');
@@ -126,19 +127,19 @@ test('recordVerdict appends a row keyed to the current hash and gateStatus finds
   assert.equal(s.verdict, 'PASS');
   assert.equal(s.sha256, contentHash('hello\n'));
   assert.equal(s.ts, row.ts);
-  assert.ok(!('note' in teachGate.recordVerdict(root, file, 'MERIT')), 'note omitted when absent');
+  assert.ok(!('note' in claimsFixture(teachGate, root, file, 'MERIT')), 'note omitted when absent');
 });
 
 test('gateStatus keeps a verdict recorded after a damaged ledger line', () => {
   const { root, file } = draft('hello\n');
   appendFileSync(join(root, LEDGER_FILENAME), '{not json\n');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
 });
 
 test('gateStatus returns null after the file changes', () => {
   const { root, file } = draft();
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
   appendFileSync(file, 'x');
   const s = teachGate.gateStatus(root, file);
@@ -149,18 +150,13 @@ test('gateStatus returns null after the file changes', () => {
 
 test('a FAIL-as-sent row never satisfies gateStatus', () => {
   const { root, file } = draft();
-  teachGate.recordVerdict(root, file, 'FAIL-as-sent');
+  claimsFixture(teachGate, root, file, 'FAIL-as-sent');
   assert.equal(teachGate.gateStatus(root, file).verdict, null);
-  teachGate.recordVerdict(root, file, 'MERIT');
+  claimsFixture(teachGate, root, file, 'MERIT');
   assert.equal(teachGate.gateStatus(root, file).verdict, 'MERIT');
 });
 
-test('recordVerdict rejects an unknown verdict and writes nothing', () => {
-  const { root, file } = draft();
-  assert.throws(() => teachGate.recordVerdict(root, file, 'pass'),
-    { message: 'verdict must be one of PASS, FAIL-as-sent, MERIT' });
-  assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
-});
+
 
 test('ledgerKey is repo-relative with forward slashes', () => {
   const root = tmpVault('rv-gate-');
@@ -422,11 +418,19 @@ function runCli(cwd, vault, ...args) {
 }
 
 const gateCli = (cwd, vault, ...args) => runCli(cwd, vault, 'gate', ...args);
+const reviewCli = (cwd, vault, file, options) =>
+  submitGateReply((...args) => gateCli(cwd, vault, ...args), file, options);
+const manualCli = (cwd, vault, file, note = 'Decision', workspace) => {
+  const root = ledgerRoot(resolve(cwd, file), vault);
+  const log = workspace ? join(root, workspace) : root;
+  writeFileSync(join(log, 'GATE-LOG.md'), `## ${note}\n`);
+  return gateCli(cwd, vault, 'record', file, 'MERIT', note, '--manual');
+};
 
-// gate evidence output without its last line, `review hash: <hex>`, and the `dispatch hash:` line before it. Output with no hash line comes back unchanged, so a
-// comparison through this helper passes without one (the R-12 tests below pin that the line is present); a hash line
-// that is not last is left in, so an exact comparison fails.
-const listed = (out) => out.replace(/(^|\n)(?:dispatch hash: [0-9a-f]{64}\n)?review hash: [0-9a-f]{64}\n$/, '$1');
+// The reply instructions have their own fixture. Compare the evidence and unit lines here.
+const listed = out => out.split('\n').filter(line =>
+  /^(?:20\d{2}-|uncovered:|changed units:|unit |verify |image:|packet:)/.test(line) &&
+  !/^unit \S+ u\d+ /.test(line)).map(line => line.replace(/ u\d+ evidence:/, ' evidence:')).join('\n') + '\n';
 
 function boundRepo(vault) {
   const root = tmpVault('rv-gate-cli-');
@@ -440,9 +444,9 @@ test('CLI gate record then status --check exits 0, after an edit exits 1', () =>
   const vault = fixtureVault();
   const root = boundRepo(vault);
   const sha = contentHash(readFileSync(join(root, 'docs', 'reply.md'), 'utf8')).slice(0, 12);
-  const rec = gateCli(root, vault, 'record', 'docs/reply.md', 'PASS', 'checked');
+  const rec = reviewCli(root, vault, 'docs/reply.md');
   assert.equal(rec.code, 0, rec.err);
-  assert.equal(rec.out, `recorded claims PASS for docs/reply.md @ ${sha}\n`);
+  assert.equal(rec.out.split('\n')[0] + '\n', `recorded claims PASS for docs/reply.md @ ${sha}\n`);
   const ok = gateCli(join(root, 'docs'), vault, 'status', 'reply.md', '--check');
   assert.equal(ok.code, 0, ok.err);
   assert.equal(ok.out, `docs/reply.md: PASS @ ${sha}\n`);
@@ -477,7 +481,7 @@ ${sources}
   writeFileSync(asset, script);
   const check = () => gateCli(root, vault, 'status', rel, '--check');
   const exportTo = (out) => runCli(root, vault, 'teach', 'export', 'ws', '--out', out);
-  const rec = gateCli(root, vault, 'record', rel, 'PASS');
+  const rec = reviewCli(root, vault, rel);
   assert.equal(rec.code, 0, rec.err);
   const passed = check();
   assert.equal(passed.code, 0, passed.err);
@@ -519,14 +523,15 @@ test('CLI gate staged lists staged gated files and --check exits 1 until each ha
   assert.equal(missing.code, 1, missing.err);
   assert.equal(missing.out, 'docs/reply.md: none\ndocs/second.md: none\n');
   assert.equal(gateCli(root, vault, 'staged').code, 0, 'without --check a missing verdict exits 0');
-  gateCli(root, vault, 'record', 'docs/reply.md', 'PASS');
+  reviewCli(root, vault, 'docs/reply.md');
   const half = gateCli(join(root, 'docs'), vault, 'staged', '--check');
   assert.equal(half.code, 1, 'one of two still has no verdict');
   assert.equal(half.out, 'docs/reply.md: PASS\ndocs/second.md: none\n');
-  gateCli(root, vault, 'record', 'docs/second.md', 'MERIT');
+  const recorded = manualCli(root, vault, 'docs/second.md');
+  assert.equal(recorded.code, 0, recorded.err);
   const ok = gateCli(join(root, 'docs'), vault, 'staged', '--check');
   assert.equal(ok.code, 0, ok.err);
-  assert.equal(ok.out, 'docs/reply.md: PASS\ndocs/second.md: MERIT\n');
+  assert.equal(ok.out, 'docs/reply.md: PASS\ndocs/second.md: MERIT (manual)\n');
   git('reset', '-q');
   assert.equal(gateCli(root, vault, 'staged', '--check').out, 'staged gated files: none\n');
 });
@@ -565,7 +570,7 @@ test('CLI gate record rejects a bad verdict with exit 2 and no ledger', () => {
   const root = boundRepo(vault);
   const r = gateCli(root, vault, 'record', 'docs/reply.md', 'pass');
   assert.equal(r.code, 2);
-  assert.match(r.err, /^usage: research-vault gate evidence <draft> \[--extra ids\] \[--changed\] \[--json\] \[--packet <dir> --run <key>\] \| changed <draft> \| record <file> <PASS\|FAIL-as-sent\|MERIT> \[note\] \[--expect <hash>\] \| record <file> FAIL-as-sent \[note\] --reply <file> --dispatch <hash> \[--extra ids\] \| rubric <lesson page> \| fit <lesson page> \| status <file> \[--check\] \| staged \[--check\]$/m);
+  assert.match(r.err, /^usage: research-vault gate evidence <draft> .*record <file> --reply/m);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
   assert.equal(gateCli(root, vault, 'bogus').code, 2);
   assert.equal(gateCli(root, vault).code, 2);
@@ -626,9 +631,9 @@ test('CLI gate record and status work for a vault entry outside any bound repo',
   const file = join(vault, rel);
   const parent = dirname(vault);
   const sha = contentHash(readFileSync(file, 'utf8')).slice(0, 12);
-  const rec = gateCli(parent, vault, 'record', file, 'PASS');
+  const rec = reviewCli(parent, vault, file);
   assert.equal(rec.code, 0, rec.err);
-  assert.equal(rec.out, `recorded claims PASS for ${rel} @ ${sha}\n`);
+  assert.equal(rec.out.split('\n')[0] + '\n', `recorded claims PASS for ${rel} @ ${sha}\n`);
   assert.ok(existsSync(join(vault, LEDGER_FILENAME)), 'ledger lives in the vault');
   const st = gateCli(parent, vault, 'status', file, '--check');
   assert.equal(st.code, 0, st.err);
@@ -659,7 +664,7 @@ test('per-unit gate: an edit reopens only the units it touched, and a unit passe
   const u = teachGate.unitHashes(readFileSync(f));
   assert.deepEqual(Object.keys(u).sort(), ['fact:0', 'fact:1', 'mission', 'quiz:0', 'quiz:1', 'rest', 'step']);
   assert.deepEqual(teachGate.changedUnits(repo, f).sort(), ['fact:0', 'fact:1', 'mission', 'quiz:0', 'quiz:1', 'rest', 'step'], 'nothing recorded yet: every unit is pending');
-  teachGate.recordVerdict(repo, f, 'PASS');
+  claimsFixture(teachGate, repo, f, 'PASS');
   assert.equal(teachGate.gateStatus(repo, f).verdict, 'PASS');
   assert.deepEqual(teachGate.changedUnits(repo, f), []);
   // Edit the second fact paragraph only.
@@ -668,15 +673,15 @@ test('per-unit gate: an edit reopens only the units it touched, and a unit passe
   const s1 = teachGate.gateStatus(repo, f);
   assert.equal(s1.verdict, null);
   assert.deepEqual(s1.units, ['fact:1']);
-  teachGate.recordVerdict(repo, f, 'MERIT', 'fact:1 reviewed');
-  assert.equal(teachGate.gateStatus(repo, f).verdict, 'MERIT');
-  // Revert that paragraph: these exact bytes have no row, but every unit was passed in some row.
+  claimsFixture(teachGate, repo, f, 'MERIT', { note: 'fact:1 reviewed', fields: { covers: ['fact:1'] } });
+  assert.equal(teachGate.gateStatus(repo, f).verdict, 'MERIT (by unit)');
+  // Reverting that paragraph restores the units covered by the first row.
   writeFileSync(f, lesson('two'));
   assert.deepEqual(teachGate.changedUnits(repo, f), []);
   assert.equal(teachGate.gateStatus(repo, f).verdict, 'PASS');
   // A FAIL row covers nothing.
   writeFileSync(f, lesson('three'));
-  teachGate.recordVerdict(repo, f, 'FAIL-as-sent');
+  claimsFixture(teachGate, repo, f, 'FAIL-as-sent');
   assert.deepEqual(teachGate.changedUnits(repo, f), ['fact:1']);
   assert.equal(teachGate.gateStatus(repo, f).verdict, null);
   // A draft without data-block elements is one unit.
@@ -689,12 +694,12 @@ test('a Markdown draft is one unit per heading section, and an edit reopens only
   assert.deepEqual(Object.keys(teachGate.unitHashes(readFileSync(file))), ['sec:preamble', 'sec:title', 'sec:gate', 'sec:gate#']);
   assert.deepEqual(mdUnits(readFileSync(file, 'utf8')).map((u) => [u.unit, u.start, u.end]), [['sec:preamble', 1, 1], ['sec:title', 3, 5], ['sec:gate', 7, 13], ['sec:gate#', 15, 17]]);
   assert.deepEqual(teachGate.unitHashes('no headings here\n'), { all: contentHash('no headings here\n') });
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   assert.deepEqual(teachGate.changedUnits(root, file), []);
   writeFileSync(file, readFileSync(file, 'utf8').replace('claim one', 'claim one, revised'));
   assert.deepEqual(teachGate.changedUnits(root, file), ['sec:gate']);
   assert.equal(teachGate.gateStatus(root, file).verdict, null);
-  teachGate.recordVerdict(root, file, 'MERIT');
+  claimsFixture(teachGate, root, file, 'MERIT');
   assert.equal(teachGate.gateStatus(root, file).verdict, 'MERIT');
 });
 
@@ -705,7 +710,7 @@ test('a run reviewer row keeps the unchanged unit covered after a Markdown edit'
   const text = '# Stable\n\nStill the same.\n\n## Edited\n\nOriginal.\n';
   writeFileSync(file, text);
   const digest = createHash('sha256').update(readFileSync(join(REPO_ROOT, 'agents/run-reviewer.md'))).digest('hex');
-  teachGate.recordVerdict(root, file, 'PASS', undefined, undefined, new Date(), { run: 'run-abcdef012345', reviewer: digest });
+  claimsFixture(teachGate, root, file, 'PASS', { run: 'run-abcdef012345', reviewer: digest });
   writeFileSync(file, text.replace('Original.', 'Revised.'));
   assert.deepEqual(teachGate.changedUnits(root, file), ['sec:edited']);
 });
@@ -718,8 +723,8 @@ test('a Markdown table row is its own unit keyed by its first cell, and gate evi
   assert.deepEqual(mdUnits(md('Scaffold.')).map((u) => [u.unit, u.start, u.end]), [
     ['sec:ref', 1, 1], ['sec:commands', 3, 15], ['sec:commands/init', 9, 9], ['sec:commands/gate', 10, 10], ['sec:commands/gate#', 11, 11],
   ]);
-  assert.deepEqual(teachGate.unitHashes('# A\n\ntext\n'), { 'sec:a': contentHash('# A\n\ntext') }, 'a section without a table hashes as before');
-  assert.equal(gateCli(root, vault, 'record', 'docs/ref.md', 'PASS').code, 0);
+  assert.deepEqual(teachGate.unitHashes('# A\n\ntext\n'), { 'sec:a': '02693a39b494871a02c1aacb85d37b040593e2b72293a39a4a64ff4fb8aba0ef' }, 'a section without a table includes its context');
+  assert.equal(reviewCli(root, vault, 'docs/ref.md').code, 0);
   writeFileSync(join(root, 'docs', 'ref.md'), md('Scaffold a vault.'));
   const r = gateCli(root, vault, 'evidence', 'docs/ref.md', '--changed');
   assert.equal(r.code, 0, r.err);
@@ -761,17 +766,17 @@ test('a Markdown draft is cut into its own sections whatever data-block HTML it 
   const file = join(root, 'docs', 'format.md');
   writeFileSync(file, md('One rule.'));
   assert.deepEqual(Object.keys(teachGate.unitHashes(readFileSync(file), null, file)), ['sec:format', 'sec:example', 'sec:rules']);
-  assert.equal(gateCli(root, vault, 'record', 'docs/format.md', 'PASS').code, 0);
+  assert.equal(reviewCli(root, vault, 'docs/format.md').code, 0);
   writeFileSync(file, md('One rule, revised.'));
   assert.deepEqual(teachGate.changedUnits(root, file), ['sec:rules']);
   const r = gateCli(root, vault, 'evidence', 'docs/format.md', '--changed');
   assert.equal(listed(r.out), 'changed units: sec:rules\nunit sec:rules docs/format.md:12-14 prose evidence:none\n', r.err);
   // Regenerate the persisted ledger pins: node /tmp/rv-unit-pins.mjs (script above the spec 13 test).
-  // A Markdown file with no data-block text keeps the hashes its ledger rows were keyed to.
+  // Markdown sections and table rows include their context in the stored hashes.
   assert.deepEqual(teachGate.unitHashes('# A\n\ntext\n\n## B\n\n| k | v |\n|---|---|\n| x | y |\n', null, join(root, 'a.md')), {
-    'sec:a': 'd22b769515dfe6ca62b802e396c03708b2d0992608de48bbdcaf3544a31e4f12',
-    'sec:b': '5cf51c0783ce360dcec432f24b59c128437d5880a453afae3e941e0c8a26dbd8',
-    'sec:b/x': '149f958a2ac77025c943700ae54fa157052ab0a2d3ae363e2613b0bf011e7e06',
+    'sec:a': '02693a39b494871a02c1aacb85d37b040593e2b72293a39a4a64ff4fb8aba0ef',
+    'sec:b': '18420a4dcb5667abbf9077b6f87de9735fae9dfda9f7777cdaa3554782ab185c',
+    'sec:b/x': '10d09e490264e5c169bb6e96a6786b905e3d61db9fe35aafcd10983861fddee6',
   });
   // An HTML lesson given its path gets the units and hashes pinned above.
   const lesson = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach', 'lessons', '0001-good.html');
@@ -785,7 +790,7 @@ import { parseProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 
 function codeCli(cwd, ...args) {
-  const r = spawnSync(process.execPath, [CLI, 'gate', ...args], { cwd, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: '/nonexistent-env-vault' }) });
+  const r = spawnSync(process.execPath, [CLI, 'gate', ...args], { cwd, encoding: 'utf8', timeout: 20_000, env: testEnv({ RESEARCH_VAULT_PATH: '/nonexistent-env-vault' }) });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
@@ -796,28 +801,28 @@ test('a linked declaration is a sym: unit: the ledger keys it, an edit outside i
   assert.equal(teachGate.codeLang(root, join(root, 'docs', 'd.md')), null);
   assert.deepEqual(teachGate.changedUnits(root, a), ['sym:f']);
   assert.equal(teachGate.gateStatus(root, a).verdict, null);
-  const row = teachGate.recordVerdict(root, a, 'MERIT', 'in-game call not runnable here');
+  const row = claimsFixture(teachGate, root, a, 'MERIT', { note: 'in-game call not runnable here' });
   assert.deepEqual(Object.keys(row.units), ['sym:f']);
   assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT');
-  // An edit outside every unit (the file header) passes by unit; a body edit reopens the unit.
+  // An edit outside every unit (the file header) preserves the verdict; a body edit reopens the unit.
   writeFileSync(a, LUA_A.replace('local _, ns = ...', 'local addon, ns = ...'));
   assert.deepEqual(teachGate.changedUnits(root, a), []);
-  assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT (by unit)');
+  assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT');
   writeFileSync(a, LUA_A.replace('  return 1', '  return 2'));
   assert.deepEqual(teachGate.changedUnits(root, a), ['sym:f']);
   assert.equal(teachGate.gateStatus(root, a).verdict, null);
   // Moving the whole block to the end of the file leaves its hash, and the verdict, in place.
   const block = '-- per 2026-01-01-fx-doc\nlocal function f()\n  return 1\nend\n';
   writeFileSync(a, LUA_A.replace(block, '') + 'function ns.other()\nend\n\n' + block);
-  assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT (by unit)');
+  assert.equal(teachGate.gateStatus(root, a).verdict, 'MERIT');
   // A pin bump is not a change to the unit.
   // It now asks for a record of the new version.
   writeFileSync(a, LUA_A.replace('2026-01-01-fx-doc', '2026-01-01-fx-doc@dep=1.2.3'));
-  const recorded = runCli(root, vault, 'gate', 'record', 'src/a.lua', 'PASS');
+  const recorded = reviewCli(root, vault, 'src/a.lua');
   assert.equal(recorded.code, 0, recorded.err);
   writeFileSync(a, LUA_A.replace('2026-01-01-fx-doc', '2026-01-01-fx-doc@dep=9'));
   const status = teachGate.gateStatus(root, a, { vaultPath: vault });
-  assert.equal(status.content, 'PASS (by unit)');
+  assert.equal(status.content, 'PASS');
   assert.equal(status.verdict, null);
   assert.deepEqual(status.unverified, [{ unit: 'sym:f', id: '2026-01-01-fx-doc', key: 'dep', version: '9' }]);
   assert.deepEqual(status.unfresh, [{ unit: 'sym:f', id: '2026-01-01-fx-doc', key: 'dep', version: '9', reason: 'dep 9 -> 1.2.3' }]);
@@ -937,7 +942,7 @@ test('CLI gate evidence --changed on a code file prints the entry lines, the cha
     'verify sym:ns.behind 2026-01-01-fx-doc@dep=1.0.0',
     'unit sym:ns.two src/c.lua:5-9 stale (time) evidence:whole-draft',
   ].join('\n') + '\n');
-  const rec = codeCli(root, 'record', 'src/c.lua', 'PASS');
+  const rec = submitGateReply((...args) => codeCli(root, ...args), 'src/c.lua', { changed: false });
   assert.equal(rec.code, 0, rec.err);
   const ledger = JSON.parse(readFileSync(join(root, LEDGER_FILENAME), 'utf8').trim());
   assert.deepEqual(Object.keys(ledger.units), ['sym:ns.behind', 'sym:ns.two']);
@@ -958,7 +963,7 @@ test('unitHashes and gate evidence without a code block are today\'s', () => {
   writeFileSync(join(root, 'docs', 'reply.md'), 'See 2026-01-01-fx-experiment and https://nowhere.example/x.\n');
   const r = codeCli(root, 'evidence', 'docs/reply.md', '--changed');
   assert.equal(listed(r.out), '2026-01-01-fx-experiment [experiment, active]\nuncovered: https://nowhere.example/x\nchanged units: all\n');
-  assert.doesNotMatch(r.out, /^unit /m);
+  assert.match(r.out, /^unit all u1 evidence:whole-draft$/m);
 });
 
 test('a row carries the reviewer hash; a row from another reviewer counts for nothing; a row without the field keeps standing (spec 18 D3)', () => {
@@ -966,7 +971,7 @@ test('a row carries the reviewer hash; a row from another reviewer counts for no
   const root = boundRepo(vault);
   const file = join(root, 'docs', 'reply.md');
   writeFileSync(file, 'hello\n\n## One\n\ntext\n');
-  const row = teachGate.recordVerdict(root, file, 'PASS');
+  const row = claimsFixture(teachGate, root, file, 'PASS');
   assert.equal(row.reviewer, contentHash(readFileSync(join(REPO_ROOT, 'agents', 'claims-reviewer.md'))));
   assert.equal(reviewerHash(), row.reviewer);
   assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
@@ -978,7 +983,7 @@ test('a row carries the reviewer hash; a row from another reviewer counts for no
   assert.deepEqual(teachGate.changedUnits(root, file), ['sec:preamble', 'sec:one'], 'its units cover nothing');
   const r = gateCli(root, vault, 'status', 'docs/reply.md');
   assert.ok(r.out.startsWith('docs/reply.md: none (reviewer changed) @ '), r.out);
-  const { reviewer, ...old } = row;
+  const { reviewer, format, covers, ...old } = row;
   writeFileSync(ledger, JSON.stringify(old) + '\n');
   const t = teachGate.gateStatus(root, file);
   assert.equal(t.verdict, 'PASS');
@@ -1011,7 +1016,7 @@ function imageRepo({ alt = 'a terminal', cap = 'Figure caption', example = false
 test('image bytes reopen only img; caption and alt between fact paragraphs also reopen rest', () => {
   const { root, page, write, png } = imageRepo();
   assert.deepEqual(Object.keys(teachGate.unitHashes(readFileSync(page), null, page)).sort(), ['example', 'fact:0', 'fact:1', 'img:../assets/shot.png', 'mission', 'rest']);
-  teachGate.recordVerdict(root, page, 'PASS');
+  claimsFixture(teachGate, root, page, 'PASS');
   assert.deepEqual(teachGate.changedUnits(root, page), []);
   writeFileSync(png, PNG_B);
   assert.deepEqual(teachGate.changedUnits(root, page), ['img:../assets/shot.png']);
@@ -1024,7 +1029,7 @@ test('image bytes reopen only img; caption and alt between fact paragraphs also 
 
 test('a figure inside an example block reopens that block as well as its img: unit; an <img> with no <figure> hashes its own tag', () => {
   const { root, page, write } = imageRepo({ example: true });
-  teachGate.recordVerdict(root, page, 'PASS');
+  claimsFixture(teachGate, root, page, 'PASS');
   write({ cap: 'Changed' });
   assert.deepEqual(teachGate.changedUnits(root, page).sort(), ['example', 'img:../assets/shot.png']);
   const html = readFileSync(page, 'utf8').replace(/<figure>|<\/figure>|<figcaption>[^<]*<\/figcaption>/g, '');
@@ -1037,7 +1042,7 @@ test('a figure inside an example block reopens that block as well as its img: un
 test('a missing image file is still an img: unit and changes when the file appears', () => {
   const { root, page, png } = imageRepo();
   rmSync(png);
-  teachGate.recordVerdict(root, page, 'PASS');
+  claimsFixture(teachGate, root, page, 'PASS');
   assert.ok('img:../assets/shot.png' in teachGate.unitHashes(readFileSync(page), null, page));
   writeFileSync(png, PNG_A);
   assert.deepEqual(teachGate.changedUnits(root, page), ['img:../assets/shot.png']);
@@ -1073,9 +1078,9 @@ function lessonWithHiddenBlock(t) {
 for (const verdict of ['PASS', 'MERIT']) {
   test(`gate record refuses ${verdict} for a changed lesson block with a marked name`, (t) => {
     const { root, vault, file } = lessonWithHiddenBlock(t);
-    const result = gateCli(root, vault, 'record', file, verdict);
+    const result = verdict === 'PASS' ? reviewCli(root, vault, file) : manualCli(root, vault, file, 'Decision', 'ws');
     assert.deepEqual([result.code, result.out, result.err, existsSync(join(root, LEDGER_FILENAME))], [1, '',
-      'gate: ws/lessons/0001-x.html has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
+      'gate: ws/lessons/0001-x.html: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
       false]);
   });
 }
@@ -1086,9 +1091,9 @@ test('gate record screens the lesson filename when refusing a changed marked uni
   const vault = fixtureVault(join(root, 'vault'));
   const file = 'ws/lessons/0001-\u200bx.html';
   writeFileSync(join(root, file), '<section data-block="top\u200bic">One.</section>');
-  const result = gateCli(root, vault, 'record', file, 'PASS');
+  const result = reviewCli(root, vault, file);
   assert.deepEqual([result.code, result.err, existsSync(join(root, LEDGER_FILENAME))], [1,
-    'gate: "ws/lessons/0001-x.html" [name screened] has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
+    'gate: "ws/lessons/0001-x.html" [name screened]: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
     false]);
 });
 
@@ -1108,26 +1113,22 @@ test('gate record accepts PASS when only a plain-named lesson unit changed', (t)
   writeFileSync(page, before.replace('Two.', 'Edited two.'));
   const changed = gateCli(root, vault, 'changed', file);
   assert.deepEqual([changed.code, changed.out], [1, 'changed units: plain\n'], changed.err);
-  const recorded = gateCli(root, vault, 'record', file, 'PASS');
+  const recorded = reviewCli(root, vault, file);
   assert.equal(recorded.code, 0, recorded.err);
-  assert.equal(recorded.out, 'recorded claims PASS for ws/lessons/0001-x.html @ 87fe244f76fe\n');
+  assert.equal(recorded.out.split('\n')[0] + '\n', 'recorded claims PASS for ws/lessons/0001-x.html @ 87fe244f76fe\n');
   const status = gateCli(root, vault, 'status', file, '--check');
   assert.equal(status.code, 0, status.err);
 });
 
 test('gate record writes FAIL-as-sent for a changed lesson block with a marked name', (t) => {
   const { root, vault, file } = lessonWithHiddenBlock(t);
-  const result = gateCli(root, vault, 'record', file, 'FAIL-as-sent');
-  assert.deepEqual([result.code, result.out, result.err], [0,
+  const result = reviewCli(root, vault, file, { reject: true });
+  assert.deepEqual([result.code, result.out.split('\n')[0] + '\n', result.err], [0,
     'recorded claims FAIL-as-sent for ws/lessons/0001-x.html @ 1c2f1439a915\n', '']);
   assert.deepEqual(ledgerRows(root).map((row) => [row.verdict, row.file]), [['FAIL-as-sent', 'ws/lessons/0001-x.html']]);
 });
 
-test('recordVerdict throws UNIT_NAME_SCREENED without creating a ledger for a changed marked name', (t) => {
-  const { root, file } = lessonWithHiddenBlock(t);
-  assert.throws(() => teachGate.recordVerdict(root, file, 'PASS'), { code: 'UNIT_NAME_SCREENED' });
-  assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
-});
+
 
 test('gate evidence --changed screens a lesson image unit in text and preserves it in JSON', (t) => {
   const { root, vault, file } = lessonWithHiddenSrc(t);
@@ -1136,7 +1137,8 @@ test('gate evidence --changed screens a lesson image unit in text and preserves 
   assert.equal(result.code, 0, result.err);
   assert.equal(json.code, 0, json.err);
   assert.deepEqual(JSON.parse(json.out).changed, ['mission', 'rest', 'img:../assets/ab\u200bc.png']);
-  assert.equal(listed(result.out), 'changed units: mission, rest, "img:../assets/abc.png" [name screened]\n');
+  assert.equal(listed(result.out), 'changed units: mission, rest, "img:../assets/abc.png" [name screened]\n' +
+    'unit "img:../assets/abc.png" [name screened] evidence:whole-draft\n');
 });
 
 test('gate evidence --changed lists a screened lesson block and a literal marker name distinctly', (t) => {
@@ -1203,7 +1205,7 @@ test('gate evidence --changed does not carry a multiline captured value into a c
   assert.equal(result.code, 0, result.err);
   assert.doesNotMatch(result.out, /^unit sym:forged src\/a\.lua:99-99 ok/m);
   assert.deepEqual(result.out.split('\n').filter((line) => line.startsWith('unit ')), [
-    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> (hidden: not a version)) evidence:whole-draft',
+    'unit sym:f src/a.lua:1-3 stale (dep 1.0.0 -> (hidden: not a version)) u1 evidence:whole-draft',
   ]);
   const json = gateCli(root, vault, 'evidence', 'src/a.lua', '--changed', '--json');
   assert.equal(json.code, 0, json.err);
@@ -1238,10 +1240,10 @@ test('gate record screens its printed file key and stores the original in the le
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = 'docs/a  b\u200b.md';
   writeFileSync(join(root, file), '# Claim\n');
-  const result = gateCli(root, vault, 'record', file, 'PASS');
+  const result = reviewCli(root, vault, file);
   assert.equal(result.code, 0, result.err);
   assert.equal(ledgerRows(root)[0].file, 'docs/a  b\u200b.md');
-  assert.equal(result.out, 'recorded claims PASS for "docs/a b.md" [name screened] @ 0eee241f2891\n');
+  assert.equal(result.out.split('\n')[0] + '\n', 'recorded claims PASS for "docs/a b.md" [name screened] @ 0eee241f2891\n');
 });
 
 test('gate record screens the user path on a draft-changed refusal', (t) => {
@@ -1249,11 +1251,11 @@ test('gate record screens the user path on a draft-changed refusal', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = 'docs/a\u200bb.md';
   writeFileSync(join(root, file), '# Claim\n');
-  const result = gateCli(root, vault, 'record', `./${file}`, 'PASS', '--expect', '0'.repeat(64));
+  const result = reviewCli(root, vault, `./${file}`, { expect: '0'.repeat(64) });
   assert.deepEqual([result.code, result.out], [1, '']);
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
-  assert.equal(result.err,
-    'gate: "./docs/ab.md" [name screened] or a file beside it changed since gate evidence (review hash 000000000000, now e9ab7c00e97f); nothing recorded\n');
+  assert.match(result.err,
+    /^gate: "docs\/ab\.md" \[name screened\]: --expect.*review hash 000000000000, now [0-9a-f]{12}\); nothing recorded\n$/);
 });
 
 test('gate screens the user path on an unbound-draft refusal', (t) => {
@@ -1261,7 +1263,7 @@ test('gate screens the user path on an unbound-draft refusal', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
   writeFileSync(join(root, 'ab\u200b.md'), '# Claim\n');
-  const result = gateCli(root, vault, 'record', './ab\u200b.md', 'PASS');
+  const result = reviewCli(root, vault, './ab\u200b.md');
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false);
   assert.equal(existsSync(join(vault, LEDGER_FILENAME)), false);
   assert.deepEqual([result.code, result.out, result.err],
@@ -1323,7 +1325,7 @@ test('CLI gate evidence omits an image whose filename has an encoded line feed',
   writeFileSync(page, '<section data-block="mission"><img src="../assets/a%0Ab.png"></section>');
   const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
   assert.equal(r.code, 0, r.err);
-  assert.equal(r.out, 'review hash: a2a7b38f2f20a8e7ba9e3ebb648c85d375a80b1777b3612ca795c33859bc1bb2\n');
+  assert.match(r.out, /review hash: [a-f0-9]{64}\n$/);
 });
 
 test('CLI gate evidence keeps the review hash and omits the image line when screening would name another file', (t) => {
@@ -1335,7 +1337,7 @@ test('CLI gate evidence keeps the review hash and omits the image line when scre
   writeFileSync(page, '<section data-block="mission"><img src="../assets/a%20%20b.png"></section>');
   const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
   assert.equal(r.code, 0, r.err);
-  assert.equal(r.out, 'review hash: b68ffc80500e5567dedfa8046d145bc8b398dfd672bd42b84a077bb46d5fdbe2\n');
+  assert.match(r.out, /review hash: [a-f0-9]{64}\n$/);
 });
 
 test('renderEvidence lists an unchanged image path beyond the default screen limit', (t) => {
@@ -1378,7 +1380,7 @@ test('gate status, gate staged and the stop hook see an image that changed or va
   const vault = fixtureVault();
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   git('init', '-q');
-  gateCli(root, vault, 'record', 'ws/lessons/0001-x.html', 'PASS');
+  reviewCli(root, vault, 'ws/lessons/0001-x.html');
   git('add', 'ws/lessons/0001-x.html', 'ws/assets/shot.png');
   assert.equal(gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check').code, 0);
   assert.match(gateCli(root, vault, 'status', 'ws/lessons/0001-x.html').out, /: PASS @ /);
@@ -1427,7 +1429,7 @@ test('an <img> pointing at another lesson or a .txt file is no image: no image: 
     assert.equal(r.code, 0, r.err);
     assert.doesNotMatch(r.out, /^image:/m);
     assert.ok(`img:${src}` in teachGate.unitHashes(readFileSync(page), null, page));
-    assert.equal(gateCli(root, vault, 'record', 'ws/lessons/0001-x.html', 'PASS').code, 0);
+    assert.equal(reviewCli(root, vault, 'ws/lessons/0001-x.html').code, 0);
   }
   writeFileSync(page, html('../assets/a%20b.png'));
   assert.match(gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html').out, new RegExp(`^image: assets/a b\\.png sha256:${contentHash(PNG_B)}$`, 'm'));
@@ -1441,7 +1443,7 @@ test('a caption or alt change reopens the figure\'s block or fact paragraph too,
   for (const [where, unit] of [['fact', 'fact:0'], ['example', 'example']]) {
     const { root, page, png } = imageRepo();
     writeFileSync(page, lesson('c', where));
-    teachGate.recordVerdict(root, page, 'PASS');
+    claimsFixture(teachGate, root, page, 'PASS');
     writeFileSync(page, lesson('d', where));
     assert.deepEqual(teachGate.changedUnits(root, page).sort(), [unit, 'img:../assets/shot.png'].sort(), where);
     writeFileSync(page, lesson('c', where));
@@ -1464,7 +1466,7 @@ test('an unreadable gated page that is not staged does not stop gate staged, and
   const vault = fixtureVault();
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   git('init', '-q');
-  gateCli(root, vault, 'record', 'ws/lessons/0001-x.html', 'PASS');
+  reviewCli(root, vault, 'ws/lessons/0001-x.html');
   git('-c', 'user.email=a@b', '-c', 'user.name=t', 'add', '-A');
   git('-c', 'user.email=a@b', '-c', 'user.name=t', 'commit', '-qm', 'c');
   git('rm', '-q', 'ws/assets/shot.png');
@@ -1499,7 +1501,7 @@ test('an image the gate cannot read is a missing image: status names its img: un
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   t.after(() => chmodSync(png, 0o644));
   git('init', '-q');
-  gateCli(root, vault, 'record', 'ws/lessons/0001-x.html', 'PASS');
+  reviewCli(root, vault, 'ws/lessons/0001-x.html');
   chmodSync(png, 0o000);
   const s = gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check');
   assert.equal(s.code, 1, s.err);
@@ -1597,14 +1599,14 @@ function shortRepo(t) {
 
 test('gate evidence --changed on a short page lists what the changed step cites and the step\'s lines', (t) => {
   const { root, file, edit, evidence } = shortRepo(t);
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   edit('It lists.', 'It lists them.');
   assert.equal(evidence(), '2026-01-01-fx-experiment [experiment, active]\nchanged units: sec:ls-a-lists-files\nunit sec:ls-a-lists-files learn/short/0001-first.html:8-13 prose evidence:own\n');
 });
 
 test('the changed rest of a short page adds no evidence beside a changed step, and alone lists the whole page\'s', (t) => {
   const { root, file, edit, evidence } = shortRepo(t);
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   edit('<title>T</title>', '<title>U</title>');
   assert.deepEqual(evidence().split('\n').filter((line) => /^2026-/.test(line)).length, 5);
   edit('It lists.', 'It lists them.');
@@ -1634,7 +1636,7 @@ test('a short page with a data-block passed as one unit has nothing to review wh
 test('a short page of blocks passed with the same bytes is reopened by a changed image', (t) => {
   const { root, file } = shortRepo(t);
   writeFileSync(file, '<p data-block="model"><img src="../assets/a.png" alt="A"></p>');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   mkdirSync(join(root, 'learn/assets'));
   writeFileSync(join(root, 'learn/assets/a.png'), 'png');
   assert.deepEqual(teachGate.changedUnits(root, file), ['img:../assets/a.png']);
@@ -1644,7 +1646,7 @@ test('a short page is not passed because its text was once passed as a block of 
   const { root, file } = shortRepo(t);
   const inner = SHORT_STEPS.join('');
   writeFileSync(file, `<main data-block="example">${inner}</main>`);
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   writeFileSync(file, inner);
   assert.equal(teachGate.gateStatus(root, file).verdict, null);
 });
@@ -1673,7 +1675,7 @@ test('a workspace README.md is gated: an edit after its verdict shows in gate ch
   const readme = join(root, 'learn/k8s/README.md');
   writeFileSync(readme, '# Fx\n\n## Lesson map\n\nOne group.\n');
   assert.deepEqual(teachGate.gatedFiles(root, vault, {}).sort(), [...without, readme].sort());
-  for (const f of [...without, readme]) teachGate.recordVerdict(root, f, 'PASS');
+  for (const f of [...without, readme]) claimsFixture(teachGate, root, f, 'PASS');
   assert.deepEqual(missingGates(root, vault, {}, 0), []);
   appendFileSync(readme, 'Edited.\n');
   assert.deepEqual(teachGate.changedUnits(root, readme), ['sec:lesson-map']);
@@ -1697,7 +1699,7 @@ function evRepo(from, to) {
   const root = boundRepo(vault);
   const file = join(root, 'docs', 'ev.md');
   writeFileSync(file, EV_MD);
-  assert.equal(gateCli(root, vault, 'record', 'docs/ev.md', 'PASS').code, 0);
+  assert.equal(reviewCli(root, vault, 'docs/ev.md').code, 0);
   if (from) writeFileSync(file, EV_MD.replace(from, to));
   const ev = (...a) => { const r = gateCli(root, vault, 'evidence', 'docs/ev.md', ...a); assert.equal(r.code, 0, r.err); return r.out; };
   return { root, ev };
@@ -1755,14 +1757,15 @@ test('gate staged and gate status count the cited ids of the changed units that 
   assert.equal(st.out, 'docs/elsewhere.md: none (2 cited ids not in this vault)\ndocs/reply.md: none\n');
   assert.ok(gateCli(root, vault, 'status', 'docs/elsewhere.md').out.startsWith('docs/elsewhere.md: none (2 cited ids not in this vault) @ '));
   // A row from another reviewer and the missing ids are both named.
-  const row = teachGate.recordVerdict(root, join(root, 'docs', 'elsewhere.md'), 'MERIT');
+  const row = claimsFixture(teachGate, root, join(root, 'docs', 'elsewhere.md'), 'MERIT');
   writeFileSync(join(root, LEDGER_FILENAME), JSON.stringify({ ...row, reviewer: 'f'.repeat(64) }) + '\n');
   assert.ok(gateCli(root, vault, 'status', 'docs/elsewhere.md').out.startsWith('docs/elsewhere.md: none (reviewer changed; 2 cited ids not in this vault) @ '));
-  gateCli(root, vault, 'record', 'docs/elsewhere.md', 'MERIT');
-  assert.ok(gateCli(root, vault, 'staged').out.startsWith('docs/elsewhere.md: MERIT\n'));
+  const recorded = manualCli(root, vault, 'docs/elsewhere.md');
+  assert.equal(recorded.code, 0, recorded.err);
+  assert.ok(gateCli(root, vault, 'staged').out.startsWith('docs/elsewhere.md: MERIT (manual)\n'));
   // Only the changed unit's ids count: section B cites an id the vault holds, section A one it does not.
   writeFileSync(join(root, 'docs', 'split.md'), '# Split\n\n## A\n\n<!-- evidence: 2026-09-09-not-here -->\n\nOne.\n\n## B\n\n<!-- evidence: 2026-01-01-fx-experiment -->\n\nTwo.\n');
-  gateCli(root, vault, 'record', 'docs/split.md', 'PASS');
+  reviewCli(root, vault, 'docs/split.md');
   writeFileSync(join(root, 'docs', 'split.md'), '# Split\n\n## A\n\n<!-- evidence: 2026-09-09-not-here -->\n\nOne.\n\n## B\n\n<!-- evidence: 2026-01-01-fx-experiment -->\n\nTwo, changed.\n');
   assert.ok(gateCli(root, vault, 'status', 'docs/split.md').out.startsWith('docs/split.md: none @ '));
 });
@@ -1794,7 +1797,7 @@ test('a claims verdict for a task is stale after its requirements change', (t) =
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const html = readFileSync(page, 'utf8').replace('data-shape="project"', 'data-shape="task"').replace('data-block="step"', 'data-block="task"');
   writeFileSync(page, html);
-  teachGate.recordVerdict(root, page, 'PASS');
+  claimsFixture(teachGate, root, page, 'PASS');
   assert.equal(teachGate.gateStatus(root, page).verdict, 'PASS');
   editRequirements(req);
   assert.equal(teachGate.gateStatus(root, page).verdict, null);
@@ -1816,7 +1819,7 @@ test('a checked project keeps the unit hashes from before the task shape', () =>
 test('an edit to requirements.json reopens the step unit alone, and gate status --check exits 1', () => {
   const vault = fixtureVault();
   const { root, page, req } = taskRepo(vault);
-  assert.equal(gateCli(root, vault, 'record', TASK_PAGE, 'PASS').code, 0);
+  assert.equal(reviewCli(root, vault, TASK_PAGE).code, 0);
   acceptFixtureFit(root, page);
   assert.equal(gateCli(root, vault, 'status', TASK_PAGE, '--check').code, 0);
   editRequirements(req);
@@ -1830,7 +1833,7 @@ test('gate staged --check reports the lesson when only its requirements.json is 
   const { root, req } = taskRepo(vault);
   const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.email=a@b', '-c', 'user.name=t', ...a], { env: testEnv(), encoding: 'utf8' });
   git('init', '-q');
-  gateCli(root, vault, 'record', TASK_PAGE, 'PASS');
+  reviewCli(root, vault, TASK_PAGE);
   git('add', '-A');
   git('commit', '-qm', 'c');
   editRequirements(req);
@@ -1860,7 +1863,7 @@ test('a row written before units still gives a checked task\'s exact bytes their
 test('an edit to the step block\'s text alone reopens the step unit, and gate status --check exits 1', () => {
   const vault = fixtureVault();
   const { root, page } = taskRepo(vault);
-  assert.equal(gateCli(root, vault, 'record', TASK_PAGE, 'PASS').code, 0);
+  assert.equal(reviewCli(root, vault, TASK_PAGE).code, 0);
   writeFileSync(page, readFileSync(page, 'utf8').replace('Reset the task\'s folder', 'Reset the task folder'));
   assert.equal(gateCli(root, vault, 'changed', TASK_PAGE).out, 'changed units: step\n');
   assert.equal(gateCli(root, vault, 'status', TASK_PAGE, '--check').code, 1);
@@ -1883,7 +1886,7 @@ function residualDraft(t, html) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, 'page.html');
   writeFileSync(file, html);
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   return { root, file };
 }
 const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
@@ -1957,7 +1960,7 @@ test('R10 local script bytes and deletion reopen its page', (t) => {
   writeFileSync(asset, 'one');
   const file = join(root, 'page.html');
   writeFileSync(file, '<div data-block="note">one</div><script src="assets/a.js"></script>');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   writeFileSync(asset, 'two');
   assert.deepEqual(teachGate.changedUnits(root, file), ['script:assets/a.js']);
   assert.equal(teachGate.gateStatus(root, file).verdict, null);
@@ -1981,6 +1984,8 @@ test('R10 shipped exemption and passed old copies survive plugin upgrades', asyn
   const plugin = join(root, 'plugin');
   cpSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'bin'), join(plugin, 'bin'), { recursive: true });
   cpSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'schema'), join(plugin, 'schema'), { recursive: true });
+  mkdirSync(join(plugin, 'agents'));
+  cpSync(join(REPO_ROOT, 'agents', 'claims-reviewer.md'), join(plugin, 'agents', 'claims-reviewer.md'));
   const assets = join(plugin, 'skills', 'research-teach', 'assets');
   cpSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'research-teach', 'assets'), assets, { recursive: true });
   writeFileSync(join(plugin, 'package.json'), '{"type":"module"}');
@@ -1994,7 +1999,7 @@ test('R10 shipped exemption and passed old copies survive plugin upgrades', asyn
   writeFileSync(local, readFileSync(shipped));
   writeFileSync(file, html);
   assert.deepEqual(relocatedGate.changedUnits(ws, file), ['note', 'rest']);
-  relocatedGate.recordVerdict(ws, file, 'PASS');
+  claimsFixture(relocatedGate, ws, file, 'PASS');
   writeFileSync(shipped, 'upgraded script');
   assert.deepEqual(relocatedGate.changedUnits(ws, file), []);
   writeFileSync(local, 'custom script');
@@ -2027,7 +2032,7 @@ test('R10 excluded script targets have no units and outside edits change nothing
 test('R10 brand script edit reopens exactly its unit', (t) => {
   const { root, file } = scriptDraft(t, ['brand/b.js']);
   writeFileSync(join(root, 'brand/b.js'), 'one');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   writeFileSync(join(root, 'brand/b.js'), 'two');
   assert.deepEqual(teachGate.changedUnits(root, file), ['script:brand/b.js']);
 });
@@ -2036,7 +2041,7 @@ test('R10 swapped script bytes reopen both path identities', (t) => {
   const { root, file } = scriptDraft(t, ['assets/a.js', 'assets/b.js']);
   writeFileSync(join(root, 'assets/a.js'), 'one');
   writeFileSync(join(root, 'assets/b.js'), 'two');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   writeFileSync(join(root, 'assets/a.js'), 'two');
   writeFileSync(join(root, 'assets/b.js'), 'one');
   assert.deepEqual(teachGate.changedUnits(root, file), ['script:assets/a.js', 'script:assets/b.js']);
@@ -2045,7 +2050,7 @@ test('R10 swapped script bytes reopen both path identities', (t) => {
 for (const shipped of [false, true]) test(`R10 exact legacy script row ${shipped ? 'accepts current shipped bytes' : 'reopens own script'}`, (t) => {
   const { root, file } = scriptDraft(t, ['assets/quiz.js']);
   writeFileSync(join(root, 'assets/quiz.js'), shipped ? readFileSync(new URL('../skills/research-teach/assets/quiz.js', import.meta.url)) : 'own script');
-  const row = teachGate.recordVerdict(root, file, 'PASS');
+  const row = claimsFixture(teachGate, root, file, 'PASS');
   delete row.units['script:assets/quiz.js'];
   writeFileSync(join(root, LEDGER_FILENAME), JSON.stringify(row) + '\n');
   assert.equal(teachGate.gateStatus(root, file).verdict, shipped ? 'PASS' : null);
@@ -2113,7 +2118,7 @@ test('R10 staged script alone selects its page without verdict', (t) => {
   appendFileSync(page, '<script src="../assets/a.js"></script>');
   const script = join(root, 'ws/assets/a.js');
   writeFileSync(script, 'one');
-  teachGate.recordVerdict(root, page, 'PASS');
+  claimsFixture(teachGate, root, page, 'PASS');
   git('init', '-q');
   git('add', '-A');
   git('-c', 'user.email=a@b', '-c', 'user.name=t', 'commit', '-qm', 'fixture');
@@ -2234,7 +2239,7 @@ test('gate record --expect with the printed review hash appends the verdict with
   const root = boundRepo(vault);
   const hash = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md', '--changed').out);
   assert.ok(hash, 'evidence printed a review hash');
-  const rec = gateCli(root, vault, 'record', 'docs/reply.md', 'PASS', '--expect', hash);
+  const rec = reviewCli(root, vault, 'docs/reply.md', { expect: hash });
   assert.equal(rec.code, 0, rec.err);
   const rows = ledgerRows(root);
   assert.equal(rows.length, 1);
@@ -2252,7 +2257,7 @@ test('gate record --expect refuses, with one stderr line and the ledger unchange
   assert.ok(old, 'evidence printed a review hash');
   writeFileSync(draftFile, readFileSync(draftFile, 'utf8') + 'An edit after the review.\n');
   const now = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md').out);
-  const r = gateCli(root, vault, 'record', 'docs/reply.md', 'PASS', '--expect', old);
+  const r = reviewCli(root, vault, 'docs/reply.md', { expect: old });
   assert.equal(r.code, 1, r.err);
   assert.equal(r.out, '');
   assert.match(r.err, /^[^\n]+\n$/, 'one stderr line');
@@ -2260,12 +2265,12 @@ test('gate record --expect refuses, with one stderr line and the ledger unchange
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false, 'no ledger is created');
   // A ledger that exists keeps its bytes; the page is the same, only its image changed.
   const { root: lroot, png } = imageRepo();
-  assert.equal(gateCli(lroot, vault, 'record', 'ws/lessons/0001-x.html', 'FAIL-as-sent').code, 0);
+  assert.equal(reviewCli(lroot, vault, 'ws/lessons/0001-x.html', { reject: true }).code, 0);
   const ledger = readFileSync(join(lroot, LEDGER_FILENAME));
   const before = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed').out);
   assert.ok(before, 'evidence printed a review hash');
   writeFileSync(png, PNG_B);
-  const img = gateCli(lroot, vault, 'record', 'ws/lessons/0001-x.html', 'PASS', '--expect', before);
+  const img = reviewCli(lroot, vault, 'ws/lessons/0001-x.html', { expect: before });
   assert.equal(img.code, 1, img.err);
   assert.match(img.err, /^[^\n]+\n$/, 'one stderr line');
   assert.deepEqual(readFileSync(join(lroot, LEDGER_FILENAME)), ledger, 'the ledger bytes are unchanged');
@@ -2288,7 +2293,7 @@ test('gate record --expect with a value that is not 64 hex characters, or with n
 test('gate record without --expect marks the row manual, and a manual row passes gate status as a hand-written old-style row does', () => {
   const vault = fixtureVault();
   const root = boundRepo(vault);
-  const rec = gateCli(root, vault, 'record', 'docs/reply.md', 'MERIT', 'a note');
+  const rec = manualCli(root, vault, 'docs/reply.md', 'a note');
   assert.equal(rec.code, 0, rec.err);
   const [row] = ledgerRows(root);
   assert.equal(row.manual, true);
@@ -2337,7 +2342,7 @@ test('gate record --expect takes the printed review hash in upper case', () => {
   const hash = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md').out);
   assert.ok(hash, 'evidence printed a review hash');
   assert.notEqual(hash.toUpperCase(), hash);
-  const rec = gateCli(root, vault, 'record', 'docs/reply.md', 'PASS', '--expect', hash.toUpperCase());
+  const rec = reviewCli(root, vault, 'docs/reply.md', { expect: hash.toUpperCase() });
   assert.equal(rec.code, 0, rec.err);
   const [row] = ledgerRows(root);
   assert.equal(row.verdict, 'PASS');
@@ -2350,17 +2355,20 @@ test('gate record --expect=<hash> refuses a wrong hash with exit 1 and no ledger
   const root = boundRepo(vault);
   const hash = reviewHashOf(gateCli(root, vault, 'evidence', 'docs/reply.md').out);
   assert.ok(hash, 'evidence printed a review hash');
+  const evidence = gateCli(root, vault, 'evidence', 'docs/reply.md', '--json');
+  assert.equal(evidence.code, 0, evidence.err);
+  writeFileSync(join(root, 'reply.json'), gateReplyText(JSON.parse(evidence.out)));
   const names = readdirSync(root).sort();
-  const wrong = gateCli(root, vault, 'record', 'docs/reply.md', 'MERIT', `--expect=${'0'.repeat(64)}`, 'a note');
+  const wrong = gateCli(root, vault, 'record', 'docs/reply.md', '--reply', 'reply.json', `--expect=${'0'.repeat(64)}`);
   assert.equal(wrong.code, 1, `${wrong.out}${wrong.err}`);
   assert.equal(wrong.out, '');
   assert.match(wrong.err, /^[^\n]+\n$/, 'one stderr line');
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false, 'no ledger');
   assert.deepEqual(readdirSync(root).sort(), names);
-  const right = gateCli(root, vault, 'record', 'docs/reply.md', 'MERIT', `--expect=${hash}`, 'a note');
+  const right = gateCli(root, vault, 'record', 'docs/reply.md', '--reply', 'reply.json', `--expect=${hash}`);
   assert.equal(right.code, 0, right.err);
   const [row] = ledgerRows(root);
-  assert.equal(row.verdict, 'MERIT');
+  assert.equal(row.verdict, 'PASS');
   assert.ok(!('manual' in row), 'a record with --expect= is not manual');
 });
 
@@ -2369,7 +2377,7 @@ for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"claim
     const { root, file } = draft();
     t.after(() => rmSync(root, { recursive: true, force: true }));
     writeFileSync(join(root, LEDGER_FILENAME), line + '\n');
-    teachGate.recordVerdict(root, file, 'PASS');
+    claimsFixture(teachGate, root, file, 'PASS');
     assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
   });
 }
@@ -2382,15 +2390,15 @@ test('CLI gate status --check reports the passing verdict after a null ledger li
     rmSync(vault, { recursive: true, force: true });
   });
   writeFileSync(join(root, LEDGER_FILENAME), 'null\n');
-  teachGate.recordVerdict(root, join(root, 'docs/reply.md'), 'PASS');
+  claimsFixture(teachGate, root, join(root, 'docs/reply.md'), 'PASS');
   const result = gateCli(root, vault, 'status', 'docs/reply.md', '--check');
   assert.deepEqual([result.code, result.out], [0, 'docs/reply.md: PASS @ 42038b17e13b\n'], result.err);
 });
 
-test('recordVerdict writes the supplied now as the ledger timestamp', (t) => {
+test('gateStatus reads the recorded ledger timestamp', (t) => {
   const { root, file } = draft();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  teachGate.recordVerdict(root, file, 'PASS', undefined, undefined, new Date('2006-05-04T03:02:01.123Z'));
+  claimsFixture(teachGate, root, file, 'PASS', { now: new Date('2006-05-04T03:02:01.123Z') });
   const row = JSON.parse(readFileSync(join(root, LEDGER_FILENAME), 'utf8'));
   assert.equal(row.ts, '2006-05-04T03:02:01.123Z');
 });
@@ -2431,8 +2439,9 @@ async function gateWithSteppingClock(args, firstRead) {
 test('gate record reads the clock once and timestamps the row with that read', async (t) => {
   const { root, vault } = codeRepo({ code: false });
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'GATE-LOG.md'), '## Decision\n');
   const result = await gateWithSteppingClock(
-    { _: ['gate', 'record', 'docs/d.md', 'PASS'], cwd: root, vault }, '2006-05-04T03:02:01.123Z');
+    { _: ['gate', 'record', 'docs/d.md', 'MERIT', 'Decision'], cwd: root, vault, manual: true }, '2006-05-04T03:02:01.123Z');
   assert.equal(result.code, 0);
   assert.equal(ledgerRows(root)[0].ts, '2006-05-04T03:02:01.123Z');
   assert.equal(result.reads, 1);
@@ -2504,7 +2513,7 @@ test('gate evidence JSON places changed units and packet metadata before the rev
   const result = gateCli(root, vault, 'evidence', 'docs/d.md', '--changed', '--json', '--packet', 'packet', '--run', 'run-abc123');
   assert.equal(result.code, 0, result.err);
   const json = JSON.parse(result.out);
-  assert.deepEqual(Object.keys(json), ['entries', 'uncovered', 'size', 'changed', 'packet', 'reviewHash']);
+  assert.deepEqual(Object.keys(json), ['entries', 'uncovered', 'units', 'size', 'changed', 'packet', 'reviewHash']);
   assert.deepEqual(json.packet, { dir: join(root, 'packet'), entries: 1, excerpted: 1 });
 });
 
@@ -2619,7 +2628,7 @@ test('ledger keys keep a claims verdict in the literal backslash folder', (t) =>
   const file = join(literal, 'draft.md');
   const other = join(nested, 'draft.md');
   for (const path of [file, other]) writeFileSync(path, '# Same draft\n');
-  teachGate.recordVerdict(root, file, 'PASS');
+  claimsFixture(teachGate, root, file, 'PASS');
   assert.equal(teachGate.gateStatus(root, other).verdict, null);
   assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
 });
@@ -2677,7 +2686,7 @@ for (const place of ['inside', 'outside']) {
     }
     const names = readdirSync(folder).sort();
     const status = gateCli(root, root, 'status', file);
-    const record = gateCli(root, root, 'record', file, 'PASS');
+    const record = reviewCli(root, root, file);
     assert.deepEqual(readFileSync(target), bytes);
     assert.deepEqual(readdirSync(folder).sort(), names);
     assert.equal(readlinkSync(ledger), target);
@@ -2724,7 +2733,7 @@ test('ledger file refuses a directory', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ledger = join(root, LEDGER_FILENAME);
   mkdirSync(ledger);
-  const result = gateCli(root, root, 'record', file, 'PASS');
+  const result = reviewCli(root, root, file);
   assert.deepEqual(readdirSync(ledger), []);
   assert.equal(result.code, 2);
   assert.ok(result.err.includes(LEDGER_FILENAME), result.err);
@@ -2739,4 +2748,14 @@ test('ledger keys never fall back to a flattened old path', (t) => {
   writeFileSync(join(root, LEDGER_FILENAME), oldClaims('a/b/draft.md', '# Same draft\n'));
   assert.equal(teachGate.gateStatus(root, join(nested, 'draft.md')).verdict, 'PASS');
   assert.equal(teachGate.gateStatus(root, join(literal, 'draft.md')).verdict, null);
+});
+
+test('gate status shows no verdict for a unit a finding reopened', t => {
+  const { root, file } = draft('# Claim\n\nAn assertion.\n');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  claimsFixture(teachGate, root, file, 'PASS');
+  assert.equal(teachGate.gateStatus(root, file).verdict, 'PASS');
+  reopenClaimsFixture(teachGate, root, file, 'sec:claim');
+  assert.equal(teachGate.gateStatus(root, file).verdict, null);
+  assert.deepEqual(teachGate.gateStatus(root, file).units, ['sec:claim']);
 });

@@ -164,7 +164,7 @@ export function versionVerification(snapshot: GateSnapshot, passingRows = standi
   }).map(pin => ({ unit, ...pin })));
 }
 
-export function gateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
+export function legacyGateDecision(snapshot: GateSnapshot, compare: typeof pinProblem): GateDecision {
   const passingRows = standingRows(snapshot);
   const approval = contentApproval(snapshot, passingRows);
   const freshness = pinFreshness(snapshot, compare);

@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -155,7 +156,7 @@ for (const [change, changeRubric] of [
 ]) {
   test(`gate fit leaves the ledger unchanged when the rubric was ${change}`, async (t) => {
     const ctx = workspace(t);
-    teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+    claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
     const before = readFileSync(ctx.ledger);
     send(ctx, 'one');
     send(ctx, 'two');
@@ -171,7 +172,7 @@ for (const [change, changeRubric] of [
 
 test('gate fit refuses a rubric that the hooks recorded as too large', async (t) => {
   const ctx = workspace(t);
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   const before = readFileSync(ctx.ledger);
   send(ctx, 'one');
   const [rubric, hash] = rubricLines(ctx);
@@ -648,7 +649,7 @@ test('gate rubric refuses unsupported named character references and writes no r
 test('gate fit refuses an unsupported named character reference without changing the ledger', async (t) => {
   const ctx = workspace(t, '# Mission\n');
   writeFileSync(ctx.page, HTML.replace('one.</p>', 'one. x &le; 5.</p>'));
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   const before = readFileSync(ctx.ledger);
   const result = await command(ctx, 'fit', PAGE);
   assert.deepEqual(readFileSync(ctx.ledger), before);
@@ -750,7 +751,7 @@ for (const [description, prepare, count] of [
 ]) {
   test(`gate fit refuses ${description} without touching the ledger`, async (t) => {
     const ctx = workspace(t);
-    teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+    claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
     const before = readFileSync(ctx.ledger);
     const verify = prepare(ctx);
     const result = await command(ctx, 'fit', PAGE);
@@ -777,7 +778,7 @@ test('gate fit records FITS with two good replies whose quote matches rendered t
 
 test('gate fit leaves the ledger and rubric intact until a third dispatched reader replies', async (t) => {
   const ctx = workspace(t);
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   const before = readFileSync(ctx.ledger);
   send(ctx, 'one');
   send(ctx, 'two');
@@ -921,7 +922,7 @@ test('gate fit cannot turn a recorded MISFIT into FITS after dispatch with a mis
 
 test('gate fit leaves the rubric folder and ledger intact with one good and one unusable reply', async (t) => {
   const ctx = workspace(t);
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   const before = readFileSync(ctx.ledger);
   send(ctx, 'one');
   send(ctx, 'two', ABSENT_QUOTE);
@@ -981,7 +982,7 @@ test('lessonFits denies a hash with a recorded MISFIT even if a newer row says F
 
 test('gate record refuses a caller-supplied FITS verdict and writes nothing', async (t) => {
   const ctx = workspace(t);
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   const before = readFileSync(ctx.ledger);
   const result = await command(ctx, 'record', PAGE, 'FITS');
   assert.equal(result.code, 2, result.out);
@@ -1034,7 +1035,7 @@ test('a fit row for a claims-gated note does not change gate staged', async (t) 
 
 test('gate staged reads staged draft bytes at the draft path', async (t) => {
   const ctx = workspace(t);
-  teachGate.recordVerdict(ctx.root, ctx.page, 'PASS');
+  claimsFixture(teachGate, ctx.root, ctx.page, 'PASS');
   for (const args of [['init', '-q'], ['add', PAGE]]) {
     const result = spawnSync('git', args, { cwd: ctx.root, env: testEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 });
     assert.ifError(result.error);

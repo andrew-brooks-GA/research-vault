@@ -1,3 +1,4 @@
+import { claimsFixture } from './helpers.mjs';
 // Spec 50 commit 1: a workspace's brand/ on every served and exported page, on workspaces built here (nothing under
 // test/fixtures/teach/); each test removes the directories it makes.
 import { test } from 'node:test';
@@ -42,7 +43,7 @@ function brandRepo(brand, files = {}) {
   for (const f of ['lesson.css', 'quiz.js', 'reading.html']) cpSync(join(ASSETS, f), join(ws, 'assets', f));
   for (const f of [...readdirSync(join(ws, 'lessons')).map((f) => `lessons/${f}`), 'reference/good.html']) {
     const page = join(ws, f);
-    teachGate.recordVerdict(repo, page, 'PASS');
+    claimsFixture(teachGate, repo, page, 'PASS');
     acceptFixtureFit(repo, page);
   }
   if (brand !== undefined) setBrand(ws, brand, files);
@@ -516,7 +517,7 @@ function groupRepo(brand, files) {
   edit(r.ws, 'PATH.md', '| lesson: 0003-review-good\n', '| lesson: 0003-review-good\n10. Project: Use fx on <one> & "two" | after: 3\n');
   const l1 = readFileSync(join(r.ws, 'lessons/0001-good.html'), 'utf8');
   writeFileSync(join(r.ws, 'lessons/0008-extra.html'), l1.replace(/<title>[\s\S]*?<\/title>/, '<title>An extra lesson</title>'));
-  teachGate.recordVerdict(r.repo, join(r.ws, 'lessons/0008-extra.html'), 'PASS');
+  claimsFixture(teachGate, r.repo, join(r.ws, 'lessons/0008-extra.html'), 'PASS');
   if (brand !== undefined) setBrand(r.ws, brand, files);
   return r;
 }

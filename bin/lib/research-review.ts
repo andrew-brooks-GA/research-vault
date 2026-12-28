@@ -162,7 +162,7 @@ function passReview(ctx: { vault: string; runKey: string }, synthesis: PlanEntry
   if (!coreGate.hasRecordedPass(root, path, synthesis.sha256, runKey, reviewer)) {
     const state = coreGate.draftState(root, path);
     if (state.sha256 !== synthesis.sha256) return changed;
-    try { coreGate.recordVerdict(root, path, 'PASS', note, state.reviewHash, new Date(), { run: runKey, reviewer }); }
+    try { coreGate.recordRunPass(root, path, { sha256: synthesis.sha256, run: runKey, reviewer, note }, vault); }
     catch (error) {
       if (errorCode(error) === 'DRAFT_CHANGED') return changed;
       throw error;

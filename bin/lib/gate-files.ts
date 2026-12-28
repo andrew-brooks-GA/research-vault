@@ -17,7 +17,7 @@ import { screenName } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
 // `vaultPath` is where the excerpts a verdict rests on are looked up; without it such a verdict does not count.
-export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null; ledger?: ReadLedger };
+export type GateOptions = ConfigReadOptions & { content?: Buffer | null | undefined; vaultPath?: string | undefined; code?: CodeContext | null; ledger?: ReadLedger; now?: Date };
 type ProjectConfig = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
 type GateConfig = {
   vault?: ProjectConfig['vault'];
@@ -276,7 +276,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger });
+      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now });
       const missing = verdict || code ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now);
       const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
       return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };

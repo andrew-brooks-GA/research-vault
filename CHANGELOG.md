@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Gate record (breaking):** `gate record <draft> --reply <file> --expect <hash>` derives the verdict. `PASS` needs a reply, and `MERIT` a `GATE-LOG.md` section that names each open finding. A unit that failed two rounds needs a decision on the merits, after at most one final round. A later finding reopens a passed unit. New verdicts on Markdown hold under the same headings, table header and inherited evidence; earlier ones count where the ledger shows that these are the same.
+
 - **Internal:** a reducer that derives each unit's approval, support and findings from the ledger.
 
 - **Internal:** a validator for structured claims replies.

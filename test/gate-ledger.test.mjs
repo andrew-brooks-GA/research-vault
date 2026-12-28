@@ -11,7 +11,7 @@ import { inspectLedger, LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
-import { fixtureVault, testEnv, tmpVault, vaultSnapshot, watchFileOpens } from './helpers.mjs';
+import { fixtureVault, gateReplyText, testEnv, tmpVault, vaultSnapshot, watchFileOpens } from './helpers.mjs';
 
 const LOCK = '.research-vault-ledger.lock';
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -38,12 +38,14 @@ async function ledgerOpens(t, file, action) {
 }
 
 function captureGate(cwd, ...words) {
+  const manual = words.at(-1) === '--manual';
+  if (manual) words.pop();
   const output = { stdout: '', stderr: '' };
   return async t => {
     const mocks = ['stdout', 'stderr'].map(stream =>
       t.mock.method(process[stream], 'write', text => { output[stream] += text; return true; }));
 
-    try { return { status: await gate({ _: ['gate', ...words], cwd, check: true }), ...output }; }
+    try { return { status: await gate({ _: ['gate', ...words], cwd, check: true, ...(manual && { manual: true }) }), ...output }; }
     finally { mocks.forEach(mock => mock.mock.restore()); }
   };
 }
@@ -148,6 +150,7 @@ test('a transaction that waits past its limit appends nothing and names the lock
   passedDraft(ctx, 'draft.md', 'Reviewed draft\n');
   mkdirSync(join(ctx.root, LOCK));
   writeFileSync(join(ctx.root, LOCK, 'owner.json'), '{"unknown":"holder"}\n');
+  writeFileSync(join(ctx.root, 'GATE-LOG.md'), '## Decision\n');
   const before = vaultSnapshot(ctx.root);
   let now = 0;
   const clock = t.mock.method(performance, 'now', () => (now += 10_000));
@@ -155,7 +158,7 @@ test('a transaction that waits past its limit appends nothing and names the lock
     assert.ok(now <= 30_000, 'waiting stops at the deadline');
     return 'timed-out';
   });
-  const result = await captureGate(ctx.root, 'record', 'draft.md', 'PASS')(t);
+  const result = await captureGate(ctx.root, 'record', 'draft.md', 'MERIT', 'Decision', '--manual')(t);
   assert.equal(result.status, 1, result.stderr);
   assert.ok(result.stderr.includes(join(ctx.root, LOCK)), result.stderr);
   assert.deepEqual(vaultSnapshot(ctx.root), before);
@@ -257,4 +260,46 @@ test('the state of a short page opens the ledger once', async t => {
   assert.equal(await ledgerOpens(t, ctx.ledger, () => {
     assert.equal(shortState(subject, ctx.vault, Buffer.from(html)).claims, 'PASS');
   }), 1);
+});
+
+test('two processes that record one reply at once leave one row', { timeout: 15_000 }, async t => {
+  const ctx = fixture(t);
+  const file = join(ctx.root, 'draft.md');
+  writeFileSync(file, '# Claim\n');
+  const read = await captureGate(ctx.root, 'evidence', file)(t);
+  assert.equal(read.status, 0, read.stderr);
+  const expect = /^review hash: ([a-f0-9]{64})$/m.exec(read.stdout)?.[1];
+  assert.ok(expect);
+  const reply = gateReplyText({ reviewHash: expect, units: [{ unit: 'sec:claim', handle: 'u1' }] });
+  const module = new URL('../bin/lib/teach-gate.ts', import.meta.url).href;
+  const body = name => `
+    const { teachGate } = await import(${JSON.stringify(module)});
+    writeFileSync(marker(${JSON.stringify(name)}), '');
+    const deadline = performance.now() + 5000;
+    while (!(existsSync(marker('one-ready')) && existsSync(marker('two-ready'))) && performance.now() < deadline) {
+      Atomics.wait(pause, 0, 0, 10);
+    }
+    assert.ok(existsSync(marker('one-ready')) && existsSync(marker('two-ready')));
+    const result = teachGate.record(root, marker('draft.md'), marker('research'), {
+      extra: [], expect: ${JSON.stringify(expect)}, reply: Buffer.from(${JSON.stringify(reply)}),
+    });
+    assert.equal(result.status, 0, result.text);
+    console.log(result.text);
+  `;
+  const outputs = await Promise.all([launch(t, ctx.root, 'one', body('one-ready')), launch(t, ctx.root, 'two', body('two-ready'))]);
+  assert.equal(outputs.filter(text => text.includes('already recorded')).length, 1);
+  assert.deepEqual(inspectLedger(ctx.root).rows.map(row => row.verdict), ['PASS']);
+});
+
+test('a ledger of old rows keeps its bytes through gate status, gate staged and gate evidence', async t => {
+  const ctx = fixture(t);
+  passedDraft(ctx, 'draft.md', '# Draft\n');
+  git(ctx.root, 'init', '-q');
+  git(ctx.root, 'add', 'draft.md');
+  const before = readFileSync(ctx.ledger);
+  for (const words of [['status', 'draft.md'], ['staged'], ['evidence', 'draft.md']]) {
+    const result = await captureGate(ctx.root, ...words)(t);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(ctx.ledger), before);
+  }
 });

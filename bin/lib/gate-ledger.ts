@@ -242,5 +242,3 @@ export function ledgerTransaction(root: string, decide: (state: LedgerState) => 
 export function appendLedgerRow(repoRoot: string, row: LedgerRow, options?: LedgerWriteOptions): void {
   ledgerTransaction(repoRoot, () => row, options);
 }
-
-export const PACKET_EVENT = 'packet';
