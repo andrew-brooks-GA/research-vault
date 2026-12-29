@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Review large Markdown drafts in parts, require every reply for a PASS, and carry contradictions found in parts into later rounds. A run review reports an open comparison as a repair condition.
+
 - Accept a corrected copy of an unusable claims reply for the same round. Two consecutive unusable replies still call for a person.
 - Preserve the shared claim-loss error when publishing the added-quote manifest fails.
 - Clarify Codex web reader coverage and the security guide's reference link, and record the 0.27.0 follow-up security review.

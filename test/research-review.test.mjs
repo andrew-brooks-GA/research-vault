@@ -11,6 +11,8 @@ import { test } from 'node:test';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { captureExcerpt } from '../bin/lib/excerpt-capture.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
+import { cutParts } from '../bin/lib/gate-parts.ts';
+import { planRound, prepareRound } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { runResearchStep } from '../bin/lib/research-step.ts';
@@ -716,6 +718,29 @@ test('a passing review writes one synthesis row that the gate accepts', async t 
   assert.equal(row.note, 'research run ' + fx.runKey);
   assert.equal(row.run, fx.runKey);
   assert.equal(row.file, 'synthesis/' + basename(fx.paths.synthesis));
+});
+
+test('a passing hand-in needs repair while a synthesis comparison is open', async t => {
+  const fx = await plan(fixture(t));
+  const parts = join(fx.root, 'parts');
+  const draft = fx.paths.synthesis;
+  const prepared = prepareRound(teachGate, fx.vault, draft, fx.vault, fx.now);
+  const [{ round }] = cutParts(prepared, planRound(prepared, { attempt: 1, changed: true }));
+  const units = round.reply.units.map(({ handle }) => ({ unit: handle, result: 'no-claims', claims: [] }));
+  mkdirSync(parts);
+  writeFileSync(join(parts, 'part-1-reply.md'), JSON.stringify({ round: round.reply.code, units,
+    outside: [{ line: 1, finding: 'Compare the synthesis with the listed note.' }] }));
+  const recorded = teachGate.record(fx.vault, draft, fx.vault, { replies: parts, extra: [] });
+  assert.equal(recorded.status, 0, recorded.text);
+  assert.equal(rows(fx.ledger)[0].findings[0].compare, true);
+  assert.equal(await handIn(fx), ACCEPTED);
+  const before = readFileSync(fx.ledger);
+  const synthesis = readFileSync(draft);
+  const answer = await step(fx);
+  assert.deepEqual(answer.review, { status: 'needs-repair', code: 'open-comparison', findings: [] });
+  assert.deepEqual(readFileSync(fx.ledger), before);
+  assert.deepEqual(readFileSync(draft), synthesis);
+  assert.equal(teachGate.gateStatus(fx.vault, draft).verdict, null);
 });
 
 test('a gate record note naming the run cannot replace the run ledger row', boundCommand, async t => {

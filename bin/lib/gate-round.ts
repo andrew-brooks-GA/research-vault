@@ -13,7 +13,7 @@ import type { ReadLedger } from './gate-ledger.ts';
 import type { ReplyRound } from './gate-reply.ts';
 import { screenName, screenText } from './screen.ts';
 
-const ROUND_CODE_DIGITS = 12;
+export const ROUND_CODE_DIGITS = 12;
 const VERIFY_DISPLAY_MAX = 4096;
 type Gate = {
   draftReview: (root: string, file: string, options: { code: CodeContext | null; vaultPath: string | undefined; ledger: ReadLedger; now: Date; content?: Buffer | undefined }) => {
@@ -89,15 +89,21 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   const pins = new Map(cut.units.map(unit => [unit.id, (unit.pins ?? []).map(pin => ({
     ...pin, evidence: snapshot.pinEvidence.get(pin.id) ?? null,
   }))]));
+  const compare = new Map(asked.flatMap(unit => {
+    const findings = reduced.units.get(unit)?.findings.filter(finding => finding.compare === true)
+      .map(({ id, claim }) => ({ id, claim })) ?? [];
+    return findings.length ? [[unit, findings] satisfies [string, typeof findings]] : [];
+  }));
   const round: RoundHashInput = {
     file: snapshot.file, draftHash: state.reviewHash, reviewer: snapshot.reviewerHashes[0] ?? null, attempt, mode, final,
-    asked, kept, needsDecision, scripts, extra, evidence, entryPrints, unitEvidence, excerpts, pins,
+    asked, kept, needsDecision, scripts, extra, evidence, entryPrints, unitEvidence, excerpts, pins, compare,
   };
   const reviewHash = roundHash(round);
   const verify = Map.groupBy(decision.verification, pin => pin.unit);
   const units = asked.map((unit, index) => ({
     unit, handle: `u${index + 1}`,
     basis: evidence.units?.find(item => item.unit === unit)?.basis ?? review.evidence.basis.get(unit) ?? 'whole-draft',
+    ...(compare.has(unit) && { compare: compare.get(unit) }),
     verify: (verify.get(unit) ?? []).map(({ id, key, version }) =>
       `${screenName(id)}@${screenName(key)}=${screenText(version, VERIFY_DISPLAY_MAX)}`),
   }));
@@ -131,6 +137,7 @@ type RoundHashInput = {
   entryPrints: readonly (readonly [string, string | null])[];
   unitEvidence: ReadonlyMap<string, EvidencePrints>;
   excerpts: ReadonlyMap<string, string>;
+  compare?: ReadonlyMap<string, readonly { id: string; claim: string }[]>;
   pins: ReadonlyMap<string, (GatePin & { evidence: string | null })[]>;
 };
 
@@ -146,5 +153,6 @@ export function roundHash(round: RoundHashInput): string {
     asked, [...kept].map(([name, unit]) => [name, unit.hash, unit.evidence]), needsDecision, scripts,
     extra, evidence.uncovered, entryPrints, judgedEvidence,
     [...excerpts], [...pins],
+    ...(round.compare?.size ? [[...round.compare]] : []),
   ]));
 }

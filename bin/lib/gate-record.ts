@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
@@ -6,10 +6,11 @@ import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
-import { checkQuotes, claimsTable, readReply } from './gate-reply.ts';
+import { checkQuotes, claimsTable, readReply, REPLY_MAX_BYTES } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
+import { acceptsParts, cutParts, joinReplies, PART_REPLY_NAME, partReplyName } from './gate-parts.ts';
 import { RUN_KEY } from './research-run.ts';
 import { isPlainName, renderGateLine, screenName, screenText } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -17,6 +18,7 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 const FINDING_ID = new RegExp(`\\b${FINDING_ID_SOURCE}\\b`, 'g');
 const HASH_DISPLAY_DIGITS = 12;
 export const REVIEW_DETAIL = /^[a-zA-Z0-9._-]{1,64}\/[a-zA-Z0-9._-]{1,64}$/;
+export const OPEN_COMPARISON = 'open-comparison';
 
 type Gate = Parameters<typeof prepareRound>[0] & {
   recordContext: (root: string, file: string) => {
@@ -30,6 +32,7 @@ type RecordRequest = {
   expect?: string | undefined;
   note?: string | undefined;
   reply?: Buffer | undefined;
+  replies?: string | undefined;
   requested?: string | undefined;
   observed?: string | undefined;
   manual?: boolean;
@@ -160,15 +163,23 @@ function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, re
   }, MERIT);
 }
 
-function findingsOf(reply: ValidatedReply, reviewHash: string) {
+function findingsOf(reply: ValidatedReply, round: PlannedRound, compare: boolean) {
   const finding = (unit: string, claim: string, fix: string, verdict: string) => ({
-    id: `F-${contentHash(JSON.stringify([reviewHash, unit, claim])).slice(0, FINDING_ID_DIGITS)}`,
+    id: `F-${contentHash(JSON.stringify([round.reviewHash, unit, claim])).slice(0, FINDING_ID_DIGITS)}`,
     unit, claim: screenText(claim), fix: screenText(fix), verdict,
   });
   return [
     ...reply.units.flatMap(unit => unit.claims.filter(claim => claim.verdict !== 'supported')
-      .map(claim => finding(unit.unit, claim.claim, claim.fix ?? '', claim.verdict))),
-    ...reply.outside.map(item => finding(item.unit, item.finding, '', 'contradicted')),
+      .map(claim => {
+        const item = finding(unit.unit, claim.claim, claim.fix ?? '', claim.verdict);
+        if (!compare || claim.verdict !== 'contradicted' || round.compare?.get(unit.unit)?.some(({ id }) => id === claim.pin)) return item;
+        const entries = [...new Set(claim.evidence.map(({ id }) => id))];
+        const prefix = entries.length ? `Contradicted by ${entries.join(', ')}: ` : '';
+        return { ...finding(unit.unit, `${prefix}"${claim.claim}". ${claim.fix ?? ''}`, '', claim.verdict), compare: true };
+      })),
+    ...reply.outside.map(item => ({
+      ...finding(item.unit, item.finding, '', 'contradicted'), ...(compare && { compare: true }),
+    })),
   ];
 }
 
@@ -203,13 +214,22 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
       row: { ...header, event: CLAIMS_UNUSABLE, reason: screenText(answer.problem), reviewHash: prepared.review.state.reviewHash },
     };
   }
-  const decision = roundOutcome(round, answer, Boolean(request.ackScripts));
-  if (decision === 'packet') return refusal(prepared, 'a packet round cannot pass a draft');
+  return decideAnswer(prepared, round, { ...request, requested: request.requested ?? payload.requested }, answer, replyHash);
+}
+
+function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRequest, answer: ValidatedReply, replyHash: string, parts?: number): Decision {
+  const header = { ...baseRow(prepared), round: round.reviewHash, reply: replyHash, ...(parts && { parts }) };
+  const outcome = roundOutcome(round, answer, Boolean(request.ackScripts));
+  // A clean packet can only settle an explicit comparison. Packet replay keeps no support.
+  if (outcome === 'packet' && !answer.units.some(unit => unit.state === 'answered' && round.compare?.has(unit.unit))) {
+    return refusal(prepared, 'a packet round cannot pass a draft');
+  }
+  const decision = outcome === 'packet' ? 'provisional' : outcome;
   const scripts = request.ackScripts ? round.scripts : [];
   const covers = [...new Set([...round.asked, ...round.kept.keys(), ...scripts])];
   const coverage = decision === PASS ? passingCoverage(prepared, round, covers, false) : {};
   if (coverage.problem) return refusal(prepared, coverage.problem);
-  const findings = findingsOf(answer, round.reviewHash);
+  const findings = findingsOf(answer, round, parts !== undefined);
   const quotes = quotesOf(prepared, round, answer);
   const answers = new Map(answer.units.map(item => [item.unit, item]));
   const judged = Object.fromEntries([...new Set([...round.asked, ...answer.outside.map(item => item.unit)])].map(unit => {
@@ -234,7 +254,7 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
     ...(decision === PASS && { covers }), ...coverage,
     reviewer: round.reviewer, units: prepared.review.state.units,
     asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode, final: round.final,
-    reviewedBy: { requested: reviewDetail(request.requested ?? payload.requested), observed: reviewDetail(request.observed) },
+    reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed) },
     quotes: quotes.counts,
   };
   return recorded(prepared, row, decision, [
@@ -243,6 +263,108 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
     ...quotes.lines,
     `supported and kept for the next round: ${[...kept, ...answer.units.filter(unit => round.mode === 'vault' && decision !== PASS && unit.state === 'answered').map(unit => unit.unit)].map(screenName).join(', ') || 'none'}`,
   ]);
+}
+
+function readPartReply(path: string): Buffer {
+  const problem = `must be a regular file of at most ${REPLY_MAX_BYTES} bytes`;
+  const before = lstatSync(path);
+  if (!before.isFile() || before.size > REPLY_MAX_BYTES) throw new Error(problem);
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > REPLY_MAX_BYTES || stat.dev !== before.dev || stat.ino !== before.ino) throw new Error(problem);
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) return bytes.subarray(0, length);
+      length += count;
+    }
+    throw new Error('the reply grew while it was read');
+  } finally { closeSync(fd); }
+}
+
+function partFiles(folder: string) {
+  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error('must be a real directory');
+  return readdirSync(folder).flatMap(name => {
+    const match = PART_REPLY_NAME.exec(name);
+    return match ? [{ name, number: Number(match[1]) }] : [];
+  }).sort((left, right) => left.number - right.number);
+}
+
+function decideParts(prepared: Prepared, round: PlannedRound, request: RecordRequest, file: string, folder: string): Decision {
+  if (!acceptsParts(file, prepared)) return refusal(prepared, 'only a Markdown draft with headings is reviewed in parts');
+  let files;
+  try { files = partFiles(folder); }
+  catch (error) { return refusal(prepared, `--replies: ${screenText(error instanceof Error ? error.message : error)}`); }
+
+  const parts = cutParts(prepared, round);
+  const complete = files.length > 0 && files.every(({ name, number }, index) =>
+    number === index + 1 && name === partReplyName(number));
+  const records = complete ? prepared.rows.filter(({ row }) =>
+    row.format === ROW_FORMAT && row.parts === files.length && typeof row.reply === 'string' &&
+    (row.event !== CLAIMS_UNUSABLE || row.round === round.reviewHash)) : [];
+  const badFiles: string[] = [];
+  const hashes = new Map<number, string>();
+  const replies = new Map<number, Buffer>();
+  for (const { name, number } of files) {
+    const expected = number >= 1 && number <= parts.length && name === partReplyName(number);
+    if (!expected) badFiles.push(`${screenName(name)}: unexpected part`);
+    if (!expected && !records.length) continue;
+    try {
+      const bytes = readPartReply(join(folder, name));
+      hashes.set(number, contentHash(bytes));
+      if (expected) replies.set(number, bytes);
+    } catch (error) {
+      if (expected) badFiles.push(`${name}: ${screenText(error instanceof Error ? error.message : error)}`);
+    }
+  }
+  const replyHash = contentHash(JSON.stringify([...hashes]));
+  const previous = hashes.size === files.length && records.find(({ row }) => row.reply === replyHash)?.row;
+  if (previous) return { status: previous.event === CLAIMS_UNUSABLE ? 1 : 0, text: 'already recorded' };
+  if (!parts.length) return refusal(prepared, badFiles.length ? badFiles.join('; ') : 'no unit to review in parts');
+
+  const present = new Set(files.map(({ name }) => name));
+  const unusable: string[] = [];
+  const usable: Record<string, string> = {};
+  const answers: ValidatedReply[] = [];
+  const earlier = prepared.rows.findLast(({ row }) =>
+    row.format === ROW_FORMAT && row.event === CLAIMS_UNUSABLE && row.round === round.reviewHash && isRecord(row.usable))?.row.usable;
+  for (const { number, round: part } of parts) {
+    const name = partReplyName(number);
+    const bytes = replies.get(number);
+    if (!bytes) {
+      if (!present.has(name)) badFiles.push(`${name}: missing`);
+      continue;
+    }
+    const key = String(number);
+    const hash = hashes.get(number);
+    if (!hash) throw new Error('expected a reply hash');
+    const held = isRecord(earlier) && Object.hasOwn(earlier, key) ? earlier[key] : undefined;
+    if (typeof held === 'string' && held !== hash) {
+      badFiles.push(`${name}: a usable reply from this round changed`);
+      continue;
+    }
+    const answer = readReply(bytes.toString('utf8'), part.reply);
+    if ('problem' in answer) {
+      if (answer.code) badFiles.push(`${name}: the reply names a different part or round`);
+      else unusable.push(`${name}: ${answer.problem}`);
+    } else {
+      usable[key] = hash;
+      answers.push(answer);
+    }
+  }
+  if (badFiles.length) return refusal(prepared, badFiles.join('; '));
+  if (unusable.length) {
+    const reason = unusable.join('; ');
+    return {
+      status: 1, text: `unusable claims replies: ${reason}`,
+      row: { ...baseRow(prepared), event: CLAIMS_UNUSABLE, reason: screenText(reason), round: round.reviewHash,
+        reply: replyHash, reviewHash: prepared.review.state.reviewHash, parts: parts.length, usable },
+    };
+  }
+  const joined = joinReplies(round, parts, answers);
+  return decideAnswer(prepared, joined.round, request, joined.answer, replyHash, parts.length);
 }
 
 export function createGateRecorder(gate: Gate) {
@@ -273,7 +395,9 @@ export function createGateRecorder(gate: Gate) {
       }
       const attempt = 1 + roundAttempts(prepared.rows);
       const current = planRound(prepared, { attempt, changed: true, extra: request.extra });
-      if (!request.reply || !replyHash) {
+      if (request.replies) {
+        result = decideParts(prepared, current, request, file, request.replies);
+      } else if (!request.reply || !replyHash) {
         result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect });
       } else {
         const candidates = [
@@ -286,7 +410,10 @@ export function createGateRecorder(gate: Gate) {
           const next = planRound(prepared, { attempt, ...candidate, extra: request.extra });
           if (!next.finalProblem && next.reviewHash === expect) round = next;
         }
-        result = round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
+        const partsPending = prepared.rows.some(({ row }) => row.format === ROW_FORMAT && row.event === CLAIMS_UNUSABLE &&
+          (row.round === current.reviewHash || row.round === round?.reviewHash) && typeof row.parts === 'number');
+        result = partsPending ? refusal(prepared, 'this round has part replies; use --replies to submit the corrected files')
+          : round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
       }
       return result.row ?? null;
     }, { now });
@@ -309,6 +436,9 @@ export function createGateRecorder(gate: Gate) {
       const { snapshot, state } = prepared.review;
       if (ledger.byFile.get(snapshot.file)?.some(({ row }) =>
         row.event === CLAIMS_EVENT && row.verdict === PASS && row.run === run && row.reviewer === reviewer && row.sha256 === sha256)) return null;
+      if ([...prepared.review.reduced.units.values()].some(unit => unit.findings.some(finding => finding.compare))) {
+        throw Object.assign(new Error('a claims review must address the open findings before recording a run PASS'), { code: OPEN_COMPARISON });
+      }
       const covers = Object.keys(state.units);
       const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows) });
       const coverage = passingCoverage(prepared, round, covers, true);

@@ -40,6 +40,7 @@ type Finding = {
   verdict: (typeof CLAIM_VERDICTS)[number];
   claim: string;
   fix: string;
+  compare?: true;
 };
 type OpenFinding = { finding: Finding; judgment: Judgment | undefined };
 type Approval = { row: Row; order: number };
@@ -110,7 +111,7 @@ function readFinding(value: unknown): Finding | undefined {
   const { id, unit, claim, fix } = value;
   const verdict = CLAIM_VERDICTS.find(candidate => candidate === value.verdict);
   if (typeof id === 'string' && FINDING_ID.test(id) && typeof unit === 'string' && typeof claim === 'string' &&
-      typeof fix === 'string' && verdict) return { id, unit, claim: screenText(claim), fix: screenText(fix), verdict };
+      typeof fix === 'string' && verdict) return { id, unit, claim: screenText(claim), fix: screenText(fix), verdict, ...(value.compare === true && { compare: true }) };
   return undefined;
 }
 

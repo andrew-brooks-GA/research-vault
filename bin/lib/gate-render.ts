@@ -48,6 +48,7 @@ export function renderRound(file: string, round: PlannedRound): string {
     const range = evidence.units?.find(unit => unit.unit === item.unit);
     const location = range ? ` ${screenName(file)}:${range.start}-${range.end} ${screenText(range.status, DISPLAY_MAX)}` : '';
     text += `unit ${screenName(item.unit)}${location} ${item.handle} evidence:${screenName(range?.from ?? item.basis)}\n`;
+    for (const { id, claim } of item.compare ?? []) text += `open finding ${screenName(item.unit)} ${id}: ${claim}\n`;
     text += item.verify.map(pin => `verify ${screenName(item.unit)} ${pin}\n`).join('');
   }
   if (!reply.markdown && reply.other.size) {
@@ -55,6 +56,10 @@ export function renderRound(file: string, round: PlannedRound): string {
   }
   if (round.scripts.length) text += `controller reads: ${round.scripts.map(screenName).join(', ')}\n`;
   if (round.needsDecision.length) text += `decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`;
+  if (reply.part) {
+    text += 'contradiction only: entries of the other parts, one id on a line\n';
+    for (const id of reply.part.contradictionOnly) text += `${screenText(id)}\n`;
+  }
   return text + (asked.length ? replyInstructions(reply) + '\n' : 'no unit to review\n');
 }
 

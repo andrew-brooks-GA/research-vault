@@ -5,6 +5,7 @@ import { parseFrontmatter } from './frontmatter.ts';
 import { TYPE_FOLDER } from './fsutil.ts';
 import { coreGate } from './gate.ts';
 import { ledgerRoot, runReviewerHash } from './gate-ledger.ts';
+import { OPEN_COMPARISON } from './gate-record.ts';
 import type { Refusal } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
@@ -19,7 +20,8 @@ export const FINDING_CODES = ['unsupported', 'exceeds-evidence', 'contradicted-l
 
 type Finding = { kind: EntryKind; index: number; line: number; code: string };
 type Verdict = { verdict: 'pass' | 'fail'; findings: Finding[] };
-export const REVIEW_REPAIR_CODES: readonly ['input-changed', 'reviewer-missing'] = ['input-changed', 'reviewer-missing'];
+export const REVIEW_REPAIR_CODES: readonly ['input-changed', 'reviewer-missing', typeof OPEN_COMPARISON] =
+  ['input-changed', 'reviewer-missing', OPEN_COMPARISON];
 export const REVIEW_STATUSES: readonly ['none', 'pending', 'passed', 'failed', 'needs-repair'] =
   ['none', 'pending', 'passed', 'failed', 'needs-repair'];
 type RepairCode = typeof REVIEW_REPAIR_CODES[number];
@@ -165,6 +167,7 @@ function passReview(ctx: { vault: string; runKey: string }, synthesis: PlanEntry
     try { coreGate.recordRunPass(root, path, { sha256: synthesis.sha256, run: runKey, reviewer, note }, vault); }
     catch (error) {
       if (errorCode(error) === 'DRAFT_CHANGED') return changed;
+      if (errorCode(error) === OPEN_COMPARISON) return { status: 'needs-repair', code: OPEN_COMPARISON };
       throw error;
     }
     afterRow();
