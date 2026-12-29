@@ -7,18 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **Lint and the post-edit hook, one reading (`bin/lib/lintrules.ts`):** findings and the manifest come from one reading of the vault. `lint --fix` and the hook read it again when they change a file. `lint --fix --check` compares the manifest before it releases the lock. An entry that can be read on the third try is linted. Lint reports findings alongside manifest errors, as does the hook when the lock is held and comparison fails.
+## [0.27.0] - 2026-12-28
 
-- **Check and the manifest stamp (`bin/lib/manifest-stamp.ts`):** the stamp also lists the ids of unverified sources, so while it holds `check` without `--check` no longer goes through all entries. It still reads entries that changed shortly before the stamp was written, and for a code file what its approval needs. The stamp's format is 2; an older one is ignored.
-- **One vault scan (`bin/lib/vault-scan.ts`):** `check --check`, `search --body` and `advise` read each vault entry once, apart from excerpts and their sources. `advise` and `search --body` no longer use the stored manifest. An entry that becomes unreadable after that one reading no longer stops these commands.
-- Treat failed scans of damaged ledger lines as damage with an unknown file, and require a fresh review after removing an oversized round from the ledger.
+- Replace the README with a quick start, a versioned citation example and an overview of web research. Move worker permission guidance to SECURITY.md.
 
+### Vault reads and lint
+
+- **Lint and the post-edit hook, one reading (`bin/lib/lintrules.ts`)**. Findings and the manifest come from one reading of the vault. `lint --fix` and the hook read it again when they change a file. `lint --fix --check` compares the manifest before it releases the lock. An entry that can be read on the third try is linted. Lint reports findings alongside manifest errors. If another writer holds the lock and the read-only comparison fails, the hook reports that failure and the edited entry’s findings.
+- **Check and the manifest stamp (`bin/lib/manifest-stamp.ts`)**. The stamp also lists the ids of unverified sources, so while it holds `check` without `--check` no longer reads all entries. It still reads entries that changed shortly before the stamp was written, and for a code file what its approval needs. The stamp's format is 2; an older one is ignored.
+- **One vault scan (`bin/lib/vault-scan.ts`)**. The manifest scan for `check --check`, `search --body` and `advise` reads each entry once, apart from lookups for excerpts and their sources. Code approvals in `check --check` can read entries again. `advise` and `search --body` no longer use the stored manifest. If an entry becomes unreadable after that scan, the manifest and citation results can still use that reading. Code approvals in `check --check` use separate reads when needed.
+
+### Claims gate
+
+- Treat a failed scan of a damaged ledger line as damage with an unknown file. Advise a fresh review after an oversized round is removed, since an earlier approval can come back.
 - Scan damaged ledger lines in linear time, read large pin lists and drafts without spreading them into calls, and clarify the Stop hook limits and oversized-round repair advice.
 - Explain claims replay limits in `check`, `gate changed`, `gate next` and the Stop hook, and require pin verification when replay is cut short.
 - Claims replay hashes each Markdown unit’s earlier text once per replay and shares the section comparison among siblings, keeping older approvals within the budget when a large draft has many short sections.
-- **Protected research, added quotes (`bin/lib/manifest-upkeep.ts`):** the added quotes of a proposal are checked source by source, with one manifest written after the last.
-- **Protected research, pages (`bin/lib/research-step.ts`):** when a page has added or changed a source, its capture, fill and quote check attempt one manifest write, just before the page's result is saved. A step that resumes a page tries again.
+
+### Protected research
+
+- **Protected research, added quotes (`bin/lib/manifest-upkeep.ts`)**. Check a proposal’s added quotes source by source. If the check writes any verification rows, it tries to publish one manifest when it ends.
+- **Protected research, pages (`bin/lib/research-step.ts`)**. When a page has added or changed a source, its capture, fill and quote check attempt one manifest write, just before the page's result is saved. A step that resumes a page with saved progress attempts the write again when it reaches publication.
 - Added regression coverage for a page that stays open with the entry's own parse error when manifest publication encounters malformed frontmatter.
+
+### Security
+
+- **Security review.** An independent review of `v0.26.0` through candidate tree `646bc661774f0fe454cdf6370ef3bc17a7912b60` reported zero blockers, two documentation fixes and four notes (vault entry `2026-12-28-batch-3-whole-batch-security-review`). The earlier Stage 1 review covered the initial ledger replay changes (vault entry `2026-12-28-batch-3-stage-1-security-review`).
 
 ## [0.26.0] - 2026-12-28
 
