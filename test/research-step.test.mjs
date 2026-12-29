@@ -732,6 +732,18 @@ test('a fill whose cleaned text is below the minimum reports no-text', async t =
   assert.equal(readEntry(entryPath(fx)).body, '# Reference guide\n');
 });
 
+test('a protected run keeps the 300000 byte extracted text limit', async t => {
+  const fx = fixture(t, { storeText: true });
+  oldEntry(fx, ADDRESS);
+  const path = entryPath(fx, OLD_ID);
+  const before = readFileSync(path);
+  const fake = transport(() => ({ body: Buffer.from('<p>' + 'x'.repeat(300001) + '</p>') }));
+  await handIn(fx, [page()]);
+  assert.equal((await step(fx, fake)).pages[0].fill, 'too-large');
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.deepEqual(readFileSync(path), before);
+});
+
 test('a 200-character stored body is kept without a fetch or a rewrite', async t => {
   const fx = fixture(t, { storeText: true });
   oldEntry(fx, ADDRESS, '# Old reference\n\n' + 'x'.repeat(200) + '\n');

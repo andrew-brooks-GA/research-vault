@@ -8,6 +8,7 @@ import { manifestPerWrite } from './manifest-upkeep.ts';
 import type { ManifestUpkeep } from './manifest-upkeep.ts';
 import { blockedSourceMessage, loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
+import { assertSafeUrl } from './ssrfguard.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { bodyText, fencedBlock, MIN_BODY_CHARS, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
@@ -23,7 +24,7 @@ type FillFetchResult = Pick<Awaited<ReturnType<typeof fetchSource>>, 'body' | 'h
   status?: number | undefined;
   url?: string;
 };
-type FillFetch = ((url: string, opts: { checkUrl: (url: string) => void }) => Promise<FillFetchResult>) & {
+type FillFetch = ((url: string, opts: { checkUrl: (url: string) => void; storedAddress: string }) => Promise<FillFetchResult>) & {
   acceptsAddress?: (url: string | undefined) => boolean;
 };
 type FillOptions = {
@@ -37,6 +38,9 @@ type FillOptions = {
   discard?: boolean;
   contentFile?: string | undefined;
   replace?: boolean;
+  large?: boolean;
+  readFrom?: URL | undefined;
+  expectedSourceUrl?: string | undefined;
   ackDataEgress?: boolean;
   allowNetwork?: boolean;
   fetch?: FillFetch | undefined;
@@ -50,8 +54,10 @@ type FillResult = { id: unknown } & (
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FILL_MAX_BYTES: number = 300000;
+export const FILL_LARGE_MAX_BYTES: number = 900000;
 export const FLOATING: Set<string> = new Set(['latest', 'master', 'main', 'stable', 'current', 'head', 'nightly', 'dev', 'trunk']);
 const FILE_TYPES = /\.(html?|txt|md)$/i;
+const REDIRECT_CREDENTIALS = '--read-from redirect must hold no user name or password';
 const isFill = (row: Readonly<Record<string, unknown>>) => /^filled(-from-file)?:/.test(`${row.notes || ''}`);
 
 export function prepareFillText(body: Buffer, path: string, cleanText?: FillOptions['cleanText']) {
@@ -73,7 +79,12 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
   const entry = readEntry(path);
   if (entry.data.type !== 'source') return refused('not a source entry of this vault');
   const sourceUrl = entry.data.source_url;
-  if (opts.fetch?.acceptsAddress && !opts.fetch.acceptsAddress(sourceUrl)) return { id, result: 'unreachable', reason: FETCH_ADDRESS_CHANGED };
+  const readFrom = opts.readFrom?.href;
+  const requested = readFrom ?? sourceUrl;
+  if ((opts.expectedSourceUrl !== undefined && sourceUrl !== opts.expectedSourceUrl) ||
+      (opts.fetch?.acceptsAddress && !opts.fetch.acceptsAddress(requested))) {
+    return { id, result: 'unreachable', reason: FETCH_ADDRESS_CHANGED };
+  }
   if (entry.data.status !== 'active') return refused('not active');
   if (entry.data.excerpt_of) return refused('an excerpt; fill the source it is cut from');
   const now = opts.now || isoDay(clock);
@@ -126,7 +137,8 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
 
   const blocklist = loadBlocklist(vaultPath);
   const blocked = (url: unknown) => { const hit = matchBlock(blocklist, url); return hit && refused(blockedSourceMessage(hit)); };
-  const block = blocked(sourceUrl) || blocked(rawFileUrl(sourceUrl));
+  const block = blocked(sourceUrl) || blocked(rawFileUrl(sourceUrl)) ||
+    (readFrom !== undefined && (blocked(readFrom) || blocked(rawFileUrl(readFrom))));
   if (block) return block;
 
   const baseline = !original ? 'content_hash absent' : original === 'none' ? 'content_hash literal none' : `content_hash was ${original}`;
@@ -142,17 +154,33 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
       return row('human-spot-check', `filled-from-file: ${basename(contentFile)}, ${digest}, ${byteCount} bytes of text, ${kept}${baseline}`);
     };
   } else {
-    if (sourceUrl === undefined) return refused('no fetchable source_url');
-    let parsedUrl;
-    try { parsedUrl = new URL(sourceUrl); } catch { return refused('no fetchable source_url'); }
-    if (parsedUrl.protocol !== 'https:') return refused('source_url is not https');
+    if (sourceUrl === undefined || requested === undefined) return refused('no fetchable source_url');
     const subject = entry.data.subject;
-    if (subject && 'version' in subject && subject.version && parsedUrl.pathname.toLowerCase().split('/').some(seg => FLOATING.has(seg)))
-      return { id, result: 'version-floating' };
+    const addresses = opts.readFrom === undefined ? [sourceUrl] : [sourceUrl, opts.readFrom];
+    for (const [i, address] of addresses.entries()) {
+      const label = i === 0 ? 'source_url' : '--read-from';
+      let parsedUrl;
+      try { parsedUrl = typeof address === 'string' ? new URL(address) : address; } catch { return refused(`no fetchable ${label}`); }
+      if (parsedUrl.protocol !== 'https:') return refused(`${label} is not https`);
+      if (opts.readFrom !== undefined) {
+        try { assertSafeUrl(parsedUrl); }
+        catch (error) { return refused(error instanceof Error ? error.message : error); }
+      }
+      if (subject && 'version' in subject && subject.version && parsedUrl.pathname.toLowerCase().split('/').some(seg => FLOATING.has(seg))) {
+        return { id, result: 'version-floating' };
+      }
+    }
     const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
     if (!fetch) throw new Error('network access is off: set RESEARCH_VAULT_ALLOW_NETWORK=1 to fill a source');
+    const checkBlock = sourceBlockCheck(blocklist);
+    const checkUrl = readFrom === undefined ? checkBlock : (address: string) => {
+      if (address !== readFrom && hasCredentials(new URL(address))) {
+        throw Object.assign(new Error(REDIRECT_CREDENTIALS), { code: SOURCE_BLOCKED });
+      }
+      checkBlock(address);
+    };
     let response;
-    try { response = await fetch(sourceUrl, { checkUrl: sourceBlockCheck(blocklist) }); }
+    try { response = await fetch(requested, { checkUrl, storedAddress: sourceUrl }); }
     catch (err) {
       if (err == null) throw new Error('fillSource: expected a non-null fetch rejection');
       const message = err instanceof Error || isRecord(err) ? err.message : undefined;
@@ -161,35 +189,49 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
     }
     const status = response.status;
     if (status !== undefined && status >= HTTP_ERROR_MIN) return { id, result: 'unreachable', reason: `http ${status}` };
-    const read = response.url || sourceUrl;
-    if (read !== sourceUrl) {
-      fetchedFrom = read;
-      const finalBlock = blocked(read);
+    const read = response.url || requested;
+    const finalUrl = read === readFrom ? opts.readFrom : readFrom === undefined ? undefined : new URL(read);
+    if (finalUrl && hasCredentials(finalUrl)) return refused(REDIRECT_CREDENTIALS);
+    if (readFrom !== undefined || read !== sourceUrl) {
+      fetchedFrom = finalUrl?.href ?? read;
+      const finalBlock = blocked(fetchedFrom);
       if (finalBlock) return finalBlock;
     }
-    text = opts.preparedText ?? prepareFillText(response.body, new URL(read).pathname, opts.cleanText);
-    added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, ${baseline}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}`); };
+    text = opts.preparedText ?? prepareFillText(response.body, (finalUrl ?? new URL(read)).pathname, opts.cleanText);
+    added = (byteCount: number) => { entry.data.content_hash = response.hash; return row('refetched-source', `filled: ${now}, ${byteCount} bytes of text, ${baseline}${fetchedFrom ? `, read from ${fetchedFrom}` : ''}${readFrom !== undefined ? `, given as ${readFrom}` : ''}`); };
   }
   if (text.text.length < MIN_BODY_CHARS) return { id, result: 'no-text' };
   const { textBytes } = text;
-  if (textBytes > FILL_MAX_BYTES) return { id, result: 'too-large', textBytes };
+  if (textBytes > (opts.large ? FILL_LARGE_MAX_BYTES : FILL_MAX_BYTES)) return { id, result: 'too-large', textBytes };
   const newRow = added(textBytes);
   entry.data.updated = now;
   write(`${fencedBlock(text.text)}\n`, newRow);
   return { id, result: 'filled', textBytes, ...(fetchedFrom ? { fetchedFrom } : {}) };
 }
 
-export async function fillFromPage(vault: VaultRoot, id: unknown, options: FillOptions, wait: LockWait = {}): Promise<VaultWrite<FillResult>> {
+function hasCredentials(url: URL): boolean {
+  return Boolean(url.username || url.password);
+}
+
+export async function fillFromPage(vault: VaultRoot, id: unknown, options: Omit<FillOptions, 'readFrom'> & { readFrom?: string | undefined }, wait: LockWait = {}): Promise<VaultWrite<FillResult>> {
   const clock = options.clock ?? wait.now ?? new Date();
-  const opts = { ...options, clock };
+  let readFrom;
+  if (options.readFrom !== undefined) {
+    readFrom = URL.parse(options.readFrom);
+    if (!readFrom) return { result: { id, result: 'refused', reason: 'no fetchable --read-from' } };
+    if (hasCredentials(readFrom)) return { result: { id, result: 'refused', reason: '--read-from must hold no user name or password' } };
+  }
+  const opts = { ...options, readFrom: readFrom ?? undefined, clock };
   const fetch = opts.fetch ?? (opts.allowNetwork ? fetchSource : undefined);
-  const locked = (fetch: FillOptions['fetch']) =>
-    writeToVault(vault, 'capture-fill', held => fillSource(held, id, { ...opts, fetch }), { ...wait, now: clock });
+  const locked = (fetch: FillOptions['fetch'], expectedSourceUrl?: string) =>
+    writeToVault(vault, 'capture-fill', held => fillSource(held, id, { ...opts, fetch, expectedSourceUrl }), { ...wait, now: clock });
   if (!fetch) return locked(undefined);
   const probe = fetchProbe();
   const first = await locked(probe.fetch);
   const request = probe.request();
   if (first.refused || !request) return first;
-  const reply = await fetchOutcome(() => fetch(request.address, { checkUrl: request.checkUrl }));
-  return locked(replayFetch(request.address, reply));
+  const { address, storedAddress, checkUrl } = request;
+  if (storedAddress === undefined) throw new Error('fill: the deferred read must have a stored address');
+  const reply = await fetchOutcome(() => fetch(address, { checkUrl, storedAddress }));
+  return locked(replayFetch(address, reply), storedAddress);
 }

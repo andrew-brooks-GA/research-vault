@@ -38,14 +38,28 @@ export function loadBlocklist(vaultPath: string): BlockRow[] {
   });
 }
 
+function undottedHost(host: string): string {
+  return host.toLowerCase().replace(/\.$/, '');
+}
+
+function blockAddress(address: string): URL | null {
+  const parsed = URL.parse(address);
+  if (parsed) parsed.hostname = undottedHost(parsed.hostname);
+  return parsed;
+}
+
 export function matchBlock(rows: readonly BlockRow[], url: unknown): BlockRow | null {
-  let host = null;
-  try { host = new URL(String(url)).hostname.toLowerCase(); } catch { /* no domain match for an unparsable URL */ }
-  const norm = normalizeUrlSafe(String(url ?? ''));
+  const address = String(url ?? '');
+  const parsed = blockAddress(address);
+  const host = parsed?.hostname;
+  const norm = normalizeUrlSafe(parsed?.href ?? address);
   if (typeof norm !== 'string') return null;
   return rows.find((row: BlockRow) => {
-    if (row.scope === 'domain') return host !== null && (host === row.pattern.toLowerCase() || host.endsWith('.' + row.pattern.toLowerCase()));
-    const pattern = normalizeUrlSafe(row.pattern);
+    if (row.scope === 'domain') {
+      const pattern = undottedHost(row.pattern);
+      return host !== undefined && (host === pattern || host.endsWith('.' + pattern));
+    }
+    const pattern = normalizeUrlSafe(blockAddress(row.pattern)?.href ?? row.pattern);
     return typeof pattern === 'string' && norm.startsWith(pattern);
   }) || null;
 }

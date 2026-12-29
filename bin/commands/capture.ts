@@ -18,7 +18,7 @@ import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { captureExcerpt } from '../lib/excerpt-capture.ts';
-import { fillFromPage } from '../lib/fill.ts';
+import { FILL_LARGE_MAX_BYTES, FILL_MAX_BYTES, fillFromPage } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord, parseJson } from '../lib/unknowns.ts';
@@ -339,6 +339,15 @@ async function runExcerpt(args: Args): Promise<number> {
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
+  const readFrom = textFlag(args, 'read-from');
+  const large = Boolean(args.large);
+  if (('read-from' in args || large) &&
+      (!textFlag(args, 'fill') || 'batch' in args || 'excerpt' in args || 'passages' in args || 'operation-id' in args ||
+       'remove-writer-lock' in args || 'ack-no-writers' in args || args.discard || ('read-from' in args && (!readFrom || 'content-file' in args)))) {
+    process.stderr.write('usage: research-vault capture --fill <id> --ack-data-egress [--replace] [--large] [--read-from <address> | --content-file <file>]\n');
+    return EXIT_ERROR;
+  }
+
   if (args['remove-writer-lock'] || args['ack-no-writers']) {
     const vault = textFlag(args, 'vault');
     if (!vault || !args['remove-writer-lock'] || args._.length !== 1 ||
@@ -379,12 +388,15 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (fill) {
     const outcome = await fillFromPage(vaultPath, fill, {
       ackDataEgress: !!args['ack-data-egress'], replace: !!args.replace, discard: !!args.discard, contentFile: textFlag(args, 'content-file'),
-      byId: textFlag(args, 'by-id'), allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
+      byId: textFlag(args, 'by-id'), large, readFrom, allowNetwork: networkAllowed(), fetch: typeof args.fetch === 'function' ? args.fetch : undefined,
     });
     if (outcome.refused) return reportWriteRefusal('capture', outcome.refused);
     const fillOutcome = outcome.result;
     // The text line's reason and fetched URL pass screenText (S-11). --json is data. A refusal can name several entries.
-    const reason = 'reason' in fillOutcome && fillOutcome.reason;
+    const limit = large ? FILL_LARGE_MAX_BYTES : FILL_MAX_BYTES;
+    const reason = fillOutcome.result === 'too-large'
+      ? `${fillOutcome.textBytes} bytes of extracted text exceeds the ${limit} byte limit${!large && fillOutcome.textBytes <= FILL_LARGE_MAX_BYTES ? '; use --large' : ''}`
+      : 'reason' in fillOutcome && fillOutcome.reason;
     const fetchedFrom = 'fetchedFrom' in fillOutcome && fillOutcome.fetchedFrom;
     const reasonMax = fillOutcome.result === 'refused' ? DISPLAY_LINE_MAX : undefined;
     process.stdout.write(args.json ? JSON.stringify(fillOutcome) + '\n' : `${fillOutcome.result}  ${fillOutcome.id}${reason ? `  (${screenText(reason, reasonMax)})` : ''}${fetchedFrom ? `  (read from ${screenText(fetchedFrom, DISPLAY_LINE_MAX)})` : ''}\n`);

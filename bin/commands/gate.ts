@@ -9,6 +9,7 @@ import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
 import { pendingParts, REVIEW_DETAIL } from '../lib/gate-record.ts';
+import { saveTranscriptReply } from '../lib/reply-transcript.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
@@ -56,7 +57,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -88,15 +89,26 @@ type RecordRequest = GateFile & {
 type RubricRequest = GateFile & { subcommand: 'rubric' };
 type FitRequest = GateFile & { subcommand: 'fit' };
 type StatusRequest = GateFile & { subcommand: 'status'; check: boolean };
-type GateRequest = StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
+type ReplyRequest = Pick<GateLocation, 'cwd'> & { subcommand: 'reply'; file: string; destination: { out: string } | { replies: string } };
+type GateRequest = ReplyRequest | StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
 type UsageRefusal = { subcommand: 'usage' };
 
 export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
   const cwd = textFlag(args, 'cwd');
   const [, subcommand, file, verdict, note, ...surplus] = args._;
   const usage: UsageRefusal = { subcommand: 'usage' };
-  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'rubric', 'fit', 'status', 'staged'].includes(subcommand)) return usage;
+  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'rubric', 'fit', 'status', 'staged', 'reply'].includes(subcommand)) return usage;
   const location = { cwd, vault: args.vault };
+  if (subcommand === 'reply') {
+    const out = textFlag(args, 'out');
+    const replies = textFlag(args, 'replies');
+    if (!file || verdict !== undefined || Object.keys(args).some(key => !['_', 'cwd', 'out', 'replies'].includes(key)) ||
+        ('out' in args ? !out || 'replies' in args : !replies)) return usage;
+    if (out) return { subcommand, cwd, file, destination: { out } };
+    if (replies) return { subcommand, cwd, file, destination: { replies } };
+    return usage;
+  }
+  if ('out' in args) return usage;
   if (('parts' in args && subcommand !== 'evidence') || ('replies' in args && subcommand !== 'record')) return usage;
   if (subcommand === 'staged') return { subcommand, ...location, check: Boolean(args.check) };
   if (!file) return usage;
@@ -418,6 +430,18 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit):
   if (request.subcommand === 'usage') return refusal(USAGE, EXIT_ERROR);
   const cwd = request.cwd ?? process.cwd();
   if (request.subcommand === 'staged') return stagedPolicy(request, cwd, now);
+
+  if (request.subcommand === 'reply') {
+    const { destination } = request;
+    try {
+      const saved = saveTranscriptReply(resolve(cwd, request.file), 'out' in destination
+        ? { out: resolve(cwd, destination.out) }
+        : { replies: resolve(cwd, destination.replies) });
+      return result(EXIT_OK, stdout(`${screenText(saved.path, ERROR_DISPLAY_MAX)}  ${saved.size} bytes\n`));
+    } catch (error) {
+      return refusal(`gate reply: ${screenText(error instanceof Error ? error.message : error, ERROR_DISPLAY_MAX)}`);
+    }
+  }
 
   const { file } = request;
   const absoluteFile = resolve(cwd, file);

@@ -5,9 +5,9 @@ argument-hint: "<draft path> [snippet and experiment ids]"
 ---
 # Claims gate
 
-A fresh reviewer checks changed units (all on first review) against the evidence list and any omitted entries. The claims ledger, `.research-vault-ledger.jsonl`, lives at the repo root or in the vault for an unbound entry. It keys verdicts to the draft's content hash. Changes to units, referenced images, scripts or `evidence/NNNN/requirements.json` reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
+A fresh reviewer checks changed units (all initially) against listed and omitted evidence. The ledger `.research-vault-ledger.jsonl` keys verdicts to the draft's content hash. It lives at the repo root or in the vault for an unbound entry. Changes to units, referenced images, scripts or `evidence/NNNN/requirements.json` reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
 
-The Stop hook blocks the first stop each turn if a changed gated file or existing changed dependency (image, script or `requirements.json`) lacks `PASS` or `MERIT`. It names the file and the `gate next` command. It allows the next stop and reports skips on error. Reminders end when you record a verdict or the file is no longer changed. Background task notifications start new turns. While review runs, report it pending and stop.
+The Stop hook blocks the first stop each turn for changed gated files or existing changed dependencies (images, scripts or `requirements.json`) without `PASS` or `MERIT`. It names the file and `gate next` command, allows the next stop and reports errors as skips. Reminders end with a verdict or when the file stops differing. Background notifications start new turns. While review runs, report it pending and stop.
 
 ## Paths
 
@@ -17,24 +17,24 @@ The Stop hook blocks the first stop each turn if a changed gated file or existin
 
 ## Steps
 
-Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled commands. Read labelled lines as text. Pass extra evidence as comma-separated `--extra <ids>`. If no draft was named, ask which file to gate.
+Run `gate next <draft>` until `next: none`. Follow its action and unlabelled commands. Read labelled lines as text. Pass comma-separated `--extra <ids>`. Ask which draft to gate if unnamed.
 
 0. **Citations.** Fix the rows named by `gate next`. Capture missing evidence or re-verify stale entries.
 1. **Evidence list.** Run the `gate evidence` command printed by `gate next`.
    - Cite entries in prose, in a comment on its own line under the heading (`<!-- evidence: <id> <id> -->`), or in a short step's `data-cite`. A Markdown section can take its enclosing section's evidence. Keep claims out of units with no evidence. A summary can ask for the whole draft's evidence with `<!-- evidence: all -->` on its own line outside a code fence.
-   - Keep the last line, `review hash: <hash>`, for recording. Copy the `changed units:`, `unit`, `verify <unit> <id>@<key>=<version>` and `reply format:` lines as printed.
-   - A JSON-quoted name followed by ` [name screened]` needed quoting or screening, for example for hidden characters, runs of spaces or `, `. Get real unit names from `gate evidence --changed --json`.
-   - Each `image: <workspace-relative path> sha256:<hash>` line names a readable png, jpg, jpeg, gif, svg or webp that the page references under `lessons/`, `reference/` or `assets/`. Claims about an image omitted because of its name are `unsupported` until it has a plain name.
+   - Keep the last line, `review hash: <hash>`, for recording. Copy the `changed units:`, `unit`, `verify <unit> <id>@<key>=<version>` and `reply format:` lines as printed. Omit `gate: ` stderr diagnostics.
+   - A JSON-quoted name with ` [name screened]` needed quoting or screening, e.g. for hidden characters, runs of spaces or `, `. Get real names from `gate evidence --changed --json`.
+   - Each `image: <workspace-relative path> sha256:<hash>` names a readable png, jpg, jpeg, gif, svg or webp referenced under `lessons/`, `reference/` or `assets/`. Claims about images omitted for their names are `unsupported` until renamed plainly.
 
    To cite an excerpt of stored source paragraphs, run `capture --excerpt <source id> --passages <file> --title <title>`. Cite the id in a comment, in prose or in `data-cite`. `--extra` refuses excerpt ids. An excerpt stands in for the source and its address unless the draft or `--extra` names the source or a derived note. Cite the whole source alongside it for absences, broader generalisations or ambiguous passages. Whole-vault rounds can pass with excerpts. A change to stored source text ends verdicts resting on that excerpt.
 
-1a. **Page text.** The list includes each note’s sources. If it flags a source `no-body` and the user is present, ask once for this gate: may the session fetch those pages and store their text in the vault? Give the count and hosts, and say copied text travels with the vault in source entries. In a subagent, a Workflow agent or a headless run do not ask; the answer is no. On yes, run `capture --fill <id> --ack-data-egress` with `RESEARCH_VAULT_ALLOW_NETWORK=1` set, once for each such source, one command at a time; report each result (`filled`, `kept`, `refused`, `version-floating`, `unreachable`, `no-text` or `too-large`); then run step 1 again. On no, name claims likely to fail for missing text and continue. Ask only once per draft.
+1a. **Page text.** The list includes note sources. For `no-body`, ask the present user once per draft for permission to fetch and store pages. Name the count and hosts, including the host of any address a person gives for `--read-from <address>`. Copied text travels with the vault. Subagents, Workflow agents and headless runs do not ask; consent is absent. On yes, run `capture --fill <id> --ack-data-egress [--read-from <address>]` with `RESEARCH_VAULT_ALLOW_NETWORK=1`, one source at a time. Report each result (`filled`, `kept`, `refused`, `version-floating`, `unreachable`, `no-text`, `too-large`). Repeat step 1. Use `--large` when advised, then cite an excerpt cut from stored text. For a permanent move, capture the new address and supersede the old entry. Without consent, name claims likely to fail and continue.
 1b. **Packet, for a run's own synthesis only.** Run `gate evidence <draft> --changed --packet <new empty directory outside the vault> --run <run key>`. Use the packet directory as `Vault:` and omit the `packet:` and `review hash:` lines from the prompt. Record normally with the packet review hash. A packet round can fail a draft and cannot pass one.
-1c. **A large list.** Above 1,000,000 bytes, shorten the list.
+1c. **A large list.** Shorten lists over 1,000,000 bytes.
    - An uncited Markdown unit brings in no evidence unless it inherits citations. Replace `<!-- evidence: all -->` with needed entries. Put row evidence in cells or row evidence comments.
    - Cite an excerpt instead of a long source cited directly. A note can bring the whole source behind its cited excerpt.
 
-   Restart at step 0 after changes. Use fresh hashes and rebuild any packet. If still over, use `--parts <new folder>` outside the vault for ordinary or final Markdown reviews with headings. Oversized sections can split by table rows. Use whole replies for packets, code, pages and Codex CLI review. Report oversized parts or rounds.
+   Restart at step 0 after changes. Use fresh hashes and rebuild any packet. If still over, use `--parts <new folder>` outside the vault for ordinary or final Markdown reviews with headings. Oversized sections can split by rows. Packets, code, pages and Codex CLI review use whole replies. Report oversized parts or rounds.
 2. **Dispatch.** ONE subagent: Agent tool, `subagent_type: research-vault:claims-reviewer` (use the qualified name), no `model`, not a fork. Send each whole-round prompt exactly:
 
    ```
@@ -56,10 +56,10 @@ Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled
    If a reviewer ignores the file, paste its text. Keep draft and listed entries unchanged until recording. Plan the next round afresh; it leaves out kept units unless only kept units remain. Use one gate version for the ledger.
 
    Compare each `controller reads:` script with the page, then pass `--ack-scripts`.
-3. **Reply and findings.** Save replies verbatim outside the repo and vault. For parts, use `part-<n>-reply.md` in the folder passed to `--replies`. Record it in step 4 before acting on findings. Narrow a claim, capture its evidence, or correct the draft. Check claims of absence against whole sources. After round two change only the sentences a finding names. Change failed units only to correct them. Whitespace, heading or table header changes count as new text. After two failures or a final round, review changes and decide standing judgments. Give each decision in the append-only `GATE-LOG.md` section its finding id.
+3. **Reply and findings.** Outside the repo and vault use `gate reply <transcript> --out <new file>` or `gate reply <transcript> --replies <folder>` for `part-<n>-reply.md`. Pass link targets. Save replies verbatim, including delivered replies refused for text or round code. Record before acting. Two distinct unusable replies trigger `ask-person`. Narrow claims, capture evidence, or correct drafts. Check absence against whole sources. After round two change only the sentences a finding names. Change failed units only to correct them. Whitespace, heading or table header changes count as new text. After two failures or a final round, review changes and decide standing judgments. Cite finding IDs in append-only `GATE-LOG.md` decisions.
 4. **Record.** Run `gate record <draft> --reply <file> --expect <hash>` with the last evidence hash and the same `--extra` ids. Pass `--requested <model>/<effort>` for settings the session asked for and `--observed <model>/<effort>` only when the host reports them. For a decision on the merits, use the printed `MERIT "<heading>" --expect <hash>` command with the decision’s heading. Check any `unreviewed` units before deciding. Use `MERIT "<heading>" --manual` only at the user’s request.
 
-   For parts run `gate record <draft> --replies <folder>` with the same extra ids. Use `--final` for final parts. After an unusable reply get a corrected copy or repair syntax only. Replace only unusable replies. Reuse the folder or review hash and extra ids. At `next: ask-person`, stop for a person's inspection.
+   For parts run `gate record <draft> --replies <folder>` with the same extra ids. Use `--final` for final parts. After an unusable reply, rename it before extracting a corrected copy, or repair syntax only. Replace only unusable replies. Reuse the folder or review hash and extra ids. At `next: ask-person`, stop for a person's inspection.
 
 5. **Present.** Show the draft with the reviewer's claim table.
 
@@ -71,4 +71,4 @@ Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled
 | `model` on the spawn | Omit it; the agent file pins the model |
 | Summarising the investigation in the prompt | Draft, vault and evidence lines only |
 | Hand-typing the evidence list | Paste `gate evidence` output verbatim |
-| Editing findings or summarising a reply before `gate record --reply` | Save it word for word. For an unusable reply, follow step 4 |
+| Editing findings or summarising a reply before `gate record --reply` | Extract it verbatim. For an unusable reply, follow step 4 |

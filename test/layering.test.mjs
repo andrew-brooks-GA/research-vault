@@ -167,6 +167,7 @@ test('gate modules import only from earlier rows of the gate module table', () =
     ['gate-files'],
     ['gate-render'],
     ['gate-record'],
+    ['reply-transcript'],
     ['gate'],
   ];
   const rowOf = new Map(rows.flatMap((names, row) => names.map(name => [`bin/lib/${name}.ts`, row])));

@@ -1,4 +1,4 @@
-type FetchRequest = { address: string; checkUrl: (url: string) => void };
+type FetchRequest = { address: string; checkUrl: (url: string) => void; storedAddress?: string };
 export const FETCH_ADDRESS_CHANGED = "the source's address changed while its page was read";
 const DEFER_FETCH = new Error('deferred fetch');
 
@@ -6,8 +6,8 @@ export function fetchProbe() {
   let request: FetchRequest | undefined;
   return {
     request: () => request,
-    fetch: async (address: string, { checkUrl }: Pick<FetchRequest, 'checkUrl'>): Promise<never> => {
-      request = { address, checkUrl };
+    fetch: async (address: string, options: Omit<FetchRequest, 'address'>): Promise<never> => {
+      request = { address, ...options };
       throw DEFER_FETCH;
     },
   };

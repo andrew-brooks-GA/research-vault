@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
@@ -6,7 +6,7 @@ import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
-import { checkQuotes, claimsTable, readReply, REPLY_MAX_BYTES } from './gate-reply.ts';
+import { checkQuotes, claimsTable, readReply, readReplyFile, REPLY_MAX_BYTES } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { findingLine } from './gate-state.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
@@ -278,25 +278,6 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   ]);
 }
 
-function readPartReply(path: string): Buffer {
-  const problem = `must be a regular file of at most ${REPLY_MAX_BYTES} bytes`;
-  const before = lstatSync(path);
-  if (!before.isFile() || before.size > REPLY_MAX_BYTES) throw new Error(problem);
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > REPLY_MAX_BYTES || stat.dev !== before.dev || stat.ino !== before.ino) throw new Error(problem);
-    const bytes = Buffer.allocUnsafe(stat.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = readSync(fd, bytes, length, bytes.length - length, null);
-      if (!count) return bytes.subarray(0, length);
-      length += count;
-    }
-    throw new Error('the reply grew while it was read');
-  } finally { closeSync(fd); }
-}
-
 function partFiles(folder: string) {
   if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error('must be a real directory');
   return readdirSync(folder).flatMap(name => {
@@ -339,7 +320,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
     if (!expected) badFiles.push(`${screenName(name)}: unexpected part`);
     if (!expected && !records.length) continue;
     try {
-      const bytes = readPartReply(join(folder, name));
+      const bytes = readReplyFile(join(folder, name), REPLY_MAX_BYTES);
       hashes.set(number, contentHash(bytes));
       if (expected) replies.set(number, bytes);
     } catch (error) {

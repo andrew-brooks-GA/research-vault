@@ -1,3 +1,4 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { CLAIM_VERDICTS, FAIL_AS_SENT, PASS, QUOTE_RESULTS, REVIEW_VERDICTS, UNIT_RESULTS } from './gate-contract.ts';
 import type { UnitRange } from './gate-markdown.ts';
 import { screenText } from './screen.ts';
@@ -224,17 +225,49 @@ function unitState(unit: AskedUnit, answer: UnitAnswer | undefined, outside: Rea
 // Only the fenced form carries a verdict line. Keep other text out of the parsed object.
 const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:(?:\n[^\S\n]*)+VERDICT:[^\S\n]*(\S[^\n]*))?$/;
 
+export function readReplyFile(path: string, maxBytes: number, reportLink?: (path: string) => void): Buffer {
+  const problem = `must be a regular file of at most ${maxBytes} bytes`;
+  const before = lstatSync(path);
+  if (before.isSymbolicLink()) reportLink?.(path);
+  if (!before.isFile() || before.size > maxBytes) throw new Error(problem);
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > maxBytes || stat.dev !== before.dev || stat.ino !== before.ino) throw new Error(problem);
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) return bytes.subarray(0, length);
+      length += count;
+    }
+    throw new Error('the file grew while it was read');
+  } finally { closeSync(fd); }
+}
+
+function parseReplyEnvelope(message: string) {
+  const [, fenced, stated] = FENCED_REPLY.exec(message) ?? [];
+  return { body: parseJson(fenced ?? message), stated };
+}
+
+const replyMessage = (text: string) => text.trim().replace(/\r\n/g, '\n');
+
+export function replyRoundCode(text: string): unknown {
+  const { body } = parseReplyEnvelope(replyMessage(text));
+  return isRecord(body) ? body.round : undefined;
+}
+
 export function readReply(text: string, round: ReplyRound): StructuredReply {
   if (Buffer.byteLength(text) > REPLY_MAX_BYTES) return { problem: `the reply exceeds ${REPLY_MAX_BYTES} bytes` };
-  const message = text.trim().replace(/\r\n/g, '\n');
-  const [, fenced, stated] = FENCED_REPLY.exec(message) ?? [];
-  let body: unknown;
-  try { body = parseJson(fenced ?? message); }
+  const message = replyMessage(text);
+  let envelope;
+  try { envelope = parseReplyEnvelope(message); }
   catch {
     return { problem: /^[^\S\n\r\u2028\u2029]*\|/m.test(message)
       ? 'the reply gives a table instead of one JSON object'
       : 'the reply must give one JSON object, bare or in one json fence' };
   }
+  const { body, stated } = envelope;
   const code = isRecord(body) && hasText(body.round) && body.round !== round.code ? body.round : undefined;
   if (!isReplyBody(body)) return { problem: 'the reply does not match the reply schema', ...(code && { code }) };
   if (body.round !== round.code) return { problem: 'the reply names a different round', code: body.round };

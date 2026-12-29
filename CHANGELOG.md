@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Restore the claims-gate skill’s rule for edits after round two and clarify what changes count as new text.
+- Canonicalize `--read-from` addresses and refuse credentials in them and their redirects.
+- Match hosts with a trailing dot against the source blocklist.
+- Keep delivered unusable replies on the claims ledger when transcript extraction refuses them.
+- Document transcript trust and exclusive reply creation.
+- Name `gate reply --out` in the command table and direct users to write replies outside the vault.
+- Explain why refresh can report a change after a fill from another address.
+
+- Clarify what changes count as new text.
 - Name units that need a decision in final round recording and in the next-step advice.
-- Share inherited judgments when units are renamed so repeated renames do not multiply replay work.
+- Share inherited judgment checks when units are renamed.
 - End a final round’s decision eligibility for the entire file on PASS or MERIT.
 - Clear kept support and standing approval when a reviewer marks a unit as needing evidence without listing claims.
 - Report pending unrecorded part replies in the next-step advice and when recording MERIT.
@@ -22,9 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow final claims rounds in parts and route corrected replies to the matching ordinary or final round.
 - Review corrected units after two failures or a final round, retain standing judgments, and report unread units covered by MERIT.
 - Keep ordinary findings open when replaying packet replies and require open findings to be resolved before a run PASS.
-- Cut oversized Markdown sections at table rows when the cut reduces the largest part, and name inheriting rows in the size warning.
+- Cut oversized Markdown sections at table rows when the cut reduces the largest part, and count inheriting rows in the size warning.
 - Clarify when parts retries switch to `ask-person`.
 - Count unusable replies omitted from long parts diagnostics in `gate record` and `gate next`.
+
+- Add `gate reply` to extract a delivered reviewer hand-back verbatim from a transcript.
+- Allow `capture --fill --large` to store up to 900,000 bytes of extracted text.
+- Allow `capture --fill --read-from` to read a person’s given address while preserving the stored source URL.
 
 ## [0.28.0] - 2026-12-28
 

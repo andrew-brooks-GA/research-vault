@@ -45,7 +45,7 @@ export function isPublicAddress(ip: string): boolean {
 }
 
 export function assertSafeUrl(url: ConstructorParameters<typeof URL>[0]): URL {
-  const parsedUrl = new URL(url);
+  const parsedUrl = url instanceof URL ? url : new URL(url);
   if (parsedUrl.protocol !== 'https:') throw new Error(`refused non-https url: ${parsedUrl.protocol}//`);
   // Reject numeric/alt-encoded hostnames that are not clean canonical IP literals.
   // A bracketed [..] host is IPv6; otherwise if the host parses as a single integer,

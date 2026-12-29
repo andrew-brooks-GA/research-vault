@@ -566,7 +566,7 @@ function fillCommandFixture(t) {
     written.push(JSON.parse(chunk));
     return true;
   });
-  const fill = fetch => captureRun({ vault: dir, fill: id, 'ack-data-egress': true, json: true, fetch });
+  const fill = (fetch, flags = {}) => captureRun({ _: ['capture'], vault: dir, fill: id, 'ack-data-egress': true, json: true, fetch, ...flags });
   return { dir, id, fill, written };
 }
 
@@ -602,4 +602,319 @@ test('a fill does not store the page of an address the source no longer has', as
     id, result: 'unreachable', reason: "the source's address changed while its page was read",
   }]);
   assert.deepEqual(snapshot(dir), afterChange);
+});
+
+const GIVEN_ADDRESS = 'https://example.net/page';
+const FINAL_ADDRESS = 'https://example.net/final';
+
+test('a 300001 byte fill needs --large and then stores the text', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const fetch = page(Buffer.from('x'.repeat(300001)));
+  assert.equal(await fill(fetch), 1);
+  assert.deepEqual(written, [{ id, result: 'too-large', textBytes: 300001 }]);
+  assert.deepEqual(snapshot(dir), before);
+  assert.equal(await fill(fetch, { large: true }), 0);
+  assert.deepEqual(written.at(-1), { id, result: 'filled', textBytes: 300001 });
+});
+
+test('a 900000 byte fill fits the --large limit', async t => {
+  const { id, fill, written } = fillCommandFixture(t);
+  assert.equal(await fill(page(Buffer.from('x'.repeat(900000))), { large: true }), 0);
+  assert.deepEqual(written, [{ id, result: 'filled', textBytes: 900000 }]);
+});
+
+test('a 900001 byte fill leaves the entry unchanged even with --large', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  assert.equal(await fill(page(Buffer.from('x'.repeat(900001))), { large: true }), 1);
+  assert.deepEqual(written, [{ id, result: 'too-large', textBytes: 900001 }]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('the text size refusal names the limit and --large when sufficient', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const stdout = [];
+  t.mock.method(process.stdout, 'write', chunk => { stdout.push(chunk); return true; });
+  assert.equal(await fill(page(Buffer.from('x'.repeat(300001))), { json: false }), 1);
+  assert.deepEqual(stdout, [`too-large  ${id}  (300001 bytes of extracted text exceeds the 300000 byte limit; use --large)\n`]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('above 900000 bytes the size refusal names the active limit without suggesting --large', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const stdout = [];
+  t.mock.method(process.stdout, 'write', chunk => { stdout.push(chunk); return true; });
+  for (const [large, limit] of [[false, 300000], [true, 900000]]) {
+    assert.equal(await fill(page(Buffer.from('x'.repeat(900001))), { large, json: false }), 1);
+    assert.deepEqual(stdout.splice(0), [`too-large  ${id}  (900001 bytes of extracted text exceeds the ${limit} byte limit)\n`]);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+test('--read-from keeps the stored URL and records the given and final addresses', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const addresses = [];
+  assert.equal(await fill(async url => {
+    addresses.push(url);
+    return { ...await page()(), url: FINAL_ADDRESS };
+  }, { 'read-from': GIVEN_ADDRESS }), 0);
+  assert.deepEqual(addresses, [GIVEN_ADDRESS]);
+  assert.equal(written.at(-1).fetchedFrom, FINAL_ADDRESS);
+  const data = entry(dir, id).data;
+  assert.equal(data.source_url, 'https://example.org/p');
+  assert.ok(data.verifications.at(-1).notes.endsWith(`, read from ${FINAL_ADDRESS}, given as ${GIVEN_ADDRESS}`));
+});
+
+test('--read-from reports the requested address when there is no redirect', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  assert.equal(await fill(page(), { 'read-from': GIVEN_ADDRESS }), 0);
+  assert.equal(written.at(-1).fetchedFrom, GIVEN_ADDRESS);
+  assert.ok(entry(dir, id).data.verifications.at(-1).notes.endsWith(`, read from ${GIVEN_ADDRESS}, given as ${GIVEN_ADDRESS}`));
+});
+
+test('--read-from uses the canonical address for the request and note', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const supplied = 'https://EXAMPLE.net/first\nline\u0000\u202e, read from https://example.org/';
+  const expected = 'https://example.net/firstline%00%E2%80%AE,%20read%20from%20https://example.org/';
+  const calls = [];
+  assert.equal(await fill(async url => {
+    calls.push(url);
+    return page()();
+  }, { 'read-from': supplied }), 0);
+  assert.deepEqual(calls, [expected]);
+  assert.equal(written.at(-1).fetchedFrom, expected);
+  assert.ok(entry(dir, id).data.verifications.at(-1).notes.endsWith(`, read from ${expected}, given as ${expected}`));
+});
+
+test('--read-from refuses an invalid URL without fetching or writing', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  assert.equal(await fill(async () => assert.fail('invalid address must not fetch'), { 'read-from': 'missing scheme and host' }), 1);
+  assert.deepEqual(written, [{ id, result: 'refused', reason: 'no fetchable --read-from' }]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('--read-from refuses credentials without fetching, writing, or echoing them', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  for (const address of ['https://fixture-user@example.net/p', 'https://:fixture-password@example.net/p']) {
+    assert.equal(await fill(async () => assert.fail('credentials must not fetch'), { 'read-from': address }), 1);
+    assert.deepEqual(written.splice(0), [{ id, result: 'refused', reason: '--read-from must hold no user name or password' }]);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+test('replacement uses the stored address again unless given --read-from', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  const calls = [];
+  const fetch = async address => { calls.push(address); return page()(); };
+  assert.equal(await fill(fetch, { 'read-from': GIVEN_ADDRESS }), 0);
+  assert.equal(await fill(fetch, { replace: true }), 0);
+  assert.deepEqual(calls, [GIVEN_ADDRESS, 'https://example.org/p']);
+  assert.doesNotMatch(entry(dir, id).data.verifications.at(-1).notes, /given as/);
+});
+
+test('discard restores the pre-fill hash and removes text stored through --read-from', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  src(dir, id, { content_hash: 'none' });
+  assert.equal(await fill(page(), { 'read-from': GIVEN_ADDRESS }), 0);
+  assert.equal(await fill(async () => assert.fail('discard must not fetch'), { discard: true }), 0);
+  const discarded = entry(dir, id);
+  assert.equal(discarded.data.content_hash, 'none');
+  assert.equal(discarded.data.source_url, 'https://example.org/p');
+  assert.doesNotMatch(discarded.body, /the flag reads/);
+});
+
+for (const [name, storedAddress, givenAddress, blockHost, result] of [
+  ['a blocked stored address', 'https://example.org/p', GIVEN_ADDRESS, 'example.org', 'refused'],
+  ['a blocked given address', 'https://example.org/p', GIVEN_ADDRESS, 'example.net', 'refused'],
+  ['a blocked raw host for the given address', 'https://example.org/p', 'https://github.com/o/r/blob/abc/p.md', 'raw.githubusercontent.com', 'refused'],
+  ['a non-HTTPS stored address', 'http://example.org/p', GIVEN_ADDRESS, null, 'refused'],
+  ['a non-HTTPS given address', 'https://example.org/p', 'http://example.net/page', null, 'refused'],
+  ['a non-public stored address', 'https://127.0.0.1/p', GIVEN_ADDRESS, null, 'refused'],
+  ['a non-public given address', 'https://example.org/p', 'https://127.0.0.1/page', null, 'refused'],
+  ['a floating stored address', 'https://example.org/latest/p', GIVEN_ADDRESS, null, 'version-floating'],
+  ['a floating given address', 'https://example.org/p', 'https://example.net/latest/p', null, 'version-floating'],
+]) {
+  test(`--read-from refuses ${name} before any fetch`, async t => {
+    const { dir, id, fill, written } = fillCommandFixture(t);
+    src(dir, id, { source_url: storedAddress, subject: { name: 'guide', version: '1.2' } });
+    if (blockHost) {
+      mkdirSync(join(dir, 'meta'));
+      writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ pattern: blockHost, scope: 'domain', reason: 'fixture' }]));
+    }
+    const before = snapshot(dir);
+    const calls = [];
+    assert.equal(await fill(async address => { calls.push(address); return page()(); }, { 'read-from': givenAddress }), 1);
+    assert.equal(written.at(-1).result, result);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(snapshot(dir), before);
+  });
+}
+
+test('--read-from blocks a redirect before its transport is called', async t => {
+  const { dir, fill, written } = fillCommandFixture(t);
+  mkdirSync(join(dir, 'meta'));
+  writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ pattern: 'blocked.example.net', scope: 'domain', reason: 'fixture' }]));
+  const before = snapshot(dir);
+  const hops = [];
+  assert.equal(await fill(async (url, { checkUrl }) => {
+    for (const hop of [url, 'https://blocked.example.net/p']) {
+      checkUrl(hop);
+      hops.push(hop);
+    }
+    return page()();
+  }, { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.equal(written.at(-1).result, 'refused');
+  assert.deepEqual(hops, [GIVEN_ADDRESS]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+function redirectPage(location, requests) {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  const request = (options, received) => {
+    requests.push(options.hostname);
+    const first = requests.length === 1;
+    const response = new EventEmitter();
+    response.statusCode = first ? 302 : 200;
+    response.headers = first ? { location } : {};
+    const handle = new EventEmitter();
+    handle.destroy = () => {};
+    handle.end = () => process.nextTick(() => {
+      received(response);
+      response.emit('data', PAGE);
+      response.emit('end');
+    });
+    return handle;
+  };
+  return (address, { checkUrl }) => fetchSource(address, { checkUrl, lookup, request });
+}
+
+test('--read-from refuses credentials in redirect targets before requesting them', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const requests = [];
+  const fetch = redirectPage('https://fixture-user:fixture-password@other.example/p', requests);
+  assert.equal(await fill(fetch, { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.deepEqual(requests, ['example.net']);
+  assert.deepEqual(written, [{ id, result: 'refused', reason: '--read-from redirect must hold no user name or password' }]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('--read-from refuses a credential-bearing final address before recording it', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const addresses = [];
+  assert.equal(await fill(async address => {
+    addresses.push(address);
+    return { ...await page()(), url: 'https://fixture-user:fixture-password@other.example/p' };
+  }, { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.deepEqual(addresses, [GIVEN_ADDRESS]);
+  assert.deepEqual(written, [{ id, result: 'refused', reason: '--read-from redirect must hold no user name or password' }]);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('the source blocklist matches a dotted host before a request or redirect', async t => {
+  const { dir, fill, written } = fillCommandFixture(t);
+  mkdirSync(join(dir, 'meta'));
+  const target = 'https://blocked.example.net./p';
+  for (const [scope, pattern] of [['domain', 'blocked.example.net'], ['url', 'https://blocked.example.net/p']]) {
+    writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ scope, pattern, reason: 'fixture' }]));
+    const before = snapshot(dir);
+    assert.equal(await fill(async () => assert.fail('blocked address must not fetch'), { 'read-from': target }), 1);
+    assert.equal(written.at(-1).result, 'refused');
+    assert.deepEqual(snapshot(dir), before);
+    const requests = [];
+    assert.equal(await fill(redirectPage(target, requests), { 'read-from': GIVEN_ADDRESS }), 1);
+    assert.deepEqual(requests, ['example.net']);
+    assert.equal(written.at(-1).result, 'refused');
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+test('--read-from refuses the fetched text if the stored address changed during the fetch', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const calls = [];
+  let afterChange;
+  assert.equal(await fill(async address => {
+    calls.push(address);
+    src(dir, id, { source_url: 'https://example.org/another' });
+    afterChange = snapshot(dir);
+    return page()();
+  }, { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.deepEqual(calls, [GIVEN_ADDRESS]);
+  assert.deepEqual(written, [{ id, result: 'unreachable', reason: "the source's address changed while its page was read" }]);
+  assert.deepEqual(snapshot(dir), afterChange);
+});
+
+test('--read-from rechecks the given address against the current block list after fetching', async t => {
+  const { dir, fill, written } = fillCommandFixture(t);
+  let afterChange;
+  assert.equal(await fill(async () => {
+    mkdirSync(join(dir, 'meta'));
+    writeFileSync(join(dir, 'meta', 'source-blocklist.json'), JSON.stringify([{ pattern: GIVEN_ADDRESS, scope: 'url', reason: 'fixture' }]));
+    afterChange = snapshot(dir);
+    return { ...await page()(), url: FINAL_ADDRESS };
+  }, { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.equal(written.at(-1).result, 'refused');
+  assert.deepEqual(snapshot(dir), afterChange);
+});
+
+test('--read-from still requires consent before any fetch', async t => {
+  const { dir, fill } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const calls = [];
+  await assert.rejects(fill(async address => { calls.push(address); return page()(); }, {
+    'read-from': GIVEN_ADDRESS, 'ack-data-egress': false,
+  }), /requires --ack-data-egress/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('--read-from still requires network opt-in', async t => {
+  const { dir, fill } = fillCommandFixture(t);
+  const network = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  t.after(() => { if (network !== undefined) process.env.RESEARCH_VAULT_ALLOW_NETWORK = network; });
+  const before = snapshot(dir);
+  await assert.rejects(fill(undefined, { 'read-from': GIVEN_ADDRESS }), /RESEARCH_VAULT_ALLOW_NETWORK=1/);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+for (const [name, flags] of [
+  ['--large outside fill', { fill: undefined, large: true }],
+  ['--large with discard', { large: true, discard: true }],
+  ['--read-from outside fill', { fill: undefined, 'read-from': GIVEN_ADDRESS }],
+  ['--read-from with discard', { 'read-from': GIVEN_ADDRESS, discard: true }],
+  ['--read-from with a saved file', { 'read-from': GIVEN_ADDRESS, 'content-file': 'saved.html' }],
+]) {
+  test(`refuses ${name} as incompatible flags`, async t => {
+    const { dir, fill, written } = fillCommandFixture(t);
+    const before = snapshot(dir);
+    const calls = [], stderr = [];
+    t.mock.method(process.stderr, 'write', chunk => { stderr.push(chunk); return true; });
+    assert.equal(await fill(async address => { calls.push(address); return page()(); }, flags), 2);
+    assert.match(stderr[0], /^usage:/);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(written, []);
+    assert.deepEqual(snapshot(dir), before);
+  });
+}
+
+test('--batch rejects --large and --read-from even with --fill', async t => {
+  const { dir, fill, written } = fillCommandFixture(t);
+  const batch = join(dir, 'batch.json');
+  writeFileSync(batch, '[]');
+  const before = snapshot(dir);
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', chunk => { stderr.push(chunk); return true; });
+  for (const flags of [{ large: true }, { 'read-from': GIVEN_ADDRESS }]) {
+    assert.equal(await fill(async () => assert.fail('incompatible flags must not fetch'), { batch, ...flags }), 2);
+    assert.match(stderr.shift(), /^usage:/);
+    assert.deepEqual(written, []);
+    assert.deepEqual(snapshot(dir), before);
+  }
 });
