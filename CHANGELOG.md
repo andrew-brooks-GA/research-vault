@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Review large Markdown drafts in parts, require every reply for a PASS, and carry contradictions found in parts into later rounds. A run review reports an open comparison as a repair condition.
+## [0.28.0] - 2026-12-28
 
-- Accept a corrected copy of an unusable claims reply for the same round. Two consecutive unusable replies still call for a person.
-- Preserve the shared claim-loss error when publishing the added-quote manifest fails.
-- Clarify Codex web reader coverage and the security guide's reference link, and record the 0.27.0 follow-up security review.
+### Claims gate
+
+- **Review a long Markdown draft in parts.** When a changed-review round of a Markdown draft with headings has an evidence list over 1,000,000 bytes, `gate next` suggests a review in parts. Each reviewer is asked to read the whole draft and to answer for one part. The gate records one verdict for the set, and every part must pass for a `PASS`.
+- A contradiction found in a part is carried into later rounds of that section or table row. To close it through a review, the reviewer answers it by its finding ID and confirms that the two sides no longer disagree. If you merge the section into another one, or rename, reword and move it at once, the gate can lose the finding. Use the same gate version everywhere that reads or writes a ledger with a review in parts.
+- Submit a corrected copy of an unusable claims reply for the same round. Use the reviewer's corrected copy or repair only the syntax. For a parts review, replace only the files the gate names. Two consecutive unusable submissions can bring up `next: ask-person`.
+- A run review that would record a `PASS` while the synthesis has an open comparison reports `needs-repair` with code `open-comparison`.
+
+### Other changes
+
+- Keep the original lost-claim error when saving the manifest for added quotes also fails.
+- Clarify which web readers are available in Codex and link from the security guide to the usage reference. Add the 0.27.0 follow-up security review to that release's record below.
+
+### Security
+
+- A reviewer who wrote none of the code reviewed the changes from `4e4e587` through tree `2110c0b7e805ee7088c024c9a3be791d3492b3bb`. The review found one blocker, which was fixed, and five should-fix findings, of which four were fixed and one was documented as a limit. Of eleven notes, two were fixed and nine were left as recorded. The release commit updates the version numbers and this text after the review.
 
 ## [0.27.0] - 2026-12-28
 
