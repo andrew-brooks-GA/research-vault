@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Accept blank lines before the verdict of a fenced whole or part claims reply.
+- Have `gate next` direct a reviewer to resubmit corrected part replies from the same folder when the draft and review round still match.
+- List the units asked by the `gate next` evidence command and count omitted kept units.
+- Show stored finding verdicts in claims-gate output and open finding prompts.
+- Recheck a run review blocked by an open comparison on the next run step.
+
 ## [0.28.0] - 2026-12-28
 
 ### Claims gate

@@ -8,6 +8,7 @@ import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { checkQuotes, claimsTable, readReply, REPLY_MAX_BYTES } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
+import { findingLine } from './gate-state.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
 import { acceptsParts, cutParts, joinReplies, PART_REPLY_NAME, partReplyName } from './gate-parts.ts';
@@ -259,7 +260,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   };
   return recorded(prepared, row, decision, [
     claimsTable(answer, round.reply),
-    ...findings.map(item => renderGateLine('finding', `${item.id} ${screenName(item.unit)}: ${item.claim} ${item.fix}`.trimEnd())),
+    ...findings.map(item => renderGateLine('finding', findingLine(item))),
     ...quotes.lines,
     `supported and kept for the next round: ${[...kept, ...answer.units.filter(unit => round.mode === 'vault' && decision !== PASS && unit.state === 'answered').map(unit => unit.unit)].map(screenName).join(', ') || 'none'}`,
   ]);

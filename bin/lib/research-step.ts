@@ -27,7 +27,7 @@ import type { PlanCaptureEvent, PlanEntry, PlanPoint } from './research-plan-sta
 import { fillCode, finished, isFetchCause, pageFile, pagesFor, quotesFile, readFinishedResearch, readPageRow, readResearchSlots, rowsFor,
   sourceStatus } from './research-pages.ts';
 import type { FailureCode, FillCode, FinalRow, QuoteCounts, ResearchPage, Source } from './research-pages.ts';
-import { checkedEntry, REVIEW_FILE, reviewState, runReviewStage } from './research-review.ts';
+import { checkedEntry, openComparison, REVIEW_FILE, reviewState, runReviewStage } from './research-review.ts';
 import type { ReviewAnswer } from './research-review.ts';
 import { checkRunTicket, createRunFile, isReviewFirst, loadRun, readRunJson, readSlot, replaceRunJson, runFile, runJsonReader, slotFileName } from './research-run.ts';
 import type { TicketOptions } from './research-run.ts';
@@ -603,7 +603,8 @@ export async function stepReading(ticket: string, giveUp: unknown = [], options:
     const research = readFinishedResearch(run, slots, read);
     const plan = planOf(research?.finishedRows !== undefined);
     const current = research?.finishedRows && plan.status !== 'pending' ? answer('complete', slots, research.finishedRows, plan) : undefined;
-    return { slots, research, plan, finishedAnswer: current && !unfinished(current.answer) ? current : undefined };
+    const retry = !after && openComparison(current?.answer.review);
+    return { slots, research, plan, finishedAnswer: current && !unfinished(current.answer) && !retry ? current : undefined };
   };
   const first = decide();
   if (first.finishedAnswer) return first.finishedAnswer;
@@ -696,9 +697,12 @@ export async function stepReading(ticket: string, giveUp: unknown = [], options:
             if (await publishSelection(publisher) === 'lock-busy') return answer('lock-busy', slots, rows, plan);
           }
         }
-      } else if (reviewOf(plan).status === 'pending') {
-        if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
-        await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
+      } else {
+        const review = reviewOf(plan);
+        if (review.status === 'pending' || openComparison(review)) {
+          if (monotonicNow() >= deadline) return answer('more', slots, rows, plan);
+          await ctx.locked(() => runReviewStage(ctx, () => options.event?.('after-review-row')));
+        }
       }
       const current = answer('complete', slots, rows, plan);
       return unfinished(current.answer) ? { ...current, answer: { ...current.answer, status: 'more' } } : current;

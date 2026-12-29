@@ -7,7 +7,7 @@ import { contentHash } from './gate-format.ts';
 import type { GateCut, GatePin, GateUnit } from './gate-contract.ts';
 import { chargeReplayRows, replayBudget, REPLAY_LIMIT, textItems } from './gate-work.ts';
 import type { ChargeReplay, ReplayBudget } from './gate-work.ts';
-import { screenText } from './screen.ts';
+import { screenName, screenText } from './screen.ts';
 import { isRecord } from './unknowns.ts';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -42,6 +42,10 @@ type Finding = {
   fix: string;
   compare?: true;
 };
+export function findingLine({ id, unit, verdict, claim, fix }: { id: string; unit: string; verdict: string; claim: string; fix: string }): string {
+  return `${id} ${screenName(unit)}: [${verdict}] ${claim} ${fix}`.trimEnd();
+}
+
 type OpenFinding = { finding: Finding; judgment: Judgment | undefined };
 type Approval = { row: Row; order: number };
 type History = {

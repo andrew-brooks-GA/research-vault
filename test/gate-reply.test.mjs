@@ -58,6 +58,23 @@ test('a bare JSON reply is read', () => {
   assert.deepEqual(states(read(body())), [['sec:result', 'answered'], ['sec:detail', 'answered']]);
 });
 
+test('only whitespace-only lines can precede the verdict after a closing fence', () => {
+  const part = { ...ROUND, part: { number: 1, count: 2, contradictionOnly: new Set() } };
+  const block = fenced(body());
+  for (const round of [ROUND, part]) {
+    for (const padding of ['\n', '\n\n', '\n \t\r\n\n  \n']) {
+      assert.deepEqual(states(readReply(block + padding + 'VERDICT: PASS', round)),
+        [['sec:result', 'answered'], ['sec:detail', 'answered']]);
+    }
+    for (const tail of ['\ntext\nVERDICT: PASS', '\n' + block + '\nVERDICT: PASS',
+      '\nVERDICT: PASS\nVERDICT: PASS', '\nVERDICT: PASS\ntext', '\n\nVERDICT: FAIL-as-sent']) {
+      const reply = readReply(block + tail, round);
+      assert.match(reply.problem, /one JSON object|line disagrees/);
+      assert.equal(reply.units, undefined);
+    }
+  }
+});
+
 test('an indented fence is read', () => {
   const text = fenced(body(), 'PASS').split('\n').map(line => `  ${line}`).join('\r\n');
   assert.deepEqual(states(readReply(text, ROUND)), [['sec:result', 'answered'], ['sec:detail', 'answered']]);

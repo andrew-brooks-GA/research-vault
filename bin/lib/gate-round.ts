@@ -91,7 +91,7 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   }))]));
   const compare = new Map(asked.flatMap(unit => {
     const findings = reduced.units.get(unit)?.findings.filter(finding => finding.compare === true)
-      .map(({ id, claim }) => ({ id, claim })) ?? [];
+      .map(({ id, claim, verdict }) => ({ id, claim, verdict })) ?? [];
     return findings.length ? [[unit, findings] satisfies [string, typeof findings]] : [];
   }));
   const round: RoundHashInput = {
@@ -137,7 +137,7 @@ type RoundHashInput = {
   entryPrints: readonly (readonly [string, string | null])[];
   unitEvidence: ReadonlyMap<string, EvidencePrints>;
   excerpts: ReadonlyMap<string, string>;
-  compare?: ReadonlyMap<string, readonly { id: string; claim: string }[]>;
+  compare?: ReadonlyMap<string, readonly { id: string; claim: string; verdict: string }[]>;
   pins: ReadonlyMap<string, (GatePin & { evidence: string | null })[]>;
 };
 
@@ -153,6 +153,8 @@ export function roundHash(round: RoundHashInput): string {
     asked, [...kept].map(([name, unit]) => [name, unit.hash, unit.evidence]), needsDecision, scripts,
     extra, evidence.uncovered, entryPrints, judgedEvidence,
     [...excerpts], [...pins],
-    ...(round.compare?.size ? [[...round.compare]] : []),
+    // The prompt displays the verdict, but keep the original hash input for existing rounds.
+    ...(round.compare?.size ? [[...round.compare].map(([name, findings]) =>
+      [name, findings.map(({ id, claim }) => ({ id, claim }))])] : []),
   ]));
 }

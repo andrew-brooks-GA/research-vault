@@ -7,9 +7,9 @@ import { parseArgs } from '../bin/lib/args.ts';
 import { run } from '../bin/commands/gate.ts';
 import { LEDGER_FILENAME, ledgerRows } from '../bin/lib/gate-ledger.ts';
 import { cutParts } from '../bin/lib/gate-parts.ts';
-import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
+import { planRound, prepareRound, roundAttempts, roundHash } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fixtureVault, put, tmpVault } from './helpers.mjs';
+import { fixtureVault, put, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const FIRST = '2026-12-27-first-source';
 const SECOND = '2026-12-27-second-source';
@@ -225,6 +225,99 @@ test('an unusable part preserves valid parts and accepts a corrected copy for th
   fixture.writeReply(1, first);
   assert.equal((await fixture.record()).status, 0);
   assert.deepEqual(fixture.rows().map(row => row.verdict ?? row.event), ['claims-unusable', 'PASS']);
+});
+
+test('gate next resubmits corrected part replies from the same folder', async t => {
+  const fixture = setup(t);
+  await fixture.fill('--extra', EXTRA);
+  const good = fixture.readReply(2);
+  writeFileSync(fixture.replyPath(2), 'bad JSON');
+  assert.equal((await fixture.record('--extra', EXTRA)).status, 1);
+  const before = fixture.read();
+  const replyFiles = [1, 2].map(number => readFileSync(fixture.replyPath(number)));
+  const names = readdirSync(fixture.folder);
+  const next = await fixture.command('next', '--extra', EXTRA);
+  assert.deepEqual(fixture.read(), before);
+  assert.deepEqual(readdirSync(fixture.folder), names);
+  assert.deepEqual([1, 2].map(number => readFileSync(fixture.replyPath(number))), replyFiles);
+  assert.match(next.stdout, /part-2-reply\.md/);
+  assert.match(next.stdout, /Replace only the named files.*Use the same folder and extra evidence/);
+  assert.doesNotMatch(next.stdout, /new folder|gate evidence/);
+  const structured = JSON.parse((await fixture.command('next', '--extra', EXTRA, '--json')).stdout);
+  assert.equal(structured.action, 'review');
+  assert.equal(structured.commands.length, 1);
+  const [command] = structured.commands;
+  assert.match(command, /gate record .* --replies '<same folder>'/);
+  fixture.writeReply(2, good);
+  const [subcommand, ...args] = [...command.matchAll(/'([^']*)'|([^ ]+)/g)].slice(2)
+    .map(([, quoted, word]) => quoted ?? word);
+  const corrected = await cli(t, subcommand, ...args.map(arg => arg === '<same folder>' ? fixture.folder : arg));
+  assert.equal(corrected.status, 0, corrected.stderr);
+  assert.equal(fixture.rows().at(-1).verdict, 'PASS');
+});
+
+test('gate next skips same-folder advice after the evidence changes the part round', async t => {
+  const fixture = setup(t);
+  await fixture.fill();
+  writeFileSync(fixture.replyPath(2), 'bad JSON');
+  assert.equal((await fixture.record()).status, 1);
+  const [unusable] = fixture.rows();
+  assert.equal(unusable.parts, 2);
+  assert.equal(unusable.round, fixture.plan().reviewHash);
+  appendFileSync(fixture.source(FIRST), '\nThe evidence changed.\n');
+  assert.equal(fixture.prepare().review.state.reviewHash, unusable.reviewHash);
+  assert.notEqual(fixture.plan().reviewHash, unusable.round);
+  const before = vaultSnapshot(fixture.root);
+  const next = await fixture.command('next');
+  assert.equal(next.status, 1);
+  assert.match(next.stdout, /gate evidence .* --parts '<new folder>'/);
+  assert.doesNotMatch(next.stdout, /--replies|same folder/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('the round hash with an open comparison matches 0.28.0', () => {
+  // Computed with the roundHash implementation at 591161a before the prompt carried the verdict.
+  const hash = roundHash({
+    file: 'draft.md', draftHash: 'draft', reviewer: 'reviewer', attempt: 2, mode: 'vault', final: false,
+    asked: ['sec:claim'], kept: new Map(), needsDecision: [], scripts: [], extra: [],
+    evidence: { uncovered: [], entries: [], images: [] }, entryPrints: [], unitEvidence: new Map(),
+    excerpts: new Map(), pins: new Map(),
+    compare: new Map([['sec:claim', [{ id: 'F-12345678', claim: 'The passages disagree.', verdict: 'contradicted' }]]]),
+  });
+  assert.equal(hash, '39166fcea9c7a30d39e6da3433baf4857807a8c4eff3230977be94bfe551ee02');
+});
+
+test('findings print the stored verdict in record, next and open comparison prompts', async t => {
+  const fixture = setup(t);
+  await fixture.fill();
+  const reply = fixture.readReply(2);
+  const claim = 'Line 3 agrees with line 12.';
+  reply.units[0] = { unit: 'u1', result: 'reviewed', claims: [{
+    claim, verdict: 'contradicted', evidence: [{ id: FIRST, quote: statements }], fix: 'Correct the switch state.',
+  }] };
+  fixture.writeReply(2, reply);
+  const recorded = await fixture.record();
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const [finding] = fixture.rows()[0].findings;
+  const beforePrompt = fixture.read();
+  const prompt = await fixture.command('evidence', '--changed');
+  assert.equal(finding.verdict, 'contradicted');
+  assert.ok(finding.claim.includes(claim));
+  const displayed = `[contradicted] ${finding.claim}`;
+  assert.ok(recorded.stdout.includes(`finding: ${finding.id} sec:alpha: ${displayed}`));
+  assert.ok(prompt.stdout.includes(`open finding sec:alpha ${finding.id}: ${displayed}`));
+  assert.deepEqual(fixture.read(), beforePrompt);
+
+  const compared = whole(fixture, fixture.plan(), new Map([
+    ['sec:alpha', [{ ...comparison(finding.id, 'contradicted'), claim }]],
+  ]));
+  assert.equal(compared.row?.verdict, 'FAIL-as-sent', compared.text);
+  const [comparisonFinding] = compared.row.findings;
+  assert.equal(comparisonFinding.claim, claim);
+  const beforeNext = fixture.read();
+  const next = await fixture.command('next');
+  assert.ok(next.stdout.includes(`reason: ${comparisonFinding.id} sec:alpha: [contradicted] ${claim}`), next.stdout);
+  assert.deepEqual(fixture.read(), beforeNext);
 });
 
 test('a second different unusable set asks for a person', async t => {

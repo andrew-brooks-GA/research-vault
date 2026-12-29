@@ -9,7 +9,7 @@ export const REPLY_MAX_BYTES = 262_144;
 
 const [REVIEWED, NO_CLAIMS, NEEDS_EVIDENCE] = UNIT_RESULTS;
 
-type AskedUnit = Readonly<{ handle: string; unit: string; basis: string; verify: readonly string[]; compare?: readonly { id: string; claim: string }[] | undefined }>;
+type AskedUnit = Readonly<{ handle: string; unit: string; basis: string; verify: readonly string[]; compare?: readonly { id: string; claim: string; verdict: string }[] | undefined }>;
 type OutsidePlaces =
   | Readonly<{ markdown: true; ranges: readonly UnitRange[]; lineCount: number }>
   | Readonly<{ markdown: false; other: ReadonlyMap<string, string> }>;
@@ -222,7 +222,7 @@ function unitState(unit: AskedUnit, answer: UnitAnswer | undefined, outside: Rea
 }
 
 // Only the fenced form carries a verdict line. Keep other text out of the parsed object.
-const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:\n[^\S\n]*VERDICT:[^\S\n]*(\S[^\n]*))?$/;
+const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:(?:\n[^\S\n]*)+VERDICT:[^\S\n]*(\S[^\n]*))?$/;
 
 export function readReply(text: string, round: ReplyRound): StructuredReply {
   if (Buffer.byteLength(text) > REPLY_MAX_BYTES) return { problem: `the reply exceeds ${REPLY_MAX_BYTES} bytes` };

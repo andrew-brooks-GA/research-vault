@@ -10,7 +10,7 @@ import type { Refusal } from './research-contract.ts';
 import { sha256Hex } from './hash.ts';
 import { completePlan, isDraftKind } from './research-plan-stage.ts';
 import type { EntryKind, PlanEntry } from './research-plan-stage.ts';
-import { createRunFile, isPlainObject, readRunJson, RESULT_BYTES_MAX, resultTooLarge } from './research-run.ts';
+import { createRunFile, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge } from './research-run.ts';
 import { errorCode, isIntegerInRange } from './unknowns.ts';
 
 export const REVIEW_FILE = 'review.json';
@@ -175,9 +175,14 @@ function passReview(ctx: { vault: string; runKey: string }, synthesis: PlanEntry
   return { status: 'passed' };
 }
 
+export function openComparison(result: unknown): boolean {
+  return isPlainObject(result) && result.status === 'needs-repair' && result.code === OPEN_COMPARISON;
+}
+
 export function runReviewStage(ctx: { run: string; vault: string; runKey: string }, afterRow: () => void): void {
   const { run } = ctx;
-  if (readRunJson(run, REVIEW_RESULT_FILE) !== undefined) return;
+  const previous = readRunJson(run, REVIEW_RESULT_FILE);
+  if (previous !== undefined && !openComparison(previous)) return;
   const handIn = readVerdict(run);
   if (!handIn) return;
   let result: ReviewResult = { status: 'failed' };
@@ -186,5 +191,6 @@ export function runReviewStage(ctx: { run: string; vault: string; runKey: string
     if (!synthesis) throw new Error('missing research synthesis');
     result = passReview(ctx, synthesis, afterRow);
   }
-  createRunFile(run, REVIEW_RESULT_FILE, result);
+  if (previous === undefined) createRunFile(run, REVIEW_RESULT_FILE, result);
+  else if (!openComparison(result)) replaceRunJson(run, REVIEW_RESULT_FILE, result);
 }

@@ -14,7 +14,7 @@ import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
-import { nextAction, renderNext } from '../lib/gate-next.ts';
+import { CORRECT_PART_REPLIES, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
 import { planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
@@ -302,21 +302,25 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
     return pending ? [{ unit, needs: pending.needs, failedRounds: pending.failedRounds, findings: pending.findings }] : [];
   });
   let merit = null;
+  let review;
+  let reviewRoundHash;
   let options = '--changed';
   if (!repair && !decision.verdict && !citations.length) {
     const deciding = units.some(unit => unit.needs === 'decision' || unit.needs === 'controller');
     const markdown = acceptsParts(absoluteFile, prepared);
-    if (deciding || markdown) {
-      const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed: true, extra });
-      if (deciding) merit = { reviewHash: round.reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${round.reviewHash}`) };
-      if (markdown && evidenceSize(round.evidence, round.asked).bytes > LARGE_EVIDENCE_BYTES) options += " --parts '<new folder>'";
-    }
+    const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed: true, extra });
+    reviewRoundHash = round.reviewHash;
+    review = { reviewUnits: round.asked, keptUnits: round.kept.size };
+    if (deciding) merit = { reviewHash: round.reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${round.reviewHash}`) };
+    if (markdown && evidenceSize(round.evidence, round.asked).bytes > LARGE_EVIDENCE_BYTES) options += " --parts '<new folder>'";
   }
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
     ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines, ...(replayLimited && { replayLimited }) } }),
-    citations, rows, draftReviewHash: state.reviewHash, log, units,
+    citations, rows, draftReviewHash: state.reviewHash, log, units, ...(review && { review }),
+    ...(reviewRoundHash && { reviewRoundHash }),
     commands: {
+      ...(reviewRoundHash && { replies: invocation('record', "--replies '<same folder>'") }),
       evidence: invocation('evidence', options),
       final: invocation('evidence', '--changed --final'),
       merit,
@@ -332,6 +336,7 @@ function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateRe
   return result(exitCode, { stream: 'json', value: {
     ...next, file: screenText(file, Infinity),
     units: units.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
+    ...(next.reviewUnits && { reviewUnits: next.reviewUnits.map(unit => screenText(unit, Infinity)) }),
     findings: findings.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
     ...(ledger && { ledger: { ...ledger, path: screenText(ledger.path, Infinity) } }),
   } });
@@ -363,7 +368,7 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
   if (recorded.row?.event === CLAIMS_UNUSABLE) {
     if (next === 'ask-person') lines.push(`reason: ${GATE_ACTIONS[next]}`);
     else lines.push(replies
-      ? 'reason: Replace only the named files with corrected copies from their reviewers or repair syntax only. Use the same folder and extra evidence.'
+      ? `reason: ${CORRECT_PART_REPLIES}`
       : 'reason: Resubmit a corrected copy from the reviewer or repair syntax only. Use the same review hash and extra evidence.');
   }
   if (next) lines.push(`next: ${next}`);

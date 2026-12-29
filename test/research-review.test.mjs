@@ -720,7 +720,7 @@ test('a passing review writes one synthesis row that the gate accepts', async t 
   assert.equal(row.file, 'synthesis/' + basename(fx.paths.synthesis));
 });
 
-test('a passing hand-in needs repair while a synthesis comparison is open', async t => {
+async function reviewWithOpenComparison(t) {
   const fx = await plan(fixture(t));
   const parts = join(fx.root, 'parts');
   const draft = fx.paths.synthesis;
@@ -733,6 +733,12 @@ test('a passing hand-in needs repair while a synthesis comparison is open', asyn
   const recorded = teachGate.record(fx.vault, draft, fx.vault, { replies: parts, extra: [] });
   assert.equal(recorded.status, 0, recorded.text);
   assert.equal(rows(fx.ledger)[0].findings[0].compare, true);
+  return fx;
+}
+
+test('a passing hand-in needs repair while a synthesis comparison is open', async t => {
+  const fx = await reviewWithOpenComparison(t);
+  const draft = fx.paths.synthesis;
   assert.equal(await handIn(fx), ACCEPTED);
   const before = readFileSync(fx.ledger);
   const synthesis = readFileSync(draft);
@@ -741,6 +747,33 @@ test('a passing hand-in needs repair while a synthesis comparison is open', asyn
   assert.deepEqual(readFileSync(fx.ledger), before);
   assert.deepEqual(readFileSync(draft), synthesis);
   assert.equal(teachGate.gateStatus(fx.vault, draft).verdict, null);
+});
+
+test('a later step rechecks an open comparison and records the run PASS once it closes', async t => {
+  const fx = await reviewWithOpenComparison(t);
+  const draft = fx.paths.synthesis;
+  assert.equal(await handIn(fx), ACCEPTED);
+  const blocked = await step(fx);
+  assert.deepEqual(blocked.review, { status: 'needs-repair', code: 'open-comparison', findings: [] });
+  const review = join(fx.folder, 'review-result.json');
+  const paths = [fx.ledger, draft, review];
+  const before = paths.map(path => readFileSync(path));
+  assert.deepEqual(await step(fx), blocked);
+  assert.deepEqual(paths.map(path => readFileSync(path)), before);
+
+  const [{ findings: [finding] }] = rows(fx.ledger);
+  const prepared = prepareRound(teachGate, fx.vault, draft, fx.vault, fx.now);
+  const round = planRound(prepared, { attempt: 2, changed: true });
+  const units = round.reply.units.map(({ unit, handle }) => ({ unit: handle, result: 'no-claims',
+    claims: unit === finding.unit ? [{ pin: finding.id, claim: 'The passages agree.', verdict: 'supported', evidence: [] }] : [] }));
+  const recorded = teachGate.record(fx.vault, draft, fx.vault, { extra: [], expect: round.reviewHash,
+    reply: Buffer.from(JSON.stringify({ round: round.reply.code, units, outside: [] })) });
+  assert.equal(recorded.row?.verdict, 'PASS', recorded.text);
+  assert.deepEqual((await step(fx)).review, { status: 'passed', findings: [] });
+  const runRows = rows(fx.ledger).filter(row => row.run === fx.runKey);
+  assert.deepEqual(runRows.map(row => row.verdict), ['PASS']);
+  assert.equal((await step(fx)).review.status, 'passed');
+  assert.deepEqual(rows(fx.ledger).filter(row => row.run === fx.runKey), runRows);
 });
 
 test('a gate record note naming the run cannot replace the run ledger row', boundCommand, async t => {
@@ -822,6 +855,25 @@ test('a finished review replays its answer without a claim or a write', async t 
   assert.deepEqual(snapshot(fx.root), before);
   assert.equal(rows(fx.ledger).length, 1);
 });
+
+for (const [name, stored, handInResult, findings] of [
+  ['input-changed', { status: 'needs-repair', code: 'input-changed' }, PASS, []],
+  ['reviewer-missing', { status: 'needs-repair', code: 'reviewer-missing' }, PASS, []],
+  ['failed', { status: 'failed' }, FAIL, [FINDING]],
+  ['passed', { status: 'passed' }, PASS, []],
+]) {
+  test(`a stored ${name} review replays on the next step without a claim or write`, async t => {
+    const fx = await plan(fixture(t));
+    assert.equal(await handIn(fx, handInResult), ACCEPTED);
+    // Resume from the saved state with a valid review hand-in.
+    const result = join(fx.folder, 'review-result.json');
+    writeFileSync(result, JSON.stringify(stored) + '\n');
+    const before = snapshot(fx.root);
+    const answer = await step(fx, { event: () => assert.fail('replay took a claim') });
+    assert.deepEqual(answer.review, { ...stored, findings });
+    assert.deepEqual(snapshot(fx.root), before);
+  });
+}
 
 test('a retry after stopping between the passing row and the review result leaves one row', async t => {
   const fx = await plan(fixture(t));

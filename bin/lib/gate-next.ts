@@ -1,4 +1,5 @@
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, ROW_FORMAT, UNUSABLE_LIMIT } from './gate-contract.ts';
+import { findingLine } from './gate-state.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { renderGateLine, screenName, screenText } from './screen.ts';
 
@@ -18,13 +19,16 @@ type NextState = {
   citations: readonly string[];
   rows: readonly Readonly<Record<string, unknown>>[];
   draftReviewHash: string;
+  reviewRoundHash?: string;
   final: boolean;
   log: string;
-  commands: { evidence: string; final: string; merit: { command: string; reviewHash: string } | null };
+  review?: { reviewUnits: readonly string[]; keptUnits: number };
+  commands: { replies?: string; evidence: string; final: string; merit: { command: string; reviewHash: string } | null };
 };
 type Action = keyof typeof GATE_ACTIONS;
 
 export const GATE_NEXT_COMMAND = 'gate next';
+export const CORRECT_PART_REPLIES = 'Replace only the named files with corrected copies from their reviewers or repair syntax only. Use the same folder and extra evidence.';
 
 export function nextAction(state: NextState) {
   const { file, units, verdict, ledger, citations, rows, draftReviewHash, final, log } = state;
@@ -32,10 +36,11 @@ export function nextAction(state: NextState) {
   const base = {
     file, units: units.map(({ findings: _findings, ...unit }) => unit), findings,
   };
-  const result = (action: Action, reasons: readonly string[] = [], commands: readonly string[] = [], reviewHash: string | null = null) => {
+  const result = (action: Action, reasons: readonly string[] = [], commands: readonly string[] = [],
+    reviewHash: string | null = null, review?: NextState['review']) => {
     const printable = commands.filter(command => screenText(command, Infinity) === command);
     return {
-      ...base, action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
+      ...base, ...review, action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
       reasons: printable.length === commands.length ? reasons : [...reasons, 'Cannot safely print the command. Use plain paths and arguments.'],
       reviewHash: printable.length && printable[0] === commands[0] ? reviewHash : null,
     };
@@ -54,6 +59,14 @@ export function nextAction(state: NextState) {
     return result('ask-person', latest.map(row => screenText(row.reason)));
   }
 
+  const last = latest.at(-1);
+  const replies = state.commands.replies;
+  if (replies && last?.format === ROW_FORMAT && last.event === CLAIMS_UNUSABLE &&
+      last.reviewHash === draftReviewHash && last.round === state.reviewRoundHash && typeof last.parts === 'number') {
+    return result('review', [screenText(last.reason), CORRECT_PART_REPLIES], [replies]);
+  }
+
+  const review = () => result('review', [], [state.commands.evidence], null, state.review);
   const toReview = units.filter(unit => unit.needs === 'review');
   const failing = toReview.flatMap(unit => unit.findings);
   if (failing.length && failing.every(finding => finding.unchanged)) {
@@ -63,12 +76,12 @@ export function nextAction(state: NextState) {
     ], [state.commands.evidence]);
   }
   if (toReview.length || units.every(unit => unit.needs === 'nothing')) {
-    return result('review', [], [state.commands.evidence]);
+    return review();
   }
 
   const deciding = units.some(unit => unit.needs === 'decision');
   // With scripts and kept units, the ordinary planner can ask the kept units again.
-  if (!deciding && units.some(unit => unit.needs === 'nothing')) return result('review', [], [state.commands.evidence]);
+  if (!deciding && units.some(unit => unit.needs === 'nothing')) return review();
 
   const merit = state.commands.merit;
   const scripts = units.some(unit => unit.needs === 'controller') ? ' --ack-scripts' : '';
@@ -85,19 +98,17 @@ export function nextAction(state: NextState) {
   ], commands, reviewHash);
 }
 
-function findingLine({ id, unit, claim, fix }: Finding): string {
-  return `${id} ${screenName(unit)}: ${claim} ${fix}`.trimEnd();
-}
-
 export function renderNext(next: ReturnType<typeof nextAction>): string {
+  const units = next.reviewUnits ?? (next.action === 'read-scripts' ? next.units.map(({ unit }) => unit) : undefined);
+  const kept = next.keptUnits;
   return [
     `next: ${next.action}`,
     ...next.reasons.map(reason => renderGateLine(
       next.action === 'ask-person' ? 'unusable reply' : next.action === 'fix-citations' ? 'citation' :
         next.action === 'none' ? 'verdict' : 'reason', reason,
     )),
-    ...(['review', 'read-scripts'].includes(next.action) && next.units.length
-      ? [renderGateLine('units', next.units.map(({ unit }) => screenName(unit)).join(', '))] : []),
+    ...(units?.length ? [renderGateLine('units', units.map(screenName).join(', '))] : []),
+    ...(kept ? [renderGateLine('reason', `${kept} kept unit${kept === 1 ? '' : 's'} omitted.`)] : []),
     ...next.commands,
   ].join('\n');
 }

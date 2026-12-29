@@ -1568,6 +1568,13 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-reply.ts', 'agents/claims-reviewer.md', 'contradiction-only evidence follows the omitted entry rule', /omitted entr/],
   ['bin/commands/gate.ts', 'docs/REFERENCE.md', 'parts and replies flags and usage', '--replies'],
   ['bin/lib/gate-render.ts', 'bin/lib/gate-reply.ts', 'open finding lines and instructions', 'open finding'],
+  ['bin/lib/gate-state.ts', 'test/gate-parts.test.mjs', 'record and next label the stored finding verdict in brackets'],
+  ['bin/lib/gate-render.ts', 'test/gate-parts.test.mjs', 'the prompt labels the open finding verdict in brackets'],
+  ['bin/lib/gate-round.ts', 'test/gate-parts.test.mjs', 'the hash of an open comparison round stays compatible with 0.28.0'],
+  ['bin/lib/gate-next.ts', 'bin/lib/gate-record.ts', 'same-folder advice and reply recording use the same unusable set ledger fields', 'CLAIMS_UNUSABLE'],
+  ['bin/lib/gate-next.ts', 'test/gate-parts.test.mjs', 'next names the same folder when correcting part replies', 'Use the same folder and extra evidence'],
+  ['bin/lib/gate-next.ts', 'test/gate-next.test.mjs', 'next names the review worklist and kept count', 'reviewUnits'],
+  ['bin/lib/gate-next.ts', 'docs/REFERENCE.md', 'next documents the review worklist fields', 'reviewUnits'],
   ['bin/lib/gate-render.ts', 'bin/lib/gate-reply.ts', 'uncovered citation values are quoted material', 'uncovered:'],
   ['bin/lib/gate-render.ts', 'skills/research-claims-gate/SKILL.md', 'uncovered citation values in file prompts are quoted material', 'uncovered:'],
   ...['docs/REFERENCE.md', 'test/research-review.test.mjs'].map<Coupling>(endpoint =>
