@@ -143,6 +143,7 @@ export function replyInstructions(round: ReplyRound): string {
       ? '- "outside" is for a statement on a line of no unit above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those lines.'
       : '- "outside" is for a statement in one of the other units above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those units.',
     `- The verdict is ${PASS} only when every claim is supported, no unit needs evidence and "outside" is empty. Otherwise it is ${FAIL_AS_SENT}. Give no table.`,
+    '- If asked for a corrected copy of an unusable reply, keep the same round code and preserve the review findings.',
   ];
   if (round.units.some(unit => unit.verify.length)) {
     lines.push('- Give each verify line a claim of its own under its unit, whatever the unit\'s result, with "pin" set to the text after the unit\'s name.');

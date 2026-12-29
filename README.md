@@ -59,7 +59,7 @@ In CI, `check --check` fails the build on a mismatch like this. [Set it up in yo
 
 Next time, you start from there instead of from zero.
 
-That's how it runs in Claude Code. In Codex, one agent works through the research in order.
+That's how it runs in Claude Code. In Codex, one agent works through the research in order, without the protected web readers.
 
 ## Try it
 

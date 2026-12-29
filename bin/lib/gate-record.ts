@@ -254,11 +254,15 @@ export function createGateRecorder(gate: Gate) {
     let result: Decision | undefined;
     ledgerTransaction(root, ledger => {
       if (replyHash) {
-        const previous = ledger.byFile.get(gate.ledgerKey(root, file))?.find(({ row }) => row.format === ROW_FORMAT && row.round === expect && typeof row.reply === 'string')?.row;
+        const replies = ledger.byFile.get(gate.ledgerKey(root, file))?.filter(({ row }) =>
+          row.format === ROW_FORMAT && row.round === expect && typeof row.reply === 'string') ?? [];
+        const previous = replies.find(({ row }) => row.reply === replyHash)?.row;
         if (previous) {
-          result = previous.reply === replyHash
-            ? { status: previous.event === CLAIMS_UNUSABLE ? 1 : 0, text: 'already recorded' }
-            : { status: 1, text: 'a different reply was already recorded for this round; nothing recorded' };
+          result = { status: previous.event === CLAIMS_UNUSABLE ? 1 : 0, text: 'already recorded' };
+          return null;
+        }
+        if (replies.some(({ row }) => row.event !== CLAIMS_UNUSABLE)) {
+          result = { status: 1, text: 'a different reply was already recorded for this round; nothing recorded' };
           return null;
         }
       }

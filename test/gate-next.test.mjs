@@ -134,8 +134,32 @@ function setup(t, name = 'my draft.md', body = `# Draft\n\nSee ${ENTRY}.\n`) {
     return gate(0, 'record', draft, '--reply', reply, '--expect', round.reviewHash);
   };
   const evidence = async () => JSON.parse(await gate(0, 'evidence', draft, '--changed', '--json'));
-  return { root, draft, ledger, log, vault, gate, follow, next, evidence, record, output };
+  return { root, draft, ledger, log, vault, gate, follow, next, evidence, record, reply, output };
 }
+
+test('two distinct unusable replies ask for a person on the same or different rounds', async t => {
+  for (const sameRound of [true, false]) {
+    const fixture = setup(t);
+    const first = await fixture.evidence();
+    const second = sameRound ? first :
+      JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--extra', ENTRY, '--json'));
+    assert.equal(first.reviewHash === second.reviewHash, sameRound);
+    const unusable = async (round, text, extra = []) => {
+      writeFileSync(fixture.reply, text);
+      await fixture.gate(1, 'record', fixture.draft, '--reply', fixture.reply, '--expect', round.reviewHash, ...extra);
+    };
+    await unusable(first, '{');
+    assert.match(fixture.output.stderr, /Use the same review hash and extra evidence/);
+    assert.equal((await fixture.next()).action, 'review');
+    await unusable(second, '{"round":', sameRound ? [] : ['--extra', ENTRY]);
+    assert.match(fixture.output.stderr, /Ask a person to inspect the unusable replies/);
+    assert.match(fixture.output.stderr, /next: ask-person/);
+    const next = await fixture.next();
+    assert.equal(next.action, 'ask-person');
+    assert.deepEqual(next.commands, []);
+    assert.match(await fixture.record(first), /\nnext: none\n$/);
+  }
+});
 
 test('a failing unit gives review after its cited entry was changed in the vault', async t => {
   const fixture = setup(t);

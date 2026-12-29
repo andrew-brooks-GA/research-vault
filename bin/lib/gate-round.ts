@@ -33,8 +33,18 @@ type Gate = {
 type RoundOptions = { attempt: number; changed?: boolean; final?: boolean; mode?: 'vault' | 'packet'; extra?: readonly string[] };
 
 export function roundAttempts(rows: readonly { row: Record<string, unknown> }[]): number {
-  return rows.filter(({ row }) => row.format === ROW_FORMAT &&
-    [CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE].some(event => row.event === event)).length;
+  let attempts = 0;
+  let unusable = 0;
+  for (const { row } of rows) {
+    if (row.format !== ROW_FORMAT) continue;
+    if (row.event === CLAIMS_UNUSABLE) unusable += 1;
+    if (row.event === CLAIMS_EVENT || row.event === CLAIMS_PROVISIONAL) {
+      // Keep the attempt numbers of rounds recorded under the old counting rule.
+      attempts += unusable + 1;
+      unusable = 0;
+    }
+  }
+  return attempts;
 }
 
 export function prepareRound(gate: Gate, root: string, file: string, vaultPath: string | undefined, now: Date, {

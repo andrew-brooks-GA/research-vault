@@ -173,9 +173,12 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'r
   const bySource = Map.groupBy(added, ({ page }) => addedSource(finished, page));
   const checks: AddedCheck[] = [];
   let sourceFailure: { error: unknown } | undefined;
+  let claimChecked = false;
   try {
     for (const [sourceId, items] of bySource) {
+      claimChecked = false;
       ctx.assertClaim();
+      claimChecked = true;
       let found: Awaited<ReturnType<typeof checkQuotes>> = [];
       try {
         found = await checkQuotes(held, sourceId, items, { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, withSource, manifest });
@@ -198,7 +201,8 @@ export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'r
     try { manifest.publish(held); }
     catch (error) {
       if (!sourceFailure) throw error;
-      if (sourceFailure.error instanceof Error && error instanceof Error && errorCode(error) === MANIFEST_NOT_WRITTEN) {
+      // The claim error may be shared and callers can compare it by identity.
+      if (claimChecked && sourceFailure.error instanceof Error && error instanceof Error && errorCode(error) === MANIFEST_NOT_WRITTEN) {
         sourceFailure.error.message += `\n${error.message}`;
       }
     }

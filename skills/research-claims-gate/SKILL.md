@@ -5,9 +5,9 @@ argument-hint: "<draft path> [snippet and experiment ids]"
 ---
 # Claims gate
 
-A fresh reviewer checks claims in changed units (all units on first review) against the evidence list and entries its omitted-entry search finds. The ledger, `.research-vault-ledger.jsonl` at the repo root (or in the vault for an unbound entry), keys verdicts to the draft's content hash. Edits to a unit or a page's referenced image, script or `evidence/NNNN/requirements.json` reopen the affected units. Run `gate status <file> --check` to confirm coverage and `gate staged --check` before committing.
+A fresh reviewer checks changed units (all on first review) against the evidence list and any omitted entries. The claims ledger, `.research-vault-ledger.jsonl`, lives at the repo root or in the vault for an unbound entry. It keys verdicts to the draft's content hash. Changes to units, referenced images, scripts or `evidence/NNNN/requirements.json` reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
 
-The Stop hook reminds you on the first stop of each turn if a changed gated file or an existing changed dependency (an image, script or `requirements.json`) lacks `PASS` or `MERIT`. It blocks that stop, names the file and the `gate next` command, and allows the next stop. On error it reports the skip and allows the stop. The reminder repeats on later turns until the verdict is recorded or the file is no longer changed, for example after a commit. A background task notification starts a new turn. While review runs, report it pending and stop.
+The Stop hook blocks the first stop each turn if a changed gated file or existing changed dependency (image, script or `requirements.json`) lacks `PASS` or `MERIT`. It names the file and the `gate next` command. It allows the next stop and reports skips on error. Reminders end when you record a verdict or the file is no longer changed. Background task notifications start new turns. While review runs, report it pending and stop.
 
 ## Paths
 
@@ -54,6 +54,9 @@ Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled
    Read and compare each script listed under `controller reads:` with what the page says. Pass `--ack-scripts` after that check.
 3. **Reply and findings.** Save the reply verbatim outside the repo and vault. Record it in step 4 before acting on findings. Narrow a claim, capture its evidence, or correct the draft. Check a finding about what a page lacks against the whole source. After round two change only the sentences a finding names. Give each decision in the append-only `GATE-LOG.md` section its finding id.
 4. **Record.** Run `gate record <draft> --reply <file> --expect <hash>` with the last evidence hash and the same `--extra` ids. Pass `--requested <model>/<effort>` for settings the session asked for and `--observed <model>/<effort>` only when the host reports them. For a decision on the merits, use the printed `MERIT "<heading>" --expect <hash>` command with the decision’s heading. Use `MERIT "<heading>" --manual` only at the user’s request.
+
+   After an unusable reply, get the reviewer's corrected copy or repair syntax only. Reuse the review hash and extra ids. At `next: ask-person`, stop and have a person inspect replies before another submission.
+
 5. **Present.** Show the draft with the reviewer's claim table.
 
 ## Anti-patterns
@@ -64,4 +67,4 @@ Run `gate next <draft>` until `next: none`. Follow its action and run unlabelled
 | `model` on the spawn | Omit it; the agent file pins the model |
 | Summarising the investigation in the prompt | Draft, vault and evidence lines only |
 | Hand-typing the evidence list | Paste `gate evidence` output verbatim |
-| Editing or summarising the reviewer's reply before `gate record --reply` | Save it word for word; the command decides what it keeps |
+| Editing findings or summarising a reply before `gate record --reply` | Save it word for word. For an unusable reply, follow step 4 |

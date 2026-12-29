@@ -171,15 +171,36 @@ test('an unusable reply records its reason and uses up no round', t => {
   assert.deepEqual(fixture.plan().asked, ['sec:first', 'sec:second']);
 });
 
-test('two unusable replies from two dispatches are two rows', t => {
+test('a corrected copy is recorded for the same round', t => {
   const fixture = setup(t);
-  const first = fixture.plan();
-  const reply = Buffer.from('not a reply');
-  assert.equal(fixture.record(first, reply).status, 1);
-  const second = fixture.plan();
-  assert.notEqual(first.reviewHash, second.reviewHash);
-  assert.equal(fixture.record(second, reply).status, 1);
-  assert.deepEqual(fixture.rows().map(row => row.event), ['claims-unusable', 'claims-unusable']);
+  const round = fixture.plan();
+  const reply = fixture.bytes(round);
+  const malformed = reply.subarray(0, -1);
+  assert.equal(fixture.record(round, malformed).status, 1);
+  assert.equal(fixture.plan().reviewHash, round.reviewHash);
+  const corrected = fixture.record(round, reply);
+  assert.equal(corrected.status, 0, corrected.text);
+  assert.deepEqual(fixture.rows().map(row => [row.event, row.round]), [
+    ['claims-unusable', round.reviewHash], ['claims', round.reviewHash],
+  ]);
+  const before = readFileSync(fixture.path);
+  assert.deepEqual(fixture.record(round, malformed), { status: 1, text: 'already recorded' });
+  assert.deepEqual(fixture.record(round, reply), { status: 0, text: 'already recorded' });
+  assert.deepEqual(readFileSync(fixture.path), before);
+});
+
+test('a new round cannot reuse a legacy round hash after an unusable row', t => {
+  const fixture = setup(t);
+  assert.equal(fixture.record(fixture.plan(), Buffer.from('bad JSON')).row.event, 'claims-unusable');
+  // The old planner counted the unusable row. A provisional reply with no
+  // answers kept the same worklist for the next round.
+  const legacy = fixture.plan({ attempt: 2 });
+  appendFileSync(fixture.path, JSON.stringify({
+    format: 2, file: 'draft.md', event: 'claims-provisional', round: legacy.reviewHash,
+  }) + '\n');
+  const next = fixture.plan();
+  assert.deepEqual(next.asked, legacy.asked);
+  assert.notEqual(next.reviewHash, legacy.reviewHash);
 });
 
 test('the same reply recorded twice leaves one row', t => {
@@ -208,12 +229,15 @@ test('a second reviewer with the same findings uses up a second round', t => {
   assert.deepEqual(fixture.plan().needsDecision, ['sec:first', 'sec:second']);
 });
 
-test('a second reply to one dispatch is refused', t => {
+test('a different reply after a usable reply is refused without writing', t => {
   const fixture = setup(t);
   const round = fixture.plan();
+  assert.equal(fixture.record(round, Buffer.from('bad JSON')).row.event, 'claims-unusable');
   assert.equal(fixture.record(round).status, 0);
   const ledger = readFileSync(fixture.path);
-  assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing })).status, 1);
+  const refused = fixture.record(round, fixture.bytes(round, { 'sec:first': failing }));
+  assert.equal(refused.status, 1);
+  assert.match(refused.text, /a different reply was already recorded for this round/);
   assert.deepEqual(readFileSync(fixture.path), ledger);
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
@@ -430,10 +454,10 @@ test('an entry changed while the recorder waits for the lock refuses the reply',
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
 
-test('a row added by another recorder while this one waits refuses the reply', t => {
+test('a usable row added by another recorder while this one waits refuses the reply', t => {
   const fixture = setup(t);
   const round = fixture.plan();
-  const row = { format: 2, event: 'claims-unusable', file: 'draft.md', reason: 'fixture' };
+  const row = { format: 2, event: 'claims-provisional', file: 'draft.md', round: round.reviewHash };
   const bytes = JSON.stringify(row) + '\n';
   whileWaiting(t, fixture, () => writeFileSync(fixture.path, bytes));
   const result = fixture.record(round);

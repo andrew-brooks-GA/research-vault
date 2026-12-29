@@ -7,7 +7,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
+import { CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
 import { REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
@@ -295,8 +295,14 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
     if (reply.length > REPLY_MAX_BYTES) return refusal(problem);
   }
   const recorded = teachGate.record(repoRoot, absoluteFile, vaultPath, { ...request, reply }, now);
-  const next = recorded.row ? `next: ${nextForDraft(context, request.extra).action}` : undefined;
-  const text = next ? `${recorded.text}\n${next}` : recorded.text;
+  const next = recorded.row ? nextForDraft(context, request.extra).action : undefined;
+  const lines = [recorded.text];
+  if (recorded.row?.event === CLAIMS_UNUSABLE) {
+    if (next === 'ask-person') lines.push(`reason: ${GATE_ACTIONS[next]}`);
+    else lines.push('reason: Resubmit a corrected copy from the reviewer or repair syntax only. Use the same review hash and extra evidence.');
+  }
+  if (next) lines.push(`next: ${next}`);
+  const text = lines.join('\n');
   return recorded.status === EXIT_OK ? result(EXIT_OK, stdout(text + '\n')) : refusal(text);
 }
 

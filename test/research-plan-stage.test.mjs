@@ -653,6 +653,21 @@ test('added quote rows from an earlier source stay after a later source fails', 
   assert.deepEqual(readFileSync(later), before);
 });
 
+test('failed manifest publication leaves a shared claim error unchanged', async t => {
+  const claimError = new Error('claim lost');
+  for (const _ of [1, 2]) {
+    const fx = await fixture(t, { multiple: true });
+    const check = interleavedQuoteCheck(fx, () => {
+      const path = join(fx.vault, MANIFEST);
+      rmSync(path, { force: true });
+      mkdirSync(path);
+      throw claimError;
+    });
+    await assert.rejects(check, error => error === claimError);
+  }
+  assert.equal(claimError.message, 'claim lost');
+});
+
 test('added quotes whose rows are there publish no manifest', async t => {
   const fx = await fixture(t);
   setQuoteBody(fx, SOURCE, QUOTE, ADDED, EXTRA);

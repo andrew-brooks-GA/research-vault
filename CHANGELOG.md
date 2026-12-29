@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Accept a corrected copy of an unusable claims reply for the same round. Two consecutive unusable replies still call for a person.
+- Preserve the shared claim-loss error when publishing the added-quote manifest fails.
+- Clarify Codex web reader coverage and the security guide's reference link, and record the 0.27.0 follow-up security review.
+
 ## [0.27.0] - 2026-12-28
 
 - Replace the README with a quick start, a versioned citation example and an overview of web research. Move worker permission guidance to SECURITY.md.
@@ -32,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Security review.** An independent review of `v0.26.0` through candidate tree `646bc661774f0fe454cdf6370ef3bc17a7912b60` reported zero blockers, two documentation fixes and four notes (vault entry `2026-12-28-batch-3-whole-batch-security-review`). The earlier Stage 1 review covered the initial ledger replay changes (vault entry `2026-12-28-batch-3-stage-1-security-review`).
+- **Security review.** An independent review of `v0.26.0` through candidate tree `646bc661774f0fe454cdf6370ef3bc17a7912b60` reported zero blockers, two documentation fixes and four notes (vault entry `2026-12-28-batch-3-whole-batch-security-review`). The earlier Stage 1 review covered the initial ledger replay changes (vault entry `2026-12-28-batch-3-stage-1-security-review`). A follow-up review of the later changes, through tree `39b9d579cb03dbefe5c805528aedcc63544a7b4d`, reported zero blockers and three documentation notes.
 
 ## [0.26.0] - 2026-12-28
 
