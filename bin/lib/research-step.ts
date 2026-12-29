@@ -12,7 +12,8 @@ import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { entryIdOrNull, subjectVersionKey, verKey } from './ids.ts';
-import { publishManifest, snapshotManifest } from './manifest-stamp.ts';
+import { manifestCheckpoint } from './manifest-upkeep.ts';
+import type { ManifestCheckpoint } from './manifest-upkeep.ts';
 import { checkQuotes, PAGE_UNREACHABLE, prepareLiveQuotes, STORED_MISS, STORED_MISS_SEPARATOR } from './quotes.ts';
 import { boundReader, boundStepHashes, candidatePlanState, isBoundChange, runCandidateStage } from './research-candidate.ts';
 import { nextStep, slotStates } from './research-next.ts';
@@ -210,20 +211,20 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
 
   async function withFetch<Result, Prepared>(url: string,
     call: (held: HeldVault, fetch: StepFetch | undefined, outcome?: FetchOutcome, prepared?: Prepared) => Promise<Result>,
-    finish: (result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void,
+    finish: (held: HeldVault, result: Result, stopped?: StopFetch, outcome?: FetchOutcome) => void,
     prepare: (reply: Awaited<ReturnType<StepFetch>>) => Prepared): Promise<void> {
     const probe = fetchProbe();
     const request = await locked(async held => {
       const result = await call(held, probe.fetch);
       assertClaim();
       const asked = probe.request();
-      if (!asked) finish(result);
+      if (!asked) finish(held, result);
       else {
         const stopped = asked.address !== url ? 'other-address' : chargeFetch(run, limit) ? undefined : 'budget';
         if (!stopped) return asked;
         const withoutFetch = await call(held, undefined);
         assertClaim();
-        finish(withoutFetch, stopped);
+        finish(held, withoutFetch, stopped);
       }
       return undefined;
     });
@@ -250,7 +251,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
         return replay(address);
       }, outcome, prepared);
       assertClaim();
-      finish(result, undefined, outcome);
+      finish(held, result, undefined, outcome);
     });
   }
 
@@ -275,8 +276,7 @@ function stepContext(checked: Checked, options: StepOptions, withWriterLock: Ret
     } catch { return undefined; }
     return entry(sourceId).data;
   };
-  const repairManifest = (held: HeldVault) => publishManifest(held, snapshotManifest(held, clock));
-  return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, repairManifest, reviewFirst };
+  return { ...checked, options, created, now, clock, assertClaim, locked, withFetch, capturedSource, entry, reviewFirst };
 }
 
 type Context = ReturnType<typeof stepContext>;
@@ -291,7 +291,7 @@ export function capturedAt(lookup: CapturedSourceLookup, id: string, page: Pick<
   return sourceUrl === page.url && version === verKey(page.subjectName ? page.subjectVersion : null);
 }
 
-function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL): Source | FailureCode {
+function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL, manifest: ManifestCheckpoint): Source | FailureCode {
   const { run, vault } = ctx;
   const progress = readProgress(run, page.i);
   // A saved source is read, and for a version-2 run checked, where the fill and the quote check next use it.
@@ -299,15 +299,16 @@ function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL
   const intent = progress.captureIntent;
   let source: Source;
   if (intent && capturedAt(ctx.capturedSource, intent, page)) {
-    ctx.repairManifest(held);
     source = { status: 'captured', sourceId: intent };
   } else {
     const { domain, topics, authorityTier, authorityBasis, summary, subjectName, subjectVersion } = page;
     const opts = { type: 'source', url: page.url, domain, topics, authorityTier, authorityBasis, summary,
       subjectName, subjectVersion, byId: BY_ID };
+    let entries: ReturnType<ManifestCheckpoint['rows']> | undefined;
+    const readRows = () => (entries ??= manifest.rows(held));
     const capture = (title: string) => {
       const captureOptions = { ...opts, title };
-      const context = { now: ctx.created };
+      const context = { now: ctx.created, readRows };
       let prepared;
       try {
         prepared = prepareEntry(vault, captureOptions, context);
@@ -318,7 +319,9 @@ function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL
       } catch (error) { return captureFailure(error); }
       ctx.assertClaim();
       saveProgress(run, page.i, { ...progress, captureIntent: prepared.id });
-      try { return publishPreparedEntry(held, prepared, captureOptions, context); }
+      // Once publication is attempted, any collision must be classified from a fresh scan.
+      entries = undefined;
+      try { return publishPreparedEntry(held, prepared, captureOptions, context, manifest); }
       catch (error) {
         if (capturedAt(ctx.capturedSource, prepared.id, page)) throw error;
         return captureFailure(error);
@@ -341,7 +344,7 @@ function capturePage(held: HeldVault, ctx: Context, page: ResearchPage, url: URL
   return source;
 }
 
-async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promise<void> {
+async function fillPage(ctx: Context, page: ResearchPage, source: Source, manifest: ManifestCheckpoint): Promise<void> {
   const { run, record, now } = ctx;
   const { i, url } = page;
   const { sourceId } = source;
@@ -352,10 +355,7 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     const rows = data.verifications || [];
     const intent = progress.fillIntent;
     if (intent?.sourceId === sourceId && data.content_hash === intent.hash
-        && rows[intent.rows]?.method === 'refetched-source' && rows[intent.rows]?.by_id === BY_ID) {
-      ctx.repairManifest(held);
-      return 'filled';
-    }
+        && rows[intent.rows]?.method === 'refetched-source' && rows[intent.rows]?.by_id === BY_ID) return 'filled';
     if (data.source_url !== url) return 'other-address';
     if (!record.storeText) return 'not-stored';
     if (!fetch) return 'budget';
@@ -363,11 +363,11 @@ async function fillPage(ctx: Context, page: ResearchPage, source: Source): Promi
     if (outcome && 'reply' in outcome && bodyText(body).length < MIN_BODY_CHARS) saveProgress(run, i, { ...progress,
       fillIntent: { sourceId, rows: rows.length, hash: outcome.reply.hash } });
     const filled = await fillSource(held, sourceId, {
-      now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch, ...(preparedText === undefined ? {} : { preparedText }),
+      now, byId: BY_ID, ackDataEgress: true, cleanText: cleanHiddenCharacters, fetch, manifest, ...(preparedText === undefined ? {} : { preparedText }),
     });
     if (filled.result === 'filled') ctx.options.event?.('after-fill-write');
     return filled.result === 'discarded' ? 'refused' : filled.result;
-  }, (fill, stopped, outcome) => {
+  }, (_held, fill, stopped, outcome) => {
     const progress = readProgress(run, i);
     if (progress.fill) return;
     const rejected = outcome && 'error' in outcome && errorCode(outcome.error) === 'policy-refused';
@@ -385,22 +385,20 @@ function quoteReason(reason: string, cause: FetchCause | undefined): string {
 }
 
 async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, sourceId: string, url: string, fetch: StepFetch | undefined,
-  preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined, cause: FetchCause | undefined): Promise<Evidence[]> {
+  preparedPage: ReturnType<typeof prepareLiveQuotes> | undefined, cause: FetchCause | undefined,
+  manifest: ManifestCheckpoint): Promise<Evidence[]> {
   if (!page.claims.length) return [];
   const { run, runKey, record, now } = ctx;
   const data = ctx.entry(sourceId).data;
   const rows = (data.verifications || []).length;
   const progress = readProgress(run, page.i);
-  // After a stop, a live quote check can reread a page that has changed.
-  const intent = progress.quoteIntent;
   ctx.assertClaim();
-  if (intent?.sourceId === sourceId && intent.rows < rows) ctx.repairManifest(held);
   saveProgress(run, page.i, { ...progress, quoteIntent: { sourceId, rows } });
   const live = fetch && record.liveCheck && data.source_url === url;
   const items = page.claims.map(({ n, quote }) => ({ n, quote }));
   let checked;
   try {
-    checked = await checkQuotes(held, sourceId, items, { now, byId: BY_ID, runKey, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
+    checked = await checkQuotes(held, sourceId, items, { now, byId: BY_ID, runKey, manifest, ...(live ? { fetch } : {}), ...(preparedPage === undefined ? {} : { preparedPage }) });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     // The quote check's own refusal of an excerpt is the same fault for a version-2 run.
@@ -429,14 +427,15 @@ async function quoteEvidence(ctx: Context, held: HeldVault, page: ResearchPage, 
   });
 }
 
-async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source, url: string, sameAs?: number): Promise<void> {
+async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source, url: string,
+  manifest: ManifestCheckpoint, sameAs?: number): Promise<void> {
   const { run } = ctx;
   const { i } = page;
   const between = () => ctx.options.event?.('after-page-quotes-file');
   await ctx.withFetch<Evidence[] | undefined, ReturnType<typeof prepareLiveQuotes>>(url, async (held, fetch, outcome, preparedPage) => {
     if (readPageRow(run, i) || (sameAs !== undefined && readProgress(run, i).compared)) return;
-    return quoteEvidence(ctx, held, page, source.sourceId, url, fetch, preparedPage, outcome && fetchCause(outcome));
-  }, (evidence, _stopped, outcome) => {
+    return quoteEvidence(ctx, held, page, source.sourceId, url, fetch, preparedPage, outcome && fetchCause(outcome), manifest);
+  }, (held, evidence, _stopped, outcome) => {
     if (!evidence) return;
     const counts = quoteCounts(evidence);
     const progress = readProgress(run, i);
@@ -444,12 +443,14 @@ async function checkPageQuotes(ctx: Context, page: ResearchPage, source: Source,
     const fetchFailure = cause === undefined ? {} : { cause };
     if (sameAs !== undefined) {
       if (counts.quotesFound + counts.quotesFound > counts.quotesChecked) {
+        manifest.publish(held);
         publishPage(run, { i, status: 'same-document', sameAs, sourceId: source.sourceId, ...counts, ...fetchFailure }, evidence, between);
       } else saveProgress(run, i, { ...progress, ...fetchFailure, compared: true });
       return;
     }
     const { fill } = progress;
     if (!fill) throw new Error('missing research fill result');
+    manifest.publish(held);
     publishPage(run, { i, ...source, fill, ...counts, ...fetchFailure }, evidence, between);
   }, reply => prepareLiveQuotes(reply.body, new URL(reply.url).pathname, page.claims));
 }
@@ -464,29 +465,52 @@ async function processPage(ctx: Context, page: ResearchPage, pages: ResearchPage
       errorCode(error) === 'invalid-address' ? 'invalid-address' : 'policy-refused')));
     return;
   }
+  // Use the clock of the last write as before. Pending recovery starts with the step clock.
+  const publicationClock = new Date(ctx.clock);
+  const checkpoint = manifestCheckpoint(publicationClock, Object.keys(readProgress(run, i)).length > 0);
+  const manifest: ManifestCheckpoint = {
+    ...checkpoint,
+    wrote(held, clock) {
+      if (clock) publicationClock.setTime(clock.getTime());
+      checkpoint.wrote(held);
+    },
+    publish(held) {
+      try { checkpoint.publish(held); }
+      catch (error) {
+        // A parse failure in the deferred scan still leaves the page open with the original error.
+        if (error instanceof Error && errorCode(error.cause) === 'ENTRY_PARSE') throw error.cause;
+        throw error;
+      }
+    },
+  };
+  const publishFailure = (held: HeldVault, code: FailureCode) => {
+    try { manifest.publish(held); }
+    catch { /* Keep the page's original failure. A later write can rebuild the manifest. */ }
+    publishPage(run, failure(i, code));
+  };
   const earlier = maybeSameAs === undefined ? undefined : rows[maybeSameAs];
   if (earlier?.status === 'captured' || earlier?.status === 'reused') {
     const original = pages[earlier.i];
     if (!original) throw new Error('missing earlier research page');
     // An earlier page's source that is no longer a plain source is not compared with: the page is captured on its own.
-    try { await checkPageQuotes(ctx, page, earlier, original.url, earlier.i); }
+    try { await checkPageQuotes(ctx, page, earlier, original.url, manifest, earlier.i); }
     catch (error) { if (error !== NOT_RUN_SOURCE) throw error; }
   }
   try {
     const source = await ctx.locked(held => {
       if (readPageRow(run, i)) return;
-      const result = capturePage(held, ctx, page, url);
+      const result = capturePage(held, ctx, page, url, manifest);
       if (typeof result !== 'string') return result;
-      publishPage(run, failure(i, result));
+      publishFailure(held, result);
       return undefined;
     });
     if (!source) return;
-    await fillPage(ctx, page, source);
-    await checkPageQuotes(ctx, page, source, page.url);
+    await fillPage(ctx, page, source, manifest);
+    await checkPageQuotes(ctx, page, source, page.url, manifest);
   } catch (error) {
     if (error !== NOT_RUN_SOURCE) throw error;
     // The page's own source is not a plain source: the page fails.
-    await ctx.locked(() => { if (!readPageRow(run, i)) publishPage(run, failure(i, 'error')); });
+    await ctx.locked(held => { if (!readPageRow(run, i)) publishFailure(held, 'error'); });
   }
 }
 

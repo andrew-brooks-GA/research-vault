@@ -3,7 +3,8 @@
 // below are written out by hand; hashes are computed here from bytes this file wrote or holds.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync,
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync,
   unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +13,7 @@ import { checkQuotes as checkHeldQuotes } from '../bin/lib/quotes.ts';
 import { withWriterLock } from '../bin/lib/writer-lock.ts';
 import { createRun } from '../bin/lib/research-run.ts';
 import { researchReport, runResearchStep } from '../bin/lib/research-step.ts';
-import { put, tmpVault, watchFileOpens } from './helpers.mjs';
+import { put, REPO_ROOT, testEnv, tmpVault, watchFileOpens, watchFs } from './helpers.mjs';
 
 // Loaded inside the tests that call it directly, so the others run on a revision without the file.
 const candidateModule = () => import('../bin/lib/research-candidate.ts');
@@ -628,16 +629,59 @@ test('the quote check without the identity option answers as before, and with it
 
 // The source stage of a version-2 run reads a page's source, at each use, as a plain source.
 const CAPTURED_URL = 'https://docs.example.org/fresh.html';
-test('a capture intent whose entry was replaced by an excerpt fails the page with error, and the excerpt is not written to', async t => {
+async function stoppedWithExcerpt(t) {
   const fx = await fixture(t, { pages: [page(CAPTURED_URL, 'Fresh guide', [{ claim: 'The reference supports this example.', quote: QUOTE }])] });
   await stopAt(fx, 'after-capture-write');
-  const [captured] = readdirSync(join(fx.vault, 'sources')).filter(name => name.includes('fresh-guide'));
-  const path = join(fx.vault, 'sources', captured);
-  writeFileSync(path, readFileSync(path, 'utf8').replace('type: source\n', 'type: source\nexcerpt_of: 2025-11-30-a-longer-document\n'));
+  const id = saved(fx, 'progress-0.json').captureIntent;
+  makeExcerpt(fx, id);
+  return { fx, id, path: sourcePath(fx, id), manifest: join(fx.vault, '.vault-manifest.json') };
+}
+
+const FAILED_SOURCE = { i: 0, quotesChecked: 0, quotesFound: 0, status: 'failed', code: 'error' };
+
+test('a page that fails after its capture publishes the captured entry', async t => {
+  const { fx, id, path, manifest } = await stoppedWithExcerpt(t);
   const excerpt = readFileSync(path);
-  const answer = await step(fx);
-  assert.deepEqual(answer.pages, [{ i: 0, quotesChecked: 0, quotesFound: 0, status: 'failed', code: 'error' }]);
+  assert.deepEqual((await step(fx)).pages, [FAILED_SOURCE]);
+  assert.deepEqual(saved(fx, 'page-0.json'), FAILED_SOURCE);
   assert.deepEqual(readFileSync(path), excerpt);
+  const row = JSON.parse(readFileSync(manifest, 'utf8')).entries.find(row => row.id === id);
+  assert.equal(row?.excerpt_of, '2025-11-30-a-longer-document');
+});
+
+test('a failed page keeps its row when the manifest cannot be written', async t => {
+  const { fx, id, path, manifest } = await stoppedWithExcerpt(t);
+  const previous = join(fx.root, 'previous-manifest.json');
+  renameSync(manifest, previous);
+  mkdirSync(manifest);
+  const excerpt = readFileSync(path);
+  const allowed = ['page-0.json', 'step-lease-1.json', 'step-release-1.json']
+    .map(name => join('.research-tasks', fx.runKey, name));
+  const files = () => snapshot(fx.vault).filter(([name]) => !allowed.includes(name));
+  const before = files();
+  const previousBytes = readFileSync(previous);
+  const requests = [];
+  const transport = {
+    lookup: async () => { requests.push('lookup'); throw new Error('unexpected lookup'); },
+    request: () => { requests.push('request'); throw new Error('unexpected request'); },
+  };
+  const access = await watchFs(t, ['renameSync'], async () => {
+    assert.deepEqual((await step(fx, { transport })).pages, [FAILED_SOURCE]);
+  });
+  assert.equal(access.filter(([op, , dest]) => op === 'renameSync' && dest === manifest).length, 1);
+  assert.deepEqual(saved(fx, 'page-0.json'), FAILED_SOURCE);
+  assert.deepEqual(readFileSync(path), excerpt);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(readdirSync(manifest), []);
+  assert.deepEqual(files(), before);
+  assert.deepEqual(readFileSync(previous), previousBytes);
+  rmdirSync(manifest);
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'manifest', '--rebuild', '--vault', fx.vault],
+    { cwd: fx.root, env: testEnv(), encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, `status ${result.status}; signal ${result.signal}; stderr ${result.stderr}; error ${result.error}`);
+  const row = JSON.parse(readFileSync(manifest, 'utf8')).entries.find(row => row.id === id);
+  assert.equal(row?.excerpt_of, '2025-11-30-a-longer-document');
+  assert.deepEqual(saved(fx, 'page-0.json'), FAILED_SOURCE);
 });
 
 test('a capture intent whose entry is no longer of type source fails the page with error, where version 1 goes on with it', async t => {

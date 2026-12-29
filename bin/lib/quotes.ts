@@ -4,7 +4,8 @@ import { sourceFile } from './excerpt.ts';
 import { readEntry, sameWords, writeEntry } from './fsutil.ts';
 import { loadSchema, fieldOrder } from './schema.ts';
 import { buildManifest } from './manifest.ts';
-import { rebuildManifest } from './manifest-stamp.ts';
+import { manifestPerWrite } from './manifest-upkeep.ts';
+import type { ManifestUpkeep } from './manifest-upkeep.ts';
 import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './blocklist.ts';
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
@@ -134,9 +135,10 @@ export function prepareLiveQuotes(body: Buffer, path: string, items: readonly un
 // for a quote found in the stored body (the line counts lines of the entry's body), and
 // `<quote hash 8>: <quote>` for one found on the fetched page (spec 54 item 5). The body and
 // `content_hash` are never changed.
-export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown, opts: QuoteOptions = {}): Promise<QuoteSearch> {
+export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown, opts: QuoteOptions & { readAll?: (clock: Date) => void } = {}): Promise<QuoteSearch> {
   const clock = new Date();
-  buildManifest(vaultPath, clock);
+  if (opts.readAll) opts.readAll(clock);
+  else buildManifest(vaultPath, clock);
   const path = sourceFile(vaultPath, String(id));
   if (!path) throw new Error(`not a source entry of this vault: ${id}${sameWords(vaultPath, String(id), 'source')}`);
   const entry = readEntry(path);
@@ -229,8 +231,8 @@ const quoteHash = (row: Verification): string | undefined => /^[0-9a-f]{8}/.exec
 const recordedQuoteHashes = (rows: readonly Verification[]) =>
   new Set(rows.filter(row => row.method === 'quote-matched').map(quoteHash));
 
-export function recordQuotes(vault: HeldVault, search: QuoteSearch): QuoteResult[] {
-  const { id, source, clock, now, pluginRoot, found } = search;
+export function recordQuotes(vault: HeldVault, search: QuoteSearch, manifest = manifestPerWrite(search.clock)): QuoteResult[] {
+  const { id, source, now, pluginRoot, found } = search;
   if (!found.some(item => item.row)) return found.map(item => item.result);
   const changed = () => new Error(`${id} changed while its quotes were checked; run the command again`);
   const path = sourceFile(vault, id);
@@ -254,11 +256,16 @@ export function recordQuotes(vault: HeldVault, search: QuoteSearch): QuoteResult
     // Only a quote found on the page as fetched now says the page still reads so.
     if (added.some(row => row.result === 'confirmed')) entry.data.updated = now;
     writeEntry(path, entry.data, entry.body, fieldOrder(loadSchema(pluginRoot, { vaultPath: vault }), 'source'));
-    rebuildManifest(vault, clock);
+    manifest.wrote(vault, search.clock);
   }
   return results;
 }
 
-export async function checkQuotes(vault: HeldVault, id: unknown, quotes: unknown, opts?: QuoteOptions): Promise<QuoteResult[]> {
-  return recordQuotes(vault, await findQuotes(vault, id, quotes, opts));
+export async function checkQuotes(vault: HeldVault, id: unknown, quotes: unknown, opts: QuoteOptions & { manifest?: ManifestUpkeep } = {}): Promise<QuoteResult[]> {
+  let manifest = opts.manifest;
+  const search = await findQuotes(vault, id, quotes, { ...opts, readAll: clock => {
+    manifest ??= manifestPerWrite(clock);
+    manifest.before(vault);
+  } });
+  return recordQuotes(vault, search, manifest);
 }

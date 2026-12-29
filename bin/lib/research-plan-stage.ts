@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { captureOperation } from './capture-operation.ts';
 import { entryIdOrNull } from './ids.ts';
 import { lintAndCompare } from './lintrules.ts';
+import { MANIFEST_NOT_WRITTEN } from './manifest-stamp.ts';
+import { manifestCheckpoint } from './manifest-upkeep.ts';
 import { checkQuotes } from './quotes.ts';
 import type { SourceIdentity } from './quotes.ts';
 import { addedSource, buildResearchPlan, PLAN_BY_ID, planQuotes } from './research-plan.ts';
@@ -13,7 +15,7 @@ import type { ItemCode, ItemKind, StepStatus } from './research-contract.ts';
 import { planResultFile, proposalFile, PROPOSAL_LIMITS, readPlanProposal } from './research-proposal.ts';
 import type { Proposal, ProposalSources } from './research-proposal.ts';
 import { createRunFile, hasProhibitedFrontmatter, isPlainObject, readRunJson, runFile, runJsonReader } from './research-run.ts';
-import { isIntegerInRange, parseJson } from './unknowns.ts';
+import { errorCode, isIntegerInRange, parseJson } from './unknowns.ts';
 import { boundedLockWait } from './writer-lock.ts';
 import type { HeldVault, LockWaitOptions } from './writer-lock.ts';
 
@@ -165,22 +167,41 @@ export type AddedCheck = { page: number; sourceId: string; quote: string; source
 // the identity of the source as the check read it (the candidate stage of a version-2 run saves it).
 export async function checkAddedQuotes(ctx: Pick<PlanContext, 'assertClaim' | 'runKey' | 'now'>, held: HeldVault, proposal: Proposal,
   finished: ProposalSources, withSource = false): Promise<AddedCheck[]> {
+  const manifest = manifestCheckpoint(new Date());
+  const added = proposal.added.map(({ page, quote }, index) =>
+    ({ page, quote, index, n: proposal.claims.length + index }));
+  const bySource = Map.groupBy(added, ({ page }) => addedSource(finished, page));
   const checks: AddedCheck[] = [];
-  for (const [index, { page, quote }] of proposal.added.entries()) {
-    ctx.assertClaim();
-    const sourceId = addedSource(finished, page);
-    let found;
-    try {
-      [found] = await checkQuotes(held, sourceId, [{ n: proposal.claims.length + index, quote }],
-        { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, ...(withSource ? { withSource } : {}) });
-    } catch (error) {
-      if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
+  let sourceFailure: { error: unknown } | undefined;
+  try {
+    for (const [sourceId, items] of bySource) {
+      ctx.assertClaim();
+      let found: Awaited<ReturnType<typeof checkQuotes>> = [];
+      try {
+        found = await checkQuotes(held, sourceId, items, { byId: PLAN_BY_ID, runKey: ctx.runKey, now: ctx.now, withSource, manifest });
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith('network access is off: this source holds no stored text')) throw error;
+      }
+      for (const [i, { page, quote, index }] of items.entries()) {
+        const match = found[i];
+        const base = { page, sourceId, quote, source: match?.source ?? null };
+        if (match?.found) {
+          const { foundIn, lines, occurrences, context } = match;
+          checks[index] = { ...base, found: true, foundIn, lines, occurrences, context };
+        } else checks[index] = { ...base, found: false };
+      }
     }
-    const base = { page, sourceId, quote, source: found?.source ?? null };
-    if (found?.found) {
-      const { foundIn, lines, occurrences, context } = found;
-      checks.push({ ...base, found: true, foundIn, lines, occurrences, context });
-    } else checks.push({ ...base, found: false });
+  } catch (error) {
+    sourceFailure = { error };
+    throw error;
+  } finally {
+    try { manifest.publish(held); }
+    catch (error) {
+      if (!sourceFailure) throw error;
+      if (sourceFailure.error instanceof Error && error instanceof Error && errorCode(error) === MANIFEST_NOT_WRITTEN) {
+        sourceFailure.error.message += `\n${error.message}`;
+      }
+    }
   }
   return checks;
 }

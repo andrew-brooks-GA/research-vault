@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scan damaged ledger lines in linear time, read large pin lists and drafts without spreading them into calls, and clarify the Stop hook limits and oversized-round repair advice.
 - Explain claims replay limits in `check`, `gate changed`, `gate next` and the Stop hook, and require pin verification when replay is cut short.
 - Claims replay hashes each Markdown unit’s earlier text once per replay and shares the section comparison among siblings, keeping older approvals within the budget when a large draft has many short sections.
+- **Protected research, added quotes (`bin/lib/manifest-upkeep.ts`):** the added quotes of a proposal are checked source by source, with one manifest written after the last.
+- **Protected research, pages (`bin/lib/research-step.ts`):** when a page has added or changed a source, its capture, fill and quote check attempt one manifest write, just before the page's result is saved. A step that resumes a page tries again.
+- Added regression coverage for a page that stays open with the entry's own parse error when manifest publication encounters malformed frontmatter.
 
 ## [0.26.0] - 2026-12-28
 

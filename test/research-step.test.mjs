@@ -12,7 +12,7 @@ import { fillSource } from '../bin/lib/fill.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { cancelRun, createRun } from '../bin/lib/research-run.ts';
 import { capturedAt, researchReport, runResearchStep } from '../bin/lib/research-step.ts';
-import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
+import { noNetworkArgs, put, REPO_ROOT, testEnv, tmpVault, watchFs } from './helpers.mjs';
 
 // A sources-only step reports no plan.
 const NO_REVIEW = { status: 'none', findings: [] };
@@ -28,6 +28,7 @@ const SCOTLAND = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F
 const HIDDEN_HTML = Buffer.from(`<html><p>before\u0007&#x202E;\u{E0049}\u{E0047}${SCOTLAND}\u200Bafter</p><p>${PADDING}</p></html>`);
 const CAPTURED_ID = '2026-01-02-reference-guide';
 const OLD_ID = '2026-01-01-old-reference';
+const MANIFEST = '.vault-manifest.json';
 const MARKER = 'secretnonoutputmarker';
 const PRIVATE_QUOTE = `This sentence includes ${MARKER} in its text.`;
 const REQUEST = { jsonrpc: '2.0', method: 'tools/call', id: 1 };
@@ -225,6 +226,168 @@ test('exactly half the marked page quotes found still captures a separate source
   const answer = await step(fx, transport());
   assert.deepEqual(answer.pages[1], statusRow('captured', 1, { fill: 'not-stored', quotesChecked: 2 }));
   assert.deepEqual(entries(fx), ['2026-01-02-raw-guide.md', OLD_ID + '.md'].sort());
+});
+
+test('a page compared with an earlier one first reuses a source that another writer captured meanwhile', async t => {
+  const fx = fixture(t);
+  oldEntry(fx, ADDRESS, `# Old reference\n\n${QUOTE}\n\n${PADDING}\n`);
+  const url = 'https://raw.example.org/guide.md';
+  const added = '2026-01-01-concurrent-source';
+  await handIn(fx, [page(), page({ url, title: 'Raw guide', claims: [claim(QUOTE), claim(MISSING)] })]);
+  let compared = false;
+  const fake = transport();
+  const answer = await step(fx, fake, { event: point => {
+    if (point === 'after-quotes-write') compared = true;
+    if (point === 'before-write-lock' && compared && !existsSync(entryPath(fx, added))) {
+      // The comparison lock has been released and the capture lock has yet to be taken.
+      assert.equal(existsSync(fx.lock), false);
+      assert.equal(readJson(fx, 'progress-1.json').compared, true);
+      put(fx.vault, 'source', added, {
+        source_url: url, source_type: 'article', subject: { name: 'Example tool', version: '1.2' },
+      });
+    }
+  } });
+  assert.deepEqual(answer.pages[1], statusRow('reused', 1, { fill: 'not-stored', quotesChecked: 2 }));
+  assert.equal(readJson(fx, 'page-1.json').sourceId, added);
+  assert.deepEqual(entries(fx), [added + '.md', OLD_ID + '.md'].sort());
+  assert.deepEqual(fake.asked, []);
+});
+
+for (const [name, code] of [
+  ['a malformed entry elsewhere fails the page, not the step', 'error'],
+  ['a blocked address stays blocked beside a malformed entry', 'blocked'],
+]) {
+  test(name, async t => {
+    const fx = fixture(t, { storeText: true, liveCheck: true });
+    const bad = oldEntry(fx, 'https://other.example.org/guide');
+    writeFileSync(entryPath(fx, bad), '---\nnot a key-value line\n---\n');
+    if (code === 'blocked') {
+      mkdirSync(join(fx.vault, 'meta'));
+      writeFileSync(join(fx.vault, 'meta/source-blocklist.json'), JSON.stringify([
+        { scope: 'domain', pattern: 'docs.example.org', reason: 'fixture block' },
+      ]));
+    }
+    await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+    const vaultFiles = () => snapshot(fx.vault).filter(([file]) => file !== '.research-tasks');
+    const before = vaultFiles();
+    const runBefore = snapshot(fx.folder);
+    const fake = transport();
+    const answer = await step(fx, fake);
+    assert.equal(answer.status, 'complete');
+    assert.deepEqual(answer.pages, [statusRow('failed', 0, { code })]);
+    assert.deepEqual(readJson(fx, 'page-0.json'), answer.pages[0]);
+    assert.deepEqual(vaultFiles(), before);
+    const allowed = ['page-0.json', 'step-lease-0.json', 'step-release-0.json'];
+    assert.deepEqual(snapshot(fx.folder).filter(([file]) => !allowed.includes(file)), runBefore);
+    assert.deepEqual(fake.asked, []);
+  });
+}
+
+test('a malformed entry leaves an earlier-page comparison open for retry', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page(), page({ url: 'https://raw.example.org/guide.md', title: 'Raw guide', claims: [claim(QUOTE)] })]);
+  const bad = entryPath(fx, '2026-01-01-malformed');
+  const fake = transport();
+  let before;
+  const vaultFiles = () => snapshot(fx.vault).filter(([file]) => file !== '.research-tasks');
+  await assert.rejects(step(fx, fake, { event: point => {
+    if (point !== 'before-write-lock' || !existsSync(join(fx.folder, 'page-0.json')) || before) return;
+    writeFileSync(bad, '---\nnot a key-value line\n---\n');
+    before = vaultFiles();
+  } }), { code: 'ENTRY_PARSE', message: /2026-01-01-malformed\.md: .*not a key-value line/ });
+  assert.equal(existsSync(join(fx.folder, 'page-1.json')), false);
+  assert.equal(existsSync(join(fx.folder, 'quotes-1.json')), false);
+  assert.deepEqual(vaultFiles(), before);
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  put(fx.vault, 'source', '2026-01-01-malformed', { source_url: 'https://other.example.org/guide' });
+  const answer = await step(fx, fake);
+  assert.equal(answer.status, 'complete');
+  assert.deepEqual(answer.pages[1], statusRow('same-document', 1, { sameAs: 0, quotesChecked: 1, quotesFound: 1 }));
+  assert.deepEqual(fake.asked, [ADDRESS]);
+});
+
+test('a lost page publication rescans before classifying the collision and trying another title', async t => {
+  const fx = fixture(t);
+  await handIn(fx, [page()]);
+  const marker = entryPath(fx, oldEntry(fx, 'https://unused.example.org/guide'));
+  const destination = entryPath(fx);
+  const link = fs.linkSync;
+  let raced;
+  const race = t.mock.method(fs, 'linkSync', (from, to) => {
+    if (to === destination && !raced) {
+      put(fx.vault, 'source', CAPTURED_ID, { source_url: 'https://other.example.org/guide' });
+      raced = readFileSync(destination);
+    }
+    link(from, to);
+  });
+  const fake = transport();
+  const access = await watchFs(t, ['readFileSync'], async () => {
+    try {
+      const answer = await step(fx, fake);
+      assert.deepEqual(answer.pages, [statusRow('captured', 0, { fill: 'not-stored' })]);
+    } finally {
+      race.mock.restore();
+    }
+  });
+  assert.ok(raced);
+  assert.equal(readJson(fx, 'page-0.json').sourceId, '2026-01-02-docs-example-org-reference-guide');
+  assert.deepEqual(readFileSync(destination), raced);
+  assert.deepEqual(fake.asked, []);
+  // Read the unnamed source during initial preparation, reclassification, title retry and publication.
+  assert.equal(access.filter(([, path]) => path === marker).length, 4);
+});
+
+async function countPageWork(t, fx, fake, methods) {
+  const unnamed = entryPath(fx, '2026-01-01-unnamed-source');
+  put(fx.vault, 'source', '2026-01-01-unnamed-source', { source_url: 'https://unused.example.org/other.html' });
+  const access = await watchFs(t, methods, async () => {
+    const answer = await step(fx, fake);
+    assert.equal(answer.status, 'complete');
+    assert.ok(answer.pages.every(row => row.status === 'captured' && row.fill === 'filled' && row.quotesFound === 1));
+  });
+  return {
+    scans: access.filter(([op, path]) => op === 'readFileSync' && path === unnamed).length,
+    writes: access.filter(([op, , dest]) => op === 'renameSync' && dest === join(fx.vault, MANIFEST)).length,
+  };
+}
+
+for (const liveCheck of [false, true]) {
+  test(`a captured, filled, quoted page scans the vault twice (${liveCheck ? 'live check with a missing quote' : 'stored check'})`, async t => {
+    const fx = fixture(t, { storeText: true, liveCheck });
+    const claims = liveCheck ? [claim(QUOTE), claim(MISSING)] : [claim(QUOTE)];
+    await handIn(fx, [page({ claims })]);
+    const fake = transport();
+    assert.equal((await countPageWork(t, fx, fake, ['readFileSync'])).scans, 2);
+    assert.deepEqual(fake.asked, liveCheck ? [ADDRESS, ADDRESS] : [ADDRESS]);
+  });
+}
+
+test('a captured, filled, quoted page publishes one manifest', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  assert.equal((await countPageWork(t, fx, transport(), ['renameSync'])).writes, 1);
+});
+
+test('a page that was compared first scans the vault three times', async t => {
+  const fx = fixture(t, { storeText: true });
+  const url = 'https://raw.example.org/guide.md';
+  // Stop before the second page so the counter covers only its comparison, capture and publication.
+  await handIn(fx, [page(), page({ url, title: 'Raw guide', claims: [claim(QUOTE), claim(MISSING)] })]);
+  const first = transport();
+  const stop = new Error('first page saved');
+  await assert.rejects(step(fx, first, { event: point => {
+    if (point === 'before-write-lock' && existsSync(join(fx.folder, 'page-0.json'))) throw stop;
+  } }), error => error === stop);
+  assert.deepEqual(first.asked, [ADDRESS]);
+  assert.equal(existsSync(join(fx.folder, 'progress-1.json')), false);
+  const id = put(fx.vault, 'source', '2026-01-01-unnamed-source', { source_url: 'https://unused.example.org/other.html' });
+  const fake = transport(() => ({ body: Buffer.from(`${QUOTE}\n\n${PADDING}`) }));
+  const access = await watchFs(t, ['readFileSync'], async () => {
+    const answer = await step(fx, fake);
+    assert.deepEqual(answer.pages[1], statusRow('captured', 1, { fill: 'filled', quotesChecked: 2, quotesFound: 1 }));
+  });
+  assert.deepEqual(fake.asked, [url]);
+  assert.equal(access.filter(([op, path]) => op === 'readFileSync' && path === entryPath(fx, id)).length, 3);
 });
 
 test('a marked page is captured separately when the earlier page failed', async t => {
@@ -689,6 +852,99 @@ for (const point of ['after-capture-write', 'after-fill-write', 'after-quotes-wr
   });
 }
 
+for (const [operation, storeText] of [['capture', false], ['fill', true]]) {
+  test(`a page resumed after its ${operation} publishes ${storeText ? 'the text hash' : 'the entry'} the stopped step wrote`, async t => {
+    const fx = fixture(t, { storeText });
+    await handIn(fx, [page()]);
+    const fake = transport();
+    const stop = new Error('test interruption');
+    await assert.rejects(step(fx, fake, { event: point => {
+      if (point === `after-${operation}-write`) throw stop;
+    } }), error => error === stop);
+    const manifest = join(fx.vault, MANIFEST);
+    assert.equal(existsSync(manifest), false);
+    assert.equal(existsSync(join(fx.folder, 'page-0.json')), false);
+    const source = readFileSync(entryPath(fx));
+    assert.deepEqual((await step(fx, fake)).pages, [statusRow('captured', 0, { fill: storeText ? 'filled' : 'not-stored' })]);
+    assert.deepEqual(readFileSync(entryPath(fx)), source);
+    const stored = JSON.parse(readFileSync(manifest, 'utf8')).entries.find(row => row.id === CAPTURED_ID);
+    assert.equal(stored?.content_hash, storeText ? 'sha256:' + sha256(HTML) : null);
+    assert.deepEqual(fake.asked, storeText ? [ADDRESS] : []);
+  });
+}
+
+test('a captured page resumed beside a malformed entry finishes with its quotes after repair', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const bad = entryPath(fx, oldEntry(fx, 'https://other.example.org/guide'));
+  const original = readFileSync(bad);
+  const fake = transport();
+  const stop = new Error('test interruption');
+  await assert.rejects(step(fx, fake, { event: point => {
+    if (point === 'after-capture-write') throw stop;
+  } }), error => error === stop);
+  writeFileSync(bad, '---\nnot a key-value line\n---\n');
+  const source = readFileSync(entryPath(fx));
+  const vaultFiles = () => snapshot(fx.vault).filter(([file]) => file !== '.research-tasks');
+  const before = vaultFiles();
+  await assert.rejects(step(fx, fake), { code: 'ENTRY_PARSE', message: /2026-01-01-old-reference\.md: .*not a key-value line/ });
+  assert.equal(existsSync(join(fx.folder, 'page-0.json')), false);
+  assert.equal(existsSync(join(fx.folder, 'quotes-0.json')), false);
+  assert.deepEqual(vaultFiles(), before);
+  assert.deepEqual(fake.asked, []);
+  writeFileSync(bad, original);
+  const answer = await step(fx, fake);
+  assert.equal(answer.status, 'complete');
+  assert.deepEqual(answer.pages, [statusRow('captured', 0, { fill: 'filled', quotesChecked: 1, quotesFound: 1 })]);
+  assert.equal(readJson(fx, 'page-0.json').sourceId, CAPTURED_ID);
+  assert.equal(readJson(fx, 'quotes-0.json')[0].foundIn, 'body');
+  assert.deepEqual(fake.asked, [ADDRESS]);
+  assert.notDeepEqual(readFileSync(entryPath(fx)), source);
+});
+
+test('a malformed entry at manifest publication leaves the page open with its own error', async t => {
+  const fx = fixture(t);
+  await handIn(fx, [page()]);
+  const bad = entryPath(fx, oldEntry(fx, 'https://other.example.org/guide'));
+  const fake = transport();
+  await assert.rejects(step(fx, fake, { event: point => {
+    if (point === 'after-capture-write') writeFileSync(bad, '---\nnot a key-value line\n---\n');
+  } }), {
+    code: 'ENTRY_PARSE',
+    message: `${join('sources', '2026-01-01-old-reference.md')}: unparseable frontmatter line: not a key-value line`,
+  });
+  assert.equal(existsSync(join(fx.folder, 'page-0.json')), false);
+  assert.equal(existsSync(join(fx.folder, MANIFEST)), false);
+  assert.deepEqual(fake.asked, []);
+});
+
+test('a finished page whose manifest cannot be written has no row until a later step writes it', async t => {
+  const fx = fixture(t, { storeText: true });
+  await handIn(fx, [page({ claims: [claim(QUOTE)] })]);
+  const manifest = join(fx.vault, MANIFEST);
+  mkdirSync(manifest);
+  const fake = transport();
+  await assert.rejects(step(fx, fake), { code: 'MANIFEST_NOT_WRITTEN', message: /Run research-vault manifest --rebuild/ });
+  assert.equal(existsSync(join(fx.folder, 'page-0.json')), false);
+  assert.equal(existsSync(join(fx.folder, 'quotes-0.json')), false);
+  assert.equal(readJson(fx, 'progress-0.json').fill, 'filled');
+  assert.deepEqual(readdirSync(manifest), []);
+  const source = readFileSync(entryPath(fx));
+  assert.equal(readEntry(entryPath(fx)).data.verifications.at(-1).method, 'quote-matched');
+  rmdirSync(manifest);
+  const access = await watchFs(t, ['renameSync'], async () => {
+    const answer = await step(fx, fake);
+    assert.deepEqual(answer.pages, [statusRow('captured', 0, { fill: 'filled', quotesChecked: 1, quotesFound: 1 })]);
+  });
+  assert.deepEqual(readJson(fx, 'page-0.json'), {
+    ...statusRow('captured', 0, { fill: 'filled', quotesChecked: 1, quotesFound: 1 }), sourceId: CAPTURED_ID,
+  });
+  assert.equal(access.filter(([op, , dest]) => op === 'renameSync' && dest === manifest).length, 1);
+  assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).entries[0].id, CAPTURED_ID);
+  assert.deepEqual(readFileSync(entryPath(fx)), source);
+  assert.deepEqual(fake.asked, [ADDRESS]);
+});
+
 test('resuming capture with a subject version and no subject name adopts the single source', async t => {
   const fx = fixture(t);
   const { subjectName, ...withoutName } = page();
@@ -712,6 +968,7 @@ test('a first step after UTC midnight uses the run creation day for the entry id
   assert.deepEqual(entries(fx), ['2026-01-02-reference-guide.md']);
   const { data } = readEntry(entryPath(fx));
   assert.equal(data.verifications[0].date, '2026-01-02');
+  assert.equal(JSON.parse(readFileSync(join(fx.vault, MANIFEST), 'utf8')).generated, '2026-01-02');
 });
 
 test('resuming after UTC midnight keeps the entry id and verification dates of the run day', async t => {

@@ -1,5 +1,5 @@
 import { setImmediate as nextTurn } from 'node:timers';
-import { takeWriterLock } from '../bin/lib/writer-lock.ts';
+import { takeWriterLock, writeToVault } from '../bin/lib/writer-lock.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -7,6 +7,7 @@ import dns from 'node:dns';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
+import fs from 'node:fs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
@@ -14,7 +15,7 @@ import { extractCitations } from '../bin/lib/citations.ts';
 import { handleDeskMessage } from '../bin/lib/desk.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
-import { planLintCounts } from '../bin/lib/research-plan-stage.ts';
+import { checkAddedQuotes, planLintCounts } from '../bin/lib/research-plan-stage.ts';
 import { createRun } from '../bin/lib/research-run.ts';
 import { runResearchStep } from '../bin/lib/research-step.ts';
 import { put, REPO_ROOT, testEnv, tmpVault, watchFileOpens, watchFs } from './helpers.mjs';
@@ -26,9 +27,12 @@ const DAY = '2026-01-02';
 const MARKER = 'privateResearchMarker';
 const QUOTE = 'The stored page says privateResearchMarker applies to the first example.';
 const ADDED = 'Another privateResearchMarker sentence can be verified using stored text.';
+const EXTRA = 'The stored source also describes an independent example for these checks.';
 const MISS = 'A privateResearchMarker sentence absent from all the sources.';
 const SOURCE = '2025-12-01-first-source';
 const OTHER = '2025-12-01-second-source';
+const UNNAMED = '2025-12-01-unnamed-note';
+const MANIFEST = '.vault-manifest.json';
 const NOTE = '2026-01-02-reference-finding';
 const SECOND = '2026-01-02-further-detail';
 const QUESTION = '2026-01-02-open-issue';
@@ -522,6 +526,151 @@ test('a found added quote stays recorded when a later added quote refuses the pl
   const unchanged = state => state.filter(([name]) => !newWrites.has(name));
   assert.deepEqual(unchanged(after), unchanged(before));
   assert.match(read(fx, 'sources', SOURCE).data.verifications.at(-1).notes, /run-abcdef012345: Another privateResearchMarker sentence/);
+});
+
+const sourcePath = (fx, id) => join(fx.vault, 'sources', id + '.md');
+const matchNotes = (fx, id) => (read(fx, 'sources', id).data.verifications || [])
+  .filter(row => row.method === 'quote-matched').map(row => row.notes);
+
+function setQuoteBody(fx, id, ...quotes) {
+  const { data } = read(fx, 'sources', id);
+  put(fx.vault, 'source', id, data, quotes.length ? `# Stored source\n\n${quotes.join('\n\n')}\n\n${clutter}\n` : '');
+}
+
+function unnamedPath(fx) {
+  put(fx.vault, 'note', UNNAMED);
+  return join(fx.vault, 'notes', UNNAMED + '.md');
+}
+
+async function addedRefusal(t, fx, added, missing, changedSources, methods = []) {
+  const result = { ...proposal(fx), added };
+  await handIn(fx, result);
+  const before = snapshot(fx.root);
+  const allowed = new Set([
+    join('vault', MANIFEST), join('vault', '_index', 'manifest-stamp.json'),
+    ...changedSources.map(id => relative(fx.root, sourcePath(fx, id))),
+    ...[RESULT, 'step-lease-1.json', 'step-release-1.json'].map(name => relative(fx.root, join(fx.folder, name))),
+  ]);
+  if (!before.some(([name]) => name === join('vault', '_index'))) allowed.add(join('vault', '_index'));
+  const access = await watchFs(t, methods, async () => {
+    const answer = await withoutNetwork(t, () => ask(fx));
+    assert.equal(answer.status, 'complete');
+    assert.deepEqual(answer.plan, plan('refused', { items: missing.map(index => item('added', index, 'quote-not-found')) }));
+    quiet(answer);
+  });
+  const unchanged = state => state.filter(([name]) => !allowed.has(name));
+  assert.deepEqual(unchanged(snapshot(fx.root)), unchanged(before));
+  assert.deepEqual(fx.asked, []);
+  return access;
+}
+
+const addedAcrossSources = [{ page: 0, quote: ADDED }, { page: 1, quote: EXTRA }, { page: 0, quote: MISS }];
+
+test('three added quotes on two sources scan the vault twice', async t => {
+  const fx = await fixture(t, { multiple: true });
+  setQuoteBody(fx, OTHER, QUOTE, EXTRA);
+  const unnamed = unnamedPath(fx);
+  const access = await addedRefusal(t, fx, addedAcrossSources, [2], [SOURCE, OTHER], ['readFileSync']);
+  assert.equal(access.filter(([, path]) => path === unnamed).length, 2);
+});
+
+test('added quotes on two sources publish one manifest', async t => {
+  const fx = await fixture(t, { multiple: true });
+  setQuoteBody(fx, OTHER, QUOTE, EXTRA);
+  const access = await addedRefusal(t, fx, addedAcrossSources, [2], [SOURCE, OTHER], ['renameSync']);
+  assert.equal(access.filter(([, , dest]) => dest === join(fx.vault, MANIFEST)).length, 1);
+});
+
+test('added quotes keep their places when they are checked by source', async t => {
+  const fx = await fixture(t, { multiple: true });
+  setQuoteBody(fx, OTHER, QUOTE, EXTRA);
+  await addedRefusal(t, fx, [...addedAcrossSources, { page: 1, quote: MISS }], [2, 3], [SOURCE, OTHER]);
+});
+
+test("a source without stored text leaves the other source's quote found", async t => {
+  const fx = await fixture(t, { multiple: true });
+  setQuoteBody(fx, SOURCE);
+  setQuoteBody(fx, OTHER, QUOTE, EXTRA);
+  await addedRefusal(t, fx, [{ page: 0, quote: ADDED }, { page: 1, quote: EXTRA }], [0], [OTHER]);
+  assert.equal(matchNotes(fx, OTHER).filter(note => note.endsWith(EXTRA)).length, 1);
+});
+
+test('two added quotes on one source leave their rows in the order of the proposal', async t => {
+  const fx = await fixture(t);
+  setQuoteBody(fx, SOURCE, QUOTE, ADDED, EXTRA);
+  await handIn(fx, { ...proposal(fx), added: [{ page: 0, quote: EXTRA }, { page: 0, quote: ADDED }] });
+  assert.equal((await ask(fx)).plan.status, 'complete');
+  assert.deepEqual(matchNotes(fx, SOURCE).slice(1).map(note => note.split(': ').at(-1)), [EXTRA, ADDED]);
+});
+
+function interleavedQuoteCheck(fx, beforeSecondSource) {
+  setQuoteBody(fx, SOURCE, QUOTE, ADDED, EXTRA);
+  setQuoteBody(fx, OTHER, QUOTE, ADDED, EXTRA);
+  const result = { ...proposal(fx), added: [
+    { page: 0, quote: ADDED }, { page: 1, quote: ADDED }, { page: 0, quote: EXTRA }, { page: 1, quote: EXTRA },
+  ] };
+  const finished = { finishedRows: [SOURCE, OTHER].map(sourceId => ({ status: 'reused', sourceId })) };
+  let claims = 0;
+  const ctx = { assertClaim() { if (++claims === 2) beforeSecondSource(); }, runKey: fx.runKey, now: DAY };
+  return () => writeToVault(fx.vault, 'added-quotes-test', held => checkAddedQuotes(ctx, held, result, finished));
+}
+
+test('added quotes keep the source error when manifest publication also fails', async t => {
+  const fx = await fixture(t, { multiple: true });
+  let unreadable = false;
+  const check = interleavedQuoteCheck(fx, () => { unreadable = true; });
+  const unchanged = () => snapshot(fx.root).filter(([name]) => name !== relative(fx.root, sourcePath(fx, SOURCE)));
+  const before = unchanged();
+  const sourceError = Object.assign(new Error('source read refused'), { code: 'EACCES' });
+  const originalRead = fs.readFileSync;
+  const readMock = t.mock.method(fs, 'readFileSync', (path, ...args) => {
+    if (unreadable && path === sourcePath(fx, OTHER)) throw sourceError;
+    return originalRead(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(check, error => {
+      assert.equal(error.code, 'EACCES');
+      assert.equal(error.cause, sourceError);
+      assert.equal(error.message.split('\n')[0], `${sourcePath(fx, OTHER)}: source read refused`);
+      assert.match(error.message, /\nthe change is saved, but the manifest is not: .*source read refused\. Run research-vault manifest --rebuild; do not repeat the command$/);
+      return true;
+    });
+  } finally {
+    readMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(unchanged(), before);
+});
+
+test('added quote rows from an earlier source stay after a later source fails', async t => {
+  const fx = await fixture(t, { multiple: true });
+  const check = interleavedQuoteCheck(fx, () => { throw new Error('claim lost'); });
+  const later = sourcePath(fx, OTHER);
+  const before = readFileSync(later);
+  await assert.rejects(check, { message: 'claim lost' });
+  assert.deepEqual(matchNotes(fx, SOURCE).slice(1).map(note => note.split(': ').at(-1)), [ADDED, EXTRA]);
+  assert.deepEqual(readFileSync(later), before);
+});
+
+test('added quotes whose rows are there publish no manifest', async t => {
+  const fx = await fixture(t);
+  setQuoteBody(fx, SOURCE, QUOTE, ADDED, EXTRA);
+  const unnamed = unnamedPath(fx);
+  const result = { ...proposal(fx), added: [{ page: 0, quote: ADDED }, { page: 0, quote: EXTRA }] };
+  const finished = { finishedRows: [{ status: 'reused', sourceId: SOURCE }] };
+  const check = async () => {
+    const { result: answers, refused } = await writeToVault(fx.vault, 'added-quotes-test', held =>
+      checkAddedQuotes({ assertClaim() {}, runKey: fx.runKey, now: DAY }, held, result, finished));
+    assert.equal(refused, undefined);
+    assert.deepEqual(answers.map(({ found }) => found), [true, true]);
+  };
+  await check();
+  const before = snapshot(fx.root);
+  const access = await watchFs(t, ['readFileSync', 'renameSync'], check);
+  assert.deepEqual(snapshot(fx.root), before);
+  assert.equal(access.filter(([op, path]) => op === 'readFileSync' && path === unnamed).length, 1);
+  assert.equal(access.filter(([op, , dest]) => op === 'renameSync' && dest === join(fx.vault, MANIFEST)).length, 0);
 });
 
 test('a plan crossing UTC midnight uses the run day for entry IDs and created dates', async t => {
