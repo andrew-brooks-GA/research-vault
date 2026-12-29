@@ -7,35 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Canonicalize `--read-from` addresses and refuse credentials in them and their redirects.
-- Match hosts with a trailing dot against the source blocklist.
-- Keep delivered unusable replies on the claims ledger when transcript extraction refuses them.
-- Document transcript trust and exclusive reply creation.
-- Name `gate reply --out` in the command table and direct users to write replies outside the vault.
-- Explain why refresh can report a change after a fill from another address.
+## [0.29.0] - 2026-12-29
 
-- Clarify what changes count as new text.
-- Name units that need a decision in final round recording and in the next-step advice.
-- Share inherited judgment checks when units are renamed.
-- End a final round’s decision eligibility for the entire file on PASS or MERIT.
-- Clear kept support and standing approval when a reviewer marks a unit as needing evidence without listing claims.
-- Report pending unrecorded part replies in the next-step advice and when recording MERIT.
+### Claims gate
 
-- Accept blank lines before the verdict of a fenced whole or part claims reply.
-- Have `gate next` direct a reviewer to resubmit corrected part replies from the same folder when the draft and review round still match.
-- List the units asked by the `gate next` evidence command and count omitted kept units.
-- Show stored finding verdicts in claims-gate output and open finding prompts.
-- Recheck a run review blocked by an open comparison on the next run step.
-- Allow final claims rounds in parts and route corrected replies to the matching ordinary or final round.
-- Review corrected units after two failures or a final round, retain standing judgments, and report unread units covered by MERIT.
-- Keep ordinary findings open when replaying packet replies and require open findings to be resolved before a run PASS.
-- Cut oversized Markdown sections at table rows when the cut reduces the largest part, and count inheriting rows in the size warning.
-- Clarify when parts retries switch to `ask-person`.
-- Count unusable replies omitted from long parts diagnostics in `gate record` and `gate next`.
+- A final review of a Markdown draft with headings can run in parts. `gate next` suggests parts when the final round needs more than 1,000,000 bytes of evidence. An oversized section can split between table rows. The split helps only where rows cite entries of their own.
+- Text corrected after two failed rounds or a final round can be reviewed again. A standing judgment on unchanged text still needs a decision. When the gate offers MERIT, it names any corrected passages that it would approve without a review of the current text and evidence. When two passages disagree and both have failed twice, correcting one leaves the other needing a decision.
+- `gate reply` saves a reviewer's delivered reply from a Claude Code transcript unchanged. It refuses symbolic links and transcripts or replies whose format it cannot recognise. If it refuses a delivered reply because of its text or round code, save and record it verbatim so it counts toward the retry limit.
+- Fenced whole and part replies can have blank lines before the verdict. After the first set of part replies that needs correction, if the round still matches, `gate next` directs you to submit the corrected files from the same folder. After a second such set in a row, it tells you to ask a person. When it lists passages for review, it gives the ones the command asks about and counts any kept from earlier replies. The gate prints the recorded verdict with each displayed finding.
 
-- Add `gate reply` to extract a delivered reviewer hand-back verbatim from a transcript.
-- Allow `capture --fill --large` to store up to 900,000 bytes of extracted text.
-- Allow `capture --fill --read-from` to read a person’s given address while preserving the stored source URL.
+**Upgrade note.** A later review that marks a passage as needing evidence without naming a claim ends its earlier approval. A draft with such a review in its ledger loses the verdict that relied on that approval. Use one version of the gate to read and write a ledger.
+
+### Capture
+
+- `capture --fill --large` can store up to 900,000 bytes of extracted text. Use `capture --fill --read-from <address>` to read a different address for an existing entry. The entry keeps its old address. If the page moved for good, capture the new address in a new entry and supersede the old one.
+
+### Other changes
+
+- For a version-1 protected run, the next run step checks again when open claims findings blocked approval.
+
+### Security
+
+- The source block list treats a host with a dot at its end the same as that host without the dot. A fill with `--read-from` refuses a user name or password in the given address or a redirect target.
+- A reviewer who wrote none of the code reviewed the changes from `591161a` through tree `c20ff36b68c7dc1980a1335a9f8ea3a8a43b9d87`. The review found one blocker, which was fixed, and seven should-fix findings, six fixed and one addressed in the wording by decision. No blocker or should-fix finding remains open. Of eleven notes, three were fixed, four were documented and four were left as recorded. The release commit updates the version and changelog after the review.
 
 ## [0.28.0] - 2026-12-28
 
