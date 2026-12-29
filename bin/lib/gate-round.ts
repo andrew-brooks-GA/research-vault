@@ -71,7 +71,7 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   const kept = new Map([...reduced.units].flatMap(([name, unit]) =>
     changed && pending.has(name) && !awaiting.has(name) && unit.needs === 'nothing' && unit.support ? [[name, unit.support]] : []));
   const askable = (changed || final ? decision.units : Object.keys(state.units)).filter(name =>
-    !name.startsWith('script:') && (!reduced.final && (final || !awaiting.has(name))));
+    !name.startsWith('script:') && (final ? !reduced.final : !awaiting.has(name)));
   let asked = askable.filter(name => !kept.has(name));
   if (!asked.length && !needsDecision.length && !final && kept.size) {
     asked = askable;

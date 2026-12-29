@@ -88,7 +88,7 @@ function setup(t, { firstBytes = 620_000, secondBytes = 650_000, text = firstTex
       writeReply(number, { round, units, outside: [] });
     }
   }
-  return { root, vault, source, draft, folder, log, command, prepare, plan, read, state, rows, readReply, replyPath, writeReply, prompts, record, fill };
+  return { root, vault, source, entry, draft, folder, log, command, prepare, plan, read, state, rows, readReply, replyPath, writeReply, prompts, record, fill };
 }
 
 async function flag(fixture) {
@@ -241,7 +241,7 @@ test('gate next resubmits corrected part replies from the same folder', async t 
   assert.deepEqual(readdirSync(fixture.folder), names);
   assert.deepEqual([1, 2].map(number => readFileSync(fixture.replyPath(number))), replyFiles);
   assert.match(next.stdout, /part-2-reply\.md/);
-  assert.match(next.stdout, /Replace only the named files.*Use the same folder and extra evidence/);
+  assert.match(next.stdout, /Replace only the unusable files.*Use the same folder and extra evidence/);
   assert.doesNotMatch(next.stdout, /new folder|gate evidence/);
   const structured = JSON.parse((await fixture.command('next', '--extra', EXTRA, '--json')).stdout);
   assert.equal(structured.action, 'review');
@@ -329,6 +329,62 @@ test('a second different unusable set asks for a person', async t => {
   assert.match((await fixture.record()).stderr, /next: ask-person/);
   assert.deepEqual(fixture.rows().map(row => row.event), ['claims-unusable', 'claims-unusable']);
   assert.equal(fixture.state().verdict, null);
+});
+
+test('the reference limits automatic parts retry advice to the first unusable set', () => {
+  const reference = readFileSync(new URL('../docs/REFERENCE.md', import.meta.url), 'utf8');
+  const parts = reference.split('\n').find(line => line.startsWith('Save the replies verbatim as ')) ?? '';
+  assert.match(parts, /After the first unusable set, when it is the latest row and its round still matches, `gate next`/);
+  assert.match(parts, /After a second distinct unusable set in a row for the current draft, `gate next` gives `ask-person`/);
+});
+
+test('a long unusable parts reason accounts for the replies to replace in record and next', async t => {
+  const fixture = setup(t, { text: '' });
+  const partCount = 8;
+  const sections = [];
+  for (let number = 1; number <= partCount; number++) {
+    const id = `2026-12-27-source-${number}`;
+    fixture.entry(id, 520_000);
+    sections.push(`# Section ${number}\n\n${statements} ${id}\n`);
+  }
+  writeFileSync(fixture.draft, sections.join('\n'));
+  const prompts = await fixture.prompts();
+  assert.equal(prompts.status, 0, prompts.stderr);
+  const { parts } = JSON.parse(prompts.stdout);
+  assert.equal(parts.length, partCount);
+  const badParts = parts.slice(1).map(({ number }) => number);
+  const round = /"round": "(r-[a-f0-9]{12})"/.exec(readFileSync(parts[0].path, 'utf8'))?.[1];
+  assert.ok(round);
+  fixture.writeReply(1, { round, units: [{ unit: 'u1', result: 'no-claims', claims: [] }], outside: [] });
+  for (const number of badParts) writeFileSync(fixture.replyPath(number), 'bad syntax');
+
+  const snapshot = () => readdirSync(fixture.folder).map(name => [name, readFileSync(join(fixture.folder, name))]);
+  const held = snapshot();
+  const recorded = await fixture.record();
+  assert.equal(recorded.status, 1);
+  const beforeNext = fixture.read();
+  const next = await fixture.command('next');
+  assert.equal(next.status, 1);
+  assert.deepEqual(fixture.read(), beforeNext);
+  assert.deepEqual(snapshot(), held);
+  const [row] = fixture.rows();
+  assert.equal(row.event, 'claims-unusable');
+  assert.deepEqual(Object.keys(row.usable), ['1']);
+  const nextReason = /^reason: (.*)$/m.exec(next.stdout)?.[1];
+  assert.equal(nextReason, row.reason, next.stdout);
+  const recordedReason = /unusable claims replies: ([^\n]*)/.exec(recorded.stderr)?.[1];
+  assert.ok([...row.reason].length <= 300, row.reason);
+  const named = [...row.reason.matchAll(/part-(\d+)-reply\.md/g)].map(([, number]) => Number(number));
+  assert.deepEqual(named, badParts.slice(0, named.length));
+  const omitted = Number(/(\d+) more to replace$/.exec(row.reason)?.[1] ?? 0);
+  assert.equal(named.length + omitted, badParts.length, row.reason);
+  assert.equal(recordedReason, row.reason, recorded.stderr);
+
+  writeFileSync(fixture.replyPath(badParts.at(-1)), 'different bad syntax');
+  assert.match((await fixture.record()).stderr, /next: ask-person/);
+  const askPerson = await fixture.command('next');
+  assert.match(askPerson.stdout, /^next: ask-person$/m);
+  assert.ok(askPerson.stdout.includes(`unusable reply: ${row.reason}\n`), askPerson.stdout);
 });
 
 test('the same unusable set is a new attempt when the draft round changes', async t => {
@@ -568,7 +624,7 @@ test('parts require a changed Markdown round with headings and make no folder on
     assert.match(result.stderr, /only a Markdown draft with headings/);
     assert.equal(existsSync(fixture.folder), false);
   }
-  for (const flags of [[], ['--changed', '--final'], ['--changed', '--packet', join(fixture.root, 'packet')]]) {
+  for (const flags of [[], ['--changed', '--packet', join(fixture.root, 'packet')]]) {
     assert.equal((await fixture.command('evidence', '--parts', fixture.folder, ...flags)).status, 2);
     assert.equal(existsSync(fixture.folder), false);
     assert.equal(existsSync(join(fixture.root, 'packet')), false);
@@ -594,4 +650,323 @@ test('gate next recommends parts strictly above a million evidence bytes', async
   const above = await fixture.command('next');
   assert.match(above.stdout, /--changed --parts '<new folder>'/);
   assert.equal(existsSync(fixture.folder), false);
+});
+
+const disputedClaim = { claim: 'The switch position is unproved.', verdict: 'unsupported', evidence: [], fix: 'State the condition.' };
+
+function twiceFailed(fixture) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const round = fixture.plan();
+    assert.equal(whole(fixture, round, new Map([
+      ['sec:zebra', [disputedClaim]], ['sec:alpha', [disputedClaim]],
+    ])).row.verdict, 'FAIL-as-sent');
+  }
+}
+
+async function prepareReplies(fixture, folder, final) {
+  const output = await fixture.command('evidence', '--changed', '--parts', folder, '--json', ...(final ? ['--final'] : []));
+  assert.equal(output.status, 0, output.stderr);
+  const { parts } = JSON.parse(output.stdout);
+  return parts.map(({ number, path }) => {
+    const text = readFileSync(path, 'utf8');
+    const round = /"round": "(r-[a-f0-9]{12})"/.exec(text)?.[1];
+    const units = [...text.matchAll(/^unit .* (u\d+) evidence:/gm)].map(([, unit]) => ({
+      unit, result: 'no-claims', claims: [],
+    }));
+    assert.ok(round && units.length);
+    const reply = join(folder, `part-${number}-reply.md`);
+    writeFileSync(reply, JSON.stringify({ round, units, outside: [] }));
+    return reply;
+  });
+}
+
+test('a clean final parts round records one provisional row with the final and parts fields', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 0, result.stderr);
+  const rows = fixture.rows();
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rows[2].event, rows[2].final, rows[2].parts, rows[2].verdict], ['claims-provisional', true, 2, undefined]);
+  assert.equal(fixture.state().verdict, null);
+});
+
+test('the final parts output counts only the previously kept units as kept', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^supported and kept for the next round: sec:zebra\/z, sec:zebra\/b$/m);
+});
+
+test('record names supported units from the final round as needing a decision', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^supported in the final round and need a decision: sec:zebra, sec:alpha$/m);
+});
+
+test('next names all final-round decision units beside MERIT, including units without findings', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  assert.equal((await fixture.record('--final')).status, 0);
+  const decide = await fixture.command('next');
+  assert.match(decide.stdout, /^next: decide$/m);
+  assert.match(decide.stdout, /^decision needed: sec:zebra, sec:alpha$/m);
+  assert.match(decide.stdout, /gate record .* MERIT/);
+  const json = JSON.parse((await fixture.command('next', '--json')).stdout);
+  assert.deepEqual(json.findings, []);
+  assert.deepEqual(json.decisionUnits, ['sec:zebra', 'sec:alpha']);
+  appendFileSync(fixture.draft, '\nClarify Alpha.\n');
+  const review = JSON.parse((await fixture.command('next', '--json')).stdout);
+  assert.equal(review.action, 'review');
+  assert.deepEqual(review.decisionUnits, ['sec:zebra']);
+  assert.ok(review.commands.some(command => command.includes(' MERIT ')));
+});
+
+test('a final parts folder requires --final', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  appendFileSync(fixture.draft, '\nClarify the Alpha statement.\n');
+  await prepareReplies(fixture, fixture.folder, true);
+  const before = vaultSnapshot(fixture.root);
+  const result = await fixture.record();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unexpected part|different part or round/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('a second final round in parts refuses before creating a folder', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  assert.equal((await fixture.record('--final')).status, 0);
+  const before = vaultSnapshot(fixture.root);
+  const nextFolder = join(fixture.root, 'second-final');
+  const result = await fixture.command('evidence', '--changed', '--final', '--parts', nextFolder);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the file has had its final round/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+  assert.equal(existsSync(nextFolder), false);
+});
+
+test('gate next prints parts for an oversized final list and the prompt command records with --final', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const next = JSON.parse((await fixture.command('next', '--json')).stdout);
+  assert.ok(next.commands.some(command => command.includes("--changed --final --parts '<new folder>'")));
+  const output = await fixture.command('evidence', '--changed', '--final', '--parts', fixture.folder);
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /gate record .* --replies .* --final$/m);
+  assert.doesNotMatch(output.stderr, /decision needed/);
+});
+
+test('correcting the unusable final part records the final round and preserves the usable reply', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [held, broken] = await prepareReplies(fixture, fixture.folder, true);
+  const good = readFileSync(held);
+  const corrected = readFileSync(broken);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  const next = JSON.parse((await fixture.command('next', '--json')).stdout);
+  assert.match(next.commands[0], /--replies '<same folder>'.* --final$/);
+  writeFileSync(broken, corrected);
+  assert.equal((await fixture.record('--final')).status, 0);
+  assert.deepEqual(readFileSync(held), good);
+  assert.equal(fixture.rows().at(-1).event, 'claims-provisional');
+  const before = vaultSnapshot(fixture.root);
+  const repeated = await fixture.record('--final');
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.match(repeated.stdout, /already recorded/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+for (const pendingFinal of [true, false]) {
+  const pending = pendingFinal ? 'final' : 'ordinary';
+  const other = pendingFinal ? 'an ordinary' : 'a final';
+  for (const kind of ['whole reply', 'reply folder']) {
+    test(`a pending ${pending} folder blocks ${other} ${kind}`, async t => {
+      const fixture = setup(t);
+      twiceFailed(fixture);
+      appendFileSync(fixture.draft, '\nClarify the Alpha statement.\n');
+      const pendingFlags = pendingFinal ? ['--final'] : [];
+      const otherFlags = pendingFinal ? [] : ['--final'];
+      const [broken] = await prepareReplies(fixture, fixture.folder, pendingFinal);
+      const alternate = join(fixture.root, 'alternate');
+      if (kind === 'reply folder') await prepareReplies(fixture, alternate, !pendingFinal);
+      writeFileSync(broken, '{');
+      assert.equal((await fixture.record(...pendingFlags)).status, 1);
+      const before = vaultSnapshot(fixture.root);
+      const result = kind === 'reply folder'
+        ? await fixture.command('record', '--replies', alternate, ...otherFlags)
+        : whole(fixture, fixture.plan({ final: !pendingFinal }));
+      assert.equal(result.status, 1);
+      const flag = pendingFinal ? ' --final' : '';
+      assert.ok((result.stderr ?? result.text).includes(`use --replies${flag} to submit the corrected files`));
+      assert.deepEqual(vaultSnapshot(fixture.root), before);
+    });
+  }
+}
+
+test('a stale final folder is refused and is no longer offered', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [broken] = await prepareReplies(fixture, fixture.folder, true);
+  const oldReply = readFileSync(broken);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  appendFileSync(fixture.source(SECOND), '\nNew information.\n');
+  writeFileSync(broken, oldReply);
+  const before = vaultSnapshot(fixture.root);
+  const next = await fixture.command('next');
+  assert.doesNotMatch(next.stdout, /--replies/);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /different part or round/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('an oversized section can be cut between rows with their own evidence', t => {
+  const text = `# Switches\n\n| Label | Fact |\n| --- | --- |\n| Z | ${FIRST} |\n| B | ${SECOND} |\n`;
+  const fixture = setup(t, { text });
+  const parts = cutParts(fixture.prepare(), fixture.plan());
+  assert.deepEqual(parts.map(part => part.round.asked), [['sec:switches', 'sec:switches/z'], ['sec:switches/b']]);
+  assert.deepEqual(parts.map(part => part.size.bytes), [620_000, 650_000]);
+});
+
+test('the cut keeps inheriting rows with the section when a row names other evidence', t => {
+  const text = `# Switches\n\n<!-- evidence: ${FIRST} -->\n\n| Label | Fact |\n| --- | --- |\n| Z | inherits |\n| B | <!-- evidence: ${SECOND} --> |\n`;
+  const fixture = setup(t, { text, firstBytes: 1_000_001 });
+  const parts = cutParts(fixture.prepare(), fixture.plan());
+  assert.deepEqual(parts.map(part => part.round.asked), [['sec:switches', 'sec:switches/z'], ['sec:switches/b']]);
+});
+
+test('an oversized row with its own evidence can stand in a part by itself', async t => {
+  const text = `# Switches\n\n| Label | Fact |\n| --- | --- |\n| Z | ${FIRST} |\n| B | ${SECOND} |\n`;
+  const fixture = setup(t, { text, firstBytes: 1_000_001 });
+  const result = await fixture.prompts();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).parts.map(part => part.units), [['sec:switches'], ['sec:switches/z'], ['sec:switches/b']]);
+  assert.match(result.stderr, /part 2 is over 1000000 bytes: sec:switches\/z\. It may help to cite excerpts\./);
+});
+
+test('an oversized part warning names the section and how many rows inherit its evidence', async t => {
+  const fixture = setup(t, { firstBytes: 1_000_001 });
+  const result = await fixture.prompts();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /part 1 is over 1000000 bytes: sec:zebra and 2 rows that use its list\. It may help to name entries in the rows/);
+});
+
+
+test('a cut that leaves an equally large part keeps the oversized block whole', t => {
+  const text = `# Switches\n\n| Label | Fact |\n| --- | --- |\n| Z | ${FIRST} |\n| B | no citation |\n`;
+  const fixture = setup(t, { text, firstBytes: 1_000_001 });
+  const parts = cutParts(fixture.prepare(), fixture.plan());
+  assert.deepEqual(parts.map(part => part.round.asked), [['sec:switches', 'sec:switches/z', 'sec:switches/b']]);
+});
+
+test('record --final is refused for a whole reply without touching the ledger', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const round = fixture.plan({ final: true });
+  const reply = join(fixture.root, 'reply.md');
+  writeFileSync(reply, answer(round));
+  const before = vaultSnapshot(fixture.root);
+  const result = await fixture.command('record', '--reply', reply, '--expect', round.reviewHash, '--final');
+  assert.equal(result.status, 2);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('a manual decision can still be recorded with unusable final part replies pending', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [broken] = await prepareReplies(fixture, fixture.folder, true);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  const accepted = await fixture.command('record', 'MERIT', 'Decision', '--manual');
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(fixture.rows().at(-1).manual, true);
+  assert.equal(fixture.state().verdict, 'MERIT (manual)');
+});
+
+
+test('a changed usable reply cannot replace the held final part', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [held, broken] = await prepareReplies(fixture, fixture.folder, true);
+  const corrected = readFileSync(broken);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  appendFileSync(held, '\n');
+  writeFileSync(broken, corrected);
+  const before = vaultSnapshot(fixture.root);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /a usable reply from this round changed/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('record explains why a second final parts round is refused without changing its folder', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  await prepareReplies(fixture, fixture.folder, true);
+  assert.equal((await fixture.record('--final')).status, 0);
+  appendFileSync(fixture.replyPath(2), '\n');
+  const before = vaultSnapshot(fixture.root);
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the file has had its final round/);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+
+test('next warns that pending part replies were not recorded', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [broken] = await prepareReplies(fixture, fixture.folder, true);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  const before = vaultSnapshot(fixture.root);
+  const output = await fixture.command('next');
+  assert.match(output.stdout, /^reason: Part replies of a round were not recorded\.$/m);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('next warns about unrecorded part replies when a later row follows them', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [broken] = await prepareReplies(fixture, fixture.folder, true);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+
+  const reply = join(fixture.root, 'reply.md');
+  writeFileSync(reply, '{');
+  const later = fixture.plan({ changed: false, extra: [SHARED] });
+  const result = await fixture.command('record', '--reply', reply, '--expect', later.reviewHash, '--extra', SHARED);
+  assert.equal(result.status, 1);
+  assert.equal(fixture.rows().at(-1).round, later.reviewHash);
+
+  const before = vaultSnapshot(fixture.root);
+  const output = await fixture.command('next');
+  assert.match(output.stdout, /^reason: Part replies of a round were not recorded\.$/m);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('MERIT warns that pending part replies were not recorded', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const [broken] = await prepareReplies(fixture, fixture.folder, true);
+  writeFileSync(broken, '{');
+  assert.equal((await fixture.record('--final')).status, 1);
+  const ids = fixture.rows().flatMap(row => (row.findings ?? []).map(({ id }) => id));
+  appendFileSync(fixture.log, ids.join(' ') + '\n');
+  const accepted = await fixture.command('record', 'MERIT', 'Decision', '--expect', fixture.plan().reviewHash);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /^Part replies of a round were not recorded\.$/m);
 });

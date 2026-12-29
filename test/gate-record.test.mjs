@@ -313,12 +313,13 @@ test('a clean final round records no PASS', t => {
   assert.deepEqual([fixture.rows().at(-1).event, fixture.rows().at(-1).final, fixture.status().verdict], ['claims-provisional', true, null]);
 });
 
-test('a final round with an unanswered unit leaves every pending unit to a decision', t => {
+test('a final round with an unanswered unit keeps its earlier standing judgment and keeps supported units', t => {
   const fixture = setup(t);
   failedRounds(fixture);
   const round = fixture.plan({ final: true });
   assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': null })).status, 0);
-  assert.deepEqual(fixture.plan().needsDecision, ['sec:first', 'sec:second']);
+  assert.deepEqual(fixture.plan().needsDecision, ['sec:first']);
+  assert.deepEqual([...fixture.plan().kept.keys()], ['sec:second']);
 });
 
 test('a second final round is refused', t => {
@@ -519,4 +520,123 @@ test('a decision log heading can contain a long run of interior spaces', t => {
   assert.equal(result.signal, null, detail);
   assert.equal(result.stderr, '', detail);
   assert.equal(rows().at(-1).note, 'Decision');
+});
+
+test('after two failures only the edited failing unit gets another review', t => {
+  const fixture = setup(t);
+  for (let i = 0; i < 2; i++) {
+    const round = fixture.plan();
+    assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing, 'sec:second': failing })).status, 0);
+  }
+  const text = readFileSync(fixture.draft, 'utf8');
+  writeFileSync(fixture.draft, text.replace('See ', 'Clarified. See '));
+  const round = fixture.plan();
+  assert.deepEqual(round.asked, ['sec:first']);
+  assert.deepEqual(round.needsDecision, ['sec:second']);
+  assert.equal(fixture.record(round).row.event, 'claims-provisional');
+  assert.equal(fixture.status().verdict, null);
+});
+
+test('a supported correction after two failed rounds can PASS', t => {
+  const fixture = setup(t);
+  failedRounds(fixture);
+  const text = readFileSync(fixture.draft, 'utf8');
+  writeFileSync(fixture.draft, text.replace('See ', 'Clarified. See '));
+  const round = fixture.plan();
+  assert.deepEqual(round.asked, ['sec:first']);
+  assert.equal(fixture.record(round).row.verdict, 'PASS');
+  assert.equal(fixture.status().verdict, 'PASS');
+});
+
+test('after the final round only the edited unit is asked', t => {
+  const fixture = setup(t);
+  for (let i = 0; i < 2; i++) {
+    const round = fixture.plan();
+    assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing, 'sec:second': failing })).status, 0);
+  }
+  assert.equal(fixture.record(fixture.plan({ final: true })).status, 0);
+  const text = readFileSync(fixture.draft, 'utf8');
+  writeFileSync(fixture.draft, text.replace('See ', 'Clarified. See '));
+  const round = fixture.plan();
+  assert.deepEqual(round.asked, ['sec:first']);
+  assert.deepEqual(round.needsDecision, ['sec:second']);
+  assert.equal(fixture.record(round).row.event, 'claims-provisional');
+  assert.equal(fixture.status().verdict, null);
+});
+
+test('MERIT refuses a unit inserted after the final round until it is reviewed', t => {
+  const fixture = setup(t);
+  failedRounds(fixture);
+  assert.equal(fixture.record(fixture.plan({ final: true })).status, 0);
+  appendFileSync(fixture.draft, '\n# New\n\nAn added section.\n');
+  const round = fixture.plan();
+  const ledger = readFileSync(fixture.path);
+  const log = readFileSync(fixture.log);
+  const refused = fixture.merit({ expect: round.reviewHash });
+  assert.equal(refused.status, 1);
+  assert.match(refused.text, /these units still have a round: sec:new/);
+  assert.deepEqual(readFileSync(fixture.path), ledger);
+  assert.deepEqual(readFileSync(fixture.log), log);
+  assert.deepEqual(round.asked, ['sec:new']);
+  assert.equal(fixture.record(round).row.event, 'claims-provisional');
+  const accepted = fixture.merit({ expect: fixture.plan().reviewHash });
+  assert.equal(accepted.row.verdict, 'MERIT');
+  assert.equal(Object.hasOwn(accepted.row, 'unreviewed'), false);
+});
+
+
+test('a final ledger written by 0.28.0 allows review of the edited unit', t => {
+  const text = '# First\n\nThe first fixture claim.\n\n# Second\n\nThe second fixture claim.\n';
+  const fixture = setup(t, text);
+  // These rows were recorded with the installed 0.28.0 CLI, using this draft and no extra evidence.
+  const ledger = JSON.parse(readFileSync(new URL('fixtures/gate/0.28.0-final.json', import.meta.url), 'utf8'));
+  writeFileSync(fixture.path, ledger.map(row => JSON.stringify(row) + '\n').join(''));
+  assert.deepEqual(fixture.plan().needsDecision, ['sec:first']);
+  assert.deepEqual([...fixture.plan().kept.keys()], ['sec:second']);
+  writeFileSync(fixture.draft, text.replace('first fixture claim', 'corrected fixture claim'));
+  const round = fixture.plan();
+  assert.deepEqual(round.asked, ['sec:first']);
+  assert.deepEqual([...round.kept.keys()], ['sec:second']);
+  assert.equal(fixture.record(round).row.verdict, 'PASS');
+});
+
+test('a protected run approval cannot clear an ordinary claims finding unasked', t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing })).row.verdict, 'FAIL-as-sent');
+  const ledger = readFileSync(fixture.path);
+  const { snapshot, state } = prepareRound(teachGate, fixture.root, fixture.draft, fixture.vault, new Date()).review;
+  assert.throws(() => teachGate.recordRunPass(fixture.root, fixture.draft, {
+    sha256: state.sha256, run: 'run-0123456789ab', reviewer: snapshot.reviewerHashes[0], note: 'Run approval',
+  }, fixture.vault), /must address the open findings/);
+  assert.deepEqual(readFileSync(fixture.path), ledger);
+  assert.equal(fixture.status().verdict, null);
+});
+
+test('MERIT after a final round still requires acknowledgment of a pending script', t => {
+  const { root, vault, bytes, path, log } = setup(t);
+  mkdirSync(join(root, 'lessons'));
+  mkdirSync(join(root, 'assets'));
+  writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+  writeFileSync(join(root, 'assets', 'custom.js'), 'void 0;\n');
+  const draft = join(root, 'lessons', '0001-example.html');
+  writeFileSync(draft, '<section data-block="note">A note.</section><script src="../assets/custom.js"></script>');
+  const record = (round, answers) => teachGate.record(root, draft, vault, {
+    extra: [], reply: bytes(round, answers), expect: round.reviewHash,
+  });
+  for (let i = 0; i < 2; i++) {
+    const round = planDraft(root, draft, vault);
+    assert.equal(record(round, { [round.asked[0]]: failing }).row.verdict, 'FAIL-as-sent');
+  }
+  assert.equal(record(planDraft(root, draft, vault, { final: true })).row.final, true);
+  const round = planDraft(root, draft, vault);
+  const before = readFileSync(path);
+  const decision = readFileSync(log);
+  const request = { extra: [], note: 'Decision', expect: round.reviewHash };
+  const refused = teachGate.record(root, draft, vault, request);
+  assert.equal(refused.status, 1);
+  assert.match(refused.text, /still have a round: script:/);
+  assert.deepEqual(readFileSync(path), before);
+  assert.deepEqual(readFileSync(log), decision);
+  assert.equal(teachGate.record(root, draft, vault, { ...request, ackScripts: true }).row.verdict, 'MERIT');
 });

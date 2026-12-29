@@ -41,7 +41,20 @@ export function cutParts({ review }: Prepared, round: PlannedRound) {
     const alone = render(block);
     if (alone.size.bytes > LARGE_EVIDENCE_BYTES) {
       if (current) groups.push(current);
-      groups.push(alone);
+      const pieces: typeof groups = [];
+      let piece: typeof current;
+      for (const unit of block) {
+        const joined = piece && render([...piece.asked, unit]);
+        const ids = new Set(piece?.evidence.entries.map(({ id }) => id));
+        if (joined && (joined.size.bytes <= LARGE_EVIDENCE_BYTES || joined.evidence.entries.every(({ id }) => ids.has(id)))) {
+          piece = joined;
+        } else {
+          if (piece) pieces.push(piece);
+          piece = render([unit]);
+        }
+      }
+      if (piece) pieces.push(piece);
+      groups.push(...(pieces.every(({ size }) => size.bytes < alone.size.bytes) ? pieces : [alone]));
       current = undefined;
       continue;
     }
@@ -69,12 +82,13 @@ export function cutParts({ review }: Prepared, round: PlannedRound) {
     const number = index + 1;
     const count = groups.length;
     const digest = contentHash(JSON.stringify(['part-1', round.reviewHash, number, count, asked, prints, uncovered, contradictionOnly, cutHash]));
+    const bases = new Map(evidence.units?.map(({ unit, basis }) => [unit, basis]));
     const reply = {
       ...round.reply, code: `r-${digest.slice(0, ROUND_CODE_DIGITS)}`,
       units: asked.map((name, index) => {
         const unit = unitsByName.get(name);
         if (!unit) throw new Error('expected a unit of the review round');
-        const basis = evidence.units?.find(item => item.unit === name)?.basis ?? unit.basis;
+        const basis = bases.get(name) ?? unit.basis;
         return { ...unit, basis, handle: `u${index + 1}` };
       }),
       evidence: ids, part: { number, count, contradictionOnly: new Set(contradictionOnly) },

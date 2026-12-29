@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT } from './gate-contract.ts';
+import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
 import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
@@ -34,6 +34,7 @@ type RecordRequest = {
   note?: string | undefined;
   reply?: Buffer | undefined;
   replies?: string | undefined;
+  final?: boolean;
   requested?: string | undefined;
   observed?: string | undefined;
   manual?: boolean;
@@ -140,7 +141,7 @@ function recorded(prepared: Prepared, row: LedgerRow, verdict: string, suffix: r
   ].join('\n') };
 }
 
-function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, request: RecordRequest): Decision {
+function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, request: RecordRequest, waiting: boolean): Decision {
   const { note = '', manual, ackScripts, expect } = request;
   if (expect && expect !== round.reviewHash) return changed(prepared, expect, round);
   const section = meritSection(folder, note);
@@ -152,16 +153,22 @@ function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, re
     const logged = new Set(section.match(FINDING_ID) ?? []);
     const missing = [...findings].filter(id => !logged.has(id));
     if (missing.length) return refusal(prepared, `GATE-LOG.md needs the finding ids ${missing.join(', ')}`);
-    const open = covers.filter(unit => !round.kept.has(unit) && !round.needsDecision.includes(unit) && !scripts.includes(unit));
+    const open = covers.filter(unit => !round.kept.has(unit) && !scripts.includes(unit) &&
+      (round.scripts.includes(unit) || !prepared.review.reduced.units.get(unit)?.mayDecide));
     if (open.length) return refusal(prepared, `these units still have a round: ${open.map(screenName).join(', ')}`);
   }
   const coverage = passingCoverage(prepared, round, covers, Boolean(manual));
   if (coverage.problem) return refusal(prepared, coverage.problem);
+  const unreviewed = manual ? [] : covers.filter(unit => prepared.review.reduced.units.get(unit)?.unreviewed);
   return recorded(prepared, {
     ...baseRow(prepared), event: CLAIMS_EVENT, verdict: MERIT, reviewer: round.reviewer,
     units: prepared.review.state.units, covers, note, ...coverage,
     ...(manual ? { manual: true } : { merit: [...findings], scripts, asked: [], extra: round.extra }),
-  }, MERIT);
+    ...(unreviewed.length && { unreviewed }),
+  }, MERIT, [
+    ...(waiting ? [UNRECORDED_PART_REPLIES] : []),
+    ...(unreviewed.length ? [renderGateLine('unreviewed', unreviewed.map(screenName).join(', '))] : []),
+  ]);
 }
 
 function findingsOf(reply: ValidatedReply, round: PlannedRound, compare: boolean) {
@@ -249,6 +256,8 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     }];
   }));
   const kept = round.mode === 'packet' ? [] : [...round.kept.keys()];
+  const supported = round.mode === 'vault' && decision !== PASS
+    ? answer.units.filter(unit => unit.state === 'answered').map(unit => unit.unit) : [];
   const row = {
     ...header, event: decision === 'provisional' ? CLAIMS_PROVISIONAL : CLAIMS_EVENT,
     ...(decision !== 'provisional' && { verdict: decision }),
@@ -262,7 +271,10 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     claimsTable(answer, round.reply),
     ...findings.map(item => renderGateLine('finding', findingLine(item))),
     ...quotes.lines,
-    `supported and kept for the next round: ${[...kept, ...answer.units.filter(unit => round.mode === 'vault' && decision !== PASS && unit.state === 'answered').map(unit => unit.unit)].map(screenName).join(', ') || 'none'}`,
+    `supported and kept for the next round: ${[...kept, ...(round.final ? [] : supported)].map(screenName).join(', ') || 'none'}`,
+    ...(round.final && supported.length ? [
+      renderGateLine('supported in the final round and need a decision', supported.map(screenName).join(', ')),
+    ] : []),
   ]);
 }
 
@@ -293,6 +305,20 @@ function partFiles(folder: string) {
   }).sort((left, right) => left.number - right.number);
 }
 
+function summarizeUnusableParts(unusable: readonly string[]): string {
+  let details = '';
+  let summary = `${unusable.length} more to replace`;
+  for (const [index, problem] of unusable.entries()) {
+    const next = details ? `${details}; ${problem}` : problem;
+    const remaining = unusable.length - index - 1;
+    const candidate = remaining ? `${next}; ${remaining} more to replace` : next;
+    if (screenText(candidate) !== candidate) break;
+    details = next;
+    summary = candidate;
+  }
+  return summary;
+}
+
 function decideParts(prepared: Prepared, round: PlannedRound, request: RecordRequest, file: string, folder: string): Decision {
   if (!acceptsParts(file, prepared)) return refusal(prepared, 'only a Markdown draft with headings is reviewed in parts');
   let files;
@@ -304,7 +330,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
     number === index + 1 && name === partReplyName(number));
   const records = complete ? prepared.rows.filter(({ row }) =>
     row.format === ROW_FORMAT && row.parts === files.length && typeof row.reply === 'string' &&
-    (row.event !== CLAIMS_UNUSABLE || row.round === round.reviewHash)) : [];
+    (row.event === CLAIMS_UNUSABLE ? row.round === round.reviewHash : Boolean(row.final) === round.final)) : [];
   const badFiles: string[] = [];
   const hashes = new Map<number, string>();
   const replies = new Map<number, Buffer>();
@@ -323,6 +349,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
   const replyHash = contentHash(JSON.stringify([...hashes]));
   const previous = hashes.size === files.length && records.find(({ row }) => row.reply === replyHash)?.row;
   if (previous) return { status: previous.event === CLAIMS_UNUSABLE ? 1 : 0, text: 'already recorded' };
+  if (round.finalProblem) return refusal(prepared, round.finalProblem);
   if (!parts.length) return refusal(prepared, badFiles.length ? badFiles.join('; ') : 'no unit to review in parts');
 
   const present = new Set(files.map(({ name }) => name));
@@ -357,7 +384,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
   }
   if (badFiles.length) return refusal(prepared, badFiles.join('; '));
   if (unusable.length) {
-    const reason = unusable.join('; ');
+    const reason = summarizeUnusableParts(unusable);
     return {
       status: 1, text: `unusable claims replies: ${reason}`,
       row: { ...baseRow(prepared), event: CLAIMS_UNUSABLE, reason: screenText(reason), round: round.reviewHash,
@@ -366,6 +393,13 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
   }
   const joined = joinReplies(round, parts, answers);
   return decideAnswer(prepared, joined.round, request, joined.answer, replyHash, parts.length);
+}
+
+export function pendingParts(row: Readonly<Record<string, unknown>>, ordinary: PlannedRound, final?: PlannedRound) {
+  if (row.format !== ROW_FORMAT || row.event !== CLAIMS_UNUSABLE || typeof row.parts !== 'number') return undefined;
+  if (row.round === ordinary.reviewHash) return ordinary;
+  if (final && !final.finalProblem && row.round === final.reviewHash) return final;
+  return undefined;
 }
 
 export function createGateRecorder(gate: Gate) {
@@ -396,10 +430,18 @@ export function createGateRecorder(gate: Gate) {
       }
       const attempt = 1 + roundAttempts(prepared.rows);
       const current = planRound(prepared, { attempt, changed: true, extra: request.extra });
-      if (request.replies) {
-        result = decideParts(prepared, current, request, file, request.replies);
+      const unusableParts = prepared.rows.filter(({ row }) => row.event === CLAIMS_UNUSABLE && typeof row.parts === 'number');
+      const final = request.final || unusableParts.length
+        ? planRound(prepared, { attempt, changed: true, final: true, extra: request.extra }) : undefined;
+      const waiting = unusableParts.findLast(({ row }) => pendingParts(row, current, final));
+      const submission = request.final && final ? final : current;
+      if (waiting && (request.reply || request.replies) && (!request.replies || waiting.row.round !== submission.reviewHash)) {
+        const flag = waiting.row.round === final?.reviewHash ? ' --final' : '';
+        result = refusal(prepared, `this round has part replies; use --replies${flag} to submit the corrected files`);
+      } else if (request.replies) {
+        result = decideParts(prepared, submission, request, file, request.replies);
       } else if (!request.reply || !replyHash) {
-        result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect });
+        result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect }, Boolean(waiting));
       } else {
         const candidates = [
           { changed: false }, { changed: true, mode: 'packet' }, { changed: false, mode: 'packet' },
@@ -408,13 +450,11 @@ export function createGateRecorder(gate: Gate) {
         let round = current.reviewHash === expect ? current : undefined;
         for (const candidate of candidates) {
           if (round) break;
-          const next = planRound(prepared, { attempt, ...candidate, extra: request.extra });
+          const next = final && candidate.final && !candidate.mode ? final
+            : planRound(prepared, { attempt, ...candidate, extra: request.extra });
           if (!next.finalProblem && next.reviewHash === expect) round = next;
         }
-        const partsPending = prepared.rows.some(({ row }) => row.format === ROW_FORMAT && row.event === CLAIMS_UNUSABLE &&
-          (row.round === current.reviewHash || row.round === round?.reviewHash) && typeof row.parts === 'number');
-        result = partsPending ? refusal(prepared, 'this round has part replies; use --replies to submit the corrected files')
-          : round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
+        result = round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
       }
       return result.row ?? null;
     }, { now });
@@ -437,7 +477,7 @@ export function createGateRecorder(gate: Gate) {
       const { snapshot, state } = prepared.review;
       if (ledger.byFile.get(snapshot.file)?.some(({ row }) =>
         row.event === CLAIMS_EVENT && row.verdict === PASS && row.run === run && row.reviewer === reviewer && row.sha256 === sha256)) return null;
-      if ([...prepared.review.reduced.units.values()].some(unit => unit.findings.some(finding => finding.compare))) {
+      if ([...prepared.review.reduced.units.values()].some(unit => unit.findings.length)) {
         throw Object.assign(new Error('a claims review must address the open findings before recording a run PASS'), { code: OPEN_COMPARISON });
       }
       const covers = Object.keys(state.units);

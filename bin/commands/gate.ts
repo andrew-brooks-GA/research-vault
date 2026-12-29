@@ -8,7 +8,7 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
-import { REVIEW_DETAIL } from '../lib/gate-record.ts';
+import { pendingParts, REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
@@ -56,7 +56,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -78,6 +78,7 @@ type RecordRequest = GateFile & {
   expect: string | undefined;
   reply: string | undefined;
   replies?: string;
+  final?: boolean;
   extra: string[];
   requested: string | undefined;
   observed: string | undefined;
@@ -107,7 +108,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const packet = directory ? { directory, run: textFlag(args, 'run') } : undefined;
       const parts = textFlag(args, 'parts');
       if (args.final && !args.changed) return usage;
-      if ('parts' in args && (!parts || !args.changed || args.final || 'packet' in args || verdict !== undefined)) return usage;
+      if ('parts' in args && (!parts || !args.changed || 'packet' in args || verdict !== undefined)) return usage;
       return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(parts && { parts }) };
     }
     case 'next':
@@ -123,7 +124,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const manual = Boolean(args.manual);
       const ackScripts = Boolean(args['ack-scripts']);
       const extra = csvList(args.extra);
-      if (surplus.length || args.final || 'dispatch' in args ||
+      if (surplus.length || (args.final && !('replies' in args)) || 'dispatch' in args ||
           ('expect' in args && !SHA256_HEX.test(expect ?? '')) ||
           ('requested' in args && !REVIEW_DETAIL.test(requested ?? '')) ||
           ('observed' in args && !REVIEW_DETAIL.test(observed ?? ''))) return usage;
@@ -135,7 +136,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
         if (verdict !== MERIT || !note || manual === Boolean(expect) || requested || observed ||
             (manual && (extra.length || ackScripts))) return usage;
       }
-      return { subcommand, ...draft, note, expect, reply, ...(replies && { replies }), requested, observed, manual, ackScripts, extra };
+      return { subcommand, ...draft, note, expect, reply, ...(replies && { replies, final: Boolean(args.final) }), requested, observed, manual, ackScripts, extra };
     }
     case 'rubric':
     case 'fit':
@@ -219,7 +220,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
   const kept = [...round.kept.keys()];
   const size = evidenceSize(round.evidence, round.asked);
   const command = `research-vault gate record ${shellQuote(absoluteFile)} --replies ${shellQuote(folder)} --vault ${shellQuote(vaultPath)}` +
-    (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '');
+    (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '') + (round.final ? ' --final' : '');
   if (extra.some(id => screenText(id, Infinity) !== id)) return fail('use evidence ids that print as written');
   const prompts = parts.map(({ number, size, round }) => ({
     path: join(folder, partPromptName(number)),
@@ -241,9 +242,14 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
   const summary = prompts.map(({ text: _text, ...part }) => part);
   const warnings = [stderr(renderEvidenceSize(size) + '\n')];
   if (kept.length) warnings.unshift(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
-  if (round.needsDecision.length) warnings.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
-  for (const part of summary) {
-    if (part.bytes > LARGE_EVIDENCE_BYTES) warnings.push(stderr(`gate: part ${part.number} is over ${LARGE_EVIDENCE_BYTES} bytes\n`));
+  if (round.needsDecision.length && !round.final) warnings.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
+  for (const part of parts) {
+    if (part.size.bytes <= LARGE_EVIDENCE_BYTES) continue;
+    const first = part.round.asked[0] ?? '';
+    const inherited = part.round.reply.units.filter(({ basis }) => basis === 'section').length;
+    const rows = inherited ? ` and ${inherited} ${inherited === 1 ? 'row that uses' : 'rows that use'} its list` : '';
+    const advice = inherited ? "name entries in the rows that need them and take them off the section's comment, or to cite excerpts" : 'cite excerpts';
+    warnings.push(stderr(`gate: part ${part.number} is over ${LARGE_EVIDENCE_BYTES} bytes: ${screenName(first)}${rows}. It may help to ${advice}.\n`));
   }
   if (json) return result(EXIT_OK, { stream: 'json', value: { reviewHash, size, kept, parts: summary } }, ...warnings);
   return result(EXIT_OK, ...summary.map(({ path, units, entries, bytes }) =>
@@ -258,8 +264,8 @@ function evidencePolicy(
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
   if (prepared.review.replayLimited) return refusal(`gate: ${REPLAY_LIMIT_REASON}; run gate next for the draft`);
   const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
-  if (parts) return partsPolicy(parts, json, context, prepared, round);
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
+  if (parts) return partsPolicy(parts, json, context, prepared, round);
   const { evidence, reviewHash, asked } = round;
   let packet = null;
   if (packetRequest) {
@@ -303,26 +309,42 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   });
   let merit = null;
   let review;
-  let reviewRoundHash;
+  let replies;
+  let partRepliesPending = false;
+  let finalOptions = '--changed --final';
   let options = '--changed';
   if (!repair && !decision.verdict && !citations.length) {
     const deciding = units.some(unit => unit.needs === 'decision' || unit.needs === 'controller');
     const markdown = acceptsParts(absoluteFile, prepared);
-    const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed: true, extra });
-    reviewRoundHash = round.reviewHash;
+    const attempt = 1 + roundAttempts(prepared.rows);
+    const round = planRound(prepared, { attempt, changed: true, extra });
+    const last = rows.at(-1);
+    const final = !reduced.final && deciding ? planRound(prepared, { attempt, changed: true, final: true, extra }) : undefined;
+    if (markdown && final && !final.finalProblem && evidenceSize(final.evidence, final.asked).bytes > LARGE_EVIDENCE_BYTES) {
+      finalOptions += " --parts '<new folder>'";
+    }
+    const waiting = last && pendingParts(last, round, final);
+    partRepliesPending = Boolean(waiting || prepared.rows.some(({ row }) => pendingParts(row, round, final)));
+    if (waiting) {
+      replies = invocation('record', "--replies '<same folder>'") + (waiting.final ? ' --final' : '');
+    }
     review = { reviewUnits: round.asked, keptUnits: round.kept.size };
-    if (deciding) merit = { reviewHash: round.reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${round.reviewHash}`) };
+    const toReview = units.filter(unit => unit.needs === 'review');
+    const mayDecide = toReview.every(({ unit }) => reduced.units.get(unit)?.mayDecide);
+    const unreviewed = toReview.filter(({ unit }) => reduced.units.get(unit)?.unreviewed).map(({ unit }) => unit);
+    if (mayDecide && (deciding || toReview.length)) {
+      merit = { reviewHash: round.reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${round.reviewHash}`), unreviewed };
+    }
     if (markdown && evidenceSize(round.evidence, round.asked).bytes > LARGE_EVIDENCE_BYTES) options += " --parts '<new folder>'";
   }
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
     ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines, ...(replayLimited && { replayLimited }) } }),
-    citations, rows, draftReviewHash: state.reviewHash, log, units, ...(review && { review }),
-    ...(reviewRoundHash && { reviewRoundHash }),
+    citations, rows, draftReviewHash: state.reviewHash, log, units, partRepliesPending, ...(review && { review }),
     commands: {
-      ...(reviewRoundHash && { replies: invocation('record', "--replies '<same folder>'") }),
+      ...(replies && { replies }),
       evidence: invocation('evidence', options),
-      final: invocation('evidence', '--changed --final'),
+      final: invocation('evidence', finalOptions),
       merit,
     },
   });
@@ -337,6 +359,8 @@ function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateRe
     ...next, file: screenText(file, Infinity),
     units: units.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
     ...(next.reviewUnits && { reviewUnits: next.reviewUnits.map(unit => screenText(unit, Infinity)) }),
+    ...(next.decisionUnits && { decisionUnits: next.decisionUnits.map(unit => screenText(unit, Infinity)) }),
+    ...(next.unreviewed && { unreviewed: next.unreviewed.map(unit => screenText(unit, Infinity)) }),
     findings: findings.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
     ...(ledger && { ledger: { ...ledger, path: screenText(ledger.path, Infinity) } }),
   } });

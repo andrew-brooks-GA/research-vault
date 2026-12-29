@@ -51,6 +51,7 @@ export const LEDGER_BUSY = 'LEDGER_BUSY';
 export const ROW_FORMAT = 2;
 export const ROUND_LIMIT = 2;
 export const UNUSABLE_LIMIT = 2;
+export const UNRECORDED_PART_REPLIES = 'Part replies of a round were not recorded.';
 
 export const GATE_ACTIONS = Object.freeze({
   'repair-ledger': 'Inspect damaged ledger lines or history that exceeds the replay budget.',

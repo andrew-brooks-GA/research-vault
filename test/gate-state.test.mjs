@@ -90,8 +90,10 @@ test('after a final row a unit answered cleanly needs a decision', () => {
   assert.equal(unit(reduce([answer({ final: true })])).needs, 'decision');
 });
 
-test('after a final row a new unit needs a decision', () => {
-  assert.equal(unit(reduce([fail({ final: true })], [first, second, renamed]), renamed.id).needs, 'decision');
+test('after a final row a new unit still needs a review', () => {
+  const added = unit(reduce([fail({ final: true })], [first, second, renamed]), renamed.id);
+  assert.equal(added.needs, 'review');
+  assert.equal(added.mayDecide, false);
 });
 
 const entry = { id: '2026-01-01-fx-entry', print: 'old-print' };
@@ -406,4 +408,193 @@ test('findings on one unit reuse the row judgment and evidence comparison', () =
   assert.ok(unit(result).findings.every(finding => finding.unchanged));
   assert.equal(evidenceReads, 1);
   assert.ok(judgmentReads <= 4, `judgment entries reads: ${judgmentReads}`);
+});
+
+test('the first failed text still needs a decision when put back after a different failure', () => {
+  const edited = fail({
+    units: unitMap(editedFirst, second), judged: { first: judged(editedFirst, 'failing') },
+  });
+  const state = reduce([fail(), edited]);
+  assert.equal(unit(state).failedRounds, 2);
+  assert.equal(unit(state).needs, 'decision');
+});
+
+test('restored evidence still settles the unit after intervening failures on different evidence', () => {
+  const updated = { ...withEntry, entries: [{ ...entry, print: 'new-print' }] };
+  const failWith = evidence => fail({ judged: { first: judged(first, 'failing', evidence) } });
+  const rows = [failWith(withEntry), failWith(withEntry), failWith(updated)];
+  const entryPrints = new Map([[entry.id, entry.print]]);
+  assert.equal(unit(reduce(rows, [first, second], { entryPrints, evidence: () => withEntry })).needs, 'decision');
+});
+
+test('a judgment follows a rename and settles the text when it returns', () => {
+  const firstFailure = fail({ units: unitMap(intro, first, second) });
+  const renamedFailure = fail({
+    units: unitMap(intro, renamed, second), asked: [renamed.id],
+    judged: { [renamed.id]: judged(renamed, 'failing') }, findings: [finding(renamed.id)],
+  });
+  assert.equal(unit(reduce([firstFailure, renamedFailure], [intro, first, second])).needs, 'decision');
+});
+
+test('a reviewer-named entry still settles the unit when its print stands', () => {
+  const held = fail({ judged: { first: judged(first, 'failing', withEntry) } });
+  const entryPrints = new Map([[entry.id, entry.print]]);
+  assert.equal(unit(reduce([held, held], [first, second], { entryPrints })).needs, 'decision');
+});
+
+test('a different reviewer retains the failures and settled text', () => {
+  const state = reduce([fail(), fail()], [first, second], { reviewer: 'replacement' });
+  assert.equal(unit(state).failedRounds, 2);
+  assert.equal(unit(state).needs, 'decision');
+});
+
+test('a mixed packet closes a comparison and leaves an ordinary finding open', () => {
+  const comparison = { ...finding(), compare: true };
+  const ordinary = { ...finding(second.id), id: 'F-abcdef00' };
+  const earlier = fail({
+    asked: [first.id, second.id],
+    judged: { first: judged(first, 'failing'), second: judged(second, 'failing') },
+    findings: [comparison, ordinary],
+  });
+  const packet = answer({
+    mode: 'packet', asked: [first.id, second.id],
+    judged: { first: judged(first, 'answered'), second: judged(second, 'answered') },
+  });
+  const state = reduce([earlier, packet]);
+  assert.deepEqual(unit(state).findings, []);
+  assert.equal(unit(state, second.id).findings[0]?.id, ordinary.id);
+  assert.equal(unit(state, second.id).support, undefined);
+});
+
+
+test('an outside judgment from the final round settles its unit at the same text and evidence', () => {
+  const final = fail({
+    final: true, judged: { first: judged(first, 'answered'), second: judged(second, 'outside') },
+    findings: [finding(second.id)],
+  });
+  const held = unit(reduce([final]), second.id);
+  assert.equal(held.failedRounds, 0);
+  assert.equal(held.needs, 'decision');
+});
+
+test('changed evidence reopens a unit that failed twice on the earlier evidence', () => {
+  const failure = fail({ judged: { first: judged(first, 'failing', withEntry) } });
+  const added = { id: '2026-01-02-new-entry', print: 'another-print' };
+  const entryPrints = new Map([[entry.id, entry.print], [added.id, added.print]]);
+  const evidence = () => ({ ...empty, entries: [entry, added] });
+  assert.equal(unit(reduce([failure, failure], [first, second], { entryPrints, evidence })).needs, 'review');
+});
+
+test('a changed print of an entry named by the reviewer reopens a twice-failed unit', () => {
+  const failure = fail({ judged: { first: judged(first, 'failing', withEntry) } });
+  const entryPrints = new Map([[entry.id, 'new-print']]);
+  assert.equal(unit(reduce([failure, failure], [first, second], { entryPrints })).needs, 'review');
+});
+
+
+test('restoring already settled text still needs a decision after the correction also failed', () => {
+  const newFailure = fail({
+    units: unitMap(editedFirst, second), judged: { first: judged(editedFirst, 'failing') },
+  });
+  const state = reduce([fail(), fail(), newFailure]);
+  assert.equal(unit(state).needs, 'decision');
+});
+
+
+test('an outside finding in an ordinary round settles a twice-failed unit on edited text', () => {
+  const outside = fail({
+    units: unitMap(editedFirst, second), asked: [second.id],
+    judged: { first: judged(editedFirst, 'outside') },
+  });
+  assert.equal(unit(reduce([fail(), fail(), outside], [editedFirst, second])).needs, 'decision');
+});
+
+test('PASS clears judgments of the text it covers', () => {
+  const editedFailure = fail({
+    units: unitMap(editedFirst, second), judged: { first: judged(editedFirst, 'failing') },
+  });
+  const replayed = unit(reduce([fail(), fail(), pass(), editedFailure, editedFailure]));
+  assert.equal(replayed.needs, 'review');
+  assert.equal(replayed.unreviewed, true);
+});
+
+test('PASS clears judgments inherited through a rename', () => {
+  const originalFailure = fail({ units: unitMap(intro, first, second) });
+  const approved = pass({ units: unitMap(intro, renamed, second), covers: [intro.id, renamed.id, second.id] });
+  const editedRename = item(renamed.id, 'edited');
+  const editedFailure = fail({
+    units: unitMap(intro, editedRename, second), asked: [renamed.id],
+    judged: { [renamed.id]: judged(editedRename, 'failing') }, findings: [finding(renamed.id)],
+  });
+  const replayed = reduce([originalFailure, originalFailure, approved, editedFailure, editedFailure], [intro, first, second]);
+  assert.equal(unit(replayed).needs, 'review');
+});
+
+for (const verdict of ['PASS', 'MERIT']) {
+  test(verdict + ' ends final-round decision eligibility even for a unit already covered', () => {
+    const partial = pass({ verdict, covers: [second.id] });
+    const replayed = reduce([pass(), answer({ final: true }), partial], [editedFirst, second]);
+    assert.equal(unit(replayed).mayDecide, false);
+  });
+}
+
+test('a unit renamed in place after a final round still qualifies for a decision', () => {
+  const final = fail({ final: true, units: unitMap(intro, first, second) });
+  assert.equal(unit(reduce([final], [intro, renamed, second]), renamed.id).mayDecide, true);
+});
+
+const finalForSecond = answer({ final: true, asked: [second.id], judged: { second: judged(second, 'answered') } });
+
+test('an earlier ordinary judgment alone does not settle a once-failed unit after the final round', () => {
+  assert.equal(unit(reduce([fail(), finalForSecond])).needs, 'review');
+});
+
+test('text with a fitting ordinary judgment is not listed as unreviewed after a final round', () => {
+  assert.equal(unit(reduce([fail(), finalForSecond])).unreviewed, false);
+});
+
+test('a failing needs-evidence judgment without findings revokes kept support', () => {
+  const noClaims = fail({ findings: [] });
+  const replayed = unit(reduce([answer(), noClaims]));
+  assert.equal(replayed.needs, 'review');
+});
+
+test('a failing needs-evidence judgment without findings ends only that unit’s approval', () => {
+  const approved = pass();
+  const replayed = reduce([approved, fail({ findings: [] })]);
+  assert.equal(replayed.verdict, null);
+  assert.equal(unit(replayed).approval, undefined);
+  assert.equal(unit(replayed, second.id).approval, approved);
+});
+
+test('an older ledger with five renumberings still replays its PASS', () => {
+  const rounds = Array.from({ length: 6 }, (_, round) => Array.from({ length: 30 }, (_, i) =>
+    item(`sec:${i + round}-point-${i}`, `## ${i + round}. Point ${i}\nFixture claim ${i}.`)));
+  const [original] = rounds;
+  const failed = original.at(-1);
+  const firstRow = fail({
+    units: unitMap(...original), asked: original.map(({ id }) => id),
+    judged: { [failed.id]: judged(failed, 'failing') }, findings: [finding(failed.id)],
+  });
+  const provisional = rounds.slice(1, -1).map(units => row({ event: 'claims-provisional', units: unitMap(...units) }));
+  const current = rounds.at(-1);
+  const lastRow = pass({ units: unitMap(...current), covers: current.map(({ id }) => id) });
+  assert.equal(reduce([firstRow, ...provisional, lastRow], current).verdict, 'PASS');
+});
+
+test('a few failing units per round stay within the budget across repeated renumberings of 40 sections', () => {
+  const rounds = Array.from({ length: 12 }, (_, round) => Array.from({ length: 40 }, (_, i) =>
+    item(`sec:${i + round}-topic-${i}`, `## ${i + round}. Topic ${i}\nFixture version ${round}.`)));
+  const rows = rounds.map(units => {
+    const failed = units.slice(-3);
+    return fail({
+      units: unitMap(...units), asked: units.map(({ id }) => id),
+      judged: Object.fromEntries(failed.map(target => [target.id, judged(target, 'failing')])),
+      findings: failed.map(target => ({
+        ...finding(target.id), id: 'F-' + hash(target.id).slice(0, 8),
+      })),
+    });
+  });
+  const current = rounds.at(-1);
+  assert.equal(unit(reduce(rows, current), current.at(-1).id)?.needs, 'decision');
 });

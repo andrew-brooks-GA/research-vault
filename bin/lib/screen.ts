@@ -53,6 +53,7 @@ export function screenName(name: string): string {
 }
 
 // Keep displayed gate data on one line behind a fixed label.
-export function renderGateLine(label: 'reason' | 'verdict' | 'unusable reply' | 'citation' | 'finding' | 'units', text: string): string {
+export function renderGateLine(label: 'reason' | 'verdict' | 'unusable reply' | 'citation' | 'finding' | 'units' | 'unreviewed' | 'decision needed' |
+  'supported in the final round and need a decision', text: string): string {
   return `${label}: ${isScreenedLine(text) ? text.toWellFormed() : screenText(text, Infinity)}`;
 }

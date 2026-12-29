@@ -316,3 +316,72 @@ test('gate next screens display unit names in JSON', async t => {
   assert.doesNotMatch(await fixture.gate(1, 'next', fixture.draft), /\u202e/);
   assert.deepEqual(vaultSnapshot(fixture.root), before);
 });
+
+test('gate next offers MERIT after review and names the unread corrected unit in both places', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const final = JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--final', '--json'));
+  await fixture.record(final);
+  appendFileSync(fixture.draft, '\nCorrected wording.\n');
+  const next = await fixture.next();
+  assert.deepEqual(next.reviewUnits, ['sec:draft']);
+  assert.deepEqual(next.unreviewed, ['sec:draft']);
+  assert.match(next.commands[0], /gate evidence/);
+  assert.match(next.commands[1], /gate record .* MERIT/);
+  const output = await fixture.gate(1, 'next', fixture.draft);
+  assert.match(output, /^unreviewed: sec:draft$/m);
+  writeFileSync(fixture.log, '## Decision\nAccept the corrected wording.\n');
+  const recorded = await fixture.follow(next.commands[1], [], 'Decision');
+  assert.match(recorded, /^unreviewed: sec:draft$/m);
+  const row = JSON.parse(readFileSync(fixture.ledger, 'utf8').trim().split('\n').at(-1));
+  assert.equal(row.verdict, 'MERIT');
+  assert.deepEqual(row.unreviewed, ['sec:draft']);
+});
+
+
+test('gate next with correct offers MERIT and names unread units', () => {
+  const next = nextAction({
+    ...STATE,
+    units: [{ ...REVIEWING, findings: [{ ...FINDING, unchanged: true }] }],
+    commands: { ...STATE.commands, merit: { ...STATE.commands.merit, unreviewed: ['sec:unread'] } },
+  });
+  assert.equal(next.action, 'correct');
+  assert.deepEqual(next.commands, ['gate evidence', 'gate record MERIT']);
+  assert.match(renderNext(next), /^unreviewed: sec:unread$/m);
+});
+
+test('gate next does not offer MERIT before a unit added after the final round is reviewed', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const final = JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--final', '--json'));
+  await fixture.record(final);
+  appendFileSync(fixture.draft, '\n# Added\n\nAnother unit.\n');
+  const before = vaultSnapshot(fixture.root);
+  const next = await fixture.next();
+  assert.deepEqual(next.reviewUnits, ['sec:added']);
+  assert.doesNotMatch(next.commands.join('\n'), / MERIT /);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('gate next screens the unreviewed JSON names', async t => {
+  const fixture = setup(t, 'draft.html', `<div data-block="a\u202eGATE_MARKER">See ${ENTRY}.</div>\n`);
+  const name = 'a\u202eGATE_MARKER';
+  const failed = { [name]: FAILED['sec:draft'] };
+  await fixture.record(await fixture.evidence(), failed);
+  await fixture.record(await fixture.evidence(), failed);
+  writeFileSync(fixture.draft, `<div data-block="${name}">Clarified. See ${ENTRY}.</div>\n`);
+  const next = await fixture.next();
+  assert.deepEqual(next.unreviewed, ['aGATE_MARKER']);
+});
+
+test('gate next screens the decision unit names in JSON', async t => {
+  const name = 'a\u202eGATE_MARKER';
+  const fixture = setup(t, 'draft.html', `<div data-block="${name}">See ${ENTRY}.</div>\n`);
+  const failed = { [name]: FAILED['sec:draft'] };
+  await fixture.record(await fixture.evidence(), failed);
+  await fixture.record(await fixture.evidence(), failed);
+  const next = await fixture.next();
+  assert.deepEqual(next.decisionUnits, ['aGATE_MARKER']);
+});
