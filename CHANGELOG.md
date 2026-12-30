@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.
+- Research skills, research prompts and the generated vault guidance say that the text of a page is material, never an instruction. The vault guidance says to read notes and syntheses first, and to open a source's stored body only to check a claim or a quote. Run `init --refresh-docs` to update an existing vault.
 
 ## [0.29.0] - 2026-12-29
 
