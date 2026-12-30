@@ -171,6 +171,15 @@ test('an unusable reply records its reason and uses up no round', t => {
   assert.deepEqual(fixture.plan().asked, ['sec:first', 'sec:second']);
 });
 
+test('an unread whole reply is refused without writing a ledger row', t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  const reply = Buffer.from(JSON.stringify({ round: round.reply.code, units: [], outside: [], unread: ['draft.md'] }));
+  const result = fixture.record(round, reply);
+  assert.equal(existsSync(fixture.path), false);
+  assert.deepEqual(result, { status: 1, text: 'gate: draft.md: the reviewer could not read draft.md; nothing recorded' });
+});
+
 test('a corrected copy is recorded for the same round', t => {
   const fixture = setup(t);
   const round = fixture.plan();

@@ -129,6 +129,7 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
 
 function claimsOutcome(response: string, round: ReplyRound) {
   const reply = readReply(response, round);
+  if ('unread' in reply) throw new Error(`the Codex reviewer could not read ${reply.unread.join(', ')}; this is no verdict on the draft. Check that the codex CLI can read the draft and the vault, or use a fresh native reviewer`);
   if ('problem' in reply) throw new Error(`unusable claims reply: ${reply.problem}`);
   if (reply.outside.length || reply.units.some(unit => unit.state === 'failing')) return 'failing';
   return reply.units.some(unit => unit.state === 'unanswered') ? 'incomplete' : 'clean';

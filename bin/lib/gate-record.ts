@@ -105,6 +105,10 @@ function refusal(prepared: Prepared, problem: string): Decision {
   return { status: 1, text: `gate: ${screenName(prepared.review.snapshot.file)}: ${problem}; nothing recorded` };
 }
 
+function unreadRefusal(prepared: Prepared, unread: readonly string[]): Decision {
+  return refusal(prepared, `the reviewer could not read ${unread.join(', ')}`);
+}
+
 function changed(prepared: Prepared, expect: string, round: PlannedRound): Decision {
   return refusal(prepared, `--expect is the review hash of no round of this draft as it is now. It may be that the draft or a file beside it, the evidence, the ledger or the evidence of a pin changed since gate evidence (review hash ${expect.slice(0, HASH_DISPLAY_DIGITS)}, now ${round.reviewHash})`);
 }
@@ -219,6 +223,7 @@ function quotesOf(prepared: Prepared, round: PlannedRound, reply: ValidatedReply
 function decideReply(prepared: Prepared, round: PlannedRound, request: RecordRequest, bytes: Buffer, replyHash: string): Decision {
   const payload = decodeReply(bytes);
   const answer = readReply(payload.text, round.reply);
+  if ('unread' in answer) return unreadRefusal(prepared, answer.unread);
   const header = { ...baseRow(prepared), round: round.reviewHash, reply: replyHash };
   if ('problem' in answer) {
     return {
@@ -359,6 +364,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
       continue;
     }
     const answer = readReply(bytes.toString('utf8'), part.reply);
+    if ('unread' in answer) return unreadRefusal(prepared, answer.unread);
     if ('problem' in answer) {
       if (answer.code) badFiles.push(`${name}: the reply names a different part or round`);
       else unusable.push(`${name}: ${answer.problem}`);

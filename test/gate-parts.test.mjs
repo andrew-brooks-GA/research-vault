@@ -199,6 +199,17 @@ test('a linked replies directory cannot publish a verdict', async t => {
   assert.deepEqual([1, 2].map(number => readFileSync(fixture.replyPath(number))), held);
 });
 
+test('an unread part is refused without writing a ledger row', async t => {
+  const fixture = setup(t);
+  await fixture.fill();
+  const { round } = fixture.readReply(2);
+  fixture.writeReply(2, { round, units: [], outside: [], unread: [SECOND] });
+  const before = fixture.read();
+  const result = await fixture.record();
+  assert.deepEqual(fixture.read(), before);
+  assert.deepEqual(result, { status: 1, stdout: '', stderr: `gate: draft.md: the reviewer could not read ${SECOND}; nothing recorded\n` });
+});
+
 test('an unusable part preserves valid parts and accepts a corrected copy for the same round', async t => {
   const fixture = setup(t);
   await fixture.fill();

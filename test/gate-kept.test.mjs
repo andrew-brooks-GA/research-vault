@@ -1,6 +1,7 @@
 // What a failed claims round keeps (bin/lib/gate-round.ts): which units a reviewer's reply settles, when they are left
 // out of the next round, and that they never stand in for a passing verdict.
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -95,6 +96,33 @@ test('the supported units of a failed Markdown round are not asked again, and th
   assert.deepEqual(next.changed, ['sec:ref', 'sec:beta', 'sec:gamma']);
   assert.deepEqual(next.kept, ['sec:alpha', 'sec:gamma/x']);
   assert.deepEqual(next.entries.map(({ id }) => id), [EXPERIMENT, SNIPPET]);
+});
+
+test('a 0.29.0 failed row still supplies its finding and kept support', async t => {
+  const text = '# Accepted\n\nReview notes.\n\n# Disputed\n\nThe tool always works.\n';
+  const { file, ledger, gate, evidence } = repo(t, { text });
+  // Hand-written in the 0.29.0 format. The unit hashes cover the two Markdown sections above.
+  const units = {
+    'sec:accepted': '64aec8f577bac64e753adfe1b4e9bf8c59f54352c51b165515bdd78b48bbcc47',
+    'sec:disputed': '78dd797fb58e3d0d81f5c5d0624f5c24cb5a093a02c397830f07740d2306ae5d',
+  };
+  const finding = { id: 'F-12345678', unit: 'sec:disputed', claim: 'The tool always works.', fix: 'Name a supported case.', verdict: 'unsupported' };
+  writeFileSync(ledger, JSON.stringify({
+    format: 2, event: 'claims', verdict: 'FAIL-as-sent', file: 'docs/ref.md', ts: '2026-12-30T00:00:00.000Z',
+    sha256: '11737c3e6c5d845390de499bb00fb51071d51b4808a338b38f2ae35791e657ec',
+    reviewer: createHash('sha256').update(readFileSync(new URL('../agents/claims-reviewer.md', import.meta.url))).digest('hex'),
+    units, asked: ['sec:accepted', 'sec:disputed'], mode: 'vault', extra: [], findings: [finding],
+    judged: {
+      'sec:accepted': { hash: units['sec:accepted'], state: 'answered', entries: [], uncovered: [], pins: [] },
+      'sec:disputed': { hash: units['sec:disputed'], state: 'failing', entries: [], uncovered: [], pins: [] },
+    },
+  }) + '\n');
+  const next = await gate(['next', file], { json: true });
+  assert.equal(next.code, 1, next.err);
+  assert.deepEqual(JSON.parse(next.out).findings.map(({ id, unit }) => ({ id, unit })), [{ id: 'F-12345678', unit: 'sec:disputed' }]);
+  const work = await evidence();
+  assert.deepEqual(work.changed, ['sec:disputed']);
+  assert.deepEqual(work.kept, ['sec:accepted']);
 });
 
 test('gate status finds no verdict in kept support, and every unit open', async (t) => {

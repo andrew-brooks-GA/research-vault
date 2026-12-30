@@ -84,6 +84,23 @@ test('a reply with another round code is unusable', () => {
   assert.match(read({ ...body(), round: 'r-111111111111' }).problem, /different round/);
 });
 
+test('the reader checks the round code before unread files', () => {
+  const round = 'r-111111111111';
+  assert.deepEqual(read({ round, unread: ['draft.md'] }), { problem: 'the reply names a different round', code: round });
+});
+
+test('the reader screens unread file names and needs no units or pins', () => {
+  assert.deepEqual(read({ round: CODE, unread: ['draft.md', 'images/chart\n\u202e.png'] }, VERIFY_ROUND), {
+    unread: ['draft.md', '"images/chart .png" [name screened]'],
+  });
+});
+
+test('unread values other than arrays of strings are schema problems', () => {
+  for (const unread of ['draft.md', null, ['draft.md', 1]]) {
+    assert.deepEqual(read({ ...body(), unread }), { problem: 'the reply does not match the reply schema' });
+  }
+});
+
 test('a repeated handle is unusable', () => {
   assert.match(read(body([reviewed(), noClaims('u1')])).problem, /repeats a handle/);
 });
@@ -226,8 +243,15 @@ function filledBareExample(prompt) {
 test('the bare example fits the strict schema and reader for a Markdown round', () => {
   const { example, parsed } = filledBareExample(replyInstructions(ROUND, 'bare'));
   assert.deepEqual(parsed.outside, []);
+  assert.deepEqual(parsed.unread, []);
   assert.deepEqual(parsed.units[0].claims[0], { ...supported, fix: '', pin: '' });
   assert.deepEqual(states(readReply(example, ROUND)), [['sec:result', 'answered'], ['sec:detail', 'unanswered']]);
+});
+
+test('bare instructions say what unread lists and what to leave empty', () => {
+  assert.ok(replyInstructions(ROUND, 'bare').split('\n').includes(
+    '- `unread` lists the draft and each listed entry or image that you tried to open and could not, and nothing else. If it has an item, leave `units` and `outside` empty.',
+  ));
 });
 
 test('the bare example fits the strict schema and reader for a page with no other units', () => {

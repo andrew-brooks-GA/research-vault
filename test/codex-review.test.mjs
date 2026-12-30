@@ -19,7 +19,7 @@ function setup(t) {
   return { root, vault, draft, out: join(root, 'review.json') };
 }
 const response = text => ({ status: 0, stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }) + '\n' + JSON.stringify({ type: 'turn.completed' }), stderr: '' });
-function answer(prompt, { units, outside = [] } = {}) {
+function answer(prompt, { units, outside = [], unread } = {}) {
   const round = /"round": "(r-[a-f0-9]+)"/.exec(prompt)?.[1];
   assert.ok(round, 'prompt includes the issued round code');
   const handles = [...prompt.matchAll(/^unit .+ (u\d+) evidence:/gm)].map(match => match[1]);
@@ -31,7 +31,7 @@ function answer(prompt, { units, outside = [] } = {}) {
         claim: 'Fixture verification', pin: `${match[1]}@${match[2]}=${match[3]}`,
         verdict: 'supported', evidence: [{ id: match[1], quote: '' }],
       })),
-  })), outside });
+  })), outside, unread });
 }
 
 const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
@@ -80,7 +80,7 @@ test('the Codex claims child is asked for only a bare JSON reply', t => {
   runCodexReview(teachGate, options, { spawn: (_command, _args, { input }) => {
     assert.match(input, /Reply with one bare JSON object of this shape, without a fence, VERDICT line or other text\./);
     assert.doesNotMatch(input, /4\. Output:|markdown table \(claim|Your final message is the table|```|VERDICT:/);
-    assert.match(input, /An id with no entry makes the claims that rest on it `unsupported`, with the id named\./);
+    assert.match(input, /An id with no entry makes the claims that rest on it `unsupported`, with the id named\. A file you could not open is `unread` instead\./);
     assert.match(input, /When an omitted entry contradicts the draft, the verdict is `contradicted`\. Put the entry's id and words in `evidence`, and begin `fix` with the id\./);
     return response(answer(input));
   } });
@@ -147,6 +147,21 @@ test('host review codex reports the --out path and ledger status on stderr', t =
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stderr.split('\n').find(line => line.startsWith('Codex review report: ')),
     `Codex review report: ${options.out}; ledger unchanged`);
+});
+
+test('host review codex refuses unread files before a failing claim with an empty fix', t => {
+  const options = setup(t);
+  const { result, marker } = reviewWithFakeCodex({ ...options, fakeAnswer: prompt => answer(prompt, {
+    unread: ['draft.md', '2026-01-01-fx-experiment'],
+    units: [{ unit: 'u1', result: 'reviewed', claims: [{ claim: 'The experiment failed.', verdict: 'unsupported', evidence: [], fix: '' }] }],
+  }) });
+  assert.ifError(result.error);
+  assert.ok(existsSync(marker));
+  assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'error: the Codex reviewer could not read draft.md, 2026-01-01-fx-experiment; this is no verdict on the draft. Check that the codex CLI can read the draft and the vault, or use a fresh native reviewer\n');
 });
 
 for (const [minutes, milliseconds, flags] of [
@@ -357,7 +372,8 @@ test('the claims review passes the reply schema, and the file holds it', t => {
     const schemaPath = args[args.indexOf('--output-schema') + 1];
     assert.ok(args.includes('--output-schema'));
     const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
-    assert.deepEqual(schema.required, ['round', 'units', 'outside']);
+    assert.deepEqual(schema.required, ['round', 'units', 'outside', 'unread']);
+    assert.deepEqual(schema.properties.unread, { type: 'array', items: { type: 'string' } });
     assert.equal(schema.additionalProperties, false);
     return response(answer(opts.input));
   } });

@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { CLAIM_VERDICTS, FAIL_AS_SENT, PASS, QUOTE_RESULTS, REVIEW_VERDICTS, UNIT_RESULTS } from './gate-contract.ts';
 import type { UnitRange } from './gate-markdown.ts';
-import { screenText } from './screen.ts';
+import { screenName, screenText } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 
@@ -40,7 +40,7 @@ type UnitAnswer = Readonly<{
   claims: readonly ReplyClaim[];
 }>;
 type OutsideItem = Readonly<{ line?: number; unit?: string; finding: string }>;
-type ReplyBody = Readonly<{ round: string; units: readonly UnitAnswer[]; outside: readonly OutsideItem[] }>;
+type ReplyBody = Readonly<{ units: readonly UnitAnswer[]; outside: readonly OutsideItem[] }>;
 
 type UnitState =
   | Readonly<{ state: 'answered' | 'failing' }>
@@ -52,7 +52,7 @@ export type ValidatedReply<Claim extends ReplyClaim = ReplyClaim> = Readonly<{
   units: readonly ValidatedUnit<Claim>[];
   outside: readonly OutsideFinding[];
 }>;
-type StructuredReply = ValidatedReply | { problem: string; code?: string };
+type StructuredReply = ValidatedReply | { problem: string; code?: string } | { unread: readonly string[] };
 
 const stringField = { type: 'string' };
 const arrayOf = (items: object) => ({ type: 'array', items });
@@ -79,6 +79,7 @@ export const replySchema = objectOf({
   round: stringField,
   units: arrayOf(answerSchema),
   outside: arrayOf(outsideSchema),
+  unread: arrayOf(stringField),
 });
 
 const hasOnly = (value: Record<string, unknown>, properties: object): boolean =>
@@ -106,8 +107,8 @@ function isOutsideItem(value: unknown): value is OutsideItem {
     && hasText(value.finding) && optionalText(value.unit)
     && (value.line === undefined || (typeof value.line === 'number' && Number.isSafeInteger(value.line)));
 }
-function isReplyBody(value: unknown): value is ReplyBody {
-  return isRecord(value) && hasOnly(value, replySchema.properties) && hasText(value.round)
+function isReplyBody(value: Record<string, unknown>): value is ReplyBody {
+  return hasOnly(value, replySchema.properties)
     && Array.isArray(value.units) && value.units.every(isUnitAnswer)
     && Array.isArray(value.outside) && value.outside.every(isOutsideItem);
 }
@@ -126,6 +127,7 @@ function bareReplyExample(round: ReplyRound): string {
       claims: pins.map(pin => ({ ...claim, pin })),
     }] : [],
     outside: [],
+    unread: [],
   }, null, JSON_INDENT);
 }
 
@@ -177,6 +179,7 @@ export function replyInstructions(round: ReplyRound, form: ReplyForm = 'fenced')
     ...(bare ? [
       'Reply with one bare JSON object of this shape, without a fence, VERDICT line or other text. The example shows one unit. Include every property. Use "fix": "" and "pin": "" where unused.',
       bareReplyExample(round),
+      '- `unread` lists the draft and each listed entry or image that you tried to open and could not, and nothing else. If it has an item, leave `units` and `outside` empty.',
     ] : fencedReplyExample(round)),
     `- "units" has each handle above (u1 to u<n>) exactly once. "result" is "${REVIEWED}" when the unit makes factual claims, with one item in "claims" for each; "${NO_CLAIMS}" when it makes none; "${NEEDS_EVIDENCE}" when it makes claims and its line says evidence:none, with those claims as "${UNSUPPORTED}".`,
     `- "verdict" is ${CLAIM_VERDICTS.slice(0, -1).join(', ')} or ${CONTRADICTED}. A supported claim names each entry it rests on by full id with the exact words that state it. Any other claim has a "fix".`,
@@ -307,9 +310,15 @@ export function readReply(text: string, round: ReplyRound): StructuredReply {
       : 'the reply must give one JSON object, bare or in one json fence' };
   }
   const { body, stated } = envelope;
-  const code = isRecord(body) && hasText(body.round) && body.round !== round.code ? body.round : undefined;
-  if (!isReplyBody(body)) return { problem: 'the reply does not match the reply schema', ...(code && { code }) };
+  const schemaProblem = { problem: 'the reply does not match the reply schema' };
+  if (!isRecord(body) || !hasText(body.round)) return schemaProblem;
   if (body.round !== round.code) return { problem: 'the reply names a different round', code: body.round };
+  const { unread } = body;
+  if (unread !== undefined) {
+    if (!Array.isArray(unread) || !unread.every((name: unknown) => typeof name === 'string')) return schemaProblem;
+    if (unread.length) return { unread: unread.map(screenName) };
+  }
+  if (!isReplyBody(body)) return schemaProblem;
 
   const handles = new Set(round.units.map(unit => unit.handle));
   const answers = new Map<string, UnitAnswer>();
@@ -340,7 +349,7 @@ export function readReply(text: string, round: ReplyRound): StructuredReply {
     if (verdict === PASS && failing) return { problem: 'the PASS line disagrees with the JSON reply' };
     if (verdict === FAIL_AS_SENT && !failing) return { problem: 'the FAIL-as-sent line disagrees with the JSON reply' };
   }
-  return { round: body.round, units, outside };
+  return { round: round.code, units, outside };
 }
 
 const [EXACT, NORMALISED, OTHER_ENTRY, MISSING, UNCHECKED] = QUOTE_RESULTS;
