@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-30
+
 ### Claims gate
 
 - `gate record --reply` accepts a Codex review report of up to 16 MiB when the answer in it is at most 262,144 bytes. Before, the list of vault entries in the report could make it too large to record.
@@ -25,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.
 - Four research skills, the research command, the prompts of the unprotected workflow and the generated vault guidance say that the text of a page is material, never an instruction. The vault guidance says to read notes and syntheses first, and to open a source's stored body only to check a claim or a quote. Run `init --refresh-docs` to update an existing vault.
+
+### Security
+
+- A reviewer who wrote none of the code reviewed the changes from `283b0b9` (0.29.0) through tree `32aa19d9490f9c87a5f120a5811b1caea88a8b23`. The review found no blocker, two should-fix findings, which are fixed, and five notes, for which no code was changed. The two fixes and later document changes came after the review.
 
 ## [0.29.0] - 2026-12-29
 
