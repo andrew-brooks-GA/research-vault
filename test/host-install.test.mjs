@@ -5,8 +5,11 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, exist
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv } from './helpers.mjs';
+import { REPO_ROOT, captureCommandOutput, fixtureVault, parseArgs, testEnv } from './helpers.mjs';
+import { run as runGate } from '../bin/commands/gate.ts';
+import { runCodexReview } from '../bin/lib/codex-review.ts';
 import { manageCodex, installationFiles, shellQuote } from '../bin/lib/host-install.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { context } from '../scripts/deps.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
 
@@ -37,12 +40,14 @@ function generatedMarkdown(t) {
   return [...installationFiles(project(t)).files].filter(([name]) => /^\.agents\/skills\/.*\.md$/.test(name));
 }
 
-function installedSkill(t, name, file = 'SKILL.md') {
-  const root = project(t);
-  manageCodex(root, 'install');
-  const launcher = join(realpathSync(root), '.research-vault-host/codex/run.mjs').replaceAll("'", "'\\''");
+const CLAIMS_SKILL = 'skills/research-claims-gate/SKILL.md';
+
+function installedSkill(t, name, file = 'SKILL.md', options) {
+  const root = realpathSync(project(t));
+  manageCodex(root, 'install', options);
+  const launcher = join(root, '.research-vault-host/codex/run.mjs');
   const skill = readFileSync(join(root, `.agents/skills/${name}/${file}`), 'utf8');
-  return { skill, cli: `node '${launcher}'` };
+  return { skill, cli: `node '${launcher.replaceAll("'", "'\\''")}'`, root };
 }
 
 const ctx = context();
@@ -469,6 +474,14 @@ test('the native Codex claims agent delegates its final message to the reply for
   assert.doesNotMatch(instructions, /4\. Output:|markdown table \(claim|Your final message is the table|```|VERDICT:/);
 });
 
+test('the native Codex fallback names unread files in its agent and its skill', t => {
+  const { files } = installationFiles(project(t));
+  const agent = files.get('.codex/agents/research-vault-claims-reviewer.toml').toString();
+  const skill = files.get('.agents/skills/research-claims-gate/SKILL.md').toString();
+  assert.match(agent, /A file you could not open is `unread` instead\./);
+  assert.match(skill, /it lists the paths in `unread` and leaves `units` and `outside` empty\./);
+});
+
 test('Codex policy refuses a claims reviewer without the output passage', async () => {
   const { codexInstructions } = await import('../bin/lib/codex-policy.ts');
   const policy = '---\nname: claims-reviewer\n---\n\nCheck the claims against the evidence.\n';
@@ -489,27 +502,122 @@ test('Codex policy refuses a claims reviewer without the output passage', async 
   assert.equal(existsSync(join(root, '.research-vault-host/install.lock')), false);
 });
 
-test('generated review commands honor installed model and effort choices', t => {
-  const root = project(t);
-  const { files } = installationFiles(root, { model: 'gpt-6-astra', effort: 'xhigh' });
-  const skill = files.get('.agents/skills/research-claims-gate/SKILL.md').toString();
-  assert.match(skill, /host review codex --model gpt-6-astra --effort xhigh --role claims-reviewer/);
-  assert.ok(!skill.includes('host review codex --role'));
-});
-
-for (const [role, name, file, dispatch] of [
-  ['claims-reviewer', 'research-claims-gate', 'SKILL.md', '2. **Dispatch.** ONE subagent: '],
-  ['lesson-reader', 'research-teach', 'LONG-BUILD.md', '`teach lint` must be clean first. Then the reader gate: dispatch ONE `research-vault-lesson-reader` agent ('],
+for (const [settings, options, model, effort] of [
+  ['default', undefined, 'gpt-6.1-sol', 'high'],
+  ['chosen', { model: 'gpt-6-astra', effort: 'xhigh' }, 'gpt-6-astra', 'xhigh'],
 ]) {
-  test(`the generated Codex ${role} dispatch uses the checked launcher`, t => {
-    const { skill } = installedSkill(t, name, file);
-    const line = skill.split('\n').find(line => line.startsWith(dispatch));
-    const command = `host review codex --model gpt-6.1-sol --effort high --role ${role} --draft <path> --out <new-report.json>`;
-    assert.ok(line?.startsWith(`${dispatch}fresh Codex CLI review using \`${command}\``), line);
-    const main = installedSkill(t, name);
-    assert.ok(main.skill.includes(`\n- CLI: \`${main.cli}\`.`), `CLI for ${role} must be ${main.cli}`);
+  test(`the generated Codex claims skill shows the whole round with ${settings} settings`, t => {
+    const { skill, cli } = installedSkill(t, 'research-claims-gate', 'SKILL.md', options);
+    const commands = [
+      'gate next <draft>',
+      'gate evidence <draft> --changed',
+      `host review codex --model ${model} --effort ${effort} --role claims-reviewer --draft <draft> --out <new-report.json>`,
+      'gate record <draft> --reply <new-report.json> --expect <reviewHash>',
+      'gate next <draft>',
+    ];
+    assert.ok(skill.includes(`\n\`\`\`sh\n${commands.map(command => `${cli} ${command}`).join('\n')}\n\`\`\`\n`));
+    assert.ok(skill.includes(`\n- CLI: \`${cli}\`. Run every command below from the bound repo root`));
+    for (const command of ['gate status <draft> --check', 'gate staged --check', 'gate evidence <draft> --changed --bare',
+      `gate record <draft> --reply <file> --expect <hash> --requested ${model}/${effort}`]) {
+      assert.ok(skill.includes(`\`${command}\``), command);
+    }
   });
 }
+
+test('the whole Codex claims skill omits Claude dispatch and transcript instructions', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.doesNotMatch(skill, /subagent_type|gate reply|transcript|--packet|this adapter replaces the Claude dispatch/);
+});
+
+test('the Codex claims skill leaves prompt assembly and the report hash to the runner', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.doesNotMatch(skill, /Keep the last line, `review hash: <hash>`|Copy the `changed units:`/);
+  assert.match(skill, /The runner builds the review prompt\. Take `reviewHash` from the report\./);
+});
+
+for (const [passage, words] of [
+  ['packet step', '1b. **Packet'],
+  ['review notifications', 'Background notifications start new turns. While review runs, report it pending and stop.'],
+  ['large-list citation advice', 'Put row evidence in cells or row evidence comments.'],
+  ['large-list excerpt advice', 'Cite an excerpt instead of a long source cited directly.'],
+  ['findings', 'Record before acting.'],
+  ['merits decision', 'only at the user’s request.'],
+]) {
+  test(`the Codex installer refuses a claims skill missing its ${passage} passage`, t => {
+    const root = project(t), packageRoot = project(t);
+    for (const folder of 'bin schema hooks agents skills/research-claims-gate workflows commands scripts vault-template .claude-plugin docs'.split(' ')) {
+      mkdirSync(join(packageRoot, folder), { recursive: true });
+    }
+    for (const file of ['package.json', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md',
+      'agents/claims-reviewer.md', 'agents/lesson-reader.md', 'agents/short-reader.md']) {
+      writeFileSync(join(packageRoot, file), readFileSync(join(REPO_ROOT, file)));
+    }
+    const source = join(packageRoot, CLAIMS_SKILL);
+    const text = readFileSync(join(REPO_ROOT, CLAIMS_SKILL), 'utf8').replace(words, '');
+    writeFileSync(source, text);
+    assert.throws(() => manageCodex(root, 'install', { packageRoot }), {
+      message: `claims gate skill is missing its ${passage} passage: ${words}`,
+    });
+    assert.deepEqual(readdirSync(root), []);
+    assert.equal(readFileSync(source, 'utf8'), text);
+  });
+}
+
+test('the generated Codex claims workflow asks only the corrected section and keeps the supported one', async t => {
+  const { skill, cli, root } = installedSkill(t, 'research-claims-gate');
+  const scratch = project(t);
+  const entry = '2026-01-01-fx-experiment';
+  fixtureVault(join(root, 'vault'));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"vault"}');
+  const draft = join(root, 'draft.md');
+  const original = `# Disputed\n\n${entry} printed 43.\n\n# Supported\n\n${entry} ran with 7.\n`;
+  writeFileSync(draft, original);
+  const report = join(scratch, 'review.json');
+  const review = runCodexReview(teachGate, { draft, out: report, vault: join(root, 'vault') }, { spawn: (_command, _args, { input }) => {
+    const round = /"round": "(r-[a-f0-9]+)"/.exec(input)?.[1];
+    assert.ok(round);
+    const evidence = [{ id: entry, quote: 'Ran it with 7; it printed 42.' }];
+    const units = [
+      { unit: 'u1', result: 'reviewed', claims: [{ claim: 'It printed 43.', verdict: 'unsupported', evidence: [], fix: 'Change 43 to 42.', pin: '' }] },
+      { unit: 'u2', result: 'reviewed', claims: [{ claim: 'It ran with 7.', verdict: 'supported', evidence, fix: '', pin: '' }] },
+    ];
+    const text = JSON.stringify({ round, units, outside: [] });
+    const events = [{ type: 'item.completed', item: { type: 'agent_message', text } }, { type: 'turn.completed' }];
+    return { status: 0, stdout: events.map(event => JSON.stringify(event)).join('\n'), stderr: '' };
+  } });
+  assert.equal(review.verdict, 'FAIL-as-sent');
+  const output = captureCommandOutput(t);
+  const follow = async command => {
+    const prefix = `${cli} ${command} `;
+    const line = skill.split('\n').find(line => line.startsWith(prefix));
+    assert.ok(line, `the claims skill shows a launcher command for ${command}`);
+    const values = { '<draft>': draft, '<new-report.json>': report, '<reviewHash>': review.reviewHash };
+    const args = line.slice(cli.length + 1).split(' ').map(word => values[word] ?? word);
+    output.stdout = output.stderr = '';
+    assert.equal(await runGate(parseArgs([...args, '--cwd', root])), 0, output.stderr);
+  };
+  await follow('gate record');
+  writeFileSync(draft, original.replace('43', '42'));
+  await follow('gate evidence');
+  assert.match(output.stdout, /^changed units: sec:disputed$/m);
+  assert.match(output.stderr, /^gate: not asked again, supported in a failed round: sec:supported$/m);
+});
+
+test('the Codex orchestrate skill points to the claims gate without its packet step', t => {
+  const { skill } = installedSkill(t, 'research-orchestrate');
+  assert.match(skill, /Run the `research-claims-gate` skill on the synthesis entry file/);
+  assert.doesNotMatch(skill, /its step 1b/);
+});
+
+test('the generated Codex lesson-reader dispatch uses the checked launcher', t => {
+  const { skill } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
+  const dispatch = '`teach lint` must be clean first. Then the reader gate: dispatch ONE `research-vault-lesson-reader` agent (';
+  const line = skill.split('\n').find(line => line.startsWith(dispatch));
+  const command = 'host review codex --model gpt-6.1-sol --effort high --role lesson-reader --draft <path> --out <new-report.json>';
+  assert.ok(line?.startsWith(`${dispatch}fresh Codex CLI review using \`${command}\``), line);
+  const main = installedSkill(t, 'research-teach');
+  assert.ok(main.skill.includes(`\n- CLI: \`${main.cli}\`.`), `CLI for lesson-reader must be ${main.cli}`);
+});
 
 test('the Codex orchestrate skill names a script pinned in the installation manifest', t => {
   const root = project(t);
@@ -543,8 +651,12 @@ test('the Codex orchestrate script runs the pinned launcher, not the path args.c
   assert.ok(script.includes('cli = not read in this Codex copy: every command runs the launcher of section 0'), 'the args comment names the launcher');
 });
 
-test('the Codex adapter in every generated skill carries the fixed research warning', t => {
+test('the Codex adapter carries the fixed research warning except in the claims skill', t => {
   for (const [name, body] of generatedMarkdown(t)) {
+    if (name === `.agents/${CLAIMS_SKILL}`) {
+      assert.ok(!body.toString().includes(UNPROTECTED_RESEARCH_WARNING));
+      continue;
+    }
     const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
     const line = adapter.split('\n').find(line => line.startsWith('This host runs research unprotected.'));
     assert.equal(line?.slice(line.indexOf('Unprotected web research.')), UNPROTECTED_RESEARCH_WARNING, name);
@@ -569,10 +681,10 @@ test('only the generated research skill and command adapter point to Unprotected
   }
 });
 
-test('every generated adapter tells the session to repeat the warning in the final answer', t => {
+test('every generated web research warning calls for repeating it in the final answer', t => {
   for (const [name, body] of generatedMarkdown(t)) {
     const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
-    assert.match(adapter, /Repeat the warning in the final answer\./, name);
+    assert.equal(adapter.includes('Repeat the warning in the final answer.'), name !== `.agents/${CLAIMS_SKILL}`, name);
   }
 });
 

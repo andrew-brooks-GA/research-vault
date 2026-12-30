@@ -8,6 +8,7 @@ import { isRecord, parseJson } from './unknowns.ts';
 import { JSON_INDENT } from './units.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from './research-warning.ts';
 import { codexInstructions } from './codex-policy.ts';
+import { codexClaimsSkill } from './codex-claims-skill.ts';
 
 type InstallationOptions = {
   packageRoot?: string | undefined;
@@ -37,6 +38,7 @@ type ManageResult =
 export const PACKAGE_ROOT: string = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const MANIFEST = '.research-vault-host/codex-install.json';
 const PAYLOAD = '.research-vault-host/codex/package';
+const CLAIMS_SKILL = 'skills/research-claims-gate/SKILL.md';
 const ORCHESTRATE_SKILL = 'skills/research-orchestrate/SKILL.md';
 const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
 const FRONTMATTER_OPEN_LENGTH = 4;
@@ -100,10 +102,11 @@ function unprotectedSkill(text: string): string {
     .replace(/^- In a protected run .*\n/m, '')
     .replace('final answer (§3).', 'final answer (Unprotected mode).')
     .replace('the protected step may fetch pages again as needed to check quotes.', 'the old flow still fetches pages again for quote checks.')
+    .replace("; when this run stored page text, its step 1b can cut the first round's evidence to a packet with this run's key", '')
     .replace("and pass its text, adapted to the question, as the Workflow tool's script.", 'for the numbered Write steps used in sequential mode.');
 }
 
-function generatedSkill(text: string, project: string, launcher: string, model: string, effort: string, research: boolean) {
+function generatedSkill(text: string, project: string, launcher: string, model: string, effort: string, name: string) {
   const root = join(project, PAYLOAD);
   // The launcher is already absolute, so drop the Claude-only resolution sentence.
   text = text.replace(/(^- CLI: `[^`\n]+`\.) Use the full CLI path[^.\n]*\.(?= |$)/gm, '$1');
@@ -113,20 +116,23 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
   text = text.replace('${CLAUDE_PLUGIN_ROOT}/' + ORCHESTRATE_WORKFLOW, () => join(project, '.agents', ORCHESTRATE_WORKFLOW));
   text = text.replace(/"\$\{CLAUDE_PLUGIN_ROOT\}([^"\n]*)"/g, (_: string, tail: string) => shellQuote(root + tail));
   text = text.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root);
-  text = text.replace(/Agent tool, `subagent_type: research-vault:claims-reviewer` \(use the qualified name\), no `model`, not a fork/g,
-    'fresh Codex CLI review using `host review codex --role claims-reviewer --draft <path> --out <new-report.json>`, with the evidence IDs passed through --extra');
+  const cli = `node ${shellQuote(launcher)}`;
+  if (name === CLAIMS_SKILL) text = codexClaimsSkill(text, cli, model, effort);
   text = text.replace(/Agent tool, `subagent_type: research-vault:lesson-reader`, no `model`, not a fork/g,
     'fresh Codex CLI review using `host review codex --role lesson-reader --draft <path> --out <new-report.json>`');
   text = text.replaceAll('research-vault:claims-reviewer', 'research-vault-claims-reviewer').replaceAll('research-vault:lesson-reader', 'research-vault-lesson-reader');
   text = text.replace('Agent tool, `subagent_type: research-vault:short-reader`, no `model`, not a fork', 'the custom agent of that name, in a fresh session')
     .replaceAll('research-vault:short-reader', 'research-vault-short-reader');
   const end = text.startsWith('---\n') ? text.indexOf('\n---\n', FRONTMATTER_OPEN_LENGTH) + FRONTMATTER_CLOSE_LENGTH : 0;
-  const researchSteps = research
+  const adapter = text.slice(0, end) + '\n## Codex adapter\n\n' +
+    `Run CLI commands with \`${cli}\` from the bound project. This launcher checks the installed package before execution. Read the resolved vault's AGENTS.md before writing entries.\n\n`;
+  const questions = 'Use the available Codex question dialog, or ask the questions in chat when none exists.';
+  if (name === CLAIMS_SKILL) return adapter + questions + '\n\n' + text.slice(end);
+  const researchSteps = name === ORCHESTRATE_SKILL || name === 'commands/research.md'
     ? " The old flow's quote check fetches a page again when the vault holds no text for it or the stored text lacks a quote. If they agree or no user is present, use the sequential steps in Unprotected mode."
     : '';
-  return (text.slice(0, end) + '\n## Codex adapter\n\n' +
-    `Run CLI commands with \`node ${shellQuote(launcher)}\` from the bound project. This launcher checks the installed package before execution. Read the resolved vault's AGENTS.md before writing entries.\n\n` +
-    'Use the available Codex question dialog, or ask the questions in chat when none exists. AskUserQuestion below describes the Claude interface, not a required Codex tool. Before any web research, explicitly search the vault: hosted web searches may not trigger local hooks.\n\n' +
+  return (adapter +
+    `${questions} AskUserQuestion below describes the Claude interface, not a required Codex tool. Before any web research, explicitly search the vault: hosted web searches may not trigger local hooks.\n\n` +
     `This host runs research unprotected. Show this warning before any unprotected web request and ask a user once whether to proceed.${researchSteps} Repeat the warning in the final answer. ${UNPROTECTED_RESEARCH_WARNING}\n\n` +
     'For reviews, this adapter replaces the Claude dispatch instructions below: use the installed CLI host review codex --role claims-reviewer (or lesson-reader) --draft <absolute-file> --out <new-report.json>, adding --extra <ids> for evidence not cited in the draft. It starts a fresh read-only CLI session with project instructions disabled, and does not write the claims ledger. For claims review, record the report with gate record <draft> --reply <report.json> --expect <reviewHash>, using the same --extra ids. Follow gate next <draft> and pass --final to the host review when the next step calls for a final round. Never substitute author self-review, reuse a conversation, or call a failed process a PASS. The generated custom agents are also available for explicit native dispatch where supported; their instructions are not an enforced Claude tool allowlist. The CLI review sandbox likewise does not restrict which files can be read; the evidence-only scope is an instruction.\n\n' + text.slice(end)).replaceAll('host review codex --role', `host review codex --model ${model} --effort ${effort} --role`);
 }
@@ -149,7 +155,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
     if (name === ORCHESTRATE_WORKFLOW) files.set(destination, Buffer.from(generatedWorkflow(text.toString(), launcher)));
     else if (name.endsWith('.md')) {
       const body = name === ORCHESTRATE_SKILL ? unprotectedSkill(text.toString()) : text.toString();
-      files.set(destination, Buffer.from(generatedSkill(body, project, launcher, model, effort, name === ORCHESTRATE_SKILL)));
+      files.set(destination, Buffer.from(generatedSkill(body, project, launcher, model, effort, name)));
     }
     else files.set(destination, text);
   }
@@ -162,7 +168,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
         .replace('then follow the protected workflow and close out from its report. If protected setup is unavailable or the requested vault cannot run protected from this project, follow the skill\'s unprotected consent rule and show the following warning before any web request and again in the final answer.',
           'then follow the skill’s sequential unprotected steps and the warning and consent rule in the Codex adapter.');
     }
-    files.set(`.agents/skills/${task}/SKILL.md`, Buffer.from(generatedSkill(body, project, launcher, model, effort, task === 'research')));
+    files.set(`.agents/skills/${task}/SKILL.md`, Buffer.from(generatedSkill(body, project, launcher, model, effort, name)));
     files.set(`.agents/skills/${task}/agents/openai.yaml`, Buffer.from('policy:\n  allow_implicit_invocation: false\n'));
   }
   for (const role of ['claims-reviewer', 'lesson-reader', 'short-reader']) {

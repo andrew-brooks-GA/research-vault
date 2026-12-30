@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `host review codex` takes `--timeout <minutes>`, a whole number from 1 to 120. The default stays three minutes. A review that reaches its limit exits 2, writes no report and names the option.
 - A Codex claims reviewer gets one reply format, a bare JSON object with an example that fits the schema. Before, its instructions also asked for a table and for a fenced block with a verdict line. `gate evidence <draft> --changed --bare` prints the same instructions for a native Codex reviewer. The instructions for Claude's reviewers and `agents/claims-reviewer.md` do not change, so recorded approvals stay.
 - A Codex claims reviewer that cannot open the draft or a listed entry says so in its reply. `host review codex` then exits 2 and writes no report, and `gate record` refuses the reply and adds no row. Before, a blocked read could be recorded as a failed review.
+- The claims-gate skill that `host install codex` writes is one procedure for Codex, with the installed launcher, model and effort. It covers corrections, time limits, unusable replies, final rounds, decisions and a native reviewer when the CLI is not available. Before, it kept steps that only Claude Code can follow. Run `host install codex` again to update a project.
 
 ### Capture
 
