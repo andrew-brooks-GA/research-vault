@@ -357,6 +357,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-round.ts', 'test/gate-pins.test.mjs', 'the review hash binds dispatch inputs'],
   ['bin/lib/gate-ledger.ts', 'test/pin-evidence.test.mjs', 'the CLI tests inspect the claims ledger row and compare the file bytes on refusal'],
   ['bin/lib/gate-record.ts', 'test/pin-evidence.test.mjs', 'a changed pin print refuses a record with a diagnostic and leaves the claims ledger untouched', 'or the evidence of a pin'],
+  ['bin/commands/gate.ts', 'test/gate-command.test.mjs', 'gate record gives the report-response size diagnostic', 'the response in the --reply report is over'],
   ['bin/commands/gate.ts', 'test/pin-evidence.test.mjs', 'the CLI prints the review hash that the recorder takes through --expect', 'review hash:'],
   ['bin/lib/pin-evidence.ts', 'test/pin-evidence.test.mjs', 'literal digests pin the evidence projection order and SHA-256 encoding'],
   ['test/helpers.mjs', 'test/pin-evidence.test.mjs', 'the tests use the vault fixture IDs and the version key and value of the code repository fixture', '2026-01-01-fx-doc'],

@@ -70,16 +70,20 @@ function reviewDetail(value: string | undefined) {
   return { model: model || 'unknown', effort: effort || 'unknown' };
 }
 
-function decodeReply(bytes: Buffer) {
+export function decodeReply(bytes: Buffer) {
   const text = bytes.toString('utf8');
-  let report;
-  try { report = parseJson(text); } catch { return { text }; }
-  if (!isRecord(report) || report.host !== 'codex' || typeof report.response !== 'string') return { text };
-  const detail = `${report.configuredModel}/${report.configuredEffort}`;
+  let body;
+  try { body = parseJson(text); } catch { body = undefined; }
+  if (!isRecord(body) || body.host !== 'codex' || typeof body.response !== 'string') {
+    return { text, requested: undefined, report: false };
+  }
+  const { response, configuredModel, configuredEffort } = body;
+  const detail = typeof configuredModel === 'string' && typeof configuredEffort === 'string'
+    ? `${configuredModel}/${configuredEffort}` : undefined;
   return {
-    text: report.response,
-    requested: REVIEW_DETAIL.test(detail) && typeof report.configuredModel === 'string' &&
-      typeof report.configuredEffort === 'string' ? detail : undefined,
+    text: response,
+    requested: detail && REVIEW_DETAIL.test(detail) ? detail : undefined,
+    report: true,
   };
 }
 

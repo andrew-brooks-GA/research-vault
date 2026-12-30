@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import * as gate from '../bin/commands/gate.ts';
-import { testEnv } from './helpers.mjs';
+import { gateReplyText, outsideVaultRepo, testEnv } from './helpers.mjs';
 
 const hash = 'A'.repeat(64);
 const dispatch = 'b'.repeat(64);
@@ -105,4 +109,63 @@ test('gate renderer writes indented JSON and diagnostics to their streams and re
     ],
   });
   assert.deepEqual(captured, { status: 2, stdout: '{\n  "entries": [\n    "source-id"\n  ]\n}\n', stderr: 'diagnostic\n' });
+});
+
+const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+const REPLY_LIMIT = 262_144;
+
+function reportFixture(t) {
+  const { cwd, vault } = outsideVaultRepo(t);
+  const ledger = join(cwd, '.research-vault-ledger.jsonl');
+  const run = (command, ...options) => {
+    const { status, stdout, stderr, error } = spawnSync(process.execPath,
+      [CLI, 'gate', command, 'draft.md', '--vault', vault, ...options],
+      { cwd, env: testEnv(), encoding: 'utf8', timeout: 10_000 });
+    assert.ifError(error);
+    return { status, stdout, stderr };
+  };
+  const evidence = run('evidence', '--changed', '--json');
+  assert.equal(evidence.status, 0, evidence.stderr);
+  const round = JSON.parse(evidence.stdout);
+  return {
+    ledger, vault, answer: gateReplyText(round),
+    writeReport(fields) {
+      const bytes = Buffer.from(JSON.stringify({ host: 'codex', reviewHash: round.reviewHash, ...fields }));
+      writeFileSync(join(cwd, 'report.json'), bytes);
+      return bytes;
+    },
+    record: () => run('record', '--reply', 'report.json', '--expect', round.reviewHash),
+  };
+}
+
+test('gate record keeps the settings and deduplicates a large Codex report with a small response', t => {
+  const { ledger, vault, answer, writeReport, record } = reportFixture(t);
+  const dependencies = Object.fromEntries(Array.from({ length: 4096 }, (_, index) =>
+    [join(vault, 'sources', `2026-01-01-dependency-${index}.md`), dispatch]));
+  const report = writeReport({ configuredModel: 'fixture-model', configuredEffort: 'high', dependencies, response: answer });
+  assert.ok(Buffer.byteLength(answer) < REPLY_LIMIT && report.length > REPLY_LIMIT);
+
+  const first = record();
+  assert.equal(first.status, 0, first.stderr);
+  const saved = readFileSync(ledger, 'utf8');
+  const row = JSON.parse(saved);
+  assert.equal(row.verdict, 'PASS');
+  assert.deepEqual(row.reviewedBy.requested, { model: 'fixture-model', effort: 'high' });
+  assert.equal(row.reply, createHash('sha256').update(report).digest('hex'));
+  assert.deepEqual(record(), { status: 0, stdout: 'already recorded\n', stderr: '' });
+  assert.equal(readFileSync(ledger, 'utf8'), saved);
+});
+
+test('gate record refuses a Codex report whose response exceeds the UTF-8 byte limit', t => {
+  const { ledger, writeReport, record } = reportFixture(t);
+  const response = 'é'.repeat(REPLY_LIMIT / 2 + 1);
+  assert.ok(response.length < REPLY_LIMIT && Buffer.byteLength(response) > REPLY_LIMIT);
+  writeReport({ response });
+
+  const refused = record();
+  assert.equal(existsSync(ledger), false);
+  assert.deepEqual(refused, {
+    status: 1, stdout: '',
+    stderr: 'gate: draft.md: the response in the --reply report is over 262144 bytes; nothing recorded\n',
+  });
 });

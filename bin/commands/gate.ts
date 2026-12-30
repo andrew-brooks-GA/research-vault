@@ -8,7 +8,7 @@ import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
-import { pendingParts, REVIEW_DETAIL } from '../lib/gate-record.ts';
+import { decodeReply, pendingParts, REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { saveTranscriptReply } from '../lib/reply-transcript.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
@@ -30,13 +30,15 @@ import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import type { ExitCode } from '../lib/exit-codes.ts';
-import { JSON_INDENT } from '../lib/units.ts';
+import { JSON_INDENT, MIB } from '../lib/units.ts';
 
 type StagedGate = ReturnType<typeof teachGate.stagedGates>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const REPORT_MAX_MIB = 16;
+const REPORT_MAX_BYTES = REPORT_MAX_MIB * MIB;
 // Keep packet refusal messages readable at their usual lengths.
 const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
@@ -390,12 +392,19 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
   let reply;
   if (request.reply) {
+    const file = screenName(request.file);
+    const fileSizeRefusal = (limit: number) => refusal(`gate: ${file}: --reply is not a file of at most ${limit} bytes; nothing recorded`);
     const path = resolve(cwd, request.reply);
     const stat = statSync(path, { throwIfNoEntry: false });
-    const problem = `gate: ${screenName(request.file)}: --reply is not a file of at most ${REPLY_MAX_BYTES} bytes; nothing recorded`;
-    if (!stat?.isFile() || stat.size > REPLY_MAX_BYTES) return refusal(problem);
+    if (!stat?.isFile() || stat.size > REPORT_MAX_BYTES) return fileSizeRefusal(REPORT_MAX_BYTES);
     reply = readFileSync(path);
-    if (reply.length > REPLY_MAX_BYTES) return refusal(problem);
+    if (reply.length > REPORT_MAX_BYTES) return fileSizeRefusal(REPORT_MAX_BYTES);
+    const { text, report } = decodeReply(reply);
+    if ((report ? Buffer.byteLength(text) : reply.length) > REPLY_MAX_BYTES) {
+      return report
+        ? refusal(`gate: ${file}: the response in the --reply report is over ${REPLY_MAX_BYTES} bytes; nothing recorded`)
+        : fileSizeRefusal(REPLY_MAX_BYTES);
+    }
   }
   const replies = request.replies && resolve(cwd, request.replies);
   const recorded = teachGate.record(repoRoot, absoluteFile, vaultPath, { ...request, reply, replies }, now);

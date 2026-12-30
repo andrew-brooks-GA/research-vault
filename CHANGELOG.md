@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Claims gate
+
+- `gate record --reply` accepts a Codex review report of up to 16 MiB when the answer in it is at most 262,144 bytes. Before, the list of vault entries in the report could make it too large to record.
+
 ### Documentation
 
 - The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.
