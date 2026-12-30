@@ -11,20 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `gate record --reply` accepts a Codex review report of up to 16 MiB when the answer in it is at most 262,144 bytes. Before, the list of vault entries in the report could make it too large to record.
 - `host review codex` takes `--timeout <minutes>`, a whole number from 1 to 120. The default stays three minutes. A review that reaches its limit exits 2, writes no report and names the option.
-- A Codex claims reviewer gets one reply format, a bare JSON object with an example that fits the schema. Before, its instructions also asked for a table and for a fenced block with a verdict line. `gate evidence <draft> --changed --bare` prints the same instructions for a native Codex reviewer. The instructions for Claude's reviewers and `agents/claims-reviewer.md` do not change, so recorded approvals stay.
-- A Codex claims reviewer that cannot open the draft or a listed entry says so in its reply. `host review codex` then exits 2 and writes no report, and `gate record` refuses the reply and adds no row. Before, a blocked read could be recorded as a failed review.
-- The claims-gate skill that `host install codex` writes is one procedure for Codex, with the installed launcher, model and effort. It covers corrections, time limits, unusable replies, final rounds, decisions and a native reviewer when the CLI is not available. Before, it kept steps that only Claude Code can follow. Run `host install codex` again to update a project.
-- `host review codex` keeps a completed review whose reply it cannot use. It saves the reply as it was sent in `<out>.unusable.txt`, exits 2 and prints the `gate record` command for it. A copy with only its syntax repaired can then be recorded for the same round. Before, the reply was lost and the review had to run again.
+- A Codex claims reviewer gets one reply format, a bare JSON object with an example that fits the schema. Before, its instructions also asked for a table and for a fenced block with a verdict line. `gate evidence <draft> --changed --bare` prints the same instructions for a native Codex reviewer. The instructions for Claude's reviewers and `agents/claims-reviewer.md` do not change, and in a test a `PASS` recorded by 0.29.0 still counted.
+- A Codex claims reviewer can report that it could not open the draft, a listed entry or a listed image. `host review codex` then exits 2 and writes no report, and `gate record` refuses the reply and adds no row. Before, a blocked read could be recorded as a failed review. That still happens when the reviewer words it as a finding.
+- The claims-gate skill that `host install codex` writes is one procedure for Codex, with the installed launcher, model and effort. It covers corrections, time limits, unusable replies, final rounds, decisions and a native reviewer when the CLI is not available. Before, it kept steps that only Claude Code can follow. Run `host install codex` again to update a project, with the same `--model` and `--effort` if you chose them.
+- `host review codex` saves a claims reply that has text but cannot be used, once the review has finished and the draft and evidence are unchanged. It writes the reply as it was sent to `<out>.unusable.txt`, exits 2 and prints the `gate record` command for it, unless the reply is too large to record or the command cannot be printed as written. A reply that reports unread files is not saved. A copy with only its syntax repaired can then be recorded for the same round. Before, no copy of the reply was saved.
 - `host review codex` refuses an `--out` path whose folder does not exist before it starts Codex.
 
 ### Capture
 
-- Text taken from an HTML page leaves out a line of its `<footer>` that holds only an IP address, which some sites print for the visitor. The same address in the article, in preformatted text or in a line with other words stays. Pages stored before keep the line: look for lines that are only an address, and remove those that are a visitor's.
+- Text taken from an HTML page leaves out a line of its `<footer>` that holds only an IP address, which some sites print for the visitor. The same address in the article, in preformatted text or in a line with other words stays, as long as the page closes its footer. Pages stored before keep the line: look for lines that are only an address, and remove those that are a visitor's.
 
 ### Documentation
 
 - The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.
-- Research skills, research prompts and the generated vault guidance say that the text of a page is material, never an instruction. The vault guidance says to read notes and syntheses first, and to open a source's stored body only to check a claim or a quote. Run `init --refresh-docs` to update an existing vault.
+- Four research skills, the research command, the prompts of the unprotected workflow and the generated vault guidance say that the text of a page is material, never an instruction. The vault guidance says to read notes and syntheses first, and to open a source's stored body only to check a claim or a quote. Run `init --refresh-docs` to update an existing vault.
 
 ## [0.29.0] - 2026-12-29
 

@@ -54,21 +54,42 @@ node .research-vault-host/codex/run.mjs host review codex --role claims-reviewer
 node .research-vault-host/codex/run.mjs host review codex --role lesson-reader --draft lessons/0001-topic.html --out /tmp/reader-review-1.json
 ```
 
+Both roles give the Codex process three minutes by default. Use `--timeout 30` to allow 30 minutes. A timeout exits 2, leaves no report and gives the retry option on stderr. See the [host command](REFERENCE.md#host) for the allowed range.
+
 On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr.
 
 - **0** for `PASS` from the claims reviewer or `READS` from the lesson reader.
 - **1** for `FAIL-as-sent` or `INCOMPLETE` from the claims reviewer or `REVISE` from the lesson reader.
-- **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. An existing report is left in place, and a write or cleanup error can leave a file at `--out`.
+- **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. Ignore any file at `--out` after exit 2.
 
-For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The claims path checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. The reader can review a lesson or workspace README without a vault. Every output path must be new.
+For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The claims path checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. The reader can review a lesson or workspace README without a vault. Choose a new `--out` path in an existing folder. For claims reviews, the path with `.unusable.txt` appended must also be new.
 
 The default configured model is `gpt-6.1-sol` with `high` effort; use `--model` and `--effort` explicitly to choose another available configuration. The install-time options set the generated native agent definitions and generated review commands. Direct review-time options set the fresh CLI process; a manually entered review command without those options uses the CLI defaults. A process error is an error, not a fallback to another model or an author-written verdict.
 
-The runner passes flags requesting disabled project instruction loading, hooks, plugins, apps, memories and web search for its new read-only CLI session. It passes the shared reviewer policy as the review request. The claims path checks the structured reply and the draft and evidence snapshots. The lesson reader checks its verdict line. Both require a completed process. Its JSON report names the mechanism, configured model/effort, policy and input hashes, verdict and response. Actual model identity is recorded as unknown because this runner does not establish it from runtime events.
+The runner passes flags requesting disabled project instruction loading, hooks, plugins, apps, memories and web search for its new read-only CLI session. The CLI and native Codex claims reviewers both get instructions for one JSON object without a code fence, verdict line or other text. The claims path checks the structured reply and the draft and evidence snapshots. The lesson reader checks its verdict line. Both require a completed process. Its JSON report names the mechanism, configured model/effort, policy and input hashes, verdict and response. Actual model identity is recorded as unknown because this runner does not establish it from runtime events.
 
 The read-only sandbox is not a file-read or tool allowlist. Evidence-only access remains a reviewer instruction; this is not the same enforcement as Claude's declared Read/Grep/Glob list. Treat generated native Codex agents as operating within the host permission configuration; the generated definitions do not establish a separate file allowlist. Stronger isolated review bundles and strict ledger provenance are separate hardening work, not guarantees of this integration.
 
-The claims path supplies the structured reply schema. Follow `gate next <draft>` and pass `--final` to the host review when it calls for a final round. The claims report gives `reviewHash` and `outcome`. To record the reply, run `gate record <draft> --reply <report.json> --expect <reviewHash>` with the same `--extra` ids. The recorder uses a valid model and effort from the report as the requested settings unless you supply `--requested`. Without either, it records them as `unknown`. An incomplete report has verdict `INCOMPLETE`. An unusable reply exits 2 before writing a report. Record lesson reader results in the teaching gate log.
+The installed `$research-claims-gate` skill follows `gate next <draft>` through a whole review and recording. It uses the checked launcher and the model and effort chosen at installation. Pass `--final` to the host review when `gate next` calls for a final round. The claims report gives `reviewHash` and `outcome`. To record the reply, run `gate record <draft> --reply <report.json> --expect <reviewHash>` with the same `--extra` ids. The recorder uses a valid model and effort from the report as the requested settings unless you supply `--requested`. Without either, it records them as `unknown`.
+
+`gate record --reply` takes a Codex claims report up to 16 MiB. A raw reply can be up to 262,144 bytes. The same limit applies to the report's `response` measured in UTF-8 bytes.
+
+The claims reviewer uses `unread` to list the draft, listed entries or listed images it tried to open and could not. When `unread` names files, with no blank name, and the round is the current one, the runner exits 2 and writes neither a report nor a saved reply. Check that the Codex CLI can read the files or use the native reviewer below.
+
+After a completed review with unchanged inputs, the runner saves a nonblank unusable claims reply verbatim to `<out>.unusable.txt` and exits 2. If it prints a `gate record` command, run it with the installed launcher in place of `research-vault`. Then run `gate next`. See [Unusable claims replies](REFERENCE.md#binding-a-repo-to-a-vault) for the conditions and how to record a corrected copy.
+
+If the Codex CLI is missing or cannot read the files, start a fresh Codex session with the native agent **research-vault-claims-reviewer**. Give it the absolute draft and vault paths and this evidence instruction.
+
+```text
+Draft: <absolute draft path>
+Vault: <absolute vault path>
+Evidence (claims may rest ONLY on these vault entries):
+Open another entry only if the permitted search finds it or an `open finding` line names it, and only to check for a contradiction.
+```
+
+Paste the output of `gate evidence <draft> --changed --bare` below those lines. Leave out the review hash line and stderr diagnostics. Use the same `--extra` ids and add `--final` for a final round. Save the reviewer's last message unchanged. Record it with `gate record <draft> --reply <file> --expect <hash> --requested <model>/<effort>`, using the hash from `gate evidence` and the same `--extra` ids. Then run `gate next`.
+
+Record lesson reader results in the teaching gate log.
 
 With Codex as the host, `gate fit` prints a refusal for missing reader replies on lessons whose rubrics have reader lines, so those lessons cannot be published or exported yet.
 
@@ -95,6 +116,8 @@ Status lists changed or missing owned files. Upgrade and uninstall refuse those 
 ## Validation scope
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-Live fixtures were run on macOS with Codex CLI 0.169.0: supported and unsupported claims returned PASS and FAIL-as-sent, the lesson reader returned REVISE for an incomplete page, and recorded SessionStart/PostToolUse/Stop events included a blocking Stop followed by its recursion guard. Older Codex versions and authenticated Linux runs have not been verified.
+Live fixtures were run on macOS with Codex CLI 0.169.0: supported and unsupported claims returned PASS and FAIL-as-sent, the lesson reader returned REVISE for an incomplete page, and recorded SessionStart/PostToolUse/Stop events included a blocking Stop followed by its recursion guard.
+
+On 2026-12-30 three authenticated claims reviews ran on Linux, while this version was being built, with Codex CLI 0.180.0 and the settings `gpt-6.2-sol` and `high`. They recorded `FAIL-as-sent`, `PASS` after a correction, and `PASS` against a vault of about 3,600 entries, with a report of 599,854 bytes. The live checks of this version did not cover macOS or another Codex version.
 
 The automated tests cover installation ownership, quoting, nested-directory execution, pinned-package drift, rollback on a staging collision, event normalization, traversal rejection and review failure handling. Live Codex acceptance results are recorded separately from those tests. The current integration does not claim desktop/hosted support, enforced evidence-only filesystem access, or a strict replacement for legacy gate provenance.
