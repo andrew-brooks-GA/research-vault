@@ -1,73 +1,44 @@
 # Research Vault
 
-**Look it up once. Keep the answer, the source, and the date you checked it.**
-
 [![CI](https://github.com/andrew-brooks-GA/research-vault/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-brooks-GA/research-vault/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node ≥24.12.0](https://img.shields.io/badge/node-%E2%89%A524.12.0-brightgreen.svg)
 ![runtime dependencies: 0](https://img.shields.io/badge/runtime_dependencies-0-brightgreen.svg)
 
-You researched it. You made a decision. Three months later: *why did we do it this way?*
+Research Vault is a Claude Code plugin that keeps research in a folder of linked Markdown files. Claude can reuse what it found in earlier sessions, trace it back to its sources, and see which findings need checking again. Your code and documents can cite the research directly.
 
-Research Vault is a Claude Code plugin that saves the answer in a folder of Markdown files, next to where it came from. Your code can point to it, and you can find out when it needs another look.
+## Architecture
 
-**Just want to try it?** [Three steps, start here](#try-it).
-
-## What you can ask for
-
-| Say this to Claude | What you get |
-|---|---|
-| "Research how other teams handle webhook retries." | An answer with sources, saved for next time |
-| "Save this page and what we learned from it." | A dated note you can find again |
-| "What needs another look?" | The notes that are due for a check |
-| "Check this design doc against our notes." | The claims your notes don't back up |
-| "Teach me how retries can go wrong." | Short lessons built on the same evidence |
-
-Use one. Ignore the rest until you need them.
-
-## What it looks like in your code
-
-**1. You leave a comment** that names a saved note and the version it's about:
-
-```ts
-// Stripe makes no retries by default, per 2026-12-29-stripe-node-automatic-retries@stripe=12.18.0
-export async function createCustomer(stripe, details) {
-  return retryThreeTimes(() => stripe.customers.create(details));
-}
+```mermaid
+flowchart LR
+  skills["Skills"] --> cli["CLI"]
+  skills --> agents["Agents"]
+  cli --> core["Shared code"]
+  agents -->|hand in findings| server["Research server"]
+  server --> core
+  hooks["Hooks"] --> core
+  repo["Your repo"] -->|citations| core
+  core <--> vault[("Vault")]
 ```
 
-**2. Someone upgrades Stripe to version 13,** which [retries some failed requests by itself](https://github.com/stripe/stripe-node/wiki/Migration-guide-for-v13). Your code didn't change. Now both can retry the same request.
+- **Vault:** the data. Sources, notes, conclusions, experiments, snippets and open questions, as linked Markdown files in a folder you own, separate from the plugin.
+- **CLI and shared code:** the fixed rules. Node code with no runtime dependencies validates and searches entries, checks citations and versions, and flags what is out of date. The CLI, the hooks and the research server all use it.
+- **Skills:** the procedures Claude follows to research, capture, cite, review and teach.
+- **Agents:** the judgement. Separate agents read web pages, draw conclusions, and check claims against the evidence.
+- **Research server:** a local MCP server used in protected research runs. It validates what agents hand in, gives reviewers the evidence, and writes entries to the vault.
+- **Hooks:** the automatic steps. They count stale entries when a session starts, show matching entries before a web search, and fix formatting across the vault after Claude edits an entry. They can also hold the end of a turn when a changed document that needs review has not passed it.
 
-**3. The `check` command points at the function:**
+Code checks what can be checked exactly, agents judge meaning, and you decide what neither can settle.
 
-```text
-STALE     src/customers.ts:1 createCustomer  2026-12-29-stripe-node-automatic-retries  (stripe 12.18.0 -> 13.0.0; verification required)
-```
+When you ask a question, Claude searches the vault first and researches only what is missing, out of date or unverified. It saves the sources, along with notes and conclusions that link back to them. Each entry is due for rechecking after a set interval, usually 90 days for a tool's API.
 
-Stale means "look again", not "broken". Still fine? Update the version in the comment. Not fine? You know which function to fix.
+**Prompt injection.** A web page can contain text written to steer an agent. In a protected research run, the agents that handle page text are given no shell or file tools, and the plugin relies on Claude Code to enforce that. Code validates what they hand in, filters hidden characters, restricts markup in prose, and checks quotes against the page text. Another agent reviews the proposed notes and conclusions, and code withholds what that review does not support.
 
-In CI, `check --check` fails the build on a mismatch like this. [Set it up in your project](docs/ADOPTING.md).
+This reduces the risk but does not remove it. A page can still mislead an agent, and your main session keeps its normal tools when it reads the results. Research in Codex is always unprotected, and so is research in Claude Code when a protected run can't start. The plugin warns you and asks first; with nobody there to ask, it warns and continues. [Details and limits](SECURITY.md#research-and-web-pages).
 
-## What happens when you ask it to research something
+## Install
 
-1. **It checks your notes first.** Already answered and up to date? It stops there.
-2. **It asks what you want.** Which kinds of sources, how wide to search, and whether to keep copies of the pages.
-3. **Up to eight AI readers go to work,** each on one kind of source, such as official docs, issue trackers or blog posts.
-4. **Code checks the quotes.** Do those words really appear in the page's text?
-5. **One agent draws conclusions. Another checks them** against the evidence.
-6. **You get the answer. Your vault keeps the work:** sources, notes, conclusions and any open questions.
-
-Next time, you start from there instead of from zero.
-
-That's how it runs in Claude Code. In Codex, one agent works through the research in order, without the protected web readers.
-
-## Try it
-
-You need **Node 24.12.0 or newer**, **Git** and **Claude Code**. It's tested on Linux and macOS.
-
-Research, reviews and lessons use model tokens, sometimes across several agents.
-
-**1. Add the plugin.** In Claude Code, enter these one at a time:
+You need Node 24.12.0 or newer, Git and Claude Code. In Claude Code, enter these one at a time:
 
 ```text
 /plugin marketplace add https://github.com/andrew-brooks-GA/research-vault.git
@@ -76,41 +47,10 @@ Research, reviews and lessons use model tokens, sometimes across several agents.
 /research-vault:research-init
 ```
 
-The last one sets up your vault and shows you where it is.
+Then ask Claude to research something. To check citations in your code, [set up a vault inside your repo](docs/ADOPTING.md).
 
-**2. Save something:**
+## Documentation
 
-> "Save https://github.com/stripe/stripe-node/wiki/Migration-guide-for-v13 as 'Stripe retries', and note what it says about them."
-
-**3. Find it again:**
-
-```text
-/research-vault:research-search --text Stripe
-```
-
-See "Stripe retries" in the results? **It works. You can stop here.**
-
-## Why you can trust what's in it
-
-- **Every note leads back to its source.** Open it and see for yourself.
-- **Code checks the simple facts:** does the note exist, does the version match, is the quote real?
-- **A fresh reviewer checks research and lessons.** It didn't write them, and it has to check the claims against the evidence.
-- **You can see which notes are getting old.** Each note gets a review interval, such as 90 days for facts about a tool or three years for fundamentals.
-- **It's plain files in a folder you own.** Read them, fix them, put them in Git.
-
-[What it writes, what leaves your machine, and how web research is protected](SECURITY.md).
-
-## Where to next
-
-| I want to… | Go to |
-|---|---|
-| Link notes to my code, or add the CI check | [Use it in a project](docs/ADOPTING.md) |
-| Use it with Codex | [Codex guide](docs/CODEX.md) |
-| Skip the AI and use the command line | [Running the CLI](docs/REFERENCE.md#running-the-cli) |
-| Look up a command | [All commands](docs/REFERENCE.md#commands) |
-| Bring in notes I already have | [Migration](docs/MIGRATION.md) |
-| Fix something that got interrupted | [Recovery](docs/RELIABILITY.md) |
-| Contribute | [Contributor guide](AGENTS.md) |
-| See what's new | [Changelog](CHANGELOG.md) |
+[Use it in a project](docs/ADOPTING.md) · [Commands](docs/REFERENCE.md) · [Codex](docs/CODEX.md) · [Security](SECURITY.md) · [Migration](docs/MIGRATION.md) · [Recovery](docs/RELIABILITY.md) · [Contributing](AGENTS.md) · [Changelog](CHANGELOG.md)
 
 [MIT](LICENSE) © Andrew Brooks

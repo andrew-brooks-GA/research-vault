@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.
+
 ## [0.29.0] - 2026-12-29
 
 ### Claims gate
