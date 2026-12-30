@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import { DECIMAL_RADIX, HEX_RADIX, KIB, MIB } from './units.ts';
 
@@ -21,6 +22,10 @@ export { entities as decodeHtmlEntities };
 export const isHtmlTextBlock = (name: string): boolean => HTML_TEXT_BLOCK.test(name);
 const HTML_TEXT_BLOCK = new RegExp(`^(?:${BLOCK}|td|th)$`, 'i');
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK})\\b[^<>]*>`, 'gi');
+const FOOTER_TAG = /^<\/?footer(?=[\s/>])/i;
+// extractText rejects NUL bytes, and entities does not decode a NUL reference.
+const FOOTER_OPEN = '\0footer';
+const FOOTER_CLOSE = '\0/footer';
 const PRE_OPEN = /<pre\b/gi;
 const PRE_CLOSE = /<\/pre\s*>/gi;
 const SPAN = /<!--|<(script|style|template|svg|noscript)\b/gi;
@@ -42,8 +47,18 @@ function dropSpans(html: string) {
 
 export function htmlToText(html: string): string {
   const visibleHtml = dropSpans(html);
-  const fold = (part: string) => entities(part.replace(/\s+/g, ' ').replace(BLOCK_TAG, '\n').replace(/<\/(?:td|th)\s*>/gi, ' ').replace(/<[^<>]*>/g, ''))
-    .split('\n').map((line: string) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n');
+  // Carry footer state across pre blocks while filtering only folded prose.
+  let footerDepth = 0;
+  const fold = (part: string) => entities(part.replace(/\s+/g, ' ').replace(BLOCK_TAG, (tag: string) => {
+    if (!FOOTER_TAG.test(tag)) return '\n';
+    return `\n${tag.startsWith('</') ? FOOTER_CLOSE : FOOTER_OPEN}\n`;
+  }).replace(/<\/(?:td|th)\s*>/gi, ' ').replace(/<[^<>]*>/g, ''))
+    .split('\n').map((line: string) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).filter((line: string) => {
+      if (line === FOOTER_OPEN) footerDepth++;
+      else if (line === FOOTER_CLOSE) footerDepth = Math.max(0, footerDepth - 1);
+      else return footerDepth === 0 || isIP(line) === 0;
+      return false;
+    }).join('\n');
   // Prose folds HTML source whitespace. A pre keeps its line breaks and indentation.
   let out = '', at = 0, open;
   PRE_OPEN.lastIndex = 0;

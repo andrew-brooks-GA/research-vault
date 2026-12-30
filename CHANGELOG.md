@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gate record --reply` accepts a Codex review report of up to 16 MiB when the answer in it is at most 262,144 bytes. Before, the list of vault entries in the report could make it too large to record.
 - `host review codex` takes `--timeout <minutes>`, a whole number from 1 to 120. The default stays three minutes. A review that reaches its limit exits 2, writes no report and names the option.
 
+### Capture
+
+- Text taken from an HTML page leaves out a line of its `<footer>` that holds only an IP address, which some sites print for the visitor. The same address in the article, in preformatted text or in a line with other words stays. Pages stored before keep the line: look for lines that are only an address, and remove those that are a visitor's.
+
 ### Documentation
 
 - The README is shorter. It says what Research Vault is, shows its architecture in a diagram, and explains how web research limits prompt injection and what those limits do not cover.

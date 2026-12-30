@@ -117,6 +117,35 @@ test('fill: filled stores the text, the bytes\' hash and one row that does not r
   assert.equal(lintVault(dir, REPO_ROOT).violations.length, 0);
 });
 
+for (const [version, address, encodedAddress] of [
+  ['IPv4', '192.0.2.15', '192&#46;0.2.15'],
+  ['IPv6', '2001:db8::15', '2001&#58;db8::15'],
+]) {
+  test(`fill: drops only the lone ${version} address in footer prose`, async context => {
+    const dir = tmpVault();
+    context.after(() => rmSync(dir, { recursive: true, force: true }));
+    const id = src(dir, '2026-01-01-journal', { title: 'Journal' });
+    const paragraph = 'The journal publishes articles on network configuration. Its archive covers address planning, routing, and how operators document a deployment. The editors provide examples for readers to try in a local environment.';
+    const body = Buffer.from(`<!doctype html>
+<html><head><title>Journal</title></head><body>
+<article><p>${paragraph}</p><p>${address}</p></article>
+<footer class="site-footer">
+  <p>Journal information</p>
+  <pre>Example address\n  ${address}</pre>
+  <div><span>&nbsp; ${encodedAddress} &nbsp;</span></div>
+  <p>Example address ${address}</p>
+</footer>
+<div class="footer">${address}</div>
+</body></html>`);
+    assert.equal((await fillSource(dir, id, { ...NOW, fetch: page(body) })).result, 'filled');
+    assert.equal(entry(dir, id).body, [
+      '# Journal', '```', 'Journal', '', paragraph, '', address, '',
+      'Journal information', '', 'Example address', `  ${address}`, '', `Example address ${address}`, '', address,
+      '```', '',
+    ].join('\n'));
+  });
+}
+
 test('fill: refuses a list-valued source_url before fetching or changing the entry', async t => {
   const dir = tmpVault();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
