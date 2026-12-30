@@ -356,6 +356,26 @@ test('host review codex saves the exact unusable reply without writing a report 
     `  research-vault gate record '${options.draft}' --reply '${saved}' --expect <hash> --requested gpt-6.1-sol/high --vault '${options.vault}'\n`);
 });
 
+test('host review codex saves a contradicted claim with a blank unread file name', t => {
+  const options = setup(t);
+  const message = answer(reviewRequest(teachGate, options).prompt, {
+    unread: [''],
+    units: [{ unit: 'u1', result: 'reviewed', claims: [{
+      claim: 'The experiment failed.', verdict: 'contradicted',
+      evidence: [{ id: '2026-01-01-fx-experiment', quote: 'The experiment succeeded.' }],
+      fix: 'Say the experiment succeeded.', pin: '',
+    }] }],
+  });
+  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: () => message });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
+  assert.deepEqual(readFileSync(unusablePath(options.out)), Buffer.from(message));
+  assert.match(result.stderr, /^error: unusable claims reply: the reply does not match the reply schema\n/);
+});
+
 test('the printed command records the unusable reply and a corrected copy records a verdict under the same hash', t => {
   const options = setup(t);
   const { root } = options;
@@ -441,6 +461,20 @@ test('host review codex refuses an existing unusable reply before starting Codex
   assert.deepEqual(readFileSync(saved), original);
   assert.equal(existsSync(options.out), false);
   assert.equal(existsSync(ledgerPath(options.root)), false);
+});
+
+test('host review codex refuses a missing output folder before starting Codex', t => {
+  const options = setup(t);
+  const folder = join(options.root, 'mis\u200bsing');
+  const out = join(folder, 'review.json');
+  const { result, marker } = reviewWithFakeCodex({ ...options, out });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(existsSync(folder), false);
+  assertNoReviewOutput({ ...options, out });
+  assert.equal(existsSync(marker), false);
+  assert.equal(result.stderr, `error: the folder for --out does not exist: "${join(options.root, 'missing')}" [name screened]\n`);
 });
 
 test('reviewRequest rejects citations stale on the supplied day', t => {

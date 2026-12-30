@@ -1,7 +1,7 @@
 // A new CLI session for each review; never resume/fork the author's conversation.
 // Read-only sandbox != a file/tool allowlist. Keep that limitation in the report.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -151,6 +151,10 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
   if (lstatSync(out, { throwIfNoEntry: false }) ||
     (request.round && lstatSync(unusable, { throwIfNoEntry: false }))) {
     throw new Error('review output already exists; choose a new report path');
+  }
+  const folder = dirname(out);
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`the folder for --out does not exist: ${screenName(folder)}`);
   }
   const cwd = mkdtempSync(join(tmpdir(), 'research-vault-review-'));
   try {

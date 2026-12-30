@@ -101,6 +101,12 @@ test('unread values other than arrays of strings are schema problems', () => {
   }
 });
 
+test('blank unread file names are schema problems', () => {
+  for (const name of ['', ' \t']) {
+    assert.deepEqual(read({ ...body(), unread: [name] }), { problem: 'the reply does not match the reply schema' });
+  }
+});
+
 test('a repeated handle is unusable', () => {
   assert.match(read(body([reviewed(), noClaims('u1')])).problem, /repeats a handle/);
 });

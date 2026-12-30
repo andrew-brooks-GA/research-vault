@@ -315,7 +315,7 @@ export function readReply(text: string, round: ReplyRound): StructuredReply {
   if (body.round !== round.code) return { problem: 'the reply names a different round', code: body.round };
   const { unread } = body;
   if (unread !== undefined) {
-    if (!Array.isArray(unread) || !unread.every((name: unknown) => typeof name === 'string')) return schemaProblem;
+    if (!Array.isArray(unread) || !unread.every(hasText)) return schemaProblem;
     if (unread.length) return { unread: unread.map(screenName) };
   }
   if (!isReplyBody(body)) return schemaProblem;
