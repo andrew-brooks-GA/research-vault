@@ -59,7 +59,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -70,6 +70,7 @@ type EvidenceRequest = GateFile & {
   changed: boolean;
   final: boolean;
   json: boolean;
+  bare?: true;
   parts?: string;
   packet: { directory: string; run: string | undefined } | undefined;
 };
@@ -122,8 +123,9 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const packet = directory ? { directory, run: textFlag(args, 'run') } : undefined;
       const parts = textFlag(args, 'parts');
       if (args.final && !args.changed) return usage;
+      if (args.bare && (!args.changed || args.json || 'parts' in args || 'packet' in args)) return usage;
       if ('parts' in args && (!parts || !args.changed || 'packet' in args || verdict !== undefined)) return usage;
-      return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(parts && { parts }) };
+      return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(args.bare && { bare: true }), ...(parts && { parts }) };
     }
     case 'next':
       return verdict === undefined ? { subcommand, ...draft, extra: csvList(args.extra), json: Boolean(args.json) } : usage;
@@ -271,7 +273,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
 }
 
 function evidencePolicy(
-  { extra, changed, final, json, packet: packetRequest, parts }: EvidenceRequest,
+  { extra, changed, final, json, bare, packet: packetRequest, parts }: EvidenceRequest,
   context: DraftContext,
 ): GateResult {
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
@@ -293,7 +295,7 @@ function evidencePolicy(
     return result(EXIT_OK, { stream: 'json', value: { ...list, units: roundUnits(round), size,
       ...(changed && { changed: asked }), ...(packet && { packet }), ...(kept.length && { kept }), reviewHash } });
   }
-  let text = renderRound(prepared.review.snapshot.file, round);
+  let text = renderRound(prepared.review.snapshot.file, round, bare ? 'bare' : 'fenced');
   if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
   const output = [stdout(text + `review hash: ${reviewHash}\n`)];
   if (kept.length) output.push(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));

@@ -75,6 +75,17 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
 });
 
+test('the Codex claims child is asked for only a bare JSON reply', t => {
+  const options = setup(t);
+  runCodexReview(teachGate, options, { spawn: (_command, _args, { input }) => {
+    assert.match(input, /Reply with one bare JSON object of this shape, without a fence, VERDICT line or other text\./);
+    assert.doesNotMatch(input, /4\. Output:|markdown table \(claim|Your final message is the table|```|VERDICT:/);
+    assert.match(input, /An id with no entry makes the claims that rest on it `unsupported`, with the id named\./);
+    assert.match(input, /When an omitted entry contradicts the draft, the verdict is `contradicted`\. Put the entry's id and words in `evidence`, and begin `fix` with the id\./);
+    return response(answer(input));
+  } });
+});
+
 test('a Codex review request uses the supplied core gate for a lesson page', t => {
   const { root, vault } = setup(t);
   const draft = join(root, 'lesson.html');

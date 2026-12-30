@@ -190,6 +190,75 @@ test('the printed example is a reply the validator can read once its placeholder
     [['sec:result', 'failing'], ['sec:detail', 'failing']]);
 });
 
+function assertMatchesReplySchema(value, schema) {
+  switch (schema.type) {
+    case 'object':
+      assert.deepEqual(Object.keys(value).sort(), schema.required.toSorted());
+      for (const [key, property] of Object.entries(schema.properties)) assertMatchesReplySchema(value[key], property);
+      break;
+    case 'array':
+      assert.ok(Array.isArray(value));
+      for (const item of value) assertMatchesReplySchema(item, schema.items);
+      break;
+    case 'string':
+      assert.equal(typeof value, 'string');
+      if (schema.enum) assert.ok(schema.enum.includes(value));
+      break;
+    case 'integer':
+      assert.ok(Number.isInteger(value));
+      break;
+    default:
+      assert.fail(`unexpected reply schema type ${schema.type}`);
+  }
+}
+
+function filledBareExample(prompt) {
+  assert.doesNotMatch(prompt, /```/);
+  const example = prompt.match(/^\{\n[\s\S]+?^\}$/m)?.[0]
+    .replaceAll('<the claim>', 'The tool keeps both results.')
+    .replaceAll('<entry id or image path>', SOURCE)
+    .replaceAll('<its exact words>', 'The tool keeps both results.');
+  const parsed = JSON.parse(example);
+  assertMatchesReplySchema(parsed, replySchema);
+  return { example, parsed };
+}
+
+test('the bare example fits the strict schema and reader for a Markdown round', () => {
+  const { example, parsed } = filledBareExample(replyInstructions(ROUND, 'bare'));
+  assert.deepEqual(parsed.outside, []);
+  assert.deepEqual(parsed.units[0].claims[0], { ...supported, fix: '', pin: '' });
+  assert.deepEqual(states(readReply(example, ROUND)), [['sec:result', 'answered'], ['sec:detail', 'unanswered']]);
+});
+
+test('the bare example fits the strict schema and reader for a page with no other units', () => {
+  const round = { ...LESSON, other: new Map() };
+  const prompt = replyInstructions(round, 'bare');
+  const { example, parsed } = filledBareExample(prompt);
+  assert.deepEqual(parsed.outside, []);
+  assert.match(prompt, /Leave "outside" empty\./);
+  assert.deepEqual(states(readReply(example, round)), [['block:step', 'answered']]);
+});
+
+test('the bare example selects the first pinned code unit and answers its verification', () => {
+  const round = { ...LESSON, units: [
+    { ...FIRST, unit: 'sym:show' }, { ...SECOND, unit: 'sym:hide', verify: [PIN] },
+    { ...FIRST, unit: 'sym:copy', handle: 'u3', verify: [`${OTHER}@tool=1.1.0`] },
+  ] };
+  const { example, parsed } = filledBareExample(replyInstructions(round, 'bare'));
+  assert.deepEqual(parsed.outside, []);
+  assert.deepEqual(parsed.units.map(({ unit }) => unit), ['u2']);
+  assert.deepEqual(parsed.units[0].claims[0], { ...supported, fix: '', pin: PIN });
+  assert.deepEqual(states(readReply(example, round)), [['sym:show', 'unanswered'], ['sym:hide', 'answered'], ['sym:copy', 'unanswered']]);
+});
+
+test('bare Markdown outside findings use a line and an empty unit field', () => {
+  assert.match(replyInstructions({ ...ROUND, units: [FIRST] }, 'bare'), /line number in "line" and use "unit": ""/);
+});
+
+test('bare page outside findings use a zero line and the other unit handle', () => {
+  assert.match(replyInstructions(LESSON, 'bare'), /Use "line": 0 and give its handle in "unit"/);
+});
+
 test('the reply schema allows exactly the words of the contract', () => {
   const answer = replySchema.properties.units.items.properties;
   assert.deepEqual(answer.result.enum, ['reviewed', 'no-claims', 'needs-evidence']);

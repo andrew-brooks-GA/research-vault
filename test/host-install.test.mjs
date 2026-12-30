@@ -461,6 +461,22 @@ test('Codex generation keeps shared Claude sources byte-identical and pins custo
   assert.ok(hooks.hooks.PostToolUse[0].hooks[0].command.includes("'\\''"));
 });
 
+test('the native Codex claims agent delegates its final message to the reply format', t => {
+  const { files } = installationFiles(project(t));
+  const agent = files.get('.codex/agents/research-vault-claims-reviewer.toml').toString();
+  const instructions = JSON.parse(agent.split('\n').find(line => line.startsWith('developer_instructions = ')).slice('developer_instructions = '.length));
+  assert.match(instructions, /Your final message has the form that the `reply format:` section gives, and nothing else\./);
+  assert.doesNotMatch(instructions, /4\. Output:|markdown table \(claim|Your final message is the table|```|VERDICT:/);
+});
+
+test('Codex policy refuses a claims reviewer without the output passage', async () => {
+  const { codexInstructions } = await import('../bin/lib/codex-policy.ts');
+  const policy = '---\nname: claims-reviewer\n---\n\nCheck the claims against the evidence.\n';
+  let rendered;
+  assert.throws(() => { rendered = codexInstructions('claims-reviewer', policy); }, { message: 'claims reviewer policy is missing 4. Output:' });
+  assert.equal(rendered, undefined);
+});
+
  test('failed exclusive temp creation preserves the unowned file and rolls back the install', t => {
   const root = project(t);
   const p = join(root, '.research-vault-host/codex/package/bin/commands/advise.ts');

@@ -32,6 +32,10 @@ const invalidRequests = [
   ...['evidence', 'changed', 'record', 'rubric', 'fit', 'status'].map((subcommand) =>
     [`a missing ${subcommand} file`, [subcommand], {}]),
   ['a missing record verdict', ['record', draft], {}],
+  ['--bare without --changed', ['evidence', draft], { bare: true }],
+  ['--bare with --json', ['evidence', draft], { changed: true, bare: true, json: true }],
+  ['--bare with --parts', ['evidence', draft], { changed: true, bare: true, parts: 'parts' }],
+  ['--bare with --packet', ['evidence', draft], { changed: true, bare: true, packet: 'packet', run: 'key' }],
   ['an unknown record verdict', ['record', draft, 'FITS'], {}],
   ['a non-hex --expect hash', ['record', draft, 'PASS'], { expect: 'z'.repeat(64) }],
   ['a short --expect hash', ['record', draft, 'PASS'], { expect: hash.slice(1) }],

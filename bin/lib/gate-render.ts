@@ -1,4 +1,5 @@
 import { replyInstructions } from './gate-reply.ts';
+import type { ReplyForm } from './gate-reply.ts';
 import type { PlannedRound } from './gate-round.ts';
 import type { EvidenceImage, EvidenceUnit } from './gate-evidence.ts';
 import { screenName, screenText } from './screen.ts';
@@ -40,7 +41,7 @@ export function renderChangedUnits(ledgerKey: () => string, changed: readonly st
   return out;
 }
 
-export function renderRound(file: string, round: PlannedRound): string {
+export function renderRound(file: string, round: PlannedRound, form: ReplyForm = 'fenced'): string {
   const { asked, evidence, reply } = round;
   let text = renderEvidence(evidence);
   if (round.changed) text += `changed units: ${asked.map(screenName).join(', ') || 'none'}\n`;
@@ -60,7 +61,7 @@ export function renderRound(file: string, round: PlannedRound): string {
     text += 'contradiction only: entries of the other parts, one id on a line\n';
     for (const id of reply.part.contradictionOnly) text += `${screenText(id)}\n`;
   }
-  return text + (asked.length ? replyInstructions(reply) + '\n' : 'no unit to review\n');
+  return text + (asked.length ? replyInstructions(reply, form) + '\n' : 'no unit to review\n');
 }
 
 export function roundUnits(round: PlannedRound) {

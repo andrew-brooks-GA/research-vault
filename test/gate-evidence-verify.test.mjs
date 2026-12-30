@@ -163,9 +163,22 @@ test('Markdown evidence renders the same unit handle and round hash in text and 
 test('a Codex review request accepts fresh unrecorded pins and carries their verify lines', t => {
   const { draft, vault } = fixture(t);
   const request = reviewRequest(teachGate, { draft, vault });
-  const lines = request.prompt.split('Evidence (read ONLY these vault entries):\n')[1].trimEnd().split('\n');
+  const evidence = request.prompt.split('Evidence (claims may rest ONLY on these vault entries):\n')[1];
+  assert.ok(evidence, 'the heading limits which entries can support a claim');
+  const lines = evidence.trimEnd().split('\n');
+  assert.equal(lines[0], 'Open another entry only if the permitted search finds it or an `open finding` line names it, and only to check for a contradiction.');
   assert.deepEqual(lines.filter(line => line.startsWith('verify ')), [
     'verify sym:show 2026-01-01-fx-doc@dep=1.2.3',
     'verify sym:hide 2026-01-01-fx-experiment@other=1.2.3',
   ]);
+});
+
+test('gate evidence --bare prints the runner\'s reply instructions', t => {
+  const { root, draft, vault } = fixture(t);
+  const bare = gate(root, 'evidence', CODE_FILE, '--changed', '--bare');
+  const replyFormat = /^reply format:\n[\s\S]+(?=^review hash: )/m.exec(bare)?.[0];
+  assert.ok(replyFormat);
+  assert.match(replyFormat, /Reply with one bare JSON object/);
+  const prompt = reviewRequest(teachGate, { draft, vault }).prompt;
+  assert.equal(replyFormat, /^reply format:\n[\s\S]+/m.exec(prompt)?.[0]);
 });

@@ -3,6 +3,7 @@ import { CLAIM_VERDICTS, FAIL_AS_SENT, PASS, QUOTE_RESULTS, REVIEW_VERDICTS, UNI
 import type { UnitRange } from './gate-markdown.ts';
 import { screenText } from './screen.ts';
 import { isRecord, parseJson } from './unknowns.ts';
+import { JSON_INDENT } from './units.ts';
 
 const [SUPPORTED, EXCEEDS_EVIDENCE, UNSUPPORTED, CONTRADICTED] = CLAIM_VERDICTS;
 
@@ -14,6 +15,7 @@ type AskedUnit = Readonly<{ handle: string; unit: string; basis: string; verify:
 type OutsidePlaces =
   | Readonly<{ markdown: true; ranges: readonly UnitRange[]; lineCount: number }>
   | Readonly<{ markdown: false; other: ReadonlyMap<string, string> }>;
+export type ReplyForm = 'fenced' | 'bare';
 
 // The reply reader needs just the printed contract of a round, without the ledger or draft readers.
 export type ReplyRound = Readonly<{
@@ -110,7 +112,34 @@ function isReplyBody(value: unknown): value is ReplyBody {
     && Array.isArray(value.outside) && value.outside.every(isOutsideItem);
 }
 
-export function replyInstructions(round: ReplyRound): string {
+function bareReplyExample(round: ReplyRound): string {
+  const unit = round.units.find(item => item.verify.length) ?? round.units[0];
+  const canSupport = unit?.basis === 'none' ? round.extra.size > 0 : round.evidence.size > 0;
+  const claim = canSupport
+    ? { claim: '<the claim>', verdict: SUPPORTED, evidence: [{ id: '<entry id or image path>', quote: '<its exact words>' }], fix: '' }
+    : { claim: '<the claim>', verdict: UNSUPPORTED, evidence: [], fix: '<the smallest change that would fix it>' };
+  const pins = unit?.verify.length ? unit.verify : [''];
+  return JSON.stringify({
+    round: round.code,
+    units: unit ? [{
+      unit: unit.handle, result: unit.basis === 'none' && !canSupport ? NEEDS_EVIDENCE : REVIEWED,
+      claims: pins.map(pin => ({ ...claim, pin })),
+    }] : [],
+    outside: [],
+  }, null, JSON_INDENT);
+}
+
+function bareOutsideInstructions(round: ReplyRound): string {
+  const asked = new Set(round.units.map(({ unit }) => unit));
+  const hasOther = round.markdown ? round.ranges.some(({ unit }) => !asked.has(unit)) : round.other.size > 0;
+  if (!hasOther) return '- Leave "outside" empty.';
+  const place = round.markdown
+    ? 'on a line of no unit above that a listed entry contradicts. Give its line number in "line" and use "unit": ""'
+    : 'in one of the other units above that a listed entry contradicts. Use "line": 0 and give its handle in "unit"';
+  return `- "outside" is for a statement ${place}. Describe the contradiction in "finding". Leave "outside" empty when you see none.`;
+}
+
+function fencedReplyExample(round: ReplyRound): string[] {
   const outside = round.markdown
     ? { line: 1, finding: round.part ? '<both statements, with the entry id or line number>' : '<what a listed entry contradicts there>' }
     : { unit: 'o1', finding: '...' };
@@ -129,8 +158,7 @@ export function replyInstructions(round: ReplyRound): string {
       '    ] }',
     );
   }
-  const lines = [
-    'reply format:',
+  return [
     'A command reads your final message, so it must have this form. This form replaces the claim table, the fix list and what your instructions say about the final message; everything else in them stands. Reply with one fenced json block of this shape, then the VERDICT line, and nothing else:',
     mark + 'json',
     '{',
@@ -139,14 +167,25 @@ export function replyInstructions(round: ReplyRound): string {
     `  "outside": [${JSON.stringify(outside)}]`,
     '}',
     mark,
+  ];
+}
+
+export function replyInstructions(round: ReplyRound, form: ReplyForm = 'fenced'): string {
+  const bare = form === 'bare';
+  const lines = [
+    'reply format:',
+    ...(bare ? [
+      'Reply with one bare JSON object of this shape, without a fence, VERDICT line or other text. The example shows one unit. Include every property. Use "fix": "" and "pin": "" where unused.',
+      bareReplyExample(round),
+    ] : fencedReplyExample(round)),
     `- "units" has each handle above (u1 to u<n>) exactly once. "result" is "${REVIEWED}" when the unit makes factual claims, with one item in "claims" for each; "${NO_CLAIMS}" when it makes none; "${NEEDS_EVIDENCE}" when it makes claims and its line says evidence:none, with those claims as "${UNSUPPORTED}".`,
     `- "verdict" is ${CLAIM_VERDICTS.slice(0, -1).join(', ')} or ${CONTRADICTED}. A supported claim names each entry it rests on by full id with the exact words that state it. Any other claim has a "fix".`,
-    round.part
+    bare ? bareOutsideInstructions(round) : round.part
       ? '- "outside" is for a statement on a line of no unit above that a listed or "contradiction only" entry contradicts, and for a statement on any line that another passage of the draft contradicts. In "finding", quote both sides with the entry id or line number, in at most 250 characters. Leave it empty when you see none. It is not a review of those lines.'
       : round.markdown
         ? '- "outside" is for a statement on a line of no unit above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those lines.'
         : '- "outside" is for a statement in one of the other units above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those units.',
-    `- The verdict is ${PASS} only when every claim is supported, no unit needs evidence and "outside" is empty. Otherwise it is ${FAIL_AS_SENT}. Give no table.`,
+    ...(!bare ? [`- The verdict is ${PASS} only when every claim is supported, no unit needs evidence and "outside" is empty. Otherwise it is ${FAIL_AS_SENT}. Give no table.`] : []),
     '- If asked for a corrected copy of an unusable reply, keep the same round code and preserve the review findings.',
   ];
   if (round.part) {
