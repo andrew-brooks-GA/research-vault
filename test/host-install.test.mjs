@@ -145,7 +145,7 @@ function assertHostRefusal(root, args, stderr) {
   assert.deepEqual(before.map(name => readFileSync(join(root, name))), bytes);
 }
 
-const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids] [--final]\n';
+const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids] [--final] [--timeout <minutes>]\n';
 
 test('host nosuch codex prints usage and exits 2', t => {
   assertHostRefusal(project(t), ['nosuch', 'codex'], hostUsage);
@@ -167,6 +167,23 @@ test('host review codex without --out requires a new report path and exits 2', t
   const root = reviewProject(t);
   assertHostRefusal(root, ['review', 'codex', '--draft', 'draft.md'],
     'error: host review codex requires --draft and a new --out report path\n');
+});
+
+test('reviewTimeout converts 30 minutes to milliseconds', async () => {
+  const { reviewTimeout } = await import('../bin/commands/host.ts');
+  assert.equal(reviewTimeout('30'), 1_800_000);
+});
+
+for (const value of ['0', '1.5', '121', 'ten']) {
+  test(`host review codex refuses --timeout ${value} before starting codex`, t => {
+    assertHostRefusal(reviewProject(t), ['review', 'codex', '--draft', 'draft.md', '--out', 'new-report.json',
+      '--role', 'lesson-reader', '--timeout', value], 'error: --timeout takes a whole number of minutes from 1 to 120\n');
+  });
+}
+
+test('host review codex requires a value after --timeout before starting codex', t => {
+  assertHostRefusal(reviewProject(t), ['review', 'codex', '--draft', 'draft.md', '--out', 'new-report.json',
+    '--role', 'lesson-reader', '--timeout'], 'research-vault host: option --timeout needs a value\n');
 });
 
 for (const [flag, value, message] of [

@@ -138,6 +138,36 @@ test('host review codex reports the --out path and ledger status on stderr', t =
     `Codex review report: ${options.out}; ledger unchanged`);
 });
 
+for (const [minutes, milliseconds, flags] of [
+  [3, 180_000, []],
+  [30, 1_800_000, ['--role', 'lesson-reader', '--timeout', '30']],
+]) {
+  test(`host review codex reports a ${minutes}-minute timeout without writing a report`, t => {
+    const { root, vault, draft, out } = setup(t);
+    const preload = `
+      import assert from 'node:assert/strict';
+      import childProcess from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      childProcess.spawnSync = (command, _args, options) => {
+        assert.equal(command, 'codex');
+        assert.equal(options.timeout, ${milliseconds});
+        return { status: null, error: Object.assign(new Error('spawnSync codex ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+      };
+      syncBuiltinESMExports();`;
+    const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
+      cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault, ...flags], {
+      cwd: root, env: testEnv({ PATH: root }), encoding: 'utf8', timeout: 30000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr,
+      `error: the Codex review reached its limit of ${minutes} minutes; no report was written. Allow more time with --timeout <minutes>, up to 120\n`);
+    assert.equal(existsSync(out), false);
+    assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+  });
+}
+
 test('host review codex reviews a code file whose pinned entry is past its window when the pin equals the declared version', t => {
   const options = setupPinnedReview(t);
   const { root, draft, vault, out } = options;

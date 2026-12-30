@@ -17,7 +17,7 @@ import type { createGate } from './gate.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { isPlainName } from './screen.ts';
-import { isRecord, parseJson } from './unknowns.ts';
+import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { MS_PER_MINUTE } from './time.ts';
 import { JSON_INDENT, MIB } from './units.ts';
@@ -25,6 +25,7 @@ import { JSON_INDENT, MIB } from './units.ts';
 const MAX_BUFFER_MIB = 16;
 const REVIEW_TIMEOUT_DEFAULT_MINUTES = 3;
 const REVIEW_TIMEOUT_DEFAULT_MS = REVIEW_TIMEOUT_DEFAULT_MINUTES * MS_PER_MINUTE;
+export const REVIEW_TIMEOUT_MAX_MINUTES = 120;
 
 type Gate = ReturnType<typeof createGate>;
 
@@ -144,7 +145,11 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
       '-m', request.model, '-c', `model_reasoning_effort=${JSON.stringify(request.effort)}`, '-c', 'project_doc_max_bytes=0', '-c', 'web_search="disabled"',
       ...'hooks plugins apps memories image_generation browser_use computer_use'.split(' ').flatMap((feature: string) => ['--disable', feature]),
       ...(request.round ? ['--output-schema', schemaPath] : []), '--json', ...request.images.flatMap((imagePath: string) => ['--image', imagePath]), '-'];
-    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout: options.timeout ?? REVIEW_TIMEOUT_DEFAULT_MS, maxBuffer: MAX_BUFFER_MIB * MIB });
+    const timeout = options.timeout ?? REVIEW_TIMEOUT_DEFAULT_MS;
+    const result = spawn('codex', args, { input: request.prompt, cwd, encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER_MIB * MIB });
+    if (errorCode(result.error) === 'ETIMEDOUT') {
+      throw new Error(`the Codex review reached its limit of ${timeout / MS_PER_MINUTE} minutes; no report was written. Allow more time with --timeout <minutes>, up to ${REVIEW_TIMEOUT_MAX_MINUTES}`);
+    }
     if (result.error || result.status !== 0) throw new Error(`Codex review failed: ${result.error?.message || result.stderr || `exit ${result.status}`}`);
     const events = result.stdout.split('\n').filter(Boolean).map(parseJson).filter(isRecord);
     if (events.some((reviewEvent: Record<string, unknown>) => reviewEvent.type === 'turn.failed' || reviewEvent.type === 'error')) throw new Error('Codex review returned an error');

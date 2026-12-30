@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Claims gate
 
 - `gate record --reply` accepts a Codex review report of up to 16 MiB when the answer in it is at most 262,144 bytes. Before, the list of vault entries in the report could make it too large to record.
+- `host review codex` takes `--timeout <minutes>`, a whole number from 1 to 120. The default stays three minutes. A review that reaches its limit exits 2, writes no report and names the option.
 
 ### Documentation
 
