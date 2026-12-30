@@ -15,7 +15,7 @@ import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
-import { CORRECT_PART_REPLIES, nextAction, renderNext } from '../lib/gate-next.ts';
+import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
 import { planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
@@ -314,8 +314,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   const lines = ledgerState.damaged.filter(item => item.file === null || item.file === file).map(item => item.line);
   const log = join(teachGate.recordContext(repoRoot, absoluteFile).logFolder ?? repoRoot, 'GATE-LOG.md');
   const invocation = (subcommand: string, options: string) =>
-    `research-vault gate ${subcommand} ${shellQuote(absoluteFile)} ${options} --vault ${shellQuote(vaultPath)}` +
-      (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '');
+    gateInvocation(subcommand, absoluteFile, options, vaultPath, extra);
   const repair = replayLimited || (!decision.verdict && lines.length > 0);
   const citations = repair || decision.verdict ? [] : evidence.citationRows().filter(row => row.status !== 'ok').map(row =>
     renderCheckRow({ file: relative(cwd, absoluteFile), code: Boolean(code) }, row));

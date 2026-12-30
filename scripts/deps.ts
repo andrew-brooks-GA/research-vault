@@ -366,6 +366,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-round.ts', 'test/gate-pins.test.mjs', 'the review hash binds dispatch inputs'],
   ['bin/lib/gate-ledger.ts', 'test/pin-evidence.test.mjs', 'the CLI tests inspect the claims ledger row and compare the file bytes on refusal'],
   ['bin/lib/gate-record.ts', 'test/pin-evidence.test.mjs', 'a changed pin print refuses a record with a diagnostic and leaves the claims ledger untouched', 'or the evidence of a pin'],
+  ['bin/lib/codex-review.ts', 'bin/lib/codex-claims-skill.ts', 'the Codex skill names the file of a saved unusable reply', '.unusable.txt'],
+  ['bin/lib/codex-review.ts', 'test/codex-review.test.mjs', 'the tests pin the file of a saved unusable reply', '.unusable.txt'],
   ['bin/lib/gate-reply.ts', 'bin/lib/codex-claims-skill.ts', 'the native fallback describes the unread field of the reply', /\bunread\b/],
   ['bin/lib/gate-reply.ts', 'bin/lib/codex-policy.ts', 'the claims policy and the reply instructions use the same unread field', /\bunread\b/],
   ['bin/lib/gate-reply.ts', 'bin/lib/codex-review.ts', 'the Codex runner stops on a reply that names unread files', /\bunread\b/],

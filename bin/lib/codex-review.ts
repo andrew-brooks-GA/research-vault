@@ -1,23 +1,24 @@
 // A new CLI session for each review; never resume/fork the author's conversation.
 // Read-only sandbox != a file/tool allowlist. Keep that limitation in the report.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { PACKAGE_ROOT } from './host-install.ts';
+import { PACKAGE_ROOT, shellQuote } from './host-install.ts';
 import { codexInstructions } from './codex-policy.ts';
 import { resolveVault } from './resolve.ts';
 import { FAIL_AS_SENT, PASS } from './gate-contract.ts';
 import { ledgerRoot } from './gate-ledger.ts';
+import { gateInvocation, isPrintableCommand } from './gate-next.ts';
 import { renderRound } from './gate-render.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
-import { readReply, replySchema } from './gate-reply.ts';
-import type { ReplyRound } from './gate-reply.ts';
+import { REPLY_MAX_BYTES, readReply, replySchema } from './gate-reply.ts';
+import type { ReplyRound, ValidatedReply } from './gate-reply.ts';
 import type { createGate } from './gate.ts';
 import { walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
-import { isPlainName } from './screen.ts';
+import { isPlainName, screenName } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { MS_PER_MINUTE } from './time.ts';
@@ -27,6 +28,7 @@ const MAX_BUFFER_MIB = 16;
 const REVIEW_TIMEOUT_DEFAULT_MINUTES = 3;
 const REVIEW_TIMEOUT_DEFAULT_MS = REVIEW_TIMEOUT_DEFAULT_MINUTES * MS_PER_MINUTE;
 export const REVIEW_TIMEOUT_MAX_MINUTES = 120;
+export const UNUSABLE_CLAIMS_REPLY = 'UNUSABLE_CLAIMS_REPLY';
 
 type Gate = ReturnType<typeof createGate>;
 
@@ -127,18 +129,29 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
   return { file, role, model, effort, draftHash: hash(bytes), policyHash: hash(policy), prompt, images, dependencies, units, vaultPath, ...(round && { round }) };
 }
 
-function claimsOutcome(response: string, round: ReplyRound) {
-  const reply = readReply(response, round);
-  if ('unread' in reply) throw new Error(`the Codex reviewer could not read ${reply.unread.join(', ')}; this is no verdict on the draft. Check that the codex CLI can read the draft and the vault, or use a fresh native reviewer`);
-  if ('problem' in reply) throw new Error(`unusable claims reply: ${reply.problem}`);
+function claimsOutcome(reply: ValidatedReply) {
   if (reply.outside.length || reply.units.some(unit => unit.state === 'failing')) return 'failing';
   return reply.units.some(unit => unit.state === 'unanswered') ? 'incomplete' : 'clean';
+}
+
+function rejectUnusableReply(problem: string, response: string, path: string, command: string): never {
+  const message = `unusable claims reply: ${problem}`;
+  if (!response.trim()) throw new Error(message);
+  writeFileSync(path, response, { flag: 'wx' });
+  const advice = Buffer.byteLength(response) > REPLY_MAX_BYTES ? 'It is too large to record.'
+    : isPrintableCommand(command) ? command : '';
+  throw Object.assign(new Error(`${message}\n  Saved as it was sent: ${screenName(path)}${advice ? `\n  ${advice}` : ''}`),
+    { code: UNUSABLE_CLAIMS_REPLY });
 }
 
 export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = spawnSync }: { spawn?: ReviewSpawn | undefined } = {}): ReviewReport {
   const request = reviewRequest(gate, options);
   const out = resolve(options.out);
-  if (existsSync(out)) throw new Error('review output already exists; choose a new report path');
+  const unusable = `${out}.unusable.txt`;
+  if (lstatSync(out, { throwIfNoEntry: false }) ||
+    (request.round && lstatSync(unusable, { throwIfNoEntry: false }))) {
+    throw new Error('review output already exists; choose a new report path');
+  }
   const cwd = mkdtempSync(join(tmpdir(), 'research-vault-review-'));
   try {
     const schemaPath = join(cwd, 'reply-schema.json');
@@ -156,19 +169,30 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     const events = result.stdout.split('\n').filter(Boolean).map(parseJson).filter(isRecord);
     if (events.some((reviewEvent: Record<string, unknown>) => reviewEvent.type === 'turn.failed' || reviewEvent.type === 'error')) throw new Error('Codex review returned an error');
     if (!events.some((reviewEvent: Record<string, unknown>) => reviewEvent.type === 'turn.completed')) throw new Error('Codex review did not complete');
+    if (hash(readFileSync(request.file)) !== request.draftHash) throw new Error('draft changed during review; result not recorded');
+    const currentPaths = request.role === 'claims-reviewer' ? [...new Set([...walkEntries(request.vaultPath), ...request.images])].sort() : [];
+    const currentDeps = Object.fromEntries(currentPaths.map((dependencyPath: string): [string, string] => [dependencyPath, hash(readFileSync(dependencyPath))]));
+    if (JSON.stringify(currentDeps) !== JSON.stringify(request.dependencies)) throw new Error('evidence changed during review; result not recorded');
     const response = events.flatMap(({ type, item }: Record<string, unknown>) =>
       type === 'item.completed' && isRecord(item) && item.type === 'agent_message' ? [item] : []).at(-1)?.text ?? '';
     if (typeof response !== 'string') throw new Error('Codex review returned an error');
-    const outcome = request.round && claimsOutcome(response, request.round.reply);
+    let outcome: ReviewReport['outcome'];
+    if (request.round) {
+      const reply = readReply(response, request.round.reply);
+      if ('unread' in reply) throw new Error(`the Codex reviewer could not read ${reply.unread.join(', ')}; this is no verdict on the draft. Check that the codex CLI can read the draft and the vault, or use a fresh native reviewer`);
+      if ('problem' in reply) {
+        const command = gateInvocation('record', request.file,
+          `--reply ${shellQuote(unusable)} --expect ${request.round.reviewHash} --requested ${request.model}/${request.effort}`,
+          request.vaultPath, options.extra ?? []);
+        rejectUnusableReply(reply.problem, response, unusable, command);
+      }
+      outcome = claimsOutcome(reply);
+    }
     const verdicts = request.round ? [] : [...response.matchAll(REVIEW_VERDICT_LINE)].map(match => match[1]);
     const lessonVerdict = LESSON_VERDICTS.find(value => value === verdicts[0]);
     if (!outcome && (verdicts.length !== 1 || !lessonVerdict)) throw new Error('missing, conflicting or invalid reviewer verdict');
     const verdict = outcome === 'clean' ? PASS : outcome === 'failing' ? FAIL_AS_SENT : outcome === 'incomplete' ? 'INCOMPLETE' : lessonVerdict;
     if (!verdict) throw new Error('missing reviewer verdict');
-    if (hash(readFileSync(request.file)) !== request.draftHash) throw new Error('draft changed during review; result not recorded');
-    const currentPaths = request.role === 'claims-reviewer' ? [...new Set([...walkEntries(request.vaultPath), ...request.images])].sort() : [];
-    const currentDeps = Object.fromEntries(currentPaths.map((dependencyPath: string): [string, string] => [dependencyPath, hash(readFileSync(dependencyPath))]));
-    if (JSON.stringify(currentDeps) !== JSON.stringify(request.dependencies)) throw new Error('evidence changed during review; result not recorded');
     const report: ReviewReport = { format: 1, host: 'codex', mechanism: 'fresh-cli-read-only', configuredModel: request.model, configuredEffort: request.effort,
       actualModel: null, role: request.role, draft: request.file, draftHash: request.draftHash, policyHash: request.policyHash, units: request.units, dependencies: request.dependencies, verdict, response,
       ...(request.round && outcome && { reviewHash: request.round.reviewHash, outcome }),

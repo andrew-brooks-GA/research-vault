@@ -1,14 +1,14 @@
 import { manageCodex, PACKAGE_ROOT } from '../lib/host-install.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { join } from 'node:path';
-import { REVIEW_TIMEOUT_MAX_MINUTES, runCodexReview } from '../lib/codex-review.ts';
+import { REVIEW_TIMEOUT_MAX_MINUTES, UNUSABLE_CLAIMS_REPLY, runCodexReview } from '../lib/codex-review.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 import { MS_PER_MINUTE } from '../lib/time.ts';
-import { isIntegerInRange } from '../lib/unknowns.ts';
+import { errorCode, isIntegerInRange } from '../lib/unknowns.ts';
 
 export function reviewTimeout(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -29,10 +29,16 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     const model = textFlag(args, 'model');
     const effort = textFlag(args, 'effort');
     const timeout = reviewTimeout(textFlag(args, 'timeout'));
-    const report = runCodexReview(teachGate, { draft, out, vault: args.vault, final: args.final === true, extra: csvList(args.extra), timeout, ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
-    console.log(report.response);
-    console.error(`Codex review report: ${out}; ledger unchanged`);
-    return ['PASS', 'READS'].includes(report.verdict) ? EXIT_OK : EXIT_FAIL;
+    try {
+      const report = runCodexReview(teachGate, { draft, out, vault: args.vault, final: args.final === true, extra: csvList(args.extra), timeout, ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      console.log(report.response);
+      console.error(`Codex review report: ${out}; ledger unchanged`);
+      return ['PASS', 'READS'].includes(report.verdict) ? EXIT_OK : EXIT_FAIL;
+    } catch (error) {
+      if (!(error instanceof Error) || errorCode(error) !== UNUSABLE_CLAIMS_REPLY) throw error;
+      console.error(`error: ${error.message}`);
+      return EXIT_ERROR;
+    }
   }
   if (action === 'paths') {
     console.log(JSON.stringify({ package: PACKAGE_ROOT, cli: join(PACKAGE_ROOT, 'bin/research-vault.mjs'), assets: join(PACKAGE_ROOT, 'skills/research-teach/assets'), vault: resolveVault({ flag: args.vault, cwd: textFlag(args, 'cwd') }).path }, null, JSON_INDENT));

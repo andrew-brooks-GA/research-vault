@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpVault, fixtureVault, put, codeRepo, testEnv } from './helpers.mjs';
@@ -17,6 +17,13 @@ function setup(t) {
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research' }));
   writeFileSync(draft, '# Claim\n\nSee 2026-01-01-fx-experiment.\n');
   return { root, vault, draft, out: join(root, 'review.json') };
+}
+const unusablePath = out => `${out}.unusable.txt`;
+const ledgerPath = root => join(root, '.research-vault-ledger.jsonl');
+function assertNoReviewOutput({ root, out }) {
+  assert.equal(existsSync(out), false);
+  assert.equal(existsSync(unusablePath(out)), false);
+  assert.equal(existsSync(ledgerPath(root)), false);
 }
 const response = text => ({ status: 0, stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }) + '\n' + JSON.stringify({ type: 'turn.completed' }), stderr: '' });
 function answer(prompt, { units, outside = [], unread } = {}) {
@@ -36,12 +43,12 @@ function answer(prompt, { units, outside = [], unread } = {}) {
 
 const cli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
 
-function reviewWithFakeCodex({ root, draft, vault, out, fakeAnswer = answer }, ...flags) {
+function reviewWithFakeCodex({ root, draft, vault, out, extra = [], fakeAnswer = answer }, ...flags) {
   const bin = join(root, 'bin');
   const marker = join(root, 'codex-input');
   mkdirSync(bin);
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\nset -e\n/bin/cat > "$RV_CODEX_INPUT"\n' +
-    `printf '%s\\n' '${response(fakeAnswer(reviewRequest(teachGate, { root, draft, vault }).prompt)).stdout}'\n`, { mode: 0o700 });
+    `printf '%s\\n' '${response(fakeAnswer(reviewRequest(teachGate, { draft, vault, extra }).prompt)).stdout}'\n`, { mode: 0o700 });
   const result = spawnSync(process.execPath, [cli, 'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault, ...flags], {
     cwd: root, env: testEnv({ PATH: bin, RV_CODEX_INPUT: marker }), encoding: 'utf8', timeout: 30000,
   });
@@ -157,8 +164,7 @@ test('host review codex refuses unread files before a failing claim with an empt
   }) });
   assert.ifError(result.error);
   assert.ok(existsSync(marker));
-  assert.equal(existsSync(options.out), false);
-  assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
+  assertNoReviewOutput(options);
   assert.equal(result.status, 2, result.stderr);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, 'error: the Codex reviewer could not read draft.md, 2026-01-01-fx-experiment; this is no verdict on the draft. Check that the codex CLI can read the draft and the vault, or use a fresh native reviewer\n');
@@ -229,24 +235,48 @@ test("S-23: SECURITY.md's inventory says what host review codex hands to codex a
   assert.ok(inventory?.includes(provider), 'the inventory must state what may reach the model provider and that the plugin network gate does not apply');
 });
 
-test('review rejects process failure, missing/conflicting verdicts and changed inputs', t => {
-  const o = setup(t);
-  for (const result of [{ status: 1, stderr: 'no auth' }, response('No verdict'), response('VERDICT: PASS\nVERDICT: FAIL-as-sent')]) {
-    assert.throws(() => runCodexReview(teachGate, o, { spawn: () => result }));
-    assert.equal(existsSync(o.out), false);
-  }
-  assert.throws(() => runCodexReview(teachGate, o, { spawn: (_command, _args, opts) => { writeFileSync(o.draft, 'changed'); return response(answer(opts.input)); } }), /draft changed/);
-  assert.equal(existsSync(o.out), false);
+test('review saves nothing after a failed Codex process', t => {
+  const options = setup(t);
+  const result = { ...response('No verdict'), status: 1, stderr: 'no auth' };
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => result }),
+    { message: 'Codex review failed: no auth' });
+  assertNoReviewOutput(options);
 });
 
-test('review refuses stale extra evidence and detects a new contradictory entry during execution', t => {
-  const o = setup(t);
-  assert.throws(() => reviewRequest(teachGate, { ...o, extra: ['2026-01-01-old'] }), /stale/);
-  assert.throws(() => runCodexReview(teachGate, o, { spawn: (_command, _args, opts) => {
-    put(o.vault, 'note', '2026-11-13-contradiction', { sources: [], confidence: 'high' }, 'Not so.');
-    return response(answer(opts.input));
-  } }), /evidence changed/);
-  assert.equal(existsSync(o.out), false);
+test('review saves nothing after an unfinished turn', t => {
+  const options = setup(t);
+  const result = response('No verdict');
+  result.stdout = result.stdout.split('\n')[0];
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => result }),
+    { message: 'Codex review did not complete' });
+  assertNoReviewOutput(options);
+});
+
+test('review detects a changed draft before handling an unusable answer', t => {
+  const options = setup(t);
+  let ran = false;
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
+    ran = true;
+    writeFileSync(options.draft, 'changed');
+    return response('No verdict');
+  } }), { message: 'draft changed during review; result not recorded' });
+  assert.equal(ran, true);
+  assertNoReviewOutput(options);
+});
+
+test('review refuses stale extra evidence', t => {
+  const options = setup(t);
+  assert.throws(() => reviewRequest(teachGate, { ...options, extra: ['2026-01-01-old'] }), /stale/);
+  assertNoReviewOutput(options);
+});
+
+test('review detects a new vault entry before handling an unusable answer', t => {
+  const options = setup(t);
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
+    put(options.vault, 'note', '2026-11-13-contradiction', { sources: [], confidence: 'high' }, 'Not so.');
+    return response('No verdict');
+  } }), { message: 'evidence changed during review; result not recorded' });
+  assertNoReviewOutput(options);
 });
 
 test('lesson reader needs no vault and refuses to replace an existing report', t => {
@@ -296,11 +326,11 @@ for (const [kind, line] of [['null', 'null'], ['number', '42'], ['text', '"text"
   });
 }
 
-test('review without a completed item rejects the missing verdict without writing a report', t => {
+test('review saves nothing when a completed turn has no message', t => {
   const options = setup(t);
   const result = { status: 0, stdout: '{"type":"item.completed"}\n{"type":"turn.completed"}', stderr: '' };
   assert.throws(() => runCodexReview(teachGate, options, { spawn: () => result }), /unusable claims reply/);
-  assert.equal(existsSync(options.out), false);
+  assertNoReviewOutput(options);
 });
 
 test('review rejects numeric agent message text without writing a report', t => {
@@ -309,11 +339,108 @@ test('review rejects numeric agent message text without writing a report', t => 
   assert.equal(existsSync(options.out), false);
 });
 
-test('review rejects a verdict for the other role without writing a report', t => {
+test('host review codex saves the exact unusable reply without writing a report or ledger row', t => {
   const options = setup(t);
-  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => response('VERDICT: READS') }),
-    /unusable claims reply/);
+  const message = ' \r\nRésumé 🧪\nVERDICT: READS\n\t';
+  const saved = unusablePath(options.out);
+  const { result, marker } = reviewWithFakeCodex({ ...options, fakeAnswer: () => message });
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.equal(result.stdout, '');
+  assert.ok(existsSync(marker));
+  assert.deepEqual(readFileSync(saved), Buffer.from(message));
   assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
+  assert.equal(result.stderr.replace(/ --expect [a-f0-9]{64} /, ' --expect <hash> '),
+    'error: unusable claims reply: the reply must give one JSON object, bare or in one json fence\n' +
+    `  Saved as it was sent: ${saved}\n` +
+    `  research-vault gate record '${options.draft}' --reply '${saved}' --expect <hash> --requested gpt-6.1-sol/high --vault '${options.vault}'\n`);
+});
+
+test('the printed command records the unusable reply and a corrected copy records a verdict under the same hash', t => {
+  const options = setup(t);
+  const { root } = options;
+  const draft = join(root, "the draft's text.md");
+  const vault = join(root, "the vault's evidence");
+  const out = join(root, "the reviewer's report.json");
+  const extra = '2026-01-01-fx-doc,2026-01-01-fx-snippet';
+  const requested = 'example-model/medium';
+  renameSync(options.draft, draft);
+  renameSync(options.vault, vault);
+  const { result } = reviewWithFakeCodex({ root, draft, vault, out, extra: extra.split(','), fakeAnswer: prompt => answer(prompt) + ',' },
+    '--extra', extra, '--model', 'example-model', '--effort', 'medium');
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.equal(existsSync(ledgerPath(root)), false);
+  const command = result.stderr.split('\n').find(line => line.startsWith('  research-vault gate record '))?.trim();
+  const hash = / --expect ([a-f0-9]{64}) /.exec(command ?? '')?.[1];
+  assert.ok(command && hash, result.stderr);
+  assert.ok(command.includes(` --requested ${requested} --vault `), command);
+  assert.ok(command.endsWith(` --extra '${extra}'`), command);
+  const bin = join(root, 'bin');
+  writeFileSync(join(bin, 'research-vault'), '#!/bin/sh\nexec "$RV_TEST_NODE" "$RV_TEST_CLI" "$@"\n', { mode: 0o700 });
+  const recorded = spawnSync('/bin/sh', ['-c', command], {
+    cwd: root, env: testEnv({ PATH: `${bin}:${process.env.PATH}`, RV_TEST_NODE: process.execPath, RV_TEST_CLI: cli }),
+    encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(recorded.status, 1, recorded.error?.message ?? recorded.stderr);
+  assert.match(recorded.stderr, /unusable claims reply/);
+  const first = readFileSync(ledgerPath(root), 'utf8');
+  const row = JSON.parse(first);
+  assert.equal(row.event, 'claims-unusable');
+  assert.equal(row.round, hash);
+
+  const corrected = join(root, 'corrected.txt');
+  writeFileSync(corrected, readFileSync(unusablePath(out), 'utf8').slice(0, -1));
+  const accepted = spawnSync(process.execPath, [cli, 'gate', 'record', draft, '--reply', corrected, '--expect', hash,
+    '--requested', requested, '--vault', vault, '--extra', extra], {
+    cwd: root, env: testEnv(), encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(accepted.status, 0, accepted.error?.message ?? accepted.stderr);
+  assert.match(accepted.stdout, /recorded claims PASS/);
+  const [unusableRow, verdictRow] = readFileSync(ledgerPath(root), 'utf8').trimEnd().split('\n');
+  assert.equal(unusableRow + '\n', first);
+  const verdict = JSON.parse(verdictRow);
+  assert.equal(verdict.round, hash);
+  assert.deepEqual(verdict.reviewedBy.requested, { model: 'example-model', effort: 'medium' });
+});
+
+test('host review codex saves an oversized reply and withholds the record command', t => {
+  const options = setup(t);
+  const message = 'é'.repeat(131_072) + '!';
+  const saved = unusablePath(options.out);
+  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: () => message });
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(readFileSync(saved), Buffer.from(message));
+  assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
+  assert.equal(result.stderr, 'error: unusable claims reply: the reply exceeds 262144 bytes\n' +
+    `  Saved as it was sent: ${saved}\n  It is too large to record.\n`);
+});
+
+test('host review codex withholds a recovery command that would change when screened', t => {
+  const options = setup(t);
+  options.out = join(options.root, 'review\u200b.json');
+  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: () => 'No verdict' });
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.doesNotMatch(result.stderr, /research-vault gate record/);
+  assert.match(result.stderr, /Saved as it was sent:/);
+  assert.equal(readFileSync(unusablePath(options.out), 'utf8'), 'No verdict');
+  assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
+});
+
+test('host review codex refuses an existing unusable reply before starting Codex', t => {
+  const options = setup(t);
+  const saved = unusablePath(options.out);
+  const original = Buffer.from('Earlier reply.\n');
+  writeFileSync(saved, original);
+  const { result, marker } = reviewWithFakeCodex(options);
+  assert.equal(result.status, 2, result.error?.message ?? result.stderr);
+  assert.match(result.stderr, /review output already exists/);
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(readFileSync(saved), original);
+  assert.equal(existsSync(options.out), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
 });
 
 test('reviewRequest rejects citations stale on the supplied day', t => {

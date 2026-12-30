@@ -2,6 +2,7 @@ import { CLAIMS_UNUSABLE, GATE_ACTIONS, ROW_FORMAT, UNRECORDED_PART_REPLIES, UNU
 import { findingLine } from './gate-state.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { renderGateLine, screenName, screenText } from './screen.ts';
+import { shellQuote } from './host-install.ts';
 
 type Finding = { id: string; unit: string; verdict: string; claim: string; fix: string };
 type Pending = {
@@ -30,6 +31,15 @@ type Action = keyof typeof GATE_ACTIONS;
 export const GATE_NEXT_COMMAND = 'gate next';
 export const CORRECT_PART_REPLIES = 'Replace only the unusable files with corrected copies from their reviewers or repair syntax only. Use the same folder and extra evidence.';
 
+export function gateInvocation(subcommand: string, file: string, options: string, vaultPath: string, extra: readonly string[]): string {
+  return `research-vault gate ${subcommand} ${shellQuote(file)} ${options} --vault ${shellQuote(vaultPath)}` +
+    (extra.length ? ` --extra ${shellQuote(extra.join(','))}` : '');
+}
+
+export function isPrintableCommand(command: string): boolean {
+  return screenText(command, Infinity) === command;
+}
+
 export function nextAction(state: NextState) {
   const { file, units, verdict, ledger, citations, rows, draftReviewHash, final, log } = state;
   const findings = units.flatMap(unit => unit.findings.map(({ unchanged: _unchanged, ...finding }) => finding));
@@ -43,7 +53,7 @@ export function nextAction(state: NextState) {
   const deciding = units.filter(unit => unit.needs === 'decision').map(({ unit }) => unit);
   const result = (action: Action, reasons: readonly string[] = [], suggestions: readonly string[] = [],
     reviewHash: string | null = null, review?: NextState['review'], unreviewed?: readonly string[]) => {
-    const printable = suggestions.filter(command => screenText(command, Infinity) === command);
+    const printable = suggestions.filter(isPrintableCommand);
     const decisionUnits = action === 'decide' || printable.some(command => commands.includes(command)) ? deciding : [];
     return {
       ...base, ...review, ...(unreviewed?.length && { unreviewed }), action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
