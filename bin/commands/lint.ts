@@ -2,6 +2,7 @@ import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixVault, lintAndCompare, lintAndRebuild, WARN_SOURCE_UNVERIFIED, UNVERIFIED_SOURCE_MESSAGE } from '../lib/lintrules.ts';
 import { shellQuote } from '../lib/host-install.ts';
+import { isPrintableCommand } from '../lib/gate-next.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -55,7 +56,8 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (grouped) {
       const ids = unverified.slice(0, UNVERIFIED_WARNING_LIMIT).map(({ file }) => basename(file, '.md')).join(', ');
       const label = screenText(`${unverified.length} sources (${ids})`, FINDING_TEXT_MAX);
-      const message = screenText(`${UNVERIFIED_SOURCE_MESSAGE}. To see all, run research-vault lint --check --json --vault ${shellQuote(vaultPath)}`, FINDING_TEXT_MAX);
+      const command = `research-vault lint --check --json --vault ${shellQuote(vaultPath)}`;
+      const message = screenText(`${UNVERIFIED_SOURCE_MESSAGE}. To see all, run ${isPrintableCommand(command) ? command : 'lint --check --json on this vault'}`, FINDING_TEXT_MAX);
       process.stdout.write(`warning ${findingLine(screenText(WARN_SOURCE_UNVERIFIED), label, message)}`);
     }
   }

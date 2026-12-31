@@ -153,10 +153,10 @@ function capturedSource(vault, id = SOURCE, extra = {}) {
   });
 }
 
-function unverifiedFixture(t) {
+function unverifiedFixture(t, folder = 'test vault') {
   const cwd = tmpVault();
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const vault = join(cwd, 'test vault');
+  const vault = join(cwd, folder);
   const cli = (...args) => {
     const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), ...args, '--vault', vault], {
       cwd, env: testEnv(), encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'],
@@ -240,6 +240,14 @@ test('lint groups six unverified sources in text and lists all six in JSON', t =
   assert.deepEqual(lines, [`warning ${UNVERIFIED}  6 sources (${ids.slice(0, 5).join(', ')}): ${EXPLANATION}. To see all, run research-vault lint --check --json --vault '${vault}'`]);
   const { warnings } = JSON.parse(cli('lint', '--check', '--json'));
   assert.deepEqual(warnings.filter(warning => warning.code === UNVERIFIED).map(warning => warning.file), ids.map(id => join(vault, 'sources', `${id}.md`)));
+});
+
+test('the grouped lint warning omits a command that cannot be printed as written', t => {
+  const { vault, cli } = unverifiedFixture(t, 'test  vault');
+  for (const [index, name] of ['one', 'two', 'three', 'four', 'five', 'six'].entries()) capturedSource(vault, `2026-01-0${index + 1}-${name}`);
+  cli('lint', '--json');
+  const [line] = cli('lint', '--check').split('\n').filter(text => text.startsWith(`warning ${UNVERIFIED}`));
+  assert.ok(line.endsWith('To see all, run lint --check --json on this vault'), line);
 });
 
 test('warns on note/synthesis without a one-line summary', () => {

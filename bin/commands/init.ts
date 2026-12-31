@@ -12,6 +12,7 @@ import { acknowledgeBinding, configPathIfAvailable } from '../lib/trust.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { errorCode } from '../lib/unknowns.ts';
+import { screenName } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
 import type { VaultRoot } from '../lib/resolve.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -83,7 +84,7 @@ function scaffoldVault(vaultPath: HeldVault, pluginRoot: string, now: unknown): 
 // Never touches entries, meta/, .gitignore, or the manifest.
 export function refreshDocs({ vaultPath, pluginRoot = PLUGIN_ROOT }: { vaultPath: string; pluginRoot?: string | undefined }): RefreshResult {
   if (!isVault(vaultPath)) {
-    return { refreshed: false, reason: `target is not an existing vault: ${vaultPath}. Name the vault's folder with --vault`, vaultPath };
+    return { refreshed: false, reason: `target is not an existing vault: ${screenName(vaultPath)}. Name the vault's folder with --vault`, vaultPath };
   }
   writeVaultDocs(vaultPath, pluginRoot);
   return { refreshed: true, vaultPath };

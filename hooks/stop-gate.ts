@@ -7,7 +7,7 @@
 import type { VaultViews } from '../bin/lib/gate-evidence.ts';
 import type { SupersededBasis } from '../bin/lib/gate-contract.ts';
 import { REPLAY_LIMIT_REASON, stopReplayBudget } from '../bin/lib/gate-work.ts';
-import { GATE_NEXT_COMMAND } from '../bin/lib/gate-next.ts';
+import { GATE_NEXT_COMMAND, isPrintableCommand } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
 import { statSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
@@ -129,12 +129,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 function formatReasonLine(finding: MissingGate, codex?: { launcher: string; repoRoot: string }): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
-  const command = isPlainName(finding.file)
-    ? codex
-      ? `node ${shellQuote(codex.launcher)} ${GATE_NEXT_COMMAND} ${shellQuote(resolve(codex.repoRoot, finding.file))}`
-      : `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
-    : null;
-  const omitted = 'give the file a plain name to print the next-step command';
+  const invocation = codex
+    ? `node ${shellQuote(codex.launcher)} ${GATE_NEXT_COMMAND} ${shellQuote(resolve(codex.repoRoot, finding.file))}`
+    : `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`;
+  // The Codex command holds the project's absolute path, whose folders the repository can name.
+  const command = isPlainName(finding.file) && isPrintableCommand(invocation) ? invocation : null;
+  const omitted = codex && isPlainName(finding.file) ? 'the path of this project cannot be printed as it is, so run gate next yourself'
+    : 'give the file a plain name to print the next-step command';
   if (finding.sha256 && finding.sharedReplayLimited) {
     return `- ${file}: the Stop hook ran out of its shared replay budget. ${command ? `Check this draft on its own with ${command}` : omitted}`;
   }

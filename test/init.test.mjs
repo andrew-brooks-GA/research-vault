@@ -478,6 +478,18 @@ for (const withManifest of [false, true]) {
   });
 }
 
+test('init --refresh-docs screens the path of a folder that is not a vault', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-refresh-screen-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = join(root, 're\u202esearch');
+  mkdirSync(folder);
+  const result = refreshDocsCli(folder);
+  assert.equal(result.status, 1);
+  assert.ok(!result.stderr.includes('\u202e'), JSON.stringify(result.stderr));
+  assert.ok(result.stderr.includes('[name screened]'), result.stderr);
+  assert.deepEqual(readdirSync(folder), []);
+});
+
 for (const [missing, other] of [
   ['.vault-manifest.json', join('meta', 'freshness-policy.md')],
   ['taxonomy.json', 'notes'],
