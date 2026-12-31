@@ -410,6 +410,35 @@ test('generated Codex hooks preserve event names, order, and matchers', t => {
   ]);
 });
 
+test('the installed Codex Stop hook gives a working next-step command from a nested folder', t => {
+  const root = realpathSync(project(t));
+  const nested = join(root, 'nested');
+  mkdirSync(nested);
+  mkdirSync(join(root, 'research'));
+  fixtureVault(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research","gates":{"globs":["*.md"]}}\n');
+  const draft = join(root, "draft's notes.md");
+  writeFileSync(draft, '# Draft\n\nThe fixture is documented in [[2026-01-01-fx-doc]].\n');
+  manageCodex(root, 'install');
+
+  const run = (command, input) => spawnSync(command, {
+    cwd: nested, shell: '/bin/sh', env: testEnv(), input, encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL',
+  });
+  const { hooks } = JSON.parse(readFileSync(join(root, '.codex/hooks.json'), 'utf8'));
+  const stop = run(hooks.Stop[0].hooks[0].command, JSON.stringify({ cwd: nested }));
+  assert.ifError(stop.error);
+  assert.equal(stop.status, 0, stop.stderr);
+  const { decision, reason } = JSON.parse(stop.stdout);
+  assert.equal(decision, 'block', reason);
+  const command = reason.match(/; (.*) names the next step$/m)?.[1];
+  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+  assert.equal(command, `node ${quote(join(root, '.research-vault-host/codex/run.mjs'))} gate next ${quote(draft)}`);
+  const next = run(command);
+  assert.ifError(next.error);
+  assert.equal(next.status, 1, next.stderr);
+  assert.match(next.stdout, /^next: review$/m);
+});
+
 test('edited installation files stop upgrade/uninstall, and pinned launcher rejects package drift', t => {
   const root = project(t); manageCodex(root, 'install');
   const p = join(root, '.research-vault-host/codex/package/package.json');

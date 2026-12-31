@@ -38,6 +38,7 @@ type ManageResult =
 export const PACKAGE_ROOT: string = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const MANIFEST = '.research-vault-host/codex-install.json';
 const PAYLOAD = '.research-vault-host/codex/package';
+const LAUNCHER = '.research-vault-host/codex/run.mjs';
 const CLAIMS_SKILL = 'skills/research-claims-gate/SKILL.md';
 const ORCHESTRATE_SKILL = 'skills/research-orchestrate/SKILL.md';
 const ORCHESTRATE_WORKFLOW = 'skills/research-orchestrate/workflow';
@@ -48,6 +49,11 @@ const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown) => JSON.stringify(value, null, JSON_INDENT) + '\n';
 export const shellQuote = (argument: unknown): string => `'${String(argument).replaceAll("'", "'\\''")}'`;
 const clean = (filePath: string) => filePath.replace(/\\/g, '/');
+
+export function installedLauncher(packageRoot: string): string | null {
+  const project = resolve(packageRoot, '../../..');
+  return clean(relative(project, packageRoot)) === PAYLOAD ? join(project, LAUNCHER) : null;
+}
 
 function contained(root: string, path: string) {
   const rel = relative(root, path);
@@ -82,7 +88,7 @@ function readManifest(root: string): Manifest | null {
   if (!isRecord(manifest) || manifest.format !== 1 || manifest.host !== 'codex' || !isRecord(manifest.files)) throw new Error('invalid Codex installation manifest');
   const { files } = manifest;
   for (const [name, hash] of Object.entries(files)) {
-    if (typeof hash !== 'string' || !/^([a-f0-9]{64})$/.test(hash) || ![`${PAYLOAD}/`, '.agents/skills/', '.codex/agents/', '.codex/hooks.json', '.research-vault-host/codex/run.mjs'].some((prefix: string) => name.startsWith(prefix))) throw new Error('invalid owned installation file');
+    if (typeof hash !== 'string' || !/^([a-f0-9]{64})$/.test(hash) || ![`${PAYLOAD}/`, '.agents/skills/', '.codex/agents/', '.codex/hooks.json', LAUNCHER].some((prefix: string) => name.startsWith(prefix))) throw new Error('invalid owned installation file');
     safePath(root, name);
   }
   // Keep the stored metadata and any extra fields for status and the lock recheck.
@@ -148,9 +154,9 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
   for (const name of source) files.set(`${PAYLOAD}/${name}`, readFileSync(join(packageRoot, name)));
   const pinned = Object.fromEntries([...files].map(([name, body]: [string, Buffer]) => [name.slice(PAYLOAD.length + 1), sha(body)]));
   const root = join(project, PAYLOAD);
-  const launcher = join(project, '.research-vault-host/codex/run.mjs');
+  const launcher = join(project, LAUNCHER);
   const code = `#!/usr/bin/env node\nimport { readFileSync } from 'node:fs';\nimport { createHash } from 'node:crypto';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\nimport { spawnSync } from 'node:child_process';\nconst root = join(dirname(fileURLToPath(import.meta.url)), 'package');\nconst pinned = ${json(pinned)};\ntry {\n  for (const [file, expected] of Object.entries(pinned)) {\n    if (createHash('sha256').update(readFileSync(join(root, file))).digest('hex') !== expected) throw new Error('installed package changed: ' + file + '; reinstall before running');\n  }\n  const result = spawnSync(process.execPath, [join(root, 'bin/research-vault.mjs'), ...process.argv.slice(2)], { stdio: 'inherit' });\n  if (result.error) throw result.error;\n  process.exitCode = result.status ?? 2;\n} catch (err) { process.stderr.write('research-vault: ' + err.message + '\\n'); process.exitCode = 2; }\n`;
-  files.set('.research-vault-host/codex/run.mjs', Buffer.from(code));
+  files.set(LAUNCHER, Buffer.from(code));
   for (const name of source.filter((sourcePath: string) => sourcePath.startsWith('skills/'))) {
     const destination = `.agents/${name}`;
     const text = readFileSync(join(packageRoot, name));
@@ -238,5 +244,5 @@ export function manageCodex(project: string, action: ChangeAction | 'status', op
     }
     throw err;
   } finally { closeSync(fd); rmSync(lock); }
-  return { action, version: next.version, files: names.size, launcher: action === 'install' ? join(root, '.research-vault-host/codex/run.mjs') : undefined };
+  return { action, version: next.version, files: names.size, launcher: action === 'install' ? join(root, LAUNCHER) : undefined };
 }

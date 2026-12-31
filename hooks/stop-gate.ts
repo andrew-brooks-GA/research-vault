@@ -22,7 +22,7 @@ import { teachGate } from '../bin/lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';
 import { langFor, codeFiles, codeUnits, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
-import { shellQuote } from '../bin/lib/host-install.ts';
+import { installedLauncher, shellQuote } from '../bin/lib/host-install.ts';
 import { isPlainName, screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
@@ -126,11 +126,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   return out;
 }
 
-export function reasonLine(finding: MissingGate): string {
+function formatReasonLine(finding: MissingGate, codex?: { launcher: string; repoRoot: string }): string {
   const file = screenName(finding.file);
   if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
   const command = isPlainName(finding.file)
-    ? `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
+    ? codex
+      ? `node ${shellQuote(codex.launcher)} ${GATE_NEXT_COMMAND} ${shellQuote(resolve(codex.repoRoot, finding.file))}`
+      : `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`
     : null;
   const omitted = 'give the file a plain name to print the next-step command';
   if (finding.sha256 && finding.sharedReplayLimited) {
@@ -145,6 +147,10 @@ export function reasonLine(finding: MissingGate): string {
     return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; ${command ? `run ${command} for ${screenName(finding.unit)}` : `${omitted} for ${screenName(finding.unit)}`}`;
   }
   return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)}, declared ${screenText(finding.declared, OUTPUT_TEXT_MAX)}; re-verify ${screenText(finding.id)} and move the pin, or capture the new version and replace the id`;
+}
+
+export function reasonLine(finding: MissingGate): string {
+  return formatReasonLine(finding);
 }
 
 // Session start from the transcript's birth time. A filesystem without birth time reports
@@ -173,11 +179,14 @@ export function main(): never {
     if (hit) {
       const since = sinceFrom(typeof transcriptPath === 'string' ? transcriptPath : '', now.getTime());
       const { path: vaultPath } = resolveVault({ cwd });
-      const missing = missingGates(dirname(hit.path), vaultPath, hit.config, since, now);
+      const repoRoot = dirname(hit.path);
+      const missing = missingGates(repoRoot, vaultPath, hit.config, since, now);
       if (missing.length) {
         const header = missing.some((finding) => 'gate' in finding)
           ? 'Gated drafts need a verdict for their current content:' : 'Gated drafts changed without a claims verdict for their current content:';
-        const reason = [header, ...missing.map(reasonLine)].join('\n');
+        const launcher = installedLauncher(PLUGIN_ROOT);
+        const codex = launcher ? { launcher, repoRoot } : undefined;
+        const reason = [header, ...missing.map(finding => formatReasonLine(finding, codex))].join('\n');
         process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
       }
     }
